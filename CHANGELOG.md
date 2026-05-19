@@ -7,13 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.10] — 2026-05-19
+
+Patch release with a much stronger CLI, desktop tray behavior, and release hardening.
+
 ### Added
 
+- **Power CLI** — global runtime targeting flags, richer task add/list/edit/show/lifecycle commands, first-class project/tag/template/settings/stats commands, export/import workflows, tool inspection, and stdin-friendly agent payloads.
+- Desktop setting for close-to-tray behavior, with the tray menu remaining the explicit restore/quit surface.
 - GitHub Releases now include a `junban-cli.tgz` package asset so users can install the `junban` terminal command without npm registry publishing.
 - Linux installer helper can optionally install the CLI tools from `junban-cli.tgz` when users accept the prompt, pass `--with-cli`, or set `JUNBAN_INSTALL_CLI=1`.
 
 ### Fixed
 
+- Markdown export now emits parser-compatible priority syntax for cleaner export/import round trips.
+- Desktop remote-access password hashes now migrate from legacy SHA-256 to Argon2 after successful login.
+- Markdown chat rendering now sanitizes generated HTML before display.
 - Updated npm and Rust dependency locks to pick up patched versions for current Dependabot security alerts.
 - Linux installer now refreshes a single `Junban` launcher entry and removes stale local AppImage launcher files that could create duplicate app finder results.
 - Linux installer now supports the shorter `curl ... | sh` install command while keeping the `.deb` sudo confirmation prompt attached to the user's terminal.
@@ -157,3 +166,4 @@ First stable public release.
 [1.0.7]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.7
 [1.0.8]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.8
 [1.0.9]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.9
+[1.0.10]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.10

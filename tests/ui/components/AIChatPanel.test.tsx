@@ -1,5 +1,25 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { act, render, screen, fireEvent } from "@testing-library/react";
+
+const aiContextMock = vi.hoisted(() => ({
+  messages: [] as any[],
+  isStreaming: false,
+  isConfigured: false,
+  sessions: [] as any[],
+  activeSessionId: null as string | null,
+  sendMessage: vi.fn(),
+  clearChat: vi.fn(),
+  restoreMessages: vi.fn(),
+  retryLastMessage: vi.fn(),
+  setVoiceCallMode: vi.fn(),
+  editAndResend: vi.fn(),
+  regenerateLastResponse: vi.fn(),
+  setFocusedTaskId: vi.fn(),
+  createNewSession: vi.fn(),
+  switchSession: vi.fn(),
+  deleteSession: vi.fn(),
+  renameSession: vi.fn(),
+}));
 
 vi.mock("lucide-react", () => ({
   X: (props: any) => <svg data-testid="x-icon" {...props} />,
@@ -8,28 +28,25 @@ vi.mock("lucide-react", () => ({
   Trash2: (props: any) => <svg data-testid="trash-icon" {...props} />,
 }));
 
-const mockSendMessage = vi.fn();
-const mockClearChat = vi.fn();
-
 vi.mock("../../../src/ui/context/AIContext.js", () => ({
   useAIContext: () => ({
-    messages: [],
-    isStreaming: false,
-    isConfigured: false,
-    sendMessage: (...args: any[]) => mockSendMessage(...args),
-    clearChat: (...args: any[]) => mockClearChat(...args),
-    restoreMessages: vi.fn(),
-    retryLastMessage: vi.fn(),
-    setVoiceCallMode: vi.fn(),
-    editAndResend: vi.fn(),
-    regenerateLastResponse: vi.fn(),
-    sessions: [],
-    activeSessionId: null,
-    setFocusedTaskId: vi.fn(),
-    createNewSession: vi.fn(),
-    switchSession: vi.fn(),
-    deleteSession: vi.fn(),
-    renameSession: vi.fn(),
+    messages: aiContextMock.messages,
+    isStreaming: aiContextMock.isStreaming,
+    isConfigured: aiContextMock.isConfigured,
+    sendMessage: (...args: any[]) => aiContextMock.sendMessage(...args),
+    clearChat: (...args: any[]) => aiContextMock.clearChat(...args),
+    restoreMessages: aiContextMock.restoreMessages,
+    retryLastMessage: aiContextMock.retryLastMessage,
+    setVoiceCallMode: aiContextMock.setVoiceCallMode,
+    editAndResend: aiContextMock.editAndResend,
+    regenerateLastResponse: aiContextMock.regenerateLastResponse,
+    sessions: aiContextMock.sessions,
+    activeSessionId: aiContextMock.activeSessionId,
+    setFocusedTaskId: aiContextMock.setFocusedTaskId,
+    createNewSession: aiContextMock.createNewSession,
+    switchSession: aiContextMock.switchSession,
+    deleteSession: aiContextMock.deleteSession,
+    renameSession: aiContextMock.renameSession,
   }),
 }));
 
@@ -115,6 +132,16 @@ describe("AIChatPanel", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    aiContextMock.messages = [];
+    aiContextMock.isStreaming = false;
+    aiContextMock.isConfigured = false;
+    aiContextMock.sessions = [];
+    aiContextMock.activeSessionId = null;
+    Element.prototype.scrollIntoView = vi.fn();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("shows not configured state when AI is not configured", () => {
@@ -142,5 +169,42 @@ describe("AIChatPanel", () => {
   it("renders AI Chat heading in panel header", () => {
     render(<AIChatPanel {...defaultProps} />);
     expect(screen.getByText("AI Chat")).toBeDefined();
+  });
+
+  it("coalesces streaming auto-scroll updates", () => {
+    vi.useFakeTimers();
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+
+    aiContextMock.isConfigured = true;
+    aiContextMock.isStreaming = true;
+    aiContextMock.messages = [{ role: "user", content: "Hello" }];
+
+    const { rerender } = render(<AIChatPanel {...defaultProps} />);
+
+    aiContextMock.messages = [
+      { role: "user", content: "Hello" },
+      { role: "assistant", content: "One" },
+    ];
+    rerender(<AIChatPanel {...defaultProps} />);
+
+    aiContextMock.messages = [
+      { role: "user", content: "Hello" },
+      { role: "assistant", content: "One two" },
+    ];
+    rerender(<AIChatPanel {...defaultProps} />);
+
+    expect(scrollIntoView).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(99);
+    });
+    expect(scrollIntoView).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
   });
 });

@@ -114,6 +114,12 @@ export function ContextMenu({ items, position, onClose }: ContextMenuProps) {
           }
           break;
         }
+        case "Escape": {
+          e.preventDefault();
+          e.stopPropagation();
+          onClose();
+          break;
+        }
         case "Enter": {
           e.preventDefault();
           const item = enabledItems[focusIndex];

@@ -15,11 +15,16 @@ const desktopServerMocks = vi.hoisted(() => ({
   }),
 }));
 
+const desktopWindowMocks = vi.hoisted(() => ({
+  setDesktopCloseToTray: vi.fn().mockResolvedValue(undefined),
+}));
+
 vi.mock("../../../src/ui/api/settings.js", () => settingsApiMocks);
 vi.mock("../../../src/ui/api/desktop-server.js", () => ({
   DESKTOP_REMOTE_SERVER_STATUS_CHANGED_EVENT: "junban:desktop-remote-server-status-changed",
   getDesktopRemoteServerStatus: desktopServerMocks.getDesktopRemoteServerStatus,
 }));
+vi.mock("../../../src/ui/api/desktop-window.js", () => desktopWindowMocks);
 vi.mock("../../../src/utils/tauri.js", () => ({
   isTauri: () => true,
 }));
@@ -44,6 +49,7 @@ function TestConsumer() {
       <span data-testid="start-view">{settings.start_view}</span>
       <span data-testid="week-start">{settings.week_start}</span>
       <span data-testid="developer-mode">{settings.developer_mode}</span>
+      <span data-testid="close-to-tray">{settings.close_to_tray}</span>
       <button data-testid="set-accent" onClick={() => updateSetting("accent_color", "#ef4444")}>
         Set accent
       </button>
@@ -64,6 +70,12 @@ function TestConsumer() {
         onClick={() => updateSetting("developer_mode", "true")}
       >
         Set developer mode
+      </button>
+      <button
+        data-testid="set-close-to-tray"
+        onClick={() => updateSetting("close_to_tray", "false")}
+      >
+        Set close to tray
       </button>
     </div>
   );
@@ -113,6 +125,7 @@ describe("SettingsContext", () => {
     expect(screen.getByTestId("confirm-delete").textContent).toBe("true");
     expect(screen.getByTestId("start-view").textContent).toBe("inbox");
     expect(screen.getByTestId("week-start").textContent).toBe("sunday");
+    expect(screen.getByTestId("close-to-tray").textContent).toBe("true");
   });
 
   it("loads settings from api on mount", async () => {
@@ -135,6 +148,22 @@ describe("SettingsContext", () => {
     expect(screen.getByTestId("accent").textContent).toBe("#ef4444");
     expect(screen.getByTestId("density").textContent).toBe("compact");
     expect(screen.getByTestId("start-view").textContent).toBe("today");
+  });
+
+  it("syncs the loaded close-to-tray setting to the desktop shell", async () => {
+    settingsApiMocks.getAllSettings.mockResolvedValue({ close_to_tray: "false" });
+
+    render(
+      <SettingsProvider>
+        <TestConsumer />
+      </SettingsProvider>,
+    );
+
+    await waitFor(() => {
+      expect(desktopWindowMocks.setDesktopCloseToTray).toHaveBeenCalledWith(false);
+    });
+
+    expect(screen.getByTestId("close-to-tray").textContent).toBe("false");
   });
 
   it("updateSetting persists to api and updates context", async () => {
@@ -312,6 +341,28 @@ describe("SettingsContext", () => {
 
     expect(screen.getByTestId("developer-mode").textContent).toBe("true");
     expect(settingsApiMocks.setAppSetting).toHaveBeenCalledWith("developer_mode", "true");
+  });
+
+  it("close-to-tray change persists and syncs to the desktop shell", async () => {
+    render(
+      <SettingsProvider>
+        <TestConsumer />
+      </SettingsProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("loaded").textContent).toBe("true");
+    });
+
+    act(() => {
+      screen.getByTestId("set-close-to-tray").click();
+    });
+
+    expect(screen.getByTestId("close-to-tray").textContent).toBe("false");
+    expect(settingsApiMocks.setAppSetting).toHaveBeenCalledWith("close_to_tray", "false");
+    await waitFor(() => {
+      expect(desktopWindowMocks.setDesktopCloseToTray).toHaveBeenLastCalledWith(false);
+    });
   });
 
   it("suppresses unhandled native context menus when developer mode is off", async () => {

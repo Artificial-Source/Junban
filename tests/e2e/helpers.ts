@@ -1,4 +1,4 @@
-import { type Page, expect } from "@playwright/test";
+import { type Locator, type Page, expect } from "@playwright/test";
 
 /**
  * Dismiss the onboarding modal by clicking "Skip", then wait for the
@@ -48,6 +48,22 @@ export async function navigateTo(page: Page, viewLabel: string) {
   await expect(page.getByRole("heading", { name: expectedHeading, level: 1 })).toBeVisible({
     timeout: 5000,
   });
+}
+
+/** Click a sidebar item and retry until its destination renders. */
+export async function clickSidebarItemAndWait(button: Locator, target: Locator) {
+  await expect(button).toBeVisible({ timeout: 10000 });
+  await expect(button).toBeEnabled();
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    await button.click();
+
+    if (await target.isVisible({ timeout: 2500 }).catch(() => false)) {
+      return;
+    }
+  }
+
+  await expect(target).toBeVisible({ timeout: 10000 });
 }
 
 /** Create a task using the task input field. */
@@ -213,7 +229,10 @@ export async function createTaskViaApi(
 
 /** Complete a task via API. */
 export async function completeTaskViaApi(page: Page, taskId: string) {
-  await page.request.post(`/api/tasks/${taskId}/complete`);
+  const response = await page.request.post(`/api/tasks/${taskId}/complete`);
+  if (!response.ok()) {
+    throw new Error(`completeTaskViaApi failed (${response.status()}): ${await response.text()}`);
+  }
 }
 
 /** Update a task via API. */

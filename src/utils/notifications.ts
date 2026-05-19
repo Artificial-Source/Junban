@@ -83,13 +83,13 @@ export async function requestAppNotificationPermission(): Promise<AppNotificatio
 export async function sendAppNotification(title: string, body: string): Promise<boolean> {
   if (isNativeNotificationRuntime()) {
     try {
-      const { isPermissionGranted, sendNotification } =
-        await import("@tauri-apps/plugin-notification");
+      const { invoke } = await import("@tauri-apps/api/core");
+      const { isPermissionGranted } = await import("@tauri-apps/plugin-notification");
       if (!(await isPermissionGranted())) {
         return false;
       }
 
-      sendNotification({ title, body });
+      await invoke("send_native_notification", { title, body });
       return true;
     } catch {
       return false;

@@ -32,9 +32,21 @@ describe("MarkdownMessage", () => {
 
   it("renders external links", () => {
     render(<MarkdownMessage content="[Visit](https://example.com)" />);
-    const link = screen.getByText("Visit");
-    expect(link.closest("a")?.getAttribute("href")).toBe("https://example.com");
-    expect(link.closest("a")?.getAttribute("target")).toBe("_blank");
+    const link = screen.getByRole("link", { name: "Visit (opens in a new tab)" });
+    expect(link.getAttribute("href")).toBe("https://example.com");
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+  });
+
+  it("sanitizes raw HTML and dangerous links", () => {
+    const { container } = render(
+      <MarkdownMessage
+        content={'Hello <img src=x onerror="alert(1)"> [Bad](javascript:alert(1))'}
+      />,
+    );
+
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getByText("Bad").closest("a")?.getAttribute("href")).toBeNull();
   });
 
   it("renders junban:// links as buttons when onSelectTask is provided", () => {
@@ -58,6 +70,11 @@ describe("MarkdownMessage", () => {
   it("renders inline code", () => {
     render(<MarkdownMessage content="Use `npm install` to install" />);
     expect(screen.getByText("npm install")).toBeDefined();
+  });
+
+  it("labels code copy controls", () => {
+    render(<MarkdownMessage content={'```ts\nconsole.log("hi")\n```'} />);
+    expect(screen.getByRole("button", { name: "Copy code" })).toBeDefined();
   });
 
   it("renders headings", () => {

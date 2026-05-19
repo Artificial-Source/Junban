@@ -97,6 +97,7 @@ Important constraint:
 - If the sidecar later exits, subsequent runtime-descriptor reads report the desktop backend as unready instead of leaving stale ready metadata behind
 - Existing packaged-desktop upgrades keep the same AppData-backed SQLite file, so the desktop-backend shift should not require export/import or manual database relocation for normal upgrades
 - Existing desktop compatibility/grandfathering behavior for legacy built-in plugins is unchanged by the backend shift; keep that note with the packaged-desktop/frontend transport docs rather than treating it as a storage migration
+- Native desktop concerns stay in the Tauri shell: notification requests are bridged to the Rust notification plugin, closing the main window hides it to the system tray when the `close_to_tray` setting is enabled, and the tray menu is the explicit Show/Quit surface for restoring or fully exiting the app
 
 Desktop remote-access note:
 

@@ -45,6 +45,7 @@ export class ChatSession {
   readonly sessionId: string;
   private queries?: IStorage;
   private running = false;
+  private suppressMessagePersistence = false;
   private runQueue: Array<() => void> = [];
 
   constructor(
@@ -189,9 +190,11 @@ export class ChatSession {
     }
   }
 
-  private async *executeRun(): AsyncIterable<StreamEvent> {
+  private async *executeRun(options: { compact?: boolean } = {}): AsyncIterable<StreamEvent> {
     // Compact conversation if approaching context limits
-    await this.compactIfNeeded();
+    if (options.compact !== false) {
+      await this.compactIfNeeded();
+    }
 
     const isLocal = this.providerName === "ollama" || this.providerName === "lmstudio";
     const allTools = this.toolRegistry.getDefinitions();
@@ -364,10 +367,13 @@ export class ChatSession {
     const extractPrompt =
       "Review this conversation. If the user shared any preferences, habits, schedules, work patterns, or important context worth remembering for future conversations, use save_memory to store them. Use recall_memories first to avoid duplicates. If nothing is worth saving, do nothing. Do not respond with text.";
 
+    const transientStartIndex = this.messages.length;
     this.messages.push({ role: "user", content: extractPrompt });
+    const wasSuppressingPersistence = this.suppressMessagePersistence;
+    this.suppressMessagePersistence = true;
 
     try {
-      for await (const _event of this.executeRun()) {
+      for await (const _event of this.executeRun({ compact: false })) {
         // Consume all events silently
       }
     } catch (err) {
@@ -375,13 +381,14 @@ export class ChatSession {
         sessionId: this.sessionId,
         error: err instanceof Error ? err.message : String(err),
       });
+    } finally {
+      this.suppressMessagePersistence = wasSuppressingPersistence;
+      this.messages.splice(transientStartIndex);
     }
-
-    // Remove the extraction prompt and any responses from the persisted history
-    // (we don't want this meta-conversation visible to the user)
   }
 
   private persistMessage(msg: ChatMessage): void {
+    if (this.suppressMessagePersistence) return;
     if (!this.queries) return;
     this.queries.insertChatMessage({
       sessionId: this.sessionId,

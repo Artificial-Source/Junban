@@ -3,6 +3,7 @@ import {
   setupPage,
   createTaskViaApi,
   createProjectViaApi,
+  clickSidebarItemAndWait,
   openTaskDetail,
   navigateTo,
   localDateKey,
@@ -281,12 +282,13 @@ test.describe("Right-click context menu on tasks", () => {
     await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
 
     // Project sidebar button includes task count ("Work 1"), so use text match
-    await page
-      .locator("button", { hasText: "Work" })
-      .filter({ has: page.locator("text=Work") })
-      .first()
-      .click();
-    await expect(page.getByRole("heading", { name: "Work", exact: true, level: 1 })).toBeVisible();
+    await clickSidebarItemAndWait(
+      page
+        .locator("button", { hasText: "Work" })
+        .filter({ has: page.locator("text=Work") })
+        .first(),
+      page.getByRole("heading", { name: "Work", exact: true, level: 1 }),
+    );
 
     const taskItem = page.getByText("Project context task").first();
     await taskItem.click({ button: "right" });

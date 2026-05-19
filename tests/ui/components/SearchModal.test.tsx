@@ -224,4 +224,28 @@ describe("SearchModal", () => {
     // Should select second matching result (Buy milk)
     expect(onSelectTask).toHaveBeenCalledWith("t3");
   });
+
+  it("exposes the active result to assistive technology", () => {
+    render(
+      <SearchModal
+        isOpen={true}
+        onClose={onClose}
+        tasks={tasks}
+        projects={projects}
+        onSelectTask={onSelectTask}
+      />,
+    );
+
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "buy" } });
+
+    expect(input.getAttribute("aria-activedescendant")).toBe("search-result-t1");
+    expect(document.getElementById("search-result-t1")?.getAttribute("aria-selected")).toBe("true");
+
+    const container = screen.getByRole("dialog").querySelector("div[class*='bg-surface']")!;
+    fireEvent.keyDown(container, { key: "ArrowDown" });
+
+    expect(input.getAttribute("aria-activedescendant")).toBe("search-result-t3");
+    expect(document.getElementById("search-result-t3")?.getAttribute("aria-selected")).toBe("true");
+  });
 });

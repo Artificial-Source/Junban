@@ -217,6 +217,15 @@ function createTestLoader(
 }
 
 describe("PluginLoader — task hook wiring", () => {
+  it("rejects invalid approved permissions before persisting them", async () => {
+    const { loader, services, pluginId } = createTestLoader(TestPlugin);
+
+    await expect(loader.approveAndLoad(pluginId, ["commands", "tasks:read"])).rejects.toThrow(
+      "Invalid plugin permissions: tasks:read",
+    );
+    expect(services.queries.setPluginPermissions).not.toHaveBeenCalled();
+  });
+
   it("fires onTaskCreate when EventBus emits task:create", async () => {
     const createSpy = vi.fn();
 

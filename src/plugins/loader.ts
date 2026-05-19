@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { PluginManifest, type Permission } from "./types.js";
+import { PluginManifest, VALID_PERMISSIONS, type Permission } from "./types.js";
 import { createPluginAPI } from "./api.js";
 import { Plugin } from "./lifecycle.js";
 import type { TaskService } from "../core/tasks.js";
@@ -30,9 +30,17 @@ import {
 
 const logger = createLogger("plugin-loader");
 const UNSAFE_COMMUNITY_PLUGIN_VM_ENV = "JUNBAN_ENABLE_UNSAFE_COMMUNITY_PLUGIN_VM";
+const validPermissions = new Set<string>(VALID_PERMISSIONS);
 
 function isUnsafeCommunityPluginVmEnabled(): boolean {
   return process.env[UNSAFE_COMMUNITY_PLUGIN_VM_ENV] === "true";
+}
+
+function assertValidPermissions(permissions: string[]): asserts permissions is Permission[] {
+  const invalid = permissions.filter((permission) => !validPermissions.has(permission));
+  if (invalid.length > 0) {
+    throw new ValidationError(`Invalid plugin permissions: ${invalid.join(", ")}`);
+  }
 }
 
 export interface LoadedPlugin {
@@ -629,6 +637,7 @@ export class PluginLoader {
 
   /** Approve permissions and load a plugin. */
   async approveAndLoad(pluginId: string, permissions: string[]): Promise<void> {
+    assertValidPermissions(permissions);
     this.services.queries.setPluginPermissions(pluginId, permissions);
     const loaded = this.plugins.get(pluginId);
     if (loaded) {

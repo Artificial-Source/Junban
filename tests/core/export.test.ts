@@ -98,7 +98,8 @@ describe("exportMarkdown", () => {
     const lines = md.split("\n");
 
     expect(lines[0]).toMatch(/^- \[ \] Buy groceries/);
-    expect(lines[0]).toContain("(P1)");
+    expect(lines[0]).toContain("p1");
+    expect(lines[0]).not.toContain("(P1)");
     expect(lines[0]).toContain("#shopping");
   });
 

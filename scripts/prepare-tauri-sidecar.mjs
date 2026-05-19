@@ -174,6 +174,15 @@ function deployProductionNodeModules(targetDir) {
   materializePnpmPackageLinks();
 }
 
+function restoreDevelopmentNodeModules() {
+  const args = ["install", "--prod=false", "--reporter=append-only"];
+  if (process.env.CI === "true") {
+    args.push("--frozen-lockfile");
+  }
+
+  run("pnpm", args);
+}
+
 function packageNameToPath(packageName) {
   return path.join(nodeModulesDir, ...packageName.split("/"));
 }
@@ -354,6 +363,7 @@ function main() {
   fs.mkdirSync(sidecarDir, { recursive: true });
 
   deployProductionNodeModules(sidecarDir);
+  restoreDevelopmentNodeModules();
   copyBetterSqlite3NativeBindings();
 
   run("pnpm", ["exec", "tsc", "-p", "tsconfig.node-sidecar.json"]);

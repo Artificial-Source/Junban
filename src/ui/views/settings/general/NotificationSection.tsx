@@ -142,7 +142,9 @@ export function NotificationSection() {
                 : notificationCopy.permissionHint}
             </p>
             {testStatus === "sent" && (
-              <p className="basis-full text-xs text-success">Test notification sent.</p>
+              <p className="basis-full text-xs text-success">
+                Test notification requested from the operating system.
+              </p>
             )}
             {testStatus === "blocked" && (
               <p className="basis-full text-xs text-warning">{notificationCopy.blockedMessage}</p>

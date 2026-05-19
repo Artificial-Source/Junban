@@ -47,7 +47,7 @@ plugins/my-plugin/
 |-------|------|-------------|
 | `targetApiVersion` | `string` | Plugin API version this plugin targets. If provided, it must be semver and its **major** version must match the running Plugin API major, or the plugin is rejected. |
 | `icon` | `string` | Emoji or icon name for the plugin. |
-| `permissions` | `string[]` | Required permissions (see [Permissions](#2-permissions)). Defaults to `[]`. |
+| `permissions` | `Permission[]` | Required permissions from the closed set in [Permissions](#2-permissions). Defaults to `[]`; unknown permission strings reject the manifest. |
 | `settings` | `SettingDefinition[]` | Plugin settings schema (see [Settings](#9-settings)). |
 | `repository` | `string` | URL to source code repository. |
 | `license` | `string` | SPDX license identifier. |
@@ -111,7 +111,7 @@ You do not need to import Junban internals to receive these properties. The load
 
 ## 2. Permissions
 
-Plugins declare required permissions in `manifest.json`. Users see these permissions before activating the plugin.
+Plugins declare required permissions in `manifest.json`. Users see these permissions before activating the plugin. Permission identifiers are a closed set: unknown strings are rejected during manifest validation and approval instead of being silently ignored.
 
 For community plugins, effective permissions are the intersection of:
 
@@ -724,6 +724,8 @@ Tool names are automatically namespaced by plugin ID at registration time:
 - registered name exposed to the AI runtime: `<pluginId>__my-tool`
 
 This prevents collisions with built-in tools and tools from other plugins while keeping your local definition readable.
+
+Plugin tool executors receive a permission-scoped tool context when they use the optional second executor argument. Task, project, and tag service methods still enforce the plugin's approved permissions at execution time: read methods require the matching `*:read` permission and write methods require the matching `*:write` permission. The raw storage backend and aggregate stats service are not exposed through plugin AI tool contexts; use the normal plugin storage API for plugin-owned data.
 
 ## 13. Error Handling
 

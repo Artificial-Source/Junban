@@ -102,6 +102,23 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 
 ---
 
+### `notifications.ts`
+
+**Path:** `src/utils/notifications.ts`
+**Purpose:** Provides a shared notification facade for browser and desktop runtimes. Browser mode uses the Web Notification API; Tauri desktop mode checks notification permission through the Tauri notification plugin and sends notifications through a Rust command so delivery goes through the native OS notification backend instead of the WebView API.
+
+**Key Exports:**
+
+- `AppNotificationPermission` -- browser notification permission plus `"unsupported"`
+- `getNotificationCopy()` -- runtime-specific labels and permission help text
+- `getAppNotificationPermission()` -- reads current browser or Tauri notification permission state
+- `requestAppNotificationPermission()` -- requests notification permission where supported
+- `sendAppNotification(title, body)` -- sends a notification through the active runtime
+
+**Used By:** Settings notification controls and reminder delivery UI paths.
+
+---
+
 ### `color.ts`
 
 **Path:** `src/utils/color.ts`

@@ -5,6 +5,7 @@ import { FrogIcon, getDreadLevelColor } from "../DreadLevelSelector.js";
 import { formatRecurrenceLabel } from "../RecurrencePicker.js";
 import { hexToRgba } from "../../../utils/color.js";
 import { useGeneralSettings } from "../../context/SettingsContext.js";
+import { formatTaskTime } from "../../../utils/format-date.js";
 
 interface TaskItemContentProps {
   task: Task;
@@ -113,6 +114,12 @@ export const TaskItemContent = React.memo(function TaskItemContent({
             >
               <Calendar size={11} />
               {new Date(task.dueDate).toLocaleDateString()}
+              {task.dueTime && (
+                <>
+                  <span className="opacity-70">·</span>
+                  <span>{formatTaskTime(task.dueDate, settings.time_format)}</span>
+                </>
+              )}
             </span>
           )}
           {task.remindAt && <Bell size={12} className="text-warning flex-shrink-0" />}

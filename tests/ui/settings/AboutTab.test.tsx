@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+
+const mockIsTauri = vi.hoisted(() => vi.fn(() => false));
+const mockShellOpen = vi.hoisted(() => vi.fn());
 
 vi.mock("lucide-react", () => ({
   ExternalLink: (props: any) => <svg data-testid="external-link" {...props} />,
@@ -8,7 +11,11 @@ vi.mock("lucide-react", () => ({
 }));
 
 vi.mock("../../../src/utils/tauri.js", () => ({
-  isTauri: () => false,
+  isTauri: mockIsTauri,
+}));
+
+vi.mock("@tauri-apps/plugin-shell", () => ({
+  open: mockShellOpen,
 }));
 
 vi.mock("../../../src/config/defaults.js", () => ({
@@ -39,6 +46,8 @@ async function renderAboutTab() {
 describe("AboutTab", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockIsTauri.mockReturnValue(false);
+    mockShellOpen.mockResolvedValue(undefined);
     mockGetStorageInfo.mockResolvedValue({ mode: "sqlite" });
     mockExportAllData.mockResolvedValue({ tasks: [1, 2, 3] });
     mockListPlugins.mockResolvedValue([1, 2]);
@@ -68,6 +77,25 @@ describe("AboutTab", () => {
     const link = screen.getByText("Report a Bug").closest("a");
     expect(link?.getAttribute("href")).toContain("issues/new");
     expect(link?.getAttribute("href")).toContain("bug");
+  });
+
+  it("opens release links through the Tauri shell opener", async () => {
+    mockIsTauri.mockReturnValue(true);
+    await renderAboutTab();
+
+    fireEvent.click(screen.getByText("View latest release"));
+    await waitFor(() => {
+      expect(mockShellOpen).toHaveBeenCalledWith(
+        "https://github.com/Artificial-Source/Junban/releases/latest",
+      );
+    });
+
+    fireEvent.click(screen.getByText("View changelog"));
+    await waitFor(() => {
+      expect(mockShellOpen).toHaveBeenCalledWith(
+        "https://github.com/Artificial-Source/Junban/blob/main/CHANGELOG.md",
+      );
+    });
   });
 
   it("renders open source credits section", async () => {

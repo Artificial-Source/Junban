@@ -13,6 +13,9 @@ const notificationPluginMocks = vi.hoisted(() => ({
   requestPermission: vi.fn().mockResolvedValue("granted"),
   sendNotification: vi.fn(),
 }));
+const tauriCoreMocks = vi.hoisted(() => ({
+  invoke: vi.fn().mockResolvedValue(undefined),
+}));
 
 vi.mock("../../../src/ui/api/settings.js", () => settingsApiMocks);
 vi.mock("../../../src/ui/api/index.js", () => ({
@@ -32,6 +35,7 @@ vi.mock("../../../src/utils/sounds.js", () => ({
   previewSound: vi.fn(),
 }));
 vi.mock("@tauri-apps/plugin-notification", () => notificationPluginMocks);
+vi.mock("@tauri-apps/api/core", () => tauriCoreMocks);
 vi.mock("../../../src/ui/api/desktop-server.js", () => ({
   DESKTOP_REMOTE_SERVER_STATUS_CHANGED_EVENT: "junban:desktop-remote-server-status-changed",
   getDesktopRemoteServerStatus: vi.fn().mockResolvedValue({
@@ -62,6 +66,7 @@ describe("AlertsTab", () => {
     settingsApiMocks.getAllSettings.mockResolvedValue({});
     notificationPluginMocks.isPermissionGranted.mockResolvedValue(true);
     notificationPluginMocks.requestPermission.mockResolvedValue("granted");
+    tauriCoreMocks.invoke.mockResolvedValue(undefined);
     delete (window as any).__TAURI__;
     delete (window as any).__TAURI_INTERNALS__;
   });
@@ -92,10 +97,12 @@ describe("AlertsTab", () => {
 
     await user.click(screen.getByRole("button", { name: "Send test notification" }));
 
-    expect(notificationPluginMocks.sendNotification).toHaveBeenCalledWith({
+    expect(tauriCoreMocks.invoke).toHaveBeenCalledWith("send_native_notification", {
       title: "Junban test notification",
       body: "Notifications are working for this app.",
     });
-    expect(await screen.findByText("Test notification sent.")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Test notification requested from the operating system."),
+    ).toBeInTheDocument();
   });
 });

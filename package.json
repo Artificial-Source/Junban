@@ -1,6 +1,6 @@
 {
   "name": "asf-junban",
-  "version": "1.0.9",
+  "version": "1.0.10",
   "description": "Junban — Open-source local-first task management",
   "author": "Artificial Source",
   "repository": {
@@ -54,8 +54,8 @@
     "db:migrate": "node scripts/run-with-profile.mjs dev tsx src/db/migrate.ts",
     "cli": "node scripts/run-with-profile.mjs dev tsx src/cli/index.ts",
     "mcp": "node scripts/run-with-profile.mjs dev tsx src/mcp/server.ts",
-    "test:e2e": "npx playwright test",
-    "test:perf": "npx playwright test tests/e2e/performance.spec.ts",
+    "test:e2e": "pnpm exec playwright test",
+    "test:perf": "pnpm exec playwright test tests/e2e/performance.spec.ts",
     "docs:check": "tsx scripts/docs-check.ts",
     "check": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm test:coverage",
     "tauri:dev": "node scripts/run-with-profile.mjs dev tauri dev",
@@ -64,7 +64,7 @@
     "release:tag": "git tag -a v$(node -p \"require('./package.json').version\") -m \"v$(node -p \"require('./package.json').version\")\" && git push --tags",
     "plugin:create": "tsx scripts/create-plugin.ts",
     "prepack": "pnpm build:cli",
-    "prepare": "husky"
+    "prepare": "node scripts/prepare-husky.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.74.0",
@@ -91,7 +91,7 @@
     "drizzle-orm": "^0.45.2",
     "emoji-picker-react": "^4.18.0",
     "framer-motion": "^12.35.2",
-    "hono": "^4.12.16",
+    "hono": "^4.12.18",
     "kokoro-js": "^1.2.1",
     "lucide-react": "^0.564.0",
     "onnxruntime-web": "^1.25.1",
@@ -99,6 +99,7 @@
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-markdown": "^10.1.0",
+    "rehype-sanitize": "^6.0.0",
     "remark-gfm": "^4.0.1",
     "sql.js": "^1.14.0",
     "tar": "^7.5.13",
@@ -158,10 +159,13 @@
       "prettier --write"
     ]
   },
-  "packageManager": "pnpm@10.29.1",
+  "packageManager": "pnpm@11.1.1",
   "pnpm": {
     "overrides": {
-      "@esbuild-kit/core-utils>esbuild": "0.25.12"
+      "@esbuild-kit/core-utils>esbuild": "0.25.12",
+      "fast-uri": "3.1.2",
+      "hono": "4.12.18",
+      "ip-address": "10.2.0"
     },
     "onlyBuiltDependencies": [
       "better-sqlite3",

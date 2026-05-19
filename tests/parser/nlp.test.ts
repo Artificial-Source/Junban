@@ -21,6 +21,35 @@ describe("parseDate", () => {
     expect(result!.hasTime).toBe(true);
   });
 
+  it("combines dates followed by deadline-style times", () => {
+    const result = parseDate("buy milk tomorrow by 3pm", REF_DATE);
+    expect(result).not.toBeNull();
+    expect(result!.text).toBe("tomorrow by 3pm");
+    expect(result!.date.getDate()).toBe(16);
+    expect(result!.date.getHours()).toBe(15);
+    expect(result!.hasTime).toBe(true);
+  });
+
+  it("combines comma-separated dates and times", () => {
+    const result = parseDate("buy milk tomorrow, 3pm", REF_DATE);
+    expect(result).not.toBeNull();
+    expect(result!.text).toBe("tomorrow, 3pm");
+    expect(result!.date.getDate()).toBe(16);
+    expect(result!.date.getHours()).toBe(15);
+    expect(result!.hasTime).toBe(true);
+  });
+
+  it.each(["buy milk 3pm tomorrow", "buy milk at 3pm tomorrow", "buy milk by 3pm tomorrow"])(
+    "keeps the date when the time appears before tomorrow: %s",
+    (input) => {
+      const result = parseDate(input, REF_DATE);
+      expect(result).not.toBeNull();
+      expect(result!.date.getDate()).toBe(16);
+      expect(result!.date.getHours()).toBe(15);
+      expect(result!.hasTime).toBe(true);
+    },
+  );
+
   it("parses 'next Friday'", () => {
     const result = parseDate("review PR next Friday", REF_DATE);
     expect(result).not.toBeNull();

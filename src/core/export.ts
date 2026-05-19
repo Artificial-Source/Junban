@@ -62,7 +62,7 @@ export function exportMarkdown(tasks: Task[]): string {
     const checkbox = task.status === "completed" ? "[x]" : "[ ]";
     const parts = [`- ${checkbox} ${task.title}`];
 
-    if (task.priority) parts.push(`(P${task.priority})`);
+    if (task.priority) parts.push(`p${task.priority}`);
     if (task.tags.length > 0) parts.push(task.tags.map((t) => `#${t.name}`).join(" "));
     if (task.dueDate) parts.push(`due: ${new Date(task.dueDate).toLocaleDateString()}`);
 

@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
+import { z } from "zod";
 import type { AppServices } from "../bootstrap.js";
 import type { ProviderRegistration } from "../ai/provider/registry.js";
 import { deserializeChatMessages } from "../ai/message-utils.js";
@@ -9,6 +10,35 @@ import { getSecureSetting, setSecureSetting } from "../storage/encrypted-setting
 import { isAllowedAIBaseUrl } from "../ai/base-url-policy.js";
 
 const logger = createLogger("api:ai");
+
+const AiConfigInput = z.object({
+  provider: z.string().optional(),
+  apiKey: z.string().optional(),
+  model: z.string().optional(),
+  baseUrl: z.string().optional(),
+  authType: z.union([z.enum(["api-key", "oauth"]), z.literal("")]).optional(),
+  oauthToken: z.string().optional(),
+});
+
+const ModelLifecycleInput = z.object({
+  model: z.string().min(1),
+  baseUrl: z.string().optional(),
+});
+
+const ChatInput = z.object({
+  message: z.string().min(1),
+  voiceCall: z.boolean().optional(),
+  focusedTaskId: z.string().optional(),
+});
+
+const SessionTitleInput = z.object({
+  title: z.string().min(1).max(200),
+});
+
+const AiMemoryInput = z.object({
+  content: z.string().min(1).max(10000),
+  category: z.enum(["preference", "habit", "context", "instruction", "pattern"]),
+});
 
 export interface AiRoutesOptions {
   ensurePluginsLoaded?: () => Promise<void>;
@@ -87,17 +117,25 @@ export function aiRoutes(services: AppServices, options: AiRoutesOptions = {}): 
 
   // PUT /ai/config
   app.put("/config", async (c) => {
-    const body = await c.req.json();
-    const { provider, apiKey, model, baseUrl, authType, oauthToken } = body as {
-      provider?: string;
-      apiKey?: string;
-      model?: string;
-      baseUrl?: string;
-      authType?: string;
-      oauthToken?: string;
-    };
-    if (provider) services.storage.setAppSetting("ai_provider", provider);
-    if (apiKey) await setSecureSetting(services.storage, "ai_api_key", apiKey);
+    const parsed = AiConfigInput.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json({ error: "Invalid config payload", details: parsed.error.flatten() }, 400);
+    }
+    const { provider, apiKey, model, baseUrl, authType, oauthToken } = parsed.data;
+    if (provider !== undefined) {
+      if (provider) {
+        services.storage.setAppSetting("ai_provider", provider);
+      } else {
+        services.storage.deleteAppSetting("ai_provider");
+      }
+    }
+    if (apiKey !== undefined) {
+      if (apiKey) {
+        await setSecureSetting(services.storage, "ai_api_key", apiKey);
+      } else {
+        services.storage.deleteAppSetting("ai_api_key");
+      }
+    }
     if (model !== undefined) {
       if (model) {
         services.storage.setAppSetting("ai_model", model);
@@ -122,7 +160,13 @@ export function aiRoutes(services: AppServices, options: AiRoutesOptions = {}): 
         services.storage.deleteAppSetting("ai_auth_type");
       }
     }
-    if (oauthToken) await setSecureSetting(services.storage, "ai_oauth_token", oauthToken);
+    if (oauthToken !== undefined) {
+      if (oauthToken) {
+        await setSecureSetting(services.storage, "ai_oauth_token", oauthToken);
+      } else {
+        services.storage.deleteAppSetting("ai_oauth_token");
+      }
+    }
     services.chatManager.clearSession(services.storage);
     return c.json({ ok: true });
   });
@@ -157,11 +201,11 @@ export function aiRoutes(services: AppServices, options: AiRoutesOptions = {}): 
   app.post("/providers/:name/models/load", async (c) => {
     await ensurePluginsBestEffort("POST /ai/providers/:name/models/load");
     const providerName = c.req.param("name");
-    const body = await c.req.json();
-    const { model: modelKey, baseUrl: baseUrlOverride } = body as {
-      model: string;
-      baseUrl?: string;
-    };
+    const parsed = ModelLifecycleInput.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json({ error: "Invalid model payload", details: parsed.error.flatten() }, 400);
+    }
+    const { model: modelKey, baseUrl: baseUrlOverride } = parsed.data;
     // Validate baseUrl override to prevent SSRF
     if (baseUrlOverride && !isAllowedAIBaseUrl(baseUrlOverride)) {
       return c.json({ error: "Invalid baseUrl" }, 400);
@@ -190,11 +234,11 @@ export function aiRoutes(services: AppServices, options: AiRoutesOptions = {}): 
   app.post("/providers/:name/models/unload", async (c) => {
     await ensurePluginsBestEffort("POST /ai/providers/:name/models/unload");
     const providerName = decodeURIComponent(c.req.param("name"));
-    const body = await c.req.json();
-    const { model: modelKey, baseUrl: baseUrlOverride } = body as {
-      model: string;
-      baseUrl?: string;
-    };
+    const parsed = ModelLifecycleInput.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json({ error: "Invalid model payload", details: parsed.error.flatten() }, 400);
+    }
+    const { model: modelKey, baseUrl: baseUrlOverride } = parsed.data;
 
     // Validate baseUrl override to prevent SSRF
     if (baseUrlOverride && !isAllowedAIBaseUrl(baseUrlOverride)) {
@@ -223,14 +267,11 @@ export function aiRoutes(services: AppServices, options: AiRoutesOptions = {}): 
   // POST /ai/chat — SSE streaming chat
   app.post("/chat", async (c) => {
     await ensurePluginsBestEffort("POST /ai/chat");
-    const body = await c.req.json();
-    const message = body.message as string;
-    const voiceCall = body.voiceCall as boolean | undefined;
-    const focusedTaskId = body.focusedTaskId as string | undefined;
-
-    if (!message) {
-      return c.json({ error: "message is required" }, 400);
+    const parsed = ChatInput.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json({ error: "Invalid chat payload", details: parsed.error.flatten() }, 400);
     }
+    const { message, voiceCall, focusedTaskId } = parsed.data;
 
     const providerSetting = services.storage.getAppSetting("ai_provider");
     if (!providerSetting?.value) {
@@ -388,8 +429,11 @@ export function aiRoutes(services: AppServices, options: AiRoutesOptions = {}): 
   // PUT /ai/sessions/:id/title
   app.put("/sessions/:id/title", async (c) => {
     const sessionId = decodeURIComponent(c.req.param("id"));
-    const body = await c.req.json();
-    const title = (body as { title: string }).title;
+    const parsed = SessionTitleInput.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json({ error: "Invalid title payload", details: parsed.error.flatten() }, 400);
+    }
+    const { title } = parsed.data;
     services.storage.renameChatSession(sessionId, title);
     return c.json({ ok: true });
   });
@@ -482,11 +526,11 @@ export function aiRoutes(services: AppServices, options: AiRoutesOptions = {}): 
   // PUT /ai/memories/:id
   app.put("/memories/:id", async (c) => {
     const id = decodeURIComponent(c.req.param("id"));
-    const body = await c.req.json();
-    const { content, category } = body as {
-      content: string;
-      category: "preference" | "habit" | "context" | "instruction" | "pattern";
-    };
+    const parsed = AiMemoryInput.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json({ error: "Invalid memory payload", details: parsed.error.flatten() }, 400);
+    }
+    const { content, category } = parsed.data;
     services.storage.updateAiMemory(id, content, category);
     return c.json({ ok: true });
   });

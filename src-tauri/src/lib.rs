@@ -3,13 +3,17 @@ use std::{
     net::{SocketAddr, TcpListener as StdTcpListener},
     path::{Component, PathBuf},
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex,
     },
 };
 
 mod tauri_paths;
 
+use argon2::{
+    password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
+    Argon2,
+};
 use axum::{
     body::{to_bytes, Body, Bytes},
     extract::{OriginalUri, Path, State},
@@ -19,14 +23,17 @@ use axum::{
     Json, Router,
 };
 use mime_guess::from_path;
+use rand_core::OsRng;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use socket2::{Domain, Protocol, Socket, Type};
+use tauri::{menu::MenuBuilder, tray::TrayIconBuilder};
 use tauri::{AppHandle, Emitter, Manager, State as TauriState};
 use tauri_paths::{
     config_path, db_path, desktop_markdown_path, desktop_plugin_dir, desktop_sidecar_entry_path,
     resource_dir,
 };
+use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_shell::{
     process::{CommandChild, CommandEvent},
     ShellExt,
@@ -58,9 +65,16 @@ const DESKTOP_BACKEND_START_ATTEMPTS: usize = 3;
 const JUNBAN_BACKEND_SERVICE: &str = "junban-backend";
 const DESKTOP_SIDECAR_NAME: &str = "junban-node";
 const DESKTOP_RUNTIME_DESCRIPTOR_CHANGED_EVENT: &str = "junban:desktop-runtime-descriptor-changed";
+const MAIN_WINDOW_LABEL: &str = "main";
+const TRAY_SHOW_MENU_ID: &str = "junban-tray-show";
+const TRAY_QUIT_MENU_ID: &str = "junban-tray-quit";
+
+static TRAY_AVAILABLE: AtomicBool = AtomicBool::new(false);
+static CLOSE_TO_TRAY_ENABLED: AtomicBool = AtomicBool::new(true);
 
 #[derive(Clone)]
 struct RemoteWebState {
+    app: AppHandle,
     resource_dir: PathBuf,
     auth: Arc<Mutex<RemoteAuthState>>,
     desktop_backend: DesktopBackendManager,
@@ -770,11 +784,61 @@ async fn read_static_file(path: PathBuf) -> Option<Vec<u8>> {
     fs::read(path).await.ok()
 }
 
-fn hash_password(password: &str) -> String {
+fn legacy_sha256_password_hash(password: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(password.as_bytes());
     let digest = hasher.finalize();
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn hash_password(password: &str) -> Result<String, String> {
+    let salt = SaltString::generate(&mut OsRng);
+    Argon2::default()
+        .hash_password(password.as_bytes(), &salt)
+        .map(|hash| hash.to_string())
+        .map_err(|err| format!("Failed to hash remote access password: {err}"))
+}
+
+fn is_legacy_sha256_password_hash(stored_hash: &str) -> bool {
+    stored_hash.len() == 64 && stored_hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn password_hash_needs_upgrade(stored_hash: &str) -> bool {
+    is_legacy_sha256_password_hash(stored_hash)
+}
+
+fn verify_password(password: &str, stored_hash: &str) -> bool {
+    if let Ok(parsed_hash) = PasswordHash::new(stored_hash) {
+        return Argon2::default()
+            .verify_password(password.as_bytes(), &parsed_hash)
+            .is_ok();
+    }
+
+    is_legacy_sha256_password_hash(stored_hash)
+        && legacy_sha256_password_hash(password).eq_ignore_ascii_case(stored_hash)
+}
+
+async fn persist_remote_password_hash_upgrade(
+    app: &AppHandle,
+    previous_hash: &str,
+    upgraded_hash: String,
+) {
+    let mut config = match load_remote_config(app).await {
+        Ok(config) => config,
+        Err(err) => {
+            eprintln!("[remote-access] failed to read config for password hash upgrade: {err}");
+            return;
+        }
+    };
+
+    if config.password_hash.as_deref() != Some(previous_hash) {
+        return;
+    }
+
+    config.password_hash = Some(upgraded_hash);
+    if let Err(err) = save_remote_config(app, &config).await {
+        eprintln!("[remote-access] failed to persist password hash upgrade: {err}");
+    }
 }
 
 fn parse_session_cookie(headers: &HeaderMap) -> Option<String> {
@@ -1100,54 +1164,81 @@ async fn remote_session_login(
             .into_response();
     }
 
-    let Ok(mut auth) = state.auth.lock() else {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to lock remote session state",
-        )
-            .into_response();
-    };
+    let provided_password = payload.password.trim();
+    let (response, password_hash_upgrade) = {
+        let Ok(mut auth) = state.auth.lock() else {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to lock remote session state",
+            )
+                .into_response();
+        };
 
-    let current_cookie = parse_session_cookie(&headers);
-    if let Some(active_session_id) = auth.active_session_id.as_deref() {
-        if current_cookie.as_deref() == Some(active_session_id) {
-            let status = build_session_status(&auth, current_cookie.as_deref());
-            return build_json_response(&status, None);
+        let current_cookie = parse_session_cookie(&headers);
+        if let Some(active_session_id) = auth.active_session_id.as_deref() {
+            if current_cookie.as_deref() == Some(active_session_id) {
+                let status = build_session_status(&auth, current_cookie.as_deref());
+                return build_json_response(&status, None);
+            }
+            return (
+                StatusCode::CONFLICT,
+                "Another remote browser session is already connected",
+            )
+                .into_response();
         }
-        return (
-            StatusCode::CONFLICT,
-            "Another remote browser session is already connected",
-        )
-            .into_response();
-    }
 
-    if !auth.password_enabled {
-        let (status, set_cookie) = authorize_remote_session(&mut auth);
-        return build_json_response(&status, set_cookie);
-    }
+        if !auth.password_enabled {
+            let (status, set_cookie) = authorize_remote_session(&mut auth);
+            return build_json_response(&status, set_cookie);
+        }
 
-    let Some(expected_hash) = auth.password_hash.clone() else {
-        return (
-            StatusCode::UNAUTHORIZED,
-            "Password protection is not configured",
-        )
-            .into_response();
-    };
+        let Some(expected_hash) = auth.password_hash.clone() else {
+            return (
+                StatusCode::UNAUTHORIZED,
+                "Password protection is not configured",
+            )
+                .into_response();
+        };
 
-    let now = Instant::now();
-    if let Some(retry_after) = active_login_lockout_duration(&mut auth, now) {
-        return build_login_lockout_response(retry_after);
-    }
-
-    if hash_password(payload.password.trim()) != expected_hash {
-        if let Some(retry_after) = register_failed_login_attempt(&mut auth, now) {
+        let now = Instant::now();
+        if let Some(retry_after) = active_login_lockout_duration(&mut auth, now) {
             return build_login_lockout_response(retry_after);
         }
-        return (StatusCode::UNAUTHORIZED, "Incorrect password").into_response();
+
+        if !verify_password(provided_password, &expected_hash) {
+            if let Some(retry_after) = register_failed_login_attempt(&mut auth, now) {
+                return build_login_lockout_response(retry_after);
+            }
+            return (StatusCode::UNAUTHORIZED, "Incorrect password").into_response();
+        }
+
+        let upgraded_hash = if password_hash_needs_upgrade(&expected_hash) {
+            match hash_password(provided_password) {
+                Ok(upgraded_hash) => {
+                    auth.password_hash = Some(upgraded_hash.clone());
+                    Some(upgraded_hash)
+                }
+                Err(err) => {
+                    eprintln!("[remote-access] {err}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
+        let (status, set_cookie) = authorize_remote_session(&mut auth);
+        (
+            build_json_response(&status, set_cookie),
+            upgraded_hash.map(|upgraded_hash| (expected_hash, upgraded_hash)),
+        )
+    };
+
+    if let Some((previous_hash, upgraded_hash)) = password_hash_upgrade {
+        persist_remote_password_hash_upgrade(&state.app, &previous_hash, upgraded_hash).await;
     }
 
-    let (status, set_cookie) = authorize_remote_session(&mut auth);
-    build_json_response(&status, set_cookie)
+    response
 }
 
 async fn proxy_remote_api(
@@ -1245,6 +1336,7 @@ async fn start_remote_server_internal(
 
     let config = load_remote_config(&app).await?;
     let state = RemoteWebState {
+        app: app.clone(),
         resource_dir: resource_dir(&app)?,
         auth: Arc::new(Mutex::new(RemoteAuthState {
             password_enabled: config.password_enabled,
@@ -1334,6 +1426,56 @@ fn desktop_runtime_descriptor(
 }
 
 #[tauri::command]
+fn send_native_notification(app: AppHandle, title: String, body: String) -> Result<(), String> {
+    app.notification()
+        .builder()
+        .title(title)
+        .body(body)
+        .show()
+        .map_err(|err| format!("Failed to send notification: {err}"))
+}
+
+#[tauri::command]
+fn set_close_to_tray_enabled(enabled: bool) {
+    CLOSE_TO_TRAY_ENABLED.store(enabled, Ordering::SeqCst);
+}
+
+fn show_main_window(app: &AppHandle) {
+    let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
+        return;
+    };
+
+    let _ = window.show();
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+}
+
+fn setup_tray(app: &mut tauri::App) -> tauri::Result<()> {
+    let menu = MenuBuilder::new(app)
+        .text(TRAY_SHOW_MENU_ID, "Show Junban")
+        .separator()
+        .text(TRAY_QUIT_MENU_ID, "Quit Junban")
+        .build()?;
+
+    let mut tray = TrayIconBuilder::new()
+        .menu(&menu)
+        .show_menu_on_left_click(true)
+        .tooltip("Junban")
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            TRAY_SHOW_MENU_ID => show_main_window(app),
+            TRAY_QUIT_MENU_ID => app.exit(0),
+            _ => {}
+        });
+
+    if let Some(icon) = app.default_window_icon().cloned() {
+        tray = tray.icon(icon);
+    }
+
+    tray.build(app)?;
+    Ok(())
+}
+
+#[tauri::command]
 fn remote_server_status(manager: TauriState<RemoteServerManager>) -> RemoteServerStatus {
     let guard = manager
         .inner
@@ -1373,7 +1515,7 @@ async fn remote_server_update_config(
             .map(str::trim)
             .filter(|value| !value.is_empty())
         {
-            config.password_hash = Some(hash_password(next_password));
+            config.password_hash = Some(hash_password(next_password)?);
         } else if config.password_hash.is_none() {
             return Err("Set a password before enabling password protection".into());
         }
@@ -1451,6 +1593,8 @@ pub fn run() {
         .manage(RemoteServerManager::default())
         .invoke_handler(tauri::generate_handler![
             desktop_runtime_descriptor,
+            send_native_notification,
+            set_close_to_tray_enabled,
             remote_server_status,
             remote_server_get_config,
             remote_server_update_config,
@@ -1458,6 +1602,11 @@ pub fn run() {
             remote_server_stop
         ])
         .setup(|app| {
+            match setup_tray(app) {
+                Ok(()) => TRAY_AVAILABLE.store(true, Ordering::SeqCst),
+                Err(err) => eprintln!("[tray] setup failed: {err}"),
+            }
+
             if !tauri::is_dev() {
                 let manager = DesktopBackendManager {
                     inner: app.state::<DesktopBackendManager>().inner.clone(),
@@ -1488,7 +1637,25 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("Failed to build Junban.")
-        .run(|_app, _event| {});
+        .run(|app, event| {
+            if let tauri::RunEvent::WindowEvent { label, event, .. } = event {
+                if label == MAIN_WINDOW_LABEL {
+                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                        if !TRAY_AVAILABLE.load(Ordering::SeqCst)
+                            || !CLOSE_TO_TRAY_ENABLED.load(Ordering::SeqCst)
+                        {
+                            return;
+                        }
+
+                        api.prevent_close();
+
+                        if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+                            let _ = window.hide();
+                        }
+                    }
+                }
+            }
+        });
 }
 
 #[cfg(test)]
@@ -1499,11 +1666,12 @@ mod tests {
         active_login_lockout_duration, authorize_remote_session, bind_remote_server_listeners,
         build_desktop_runtime_descriptor, build_remote_api_proxy_target, build_session_status,
         build_status, build_unready_desktop_runtime_descriptor, default_remote_config,
-        ensure_remote_access_backend_ready, is_expected_desktop_backend_response,
-        is_same_origin_remote_post, parse_session_cookie, read_remote_api_proxy_body,
-        read_remote_session_status, register_failed_login_attempt, remote_server_bind_addrs,
-        should_redirect_remote_path_to_root, RemoteAuthState, JUNBAN_BACKEND_SERVICE,
-        REMOTE_API_PROXY_MAX_BODY_BYTES,
+        ensure_remote_access_backend_ready, hash_password, is_expected_desktop_backend_response,
+        is_same_origin_remote_post, legacy_sha256_password_hash, parse_session_cookie,
+        password_hash_needs_upgrade, read_remote_api_proxy_body, read_remote_session_status,
+        register_failed_login_attempt, remote_server_bind_addrs,
+        should_redirect_remote_path_to_root, verify_password, RemoteAuthState,
+        JUNBAN_BACKEND_SERVICE, REMOTE_API_PROXY_MAX_BODY_BYTES,
     };
     use axum::{
         body::Body,
@@ -1773,6 +1941,30 @@ mod tests {
         assert!(!status.session_locked);
         assert!(auth.active_session_id.is_some());
         assert!(set_cookie.is_some());
+    }
+
+    #[test]
+    fn remote_password_hash_uses_salted_argon2() {
+        let hash = hash_password("correct horse battery staple")
+            .expect("argon2 password hash should be generated");
+
+        assert!(hash.starts_with("$argon2"));
+        assert_ne!(
+            hash,
+            legacy_sha256_password_hash("correct horse battery staple")
+        );
+        assert!(verify_password("correct horse battery staple", &hash));
+        assert!(!verify_password("wrong password", &hash));
+        assert!(!password_hash_needs_upgrade(&hash));
+    }
+
+    #[test]
+    fn remote_password_verifier_accepts_legacy_sha256_for_migration() {
+        let hash = legacy_sha256_password_hash("legacy password");
+
+        assert!(verify_password("legacy password", &hash));
+        assert!(!verify_password("wrong password", &hash));
+        assert!(password_hash_needs_upgrade(&hash));
     }
 
     #[test]

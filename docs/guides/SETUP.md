@@ -7,7 +7,7 @@ Step-by-step guide to get Junban running on your machine.
 | Tool    | Version | Install                                               |
 | ------- | ------- | ----------------------------------------------------- |
 | Node.js | 22+     | [nodejs.org](https://nodejs.org/) or `nvm install 22` |
-| pnpm    | 10+     | `npm install -g pnpm` or `corepack enable`            |
+| pnpm    | 11.1.1  | `corepack enable && corepack prepare pnpm@11.1.1 --activate` |
 | Git     | 2.x     | [git-scm.com](https://git-scm.com/)                   |
 
 ### Optional (for desktop app)
@@ -32,6 +32,7 @@ cd Junban
 
 ```bash
 corepack enable
+corepack prepare pnpm@11.1.1 --activate
 pnpm install
 ```
 
@@ -50,7 +51,7 @@ This helper does the common first-run setup for you:
 If you prefer a single command from a fresh machine:
 
 ```bash
-git clone https://github.com/Artificial-Source/Junban.git && cd Junban && corepack enable && pnpm install && pnpm setup:dev && pnpm dev
+git clone https://github.com/Artificial-Source/Junban.git && cd Junban && corepack enable && corepack prepare pnpm@11.1.1 --activate && pnpm install && pnpm setup:dev && pnpm dev
 ```
 
 ### 4. Configure Environment Manually (Optional)

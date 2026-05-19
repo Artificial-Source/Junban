@@ -17,8 +17,9 @@ export function Toast({ message, actionLabel, onAction, onDismiss, duration = 50
 
   return (
     <div
-      role="alert"
-      aria-live="assertive"
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
       className="fixed bottom-[calc(var(--height-bottom-nav)+1rem)] md:bottom-16 left-1/2 z-50 flex items-center gap-3 px-4 py-2.5 bg-on-surface text-surface rounded-lg shadow-lg text-sm animate-toast-in"
     >
       <span>{message}</span>

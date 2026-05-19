@@ -1,8 +1,23 @@
-import { useState, useCallback, memo } from "react";
+import { useState, useCallback, memo, useId } from "react";
+import type { ComponentProps } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import type { Components } from "react-markdown";
+import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 import { Check, Copy, ChevronDown, ChevronRight } from "lucide-react";
+
+const markdownSanitizeSchema = {
+  ...defaultSchema,
+  tagNames: Array.from(new Set([...(defaultSchema.tagNames ?? []), "details", "summary"])),
+  protocols: {
+    ...defaultSchema.protocols,
+    href: [...(defaultSchema.protocols?.href ?? []), "junban"],
+  },
+};
+
+const rehypePlugins: ComponentProps<typeof ReactMarkdown>["rehypePlugins"] = [
+  [rehypeSanitize, markdownSanitizeSchema],
+];
 
 export const MarkdownMessage = memo(function MarkdownMessage({
   content,
@@ -15,6 +30,7 @@ export const MarkdownMessage = memo(function MarkdownMessage({
   return (
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}
+      rehypePlugins={rehypePlugins}
       components={components}
       urlTransform={(url) => (url.startsWith("junban://task/") ? url : defaultUrlTransform(url))}
     >
@@ -36,6 +52,7 @@ function CopyCodeButton({ code }: { code: string }) {
   return (
     <button
       onClick={handleCopy}
+      aria-label="Copy code"
       className="absolute top-2 right-2 p-1 rounded-md bg-surface-secondary/80 text-on-surface-muted hover:text-on-surface hover:bg-surface-secondary opacity-0 group-hover/code:opacity-100 transition-opacity"
       title="Copy code"
     >
@@ -52,17 +69,24 @@ function CollapsibleDetails({
   summary: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const contentId = useId();
 
   return (
     <div className="my-2 border border-border rounded-lg overflow-hidden">
       <button
         onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        aria-controls={contentId}
         className="flex items-center gap-1.5 w-full px-3 py-2 text-sm font-medium text-on-surface-secondary bg-surface-secondary/50 hover:bg-surface-secondary transition-colors text-left"
       >
         {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
         {summary}
       </button>
-      {open && <div className="px-3 py-2 text-sm">{children}</div>}
+      {open && (
+        <div id={contentId} className="px-3 py-2 text-sm">
+          {children}
+        </div>
+      )}
     </div>
   );
 }
@@ -158,10 +182,10 @@ function createMarkdownComponents(onSelectTask?: (taskId: string) => void): Comp
           {...props}
           href={href}
           target="_blank"
-          rel="noreferrer noopener"
+          rel="noopener noreferrer"
           className="text-accent underline underline-offset-2"
         >
-          {children}
+          {children} <span className="sr-only">(opens in a new tab)</span>
         </a>
       );
     },

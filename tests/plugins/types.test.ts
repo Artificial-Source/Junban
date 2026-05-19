@@ -36,6 +36,15 @@ describe("PluginManifest schema", () => {
     expect(result.keywords).toEqual(["timer", "productivity"]);
   });
 
+  it("rejects unknown permissions", () => {
+    expect(() =>
+      PluginManifest.parse({
+        ...validManifest,
+        permissions: ["task:read", "tasks:write"],
+      }),
+    ).toThrow();
+  });
+
   it("rejects id with uppercase", () => {
     expect(() =>
       PluginManifest.parse({ ...validManifest, id: "My-Plugin" }),

@@ -16,6 +16,6 @@ export async function deleteTask(id: string, services: AppServices, options?: De
   if (options?.json) {
     console.log(JSON.stringify({ deleted: true, id: task.id, title: task.title }, null, 2));
   } else {
-    console.log(` Deleted: ${task.title} [${task.id.slice(0, 8)}]`);
+    console.log(`Deleted: ${task.title} [${task.id.slice(0, 8)}]`);
   }
 }

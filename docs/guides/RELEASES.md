@@ -6,7 +6,7 @@ This guide describes how Junban desktop releases, in-app updates, changelog entr
 
 - Linux desktop installers are published on the GitHub Releases page.
 - Linux users can download and run `scripts/install-linux.sh` from the raw GitHub URL to install the latest `.deb` on Debian/Ubuntu or the latest AppImage elsewhere. The `.deb` path may ask for `sudo`; the AppImage path installs under the user's home directory without `sudo`; interactive runs can also offer to install CLI tools.
-- GitHub Releases include `junban-cli.tgz`, a separate CLI package tarball that can be installed with `npm install -g https://github.com/Artificial-Source/Junban/releases/latest/download/junban-cli.tgz` without an npm account or npm registry publish. Desktop packages do not install that shell command by themselves; the Linux helper installs it only when the user chooses the CLI tools option or passes `--with-cli`.
+- GitHub Releases include `junban-cli.tgz`, a separate CLI package tarball that can be installed with `pnpm dlx https://github.com/Artificial-Source/Junban/releases/latest/download/junban-cli.tgz` without an npm account or npm registry publish. Desktop packages do not install that shell command by themselves; the Linux helper installs it only when the user chooses the CLI tools option or passes `--with-cli`.
 - Tauri update metadata is served from `releases/latest/download/latest.json`.
 - The desktop app checks that metadata from `Settings -> About`.
 - When an update is available, the app can download, install, and relaunch itself.
@@ -76,12 +76,12 @@ This guide describes how Junban desktop releases, in-app updates, changelog entr
 
 - `CI` runs on pushes to `developer` and `main`, and on pull requests targeting those branches.
 - The required quality gate is `Lint, Typecheck, Test & Packaging Smoke`.
-- Normal CI now runs `pnpm build`, `pnpm tauri:prepare-sidecar`, and `pnpm tauri:validate-sidecar` so pull requests fail before merge if the packaged desktop sidecar cannot be staged correctly.
+- Normal CI now runs `pnpm build`, `pnpm tauri:prepare-sidecar`, and `pnpm tauri:validate-sidecar` with the pinned pnpm version from `package.json` so pull requests fail before merge if the packaged desktop sidecar cannot be staged correctly.
 - `pnpm build` also runs `pnpm build:cli`, which emits the npm CLI package output under `dist-node/` without sharing Vite's frontend `dist/` directory.
 - Local `pnpm tauri:build` runs the same sidecar validation before Tauri bundles desktop artifacts.
 - Current CI does not run GitHub Dependency Review, Playwright E2E, Playwright performance, or bundle-budget gates. Treat those as targeted/manual checks until explicit jobs are added; `pnpm check` includes coverage-gated Vitest and focused axe component smoke tests, and `pnpm audit --audit-level=moderate` is the current local dependency-audit command.
 - `Release` can run from a pushed tag or manual dispatch, but it only proceeds when the tag resolves to a commit already present on `main`.
-- `Release` builds `junban-cli.tgz` with `npm pack`, smoke-tests a global install from the tarball, uploads it to the draft release, and verifies the draft release includes that CLI asset alongside `.deb`, AppImage, and `latest.json` assets before publishing.
+- `Release` builds `junban-cli.tgz` with `pnpm pack`, smoke-tests a global install from the tarball, uploads it to the draft release, and verifies the draft release includes that CLI asset alongside `.deb`, AppImage, and `latest.json` assets before publishing.
 - `Release` also verifies package metadata still says `Junban` and blocks stale visible `ASF Junban` Linux installer asset names.
 
 ## Current Limits
@@ -100,6 +100,8 @@ This guide describes how Junban desktop releases, in-app updates, changelog entr
 - Create, edit, complete, delete, and export real tasks using the packaged app.
 - Verify data still exists after restart.
 - Verify an upgrade from the previous packaged release keeps the existing AppData database without manual migration steps.
-- If packaging/runtime code changed, run `pnpm tauri:prepare-sidecar && pnpm tauri:validate-sidecar` before tagging and confirm CI passed the same smoke validation. The validation smoke now covers both a fresh packaged startup and a legacy schemaful AppData-style database that lacks `__drizzle_migrations`, so the upgrade path stays exercised alongside the clean-install path.
+- If packaging/runtime code changed, run `pnpm tauri:prepare-sidecar && pnpm tauri:validate-sidecar` before tagging and confirm CI passed the same smoke validation. The sidecar prepare step restores root development dependencies after staging production dependencies so later build/test commands in the same workspace still work. The validation smoke now covers both a fresh packaged startup and a legacy schemaful AppData-style database that lacks `__drizzle_migrations`, so the upgrade path stays exercised alongside the clean-install path.
+- When desktop tray or native-notification behavior changes, smoke-test a packaged app on a real desktop session: confirm tray creation failure does not block startup, close-to-tray only happens when a tray is available and the setting is enabled, disabling the setting lets window close fully quit, the tray menu can restore/quit, and the Settings notification test reaches the OS notification bridge.
+- If remote access password handling changes, verify both a new Argon2 password config and one successful login from a legacy SHA-256 config before tagging.
 - Test one release-to-release in-app update on a real install.
 - Review `CHANGELOG.md` before every tagged release.

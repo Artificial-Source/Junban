@@ -85,11 +85,49 @@ describe("parseTask", () => {
     expect(result.dueTime).toBe(false);
   });
 
-  it("extracts date with time", () => {
-    const result = parseTask("meeting tomorrow at 3pm");
-    expect(result.title).toBe("meeting");
+  it.each([
+    ["meeting tomorrow at 3pm", "meeting", 15, 0],
+    ["get milk 3pm tomorrow", "get milk", 15, 0],
+    ["get milk tomorrow 3pm", "get milk", 15, 0],
+    ["get milk at 3pm tomorrow", "get milk", 15, 0],
+    ["get milk by 3pm tomorrow", "get milk", 15, 0],
+    ["get milk tomorrow by 3pm", "get milk", 15, 0],
+    ["get milk 15:00 tomorrow", "get milk", 15, 0],
+    ["get milk tomorrow 15:00", "get milk", 15, 0],
+    ["get milk tomorrow 3:30pm", "get milk", 15, 30],
+    ["get milk 3:30pm tomorrow", "get milk", 15, 30],
+    ["get milk tom 3pm", "get milk", 15, 0],
+    ["get milk 3pm tom", "get milk", 15, 0],
+    ["get milk tom at 3pm", "get milk", 15, 0],
+    ["get milk tom by 3pm", "get milk", 15, 0],
+    ["get milk at 3pm tom", "get milk", 15, 0],
+    ["get milk next friday by 3:30pm", "get milk", 15, 30],
+  ])(
+    "extracts due time from common phrasing: %s",
+    (input, expectedTitle, expectedHour, expectedMinute) => {
+      const result = parseTask(input);
+      expect(result.title).toBe(expectedTitle);
+      expect(result.dueDate).not.toBeNull();
+      expect(result.dueDate!.getHours()).toBe(expectedHour);
+      expect(result.dueDate!.getMinutes()).toBe(expectedMinute);
+      expect(result.dueTime).toBe(true);
+    },
+  );
+
+  it.each([
+    "get milk p1 #errand +home 3pm tomorrow",
+    "get milk 3pm tomorrow p1 #errand +home",
+    "get milk tomorrow p1 3pm #errand +home",
+    "get milk #errand 3pm tomorrow p1 +home",
+  ])("extracts due time when metadata appears around it: %s", (input) => {
+    const result = parseTask(input);
+    expect(result.title).toBe("get milk");
+    expect(result.priority).toBe(1);
+    expect(result.tags).toEqual(["errand"]);
+    expect(result.project).toBe("home");
     expect(result.dueDate).not.toBeNull();
     expect(result.dueDate!.getHours()).toBe(15);
+    expect(result.dueDate!.getMinutes()).toBe(0);
     expect(result.dueTime).toBe(true);
   });
 

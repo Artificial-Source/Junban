@@ -155,12 +155,24 @@ export function parseDate(input: string, referenceDate?: Date): ParsedDate | nul
   if (results.length === 0) return null;
 
   const result = results[0];
-  const hasTime = result.start.isCertain("hour");
+  let date = result.start.date();
+  let hasTime = result.start.isCertain("hour");
+  let expandedMatchLength = result.text.length;
+
+  // chrono splits phrases like "tomorrow by 3pm" into separate date and time matches.
+  const nextResult = results[1];
+  if (!hasTime && nextResult && shouldCombineDateAndTime(result, nextResult, expanded)) {
+    const time = nextResult.start.date();
+    date = new Date(date);
+    date.setHours(time.getHours(), time.getMinutes(), time.getSeconds(), time.getMilliseconds());
+    hasTime = true;
+    expandedMatchLength = nextResult.index + nextResult.text.length - result.index;
+  }
 
   // Map the matched range back to the original input (shorthands may differ in length)
   const originalText = input.substring(
     result.index,
-    result.index + findOriginalLength(input, expanded, result.index, result.text.length),
+    result.index + findOriginalLength(input, expanded, result.index, expandedMatchLength),
   );
 
   const matchedText = collapseSingleTokenShorthandMatch(
@@ -168,10 +180,28 @@ export function parseDate(input: string, referenceDate?: Date): ParsedDate | nul
   );
 
   return {
-    date: result.start.date(),
+    date,
     hasTime,
     text: matchedText,
   };
+}
+
+function shouldCombineDateAndTime(
+  dateResult: chrono.ParsedResult,
+  timeResult: chrono.ParsedResult,
+  expanded: string,
+): boolean {
+  if (!timeResult.start.isCertain("hour")) return false;
+  if (
+    timeResult.start.isCertain("day") ||
+    timeResult.start.isCertain("month") ||
+    timeResult.start.isCertain("year")
+  ) {
+    return false;
+  }
+
+  const between = expanded.slice(dateResult.index + dateResult.text.length, timeResult.index);
+  return /^\s*(?:[,;]\s*)?(?:by|at|before)?\s*$/i.test(between);
 }
 
 /** Find the length of the original text that corresponds to an expanded match. */

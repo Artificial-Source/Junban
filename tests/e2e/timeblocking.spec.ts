@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { setupPage, localDateKey } from "./helpers";
+import { clickSidebarItemAndWait, setupPage, localDateKey } from "./helpers";
 
 const TB_PERMISSIONS = [
   "task:read",
@@ -28,11 +28,11 @@ test.describe("Timeblocking Plugin", () => {
   });
 
   test("navigates to timeblocking view", async ({ page }) => {
-    const tbButton = page.getByRole("button", { name: /Timeblocking/i });
-    await tbButton.click();
-
     // Wait for the view to render (lazy-loaded via proxy)
-    await expect(page.getByTestId("view-mode-selector")).toBeVisible({ timeout: 15000 });
+    await clickSidebarItemAndWait(
+      page.getByRole("button", { name: /Timeblocking/i }),
+      page.getByTestId("view-mode-selector"),
+    );
     // Use locator scoped to main content to avoid matching sidebar "Today" nav
     await expect(
       page.locator("#main-content").getByRole("button", { name: "Today" }),
@@ -41,9 +41,10 @@ test.describe("Timeblocking Plugin", () => {
   });
 
   test("renders timeline column for today", async ({ page }) => {
-    const tbButton = page.getByRole("button", { name: /Timeblocking/i });
-    await tbButton.click();
-    await expect(page.getByTestId("view-mode-selector")).toBeVisible({ timeout: 15000 });
+    await clickSidebarItemAndWait(
+      page.getByRole("button", { name: /Timeblocking/i }),
+      page.getByTestId("view-mode-selector"),
+    );
 
     // Timeline column for today should be rendered
     const today = localDateKey();
@@ -52,9 +53,10 @@ test.describe("Timeblocking Plugin", () => {
   });
 
   test("switches between day and week views", async ({ page }) => {
-    const tbButton = page.getByRole("button", { name: /Timeblocking/i });
-    await tbButton.click();
-    await expect(page.getByTestId("view-mode-selector")).toBeVisible({ timeout: 15000 });
+    await clickSidebarItemAndWait(
+      page.getByRole("button", { name: /Timeblocking/i }),
+      page.getByTestId("view-mode-selector"),
+    );
 
     // Default is day view (1 column)
     await expect(page.getByTestId("view-mode-1")).toBeVisible();
@@ -73,9 +75,10 @@ test.describe("Timeblocking Plugin", () => {
   });
 
   test("navigates dates with arrows", async ({ page }) => {
-    const tbButton = page.getByRole("button", { name: /Timeblocking/i });
-    await tbButton.click();
-    await expect(page.getByTestId("view-mode-selector")).toBeVisible({ timeout: 15000 });
+    await clickSidebarItemAndWait(
+      page.getByRole("button", { name: /Timeblocking/i }),
+      page.getByTestId("view-mode-selector"),
+    );
 
     // Note the current date label
     const dateLabel = page.getByTestId("date-range-label");
@@ -92,9 +95,10 @@ test.describe("Timeblocking Plugin", () => {
   });
 
   test("shows view mode buttons and 3D/5D views work", async ({ page }) => {
-    const tbButton = page.getByRole("button", { name: /Timeblocking/i });
-    await tbButton.click();
-    await expect(page.getByTestId("view-mode-selector")).toBeVisible({ timeout: 15000 });
+    await clickSidebarItemAndWait(
+      page.getByRole("button", { name: /Timeblocking/i }),
+      page.getByTestId("view-mode-selector"),
+    );
 
     // Click 3D button
     await page.getByTestId("view-mode-3").click();
@@ -109,9 +113,10 @@ test.describe("Timeblocking Plugin", () => {
   });
 
   test("has settings popover accessible from header", async ({ page }) => {
-    const tbButton = page.getByRole("button", { name: /Timeblocking/i });
-    await tbButton.click();
-    await expect(page.getByTestId("view-mode-selector")).toBeVisible({ timeout: 15000 });
+    await clickSidebarItemAndWait(
+      page.getByRole("button", { name: /Timeblocking/i }),
+      page.getByTestId("view-mode-selector"),
+    );
 
     // Click settings gear
     await page.getByTestId("tb-settings-trigger").click();
@@ -125,9 +130,10 @@ test.describe("Timeblocking Plugin", () => {
   });
 
   test("sidebar toggle works", async ({ page }) => {
-    const tbButton = page.getByRole("button", { name: /Timeblocking/i });
-    await tbButton.click();
-    await expect(page.getByTestId("view-mode-selector")).toBeVisible({ timeout: 15000 });
+    await clickSidebarItemAndWait(
+      page.getByRole("button", { name: /Timeblocking/i }),
+      page.getByTestId("view-mode-selector"),
+    );
 
     // Sidebar should be visible initially
     const toggle = page.getByTestId("sidebar-toggle");

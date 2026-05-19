@@ -51,6 +51,13 @@ describe("ContextMenu", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("closes on Escape key from focused menu content", () => {
+    const onClose = vi.fn();
+    renderMenu(baseItems, onClose);
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("closes on outside click", () => {
     const onClose = vi.fn();
     renderMenu(baseItems, onClose);

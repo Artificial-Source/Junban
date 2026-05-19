@@ -155,6 +155,32 @@ describe("Chat Persistence", () => {
     expect(manager.getSession()).toBeNull();
   });
 
+  it("does not persist memory-extraction meta messages", async () => {
+    const { taskService, projectService, storage } = createTestServices();
+    const executor = createMockExecutor([{ content: "nothing to remember" }]);
+    const toolRegistry = createToolRegistry();
+    const session = new ChatSession(
+      executor,
+      { taskService, projectService },
+      { role: "system", content: "You are helpful." },
+      { queries: storage, toolRegistry },
+    );
+
+    session.addUserMessage("I prefer morning planning.");
+    session.addUserMessage("Please remember that.");
+
+    await session.extractMemories();
+
+    const rows = storage.listChatMessages(session.sessionId);
+    expect(rows).toHaveLength(2);
+    expect(rows.every((row) => row.role === "user")).toBe(true);
+    expect(rows.some((row) => row.content.includes("Review this conversation"))).toBe(false);
+    expect(rows.some((row) => row.content === "nothing to remember")).toBe(false);
+    expect(session.getMessages().some((message) => message.content === "nothing to remember")).toBe(
+      false,
+    );
+  });
+
   it("returns null when no session to restore", () => {
     const { taskService, projectService, storage } = createTestServices();
     const executor = createMockExecutor([]);

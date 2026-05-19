@@ -10,6 +10,11 @@ function makeParsed(overrides: Partial<ParsedTask> = {}): ParsedTask {
     project: null,
     dueDate: null,
     dueTime: false,
+    recurrence: null,
+    estimatedMinutes: null,
+    deadline: null,
+    isSomeday: false,
+    dreadLevel: null,
     ...overrides,
   };
 }

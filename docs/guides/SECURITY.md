@@ -34,7 +34,7 @@ Junban is a local-first application. By default, no data leaves the user's machi
 
 | Surface | Threat | Mitigation |
 |---------|--------|------------|
-| Plugin system | Arbitrary code execution | Built-ins only by default; community code execution is disabled unless explicitly opted into for trusted local development |
+| Plugin system | Arbitrary code execution | Built-ins only by default; community code execution is disabled unless explicitly opted into for trusted local development; plugin AI tool contexts are permission-scoped at execution time |
 | Plugin registry | Supply malicious plugin | Manual review, signature verification (future) |
 | Natural language parser | Input injection | Parser produces structured data, no eval |
 | SQLite database | SQL injection | Drizzle ORM parameterized queries |
@@ -95,6 +95,7 @@ The legacy community sandbox, when explicitly enabled, runs in a restricted Java
 | Plugin storage | `storage` | Isolated key-value store per plugin |
 | Plugin settings | `settings` | Defined in manifest, managed by Junban |
 | HTTP requests | `network` | Prompted per-domain, user must approve |
+| Register AI tools | `ai:tools` plus any data permissions used by the tool | Tool execution re-checks task/project/tag read/write permissions and does not expose raw storage |
 
 ### What Plugins CANNOT Access
 
@@ -141,6 +142,12 @@ function createTaskAPI(pluginId: string, permissions: string[]) {
 ```
 
 Plugins receive a proxy object with only the methods their permissions allow. Attempting to access unauthorized APIs throws a `PermissionError`.
+
+Plugin-registered AI tools use the same permission model when the AI runtime or MCP bridge executes them. A plugin can register a tool with `ai:tools`, but calls from that tool into task/project/tag services are checked again against the plugin's approved `*:read` and `*:write` permissions. Raw storage and stats services are not passed into plugin AI tool contexts.
+
+## Markdown Rendering
+
+Task descriptions and AI messages render through `react-markdown` without `rehype-raw`, so raw HTML is not executed. The Markdown pipeline also applies `rehype-sanitize` with a small schema extension for Junban task deep links (`junban://task/<id>`). Unsafe protocols such as `javascript:` are stripped before link rendering, and external links open with `rel="noopener noreferrer"`.
 
 ## Data Privacy
 
@@ -190,6 +197,7 @@ Packaged desktop builds can optionally expose a personal remote-access web UI. T
 - **Trusted-network feature**: it is intended for LAN or overlay-network use such as Tailscale, not direct public-internet exposure.
 - **Single active browser session**: only one remote browser can hold the live session at a time. To switch devices, the user must stop and restart remote access from the desktop app.
 - **Optional password gate**: users can require a password before the first browser session is authorized.
+- **Password hashing**: new remote-access passwords are stored as salted Argon2 PHC strings. Legacy unsalted SHA-256 hashes remain verifiable for migration and are upgraded after a successful login when the config file still contains the old hash.
 - **Local mutation guard**: while remote access is running, local desktop write actions are blocked so the desktop UI does not race the remote browser for changes.
 
 ### What the built-in protections do
@@ -197,6 +205,7 @@ Packaged desktop builds can optionally expose a personal remote-access web UI. T
 | Control | Purpose |
 |---------|---------|
 | Optional password | Prevents opportunistic access on a trusted network when enabled |
+| Salted Argon2 password hash | Reduces offline cracking risk if the desktop remote-access config is read from disk |
 | Session cookie after login | Keeps the authorized browser connected without re-entering the password on every request |
 | Single-session claim/lock | Prevents multiple remote browsers from mutating the same live desktop session |
 | Desktop mutation lock | Keeps local desktop edits, quick capture, and imports from writing while the remote browser is active |
@@ -207,6 +216,10 @@ Packaged desktop builds can optionally expose a personal remote-access web UI. T
 - Do **not** expose the built-in remote-access port directly to the public internet.
 - Turn on password protection when the feature is enabled anywhere beyond a tightly controlled local network.
 - If you suspect the wrong browser has access, stop remote access from the desktop app and start it again before reconnecting.
+
+## Desktop Tauri Capability Scope
+
+Packaged desktop builds keep Tauri shell access limited to `shell:allow-open`; arbitrary shell spawn/execute/kill permissions are not part of the default capability set. File-system permissions are scoped to the app data path plus user-selected document/download destinations and cover the operations the frontend currently uses (`exists`, read/write file, write text file, and mkdir). Capability changes should be validated with `pnpm tauri:prepare-sidecar && pnpm tauri:validate-sidecar` and a packaged smoke test.
 
 ### Future: Sync Security
 
@@ -238,7 +251,7 @@ Junban uses a minimal dependency set. Each dependency was chosen intentionally:
 
 - **Lock file committed**: `pnpm-lock.yaml` is committed to ensure reproducible installs
 - **No post-install scripts**: Dependencies with install scripts are reviewed
-- **Regular audits**: `pnpm audit` run as part of CI
+- **Regular audits**: run `pnpm audit --audit-level=moderate` during release prep; CI dependency-audit gating is not wired yet
 - **Minimal production deps**: Dev tools are devDependencies, not bundled
 
 ## Reporting Vulnerabilities

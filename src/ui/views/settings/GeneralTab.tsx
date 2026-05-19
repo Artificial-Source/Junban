@@ -1,5 +1,6 @@
 import { useGeneralSettings } from "../../context/SettingsContext.js";
 import { DateTimeSection } from "./general/DateTimeSection.js";
+import { DesktopSection } from "./general/DesktopSection.js";
 import { TaskDefaultsSection } from "./general/TaskDefaultsSection.js";
 
 export function GeneralTab() {
@@ -16,6 +17,7 @@ export function GeneralTab() {
         </p>
       </div>
 
+      <DesktopSection />
       <DateTimeSection />
       <TaskDefaultsSection />
     </div>

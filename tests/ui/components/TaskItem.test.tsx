@@ -118,6 +118,15 @@ describe("TaskItem", () => {
     expect(dateEls.length).toBeGreaterThanOrEqual(1);
   });
 
+  it("shows due time when present", () => {
+    const task = makeTask({
+      dueDate: new Date("2026-03-01T15:00:00").toISOString(),
+      dueTime: true,
+    });
+    render(<TaskItem {...defaultProps} task={task} />);
+    expect(screen.getByText("3:00 PM")).toBeTruthy();
+  });
+
   it("shows overdue styling for past due dates", () => {
     const task = makeTask({ dueDate: "2020-01-01T00:00:00.000Z" });
     const { container } = render(<TaskItem {...defaultProps} task={task} />);

@@ -47,7 +47,7 @@ To install the desktop app and `junban` CLI tools in one run, pass `--with-cli`:
 curl -fsSL https://raw.githubusercontent.com/Artificial-Source/Junban/main/scripts/install-linux.sh | sh -s -- --with-cli
 ```
 
-The CLI tools option installs the `junban-cli.tgz` GitHub Release asset with `npm install -g`, so it requires Node 22+ and npm. Non-interactive runs skip the CLI prompt unless you pass `--with-cli` or set `JUNBAN_INSTALL_CLI=1`; pass `--no-cli` or set `JUNBAN_INSTALL_CLI=0` to suppress the prompt.
+The CLI tools option installs the `junban-cli.tgz` GitHub Release asset with `pnpm dlx`, so it requires Node 22+ and npm. Non-interactive runs skip the CLI prompt unless you pass `--with-cli` or set `JUNBAN_INSTALL_CLI=1`; pass `--no-cli` or set `JUNBAN_INSTALL_CLI=0` to suppress the prompt.
 
 ### Option B: Run from source (developer and power-user path)
 
@@ -86,7 +86,7 @@ The CLI tools option installs the `junban-cli.tgz` GitHub Release asset with `np
 Desktop packages do not add `junban` to your shell `PATH` by themselves. On Linux, the helper can install the CLI tools alongside the desktop app when you pass `--with-cli` or answer yes to the prompt. You can also install the standalone user CLI from the GitHub release package tarball with:
 
 ```bash
-npm install -g https://github.com/Artificial-Source/Junban/releases/latest/download/junban-cli.tgz
+pnpm dlx https://github.com/Artificial-Source/Junban/releases/latest/download/junban-cli.tgz
 junban --help
 ```
 
@@ -95,7 +95,7 @@ This uses the `npm` command as the installer, but it does not require an npm acc
 If the package is later published to the npm registry, the shorter install also works:
 
 ```bash
-npm install -g asf-junban
+pnpm dlx asf-junban
 ```
 
 The CLI uses the Node environment defaults unless you pass overrides such as `DB_PATH`, `STORAGE_MODE`, or `MARKDOWN_PATH`. To use the same SQLite database as a packaged desktop app, open `Settings -> Data -> Storage` in the app, copy the database path, and run:

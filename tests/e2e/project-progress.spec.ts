@@ -1,5 +1,11 @@
 import { test, expect } from "@playwright/test";
-import { setupPage, createTaskViaApi, createProjectViaApi, completeTaskViaApi } from "./helpers.js";
+import {
+  clickSidebarItemAndWait,
+  setupPage,
+  createTaskViaApi,
+  createProjectViaApi,
+  completeTaskViaApi,
+} from "./helpers.js";
 
 test.describe("Project progress tracking", () => {
   test.beforeEach(async ({ page }) => {
@@ -20,10 +26,13 @@ test.describe("Project progress tracking", () => {
     await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
 
     // Navigate to the project
-    await page.getByRole("button", { name: /^Progress Project/ }).click();
+    await clickSidebarItemAndWait(
+      page.getByRole("button", { name: /^Progress Project/ }),
+      page.getByRole("heading", { name: "Progress Project", level: 1 }),
+    );
 
     // The CompletionRing should show 1 of 3 completed
-    await expect(page.getByLabel("1 of 3 tasks completed")).toBeVisible({ timeout: 5000 });
+    await expect(page.getByLabel("1 of 3 tasks completed")).toBeVisible({ timeout: 10000 });
   });
 
   test("sidebar shows mini progress bar", async ({ page }) => {

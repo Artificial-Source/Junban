@@ -95,6 +95,7 @@ export function ConfirmDialog({
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-dialog-title"
+      aria-describedby="confirm-dialog-message"
       onClick={(e) => {
         if (e.target === e.currentTarget) onCancel();
       }}
@@ -113,7 +114,9 @@ export function ConfirmDialog({
             <h2 id="confirm-dialog-title" className="text-base font-semibold text-on-surface">
               {title}
             </h2>
-            <p className="text-sm text-on-surface-muted mt-1">{message}</p>
+            <p id="confirm-dialog-message" className="text-sm text-on-surface-muted mt-1">
+              {message}
+            </p>
           </div>
         </div>
 

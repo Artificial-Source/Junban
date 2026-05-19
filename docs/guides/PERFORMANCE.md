@@ -70,8 +70,8 @@ Use the production preview build for meaningful measurements.
 
 ```bash
 pnpm build
-npx vite preview --host 127.0.0.1
-npx --yes lighthouse "http://127.0.0.1:4173/#/inbox" --preset=desktop --quiet --chrome-flags="--headless=new --no-sandbox"
+pnpm exec vite preview --host 127.0.0.1
+pnpm dlx lighthouse "http://127.0.0.1:4173/#/inbox" --preset=desktop --quiet --chrome-flags="--headless=new --no-sandbox"
 ```
 
 Check:

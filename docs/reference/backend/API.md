@@ -42,6 +42,8 @@ The backend API layer defines route modules, request/response handling, and tran
 - `/api/health` returns Junban identity fields plus readiness fields: `{ ok, ready, degraded, service, runtime }`.
 - `/api/test-reset` exists only in test/E2E mode and is restricted to loopback callers or `x-junban-test-reset-token` matching `JUNBAN_TEST_RESET_TOKEN`.
 - `/api/ai/config` rejects unsafe `baseUrl` values before persistence, and AI model/chat execution paths revalidate persisted values before use.
+- Task bulk, reorder, import, and relation endpoints validate route payloads before calling core services. Invalid IDs, malformed import records, and unsupported relation types fail at the transport boundary.
+- AI config, model lifecycle, chat, session-title, and memory-update endpoints validate body shapes at the route boundary. Empty strings for provider/API key/OAuth token clear the corresponding setting instead of leaving stale secure values behind.
 
 ## Task Import/Transfer Scope
 

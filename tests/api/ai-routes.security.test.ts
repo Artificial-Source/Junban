@@ -42,6 +42,22 @@ describe("aiRoutes security guardrails", () => {
     expect(services.chatManager.clearSession).toHaveBeenCalledWith(services.storage);
   });
 
+  it("clears AI config fields when empty strings are submitted", async () => {
+    const services = createServices();
+    const app = aiRoutes(services);
+
+    const res = await app.request("http://localhost/config", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ provider: "", apiKey: "", oauthToken: "" }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(services.storage.deleteAppSetting).toHaveBeenCalledWith("ai_provider");
+    expect(services.storage.deleteAppSetting).toHaveBeenCalledWith("ai_api_key");
+    expect(services.storage.deleteAppSetting).toHaveBeenCalledWith("ai_oauth_token");
+  });
+
   it("rejects unsafe AI base URLs on config writes", async () => {
     const services = createServices();
     const app = aiRoutes(services);
@@ -100,6 +116,23 @@ describe("aiRoutes security guardrails", () => {
 
     expect(res.status).toBe(200);
     expect(await res.text()).toContain("Stored AI provider baseUrl is not allowed");
+    expect(services.aiProviderRegistry.createExecutor).not.toHaveBeenCalled();
+  });
+
+  it("rejects chat requests whose message is not a string", async () => {
+    const services = createServices();
+    const app = aiRoutes(services, {
+      ensurePluginsLoaded: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+    });
+
+    const res = await app.request("http://localhost/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: 123 }),
+    });
+
+    expect(res.status).toBe(400);
+    await expect(res.json()).resolves.toMatchObject({ error: "Invalid chat payload" });
     expect(services.aiProviderRegistry.createExecutor).not.toHaveBeenCalled();
   });
 });

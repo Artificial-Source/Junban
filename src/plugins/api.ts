@@ -12,7 +12,7 @@ import type { UIRegistry, ViewSlot, ViewContentType, PluginComponent } from "./u
 import type { LLMProviderRegistry } from "../ai/provider/registry.js";
 import type { ToolRegistry } from "../ai/tools/registry.js";
 import type { LLMProviderPlugin } from "../ai/provider/interface.js";
-import type { ToolDefinition, ToolExecutor } from "../ai/tools/types.js";
+import type { ToolContext, ToolDefinition, ToolExecutor } from "../ai/tools/types.js";
 import { validateOutboundNetworkUrl } from "./network-policy.js";
 
 /** Current Plugin API version (semver). */
@@ -64,6 +64,121 @@ function denied(pluginId: string, permission: Permission, method: string): (...a
 function buildScopedToolName(pluginId: string, toolName: string): string {
   const scopedPrefix = `${pluginId}__`;
   return toolName.startsWith(scopedPrefix) ? toolName : `${scopedPrefix}${toolName}`;
+}
+
+const TASK_READ_METHODS = new Set([
+  "list",
+  "get",
+  "getDueReminders",
+  "getChildren",
+  "listTree",
+  "getRelations",
+  "listAllRelations",
+]);
+const TASK_WRITE_METHODS = new Set([
+  "create",
+  "update",
+  "complete",
+  "uncomplete",
+  "delete",
+  "completeMany",
+  "deleteMany",
+  "updateMany",
+  "restoreTask",
+  "reorder",
+  "indent",
+  "outdent",
+  "addRelation",
+  "removeRelation",
+]);
+const PROJECT_READ_METHODS = new Set(["list", "get", "getByName"]);
+const PROJECT_WRITE_METHODS = new Set(["create", "getOrCreate", "update", "delete"]);
+const TAG_READ_METHODS = new Set(["list"]);
+const TAG_WRITE_METHODS = new Set(["create", "delete"]);
+
+function assertToolContextPermission(
+  pluginId: string,
+  permissions: Permission[],
+  permission: Permission,
+  method: string,
+): void {
+  if (permissions.includes(permission)) return;
+  throw new Error(
+    `Plugin "${pluginId}" requires the "${permission}" permission to call ${method} from an AI tool. ` +
+      `Add "${permission}" to the "permissions" array in your manifest.json.`,
+  );
+}
+
+function permissionScopedService<T extends object>(
+  service: T,
+  options: {
+    pluginId: string;
+    permissions: Permission[];
+    serviceName: string;
+    readPermission: Permission;
+    writePermission: Permission;
+    readMethods: Set<string>;
+    writeMethods: Set<string>;
+  },
+): T {
+  return new Proxy(service, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver) as unknown;
+      if (typeof prop !== "string" || typeof value !== "function") return value;
+
+      const method = `${options.serviceName}.${prop}()`;
+      if (options.writeMethods.has(prop)) {
+        assertToolContextPermission(options.pluginId, options.permissions, options.writePermission, method);
+      } else if (options.readMethods.has(prop)) {
+        assertToolContextPermission(options.pluginId, options.permissions, options.readPermission, method);
+      } else {
+        assertToolContextPermission(options.pluginId, options.permissions, options.writePermission, method);
+      }
+
+      return value.bind(target) as unknown;
+    },
+  });
+}
+
+function createPluginToolContext(
+  pluginId: string,
+  permissions: Permission[],
+  ctx: ToolContext,
+): ToolContext {
+  const scoped: ToolContext = {
+    taskService: permissionScopedService(ctx.taskService, {
+      pluginId,
+      permissions,
+      serviceName: "taskService",
+      readPermission: "task:read",
+      writePermission: "task:write",
+      readMethods: TASK_READ_METHODS,
+      writeMethods: TASK_WRITE_METHODS,
+    }),
+    projectService: permissionScopedService(ctx.projectService, {
+      pluginId,
+      permissions,
+      serviceName: "projectService",
+      readPermission: "project:read",
+      writePermission: "project:write",
+      readMethods: PROJECT_READ_METHODS,
+      writeMethods: PROJECT_WRITE_METHODS,
+    }),
+  };
+
+  if (ctx.tagService) {
+    scoped.tagService = permissionScopedService(ctx.tagService, {
+      pluginId,
+      permissions,
+      serviceName: "tagService",
+      readPermission: "tag:read",
+      writePermission: "tag:write",
+      readMethods: TAG_READ_METHODS,
+      writeMethods: TAG_WRITE_METHODS,
+    });
+  }
+
+  return scoped;
 }
 
 /**
@@ -323,6 +438,8 @@ export function createPluginAPI(options: PluginAPIOptions) {
       registerTool: has("ai:tools") && toolRegistry
         ? (definition: ToolDefinition, executor: ToolExecutor) => {
             const scopedName = buildScopedToolName(pluginId, definition.name);
+            const guardedExecutor: ToolExecutor = (args, ctx) =>
+              executor(args, createPluginToolContext(pluginId, permissions, ctx));
             toolRegistry.register(
               {
                 ...definition,
@@ -332,7 +449,7 @@ export function createPluginAPI(options: PluginAPIOptions) {
                     ? definition.description
                     : `[${pluginId}] ${definition.description}`,
               },
-              executor,
+              guardedExecutor,
               pluginId,
             );
           }

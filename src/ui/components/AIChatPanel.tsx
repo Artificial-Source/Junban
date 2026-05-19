@@ -54,10 +54,12 @@ export function AIChatPanel({
   } = useAIContext();
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const scrollTimerRef = useRef<number | null>(null);
   const chatInputRef = useRef<ChatInputRef>(null);
   const [restored, setRestored] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [lastKnownMessageCount, setLastKnownMessageCount] = useState(0);
+  const reducedMotion = useReducedMotion();
 
   useEffect(() => {
     setFocusedTaskId(focusedTaskId ?? null);
@@ -76,8 +78,25 @@ export function AIChatPanel({
 
   // Auto-scroll to bottom on new messages
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
+    if (scrollTimerRef.current !== null) {
+      window.clearTimeout(scrollTimerRef.current);
+    }
+
+    scrollTimerRef.current = window.setTimeout(
+      () => {
+        messagesEndRef.current?.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth" });
+        scrollTimerRef.current = null;
+      },
+      isStreaming ? 100 : 0,
+    );
+
+    return () => {
+      if (scrollTimerRef.current !== null) {
+        window.clearTimeout(scrollTimerRef.current);
+        scrollTimerRef.current = null;
+      }
+    };
+  }, [messages, isStreaming, reducedMotion]);
 
   // Focus input after streaming ends
   useEffect(() => {
@@ -107,7 +126,6 @@ export function AIChatPanel({
     [sendMessage],
   );
 
-  const reducedMotion = useReducedMotion();
   const isNewMessage = messages.length > lastKnownMessageCount;
 
   // ── Not Configured State ──

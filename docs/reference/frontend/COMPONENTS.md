@@ -35,14 +35,14 @@
   - `defaultProjectId?: string` -- pre-selects a project for the created task
 - **Key Dependencies:** `parseTask` from `../../parser/task-parser.js`, `CreateTaskInput` from `../../core/types.js`
 - **Used By:** `Inbox.tsx`, `Today.tsx`, `Upcoming.tsx`, `Project.tsx`
-- **Notes:** Shows a live preview line below the input displaying parsed due date, priority, and tags. When the field is focused, it also reveals a lightweight metadata toolbar for click-based priority, date, and label selection without leaving the natural-language input flow. Submits on Enter, clears input on success. Preview tokens are styled as colored pill badges with icons (Flag for priority, Hash for tags, Calendar for date, FolderOpen for project, Repeat for recurrence).
+- **Notes:** Shows a live preview line below the input displaying parsed due date/time, priority, and tags. When the field is focused, it also reveals a lightweight metadata toolbar for click-based priority, date, and label selection without leaving the natural-language input flow. Submits on Enter, clears input on success. Preview tokens are styled as colored pill badges with icons (Flag for priority, Hash for tags, Calendar/Clock for date and time, FolderOpen for project, Repeat for recurrence).
 
 ---
 
 ### TaskItem.tsx
 
 - **Path:** `src/ui/components/TaskItem.tsx`
-- **Purpose:** Renders a single task row with priority-colored completion circle, title, metadata line (due date, project, tags, recurrence), drag handle, and optional subtask expand toggle.
+- **Purpose:** Renders a single task row with priority-colored completion circle, title, metadata line (due date/time, project, tags, recurrence), drag handle, and optional subtask expand toggle.
 - **Key Exports:** `TaskItem` (wrapped in `React.memo`)
 - **Props:**
   - `task: Task` -- the task data
@@ -283,7 +283,7 @@
   - `projects: Project[]`
 - **Key Dependencies:** `lucide-react` (Search, X icons)
 - **Used By:** `App.tsx`
-- **Notes:** Debounced search (150ms). Highlights matching text in results. Keyboard navigation with arrow keys and Enter to select. Closes on Escape.
+- **Notes:** Filters results as the user types. Keyboard navigation uses arrow keys and Enter to select, and the combobox exposes the active result with `aria-activedescendant` so assistive technology can follow the highlighted option. Closes on Escape.
 
 ---
 
@@ -314,7 +314,7 @@
   - `mode?: "panel" | "view"` -- display mode (default: "panel")
 - **Key Dependencies:** `AIContext`, `VoiceContext`, `useVAD`, `useVoiceCall`, `VoiceCallOverlay.tsx`, `BrowserSTTProvider`, chat sub-components (`MessageBubble`, `TypingIndicator`, `ChatInput`, `WelcomeScreen`, `SuggestedActions`, `ChatHistory`) from `./chat/index.js`
 - **Used By:** `App.tsx`
-- **Notes:** After refactoring, this component focuses on state management and layout orchestration while delegating individual UI concerns to the `chat/` sub-components. Manages session history (create, switch, delete, rename), message restoration on mount, auto-scroll, TTS playback after AI responses, and browser STT recognition loop during voice calls. In view mode, renders a full-width layout with optional history sidebar. In panel mode, renders as a right-side panel on desktop and full-screen on mobile. Shows a "not configured" state with a Settings button when no AI provider is set up.
+- **Notes:** After refactoring, this component focuses on state management and layout orchestration while delegating individual UI concerns to the `chat/` sub-components. Manages session history (create, switch, delete, rename), message restoration on mount, coalesced auto-scroll during streaming (reduced-motion aware), TTS playback after AI responses, and browser STT recognition loop during voice calls. In view mode, renders a full-width layout with optional history sidebar. In panel mode, renders as a right-side panel on desktop and full-screen on mobile. Shows a "not configured" state with a Settings button when no AI provider is set up.
 
 ---
 
@@ -417,9 +417,9 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
 - **Props:**
   - `content: string`
   - `onSelectTask?: (taskId: string) => void`
-- **Key Dependencies:** `react-markdown`, `remark-gfm`, `lucide-react` (Check, Copy, ChevronDown, ChevronRight)
+- **Key Dependencies:** `react-markdown`, `remark-gfm`, `rehype-sanitize`, `lucide-react` (Check, Copy, ChevronDown, ChevronRight)
 - **Used By:** `MessageBubble.tsx`
-- **Notes:** Includes `CopyCodeButton` overlay on code blocks (appears on hover). `CollapsibleDetails` replaces native `<details>` with a styled toggle. Links starting with `junban://task/<id>` render as clickable buttons that call `onSelectTask`. External links open in new tab with `rel="noreferrer noopener"`. Custom URL transform preserves `junban://` scheme. Includes `extractTextFromChildren` recursive utility for extracting text from React children for the copy button.
+- **Notes:** Markdown is sanitized with `rehype-sanitize`; the schema keeps the custom `junban://` link protocol while stripping raw HTML and unsafe link protocols. Includes `CopyCodeButton` overlay on code blocks (appears on hover) with an accessible copy label. `CollapsibleDetails` replaces native `<details>` with a styled toggle that exposes expanded state and controls. Links starting with `junban://task/<id>` render as clickable buttons that call `onSelectTask`. External links open in a new tab with `rel="noopener noreferrer"` and screen-reader-only new-tab text. Custom URL transform preserves `junban://` scheme. Includes `extractTextFromChildren` recursive utility for extracting text from React children for the copy button.
 
 ---
 
@@ -759,7 +759,7 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
   - `onCancel: () => void`
 - **Key Dependencies:** `lucide-react` (AlertTriangle icon for danger variant)
 - **Used By:** `App.tsx` (task deletion confirmation when `confirm_delete` setting is enabled)
-- **Notes:** Danger variant shows red confirm button and warning icon. Entrance animation with zoom-in effect. Closes on Escape.
+- **Notes:** Danger variant shows red confirm button and warning icon. Entrance animation with zoom-in effect. The dialog labels itself with the title and describes itself with the message via `aria-describedby`. Closes on Escape.
 
 ---
 
@@ -925,7 +925,7 @@ Onboarding helper files:
   - `duration?: number` -- milliseconds (default 4000)
 - **Key Dependencies:** None
 - **Used By:** `App.tsx` (via UndoContext)
-- **Notes:** Auto-dismisses after duration. Entrance animation with slide-up. Action button shown inline (e.g., "Undo" after task completion).
+- **Notes:** Auto-dismisses after duration. Entrance animation with slide-up. Action button shown inline (e.g., "Undo" after task completion). Announces as a polite `role="status"` live region so routine undo feedback does not interrupt screen readers.
 
 ---
 

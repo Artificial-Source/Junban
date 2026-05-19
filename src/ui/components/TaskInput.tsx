@@ -5,6 +5,7 @@ import { formatRecurrenceLabel } from "./RecurrencePicker.js";
 import { useGeneralSettings } from "../context/SettingsContext.js";
 import { DatePicker } from "./DatePicker.js";
 import { TagsInput } from "./TagsInput.js";
+import { formatTaskTime } from "../../utils/format-date.js";
 
 const PRIORITY_MAP: Record<string, number> = { p1: 1, p2: 2, p3: 3, p4: 4 };
 
@@ -48,6 +49,10 @@ function formatQuickDateLabel(value: string | null | undefined): string {
   if (key === toKey(today)) return "Today";
   if (key === toKey(tomorrow)) return "Tomorrow";
   return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function formatQuickTimeLabel(date: Date, timeFormat: "12h" | "24h"): string {
+  return formatTaskTime(date.toISOString(), timeFormat);
 }
 
 let parseTaskLoader: Promise<typeof import("../../parser/task-parser.js")> | null = null;
@@ -290,6 +295,15 @@ export function TaskInput({
             <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-accent/15 text-accent">
               <Calendar size={10} />
               {effectivePreview.dueDate.toLocaleDateString()}
+              {effectivePreview.dueTime && (
+                <>
+                  <span className="opacity-70">·</span>
+                  <Clock size={10} />
+                  <span>
+                    {formatQuickTimeLabel(effectivePreview.dueDate, settings.time_format)}
+                  </span>
+                </>
+              )}
             </span>
           )}
           {effectivePreview.tags.map((tag) => (

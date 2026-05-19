@@ -136,7 +136,7 @@ describe("TaskInput", () => {
   it("does not override parser date with defaultDueDate", async () => {
     const parserDate = new Date("2026-03-01T00:00:00");
     // Use mockImplementation (not Once) because parseTask is called for both preview and submit
-    mockParseTask.mockImplementation((input: string) => ({
+    mockParseTask.mockImplementation(() => ({
       title: input,
       priority: null,
       tags: [],
@@ -159,6 +159,25 @@ describe("TaskInput", () => {
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
     const parsed = onSubmit.mock.calls[0][0];
     expect(parsed.dueDate).toEqual(parserDate);
+  });
+
+  it("shows the parsed due time in the preview", async () => {
+    mockParseTask.mockImplementation(() => ({
+      title: "get milk",
+      priority: null,
+      tags: [],
+      project: null,
+      dueDate: new Date("2026-03-01T15:00:00"),
+      dueTime: true,
+      recurrence: null,
+    }));
+
+    render(<TaskInput onSubmit={() => {}} />);
+
+    const input = screen.getByPlaceholderText(/add a task/i);
+    fireEvent.change(input, { target: { value: "get milk 3pm tomorrow" } });
+
+    await waitFor(() => expect(screen.getByText("3:00 PM")).toBeTruthy());
   });
 
   it("does not apply defaultDueDate when none provided", async () => {

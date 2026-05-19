@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, type MouseEvent } from "react";
 import { ExternalLink, Bug, MessageSquarePlus } from "lucide-react";
 import { isTauri } from "../../../utils/tauri.js";
 import { APP_VERSION } from "../../../config/defaults.js";
@@ -6,6 +6,10 @@ import { api } from "../../api/index.js";
 
 const RELEASES_URL = "https://github.com/Artificial-Source/Junban/releases/latest";
 const CHANGELOG_URL = "https://github.com/Artificial-Source/Junban/blob/main/CHANGELOG.md";
+const BUG_REPORT_URL = "https://github.com/Artificial-Source/Junban/issues/new?labels=bug";
+const FEATURE_REQUEST_URL =
+  "https://github.com/Artificial-Source/Junban/issues/new?labels=enhancement";
+const ORGANIZATION_URL = "https://github.com/Artificial-Source";
 
 interface PendingUpdate {
   version: string;
@@ -186,6 +190,11 @@ function detectOS(): string {
   return "Unknown";
 }
 
+async function openExternalUrl(url: string): Promise<void> {
+  const { open } = await import("@tauri-apps/plugin-shell");
+  await open(url);
+}
+
 export function AboutTab() {
   const [updateStatus, setUpdateStatus] = useState<
     "idle" | "checking" | "available" | "up-to-date" | "error"
@@ -255,6 +264,12 @@ export function AboutTab() {
     }
   };
 
+  const handleExternalLinkClick = (url: string) => (event: MouseEvent<HTMLAnchorElement>) => {
+    if (!isTauriApp) return;
+    event.preventDefault();
+    void openExternalUrl(url);
+  };
+
   return (
     <section className="space-y-8">
       {/* App info */}
@@ -314,6 +329,7 @@ export function AboutTab() {
             <div className="mt-3 flex flex-wrap gap-3 text-xs">
               <a
                 href={RELEASES_URL}
+                onClick={handleExternalLinkClick(RELEASES_URL)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-accent hover:underline"
@@ -322,6 +338,7 @@ export function AboutTab() {
               </a>
               <a
                 href={CHANGELOG_URL}
+                onClick={handleExternalLinkClick(CHANGELOG_URL)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-accent hover:underline"
@@ -357,7 +374,8 @@ export function AboutTab() {
         <h3 className="text-sm font-semibold text-on-surface mb-2">Feedback</h3>
         <div className="flex gap-3">
           <a
-            href="https://github.com/Artificial-Source/Junban/issues/new?labels=bug"
+            href={BUG_REPORT_URL}
+            onClick={handleExternalLinkClick(BUG_REPORT_URL)}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center gap-2 px-3 py-1.5 text-sm border border-border rounded-lg hover:bg-surface-secondary transition-colors text-on-surface-secondary"
@@ -366,7 +384,8 @@ export function AboutTab() {
             Report a Bug
           </a>
           <a
-            href="https://github.com/Artificial-Source/Junban/issues/new?labels=enhancement"
+            href={FEATURE_REQUEST_URL}
+            onClick={handleExternalLinkClick(FEATURE_REQUEST_URL)}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center gap-2 px-3 py-1.5 text-sm border border-border rounded-lg hover:bg-surface-secondary transition-colors text-on-surface-secondary"
@@ -396,6 +415,7 @@ export function AboutTab() {
                   <a
                     key={item.name}
                     href={item.url}
+                    onClick={handleExternalLinkClick(item.url)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="group flex items-start gap-2 p-2 -mx-2 rounded-lg hover:bg-surface-secondary transition-colors"
@@ -428,7 +448,8 @@ export function AboutTab() {
         <p className="text-xs text-on-surface-muted">
           Built by the{" "}
           <a
-            href="https://github.com/Artificial-Source"
+            href={ORGANIZATION_URL}
+            onClick={handleExternalLinkClick(ORGANIZATION_URL)}
             target="_blank"
             rel="noopener noreferrer"
             className="text-accent hover:underline"

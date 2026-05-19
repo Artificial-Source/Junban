@@ -119,7 +119,7 @@ If you prefer the browser flow, download the `.deb` or `.AppImage` from the rele
 CLI install stays available as a separate path too. The GitHub release includes a CLI package tarball, so users can install the terminal command without an npm account or npm registry publish:
 
 ```bash
-npm install -g https://github.com/Artificial-Source/Junban/releases/latest/download/junban-cli.tgz
+pnpm dlx https://github.com/Artificial-Source/Junban/releases/latest/download/junban-cli.tgz
 junban --help
 ```
 

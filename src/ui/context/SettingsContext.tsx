@@ -13,6 +13,7 @@ import {
   getDesktopRemoteServerStatus,
   type DesktopRemoteServerStatus,
 } from "../api/desktop-server.js";
+import { setDesktopCloseToTray } from "../api/desktop-window.js";
 import { createLogger } from "../../utils/logger.js";
 import { isTauri } from "../../utils/tauri.js";
 
@@ -67,6 +68,7 @@ export interface GeneralSettings {
   feature_dopamine_menu: "true" | "false";
   community_plugins_enabled: "true" | "false";
   developer_mode: "true" | "false";
+  close_to_tray: "true" | "false";
 }
 
 export const DEFAULT_SETTINGS: GeneralSettings = {
@@ -118,6 +120,7 @@ export const DEFAULT_SETTINGS: GeneralSettings = {
   feature_dopamine_menu: "false",
   community_plugins_enabled: "false",
   developer_mode: "false",
+  close_to_tray: "true",
 };
 
 const SETTING_KEYS = Object.keys(DEFAULT_SETTINGS) as (keyof GeneralSettings)[];
@@ -297,6 +300,18 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       );
     };
   }, []);
+
+  useEffect(() => {
+    if (!loaded || !isTauri()) {
+      return;
+    }
+
+    void setDesktopCloseToTray(settings.close_to_tray === "true").catch((err: unknown) => {
+      log.warn("Failed to sync desktop close-to-tray setting", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
+  }, [loaded, settings.close_to_tray]);
 
   useEffect(() => {
     if (!isTauri()) {

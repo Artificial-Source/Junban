@@ -1,6 +1,7 @@
 import { parseTask } from "../../parser/task-parser.js";
 import type { AppServices } from "../../bootstrap.js";
 import { ValidationError } from "../../core/errors.js";
+import { formatTaskRow } from "../formatter.js";
 
 interface AddOptions {
   json?: boolean;
@@ -27,6 +28,10 @@ export async function addTask(description: string, services: AppServices, option
     dueTime: parsed.dueTime,
     tags: parsed.tags,
     projectId,
+    recurrence: parsed.recurrence,
+    estimatedMinutes: parsed.estimatedMinutes,
+    deadline: parsed.deadline?.toISOString() ?? null,
+    isSomeday: parsed.isSomeday,
     ...(parsed.dreadLevel != null ? { dreadLevel: parsed.dreadLevel } : {}),
   });
 
@@ -35,11 +40,5 @@ export async function addTask(description: string, services: AppServices, option
     return;
   }
 
-  const parts = [` Created: ${task.title}`];
-  if (task.priority) parts.push(`P${task.priority}`);
-  if (task.tags.length > 0) parts.push(task.tags.map((t) => `#${t.name}`).join(" "));
-  if (task.dueDate) parts.push(`due ${new Date(task.dueDate).toLocaleDateString()}`);
-  parts.push(`[${task.id.slice(0, 8)}]`);
-
-  console.log(parts.join(" "));
+  console.log(`Created: ${formatTaskRow(task, { projectName: parsed.project })}`);
 }

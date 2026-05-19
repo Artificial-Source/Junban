@@ -74,7 +74,7 @@ Current permission groups cover:
 - network access
 - AI provider and tool registration
 
-The exact permission list is defined in `VALID_PERMISSIONS` and should be treated as the source of truth.
+The exact permission list is defined in `VALID_PERMISSIONS` and should be treated as the source of truth. Manifest validation and direct approval paths reject unknown permission strings so stored approvals cannot drift outside that list.
 
 ## Loader
 
@@ -202,6 +202,7 @@ AI registration behavior:
 
 - `ai.registerProvider()` prefixes provider names with `<pluginId>:` to avoid provider-name collisions.
 - `ai.registerTool()` scopes tool names to `<pluginId>__<toolName>` to avoid collisions with built-ins and other plugins while preserving readable local tool names in plugin code.
+- Plugin-registered AI tool executors receive a permission-scoped `ToolContext` at runtime. Task/project/tag service methods re-check the plugin's effective permissions when the tool runs, unknown service methods are write-gated, and raw storage/stats services are not passed into plugin AI tool contexts.
 
 The plugin API version and stability metadata are also defined here.
 
@@ -264,10 +265,11 @@ The UI registry gives the frontend a stable way to discover plugin-owned UI with
 
 ## Registry And Installation
 
-Two files support community plugin distribution:
+Three files support community plugin distribution:
 
 - `registry.ts` for reading/searching the plugin registry metadata
 - `installer.ts` for downloading and installing plugin archives
+- `plugin-registry.schema.json` at the repository root for validating `sources.json` registry metadata
 
 Install/download URLs are validated with the same shared outbound URL policy used by plugin runtime networking. For installs, HTTPS is required, local/internal destinations are rejected, and redirect responses are blocked.
 

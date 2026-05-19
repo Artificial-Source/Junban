@@ -1,5 +1,11 @@
 import { test, expect } from "@playwright/test";
-import { setupPage, createProjectViaApi, createTaskViaApi, completeTaskViaApi } from "./helpers.js";
+import {
+  clickSidebarItemAndWait,
+  setupPage,
+  createProjectViaApi,
+  createTaskViaApi,
+  completeTaskViaApi,
+} from "./helpers.js";
 
 test.describe("Project view", () => {
   test.beforeEach(async ({ page }) => {
@@ -42,7 +48,10 @@ test.describe("Project view", () => {
     await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
 
     // Navigate to the project
-    await page.getByRole("button", { name: /^Task Project/ }).click();
+    await clickSidebarItemAndWait(
+      page.getByRole("button", { name: /^Task Project/ }),
+      page.getByRole("heading", { name: "Task Project", level: 1 }),
+    );
 
     await expect(page.getByText("Project task 1")).toBeVisible({ timeout: 5000 });
     await expect(page.getByText("Project task 2")).toBeVisible();
@@ -56,7 +65,10 @@ test.describe("Project view", () => {
     await page.reload();
     await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
 
-    await page.getByRole("button", { name: /^Count Project/ }).click();
+    await clickSidebarItemAndWait(
+      page.getByRole("button", { name: /^Count Project/ }),
+      page.getByRole("heading", { name: "Count Project", level: 1 }),
+    );
 
     await expect(page.getByText("2 tasks")).toBeVisible({ timeout: 5000 });
   });
@@ -70,7 +82,10 @@ test.describe("Project view", () => {
     await page.reload();
     await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
 
-    await page.getByRole("button", { name: /^Ring Project/ }).click();
+    await clickSidebarItemAndWait(
+      page.getByRole("button", { name: /^Ring Project/ }),
+      page.getByRole("heading", { name: "Ring Project", level: 1 }),
+    );
 
     // Completion ring should show (SVG circle element)
     await expect(page.locator("svg circle").first()).toBeVisible({ timeout: 5000 });
@@ -84,7 +99,10 @@ test.describe("Project view", () => {
     await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
 
     // Navigate to the empty project
-    await page.getByRole("button", { name: /^Empty Project/ }).click();
+    await clickSidebarItemAndWait(
+      page.getByRole("button", { name: /^Empty Project/ }),
+      page.getByRole("heading", { name: "Empty Project", level: 1 }),
+    );
 
     // Should show "0 tasks" or an empty state message
     await expect(page.getByText("0 tasks")).toBeVisible({ timeout: 5000 });

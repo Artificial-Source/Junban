@@ -12,6 +12,11 @@ export interface ListToolsOptions {
 export interface RunToolOptions {
   args?: string;
   argsFile?: string;
+  stdin?: boolean;
+  json?: boolean;
+}
+
+export interface InspectToolOptions {
   json?: boolean;
 }
 
@@ -23,15 +28,27 @@ async function readStdin(): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-async function readArgs(options: RunToolOptions): Promise<Record<string, unknown>> {
-  const sources = [options.args, options.argsFile].filter(Boolean);
+export async function readToolArgs(
+  options: RunToolOptions,
+  readStdinContent: () => Promise<string> = readStdin,
+): Promise<Record<string, unknown>> {
+  const sources = [
+    options.args !== undefined ? "--args" : null,
+    options.argsFile !== undefined ? "--args-file" : null,
+    options.stdin ? "--stdin" : null,
+  ].filter(Boolean);
   if (sources.length > 1) {
-    throw new ValidationError("Use either --args or --args-file, not both.");
+    throw new ValidationError("Use only one argument source: --args, --args-file, or --stdin.");
   }
 
   let input = options.args;
   if (options.argsFile) {
-    input = options.argsFile === "-" ? await readStdin() : await readFile(options.argsFile, "utf8");
+    input =
+      options.argsFile === "-"
+        ? await readStdinContent()
+        : await readFile(options.argsFile, "utf8");
+  } else if (options.stdin) {
+    input = await readStdinContent();
   }
 
   if (!input?.trim()) return {};
@@ -82,12 +99,43 @@ export async function listTools(
   }
 }
 
+export async function inspectTool(
+  name: string,
+  services: AppServices,
+  options: InspectToolOptions = {},
+): Promise<void> {
+  const tool = services.toolRegistry.get(name);
+  if (!tool) {
+    throw new NotFoundError("Tool", name);
+  }
+
+  const definition = {
+    name: tool.definition.name,
+    description: tool.definition.description,
+    parameters: tool.definition.parameters,
+  };
+
+  if (options.json) {
+    console.log(JSON.stringify(definition, null, 2));
+    return;
+  }
+
+  console.log(
+    [
+      definition.name,
+      definition.description,
+      "Input schema/parameters:",
+      JSON.stringify(definition.parameters, null, 2),
+    ].join("\n"),
+  );
+}
+
 export async function runTool(
   name: string,
   services: AppServices,
   options: RunToolOptions = {},
 ): Promise<void> {
-  const args = validateToolArgs(name, await readArgs(options), services);
+  const args = validateToolArgs(name, await readToolArgs(options), services);
   const result = await services.toolRegistry.execute(name, args, createToolContext(services));
   if (options.json) {
     let parsed: unknown = result;

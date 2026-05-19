@@ -18,6 +18,8 @@ const PRIORITY_COLORS: Record<number, string> = {
   4: "text-on-surface-muted",
 };
 
+const getSearchResultId = (taskId: string) => `search-result-${taskId}`;
+
 export function SearchModal({ isOpen, onClose, tasks, projects, onSelectTask }: SearchModalProps) {
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -97,6 +99,10 @@ export function SearchModal({ isOpen, onClose, tasks, projects, onSelectTask }: 
 
   if (!isOpen) return null;
 
+  const activeOptionId = results[selectedIndex]
+    ? getSearchResultId(results[selectedIndex].id)
+    : undefined;
+
   const formatDate = (date: string) => {
     const d = new Date(date);
     const today = new Date();
@@ -134,6 +140,8 @@ export function SearchModal({ isOpen, onClose, tasks, projects, onSelectTask }: 
             role="combobox"
             aria-expanded={results.length > 0}
             aria-controls="search-results-list"
+            aria-activedescendant={activeOptionId}
+            aria-autocomplete="list"
           />
           {query && (
             <button
@@ -167,6 +175,7 @@ export function SearchModal({ isOpen, onClose, tasks, projects, onSelectTask }: 
             return (
               <button
                 key={task.id}
+                id={getSearchResultId(task.id)}
                 data-index={index}
                 role="option"
                 aria-selected={isSelected}

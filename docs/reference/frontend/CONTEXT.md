@@ -170,7 +170,7 @@ This nesting order still matters because inner providers can depend on outer one
 ## SettingsContext.tsx
 
 - **Path:** `src/ui/context/SettingsContext.tsx`
-- **Purpose:** General application settings management. Loads all settings on mount, persists changes to the API, and applies visual effects (accent color, density, font size, animations) immediately.
+- **Purpose:** General application settings management. Loads all settings on mount, persists changes to the API, applies visual effects (accent color, density, font size, animations) immediately, and syncs desktop-only settings such as close-to-tray into the Tauri shell.
 - **Key Exports:**
   - `SettingsProvider` -- context provider component
   - `useGeneralSettings()` -- hook to consume the context
@@ -178,9 +178,9 @@ This nesting order still matters because inner providers can depend on outer one
   - `settings: GeneralSettings` -- current settings object
   - `loaded: boolean` -- whether settings have been loaded from storage
   - `updateSetting: <K>(key, value) => void` -- update a single setting
-- **GeneralSettings scope:** Appearance, calendar/date/time, defaults, confirmations, sound, and capacity preferences. The canonical schema remains in `src/ui/context/SettingsContext.tsx` (`GeneralSettings` + `DEFAULT_SETTINGS`).
+- **GeneralSettings scope:** Appearance, calendar/date/time, defaults, confirmations, desktop close behavior, sound, and capacity preferences. The canonical schema remains in `src/ui/context/SettingsContext.tsx` (`GeneralSettings` + `DEFAULT_SETTINGS`).
 - **Visual side effects:** Settings changes immediately apply theme-adjacent classes/variables on `<html>` (accent, density, font size, motion). Detailed CSS/theme token behavior is documented in `THEMES.md`.
-- **Key Dependencies:** `api` (getAppSetting, setAppSetting)
+- **Key Dependencies:** settings API helpers (`getAllSettings`, `setAppSetting`), desktop remote-access helpers, and `desktop-window.ts` for Tauri window behavior sync
 - **Used By:** `GeneralTab.tsx`, `AppearanceTab.tsx`, `DatePicker.tsx`, `useSoundEffect.ts`, `Today.tsx`, `Project.tsx`, and any component that reads user preferences
 - **Notes:** The provider loads settings via one batch fetch on mount, but no longer hides the whole app while waiting. Visual defaults come from `DEFAULT_SETTINGS` plus early theme/bootstrap work in `main.tsx`, then persisted settings replace them as soon as the fetch resolves. All setting values are stored as strings in the backend. The `darkenColor` helper converts hex to HSL, reduces lightness, and converts back. The context is created with default values so `useGeneralSettings()` can be called without a provider (returns defaults).
 

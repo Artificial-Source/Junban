@@ -1,12 +1,50 @@
 import { Hono } from "hono";
+import { z } from "zod";
 import type { AppServices } from "../bootstrap.js";
 import {
   CreateTaskInput,
   UpdateTaskInput,
   CommentContentInput,
   RestoreTaskInput,
+  ReorderInput,
 } from "../core/types.js";
 import { importTasksWithRollback } from "../core/import-execution.js";
+import type { ImportedTask } from "../core/import.js";
+
+const BulkIdsInput = z.object({
+  ids: z.array(z.string().min(1)).max(500),
+});
+
+const BulkUpdateInput = BulkIdsInput.extend({
+  changes: UpdateTaskInput,
+});
+
+const ImportedTaskInput = z.object({
+  title: z.string().min(1).max(500),
+  description: z.string().max(10000).nullable().optional().default(null),
+  status: z.enum(["pending", "completed"]),
+  priority: z.number().int().min(1).max(4).nullable(),
+  dueDate: z.string().nullable(),
+  dueTime: z.boolean(),
+  remindAt: z.string().nullable().optional(),
+  estimatedMinutes: z.number().int().min(1).nullable().optional(),
+  actualMinutes: z.number().int().min(0).nullable().optional(),
+  deadline: z.string().nullable().optional(),
+  isSomeday: z.boolean().optional(),
+  dreadLevel: z.number().int().min(1).max(5).nullable().optional(),
+  projectName: z.string().max(200).nullable(),
+  tagNames: z.array(z.string().min(1).max(100)),
+  recurrence: z.string().nullable(),
+});
+
+const ImportTasksInput = z.object({
+  tasks: z.array(ImportedTaskInput).max(5000),
+});
+
+const TaskRelationInput = z.object({
+  relatedTaskId: z.string().min(1),
+  type: z.literal("blocks").optional(),
+});
 
 export function taskRoutes(services: AppServices): Hono {
   const app = new Hono();
@@ -58,53 +96,55 @@ export function taskRoutes(services: AppServices): Hono {
 
   // POST /tasks/bulk/complete
   app.post("/bulk/complete", async (c) => {
-    const { ids } = await c.req.json();
-    if (!Array.isArray(ids) || ids.length > 500) {
-      return c.json({ error: "ids must be an array with at most 500 items" }, 400);
+    const parsed = BulkIdsInput.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json({ error: "Invalid ids payload", details: parsed.error.flatten() }, 400);
     }
+    const { ids } = parsed.data;
     const tasks = await services.taskService.completeMany(ids);
     return c.json(tasks);
   });
 
   // POST /tasks/bulk/delete
   app.post("/bulk/delete", async (c) => {
-    const { ids } = await c.req.json();
-    if (!Array.isArray(ids) || ids.length > 500) {
-      return c.json({ error: "ids must be an array with at most 500 items" }, 400);
+    const parsed = BulkIdsInput.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json({ error: "Invalid ids payload", details: parsed.error.flatten() }, 400);
     }
+    const { ids } = parsed.data;
     await services.taskService.deleteMany(ids);
     return c.json({ ok: true });
   });
 
   // POST /tasks/bulk/update
   app.post("/bulk/update", async (c) => {
-    const { ids, changes } = await c.req.json();
-    if (!Array.isArray(ids) || ids.length > 500) {
-      return c.json({ error: "ids must be an array with at most 500 items" }, 400);
-    }
-    const parsed = UpdateTaskInput.safeParse(changes);
+    const parsed = BulkUpdateInput.safeParse(await c.req.json());
     if (!parsed.success) {
-      return c.json({ error: "Invalid update payload", details: parsed.error.flatten() }, 400);
+      return c.json({ error: "Invalid bulk update payload", details: parsed.error.flatten() }, 400);
     }
-    const tasks = await services.taskService.updateMany(ids, parsed.data);
+    const { ids, changes } = parsed.data;
+    const tasks = await services.taskService.updateMany(ids, changes);
     return c.json(tasks);
   });
 
   // POST /tasks/reorder
   app.post("/reorder", async (c) => {
-    const { orderedIds } = await c.req.json();
-    await services.taskService.reorder(orderedIds);
+    const parsed = ReorderInput.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json({ error: "Invalid reorder payload", details: parsed.error.flatten() }, 400);
+    }
+    await services.taskService.reorder(parsed.data.orderedIds);
     return c.json({ ok: true });
   });
 
   // POST /tasks/import — import tasks from external formats
   app.post("/import", async (c) => {
-    const body = await c.req.json();
-    if (!body || !Array.isArray(body.tasks)) {
-      return c.json({ error: "tasks must be an array" }, 400);
+    const parsed = ImportTasksInput.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json({ error: "Invalid import payload", details: parsed.error.flatten() }, 400);
     }
 
-    const importedTasks = body.tasks;
+    const importedTasks = parsed.data.tasks as ImportedTask[];
     const result = await importTasksWithRollback(
       {
         taskService: services.taskService,
@@ -193,8 +233,15 @@ export function taskRoutes(services: AppServices): Hono {
   // POST /tasks/:id/relations
   app.post("/:id/relations", async (c) => {
     const taskId = decodeURIComponent(c.req.param("id"));
-    const body = await c.req.json();
-    await services.taskService.addRelation(taskId, body.relatedTaskId, body.type ?? "blocks");
+    const parsed = TaskRelationInput.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json({ error: "Invalid relation payload", details: parsed.error.flatten() }, 400);
+    }
+    await services.taskService.addRelation(
+      taskId,
+      parsed.data.relatedTaskId,
+      parsed.data.type ?? "blocks",
+    );
     return c.json({ ok: true }, 201);
   });
 

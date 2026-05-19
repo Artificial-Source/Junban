@@ -8,7 +8,29 @@ const settingsApiMocks = vi.hoisted(() => ({
   setAppSetting: vi.fn().mockResolvedValue(undefined),
 }));
 
+const { mockIsTauri } = vi.hoisted(() => ({
+  mockIsTauri: vi.fn(() => false),
+}));
+
 vi.mock("../../../src/ui/api/settings.js", () => settingsApiMocks);
+
+vi.mock("../../../src/utils/tauri.js", () => ({
+  isTauri: () => mockIsTauri(),
+}));
+
+vi.mock("../../../src/ui/api/desktop-server.js", () => ({
+  DESKTOP_REMOTE_SERVER_STATUS_CHANGED_EVENT: "junban:desktop-remote-server-status-changed",
+  getDesktopRemoteServerStatus: vi.fn().mockResolvedValue({
+    available: true,
+    running: false,
+    port: 4823,
+    localUrl: "http://127.0.0.1:4823",
+  }),
+}));
+
+vi.mock("../../../src/ui/api/desktop-window.js", () => ({
+  setDesktopCloseToTray: vi.fn().mockResolvedValue(undefined),
+}));
 
 vi.mock("../../../src/ui/api/index.js", () => ({
   api: {
@@ -52,6 +74,7 @@ function renderGeneralTab() {
 describe("GeneralTab", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockIsTauri.mockReturnValue(false);
     settingsApiMocks.getAllSettings.mockResolvedValue({});
     document.documentElement.style.removeProperty("--color-accent");
     document.documentElement.style.removeProperty("--color-accent-hover");
@@ -74,6 +97,34 @@ describe("GeneralTab", () => {
     expect(screen.queryByText("Appearance")).toBeNull();
     expect(screen.queryByText("Notifications")).toBeNull();
     expect(screen.queryByText("Quick Capture")).toBeNull();
+  });
+
+  it("renders desktop close behavior settings in Tauri", async () => {
+    mockIsTauri.mockReturnValue(true);
+
+    renderGeneralTab();
+
+    await waitFor(() => {
+      expect(screen.getByText("Desktop App")).toBeDefined();
+    });
+    expect(screen.getByText("Close to tray")).toBeDefined();
+  });
+
+  it("close-to-tray toggle persists value", async () => {
+    mockIsTauri.mockReturnValue(true);
+
+    renderGeneralTab();
+
+    await waitFor(() => {
+      expect(screen.getByText("Close to tray")).toBeDefined();
+    });
+
+    const label = screen.getByText("Close to tray");
+    const row = label.closest(".flex")!;
+    const toggle = row.querySelector("button")!;
+    fireEvent.click(toggle);
+
+    expect(settingsApiMocks.setAppSetting).toHaveBeenCalledWith("close_to_tray", "false");
   });
 
   it("renders week start dropdown", async () => {

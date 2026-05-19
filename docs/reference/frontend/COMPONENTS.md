@@ -929,6 +929,18 @@ Onboarding helper files:
 
 ---
 
+### UpdatePrompt.tsx
+
+- **Path:** `src/ui/components/UpdatePrompt.tsx`
+- **Purpose:** Desktop-only startup update prompt for installing a pending Tauri update and relaunching the app.
+- **Key Exports:** `UpdatePrompt`
+- **Props:** Update version/body, install status, progress, error message, install callback, and dismiss callback.
+- **Key Dependencies:** `useDesktopUpdate` state shape and `lucide-react` icons.
+- **Used By:** `App.tsx`
+- **Notes:** Shows a persistent install/later prompt when the startup updater check finds a release, displays download progress while installing, and keeps install errors visible instead of failing silently.
+
+---
+
 ### ErrorBoundary.tsx
 
 - **Path:** `src/ui/components/ErrorBoundary.tsx`

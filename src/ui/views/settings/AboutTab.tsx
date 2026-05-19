@@ -3,6 +3,7 @@ import { ExternalLink, Bug, MessageSquarePlus } from "lucide-react";
 import { isTauri } from "../../../utils/tauri.js";
 import { APP_VERSION } from "../../../config/defaults.js";
 import { api } from "../../api/index.js";
+import { useDesktopUpdate } from "../../hooks/useDesktopUpdate.js";
 
 const RELEASES_URL = "https://github.com/Artificial-Source/Junban/releases/latest";
 const CHANGELOG_URL = "https://github.com/Artificial-Source/Junban/blob/main/CHANGELOG.md";
@@ -10,12 +11,6 @@ const BUG_REPORT_URL = "https://github.com/Artificial-Source/Junban/issues/new?l
 const FEATURE_REQUEST_URL =
   "https://github.com/Artificial-Source/Junban/issues/new?labels=enhancement";
 const ORGANIZATION_URL = "https://github.com/Artificial-Source";
-
-interface PendingUpdate {
-  version: string;
-  body?: string | null;
-  downloadAndInstall(): Promise<void>;
-}
 
 interface Credit {
   name: string;
@@ -196,11 +191,15 @@ async function openExternalUrl(url: string): Promise<void> {
 }
 
 export function AboutTab() {
-  const [updateStatus, setUpdateStatus] = useState<
-    "idle" | "checking" | "available" | "up-to-date" | "error"
-  >("idle");
-  const [pendingUpdate, setPendingUpdate] = useState<PendingUpdate | null>(null);
   const isTauriApp = isTauri();
+  const {
+    status: updateStatus,
+    update: pendingUpdate,
+    errorMessage: updateError,
+    progress: updateProgress,
+    checkForUpdate,
+    installUpdate,
+  } = useDesktopUpdate();
 
   // System info state
   const [systemInfo, setSystemInfo] = useState<{
@@ -237,31 +236,11 @@ export function AboutTab() {
   }, []);
 
   const handleCheckUpdate = async () => {
-    setUpdateStatus("checking");
-    setPendingUpdate(null);
-    try {
-      const { check } = await import("@tauri-apps/plugin-updater");
-      const update = await check();
-      if (update) {
-        setUpdateStatus("available");
-        setPendingUpdate(update as PendingUpdate);
-      } else {
-        setUpdateStatus("up-to-date");
-      }
-    } catch {
-      setUpdateStatus("error");
-    }
+    await checkForUpdate();
   };
 
   const handleInstallUpdate = async () => {
-    if (!pendingUpdate) return;
-    try {
-      await pendingUpdate.downloadAndInstall();
-      const { relaunch } = await import("@tauri-apps/plugin-process");
-      await relaunch();
-    } catch {
-      setUpdateStatus("error");
-    }
+    await installUpdate();
   };
 
   const handleExternalLinkClick = (url: string) => (event: MouseEvent<HTMLAnchorElement>) => {
@@ -294,20 +273,28 @@ export function AboutTab() {
           <div className="mt-3">
             <button
               onClick={handleCheckUpdate}
-              disabled={updateStatus === "checking"}
+              disabled={updateStatus === "checking" || updateStatus === "installing"}
               className="px-3 py-1.5 text-sm border border-border rounded-lg hover:bg-surface-secondary disabled:opacity-50"
             >
               {updateStatus === "checking" ? "Checking..." : "Check for Updates"}
             </button>
-            {updateStatus === "available" && pendingUpdate && (
+            {pendingUpdate && ["available", "installing", "error"].includes(updateStatus) && (
               <div className="mt-2">
                 <p className="text-sm text-success">Update available: v{pendingUpdate.version}</p>
                 <button
                   onClick={handleInstallUpdate}
-                  className="mt-1 px-3 py-1.5 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover"
+                  disabled={updateStatus === "installing"}
+                  className="mt-1 px-3 py-1.5 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover disabled:cursor-wait disabled:opacity-70"
                 >
-                  Install and Restart
+                  {updateStatus === "installing" ? "Installing..." : "Install and Restart"}
                 </button>
+                {updateStatus === "installing" && (
+                  <p className="mt-2 text-xs text-on-surface-muted" aria-live="polite">
+                    {updateProgress?.percent !== null && updateProgress?.percent !== undefined
+                      ? `Downloading update... ${updateProgress.percent}%`
+                      : "Downloading update..."}
+                  </p>
+                )}
                 {pendingUpdate.body?.trim() && (
                   <div className="mt-3 rounded-lg border border-border bg-surface-secondary p-3">
                     <p className="text-xs font-semibold uppercase tracking-wider text-on-surface-secondary">
@@ -324,7 +311,10 @@ export function AboutTab() {
               <p className="mt-2 text-sm text-on-surface-muted">You're up to date!</p>
             )}
             {updateStatus === "error" && (
-              <p className="mt-2 text-sm text-error">Update check failed.</p>
+              <p className="mt-2 text-sm text-error">
+                {updateError ??
+                  "Update failed. Please try again or install the latest release manually."}
+              </p>
             )}
             <div className="mt-3 flex flex-wrap gap-3 text-xs">
               <a

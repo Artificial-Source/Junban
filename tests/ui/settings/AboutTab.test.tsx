@@ -3,6 +3,10 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const mockIsTauri = vi.hoisted(() => vi.fn(() => false));
 const mockShellOpen = vi.hoisted(() => vi.fn());
+const desktopUpdaterMocks = vi.hoisted(() => ({
+  checkForDesktopUpdate: vi.fn(),
+  installDesktopUpdate: vi.fn(),
+}));
 
 vi.mock("lucide-react", () => ({
   ExternalLink: (props: any) => <svg data-testid="external-link" {...props} />,
@@ -16,6 +20,13 @@ vi.mock("../../../src/utils/tauri.js", () => ({
 
 vi.mock("@tauri-apps/plugin-shell", () => ({
   open: mockShellOpen,
+}));
+
+vi.mock("../../../src/ui/api/desktop-updater.js", () => ({
+  checkForDesktopUpdate: desktopUpdaterMocks.checkForDesktopUpdate,
+  installDesktopUpdate: desktopUpdaterMocks.installDesktopUpdate,
+  getDesktopUpdateErrorMessage: (error: unknown) =>
+    error instanceof Error ? error.message : "Update failed.",
 }));
 
 vi.mock("../../../src/config/defaults.js", () => ({
@@ -48,6 +59,8 @@ describe("AboutTab", () => {
     vi.clearAllMocks();
     mockIsTauri.mockReturnValue(false);
     mockShellOpen.mockResolvedValue(undefined);
+    desktopUpdaterMocks.checkForDesktopUpdate.mockResolvedValue(null);
+    desktopUpdaterMocks.installDesktopUpdate.mockResolvedValue(undefined);
     mockGetStorageInfo.mockResolvedValue({ mode: "sqlite" });
     mockExportAllData.mockResolvedValue({ tasks: [1, 2, 3] });
     mockListPlugins.mockResolvedValue([1, 2]);
@@ -96,6 +109,85 @@ describe("AboutTab", () => {
         "https://github.com/Artificial-Source/Junban/blob/main/CHANGELOG.md",
       );
     });
+  });
+
+  it("checks for updates and installs the pending desktop update", async () => {
+    const update = {
+      version: "1.0.10",
+      body: "Release notes",
+      downloadAndInstall: vi.fn(),
+    };
+    mockIsTauri.mockReturnValue(true);
+    desktopUpdaterMocks.checkForDesktopUpdate.mockResolvedValue(update);
+
+    await renderAboutTab();
+    fireEvent.click(screen.getByText("Check for Updates"));
+
+    await waitFor(() => {
+      expect(screen.getByText("Update available: v1.0.10")).toBeDefined();
+    });
+    expect(screen.getByText("Release notes")).toBeDefined();
+
+    fireEvent.click(screen.getByText("Install and Restart"));
+
+    await waitFor(() => {
+      expect(desktopUpdaterMocks.installDesktopUpdate).toHaveBeenCalledWith(
+        update,
+        expect.any(Function),
+      );
+    });
+  });
+
+  it("shows updater errors instead of failing silently", async () => {
+    const update = {
+      version: "1.0.10",
+      downloadAndInstall: vi.fn(),
+    };
+    mockIsTauri.mockReturnValue(true);
+    desktopUpdaterMocks.checkForDesktopUpdate.mockResolvedValue(update);
+    desktopUpdaterMocks.installDesktopUpdate.mockRejectedValue(
+      new Error("restart permission denied"),
+    );
+
+    await renderAboutTab();
+    fireEvent.click(screen.getByText("Check for Updates"));
+    await screen.findByText("Update available: v1.0.10");
+
+    fireEvent.click(screen.getByText("Install and Restart"));
+
+    await waitFor(() => {
+      expect(screen.getByText("restart permission denied")).toBeDefined();
+    });
+  });
+
+  it("prevents a new update check while installation is running", async () => {
+    const update = {
+      version: "1.0.10",
+      downloadAndInstall: vi.fn(),
+    };
+    let finishInstall: () => void = () => {};
+    mockIsTauri.mockReturnValue(true);
+    desktopUpdaterMocks.checkForDesktopUpdate.mockResolvedValue(update);
+    desktopUpdaterMocks.installDesktopUpdate.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finishInstall = resolve;
+        }),
+    );
+
+    await renderAboutTab();
+    const checkButton = screen.getByText("Check for Updates") as HTMLButtonElement;
+    fireEvent.click(checkButton);
+    await screen.findByText("Update available: v1.0.10");
+
+    fireEvent.click(screen.getByText("Install and Restart"));
+
+    await waitFor(() => {
+      expect(screen.getByText("Installing...")).toBeDefined();
+    });
+    expect(checkButton.disabled).toBe(true);
+
+    finishInstall();
   });
 
   it("renders open source credits section", async () => {

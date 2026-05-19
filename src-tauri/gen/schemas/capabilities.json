@@ -40,5 +40,12 @@
         ]
       }
     ]
+  },
+  "process-restart": {
+    "identifier": "process-restart",
+    "description": "Allow the main window to restart Junban after installing an update.",
+    "local": true,
+    "windows": ["main"],
+    "permissions": ["process:allow-restart"]
   }
 }

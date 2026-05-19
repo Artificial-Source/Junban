@@ -35,9 +35,6 @@ vi.mock("../../../src/ui/views/settings/FeaturesTab.js", () => ({
 vi.mock("../../../src/ui/views/settings/AITab.js", () => ({
   AITab: () => <div>AI tab content</div>,
 }));
-vi.mock("../../../src/ui/views/settings/AgentToolsTab.js", () => ({
-  AgentToolsTab: () => <div>Agent tools tab content</div>,
-}));
 vi.mock("../../../src/ui/views/settings/TemplatesTab.js", () => ({
   TemplatesTab: () => <div>Templates tab content</div>,
 }));
@@ -130,11 +127,24 @@ describe("Settings modal dialog semantics", () => {
     expect(screen.queryByRole("button", { name: "Voice" })).not.toBeInTheDocument();
   });
 
+  it("does not show Agent Tools as a separate settings tab", () => {
+    render(<Settings activeTab="general" onClose={vi.fn()} />);
+
+    expect(screen.queryByRole("button", { name: "Agent Tools" })).not.toBeInTheDocument();
+  });
+
   it("redirects direct Voice tab requests to AI while Voice is disabled", () => {
     render(<Settings activeTab="voice" onClose={vi.fn()} />);
 
     expect(screen.getByText("AI tab content")).toBeInTheDocument();
     expect(screen.queryByText("Voice tab content")).not.toBeInTheDocument();
+  });
+
+  it("redirects direct Agent Tools tab requests to AI", () => {
+    render(<Settings activeTab="agent-tools" onClose={vi.fn()} />);
+
+    expect(screen.getByText("AI tab content")).toBeInTheDocument();
+    expect(screen.queryByText("Agent tools tab content")).not.toBeInTheDocument();
   });
 
   it("focuses close button when opened", async () => {

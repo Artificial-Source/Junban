@@ -119,7 +119,7 @@ When installed, you can use the desktop scripts listed in `package.json` and ref
 
 - The install path is project-local. Source-run data is isolated under `data/dev` via default profile behavior.
 - The data location for your packaged desktop install is managed by Tauri AppData, not this repository tree.
-- In the app, Settings -> Agent Tools shows CLI setup, a short CLI-focused agent skill file, and a separate source-checkout MCP config.
+- In the app, Settings -> AI -> Agent Tools shows CLI setup, a short CLI-focused agent skill file, and a separate source-checkout MCP config.
 
 ## Upgrading an existing desktop install
 

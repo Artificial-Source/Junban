@@ -5,7 +5,6 @@ import {
   Palette,
   Bell,
   Bot,
-  Terminal,
   Keyboard,
   Database,
   Info,
@@ -19,7 +18,6 @@ import { useIsMobile } from "../hooks/useIsMobile.js";
 import { ErrorBoundary } from "../components/ErrorBoundary.js";
 import { useGeneralSettings } from "../context/SettingsContext.js";
 import { AboutTab } from "./settings/AboutTab.js";
-import { AgentToolsTab } from "./settings/AgentToolsTab.js";
 import { AITab } from "./settings/AITab.js";
 import { AlertsTab } from "./settings/AlertsTab.js";
 import { AppearanceTab } from "./settings/AppearanceTab.js";
@@ -94,16 +92,9 @@ const TABS: TabMeta[] = [
   {
     id: "ai",
     label: "AI",
-    subtitle: "Chat, models & providers",
+    subtitle: "Chat, models, providers & agent tools",
     icon: <Bot className="w-4 h-4" />,
     mobileIcon: <Bot className="w-5 h-5" />,
-  },
-  {
-    id: "agent-tools",
-    label: "Agent Tools",
-    subtitle: "CLI setup",
-    icon: <Terminal className="w-4 h-4" />,
-    mobileIcon: <Terminal className="w-5 h-5" />,
   },
   {
     id: "data",
@@ -132,7 +123,7 @@ const TABS: TabMeta[] = [
 const MOBILE_SECTIONS: { label: string; tabs: SettingsTab[] }[] = [
   { label: "Everyday", tabs: ["general", "appearance", "alerts", "filters"] },
   { label: "Workflow", tabs: ["keyboard", "templates"] },
-  { label: "AI & Agents", tabs: ["ai", "agent-tools"] },
+  { label: "AI & Agents", tabs: ["ai"] },
   { label: "System", tabs: ["data", "features", "about"] },
 ];
 
@@ -140,6 +131,7 @@ const REMOTE_ADMIN_TABS = new Set<SettingsTab>(["data", "about"]);
 
 function sanitizeSettingsTab(tab: SettingsTab | null | undefined): SettingsTab {
   if (tab === "plugins") return "general";
+  if (tab === "agent-tools") return "ai";
   if (tab === "voice") return "ai";
   return tab ?? "general";
 }
@@ -171,8 +163,6 @@ function renderTabContent(tab: SettingsTab, mutationsBlocked: boolean) {
       return wrap(<AITab />);
     case "voice":
       return wrap(<AITab />);
-    case "agent-tools":
-      return wrap(<AgentToolsTab />);
     case "templates":
       return wrap(<TemplatesTab />);
     case "keyboard":

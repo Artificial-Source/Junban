@@ -5,6 +5,7 @@ import { useMultiSelect } from "./hooks/useMultiSelect.js";
 import { useBulkActions } from "./hooks/useBulkActions.js";
 import { useKeyboardNavigation } from "./hooks/useKeyboardNavigation.js";
 import { useReminders } from "./hooks/useReminders.js";
+import { useDesktopUpdate } from "./hooks/useDesktopUpdate.js";
 import { useAppShortcuts } from "./hooks/useAppShortcuts.js";
 import { useAppCommands } from "./hooks/useAppCommands.js";
 import { BlockedTaskIdsContext } from "./context/BlockedTaskIdsContext.js";
@@ -18,6 +19,7 @@ import { useAppState } from "./app/useAppState.js";
 import { useAppHandlers } from "./app/useAppHandlers.js";
 import { AppLayout } from "./app/AppLayout.js";
 import { AppModals } from "./app/AppModals.js";
+import { UpdatePrompt } from "./components/UpdatePrompt.js";
 import {
   getRemoteStatusFailureFallback,
   shouldBlockLocalMutations,
@@ -125,6 +127,7 @@ function AppContent() {
     fetchSections,
     fetchCommentsAndActivity,
   } = appState;
+  const desktopUpdate = useDesktopUpdate({ autoCheck: tauriRuntime });
 
   // ── Task handlers ──
   const taskHandlers = useTaskHandlers(selectedProjectId, projects);
@@ -877,6 +880,18 @@ function AppContent() {
           setCustomDatePicker={setCustomDatePicker}
           handleUpdateTask={guardedHandleUpdateTask}
         />
+        {desktopUpdate.update &&
+          ["available", "installing", "error"].includes(desktopUpdate.status) && (
+            <UpdatePrompt
+              version={desktopUpdate.update.version}
+              body={desktopUpdate.update.body}
+              status={desktopUpdate.status}
+              errorMessage={desktopUpdate.errorMessage}
+              progress={desktopUpdate.progress}
+              onInstall={desktopUpdate.installUpdate}
+              onDismiss={desktopUpdate.dismissUpdate}
+            />
+          )}
       </AppLayout>
     </BlockedTaskIdsContext.Provider>
   );

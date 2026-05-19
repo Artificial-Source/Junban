@@ -7,6 +7,7 @@ import { PROVIDER_HELP } from "./ai/ai-tab-constants.js";
 import { MemorySection } from "./ai/MemorySection.js";
 import { CustomInstructionsSection } from "./ai/CustomInstructionsSection.js";
 import { DailyBriefingSection } from "./ai/DailyBriefingSection.js";
+import { AgentToolsTab } from "./AgentToolsTab.js";
 
 export function AITab() {
   return (
@@ -419,6 +420,8 @@ function AITabContent() {
       <CustomInstructionsSection />
 
       <MemorySection />
+
+      <AgentToolsTab />
     </>
   );
 }

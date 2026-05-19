@@ -86,7 +86,7 @@ This guide describes how Junban desktop releases, in-app updates, changelog entr
 
 ## Current Limits
 
-- Update checks are desktop-only.
+- Update checks are desktop-only; the packaged desktop app checks on startup and also exposes a manual check in Settings > About.
 - Release notes shown in-app depend on the updater metadata / release body.
 - Automated release publishing is Linux-only for now. Windows and macOS builds should move to separate optional workflows once their packaging path is stable.
 - Automated npm registry publishing is not wired yet; the GitHub Release CLI tarball is the current no-registry CLI install channel. Publish to npm manually later only after `pnpm build:cli` and package smoke checks pass.
@@ -103,5 +103,5 @@ This guide describes how Junban desktop releases, in-app updates, changelog entr
 - If packaging/runtime code changed, run `pnpm tauri:prepare-sidecar && pnpm tauri:validate-sidecar` before tagging and confirm CI passed the same smoke validation. The sidecar prepare step restores root development dependencies after staging production dependencies so later build/test commands in the same workspace still work. The validation smoke now covers both a fresh packaged startup and a legacy schemaful AppData-style database that lacks `__drizzle_migrations`, so the upgrade path stays exercised alongside the clean-install path.
 - When desktop tray or native-notification behavior changes, smoke-test a packaged app on a real desktop session: confirm tray creation failure does not block startup, close-to-tray only happens when a tray is available and the setting is enabled, disabling the setting lets window close fully quit, the tray menu can restore/quit, and the Settings notification test reaches the OS notification bridge.
 - If remote access password handling changes, verify both a new Argon2 password config and one successful login from a legacy SHA-256 config before tagging.
-- Test one release-to-release in-app update on a real install.
+- Test one release-to-release in-app update on a real install, including the startup prompt and Settings > About `Install and Restart` path.
 - Review `CHANGELOG.md` before every tagged release.

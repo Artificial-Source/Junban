@@ -50,7 +50,7 @@ The MCP entrypoint in `src/mcp/server.ts` runs on stdio (JSON-RPC). The server u
 - The server intentionally uses stdio transport, so stdout must remain JSON-RPC only.
 - Console output is redirected to stderr in `src/mcp/server.ts` to avoid protocol noise.
 - Plugin-contributed tools are available when plugin loading runs in bootstrap, so MCP sees the same tool registry exposed by Junban.
-- The Agent Tools settings tab in the app can copy or download the same source-checkout MCP config. Its CLI agent skill is separate from MCP setup.
+- The Agent Tools section under Settings -> AI can copy or download the same source-checkout MCP config. Its CLI agent skill is separate from MCP setup.
 
 ## Related docs
 

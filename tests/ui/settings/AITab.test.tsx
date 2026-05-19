@@ -80,6 +80,16 @@ describe("AITab", () => {
     expect(screen.getByText("None (disabled)")).toBeDefined();
   });
 
+  it("includes agent tools in the AI settings tab", async () => {
+    render(<AITab />);
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Agent Tools" })).toBeInTheDocument();
+    });
+    expect(screen.getByRole("heading", { name: "Agent skill" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "MCP source config" })).toBeInTheDocument();
+  });
+
   it("loads provider list from API", async () => {
     render(<AITab />);
     await waitFor(() => {

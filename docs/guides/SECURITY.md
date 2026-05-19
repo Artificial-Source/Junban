@@ -219,7 +219,7 @@ Packaged desktop builds can optionally expose a personal remote-access web UI. T
 
 ## Desktop Tauri Capability Scope
 
-Packaged desktop builds keep Tauri shell access limited to `shell:allow-open`; arbitrary shell spawn/execute/kill permissions are not part of the default capability set. File-system permissions are scoped to the app data path plus user-selected document/download destinations and cover the operations the frontend currently uses (`exists`, read/write file, write text file, and mkdir). Capability changes should be validated with `pnpm tauri:prepare-sidecar && pnpm tauri:validate-sidecar` and a packaged smoke test.
+Packaged desktop builds keep Tauri shell access limited to `shell:allow-open`; arbitrary shell spawn/execute/kill permissions are not part of the default capability set. The process plugin is scoped to `process:allow-restart` for the main window only so the updater can relaunch after installation; frontend exit/spawn/kill capabilities are not enabled. File-system permissions are scoped to the app data path plus user-selected document/download destinations and cover the operations the frontend currently uses (`exists`, read/write file, write text file, and mkdir). Capability changes should be validated with `pnpm tauri:prepare-sidecar && pnpm tauri:validate-sidecar` and a packaged smoke test.
 
 ### Future: Sync Security
 

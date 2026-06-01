@@ -163,15 +163,34 @@ describe("useCalendarNavigation", () => {
     expect(result.current.isCurrentPeriod).toBe(false);
   });
 
-  it("goNext advances by 1 month in month mode", () => {
+  it("goNext advances to the next calendar month from month end", () => {
     const { result } = renderHook(() => useCalendarNavigation({ initialMode: "month" }));
 
-    const initialMonth = result.current.selectedDate.getMonth();
+    act(() => {
+      result.current.setDate(new Date(2026, 4, 31));
+    });
 
     act(() => {
       result.current.goNext();
     });
-    expect(result.current.selectedDate.getMonth()).toBe((initialMonth + 1) % 12);
+    expect(result.current.selectedDate.getFullYear()).toBe(2026);
+    expect(result.current.selectedDate.getMonth()).toBe(5);
+    expect(result.current.selectedDate.getDate()).toBe(30);
+  });
+
+  it("goPrev goes to the previous calendar month from month end", () => {
+    const { result } = renderHook(() => useCalendarNavigation({ initialMode: "month" }));
+
+    act(() => {
+      result.current.setDate(new Date(2026, 2, 31));
+    });
+
+    act(() => {
+      result.current.goPrev();
+    });
+    expect(result.current.selectedDate.getFullYear()).toBe(2026);
+    expect(result.current.selectedDate.getMonth()).toBe(1);
+    expect(result.current.selectedDate.getDate()).toBe(28);
   });
 
   it("weekStartDay reflects the setting", () => {

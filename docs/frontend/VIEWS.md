@@ -218,6 +218,8 @@ Current structure includes:
 
 The parent `Calendar.tsx` coordinates mode switching and top-level navigation; the subviews handle the actual calendar layouts.
 
+Month navigation clamps to the last valid day in the target month when moving from a longer month, so advancing from May 31 lands on June 30 instead of skipping July.
+
 ## Settings Surfaces
 
 `src/ui/views/Settings.tsx` is the main settings shell.

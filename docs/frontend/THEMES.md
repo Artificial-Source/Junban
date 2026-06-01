@@ -152,7 +152,7 @@ The 8 preset accent colors come from `DEFAULT_PROJECT_COLORS` in `src/config/def
 
 ## Global CSS Utilities
 
-### src/ui/index.css (108 lines)
+### src/ui/index.css
 
 - **Purpose:** Root CSS file that imports Tailwind CSS and all theme files, defines custom fonts, density/font-size utility classes, and entrance animations.
 - **Imports:**

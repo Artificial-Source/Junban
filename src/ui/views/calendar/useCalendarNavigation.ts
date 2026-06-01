@@ -44,9 +44,14 @@ export function useCalendarNavigation(options: UseCalendarNavigationOptions = {}
         case "week":
           next.setDate(next.getDate() + 7);
           break;
-        case "month":
+        case "month": {
+          const originalDay = next.getDate();
+          next.setDate(1);
           next.setMonth(next.getMonth() + 1);
+          const daysInTargetMonth = new Date(next.getFullYear(), next.getMonth() + 1, 0).getDate();
+          next.setDate(Math.min(originalDay, daysInTargetMonth));
           break;
+        }
       }
       return next;
     });
@@ -62,9 +67,14 @@ export function useCalendarNavigation(options: UseCalendarNavigationOptions = {}
         case "week":
           prev.setDate(prev.getDate() - 7);
           break;
-        case "month":
+        case "month": {
+          const originalDay = prev.getDate();
+          prev.setDate(1);
           prev.setMonth(prev.getMonth() - 1);
+          const daysInTargetMonth = new Date(prev.getFullYear(), prev.getMonth() + 1, 0).getDate();
+          prev.setDate(Math.min(originalDay, daysInTargetMonth));
           break;
+        }
       }
       return prev;
     });

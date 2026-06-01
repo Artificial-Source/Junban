@@ -6,17 +6,17 @@
 
 ## Architecture Overview
 
-The API layer provides a unified interface for the React frontend to interact with backend services. Every function supports two execution modes:
+The API layer provides a unified interface for the React frontend to interact with backend services. Calls run through one of two paths:
 
-1. **Server mode** (default) -- makes HTTP `fetch` calls to the Express REST API at `/api/*`
-2. **Tauri mode** -- calls backend services directly in-process via lazy-loaded `bootstrapWeb` services
+1. **Fetch mode** (default) -- makes HTTP `fetch` calls to `/api/*`, `VITE_API_URL`, the Hono server, or Vite's inline API plugin/proxy depending on the runtime.
+2. **Direct-services mode** -- packaged Tauri builds without an external backend call lazy-loaded `bootstrapWeb` services in-process.
 
-The mode is determined by `isTauri()` from `utils/tauri.js`, which checks for the Tauri runtime. This dual-mode architecture allows the same React code to run both as a web app (with a server) and as a desktop app (with embedded services).
+The mode is determined by `useDirectServices()` from `helpers.ts`. `VITE_USE_BACKEND=true` or `VITE_API_URL` always selects fetch mode; packaged Tauri without those settings uses direct services. This dual-path architecture lets the same React code run as a browser app, a server-backed desktop app, or a self-contained desktop app.
 
 ```
 src/ui/api/
   index.ts       -- Barrel export combining non-AI modules into a single `api` object
-  helpers.ts     -- Shared utilities (isTauri, BASE URL, response handlers)
+  helpers.ts     -- Shared utilities (isTauri, direct-service selection, BASE URL, response handlers)
   direct-services.ts -- Lazy Tauri/bootstrap service loader for in-process mode
   tasks.ts       -- Task CRUD, bulk operations, tree operations, import
   projects.ts    -- Project CRUD, tag listing
@@ -25,7 +25,8 @@ src/ui/api/
   sections.ts    -- Project section CRUD and reorder
   stats.ts       -- Productivity stats (daily and today)
   plugins.ts     -- Plugin management, commands, UI registry, store
-  ai.ts          -- AI provider config, chat messaging with SSE, model discovery, session management
+  ai.ts          -- Re-export facade for AI API submodules in `src/ui/api/ai/`
+  ai/            -- AI providers, config, chat/SSE, sessions, memories, and shared types
   settings.ts    -- App settings, storage info, data export
 ```
 
@@ -33,7 +34,7 @@ src/ui/api/
 
 ## index.ts
 
-- **Path:** `src/ui/api/index.ts` (40 lines)
+- **Path:** `src/ui/api/index.ts`
 - **Purpose:** Barrel file that imports the general frontend API modules (tasks, templates, projects, sections, comments, stats, plugins, settings) and re-exports them as a single `api` object plus related type re-exports.
 - **Key Exports:**
   - `api` -- unified API object with all non-AI functions spread from submodules
@@ -44,11 +45,13 @@ src/ui/api/
 
 ## helpers.ts
 
-- **Path:** `src/ui/api/helpers.ts` (45 lines)
+- **Path:** `src/ui/api/helpers.ts`
 - **Purpose:** Shared utilities for all API modules.
 - **Key Exports:**
   - `isTauri` -- re-exported from `utils/tauri.js`
-  - `BASE: string` -- base URL for REST API (`"/api"`)
+  - `useDirectServices(): boolean` -- selects lazy in-process services for packaged Tauri without an external backend
+  - `BASE: string` -- base URL for REST API (`VITE_API_URL`, Tauri sidecar URL, or `"/api"`)
+  - `buildApiUrl(path, params?)` -- builds an API URL with optional query params
   - `handleResponse<T>(res: Response): Promise<T>` -- parses JSON response, throws on HTTP error (extracts `error` field from JSON body if available)
   - `handleVoidResponse(res: Response): Promise<void>` -- checks for HTTP error without parsing body
 
@@ -67,27 +70,32 @@ src/ui/api/
 
 ## tasks.ts
 
-- **Path:** `src/ui/api/tasks.ts` (237 lines)
-- **Purpose:** Task CRUD operations, bulk operations, tree/subtask operations, reminders, and import.
+- **Path:** `src/ui/api/tasks.ts`
+- **Purpose:** Task CRUD operations, bulk operations, tree/subtask operations, reminders, import, restore, and dependency relations.
 - **Key Exports:**
 
-| Function            | Signature                                                        | Description                                 |
-| ------------------- | ---------------------------------------------------------------- | ------------------------------------------- |
-| `listTasks`         | `(params?: { search?, projectId?, status? }) => Promise<Task[]>` | List all tasks with optional filters        |
-| `createTask`        | `(input: CreateTaskInput) => Promise<Task>`                      | Create a new task                           |
-| `completeTask`      | `(id) => Promise<Task>`                                          | Mark task as completed                      |
-| `updateTask`        | `(id, input: UpdateTaskInput) => Promise<Task>`                  | Update task fields                          |
-| `deleteTask`        | `(id) => Promise<void>`                                          | Delete a task                               |
-| `completeManyTasks` | `(ids) => Promise<Task[]>`                                       | Bulk complete                               |
-| `deleteManyTasks`   | `(ids) => Promise<void>`                                         | Bulk delete                                 |
-| `updateManyTasks`   | `(ids, changes) => Promise<Task[]>`                              | Bulk update                                 |
-| `fetchDueReminders` | `() => Promise<Task[]>`                                          | Get tasks with due reminders                |
-| `listTaskTree`      | `() => Promise<Task[]>`                                          | Get flat task tree with hierarchy           |
-| `getChildren`       | `(parentId) => Promise<Task[]>`                                  | Get subtasks of a parent                    |
-| `indentTask`        | `(id) => Promise<Task>`                                          | Make task a subtask of the previous sibling |
-| `outdentTask`       | `(id) => Promise<Task>`                                          | Move subtask up one level                   |
-| `reorderTasks`      | `(orderedIds) => Promise<void>`                                  | Set manual task ordering                    |
-| `importTasks`       | `(tasks: ImportedTask[]) => Promise<ImportResult>`               | Import tasks from external source           |
+| Function             | Signature                                                        | Description                                 |
+| -------------------- | ---------------------------------------------------------------- | ------------------------------------------- |
+| `listTasks`          | `(params?: { search?, projectId?, status? }) => Promise<Task[]>` | List all tasks with optional filters        |
+| `createTask`         | `(input: CreateTaskInput) => Promise<Task>`                      | Create a new task                           |
+| `completeTask`       | `(id) => Promise<Task>`                                          | Mark task as completed                      |
+| `updateTask`         | `(id, input: UpdateTaskInput) => Promise<Task>`                  | Update task fields                          |
+| `deleteTask`         | `(id) => Promise<void>`                                          | Delete a task                               |
+| `restoreTask`        | `(task: Task) => Promise<Task>`                                  | Restore a previously deleted task           |
+| `completeManyTasks`  | `(ids) => Promise<Task[]>`                                       | Bulk complete                               |
+| `deleteManyTasks`    | `(ids) => Promise<void>`                                         | Bulk delete                                 |
+| `updateManyTasks`    | `(ids, changes) => Promise<Task[]>`                              | Bulk update                                 |
+| `fetchDueReminders`  | `() => Promise<Task[]>`                                          | Get tasks with due reminders                |
+| `listTaskTree`       | `() => Promise<Task[]>`                                          | Get flat task tree with hierarchy           |
+| `getChildren`        | `(parentId) => Promise<Task[]>`                                  | Get subtasks of a parent                    |
+| `indentTask`         | `(id) => Promise<Task>`                                          | Make task a subtask of the previous sibling |
+| `outdentTask`        | `(id) => Promise<Task>`                                          | Move subtask up one level                   |
+| `reorderTasks`       | `(orderedIds) => Promise<void>`                                  | Set manual task ordering                    |
+| `importTasks`        | `(tasks: ImportedTask[]) => Promise<ImportResult>`               | Import tasks from external source           |
+| `listTaskRelations`  | `() => Promise<Array<{ taskId, relatedTaskId, type }>>`          | List all task dependency relations          |
+| `getTaskRelations`   | `(taskId) => Promise<{ blocks, blockedBy }>`                     | Get dependencies for one task               |
+| `addTaskRelation`    | `(taskId, relatedTaskId, type?) => Promise<void>`                | Add a blocking dependency                   |
+| `removeTaskRelation` | `(taskId, relatedTaskId) => Promise<void>`                       | Remove a dependency relation                |
 
 - **REST Endpoints (server mode):**
   - `GET /api/tasks` (with query params)
@@ -95,6 +103,7 @@ src/ui/api/
   - `POST /api/tasks/:id/complete`
   - `PATCH /api/tasks/:id`
   - `DELETE /api/tasks/:id`
+  - `POST /api/tasks/restore`
   - `POST /api/tasks/bulk/complete`
   - `POST /api/tasks/bulk/delete`
   - `POST /api/tasks/bulk/update`
@@ -105,13 +114,17 @@ src/ui/api/
   - `POST /api/tasks/:id/outdent`
   - `POST /api/tasks/reorder`
   - `POST /api/tasks/import`
-- **Notes:** Imports now run with rollback safety in both direct-service and server mode. If any item fails, tasks/projects created during that import run are rolled back and the result reports `imported: 0` with error details. In Tauri mode, `svc.save()` is only called after a successful import.
+  - `GET /api/tasks/relations`
+  - `GET /api/tasks/:id/relations`
+  - `POST /api/tasks/:id/relations`
+  - `DELETE /api/tasks/:id/relations/:relatedId`
+- **Notes:** Imports now run with rollback safety in both direct-services and server mode. If any item fails, tasks/projects created during that import run are rolled back and the result reports `imported: 0` with error details. In direct-services mode, `svc.save()` is only called after a successful import.
 
 ---
 
 ## projects.ts
 
-- **Path:** `src/ui/api/projects.ts` (80 lines)
+- **Path:** `src/ui/api/projects.ts`
 - **Purpose:** Project CRUD and tag listing.
 - **Key Exports:**
 
@@ -129,13 +142,13 @@ src/ui/api/
   - `POST /api/projects`
   - `PATCH /api/projects/:id`
   - `DELETE /api/projects/:id`
-- **Notes:** In Tauri mode, `createProject` handles icon as a two-step operation (create then update with icon). Project creation supports `parentId` for nested projects, `isFavorite` for pinning, and `viewStyle` for display mode (`"list" | "board" | "calendar"`).
+- **Notes:** In direct-services mode, `createProject` handles icon as a two-step operation (create then update with icon). Project creation supports `parentId` for nested projects, `isFavorite` for pinning, and `viewStyle` for display mode (`"list" | "board" | "calendar"`).
 
 ---
 
 ## templates.ts
 
-- **Path:** `src/ui/api/templates.ts` (78 lines)
+- **Path:** `src/ui/api/templates.ts`
 - **Purpose:** Task template CRUD and instantiation.
 - **Key Exports:**
 
@@ -159,7 +172,7 @@ src/ui/api/
 
 ## comments.ts
 
-- **Path:** `src/ui/api/comments.ts` (74 lines)
+- **Path:** `src/ui/api/comments.ts`
 - **Purpose:** Task comment CRUD and activity feed listing.
 - **Key Exports:**
 
@@ -177,13 +190,13 @@ src/ui/api/
   - `PATCH /api/comments/:commentId`
   - `DELETE /api/comments/:commentId`
   - `GET /api/tasks/:taskId/activity`
-- **Notes:** In Tauri mode, `addTaskComment` generates an ID via `generateId()` and constructs the full `TaskComment` object in-process. All mutations call `svc.save()` after writing. Uses `TaskComment` and `TaskActivity` types from `core/types.js`.
+- **Notes:** In direct-services mode, `addTaskComment` generates an ID via `generateId()` and constructs the full `TaskComment` object in-process. All mutations call `svc.save()` after writing. Uses `TaskComment` and `TaskActivity` types from `core/types.js`.
 
 ---
 
 ## sections.ts
 
-- **Path:** `src/ui/api/sections.ts` (72 lines)
+- **Path:** `src/ui/api/sections.ts`
 - **Purpose:** Project section CRUD and reorder operations.
 - **Key Exports:**
 
@@ -201,13 +214,13 @@ src/ui/api/
   - `PATCH /api/sections/:id`
   - `DELETE /api/sections/:id`
   - `POST /api/sections/reorder`
-- **Notes:** In Tauri mode, delegates to `svc.sectionService` methods. All mutations call `svc.save()` after writing. Uses `Section` type from `core/types.js`.
+- **Notes:** In direct-services mode, delegates to `svc.sectionService` methods. All mutations call `svc.save()` after writing. Uses `Section` type from `core/types.js`.
 
 ---
 
 ## stats.ts
 
-- **Path:** `src/ui/api/stats.ts` (24 lines)
+- **Path:** `src/ui/api/stats.ts`
 - **Purpose:** Fetch productivity statistics for date ranges or today.
 - **Key Exports:**
 
@@ -219,13 +232,13 @@ src/ui/api/
 - **REST Endpoints (server mode):**
   - `GET /api/stats/daily?startDate=...&endDate=...`
   - `GET /api/stats/today`
-- **Notes:** In Tauri mode, delegates to `svc.statsService.getStats()` and `svc.statsService.getToday()`. Uses `DailyStat` type from `core/types.js`. Date parameters are `YYYY-MM-DD` format strings.
+- **Notes:** In direct-services mode, delegates to `svc.statsService.getStats()` and `svc.statsService.getToday()`. Uses `DailyStat` type from `core/types.js`. Date parameters are `YYYY-MM-DD` format strings.
 
 ---
 
 ## plugins.ts
 
-- **Path:** `src/ui/api/plugins.ts` (269 lines)
+- **Path:** `src/ui/api/plugins.ts`
 - **Purpose:** Plugin management including lifecycle, settings, commands, UI components, permissions, and the plugin store.
 - **Key Exports:**
 
@@ -306,10 +319,17 @@ interface StorePluginInfo {
 
 ---
 
-## ai.ts
+## ai.ts and ai/ submodules
 
-- **Path:** `src/ui/api/ai.ts` (462 lines)
-- **Purpose:** AI provider configuration, chat messaging with SSE streaming, model discovery, model lifecycle management, and multi-session chat management.
+- **Path:** `src/ui/api/ai.ts`
+- **Purpose:** Re-export facade for AI API types and functions. Implementations live in `src/ui/api/ai/` so AI provider/config/chat/session/memory code can be maintained in smaller modules.
+- **Implementation modules:**
+  - `ai/ai-types.ts` -- shared AI API interfaces
+  - `ai/ai-providers.ts` -- provider listing, model discovery, and model load/unload
+  - `ai/ai-config.ts` -- current provider/model/base URL config
+  - `ai/ai-chat.ts` -- chat messages and SSE streaming
+  - `ai/ai-sessions.ts` -- multi-session chat management
+  - `ai/ai-memories.ts` -- AI memory listing, update, and deletion
 - **Key Exports:**
 
 | Function               | Signature                                                   | Description                                   |
@@ -328,6 +348,10 @@ interface StorePluginInfo {
 | `deleteChatSession`    | `(sessionId) => Promise<void>`                              | Delete a chat session                         |
 | `switchChatSession`    | `(sessionId) => Promise<AIChatMessage[]>`                   | Switch to a session, returns its messages     |
 | `createNewChatSession` | `() => Promise<string>`                                     | Create a new empty session                    |
+| `getAiMemories`        | `() => Promise<AiMemoryRow[]>`                              | List persisted AI memories                    |
+| `updateAiMemory`       | `(id, content, category) => Promise<void>`                  | Update memory content/category                |
+| `deleteAiMemory`       | `(id) => Promise<void>`                                     | Delete one memory                             |
+| `deleteAllAiMemories`  | `() => Promise<void>`                                      | Delete all memories by listing then deleting  |
 
 - **Key Interfaces:**
 
@@ -391,9 +415,12 @@ interface ModelDiscoveryInfo {
   - `DELETE /api/ai/sessions/:id`
   - `POST /api/ai/sessions/:id/switch`
   - `POST /api/ai/sessions/new`
+  - `GET /api/ai/memories`
+  - `PUT /api/ai/memories/:id`
+  - `DELETE /api/ai/memories/:id`
 
-- **SSE Stream Format:** `sendChatMessage` returns a `ReadableStream<Uint8Array>`. In Tauri mode, this is constructed in-process by iterating over the chat session's async generator. Each SSE event is `data: {JSON}\n\n` with types: `token`, `tool_call`, `tool_result`, `done`, `error`.
-- **Notes:** In Tauri mode, `sendChatMessage` builds the entire AI pipeline in-process: loads provider, gathers context (compact mode for local providers), creates/restores session, and streams events. The `voiceCall` option passes a flag to the context gatherer for voice-optimized prompts. `updateAIConfig` clears the chat session when the provider changes. `getChatMessages` attempts to restore the session from storage if no active session exists. `switchChatSession` in Tauri mode manually reconstructs a `ChatSession` from stored messages. `deleteChatSession` also removes the title override setting. `createNewChatSession` in Tauri mode clears the in-memory session without deleting from the database. In direct-services mode, API key and OAuth token reads/writes use the same encrypted setting helpers as the Hono API path.
+- **SSE Stream Format:** `sendChatMessage` returns a `ReadableStream<Uint8Array>`. In direct-services mode, this is constructed in-process by iterating over the chat session's async generator. Each SSE event is `data: {JSON}\n\n` with types: `token`, `tool_call`, `tool_result`, `done`, `error`.
+- **Notes:** In direct-services mode, `sendChatMessage` builds the entire AI pipeline in-process: loads provider, gathers context (compact mode for local providers), creates/restores session, and streams events. The `voiceCall` option passes a flag to the context gatherer for voice-optimized prompts. `updateAIConfig` clears the chat session when the provider changes. `getChatMessages` attempts to restore the session from storage if no active session exists. `switchChatSession` in direct-services mode manually reconstructs a `ChatSession` from stored messages. `deleteChatSession` also removes the title override setting. `createNewChatSession` in direct-services mode clears the in-memory session without deleting from the database. In direct-services mode, API key and OAuth token reads/writes use the same encrypted setting helpers as the Hono API path. AI memory APIs call storage directly in direct-services mode and use `/api/ai/memories` endpoints in fetch mode; `deleteAllAiMemories` lists then deletes memories because there is no bulk endpoint.
 
 ---
 
@@ -403,15 +430,17 @@ interface ModelDiscoveryInfo {
 - **Purpose:** App settings persistence, storage info, and data export.
 - **Key Exports:**
 
-| Function         | Signature                                  | Description              |
-| ---------------- | ------------------------------------------ | ------------------------ |
-| `exportAllData`  | `() => Promise<{ tasks, projects, tags }>` | Export all data          |
-| `getAppSetting`  | `(key) => Promise<string \| null>`         | Get a single setting     |
-| `getStorageInfo` | `() => Promise<{ mode, path }>`            | Get storage backend info |
-| `setAppSetting`  | `(key, value) => Promise<void>`            | Set a single setting     |
+| Function         | Signature                                  | Description                 |
+| ---------------- | ------------------------------------------ | --------------------------- |
+| `exportAllData`  | `() => Promise<{ tasks, projects, tags }>` | Export all data             |
+| `getAllSettings` | `() => Promise<Record<string, string>>`    | Get client-visible settings |
+| `getAppSetting`  | `(key) => Promise<string \| null>`         | Get a single setting        |
+| `getStorageInfo` | `() => Promise<{ mode, path }>`            | Get storage backend info    |
+| `setAppSetting`  | `(key, value) => Promise<void>`            | Set a single setting        |
 
 - **REST Endpoints (server mode):**
+  - `GET /api/settings`
   - `GET /api/settings/:key`
   - `PUT /api/settings/:key`
   - `GET /api/settings/storage`
-- **Notes:** In Tauri mode, `getStorageInfo` always returns `{ mode: "sqlite", path: "(embedded database)" }`. In server mode, `exportAllData` extracts unique tags from task data since there is no dedicated tags export endpoint. Settings are key-value pairs stored in the app_settings table. Used for keyboard shortcuts, notification preferences, AI config, and general settings. In direct-services mode, settings access now mirrors the Hono settings policy: `getAllSettings` filters sensitive keys, `getAppSetting` redacts sensitive values, and `setAppSetting` enforces the writable-key allowlist.
+- **Notes:** In direct-services mode, `getStorageInfo` returns the packaged desktop SQLite location (`AppData/ASF Junban/junban.db`). In server mode, `exportAllData` extracts unique tags from task data since there is no dedicated tags export endpoint. Settings are key-value pairs stored in the app_settings table. Used for keyboard shortcuts, notification preferences, AI config, and general settings. In direct-services mode, settings access mirrors the Hono settings policy: `getAllSettings` filters sensitive keys, `getAppSetting` redacts sensitive values, and `setAppSetting` enforces the writable-key allowlist.

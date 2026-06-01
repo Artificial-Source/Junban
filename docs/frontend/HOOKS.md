@@ -290,7 +290,7 @@
 
 ## useCalendarNavigation.ts
 
-- **Path:** `src/ui/views/calendar/useCalendarNavigation.ts` (165 lines)
+- **Path:** `src/ui/views/calendar/useCalendarNavigation.ts`
 - **Purpose:** Calendar navigation state and actions. Manages the selected date, view mode (day/week/month), navigation (next/prev/today), and period label formatting. Respects the user's configured week start day.
 - **Key Exports:** `useCalendarNavigation`, `CalendarMode` (type), `getWeekStart` (utility), `getWeekDays` (utility)
 - **Params:** (options object, all optional)
@@ -312,4 +312,4 @@
 - **Exported Utilities:**
   - `getWeekStart(date: Date, weekStartDay: number): Date` -- returns the start of the week containing `date`, respecting the given week start day
   - `getWeekDays(date: Date, weekStartDay: number): Date[]` -- returns all 7 days of the week containing `date`
-- **Notes:** The `week_start` setting supports `"sunday"`, `"monday"`, and `"saturday"` values, which are converted to numeric offsets (0, 1, 6). `isCurrentPeriod` checks whether today falls within the currently displayed day/week/month. `periodLabel` formats differently for each mode: full date for day, date range for week (handling cross-month and cross-year ranges), and month+year for month.
+- **Notes:** The `week_start` setting supports `"sunday"`, `"monday"`, and `"saturday"` values, which are converted to numeric offsets (0, 1, 6). `isCurrentPeriod` checks whether today falls within the currently displayed day/week/month. `periodLabel` formats differently for each mode: full date for day, date range for week (handling cross-month and cross-year ranges), and month+year for month. Month navigation clamps to the last valid day in the target month when moving from a longer month.

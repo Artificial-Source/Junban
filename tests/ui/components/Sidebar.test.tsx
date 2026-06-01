@@ -90,6 +90,7 @@ vi.mock("@dnd-kit/utilities", () => ({
 
 import { Sidebar } from "../../../src/ui/components/Sidebar.js";
 import type { Project } from "../../../src/core/types.js";
+import type { ViewInfo } from "../../../src/ui/api/plugins.js";
 
 function makeProject(overrides: Partial<Project> = {}): Project {
   return {
@@ -103,6 +104,18 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     sortOrder: 0,
     archived: false,
     createdAt: "2026-02-20T10:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function makePluginView(overrides: Partial<ViewInfo> = {}): ViewInfo {
+  return {
+    id: "calendar",
+    name: "Calendar",
+    icon: "calendar",
+    slot: "navigation",
+    contentType: "react",
+    pluginId: "calendar",
     ...overrides,
   };
 }
@@ -125,9 +138,21 @@ describe("Sidebar", () => {
     expect(screen.getByText("Inbox")).toBeTruthy();
     expect(screen.getByText("Today")).toBeTruthy();
     expect(screen.getByText("Upcoming")).toBeTruthy();
-    expect(screen.getByText("Calendar")).toBeTruthy();
     expect(screen.getByText("Filters & Labels")).toBeTruthy();
-    expect(screen.getByText("Completed")).toBeTruthy();
+  });
+
+  it("renders built-in plugin navigation views when provided", () => {
+    const onNavigate = vi.fn();
+    render(
+      <Sidebar
+        {...defaultProps}
+        onNavigate={onNavigate}
+        pluginViews={[makePluginView()]}
+        builtinPluginIds={new Set(["calendar"])}
+      />,
+    );
+    fireEvent.click(screen.getByText("Calendar"));
+    expect(onNavigate).toHaveBeenCalledWith("plugin-view", "calendar");
   });
 
   it("highlights the active view", () => {
@@ -235,17 +260,16 @@ describe("Sidebar", () => {
 
   it("shows context menu on right-click of nav item", () => {
     render(<Sidebar {...defaultProps} onOpenSettings={vi.fn()} />);
-    const calendarBtn = screen.getByText("Calendar").closest("button")!;
-    fireEvent.contextMenu(calendarBtn);
+    const todayBtn = screen.getByText("Today").closest("button")!;
+    fireEvent.contextMenu(todayBtn);
     expect(screen.getByRole("menu")).toBeTruthy();
-    expect(screen.getByText("Hide from sidebar")).toBeTruthy();
+    expect(screen.getByText("Add to Favorites")).toBeTruthy();
   });
 
   it("shows 'Hide from sidebar' for optional views", () => {
     render(<Sidebar {...defaultProps} onOpenSettings={vi.fn()} />);
-    // Test with Stats (optional view)
-    const statsBtn = screen.getByText("Stats").closest("button")!;
-    fireEvent.contextMenu(statsBtn);
+    const filtersBtn = screen.getByText("Filters & Labels").closest("button")!;
+    fireEvent.contextMenu(filtersBtn);
     expect(screen.getByText("Hide from sidebar")).toBeTruthy();
   });
 
@@ -259,10 +283,10 @@ describe("Sidebar", () => {
 
   it("clicking 'Hide from sidebar' calls updateSetting with correct feature key", () => {
     render(<Sidebar {...defaultProps} onOpenSettings={vi.fn()} />);
-    const calendarBtn = screen.getByText("Calendar").closest("button")!;
-    fireEvent.contextMenu(calendarBtn);
+    const filtersBtn = screen.getByText("Filters & Labels").closest("button")!;
+    fireEvent.contextMenu(filtersBtn);
     fireEvent.click(screen.getByText("Hide from sidebar"));
-    expect(mockUpdateSetting).toHaveBeenCalledWith("feature_calendar", "false");
+    expect(mockUpdateSetting).toHaveBeenCalledWith("feature_filters_labels", "false");
   });
 
   it("core view context menu shows 'Manage in Settings'", () => {
@@ -274,10 +298,11 @@ describe("Sidebar", () => {
     expect(onOpenSettings).toHaveBeenCalled();
   });
 
-  it("hides calendar when feature_calendar is false", () => {
-    mockSettings = { feature_calendar: "false" };
+  it("does not render plugin views unless provided by the plugin system", () => {
+    mockSettings = { feature_calendar: "true", feature_completed: "true" };
     render(<Sidebar {...defaultProps} />);
     expect(screen.queryByText("Calendar")).toBeNull();
+    expect(screen.queryByText("Completed")).toBeNull();
   });
 
   it("hides Filters & Labels when feature_filters_labels is false", () => {
@@ -286,26 +311,26 @@ describe("Sidebar", () => {
     expect(screen.queryByText("Filters & Labels")).toBeNull();
   });
 
-  it("hides Completed when feature_completed is false", () => {
-    mockSettings = { feature_completed: "false" };
-    render(<Sidebar {...defaultProps} />);
-    expect(screen.queryByText("Completed")).toBeNull();
-  });
-
   // ── Nav ordering tests ──
 
   it("renders nav items in stored order from sidebar_section_order", () => {
     mockSettings = {
-      sidebar_section_order:
-        "stats,inbox,today,upcoming,calendar,filters-labels,completed,cancelled,matrix,someday",
+      sidebar_section_order: "plugin-view-stats,inbox,today,upcoming,filters-labels",
     };
-    render(<Sidebar {...defaultProps} />);
+    render(
+      <Sidebar
+        {...defaultProps}
+        pluginViews={[makePluginView({ id: "stats", name: "Stats", pluginId: "stats" })]}
+        builtinPluginIds={new Set(["stats"])}
+      />,
+    );
     // Get all nav buttons inside the sortable context area
     const sortable = screen.getByTestId("sortable-context");
     const buttons = Array.from(sortable.querySelectorAll("button"));
     // Stats should appear before Inbox in the nav
     const statsIdx = buttons.findIndex((b) => b.textContent?.includes("Stats"));
     const inboxIdx = buttons.findIndex((b) => b.textContent?.includes("Inbox"));
+    expect(statsIdx).toBeGreaterThanOrEqual(0);
     expect(statsIdx).toBeLessThan(inboxIdx);
   });
 
@@ -355,13 +380,13 @@ describe("Sidebar", () => {
 
   it("'Move to top' moves item to first position", () => {
     render(<Sidebar {...defaultProps} onOpenSettings={vi.fn()} />);
-    const statsBtn = screen.getByText("Stats").closest("button")!;
-    fireEvent.contextMenu(statsBtn);
+    const upcomingBtn = screen.getByText("Upcoming").closest("button")!;
+    fireEvent.contextMenu(upcomingBtn);
     fireEvent.click(screen.getByText("Move to top"));
     const call = mockUpdateSetting.mock.calls.find((c: any[]) => c[0] === "sidebar_section_order");
     expect(call).toBeTruthy();
     const order = (call![1] as string).split(",");
-    expect(order[0]).toBe("stats");
+    expect(order[0]).toBe("upcoming");
   });
 
   it("'Move to bottom' moves item to last position", () => {
@@ -385,9 +410,8 @@ describe("Sidebar", () => {
 
   it("does not show 'Move to bottom' for last item", () => {
     render(<Sidebar {...defaultProps} onOpenSettings={vi.fn()} />);
-    // Quick Wins is last by default
-    const quickWinsBtn = screen.getByText("Quick Wins").closest("button")!;
-    fireEvent.contextMenu(quickWinsBtn);
+    const filtersBtn = screen.getByText("Filters & Labels").closest("button")!;
+    fireEvent.contextMenu(filtersBtn);
     expect(screen.queryByText("Move to bottom")).toBeNull();
   });
 
@@ -395,10 +419,10 @@ describe("Sidebar", () => {
 
   it("'Set as Home view' updates start_view setting", () => {
     render(<Sidebar {...defaultProps} onOpenSettings={vi.fn()} />);
-    const calendarBtn = screen.getByText("Calendar").closest("button")!;
-    fireEvent.contextMenu(calendarBtn);
+    const upcomingBtn = screen.getByText("Upcoming").closest("button")!;
+    fireEvent.contextMenu(upcomingBtn);
     fireEvent.click(screen.getByText("Set as Home view"));
-    expect(mockUpdateSetting).toHaveBeenCalledWith("start_view", "calendar");
+    expect(mockUpdateSetting).toHaveBeenCalledWith("start_view", "upcoming");
   });
 
   it("shows 'Home view' (disabled) when item is already the start_view", () => {
@@ -423,29 +447,22 @@ describe("Sidebar", () => {
 
   // ── Hide others ──
 
-  it("'Hide others' hides all optional views except the target", () => {
+  it("does not show 'Hide others' when only one optional view is visible", () => {
     render(<Sidebar {...defaultProps} onOpenSettings={vi.fn()} />);
-    const calendarBtn = screen.getByText("Calendar").closest("button")!;
-    fireEvent.contextMenu(calendarBtn);
-    fireEvent.click(screen.getByText("Hide others"));
-    // Should NOT have been called with feature_calendar = false
-    expect(mockUpdateSetting).not.toHaveBeenCalledWith("feature_calendar", "false");
-    // Should have been called for other optional views
-    expect(mockUpdateSetting).toHaveBeenCalledWith("feature_stats", "false");
-    expect(mockUpdateSetting).toHaveBeenCalledWith("feature_someday", "false");
-    expect(mockUpdateSetting).toHaveBeenCalledWith("feature_cancelled", "false");
+    const filtersBtn = screen.getByText("Filters & Labels").closest("button")!;
+    fireEvent.contextMenu(filtersBtn);
+    expect(screen.queryByText("Hide others")).toBeNull();
   });
 
   // ── Show all hidden ──
 
   it("'Show all hidden' re-enables all hidden views", () => {
-    mockSettings = { feature_stats: "false", feature_someday: "false" };
+    mockSettings = { feature_filters_labels: "false" };
     render(<Sidebar {...defaultProps} onOpenSettings={vi.fn()} />);
     const inboxBtn = screen.getByText("Inbox").closest("button")!;
     fireEvent.contextMenu(inboxBtn);
     fireEvent.click(screen.getByText("Show all hidden"));
-    expect(mockUpdateSetting).toHaveBeenCalledWith("feature_stats", "true");
-    expect(mockUpdateSetting).toHaveBeenCalledWith("feature_someday", "true");
+    expect(mockUpdateSetting).toHaveBeenCalledWith("feature_filters_labels", "true");
   });
 
   it("does not show 'Show all hidden' when no views are hidden", () => {
@@ -466,16 +483,16 @@ describe("Sidebar", () => {
   });
 
   it("shows 'Remove from Favorites' when view is favorited", () => {
-    mockSettings = { sidebar_favorite_views: "calendar" };
+    mockSettings = { sidebar_favorite_views: "today" };
     render(<Sidebar {...defaultProps} onOpenSettings={vi.fn()} />);
-    // Calendar is now in Favorite Views section (removed from main nav to avoid duplication)
-    const calendarBtn = screen.getByText("Calendar").closest("button")!;
-    fireEvent.contextMenu(calendarBtn);
+    // Today is now in Favorite Views section (removed from main nav to avoid duplication)
+    const todayBtn = screen.getByText("Today").closest("button")!;
+    fireEvent.contextMenu(todayBtn);
     expect(screen.getByText("Remove from Favorites")).toBeTruthy();
   });
 
   it("renders Favorite Views section when views are favorited", () => {
-    mockSettings = { sidebar_favorite_views: "today,calendar" };
+    mockSettings = { sidebar_favorite_views: "today,upcoming" };
     render(<Sidebar {...defaultProps} />);
     expect(screen.getByText("Favorite Views")).toBeTruthy();
   });
@@ -490,8 +507,8 @@ describe("Sidebar", () => {
 
   it("context menu includes separator dividers between groups", () => {
     render(<Sidebar {...defaultProps} onOpenSettings={vi.fn()} />);
-    const calendarBtn = screen.getByText("Calendar").closest("button")!;
-    fireEvent.contextMenu(calendarBtn);
+    const filtersBtn = screen.getByText("Filters & Labels").closest("button")!;
+    fireEvent.contextMenu(filtersBtn);
     const menu = screen.getByRole("menu");
     const separators = menu.querySelectorAll('[role="separator"]');
     expect(separators.length).toBeGreaterThan(0);
@@ -500,32 +517,32 @@ describe("Sidebar", () => {
   // ── Favorite dedup: hide favorited items from main nav ──
 
   it("hides favorited items from main nav (no duplication)", () => {
-    mockSettings = { sidebar_favorite_views: "calendar" };
+    mockSettings = { sidebar_favorite_views: "today" };
     render(<Sidebar {...defaultProps} />);
-    // Calendar should appear only once (in Favorite Views), not in main nav
-    const calendarElements = screen.getAllByText("Calendar");
-    expect(calendarElements).toHaveLength(1);
+    // Today should appear only once (in Favorite Views), not in main nav
+    const todayElements = screen.getAllByText("Today");
+    expect(todayElements).toHaveLength(1);
     // Favorite Views section should be visible
     expect(screen.getByText("Favorite Views")).toBeTruthy();
   });
 
   it("shows favorited items only in Favorite Views section", () => {
-    mockSettings = { sidebar_favorite_views: "today,stats" };
+    mockSettings = { sidebar_favorite_views: "today,upcoming" };
     render(<Sidebar {...defaultProps} />);
-    // Today and Stats removed from main nav, only in Favorite Views
+    // Today and Upcoming removed from main nav, only in Favorite Views
     expect(screen.getByText("Favorite Views")).toBeTruthy();
     // Each should appear exactly once
     const todayElements = screen.getAllByText("Today");
-    const statsElements = screen.getAllByText("Stats");
+    const upcomingElements = screen.getAllByText("Upcoming");
     expect(todayElements).toHaveLength(1);
-    expect(statsElements).toHaveLength(1);
+    expect(upcomingElements).toHaveLength(1);
   });
 
   // ── Section ordering ──
 
   it("renders sections in default order when sidebar_section_order is empty", () => {
     mockSettings = {
-      sidebar_favorite_views: "calendar",
+      sidebar_favorite_views: "today",
       sidebar_section_order: "",
     };
     const projects = [makeProject({ id: "p1", name: "Work" })];
@@ -538,7 +555,7 @@ describe("Sidebar", () => {
   });
 
   it("renders sections with drag handles", () => {
-    mockSettings = { sidebar_favorite_views: "calendar" };
+    mockSettings = { sidebar_favorite_views: "today" };
     const projects = [makeProject({ id: "p1", name: "Work" })];
     render(<Sidebar {...defaultProps} projects={projects} />);
     // Should have drag handle buttons for sections
@@ -548,7 +565,7 @@ describe("Sidebar", () => {
 
   it("renders sections in stored order from sidebar_section_order", () => {
     mockSettings = {
-      sidebar_favorite_views: "calendar",
+      sidebar_favorite_views: "today",
       sidebar_section_order: "projects,favorite-views",
     };
     const projects = [makeProject({ id: "p1", name: "Work" })];
@@ -561,9 +578,8 @@ describe("Sidebar", () => {
 
   it("nav items can be reordered below sections in flat list", () => {
     mockSettings = {
-      sidebar_favorite_views: "calendar",
-      sidebar_section_order:
-        "favorite-views,inbox,today,upcoming,filters-labels,completed,cancelled,matrix,stats,someday",
+      sidebar_favorite_views: "today",
+      sidebar_section_order: "favorite-views,inbox,upcoming,filters-labels",
     };
     render(<Sidebar {...defaultProps} />);
     const sortable = screen.getByTestId("sortable-context");

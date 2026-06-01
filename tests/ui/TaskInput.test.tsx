@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TaskInput } from "../../src/ui/components/TaskInput.js";
 
@@ -17,7 +17,7 @@ describe("TaskInput", () => {
     const input = screen.getByPlaceholderText(/add a task/i);
     await user.type(input, "buy milk p1 #groceries{enter}");
 
-    expect(onSubmit).toHaveBeenCalledOnce();
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
     const parsed = onSubmit.mock.calls[0][0];
     expect(parsed.title).toBe("buy milk");
     expect(parsed.priority).toBe(1);
@@ -31,7 +31,7 @@ describe("TaskInput", () => {
     const input = screen.getByPlaceholderText(/add a task/i) as HTMLInputElement;
     await user.type(input, "test task{enter}");
 
-    expect(input.value).toBe("");
+    await waitFor(() => expect(input.value).toBe(""));
   });
 
   it("does not submit empty input", async () => {
@@ -52,9 +52,9 @@ describe("TaskInput", () => {
     const input = screen.getByPlaceholderText(/add a task/i);
     await user.type(input, "buy milk p2 #food");
 
-    expect(screen.getByText("buy milk")).toBeInTheDocument();
-    expect(screen.getByText("P2")).toBeInTheDocument();
-    expect(screen.getByText("food")).toBeInTheDocument();
+    expect(await screen.findByText("buy milk")).toBeInTheDocument();
+    expect(await screen.findByText("P2")).toBeInTheDocument();
+    expect(await screen.findByText("food")).toBeInTheDocument();
   });
 
   it("uses custom placeholder", () => {

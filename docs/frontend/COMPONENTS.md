@@ -175,8 +175,8 @@
 
 ### Sidebar.tsx
 
-- **Path:** `src/ui/components/Sidebar.tsx` (596 lines)
-- **Purpose:** Main navigation sidebar with slot-based plugin view rendering. Groups views by slot (navigation, tools, workspace). Navigation views (Inbox, Today, etc.), collapsible projects section with mini progress bars, tools section (plugin views + AI Chat + Focus Mode), and workspace section (Plugin Store, Settings).
+- **Path:** `src/ui/components/Sidebar.tsx`
+- **Purpose:** Main navigation sidebar with slot-based plugin view rendering. Groups core navigation, saved filters, favorite views/projects, project links, tool/plugin panels, and workspace actions.
 - **Key Exports:** `Sidebar`
 - **Props:**
   - `currentView: string`
@@ -187,8 +187,6 @@
   - `panels?: PanelInfo[]`
   - `pluginViews?: ViewInfo[]`
   - `selectedPluginViewId?: string | null`
-  - `onToggleChat?, chatOpen?` -- AI chat toggle
-  - `onFocusMode?` -- focus mode trigger
   - `collapsed?: boolean, onToggleCollapsed?` -- sidebar collapse
   - `projectTaskCounts?: Map<string, number>`
   - `projectCompletedCounts?: Map<string, number>` -- for progress bars on project items
@@ -196,9 +194,11 @@
   - `inboxCount?, todayCount?` -- badge counts
   - `onOpenProjectModal?` -- add project button
   - `builtinPluginIds?: Set<string>` -- restricts navigation-slot views to built-in plugins
+  - `savedFilters?: Array<{ id, name, query, color? }>` -- saved filter entries
+  - `selectedFilterId?: string | null`
 - **Key Dependencies:** `lucide-react`, `core/types.js`, `api/index.js` (PanelInfo, ViewInfo)
 - **Used By:** `App.tsx`
-- **Notes:** The core sidebar stays intentionally lean by default: built-in nav items cover Inbox, Today, Upcoming, and Filters & Labels. Advanced built-in experiences like Calendar, Stats, Someday, Completed, Cancelled, Matrix, and Quick Wins now appear only when their built-in plugin is enabled. Plugin views are grouped by slot via `useMemo`: `navigation` views render inline after built-in nav items (restricted to built-in plugins), `tools` views render in a collapsible "Tools" section between My Projects and Workspace, and `workspace` views render in the bottom Workspace section. Emoji plugin icons are handled alongside Lucide component icons. Collapsed mode shows only icons with hover tooltips (`CollapsedTooltip` internal component). Badge counts on Inbox and Today items. Project items show a mini progress bar (w-12 h-1) showing completed/total task ratio alongside the pending count. Old "Plugin Panels" and "Custom Views" sections were removed in favor of slot-based rendering.
+- **Notes:** The core sidebar stays intentionally lean by default: built-in nav items cover Inbox, Today, Upcoming, and Filters & Labels. Advanced built-in experiences like Calendar, Stats, Someday, Completed, Cancelled, Matrix, and Quick Wins now appear only when their built-in plugin is enabled. Plugin views are grouped by slot via `useMemo`: `navigation` views render inline after built-in nav items (restricted to built-in plugins), `tools` views render in a collapsible "Tools" section between My Projects and Workspace, and `workspace` views render in the bottom Workspace section alongside AI Chat and Settings. Emoji plugin icons are handled alongside Lucide component icons. Collapsed mode shows only icons with hover tooltips (`CollapsedTooltip` internal component). Badge counts on Inbox and Today items. Project items show a mini progress bar (w-12 h-1) showing completed/total task ratio alongside the pending count. Old "Plugin Panels" and "Custom Views" sections were removed in favor of slot-based rendering.
 
 ---
 

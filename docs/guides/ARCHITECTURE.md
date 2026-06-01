@@ -181,6 +181,19 @@ The server is responsible for:
 
 The API layer should remain thin. Domain logic belongs in `src/core/`.
 
+### Self-hosted server mode
+
+`src/server.ts` can run as a local-only API, a LAN/Tailscale API, or a one-port self-hosted web server.
+
+Key controls:
+
+- `API_HOST` and `API_PORT` choose the bind address and API port.
+- `API_ALLOWED_ORIGINS` extends CORS beyond the default localhost and Tauri origins.
+- `API_TOKEN` enables optional bearer-token protection for `/api/*` routes except health checks, with failed attempts logged and rate-limited in memory.
+- `API_SERVE_FRONTEND=true` serves the built React app from `FRONTEND_DIST_PATH`, with `/api` remaining reserved for API routes.
+
+The frontend data layer still owns client path selection. `src/ui/api/helpers.ts` uses a per-device remote API setting or `VITE_API_URL` before falling back to `/api` or direct services. Fetch-mode modules use `apiFetch()` so the configured bearer token is attached consistently to the selected API base, without leaking to unrelated URLs.
+
 ## AI Architecture
 
 The AI subsystem lives in `src/ai/` and is separated into a few parts:

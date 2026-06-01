@@ -4,7 +4,13 @@ import {
   listSettingsForClient,
   readSettingForClient,
 } from "../../core/settings-policy.js";
-import { useDirectServices, BASE, handleResponse, handleVoidResponse } from "./helpers.js";
+import {
+  useDirectServices,
+  BASE,
+  handleResponse,
+  handleVoidResponse,
+  apiFetch,
+} from "./helpers.js";
 import { getServices } from "./direct-services.js";
 import { listTasks } from "./tasks.js";
 import { listProjects } from "./projects.js";
@@ -37,7 +43,7 @@ export async function getAllSettings(): Promise<Record<string, string>> {
     const svc = await getServices();
     return listSettingsForClient(svc.storage.listAllAppSettings());
   }
-  const res = await fetch(`${BASE}/settings`);
+  const res = await apiFetch(`${BASE}/settings`);
   return handleResponse<Record<string, string>>(res);
 }
 
@@ -47,7 +53,7 @@ export async function getAppSetting(key: string): Promise<string | null> {
     const row = svc.storage.getAppSetting(key);
     return readSettingForClient(key, row?.value);
   }
-  const res = await fetch(`${BASE}/settings/${key}`);
+  const res = await apiFetch(`${BASE}/settings/${key}`);
   if (!res.ok) return null;
   const data = await res.json();
   return data.value ?? null;
@@ -58,7 +64,7 @@ export async function getStorageInfo(): Promise<{ mode: string; path: string }> 
     // Desktop builds persist the SQLite database under the app's Tauri AppData directory.
     return { mode: "sqlite", path: "AppData/ASF Junban/junban.db" };
   }
-  const res = await fetch(`${BASE}/settings/storage`);
+  const res = await apiFetch(`${BASE}/settings/storage`);
   return handleResponse<{ mode: string; path: string }>(res);
 }
 
@@ -73,7 +79,7 @@ export async function setAppSetting(key: string, value: string): Promise<void> {
     return;
   }
   await handleVoidResponse(
-    await fetch(`${BASE}/settings/${key}`, {
+    await apiFetch(`${BASE}/settings/${key}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ value }),

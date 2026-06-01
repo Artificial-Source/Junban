@@ -1,8 +1,14 @@
 import { Hono } from "hono";
+import type { Context } from "hono";
 import { cors } from "hono/cors";
 import { secureHeaders } from "hono/secure-headers";
 import { bodyLimit } from "hono/body-limit";
+import { HTTPException } from "hono/http-exception";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { serve } from "@hono/node-server";
+import { getConnInfo } from "@hono/node-server/conninfo";
+import fs from "node:fs/promises";
+import path from "node:path";
 import { bootstrap } from "./bootstrap.js";
 import { loadEnv } from "./config/env.js";
 import { NotFoundError, ValidationError } from "./core/errors.js";
@@ -23,7 +29,181 @@ const env = loadEnv();
 setDefaultLogLevel(env.LOG_LEVEL);
 const logger = createLogger("server");
 
-const API_PORT = parseInt(process.env.API_PORT ?? "4822", 10);
+const API_HOST = env.API_HOST;
+const API_PORT = env.API_PORT;
+const FRONTEND_ROOT = path.resolve(env.FRONTEND_DIST_PATH);
+const DEFAULT_BODY_LIMIT_BYTES = 10 * 1024 * 1024;
+const VOICE_BODY_LIMIT_BYTES = 25 * 1024 * 1024;
+const AUTH_FAILURE_WINDOW_MS = 60 * 1000;
+const AUTH_FAILURE_LIMIT = 20;
+
+const DEFAULT_ALLOWED_ORIGINS = [
+  `http://localhost:${API_PORT}`,
+  `http://127.0.0.1:${API_PORT}`,
+  `http://localhost:${env.PORT}`,
+  `http://127.0.0.1:${env.PORT}`,
+  "http://localhost:4173", // Vite preview
+  "http://127.0.0.1:4173",
+  "tauri://localhost", // Tauri webview
+  "https://tauri.localhost", // Tauri webview (Windows)
+];
+
+const STATIC_MIME_TYPES: Record<string, string> = {
+  ".css": "text/css; charset=utf-8",
+  ".html": "text/html; charset=utf-8",
+  ".ico": "image/x-icon",
+  ".js": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".map": "application/json; charset=utf-8",
+  ".png": "image/png",
+  ".svg": "image/svg+xml",
+  ".wasm": "application/wasm",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+};
+
+type AuthFailureBucket = {
+  count: number;
+  resetAt: number;
+};
+
+const authFailures = new Map<string, AuthFailureBucket>();
+
+function parseAllowedOrigins(value: string): string[] {
+  return value
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+}
+
+function getAllowedOrigins(): string[] {
+  return Array.from(
+    new Set([...DEFAULT_ALLOWED_ORIGINS, ...parseAllowedOrigins(env.API_ALLOWED_ORIGINS)]),
+  );
+}
+
+function getBearerToken(header: string | undefined): string | undefined {
+  if (!header) return undefined;
+  const [scheme, token] = header.split(" ", 2);
+  return scheme.toLowerCase() === "bearer" && token ? token : undefined;
+}
+
+function hasValidApiToken(c: Context): boolean {
+  if (!env.API_TOKEN) return true;
+  const bearerToken = getBearerToken(c.req.header("Authorization"));
+  const junbanToken = c.req.header("x-junban-token");
+  return bearerToken === env.API_TOKEN || junbanToken === env.API_TOKEN;
+}
+
+function getClientAddress(c: Context): string {
+  return getConnInfo(c).remote.address ?? "unknown";
+}
+
+function pruneAuthFailures(now: number): void {
+  for (const [clientAddress, bucket] of authFailures) {
+    if (bucket.resetAt <= now) {
+      authFailures.delete(clientAddress);
+    }
+  }
+}
+
+function isAuthRateLimited(clientAddress: string): boolean {
+  const now = Date.now();
+  const bucket = authFailures.get(clientAddress);
+  if (bucket && bucket.resetAt <= now) {
+    authFailures.delete(clientAddress);
+    return false;
+  }
+  return Boolean(bucket && bucket.count >= AUTH_FAILURE_LIMIT);
+}
+
+function recordAuthFailure(clientAddress: string, pathName: string): void {
+  const now = Date.now();
+  pruneAuthFailures(now);
+
+  const current = authFailures.get(clientAddress);
+  const bucket =
+    current && current.resetAt > now
+      ? current
+      : { count: 0, resetAt: now + AUTH_FAILURE_WINDOW_MS };
+  bucket.count += 1;
+  authFailures.set(clientAddress, bucket);
+
+  logger.warn(`API authentication failed from ${clientAddress} for ${pathName}`);
+}
+
+function clearAuthFailure(clientAddress: string): void {
+  authFailures.delete(clientAddress);
+}
+
+function isVoiceApiPath(pathName: string): boolean {
+  return pathName === "/api/voice" || pathName.startsWith("/api/voice/");
+}
+
+function getHttpExceptionMessage(status: ContentfulStatusCode): string {
+  switch (status) {
+    case 413:
+      return "Request body too large";
+    case 429:
+      return "Too many requests";
+    default:
+      return `Request failed with HTTP ${status}`;
+  }
+}
+
+function resolveFrontendPath(urlPath: string): string | null {
+  let decodedPath: string;
+  try {
+    decodedPath = decodeURIComponent(urlPath);
+  } catch {
+    return null;
+  }
+
+  const relativePath = decodedPath === "/" ? "./index.html" : `.${decodedPath}`;
+  const resolvedPath = path.resolve(FRONTEND_ROOT, relativePath);
+  if (resolvedPath !== FRONTEND_ROOT && !resolvedPath.startsWith(`${FRONTEND_ROOT}${path.sep}`)) {
+    return null;
+  }
+  return resolvedPath;
+}
+
+async function isReadableFile(filePath: string): Promise<boolean> {
+  try {
+    const stat = await fs.stat(filePath);
+    return stat.isFile();
+  } catch {
+    return false;
+  }
+}
+
+async function serveFrontend(c: Context): Promise<Response> {
+  const urlPath = new URL(c.req.url).pathname;
+  if (urlPath === "/api" || urlPath.startsWith("/api/")) return c.notFound();
+
+  const requestedPath = resolveFrontendPath(urlPath);
+  if (!requestedPath) return c.notFound();
+
+  let filePath = requestedPath;
+
+  if (!(await isReadableFile(filePath))) {
+    if (path.extname(urlPath)) return c.notFound();
+    filePath = path.join(FRONTEND_ROOT, "index.html");
+  }
+
+  if (!(await isReadableFile(filePath))) {
+    return c.text("Frontend build not found. Run `pnpm build` or disable API_SERVE_FRONTEND.", 404);
+  }
+
+  const body = await fs.readFile(filePath);
+  const contentType =
+    STATIC_MIME_TYPES[path.extname(filePath).toLowerCase()] ?? "application/octet-stream";
+  return new Response(body, {
+    headers: {
+      "Content-Type": contentType,
+    },
+  });
+}
 
 logger.info("Bootstrapping services...");
 const services = bootstrap();
@@ -43,42 +223,64 @@ const app = new Hono();
 // Security headers
 app.use("*", secureHeaders());
 
-// Global body-size limit (10MB default; voice routes override to 25MB)
-app.use("*", bodyLimit({ maxSize: 10 * 1024 * 1024 }));
+const defaultBodyLimit = bodyLimit({ maxSize: DEFAULT_BODY_LIMIT_BYTES });
+const voiceBodyLimit = bodyLimit({ maxSize: VOICE_BODY_LIMIT_BYTES });
 
-// CORS middleware — restrict to localhost origins only
-const ALLOWED_ORIGINS = [
-  `http://localhost:${API_PORT}`,
-  "http://localhost:5173", // Vite dev server
-  "http://127.0.0.1:5173",
-  "http://localhost:4173", // Vite preview
-  "http://127.0.0.1:4173",
-  "tauri://localhost", // Tauri webview
-  "https://tauri.localhost", // Tauri webview (Windows)
-];
+app.use("*", async (c, next) => {
+  const limit = isVoiceApiPath(c.req.path) ? voiceBodyLimit : defaultBodyLimit;
+  return limit(c, next);
+});
+
+// CORS middleware — defaults stay localhost-only; LAN/Tailscale origins are explicit opt-ins.
+const ALLOWED_ORIGINS = getAllowedOrigins();
 app.use(
   "*",
   cors({
     origin: ALLOWED_ORIGINS,
     allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowHeaders: ["Content-Type", "x-api-key", "Authorization"],
+    allowHeaders: ["Content-Type", "x-api-key", "x-junban-token", "Authorization"],
   }),
 );
 
+if (env.API_TOKEN) {
+  app.use("/api/*", async (c, next) => {
+    if (c.req.method === "OPTIONS" || c.req.path === "/api/health") {
+      await next();
+      return;
+    }
+
+    const clientAddress = getClientAddress(c);
+    if (isAuthRateLimited(clientAddress)) {
+      return c.json({ error: "Too many authentication attempts" }, 429);
+    }
+
+    if (!hasValidApiToken(c)) {
+      recordAuthFailure(clientAddress, c.req.path);
+      return c.json({ error: "Unauthorized" }, 401, { "WWW-Authenticate": "Bearer" });
+    }
+
+    clearAuthFailure(clientAddress);
+    await next();
+  });
+}
+
 // Global error handler
 app.onError((err, c) => {
-  const message = err instanceof Error ? err.message : "Internal server error";
-  let status: 400 | 404 | 500 = 500;
+  let message = err instanceof Error ? err.message : "Internal server error";
+  let status: ContentfulStatusCode = 500;
   if (err instanceof NotFoundError) {
     status = 404;
   } else if (err instanceof ValidationError) {
     status = 400;
+  } else if (err instanceof HTTPException) {
+    status = err.status;
+    message = message || getHttpExceptionMessage(status);
   } else if (message.includes("Invalid JSON") || message.includes("cycle")) {
     status = 400;
   }
   logger.error(`API error: ${message}`);
   // Only expose specific error messages for client errors; hide internal details for 500s
-  const clientMessage = status === 500 ? "Internal server error" : message;
+  const clientMessage = status >= 500 ? "Internal server error" : message;
   return c.json({ error: clientMessage }, status);
 });
 
@@ -117,14 +319,20 @@ app.route("/api/voice", voiceRoutes());
 // Health check
 app.get("/api/health", (c) => c.json({ ok: true }));
 
+if (env.API_SERVE_FRONTEND) {
+  logger.info("Serving frontend build", { path: FRONTEND_ROOT });
+  app.get("*", serveFrontend);
+}
+
 // Start the server
 const server = serve(
   {
     fetch: app.fetch,
+    hostname: API_HOST,
     port: API_PORT,
   },
   (info) => {
-    logger.info(`API server listening on port ${info.port}`);
+    logger.info(`API server listening on ${API_HOST}:${info.port}`);
   },
 );
 

@@ -8,6 +8,7 @@ import {
   buildApiUrl,
   handleResponse,
   handleVoidResponse,
+  apiFetch,
 } from "./helpers.js";
 import { getServices } from "./direct-services.js";
 
@@ -22,7 +23,7 @@ export async function listTasks(params?: {
       params && Object.keys(params).length > 0 ? (params as TaskFilter) : undefined,
     );
   }
-  const res = await fetch(
+  const res = await apiFetch(
     buildApiUrl("/tasks", {
       search: params?.search,
       projectId: params?.projectId,
@@ -39,7 +40,7 @@ export async function createTask(input: CreateTaskInput): Promise<Task> {
     svc.save();
     return task;
   }
-  const res = await fetch(`${BASE}/tasks`, {
+  const res = await apiFetch(`${BASE}/tasks`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
@@ -54,7 +55,7 @@ export async function completeTask(id: string): Promise<Task> {
     svc.save();
     return task;
   }
-  const res = await fetch(`${BASE}/tasks/${id}/complete`, {
+  const res = await apiFetch(`${BASE}/tasks/${id}/complete`, {
     method: "POST",
   });
   return handleResponse<Task>(res);
@@ -67,7 +68,7 @@ export async function updateTask(id: string, input: UpdateTaskInput): Promise<Ta
     svc.save();
     return task;
   }
-  const res = await fetch(`${BASE}/tasks/${id}`, {
+  const res = await apiFetch(`${BASE}/tasks/${id}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
@@ -82,7 +83,7 @@ export async function deleteTask(id: string): Promise<void> {
     svc.save();
     return;
   }
-  await handleVoidResponse(await fetch(`${BASE}/tasks/${id}`, { method: "DELETE" }));
+  await handleVoidResponse(await apiFetch(`${BASE}/tasks/${id}`, { method: "DELETE" }));
 }
 
 export async function restoreTask(task: Task): Promise<Task> {
@@ -92,7 +93,7 @@ export async function restoreTask(task: Task): Promise<Task> {
     svc.save();
     return restored;
   }
-  const res = await fetch(`${BASE}/tasks/restore`, {
+  const res = await apiFetch(`${BASE}/tasks/restore`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(task),
@@ -107,7 +108,7 @@ export async function completeManyTasks(ids: string[]): Promise<Task[]> {
     svc.save();
     return tasks;
   }
-  const res = await fetch(`${BASE}/tasks/bulk/complete`, {
+  const res = await apiFetch(`${BASE}/tasks/bulk/complete`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ids }),
@@ -123,7 +124,7 @@ export async function deleteManyTasks(ids: string[]): Promise<void> {
     return;
   }
   await handleVoidResponse(
-    await fetch(`${BASE}/tasks/bulk/delete`, {
+    await apiFetch(`${BASE}/tasks/bulk/delete`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ids }),
@@ -138,7 +139,7 @@ export async function updateManyTasks(ids: string[], changes: UpdateTaskInput): 
     svc.save();
     return tasks;
   }
-  const res = await fetch(`${BASE}/tasks/bulk/update`, {
+  const res = await apiFetch(`${BASE}/tasks/bulk/update`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ids, changes }),
@@ -151,7 +152,7 @@ export async function fetchDueReminders(): Promise<Task[]> {
     const svc = await getServices();
     return svc.taskService.getDueReminders();
   }
-  const res = await fetch(`${BASE}/tasks/reminders/due`);
+  const res = await apiFetch(`${BASE}/tasks/reminders/due`);
   return handleResponse<Task[]>(res);
 }
 
@@ -160,7 +161,7 @@ export async function listTaskTree(): Promise<Task[]> {
     const svc = await getServices();
     return svc.taskService.listTree();
   }
-  const res = await fetch(`${BASE}/tasks/tree`);
+  const res = await apiFetch(`${BASE}/tasks/tree`);
   return handleResponse<Task[]>(res);
 }
 
@@ -169,7 +170,7 @@ export async function getChildren(parentId: string): Promise<Task[]> {
     const svc = await getServices();
     return svc.taskService.getChildren(parentId);
   }
-  const res = await fetch(`${BASE}/tasks/${parentId}/children`);
+  const res = await apiFetch(`${BASE}/tasks/${parentId}/children`);
   return handleResponse<Task[]>(res);
 }
 
@@ -180,7 +181,7 @@ export async function indentTask(id: string): Promise<Task> {
     svc.save();
     return task;
   }
-  const res = await fetch(`${BASE}/tasks/${id}/indent`, { method: "POST" });
+  const res = await apiFetch(`${BASE}/tasks/${id}/indent`, { method: "POST" });
   return handleResponse<Task>(res);
 }
 
@@ -191,7 +192,7 @@ export async function outdentTask(id: string): Promise<Task> {
     svc.save();
     return task;
   }
-  const res = await fetch(`${BASE}/tasks/${id}/outdent`, { method: "POST" });
+  const res = await apiFetch(`${BASE}/tasks/${id}/outdent`, { method: "POST" });
   return handleResponse<Task>(res);
 }
 
@@ -203,7 +204,7 @@ export async function reorderTasks(orderedIds: string[]): Promise<void> {
     return;
   }
   await handleVoidResponse(
-    await fetch(`${BASE}/tasks/reorder`, {
+    await apiFetch(`${BASE}/tasks/reorder`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ orderedIds }),
@@ -233,7 +234,7 @@ export async function importTasks(tasks: ImportedTask[]): Promise<ImportResult> 
     return result;
   }
 
-  const res = await fetch(`${BASE}/tasks/import`, {
+  const res = await apiFetch(`${BASE}/tasks/import`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ tasks }),
@@ -249,7 +250,7 @@ export async function listTaskRelations(): Promise<
     const relations = await svc.taskService.listAllRelations();
     return relations as Array<{ taskId: string; relatedTaskId: string; type: "blocks" }>;
   }
-  const res = await fetch(`${BASE}/tasks/relations`);
+  const res = await apiFetch(`${BASE}/tasks/relations`);
   return handleResponse<Array<{ taskId: string; relatedTaskId: string; type: "blocks" }>>(res);
 }
 
@@ -271,7 +272,7 @@ export async function getTaskRelations(
     }
     return { blocks: blocksTasks, blockedBy: blockedByTasks };
   }
-  const res = await fetch(`${BASE}/tasks/${encodeURIComponent(taskId)}/relations`);
+  const res = await apiFetch(`${BASE}/tasks/${encodeURIComponent(taskId)}/relations`);
   return handleResponse<{ blocks: Task[]; blockedBy: Task[] }>(res);
 }
 
@@ -287,7 +288,7 @@ export async function addTaskRelation(
     return;
   }
   await handleVoidResponse(
-    await fetch(`${BASE}/tasks/${encodeURIComponent(taskId)}/relations`, {
+    await apiFetch(`${BASE}/tasks/${encodeURIComponent(taskId)}/relations`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ relatedTaskId, type }),
@@ -303,7 +304,7 @@ export async function removeTaskRelation(taskId: string, relatedTaskId: string):
     return;
   }
   await handleVoidResponse(
-    await fetch(
+    await apiFetch(
       `${BASE}/tasks/${encodeURIComponent(taskId)}/relations/${encodeURIComponent(relatedTaskId)}`,
       { method: "DELETE" },
     ),

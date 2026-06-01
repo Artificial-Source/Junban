@@ -46,6 +46,9 @@ The defaults work out of the box. Edit `.env` if you want to change:
 - `DB_PATH` — where the SQLite database is stored (default: `./data/junban.db`)
 - `STORAGE_MODE` — `sqlite` (default) or `markdown`
 - `LOG_LEVEL` — `debug`, `info`, `warn`, `error`
+- `API_HOST` / `API_PORT` — standalone API bind address and port for server-backed use
+- `API_TOKEN` — optional bearer token for self-hosted API access
+- `API_ALLOWED_ORIGINS` — comma-separated browser origins allowed to call the API directly
 
 Repo-run development commands automatically use the `dev` profile, which keeps local testing data separate from your packaged desktop install. By default that means:
 
@@ -70,7 +73,46 @@ pnpm dev
 
 The app is now running at `http://localhost:5173` with hot module replacement (HMR).
 
-### 6. Create Your First Task
+### 6. Share on LAN or Tailnet
+
+Junban can run as an always-on self-hosted server for power users. This is a centralized server-backed mode, not offline multi-device replication: every client talks to the storage on the machine running the backend.
+
+For development on your LAN, run both the API and Vite frontend on all interfaces:
+
+```bash
+pnpm dev:lan
+```
+
+Open `http://<server-ip>:5173` from another device. The API also listens on port `4822`; the Vite frontend is the intended entry point and proxies `/api` to it.
+
+For a backend-only server that other frontends can connect to from Settings > Data > Server Connection:
+
+```bash
+pnpm server:lan
+```
+
+Set `API_TOKEN` in your `.env` first, or use the portable direct form if you need to pass it inline:
+
+```bash
+node scripts/run-with-profile.mjs dev API_HOST=0.0.0.0 API_TOKEN="use-a-long-random-token" node --import tsx src/server.ts
+```
+
+Then enter `http://<server-ip>:4822` or `http://<server-ip>:4822/api` in the frontend settings. Use the same `API_TOKEN` as the access token. The settings test calls a read-only API endpoint and verifies both reachability and the token.
+
+For one-port self-hosting of a production build:
+
+```bash
+pnpm build
+node scripts/run-with-profile.mjs dev API_HOST=0.0.0.0 API_TOKEN="use-a-long-random-token" API_SERVE_FRONTEND=true node --import tsx src/server.ts
+```
+
+Open `http://<server-ip>:4822`. The Hono server serves the built frontend and `/api` from the same origin.
+
+For Tailscale, use the same commands and browse to the server's Tailnet IP or MagicDNS name. For a separate frontend origin, set `API_ALLOWED_ORIGINS` to that exact origin, for example `http://192.168.1.20:5173` or `http://junban.tailnet.ts.net:5173`.
+
+Do not expose `API_HOST=0.0.0.0` to the public internet without HTTPS, an `API_TOKEN`, and a reverse proxy or firewall policy. The token is a shared secret, not a user account system.
+
+### 7. Create Your First Task
 
 Open the app in your browser. You should see the inbox view. Type a task in the input field:
 
@@ -113,6 +155,10 @@ pnpm cli delete <task-id>
 
 ```bash
 pnpm dev             # Start browser dev server under the isolated dev profile
+pnpm dev:full        # Start standalone API plus Vite frontend on localhost
+pnpm dev:lan         # Start standalone API plus Vite frontend on LAN interfaces
+pnpm server          # Start standalone API on localhost
+pnpm server:lan      # Start standalone API on LAN interfaces
 pnpm build           # Build for production
 pnpm start           # Preview production build
 pnpm test            # Run tests

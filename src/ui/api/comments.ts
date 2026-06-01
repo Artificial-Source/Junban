@@ -1,5 +1,11 @@
 import type { TaskComment, TaskActivity } from "../../core/types.js";
-import { useDirectServices, BASE, handleResponse, handleVoidResponse } from "./helpers.js";
+import {
+  useDirectServices,
+  BASE,
+  handleResponse,
+  handleVoidResponse,
+  apiFetch,
+} from "./helpers.js";
 import { getServices } from "./direct-services.js";
 
 export async function listTaskComments(taskId: string): Promise<TaskComment[]> {
@@ -7,7 +13,7 @@ export async function listTaskComments(taskId: string): Promise<TaskComment[]> {
     const svc = await getServices();
     return svc.storage.listTaskComments(taskId);
   }
-  const res = await fetch(`${BASE}/tasks/${taskId}/comments`);
+  const res = await apiFetch(`${BASE}/tasks/${taskId}/comments`);
   return handleResponse<TaskComment[]>(res);
 }
 
@@ -27,7 +33,7 @@ export async function addTaskComment(taskId: string, content: string): Promise<T
     svc.save();
     return comment;
   }
-  const res = await fetch(`${BASE}/tasks/${taskId}/comments`, {
+  const res = await apiFetch(`${BASE}/tasks/${taskId}/comments`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ content }),
@@ -46,7 +52,7 @@ export async function updateTaskComment(commentId: string, content: string): Pro
     return;
   }
   await handleVoidResponse(
-    await fetch(`${BASE}/comments/${commentId}`, {
+    await apiFetch(`${BASE}/comments/${commentId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ content }),
@@ -61,7 +67,7 @@ export async function deleteTaskComment(commentId: string): Promise<void> {
     svc.save();
     return;
   }
-  await handleVoidResponse(await fetch(`${BASE}/comments/${commentId}`, { method: "DELETE" }));
+  await handleVoidResponse(await apiFetch(`${BASE}/comments/${commentId}`, { method: "DELETE" }));
 }
 
 export async function listTaskActivity(taskId: string): Promise<TaskActivity[]> {
@@ -69,6 +75,6 @@ export async function listTaskActivity(taskId: string): Promise<TaskActivity[]> 
     const svc = await getServices();
     return svc.storage.listTaskActivity(taskId);
   }
-  const res = await fetch(`${BASE}/tasks/${taskId}/activity`);
+  const res = await apiFetch(`${BASE}/tasks/${taskId}/activity`);
   return handleResponse<TaskActivity[]>(res);
 }

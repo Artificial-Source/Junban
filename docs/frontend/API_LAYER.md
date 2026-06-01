@@ -8,10 +8,10 @@
 
 The API layer provides a unified interface for the React frontend to interact with backend services. Calls run through one of two paths:
 
-1. **Fetch mode** (default) -- makes HTTP `fetch` calls to `/api/*`, `VITE_API_URL`, the Hono server, or Vite's inline API plugin/proxy depending on the runtime.
+1. **Fetch mode** (default) -- makes HTTP `fetch` calls to `/api/*`, a per-device remote server URL, `VITE_API_URL`, the Hono server, or Vite's inline API plugin/proxy depending on the runtime.
 2. **Direct-services mode** -- packaged Tauri builds without an external backend call lazy-loaded `bootstrapWeb` services in-process.
 
-The mode is determined by `useDirectServices()` from `helpers.ts`. `VITE_USE_BACKEND=true` or `VITE_API_URL` always selects fetch mode; packaged Tauri without those settings uses direct services. This dual-path architecture lets the same React code run as a browser app, a server-backed desktop app, or a self-contained desktop app.
+The mode is determined by `useDirectServices()` from `helpers.ts`. A stored remote server URL, `VITE_USE_BACKEND=true`, or `VITE_API_URL` always selects fetch mode; packaged Tauri without those settings uses direct services. This dual-path architecture lets the same React code run as a browser app, a server-backed desktop app, a self-hosted LAN/Tailscale client, or a self-contained desktop app.
 
 ```
 src/ui/api/
@@ -49,11 +49,19 @@ src/ui/api/
 - **Purpose:** Shared utilities for all API modules.
 - **Key Exports:**
   - `isTauri` -- re-exported from `utils/tauri.js`
+  - `RemoteApiConfig` -- `{ url, token }` shape persisted per device in `localStorage`
+  - `normalizeApiBase(value): string` -- trims and normalizes server URLs, adding `/api` only for root server URLs
+  - `getRemoteApiConfig(): RemoteApiConfig` -- reads the per-device remote API URL/token
+  - `setRemoteApiConfig(config): void` -- writes or clears the per-device remote API URL/token
   - `useDirectServices(): boolean` -- selects lazy in-process services for packaged Tauri without an external backend
-  - `BASE: string` -- base URL for REST API (`VITE_API_URL`, Tauri sidecar URL, or `"/api"`)
+  - `BASE: string` -- base URL for REST API (stored remote API URL, `VITE_API_URL`, Tauri sidecar URL, or `"/api"`)
   - `buildApiUrl(path, params?)` -- builds an API URL with optional query params
   - `handleResponse<T>(res: Response): Promise<T>` -- parses JSON response, throws on HTTP error (extracts `error` field from JSON body if available)
   - `handleVoidResponse(res: Response): Promise<void>` -- checks for HTTP error without parsing body
+  - `apiFetch(input, init?)` -- wraps `fetch` and attaches the configured bearer token only for requests under `BASE`
+  - `testRemoteApiConnection(url, token): Promise<void>` -- validates a remote server by calling `/settings/storage` with the configured token
+
+- **Notes:** Fetch-mode API modules should call `apiFetch()` instead of raw `fetch()` so `API_TOKEN`-protected self-hosted servers work consistently. Runtime remote server settings are per browser/device and require a reload because `BASE` is computed when the API modules load.
 
 ---
 
@@ -351,7 +359,7 @@ interface StorePluginInfo {
 | `getAiMemories`        | `() => Promise<AiMemoryRow[]>`                              | List persisted AI memories                    |
 | `updateAiMemory`       | `(id, content, category) => Promise<void>`                  | Update memory content/category                |
 | `deleteAiMemory`       | `(id) => Promise<void>`                                     | Delete one memory                             |
-| `deleteAllAiMemories`  | `() => Promise<void>`                                      | Delete all memories by listing then deleting  |
+| `deleteAllAiMemories`  | `() => Promise<void>`                                       | Delete all memories by listing then deleting  |
 
 - **Key Interfaces:**
 

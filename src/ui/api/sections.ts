@@ -1,5 +1,11 @@
 import type { Section } from "../../core/types.js";
-import { useDirectServices, BASE, handleResponse, handleVoidResponse } from "./helpers.js";
+import {
+  useDirectServices,
+  BASE,
+  handleResponse,
+  handleVoidResponse,
+  apiFetch,
+} from "./helpers.js";
 import { getServices } from "./direct-services.js";
 
 export async function listSections(projectId: string): Promise<Section[]> {
@@ -7,7 +13,7 @@ export async function listSections(projectId: string): Promise<Section[]> {
     const svc = await getServices();
     return svc.sectionService.list(projectId);
   }
-  const res = await fetch(`${BASE}/sections?projectId=${encodeURIComponent(projectId)}`);
+  const res = await apiFetch(`${BASE}/sections?projectId=${encodeURIComponent(projectId)}`);
   return handleResponse<Section[]>(res);
 }
 
@@ -18,7 +24,7 @@ export async function createSection(projectId: string, name: string): Promise<Se
     svc.save();
     return section;
   }
-  const res = await fetch(`${BASE}/sections`, {
+  const res = await apiFetch(`${BASE}/sections`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ projectId, name }),
@@ -37,7 +43,7 @@ export async function updateSection(
     return;
   }
   await handleVoidResponse(
-    await fetch(`${BASE}/sections/${id}`, {
+    await apiFetch(`${BASE}/sections/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
@@ -52,7 +58,7 @@ export async function deleteSection(id: string): Promise<void> {
     svc.save();
     return;
   }
-  await handleVoidResponse(await fetch(`${BASE}/sections/${id}`, { method: "DELETE" }));
+  await handleVoidResponse(await apiFetch(`${BASE}/sections/${id}`, { method: "DELETE" }));
 }
 
 export async function reorderSections(orderedIds: string[]): Promise<void> {
@@ -63,7 +69,7 @@ export async function reorderSections(orderedIds: string[]): Promise<void> {
     return;
   }
   await handleVoidResponse(
-    await fetch(`${BASE}/sections/reorder`, {
+    await apiFetch(`${BASE}/sections/reorder`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ orderedIds }),

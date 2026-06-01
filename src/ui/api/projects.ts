@@ -1,5 +1,11 @@
 import type { Project } from "../../core/types.js";
-import { useDirectServices, BASE, handleResponse, handleVoidResponse } from "./helpers.js";
+import {
+  useDirectServices,
+  BASE,
+  handleResponse,
+  handleVoidResponse,
+  apiFetch,
+} from "./helpers.js";
 import { getServices } from "./direct-services.js";
 
 export async function listTags(): Promise<{ id: string; name: string; color: string }[]> {
@@ -7,7 +13,7 @@ export async function listTags(): Promise<{ id: string; name: string; color: str
     const svc = await getServices();
     return svc.tagService.list();
   }
-  const res = await fetch(`${BASE}/tags`);
+  const res = await apiFetch(`${BASE}/tags`);
   return handleResponse<{ id: string; name: string; color: string }[]>(res);
 }
 
@@ -16,7 +22,7 @@ export async function listProjects(): Promise<Project[]> {
     const svc = await getServices();
     return svc.projectService.list();
   }
-  const res = await fetch(`${BASE}/projects`);
+  const res = await apiFetch(`${BASE}/projects`);
   return handleResponse<Project[]>(res);
 }
 
@@ -44,7 +50,7 @@ export async function createProject(
     svc.save();
     return project;
   }
-  const res = await fetch(`${BASE}/projects`, {
+  const res = await apiFetch(`${BASE}/projects`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name, color, icon, parentId, isFavorite, viewStyle }),
@@ -64,7 +70,7 @@ export async function updateProject(
     svc.save();
     return project;
   }
-  const res = await fetch(`${BASE}/projects/${encodeURIComponent(id)}`, {
+  const res = await apiFetch(`${BASE}/projects/${encodeURIComponent(id)}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
@@ -80,7 +86,7 @@ export async function deleteProject(id: string): Promise<void> {
     return;
   }
   await handleVoidResponse(
-    await fetch(`${BASE}/projects/${encodeURIComponent(id)}`, {
+    await apiFetch(`${BASE}/projects/${encodeURIComponent(id)}`, {
       method: "DELETE",
     }),
   );

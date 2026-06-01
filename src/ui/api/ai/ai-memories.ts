@@ -1,4 +1,10 @@
-import { useDirectServices, BASE, handleResponse, handleVoidResponse } from "../helpers.js";
+import {
+  useDirectServices,
+  BASE,
+  handleResponse,
+  handleVoidResponse,
+  apiFetch,
+} from "../helpers.js";
 import { getServices } from "../direct-services.js";
 import type { AiMemoryRow } from "../../../storage/interface.js";
 
@@ -7,7 +13,7 @@ export async function getAiMemories(): Promise<AiMemoryRow[]> {
     const svc = await getServices();
     return svc.storage.listAiMemories();
   }
-  const res = await fetch(`${BASE}/ai/memories`);
+  const res = await apiFetch(`${BASE}/ai/memories`);
   return handleResponse<AiMemoryRow[]>(res);
 }
 
@@ -23,7 +29,7 @@ export async function updateAiMemory(
     return;
   }
   await handleVoidResponse(
-    await fetch(`${BASE}/ai/memories/${encodeURIComponent(id)}`, {
+    await apiFetch(`${BASE}/ai/memories/${encodeURIComponent(id)}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ content, category }),
@@ -39,7 +45,7 @@ export async function deleteAiMemory(id: string): Promise<void> {
     return;
   }
   await handleVoidResponse(
-    await fetch(`${BASE}/ai/memories/${encodeURIComponent(id)}`, {
+    await apiFetch(`${BASE}/ai/memories/${encodeURIComponent(id)}`, {
       method: "DELETE",
     }),
   );

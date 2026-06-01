@@ -2,6 +2,78 @@ import { isTauri } from "../../utils/tauri.js";
 
 export { isTauri };
 
+const REMOTE_API_URL_KEY = "junban.remoteApiUrl";
+const REMOTE_API_TOKEN_KEY = "junban.remoteApiToken";
+
+export interface RemoteApiConfig {
+  url: string;
+  token: string;
+}
+
+function getLocalStorage(): Storage | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+export function normalizeApiBase(value: string): string {
+  const trimmed = value.trim().replace(/\/+$/, "");
+  if (!trimmed) return "";
+
+  try {
+    const url = new URL(trimmed);
+    const pathname = url.pathname.replace(/\/+$/, "");
+    url.pathname = !pathname || pathname === "/" ? "/api" : pathname;
+    url.search = "";
+    url.hash = "";
+    return url.toString().replace(/\/+$/, "");
+  } catch {
+    return trimmed;
+  }
+}
+
+export function getRemoteApiConfig(): RemoteApiConfig {
+  const storage = getLocalStorage();
+  return {
+    url: storage?.getItem(REMOTE_API_URL_KEY) ?? "",
+    token: storage?.getItem(REMOTE_API_TOKEN_KEY) ?? "",
+  };
+}
+
+export function setRemoteApiConfig(config: RemoteApiConfig): void {
+  const storage = getLocalStorage();
+  if (!storage) return;
+
+  const normalizedUrl = normalizeApiBase(config.url);
+  if (normalizedUrl) {
+    storage.setItem(REMOTE_API_URL_KEY, normalizedUrl);
+  } else {
+    storage.removeItem(REMOTE_API_URL_KEY);
+  }
+
+  if (config.token.trim()) {
+    storage.setItem(REMOTE_API_TOKEN_KEY, config.token.trim());
+  } else {
+    storage.removeItem(REMOTE_API_TOKEN_KEY);
+  }
+}
+
+function getConfiguredApiBase(): string | null {
+  const remoteUrl = getRemoteApiConfig().url;
+  if (remoteUrl) return remoteUrl;
+  if (import.meta.env.VITE_API_URL) return normalizeApiBase(import.meta.env.VITE_API_URL);
+  return null;
+}
+
+function getApiToken(): string | null {
+  const remoteToken = getRemoteApiConfig().token;
+  if (remoteToken) return remoteToken;
+  return import.meta.env.VITE_API_TOKEN || null;
+}
+
 /**
  * Whether the frontend should use direct in-process service calls (WASM SQLite).
  * Returns true in packaged Tauri mode when no backend server is configured.
@@ -12,8 +84,8 @@ export { isTauri };
  */
 export function useDirectServices(): boolean {
   // If explicitly told to use the backend server, never use direct services
+  if (getConfiguredApiBase()) return false;
   if (import.meta.env.VITE_USE_BACKEND === "true") return false;
-  if (import.meta.env.VITE_API_URL) return false;
   // Packaged Tauri builds should be self-contained and not depend on Node.js.
   if (isTauri()) return true;
   // In plain browser dev (pnpm dev), use Vite's inline apiPlugin (fetch to /api)
@@ -28,7 +100,8 @@ export function useDirectServices(): boolean {
  * - Otherwise: `/api` (relative, handled by Vite proxy or inline apiPlugin)
  */
 export const BASE: string = (() => {
-  if (import.meta.env.VITE_API_URL) return import.meta.env.VITE_API_URL;
+  const configuredBase = getConfiguredApiBase();
+  if (configuredBase) return configuredBase;
   if (isTauri()) return "http://localhost:4822/api";
   return "/api";
 })();
@@ -45,6 +118,31 @@ export function buildApiUrl(path: string, params?: Record<string, string | undef
 
   const query = search.toString();
   return query ? `${url}?${query}` : url;
+}
+
+function getUrlString(input: RequestInfo | URL): string {
+  if (input instanceof Request) return input.url;
+  if (input instanceof URL) return input.toString();
+  return input;
+}
+
+function getCurrentOrigin(): string {
+  if (typeof window !== "undefined") return window.location.origin;
+  return "http://localhost";
+}
+
+function shouldAttachApiToken(input: RequestInfo | URL): boolean {
+  try {
+    const origin = getCurrentOrigin();
+    const requestUrl = new URL(getUrlString(input), origin);
+    const baseUrl = new URL(BASE, origin);
+    const basePath = baseUrl.pathname.replace(/\/+$/, "");
+
+    if (requestUrl.origin !== baseUrl.origin) return false;
+    return requestUrl.pathname === basePath || requestUrl.pathname.startsWith(`${basePath}/`);
+  } catch {
+    return false;
+  }
 }
 
 export async function handleResponse<T>(res: Response): Promise<T> {
@@ -71,5 +169,31 @@ export async function handleVoidResponse(res: Response): Promise<void> {
       // Use status code message
     }
     throw new Error(message);
+  }
+}
+
+export function apiFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  const token = getApiToken();
+  if (!token || !shouldAttachApiToken(input)) return fetch(input, init);
+
+  const headers = new Headers(init.headers);
+  if (!headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+
+  return fetch(input, { ...init, headers });
+}
+
+export async function testRemoteApiConnection(url: string, token: string): Promise<void> {
+  const base = normalizeApiBase(url);
+  if (!base) throw new Error("Server URL is required");
+
+  const headers = new Headers();
+  if (token.trim()) headers.set("Authorization", `Bearer ${token.trim()}`);
+
+  const res = await fetch(`${base}/settings/storage`, { headers });
+  if (!res.ok) {
+    if (res.status === 401) throw new Error("Unauthorized. Check the access token.");
+    throw new Error(`Server returned HTTP ${res.status}`);
   }
 }

@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import { usePluginContext } from "../context/PluginContext.js";
-import { useDirectServices, BASE } from "../api/helpers.js";
+import { useDirectServices, BASE, apiFetch } from "../api/helpers.js";
 
 export function StatusBar() {
   const { statusBarItems } = usePluginContext();
@@ -15,7 +15,7 @@ export function StatusBar() {
       }
       if (!isDirect) {
         // REST path — fire-and-forget POST to trigger server-side onClick
-        fetch(`${BASE}/plugins/ui/status-bar/${encodeURIComponent(item.id)}/click`, {
+        apiFetch(`${BASE}/plugins/ui/status-bar/${encodeURIComponent(item.id)}/click`, {
           method: "POST",
         }).catch(() => {
           // Non-critical

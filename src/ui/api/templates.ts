@@ -4,7 +4,13 @@ import type {
   CreateTemplateInput,
   UpdateTemplateInput,
 } from "../../core/types.js";
-import { useDirectServices, BASE, handleResponse, handleVoidResponse } from "./helpers.js";
+import {
+  useDirectServices,
+  BASE,
+  handleResponse,
+  handleVoidResponse,
+  apiFetch,
+} from "./helpers.js";
 import { getServices } from "./direct-services.js";
 
 export async function listTemplates(): Promise<TaskTemplate[]> {
@@ -12,7 +18,7 @@ export async function listTemplates(): Promise<TaskTemplate[]> {
     const svc = await getServices();
     return svc.templateService.list();
   }
-  const res = await fetch(`${BASE}/templates`);
+  const res = await apiFetch(`${BASE}/templates`);
   return handleResponse<TaskTemplate[]>(res);
 }
 
@@ -23,7 +29,7 @@ export async function createTemplate(input: CreateTemplateInput): Promise<TaskTe
     svc.save();
     return template;
   }
-  const res = await fetch(`${BASE}/templates`, {
+  const res = await apiFetch(`${BASE}/templates`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
@@ -41,7 +47,7 @@ export async function updateTemplate(
     svc.save();
     return template;
   }
-  const res = await fetch(`${BASE}/templates/${id}`, {
+  const res = await apiFetch(`${BASE}/templates/${id}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
@@ -56,7 +62,7 @@ export async function deleteTemplate(id: string): Promise<void> {
     svc.save();
     return;
   }
-  await handleVoidResponse(await fetch(`${BASE}/templates/${id}`, { method: "DELETE" }));
+  await handleVoidResponse(await apiFetch(`${BASE}/templates/${id}`, { method: "DELETE" }));
 }
 
 export async function instantiateTemplate(
@@ -69,7 +75,7 @@ export async function instantiateTemplate(
     svc.save();
     return task;
   }
-  const res = await fetch(`${BASE}/templates/${id}/instantiate`, {
+  const res = await apiFetch(`${BASE}/templates/${id}/instantiate`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ variables: variables ?? {} }),

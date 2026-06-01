@@ -229,6 +229,7 @@ Month navigation clamps to the last valid day in the target month when moving fr
 - `Advanced` collects optional workflow tweaks like quick capture, sound, notifications, nudges, and feature toggles so first-run settings feel lighter.
 - The surrounding tab labels are intentionally product-facing: `AI`, `Voice`, `Extensions`, `Templates`, `Data`, and `About`.
 - First-run copy intentionally nudges users toward the `Minimal` preset, and `Templates` now sits later in the settings flow so it does not crowd the first-run essentials.
+- The `Data` tab includes storage information, per-device Server Connection controls for local-only vs remote Junban server mode, shared-backend/token warnings, and import/export tools.
 
 It is responsible for:
 

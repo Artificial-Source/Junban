@@ -1,4 +1,10 @@
-import { useDirectServices, BASE, handleResponse, handleVoidResponse } from "./helpers.js";
+import {
+  useDirectServices,
+  BASE,
+  handleResponse,
+  handleVoidResponse,
+  apiFetch,
+} from "./helpers.js";
 import { getServices } from "./direct-services.js";
 import type { SettingDefinition } from "../../plugins/types.js";
 import { hasSettingsPermission, settingsPermissionError } from "../../plugins/route-policy.js";
@@ -120,7 +126,7 @@ export async function listPlugins(): Promise<PluginInfo[]> {
       icon: plugin.icon,
     }));
   }
-  const res = await fetch(`${BASE}/plugins`);
+  const res = await apiFetch(`${BASE}/plugins`);
   return handleResponse<PluginInfo[]>(res);
 }
 
@@ -136,7 +142,7 @@ export async function getPluginSettings(pluginId: string): Promise<Record<string
     }
     return values;
   }
-  const res = await fetch(`${BASE}/plugins/${pluginId}/settings`);
+  const res = await apiFetch(`${BASE}/plugins/${pluginId}/settings`);
   return handleResponse<Record<string, unknown>>(res);
 }
 
@@ -153,7 +159,7 @@ export async function updatePluginSetting(
     return;
   }
   await handleVoidResponse(
-    await fetch(`${BASE}/plugins/${pluginId}/settings`, {
+    await apiFetch(`${BASE}/plugins/${pluginId}/settings`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ key, value }),
@@ -170,7 +176,7 @@ export async function listPluginCommands(): Promise<PluginCommandInfo[]> {
       hotkey: c.hotkey,
     }));
   }
-  const res = await fetch(`${BASE}/plugins/commands`);
+  const res = await apiFetch(`${BASE}/plugins/commands`);
   return handleResponse<PluginCommandInfo[]>(res);
 }
 
@@ -181,7 +187,7 @@ export async function executePluginCommand(id: string): Promise<void> {
     return;
   }
   await handleVoidResponse(
-    await fetch(`${BASE}/plugins/commands/${encodeURIComponent(id)}`, {
+    await apiFetch(`${BASE}/plugins/commands/${encodeURIComponent(id)}`, {
       method: "POST",
     }),
   );
@@ -197,7 +203,7 @@ export async function getStatusBarItems(): Promise<StatusBarItemInfo[]> {
       onClick: item.onClick,
     }));
   }
-  const res = await fetch(`${BASE}/plugins/ui/status-bar`);
+  const res = await apiFetch(`${BASE}/plugins/ui/status-bar`);
   return handleResponse<StatusBarItemInfo[]>(res);
 }
 
@@ -214,7 +220,7 @@ export async function getPluginPanels(): Promise<PanelInfo[]> {
       component: panel.component,
     }));
   }
-  const res = await fetch(`${BASE}/plugins/ui/panels`);
+  const res = await apiFetch(`${BASE}/plugins/ui/panels`);
   return handleResponse<PanelInfo[]>(res);
 }
 
@@ -231,7 +237,7 @@ export async function getPluginViews(): Promise<ViewInfo[]> {
       component: view.component,
     }));
   }
-  const res = await fetch(`${BASE}/plugins/ui/views`);
+  const res = await apiFetch(`${BASE}/plugins/ui/views`);
   return handleResponse<ViewInfo[]>(res);
 }
 
@@ -240,7 +246,7 @@ export async function getPluginViewContent(viewId: string): Promise<string> {
     const svc = await getServices();
     return svc.uiRegistry.getViewContent(viewId) ?? "";
   }
-  const res = await fetch(`${BASE}/plugins/ui/views/${encodeURIComponent(viewId)}/content`);
+  const res = await apiFetch(`${BASE}/plugins/ui/views/${encodeURIComponent(viewId)}/content`);
   const data = await handleResponse<{ content: string }>(res);
   return data.content;
 }
@@ -250,7 +256,7 @@ export async function getPluginPermissions(pluginId: string): Promise<string[] |
     const svc = await getServices();
     return svc.storage.getPluginPermissions(pluginId);
   }
-  const res = await fetch(`${BASE}/plugins/${pluginId}/permissions`);
+  const res = await apiFetch(`${BASE}/plugins/${pluginId}/permissions`);
   const data = await handleResponse<{ permissions: string[] | null }>(res);
   return data.permissions;
 }
@@ -270,7 +276,7 @@ export async function approvePluginPermissions(
     return;
   }
   await handleVoidResponse(
-    await fetch(`${BASE}/plugins/${pluginId}/permissions/approve`, {
+    await apiFetch(`${BASE}/plugins/${pluginId}/permissions/approve`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ permissions }),
@@ -290,7 +296,7 @@ export async function revokePluginPermissions(pluginId: string): Promise<void> {
     return;
   }
   await handleVoidResponse(
-    await fetch(`${BASE}/plugins/${pluginId}/permissions/revoke`, {
+    await apiFetch(`${BASE}/plugins/${pluginId}/permissions/revoke`, {
       method: "POST",
     }),
   );
@@ -301,7 +307,7 @@ export async function getPluginStore(): Promise<{ plugins: StorePluginInfo[] }> 
     // Plugin store not available in Tauri mode (deferred)
     return { plugins: [] };
   }
-  const res = await fetch(`${BASE}/plugins/store`);
+  const res = await apiFetch(`${BASE}/plugins/store`);
   return handleResponse<{ plugins: StorePluginInfo[] }>(res);
 }
 
@@ -309,7 +315,7 @@ export async function installPlugin(pluginId: string, downloadUrl: string): Prom
   if (useDirectServices()) {
     throw new Error("Plugin install not available in desktop mode");
   }
-  const res = await fetch(`${BASE}/plugins/install`, {
+  const res = await apiFetch(`${BASE}/plugins/install`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ pluginId, downloadUrl }),
@@ -324,7 +330,7 @@ export async function uninstallPlugin(pluginId: string): Promise<void> {
   if (useDirectServices()) {
     throw new Error("Plugin uninstall not available in desktop mode");
   }
-  const res = await fetch(`${BASE}/plugins/${pluginId}/uninstall`, {
+  const res = await apiFetch(`${BASE}/plugins/${pluginId}/uninstall`, {
     method: "POST",
   });
   const data = await handleResponse<{ success: boolean; error?: string }>(res);
@@ -343,7 +349,7 @@ export async function togglePlugin(pluginId: string): Promise<void> {
     return;
   }
   await handleVoidResponse(
-    await fetch(`${BASE}/plugins/${pluginId}/toggle`, {
+    await apiFetch(`${BASE}/plugins/${pluginId}/toggle`, {
       method: "POST",
     }),
   );

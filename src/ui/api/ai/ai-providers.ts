@@ -4,6 +4,7 @@ import {
   buildApiUrl,
   handleResponse,
   handleVoidResponse,
+  apiFetch,
 } from "../helpers.js";
 import { getServices } from "../direct-services.js";
 import type { AIProviderInfo, ModelDiscoveryInfo } from "./ai-types.js";
@@ -26,7 +27,7 @@ export async function listAIProviders(): Promise<AIProviderInfo[]> {
       pluginId: r.pluginId,
     }));
   }
-  const res = await fetch(`${BASE}/ai/providers`);
+  const res = await apiFetch(`${BASE}/ai/providers`);
   return handleResponse<AIProviderInfo[]>(res);
 }
 
@@ -44,7 +45,7 @@ export async function fetchModels(
       baseUrl: baseUrl || baseUrlSetting?.value,
     });
   }
-  const res = await fetch(
+  const res = await apiFetch(
     buildApiUrl(`/ai/providers/${encodeURIComponent(providerName)}/models`, {
       baseUrl,
     }),
@@ -73,7 +74,7 @@ export async function loadModel(
     return;
   }
   await handleVoidResponse(
-    await fetch(`${BASE}/ai/providers/${encodeURIComponent(providerName)}/models/load`, {
+    await apiFetch(`${BASE}/ai/providers/${encodeURIComponent(providerName)}/models/load`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ model: modelKey, baseUrl }),
@@ -101,7 +102,7 @@ export async function unloadModel(
     return;
   }
   await handleVoidResponse(
-    await fetch(`${BASE}/ai/providers/${encodeURIComponent(providerName)}/models/unload`, {
+    await apiFetch(`${BASE}/ai/providers/${encodeURIComponent(providerName)}/models/unload`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ model: modelKey, baseUrl }),

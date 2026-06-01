@@ -2,15 +2,44 @@ import { useState, useEffect } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { useTaskContext } from "../../context/TaskContext.js";
 import { api } from "../../api/index.js";
+import {
+  getRemoteApiConfig,
+  normalizeApiBase,
+  setRemoteApiConfig,
+  testRemoteApiConnection,
+} from "../../api/helpers.js";
 import { exportJSON, exportCSV, exportMarkdown, type ExportData } from "../../../core/export.js";
 import { parseImport, type ImportPreview } from "../../../core/import.js";
 import { SegmentedControl } from "./components.js";
 import type { Project, Task } from "../../../core/types.js";
 
+type ServerMode = "local" | "remote";
+type StatusMessage = { type: "success" | "error"; text: string } | null;
+
+function isPlainHttpRemoteUrl(value: string): boolean {
+  try {
+    const url = new URL(value.trim());
+    const hostname = url.hostname.toLowerCase();
+    const isLocal =
+      hostname === "localhost" ||
+      hostname === "127.0.0.1" ||
+      hostname === "0.0.0.0" ||
+      hostname === "::1" ||
+      hostname === "[::1]" ||
+      hostname.startsWith("::ffff:127.0.0.1") ||
+      hostname.startsWith("[::ffff:127.0.0.1]");
+    const isTailscaleMagicDns = hostname === "ts.net" || hostname.endsWith(".ts.net");
+    return url.protocol === "http:" && !isLocal && !isTailscaleMagicDns;
+  } catch {
+    return false;
+  }
+}
+
 export function DataTab() {
   return (
     <>
       <StorageSection />
+      <RemoteServerSection />
       <DataSection />
     </>
   );
@@ -56,6 +85,198 @@ function StorageSection() {
       ) : (
         <p className="text-sm text-on-surface-muted">Loading storage info...</p>
       )}
+    </section>
+  );
+}
+
+function RemoteServerSection() {
+  const initialConfig = getRemoteApiConfig();
+  const [mode, setMode] = useState<ServerMode>(initialConfig.url ? "remote" : "local");
+  const [serverUrl, setServerUrl] = useState(initialConfig.url);
+  const [accessToken, setAccessToken] = useState(initialConfig.token);
+  const [testing, setTesting] = useState(false);
+  const [connectionStatus, setConnectionStatus] = useState<StatusMessage>(null);
+  const [saveStatus, setSaveStatus] = useState<StatusMessage>(null);
+  const showPlainHttpWarning = mode === "remote" && isPlainHttpRemoteUrl(serverUrl);
+
+  const handleModeChange = (nextMode: ServerMode) => {
+    setMode(nextMode);
+    setConnectionStatus(null);
+    setSaveStatus(null);
+  };
+
+  const handleTest = async () => {
+    setTesting(true);
+    setConnectionStatus(null);
+    try {
+      await testRemoteApiConnection(serverUrl, accessToken);
+      setConnectionStatus({ type: "success", text: "Connection succeeded." });
+    } catch (err) {
+      setConnectionStatus({
+        type: "error",
+        text: err instanceof Error ? err.message : "Connection failed",
+      });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleSave = () => {
+    setSaveStatus(null);
+
+    if (mode === "remote") {
+      const normalizedUrl = normalizeApiBase(serverUrl);
+      if (!normalizedUrl) {
+        setSaveStatus({ type: "error", text: "Server URL is required." });
+        return;
+      }
+
+      setRemoteApiConfig({ url: normalizedUrl, token: accessToken });
+      setServerUrl(normalizedUrl);
+      setAccessToken(accessToken.trim());
+      setSaveStatus({ type: "success", text: "Saved. Reload Junban to use this server." });
+      return;
+    }
+
+    setRemoteApiConfig({ url: "", token: "" });
+    setServerUrl("");
+    setAccessToken("");
+    setSaveStatus({ type: "success", text: "Saved. Reload Junban to return to local data." });
+  };
+
+  const handleReload = () => {
+    window.location.reload();
+  };
+
+  return (
+    <section className="mb-8">
+      <h2 className="text-lg font-semibold mb-3 text-on-surface">Server Connection</h2>
+      <div className="space-y-4 max-w-xl">
+        <p className="text-sm text-on-surface-muted">
+          Use local data on this device, or point this frontend at an always-on Junban server on
+          your LAN, Tailnet, or private HTTPS endpoint.
+        </p>
+
+        <SegmentedControl
+          options={[
+            { value: "local" as const, label: "Local only" },
+            { value: "remote" as const, label: "Remote server" },
+          ]}
+          value={mode}
+          onChange={handleModeChange}
+        />
+
+        {mode === "remote" ? (
+          <div className="space-y-3 rounded-lg border border-border bg-surface-secondary p-4">
+            <div className="space-y-2 rounded-lg border border-warning/30 bg-warning/5 p-3 text-xs text-on-surface-secondary">
+              <p className="font-medium text-warning">Remote mode shares one Junban backend.</p>
+              <p>
+                Every connected device uses the same data and server token. This is not per-user
+                authorization, offline sync, or conflict resolution.
+              </p>
+              <p>
+                The access token is stored in this browser's localStorage in plaintext. Avoid using
+                remote mode on shared or untrusted devices.
+              </p>
+            </div>
+
+            {showPlainHttpWarning && (
+              <div className="rounded-lg border border-warning/30 bg-warning/5 p-3 text-xs text-warning">
+                Plain HTTP can expose task data and the access token on the network. Prefer
+                Tailscale/Tailnet access, a private trusted LAN, or an HTTPS reverse proxy.
+              </div>
+            )}
+
+            <label className="block">
+              <span className="block text-sm font-medium text-on-surface-secondary mb-1">
+                Server URL
+              </span>
+              <input
+                type="url"
+                value={serverUrl}
+                onChange={(e) => {
+                  setServerUrl(e.target.value);
+                  setConnectionStatus(null);
+                  setSaveStatus(null);
+                }}
+                placeholder="http://192.168.1.20:4822 or http://junban.tailnet.ts.net:4822"
+                className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface"
+              />
+              <span className="block mt-1 text-xs text-on-surface-muted">
+                `/api` is added automatically if you enter the server root.
+              </span>
+            </label>
+
+            <label className="block">
+              <span className="block text-sm font-medium text-on-surface-secondary mb-1">
+                Access token
+              </span>
+              <input
+                type="password"
+                value={accessToken}
+                onChange={(e) => {
+                  setAccessToken(e.target.value);
+                  setConnectionStatus(null);
+                  setSaveStatus(null);
+                }}
+                autoComplete="off"
+                placeholder="Optional API_TOKEN from the server"
+                className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface"
+              />
+              <span className="block mt-1 text-xs text-on-surface-muted">
+                Recommended whenever the server is reachable beyond your private machine.
+              </span>
+            </label>
+
+            {connectionStatus && (
+              <p
+                className={`text-xs ${
+                  connectionStatus.type === "success" ? "text-success" : "text-error"
+                }`}
+              >
+                {connectionStatus.text}
+              </p>
+            )}
+          </div>
+        ) : (
+          <p className="text-xs text-on-surface-muted">
+            Local mode uses this device's built-in storage. Saving local mode clears only this
+            device's remote server setting.
+          </p>
+        )}
+
+        {saveStatus && (
+          <p className={`text-xs ${saveStatus.type === "success" ? "text-success" : "text-error"}`}>
+            {saveStatus.text}
+          </p>
+        )}
+
+        <div className="flex flex-wrap gap-3">
+          {mode === "remote" && (
+            <button
+              onClick={handleTest}
+              disabled={testing}
+              className="px-4 py-2 text-sm border border-border rounded-lg hover:bg-surface-secondary disabled:opacity-50"
+            >
+              {testing ? "Testing..." : "Test Connection"}
+            </button>
+          )}
+          <button
+            onClick={handleSave}
+            className="px-4 py-2 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover"
+          >
+            Save Connection
+          </button>
+          {saveStatus?.type === "success" && (
+            <button
+              onClick={handleReload}
+              className="px-4 py-2 text-sm border border-border rounded-lg hover:bg-surface-secondary"
+            >
+              Reload Now
+            </button>
+          )}
+        </div>
+      </div>
     </section>
   );
 }

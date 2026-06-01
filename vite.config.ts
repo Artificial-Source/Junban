@@ -12,6 +12,11 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // server is running separately on port 4822. In that mode we skip the inline
 // apiPlugin and proxy /api requests to it instead.
 const useBackend = process.env.VITE_USE_BACKEND === "true";
+const backendPort = process.env.API_PORT ?? "4822";
+const backendHost =
+  process.env.API_HOST && process.env.API_HOST !== "0.0.0.0" ? process.env.API_HOST : "localhost";
+const backendTargetHost = backendHost.includes(":") ? `[${backendHost}]` : backendHost;
+const backendTarget = `http://${backendTargetHost}:${backendPort}`;
 
 const NON_CRITICAL_MODULEPRELOAD_MARKERS = [
   "ai-vendors",
@@ -69,7 +74,7 @@ export default defineConfig(({ command }) => ({
       ? {
           proxy: {
             "/api": {
-              target: "http://localhost:4822",
+              target: backendTarget,
               changeOrigin: true,
             },
           },

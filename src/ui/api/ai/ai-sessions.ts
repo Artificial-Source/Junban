@@ -1,4 +1,10 @@
-import { useDirectServices, BASE, handleResponse, handleVoidResponse } from "../helpers.js";
+import {
+  useDirectServices,
+  BASE,
+  handleResponse,
+  handleVoidResponse,
+  apiFetch,
+} from "../helpers.js";
 import { getServices } from "../direct-services.js";
 import type { AIChatMessage, ChatSessionInfo } from "./ai-types.js";
 import { deserializeChatMessages } from "../../../ai/message-utils.js";
@@ -16,7 +22,7 @@ export async function listChatSessions(): Promise<ChatSessionInfo[]> {
     const svc = await getServices();
     return svc.storage.listChatSessions();
   }
-  const res = await fetch(`${BASE}/ai/sessions`);
+  const res = await apiFetch(`${BASE}/ai/sessions`);
   return handleResponse<ChatSessionInfo[]>(res);
 }
 
@@ -28,7 +34,7 @@ export async function renameChatSession(sessionId: string, title: string): Promi
     return;
   }
   await handleVoidResponse(
-    await fetch(`${BASE}/ai/sessions/${encodeURIComponent(sessionId)}/title`, {
+    await apiFetch(`${BASE}/ai/sessions/${encodeURIComponent(sessionId)}/title`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ title }),
@@ -46,7 +52,7 @@ export async function deleteChatSession(sessionId: string): Promise<void> {
     return;
   }
   await handleVoidResponse(
-    await fetch(`${BASE}/ai/sessions/${encodeURIComponent(sessionId)}`, {
+    await apiFetch(`${BASE}/ai/sessions/${encodeURIComponent(sessionId)}`, {
       method: "DELETE",
     }),
   );
@@ -115,7 +121,7 @@ export async function switchChatSession(sessionId: string): Promise<AIChatMessag
     return session.getMessages() as AIChatMessage[];
   }
 
-  const res = await fetch(`${BASE}/ai/sessions/${encodeURIComponent(sessionId)}/switch`, {
+  const res = await apiFetch(`${BASE}/ai/sessions/${encodeURIComponent(sessionId)}/switch`, {
     method: "POST",
   });
   return handleResponse<AIChatMessage[]>(res);
@@ -138,7 +144,7 @@ export async function createNewChatSession(): Promise<string> {
     ai.chatManager.setSession(null);
     return "";
   }
-  const res = await fetch(`${BASE}/ai/sessions/new`, { method: "POST" });
+  const res = await apiFetch(`${BASE}/ai/sessions/new`, { method: "POST" });
   const data = await handleResponse<{ sessionId: string }>(res);
   return data.sessionId;
 }

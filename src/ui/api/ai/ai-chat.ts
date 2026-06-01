@@ -1,4 +1,10 @@
-import { useDirectServices, BASE, handleResponse, handleVoidResponse } from "../helpers.js";
+import {
+  useDirectServices,
+  BASE,
+  handleResponse,
+  handleVoidResponse,
+  apiFetch,
+} from "../helpers.js";
 import { getServices } from "../direct-services.js";
 import type { AIChatMessage } from "./ai-types.js";
 import { getSecureSetting } from "../../../storage/encrypted-settings.js";
@@ -103,7 +109,7 @@ export async function sendChatMessage(
     }
   }
 
-  const res = await fetch(`${BASE}/ai/chat`, {
+  const res = await apiFetch(`${BASE}/ai/chat`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -165,7 +171,7 @@ export async function getChatMessages(): Promise<AIChatMessage[]> {
     return session ? (session.getMessages() as AIChatMessage[]) : [];
   }
 
-  const res = await fetch(`${BASE}/ai/messages`);
+  const res = await apiFetch(`${BASE}/ai/messages`);
   return handleResponse<AIChatMessage[]>(res);
 }
 
@@ -177,5 +183,5 @@ export async function clearChat(): Promise<void> {
     svc.save();
     return;
   }
-  await handleVoidResponse(await fetch(`${BASE}/ai/clear`, { method: "POST" }));
+  await handleVoidResponse(await apiFetch(`${BASE}/ai/clear`, { method: "POST" }));
 }

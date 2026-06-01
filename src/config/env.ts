@@ -19,6 +19,17 @@ const pathSchema = z
   .min(1, "Path must not be empty")
   .refine((value) => !value.includes("\0"), "Path must not contain null bytes");
 
+const optionalSecretSchema = z
+  .string()
+  .trim()
+  .optional()
+  .transform((value) => (value ? value : undefined));
+
+const booleanStringSchema = z
+  .string()
+  .default("false")
+  .transform((value) => value !== "false" && value !== "0" && value !== "");
+
 const envSchema = z.object({
   JUNBAN_PROFILE: profileSchema.default("daily"),
   DB_PATH: pathSchema,
@@ -26,6 +37,12 @@ const envSchema = z.object({
   MARKDOWN_PATH: pathSchema,
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
   PORT: z.coerce.number().default(5173),
+  API_HOST: z.string().trim().min(1).default("127.0.0.1"),
+  API_PORT: z.coerce.number().int().min(1).max(65535).default(4822),
+  API_ALLOWED_ORIGINS: z.string().default(""),
+  API_TOKEN: optionalSecretSchema,
+  API_SERVE_FRONTEND: booleanStringSchema,
+  FRONTEND_DIST_PATH: pathSchema.default("./dist"),
   DEFAULT_THEME: z.enum(["light", "dark"]).default("light"),
   NLP_LOCALE: z.string().default("en"),
   PLUGIN_DIR: pathSchema.default("./plugins/"),

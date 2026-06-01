@@ -1,4 +1,10 @@
-import { useDirectServices, BASE, handleResponse, handleVoidResponse } from "../helpers.js";
+import {
+  useDirectServices,
+  BASE,
+  handleResponse,
+  handleVoidResponse,
+  apiFetch,
+} from "../helpers.js";
 import { getServices } from "../direct-services.js";
 import { getSecureSetting, setSecureSetting } from "../../../storage/encrypted-settings.js";
 import type { AIConfigInfo } from "./ai-types.js";
@@ -21,7 +27,7 @@ export async function getAIConfig(): Promise<AIConfigInfo> {
       hasOAuthToken: !!oauthToken,
     };
   }
-  const res = await fetch(`${BASE}/ai/config`);
+  const res = await apiFetch(`${BASE}/ai/config`);
   return handleResponse<AIConfigInfo>(res);
 }
 
@@ -69,7 +75,7 @@ export async function updateAIConfig(config: {
     return;
   }
   await handleVoidResponse(
-    await fetch(`${BASE}/ai/config`, {
+    await apiFetch(`${BASE}/ai/config`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(config),

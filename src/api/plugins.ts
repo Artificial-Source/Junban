@@ -21,6 +21,25 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+interface TimeblockingStoreRpcTarget {
+  listBlocks(date?: string): unknown;
+  listBlocksInRange(startDate: string, endDate: string): unknown;
+  listSlots(date?: string): unknown;
+  listSlotsInRange(startDate: string, endDate: string): unknown;
+  createBlock(input: Record<string, unknown>): Promise<unknown>;
+  updateBlock(id: string, updates: Record<string, unknown>): Promise<unknown>;
+  deleteBlock(id: string): Promise<unknown>;
+  createSlot(input: Record<string, unknown>): Promise<unknown>;
+  updateSlot(id: string, updates: Record<string, unknown>): Promise<unknown>;
+  deleteSlot(id: string): Promise<unknown>;
+  addTaskToSlot(slotId: string, taskId: string): Promise<unknown>;
+  reorderSlotTasks(slotId: string, taskIds: string[]): Promise<unknown>;
+}
+
+interface TimeblockingPluginInstance {
+  store?: TimeblockingStoreRpcTarget;
+}
+
 export function pluginRoutes(services: AppServices): Hono {
   const app = new Hono();
 
@@ -183,8 +202,7 @@ export function pluginRoutes(services: AppServices): Hono {
       return c.json({ error: "Timeblocking plugin not loaded" }, 404);
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const instance = plugin.instance as any;
+    const instance = plugin.instance as TimeblockingPluginInstance;
     const store = instance?.store;
     if (!store) {
       return c.json({ error: "Timeblocking store not available" }, 500);
@@ -244,6 +262,20 @@ export function pluginRoutes(services: AppServices): Hono {
         const input = expectRpcObject(args, 0, "slot input");
         if (!input.ok) return c.json({ error: input.error }, 400);
         result = await store.createSlot(input.value);
+        break;
+      }
+      case "updateSlot": {
+        const id = expectRpcString(args, 0, "slotId");
+        if (!id.ok) return c.json({ error: id.error }, 400);
+        const updates = expectRpcObject(args, 1, "slot updates");
+        if (!updates.ok) return c.json({ error: updates.error }, 400);
+        result = await store.updateSlot(id.value, updates.value);
+        break;
+      }
+      case "deleteSlot": {
+        const id = expectRpcString(args, 0, "slotId");
+        if (!id.ok) return c.json({ error: id.error }, 400);
+        result = await store.deleteSlot(id.value);
         break;
       }
       case "addTaskToSlot": {

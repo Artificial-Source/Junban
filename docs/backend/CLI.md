@@ -21,17 +21,19 @@ CLI Entry (index.ts)
 ## Files
 
 ### `index.ts`
+
 **Path:** `src/cli/index.ts`
 **Lines:** 62
 **Purpose:** CLI entry point. Registers all commands with Commander.js and bootstraps the application services. Each command handler is dynamically imported to minimize startup time.
 
 **Key Exports:** None (side-effect: parses process.argv and executes commands)
 
-**Key Dependencies:** `commander`, `bootstrap()` from `src/bootstrap.ts`
+**Key Dependencies:** `commander`, `bootstrap()` from `src/bootstrap.ts`, `APP_VERSION` from `src/config/defaults.ts`
 
 **Used By:** Invoked directly via `pnpm cli`
 
 **Registered Commands:**
+
 - `junban add <description>` -- add a new task
 - `junban list` -- list tasks with filters
 - `junban done <id>` -- complete a task
@@ -41,6 +43,7 @@ CLI Entry (index.ts)
 ---
 
 ### `commands/add.ts`
+
 **Path:** `src/cli/commands/add.ts`
 **Lines:** 39
 **Purpose:** Handles the `add` command. Parses the natural language description through `parseTask()`, resolves the project (getOrCreate), creates the task, and prints a confirmation.
@@ -50,6 +53,7 @@ CLI Entry (index.ts)
 **Key Dependencies:** `parseTask` from `src/parser/task-parser.ts`, `AppServices` from `src/bootstrap.ts`
 
 **Usage:**
+
 ```bash
 junban add "buy milk tomorrow p1 #groceries"
 # Output: Created: buy milk P1 #groceries due 2/21/2026 [abc12345]
@@ -59,11 +63,13 @@ junban add "deploy to production" --json
 ```
 
 **Options:**
+
 - `--json` -- output the created task as JSON
 
 ---
 
 ### `commands/list.ts`
+
 **Path:** `src/cli/commands/list.ts`
 **Lines:** 71
 **Purpose:** Handles the `list` command. Builds a `TaskFilter` from CLI options (today, project, tag, search) and displays matching pending tasks.
@@ -73,6 +79,7 @@ junban add "deploy to production" --json
 **Key Dependencies:** `TaskFilter`, `Task` types, `AppServices`
 
 **Usage:**
+
 ```bash
 junban list
 # Lists all pending tasks
@@ -94,6 +101,7 @@ junban list --json
 ```
 
 **Options:**
+
 - `--today` -- filter to tasks due today
 - `--project <name>` -- filter by project name
 - `--tag <name>` -- filter by tag name
@@ -103,6 +111,7 @@ junban list --json
 ---
 
 ### `commands/done.ts`
+
 **Path:** `src/cli/commands/done.ts`
 **Lines:** 24
 **Purpose:** Handles the `done` command. Marks a task as completed by ID. Handles `NotFoundError` gracefully.
@@ -112,6 +121,7 @@ junban list --json
 **Key Dependencies:** `AppServices`, `NotFoundError`
 
 **Usage:**
+
 ```bash
 junban done abc12345
 # Output: Completed: buy milk [abc12345]
@@ -121,11 +131,13 @@ junban done abc12345 --json
 ```
 
 **Options:**
+
 - `--json` -- output the completed task as JSON
 
 ---
 
 ### `commands/edit.ts`
+
 **Path:** `src/cli/commands/edit.ts`
 **Lines:** 52
 **Purpose:** Handles the `edit` command. Updates task fields by ID. Due dates are parsed through the NLP module. Requires at least one update option.
@@ -135,6 +147,7 @@ junban done abc12345 --json
 **Key Dependencies:** `UpdateTaskInput`, `NotFoundError`, `parseDate` from `src/parser/nlp.ts`
 
 **Usage:**
+
 ```bash
 junban edit abc12345 --title "buy organic milk"
 # Output: Updated: buy organic milk [abc12345]
@@ -149,6 +162,7 @@ junban edit abc12345 --description "From the farmer's market"
 ```
 
 **Options:**
+
 - `--title <title>` -- new title
 - `--priority <p>` -- new priority (1-4)
 - `--due <date>` -- new due date (natural language supported)
@@ -158,6 +172,7 @@ junban edit abc12345 --description "From the farmer's market"
 ---
 
 ### `commands/delete.ts`
+
 **Path:** `src/cli/commands/delete.ts`
 **Lines:** 21
 **Purpose:** Handles the `delete` command. Permanently removes a task by ID.
@@ -167,6 +182,7 @@ junban edit abc12345 --description "From the farmer's market"
 **Key Dependencies:** `AppServices`
 
 **Usage:**
+
 ```bash
 junban delete abc12345
 # Output: Deleted: buy milk [abc12345]
@@ -176,11 +192,13 @@ junban delete abc12345 --json
 ```
 
 **Options:**
+
 - `--json` -- output as JSON
 
 ---
 
 ### `formatter.ts`
+
 **Path:** `src/cli/formatter.ts`
 **Lines:** 27
 **Purpose:** Terminal output formatting for parsed tasks. Formats a `ParsedTask` into a human-readable summary with due date, priority, tags, and project.

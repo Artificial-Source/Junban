@@ -2,9 +2,9 @@
 set -euo pipefail
 
 # ============================================================================
-# Junban — Install from Source
+# Junban — Install from Source (Linux)
 # ============================================================================
-# Interactive installer that lets you choose what to build and install.
+# Interactive Linux installer that lets you choose what to build and install.
 #
 # Components:
 #   Desktop  — Tauri desktop app (Rust + React, needs pnpm + cargo)
@@ -50,7 +50,7 @@ NON_INTERACTIVE=false
 # ============================================================================
 show_help() {
     cat << EOF
-${BOLD}Junban — Install from Source${NC} v${VERSION}
+${BOLD}Junban — Install from Source (Linux)${NC} v${VERSION}
 
 ${BOLD}USAGE:${NC}
     ./install.sh [OPTIONS]
@@ -72,6 +72,9 @@ ${BOLD}EXAMPLES:${NC}
 ${BOLD}COMPONENTS:${NC}
     Desktop    Tauri app (React + Rust) — needs pnpm, Node.js, cargo
     Web        Standalone server — needs pnpm, Node.js only (no Rust)
+
+${BOLD}PLATFORM:${NC}
+    This installer currently supports Linux only.
 
 ${BOLD}WHEN IS SUDO NEEDED?${NC}
     Only if system build libraries are missing (libwebkit2gtk, etc)
@@ -127,6 +130,11 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+if [[ "$(uname -s)" != "Linux" ]]; then
+    print_error "install.sh currently supports Linux only. Use the release installer for your platform instead."
+    exit 1
+fi
+
 # ============================================================================
 # Helpers
 # ============================================================================
@@ -162,7 +170,7 @@ echo -e "${CYAN}${BOLD}║       ${GREEN}  | || | | | | '_ \\ | '_ \\  / _\` || 
 echo -e "${CYAN}${BOLD}║       ${GREEN}/\\__/ /| |_| | | | | || |_) || (_| || | | | ${CYAN}          ║${NC}"
 echo -e "${CYAN}${BOLD}║       ${GREEN}\\____/  \\__,_| |_| |_||_.__/  \\__,_||_| |_| ${CYAN}          ║${NC}"
 echo -e "${CYAN}${BOLD}║                                                           ║${NC}"
-echo -e "${CYAN}${BOLD}║         The task manager that doesn't exist yet           ║${NC}"
+echo -e "${CYAN}${BOLD}║        Local-first tasks, AI, voice, and plugins          ║${NC}"
 echo -e "${CYAN}${BOLD}║                                                           ║${NC}"
 echo -e "${CYAN}${BOLD}╚═══════════════════════════════════════════════════════════╝${NC}"
 echo ""
@@ -212,11 +220,22 @@ fi
 MISSING_DEPS=()
 
 if ! command -v pnpm &> /dev/null; then
-    MISSING_DEPS+=("pnpm")
+    MISSING_DEPS+=("pnpm>=10")
+else
+    PNPM_VERSION="$(pnpm --version 2>/dev/null || true)"
+    PNPM_MAJOR="${PNPM_VERSION%%.*}"
+    if [[ ! "$PNPM_MAJOR" =~ ^[0-9]+$ || "$PNPM_MAJOR" -lt 10 ]]; then
+        MISSING_DEPS+=("pnpm>=10")
+    fi
 fi
 
 if ! command -v node &> /dev/null; then
-    MISSING_DEPS+=("node")
+    MISSING_DEPS+=("node>=22")
+else
+    NODE_MAJOR="$(node -p "Number(process.versions.node.split('.')[0])" 2>/dev/null || echo 0)"
+    if [[ ! "$NODE_MAJOR" =~ ^[0-9]+$ || "$NODE_MAJOR" -lt 22 ]]; then
+        MISSING_DEPS+=("node>=22")
+    fi
 fi
 
 if [[ "$INSTALL_DESKTOP" == "true" ]]; then
@@ -228,9 +247,9 @@ fi
 if [[ ${#MISSING_DEPS[@]} -gt 0 ]]; then
     print_error "Missing dependencies: ${MISSING_DEPS[*]}"
     echo ""
-    echo "Install them with:"
+    echo "Install or update them with:"
     echo "  rust:  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"
-    echo "  pnpm:  npm install -g pnpm"
+    echo "  pnpm:  corepack enable && corepack prepare pnpm@10.29.1 --activate"
     echo "  node:  https://nodejs.org/ or your package manager"
     exit 1
 fi
@@ -267,7 +286,14 @@ if [[ "$INSTALL_DESKTOP" == "true" ]]; then
                 print_dry "Would run: sudo apt update && sudo apt install -y ${MISSING_TAURI_DEPS[*]}"
             else
                 if confirm "Install them now? (requires sudo)"; then
-                    sudo apt update && sudo apt install -y "${MISSING_TAURI_DEPS[@]}"
+                    if ! sudo apt update; then
+                        print_error "Failed to update apt package lists"
+                        exit 1
+                    fi
+                    if ! sudo apt install -y "${MISSING_TAURI_DEPS[@]}"; then
+                        print_error "Failed to install required build libraries"
+                        exit 1
+                    fi
                     print_success "Build libraries installed"
                 else
                     echo ""
@@ -394,7 +420,15 @@ if [[ "$INSTALL_WEB" == "true" ]]; then
         print_dry "Would run: pnpm build"
     else
         cd "$SCRIPT_DIR"
+        set +e
         pnpm build 2>&1 | tail -5
+        BUILD_STATUS=${PIPESTATUS[0]}
+        set -e
+
+        if [[ "$BUILD_STATUS" -ne 0 ]]; then
+            print_error "Web build failed"
+            exit "$BUILD_STATUS"
+        fi
     fi
     print_success "Web build complete"
 
@@ -429,6 +463,7 @@ if [[ "$INSTALL_DESKTOP" == "true" ]]; then
         print_dry "Would run: pnpm tauri build"
     else
         cd "$SCRIPT_DIR"
+        set +e
         pnpm tauri build 2>&1 | while IFS= read -r line; do
             if [[ "$line" =~ Compiling[[:space:]]+([^ ]+)[[:space:]]+(.+) ]]; then
                 printf "  ${DIM}Compiling %s %s${NC}\n" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
@@ -438,25 +473,38 @@ if [[ "$INSTALL_DESKTOP" == "true" ]]; then
                 printf "  ${DIM}%s${NC}\n" "$line"
             elif [[ "$line" =~ error ]]; then
                 printf "  ${RED}%s${NC}\n" "$line"
-            fi
-        done || true
-
-        RELEASE_DIR="$SCRIPT_DIR/target/release"
-        BINARY_NAME=""
-        for name in junban asf-junban "ASF Junban" "asf_junban"; do
-            if [[ -f "$RELEASE_DIR/$name" ]]; then
-                BINARY_NAME="$name"
-                break
+            else
+                printf "  ${DIM}%s${NC}\n" "$line"
             fi
         done
+        BUILD_STATUS=${PIPESTATUS[0]}
+        set -e
 
-        if [[ -z "$BINARY_NAME" ]]; then
+        if [[ "$BUILD_STATUS" -ne 0 ]]; then
             echo ""
-            print_error "Desktop build failed — no binary found in $RELEASE_DIR"
+            print_error "Desktop build failed"
             print_info "Check the build output above for errors."
-            # Don't exit if web was also selected — that part succeeded
             if [[ "$INSTALL_WEB" != "true" ]]; then
-                exit 1
+                exit "$BUILD_STATUS"
+            fi
+        else
+            RELEASE_DIR="$SCRIPT_DIR/src-tauri/target/release"
+            BINARY_NAME=""
+            for name in asf-junban junban "ASF Junban"; do
+                if [[ -f "$RELEASE_DIR/$name" ]]; then
+                    BINARY_NAME="$name"
+                    break
+                fi
+            done
+
+            if [[ -z "$BINARY_NAME" ]]; then
+                echo ""
+                print_error "Desktop build failed — no binary found in $RELEASE_DIR"
+                print_info "Check the build output above for errors."
+                # Don't exit if web was also selected — that part succeeded
+                if [[ "$INSTALL_WEB" != "true" ]]; then
+                    exit 1
+                fi
             fi
         fi
     fi
@@ -498,7 +546,7 @@ if [[ "$INSTALL_DESKTOP" == "true" ]]; then
             cat > "$HOME/.local/share/applications/junban.desktop" << EOF
 [Desktop Entry]
 Name=Junban
-Comment=The task manager that doesn't exist yet
+Comment=A local-first task manager with AI and plugins
 Exec=$HOME/.local/bin/junban
 Icon=junban
 Terminal=false
@@ -506,6 +554,10 @@ Type=Application
 Categories=Office;ProjectManagement;
 EOF
             print_success "Desktop entry created"
+
+            if command -v update-desktop-database &>/dev/null; then
+                update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
+            fi
 
             # Update icon cache if available
             if command -v gtk-update-icon-cache &>/dev/null; then

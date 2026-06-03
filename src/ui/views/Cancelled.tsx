@@ -222,6 +222,7 @@ function VirtualizedCancelledRows({
   onRestoreTask?: (id: string) => void;
   scrollContainerRef: React.RefObject<HTMLDivElement | null>;
 }) {
+  // eslint-disable-next-line react-hooks/incompatible-library -- TanStack Virtual exposes imperative methods by design.
   const virtualizer = useVirtualizer({
     count: flatRows.length,
     getScrollElement: () => scrollContainerRef.current,

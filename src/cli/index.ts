@@ -1,5 +1,6 @@
 import { Command } from "commander";
 import { bootstrap } from "../bootstrap.js";
+import { APP_VERSION } from "../config/defaults.js";
 
 const program = new Command();
 const services = bootstrap();
@@ -7,7 +8,7 @@ const services = bootstrap();
 program
   .name("junban")
   .description("ASF Junban — Task management from the terminal")
-  .version("0.1.0");
+  .version(APP_VERSION);
 
 program
   .command("add <description>")

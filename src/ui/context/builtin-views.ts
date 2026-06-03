@@ -8,20 +8,21 @@
  */
 import React from "react";
 import type { ComponentType } from "react";
+import type TimeblockingPlugin from "../../plugins/builtin/timeblocking/index.js";
+import type { TimeblockingPluginProxy } from "../../plugins/builtin/timeblocking/web-proxy.js";
+
+export type BuiltinPluginComponent = ComponentType;
 
 // Cache resolved components to avoid re-creating on every call
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const cachedComponents = new Map<string, (props: any) => any>();
+const cachedComponents = new Map<string, BuiltinPluginComponent>();
 // Cache in-flight component resolutions to avoid duplicate factory execution
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const pendingComponents = new Map<string, Promise<(props: any) => any>>();
+const pendingComponents = new Map<string, Promise<BuiltinPluginComponent>>();
 
 /**
  * Registry of factory functions that lazily create React components
  * for built-in plugins. Each factory is called at most once (result cached).
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const builtinComponentFactories = new Map<string, () => Promise<ComponentType<any>>>();
+const builtinComponentFactories = new Map<string, () => Promise<BuiltinPluginComponent>>();
 
 /**
  * Register a built-in plugin's React component factory.
@@ -30,7 +31,7 @@ const builtinComponentFactories = new Map<string, () => Promise<ComponentType<an
 
 export function registerBuiltinComponent(
   pluginId: string,
-  factory: () => Promise<ComponentType<any>>,
+  factory: () => Promise<BuiltinPluginComponent>,
 ): void {
   builtinComponentFactories.set(pluginId, factory);
 }
@@ -42,7 +43,7 @@ export function registerBuiltinComponent(
 
 export async function resolveBuiltinComponent(
   pluginId: string,
-): Promise<((props: any) => any) | null> {
+): Promise<BuiltinPluginComponent | null> {
   if (cachedComponents.has(pluginId)) {
     return cachedComponents.get(pluginId)!;
   }
@@ -59,8 +60,7 @@ export async function resolveBuiltinComponent(
   const pendingComponent = (async () => {
     try {
       const Component = await factory();
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const wrapper = (props: any) => React.createElement(Component, props);
+      const wrapper: BuiltinPluginComponent = () => React.createElement(Component);
       cachedComponents.set(pluginId, wrapper);
       return wrapper;
     } finally {
@@ -77,10 +77,8 @@ export async function resolveBuiltinComponent(
 // ---------------------------------------------------------------------------
 
 // Cache the proxy so it's created only once
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-let cachedTimeblockingProxy: any = null;
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-let cachedTimeblockingProxyPending: Promise<any> | null = null;
+let cachedTimeblockingProxy: TimeblockingPluginProxy | null = null;
+let cachedTimeblockingProxyPending: Promise<TimeblockingPluginProxy> | null = null;
 
 registerBuiltinComponent("timeblocking", async () => {
   const [{ createTimeblockingProxy }, { TimeblockingContext }, { TimeblockingView }] =
@@ -102,7 +100,8 @@ registerBuiltinComponent("timeblocking", async () => {
   return () =>
     React.createElement(
       TimeblockingContext.Provider,
-      { value: cachedTimeblockingProxy },
+      // The web proxy implements the TimeblockingView subset without plugin lifecycle hooks.
+      { value: cachedTimeblockingProxy as unknown as TimeblockingPlugin },
       React.createElement(TimeblockingView),
     );
 });

@@ -30,6 +30,9 @@ import {
 
 const logger = createLogger("plugin-loader");
 
+type PluginConstructor = new () => Plugin;
+type PluginModule = Record<string, unknown> & { default?: unknown };
+
 export interface LoadedPlugin {
   manifest: PluginManifest;
   path: string;
@@ -58,7 +61,7 @@ export interface PluginServices {
  */
 export class PluginLoader {
   private plugins: Map<string, LoadedPlugin> = new Map();
-  private moduleLoader: ((path: string) => Promise<any>) | null = null;
+  private moduleLoader: ((path: string) => Promise<PluginModule>) | null = null;
   /** Monotonic reload token used to bypass host loader cache for built-ins. */
   private builtinLoadRevisions: Map<string, number> = new Map();
   /** Temporary copied built-in plugin directories (native import path only). */
@@ -66,7 +69,7 @@ export class PluginLoader {
   /** EventBus listeners registered by plugin hooks/API, cleaned up on unload. */
   private pluginListeners: Map<
     string,
-    Array<{ event: EventName; callback: EventCallback<any> }>
+    Array<{ event: EventName; callback: EventCallback<EventName> }>
   > = new Map();
 
   constructor(
@@ -100,8 +103,12 @@ export class PluginLoader {
   }
 
   /** Set a custom module loader (e.g. Vite's ssrLoadModule for dev). */
-  setModuleLoader(loader: (path: string) => Promise<any>): void {
+  setModuleLoader(loader: (path: string) => Promise<PluginModule>): void {
     this.moduleLoader = loader;
+  }
+
+  private static isPluginConstructor(value: unknown): value is PluginConstructor {
+    return typeof value === "function";
   }
 
   /**
@@ -464,7 +471,7 @@ export class PluginLoader {
                 loaded.path,
                 loaded.manifest.main,
               );
-              return import(pathToFileURL(stagedEntry).href);
+              return import(pathToFileURL(stagedEntry).href) as Promise<PluginModule>;
             })()
           : await (async () => {
               sandbox = createSandbox({
@@ -477,7 +484,7 @@ export class PluginLoader {
 
         const PluginClass = module.default;
 
-        if (!PluginClass || typeof PluginClass !== "function") {
+        if (!PluginLoader.isPluginConstructor(PluginClass)) {
           throw new ValidationError(
             `Plugin "${pluginId}" does not have a default export class`,
           );
@@ -836,13 +843,13 @@ export class PluginLoader {
     }
   }
 
-  private trackPluginListener(
+  private trackPluginListener<E extends EventName>(
     pluginId: string,
-    event: EventName,
-    callback: EventCallback<any>,
+    event: E,
+    callback: EventCallback<E>,
   ): void {
     const listeners = this.pluginListeners.get(pluginId) ?? [];
-    listeners.push({ event, callback });
+    listeners.push({ event, callback: callback as EventCallback<EventName> });
     this.pluginListeners.set(pluginId, listeners);
   }
 

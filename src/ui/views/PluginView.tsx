@@ -6,7 +6,7 @@ import {
 } from "../components/StructuredContentRenderer.js";
 import { PluginErrorBoundary } from "../components/sidebar/PluginErrorBoundary.js";
 import type { ViewInfo } from "../api/plugins.js";
-import { resolveBuiltinComponent } from "../context/builtin-views.js";
+import { resolveBuiltinComponent, type BuiltinPluginComponent } from "../context/builtin-views.js";
 
 interface PluginViewProps {
   viewId: string;
@@ -15,8 +15,7 @@ interface PluginViewProps {
 
 export function PluginView({ viewId, viewInfo }: PluginViewProps) {
   const [content, setContent] = useState("");
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const [resolvedComponent, setResolvedComponent] = useState<((props: any) => any) | null>(null);
+  const [resolvedComponent, setResolvedComponent] = useState<BuiltinPluginComponent | null>(null);
   const mountedRef = useRef(true);
   const isStructured = viewInfo?.contentType === "structured";
   const isReact = viewInfo?.contentType === "react";

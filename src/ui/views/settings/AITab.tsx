@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useAIContext } from "../../context/AIContext.js";
 import { AIFeatureProvider } from "../../context/AIFeatureProvider.js";
 import * as api from "../../api/ai.js";
@@ -31,6 +31,11 @@ function AITabContent() {
   const [modelsFailed, setModelsFailed] = useState(false);
   const [useCustomModel, setUseCustomModel] = useState(false);
   const [modelLoadingId, setModelLoadingId] = useState<string | null>(null);
+  const modelRef = useRef(model);
+
+  useEffect(() => {
+    modelRef.current = model;
+  }, [model]);
 
   useEffect(() => {
     api
@@ -68,12 +73,13 @@ function AITabContent() {
           setAvailableModels(models);
           setModelsFailed(false);
           if (models.length > 0) {
-            const isPlaceholder = !model || model === "default";
+            const currentModel = modelRef.current;
+            const isPlaceholder = !currentModel || currentModel === "default";
             if (isPlaceholder) {
               // Auto-select first loaded model, or first model
               const firstLoaded = models.find((m) => m.loaded);
               setModel((firstLoaded ?? models[0]).id);
-            } else if (!models.some((m) => m.id === model)) {
+            } else if (!models.some((m) => m.id === currentModel)) {
               setUseCustomModel(true);
             }
           }

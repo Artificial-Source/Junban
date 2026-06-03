@@ -9,6 +9,7 @@ import type {
   CreateTimeBlockInput,
   CreateTimeSlotInput,
   UpdateTimeBlockInput,
+  UpdateTimeSlotInput,
 } from "./types.js";
 import type { Task } from "../../../core/types.js";
 
@@ -83,6 +84,18 @@ export class TimeBlockStoreProxy {
     const slot = await rpc<TimeSlot>("createSlot", input);
     this.slots.push(slot);
     return slot;
+  }
+
+  async updateSlot(id: string, changes: UpdateTimeSlotInput): Promise<TimeSlot> {
+    const updated = await rpc<TimeSlot>("updateSlot", id, changes);
+    const idx = this.slots.findIndex((s) => s.id === id);
+    if (idx !== -1) this.slots[idx] = updated;
+    return updated;
+  }
+
+  async deleteSlot(id: string): Promise<void> {
+    await rpc<void>("deleteSlot", id);
+    this.slots = this.slots.filter((s) => s.id !== id);
   }
 
   async addTaskToSlot(slotId: string, taskId: string): Promise<TimeSlot> {

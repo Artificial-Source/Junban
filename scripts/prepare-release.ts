@@ -10,6 +10,18 @@ if (!VERSION || !/^\d+\.\d+\.\d+$/.test(VERSION)) {
 
 const root = process.cwd();
 
+function replaceOrThrow(
+  source: string,
+  pattern: RegExp,
+  replacement: string,
+  label: string,
+): string {
+  if (!pattern.test(source)) {
+    throw new Error(`Failed to update ${label}: expected version pattern not found`);
+  }
+  return source.replace(pattern, replacement);
+}
+
 // package.json
 const pkgPath = path.join(root, "package.json");
 const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8"));
@@ -25,17 +37,52 @@ fs.writeFileSync(tauriPath, JSON.stringify(tauri, null, 2) + "\n");
 // src/config/defaults.ts
 const defaultsPath = path.join(root, "src", "config", "defaults.ts");
 let defaults = fs.readFileSync(defaultsPath, "utf-8");
-defaults = defaults.replace(
+defaults = replaceOrThrow(
+  defaults,
   /export const APP_VERSION = ".*";/,
   `export const APP_VERSION = "${VERSION}";`,
+  "src/config/defaults.ts",
 );
 fs.writeFileSync(defaultsPath, defaults);
 
 // Cargo.toml
 const cargoPath = path.join(root, "src-tauri", "Cargo.toml");
 let cargo = fs.readFileSync(cargoPath, "utf-8");
-cargo = cargo.replace(/^version = ".*"$/m, `version = "${VERSION}"`);
+cargo = replaceOrThrow(
+  cargo,
+  /^(\[package\][\s\S]*?^version = ")[^"]+(")$/m,
+  `$1${VERSION}$2`,
+  "src-tauri/Cargo.toml",
+);
 fs.writeFileSync(cargoPath, cargo);
+
+// Cargo.lock
+const cargoLockPath = path.join(root, "src-tauri", "Cargo.lock");
+let cargoLock = fs.readFileSync(cargoLockPath, "utf-8");
+cargoLock = replaceOrThrow(
+  cargoLock,
+  /(\[\[package\]\]\nname = "asf-junban"\nversion = ")[^"]+("\n)/,
+  `$1${VERSION}$2`,
+  "src-tauri/Cargo.lock",
+);
+fs.writeFileSync(cargoLockPath, cargoLock);
+
+// install.sh
+const installPath = path.join(root, "install.sh");
+let install = fs.readFileSync(installPath, "utf-8");
+install = replaceOrThrow(install, /^VERSION=".*"$/m, `VERSION="${VERSION}"`, "install.sh");
+fs.writeFileSync(installPath, install);
+
+// src/mcp/server.ts
+const mcpServerPath = path.join(root, "src", "mcp", "server.ts");
+let mcpServer = fs.readFileSync(mcpServerPath, "utf-8");
+mcpServer = replaceOrThrow(
+  mcpServer,
+  /(new McpServer\(\{[\s\S]*?^\s+version: ")[^"]+(")/m,
+  `$1${VERSION}$2`,
+  "src/mcp/server.ts",
+);
+fs.writeFileSync(mcpServerPath, mcpServer);
 
 // sources.json
 const sourcesPath = path.join(root, "sources.json");

@@ -5,8 +5,13 @@
  */
 
 import type { TTSProviderPlugin, TTSOptions, Voice } from "../interface.js";
+import type { VoiceId } from "@mintplex-labs/piper-tts-web";
 
 export type ModelStatus = "idle" | "loading" | "ready" | "error";
+
+interface FileSystemDirectoryHandleWithKeys extends FileSystemDirectoryHandle {
+  keys(): AsyncIterableIterator<string>;
+}
 
 const PIPER_VOICES: Voice[] = [
   { id: "en_US-hfc_female-medium", name: "HFC Female (US)" },
@@ -31,10 +36,10 @@ export class PiperLocalTTSProvider implements TTSProviderPlugin {
   progress = 0;
   onStatusChange?: (status: ModelStatus, progress: number) => void;
 
-  private defaultVoice: string;
+  private defaultVoice: VoiceId;
 
   constructor(opts?: {
-    defaultVoice?: string;
+    defaultVoice?: VoiceId;
     onStatusChange?: (status: ModelStatus, progress: number) => void;
   }) {
     this.defaultVoice = opts?.defaultVoice ?? "en_US-hfc_female-medium";
@@ -50,7 +55,7 @@ export class PiperLocalTTSProvider implements TTSProviderPlugin {
 
     try {
       const tts = await import("@mintplex-labs/piper-tts-web");
-      await tts.download(this.defaultVoice as any, (p) => {
+      await tts.download(this.defaultVoice, (p) => {
         if (p.total > 0) {
           this.progress = Math.round((p.loaded / p.total) * 100);
           this.onStatusChange?.("loading", this.progress);
@@ -70,7 +75,7 @@ export class PiperLocalTTSProvider implements TTSProviderPlugin {
     const voiceId = opts?.voice ?? this.defaultVoice;
 
     const tts = await import("@mintplex-labs/piper-tts-web");
-    const blob = await tts.predict({ text, voiceId: voiceId as any }, (p) => {
+    const blob = await tts.predict({ text, voiceId }, (p) => {
       if (this.status !== "ready" && p.total > 0) {
         this.status = "loading";
         this.progress = Math.round((p.loaded / p.total) * 100);
@@ -100,8 +105,8 @@ export class PiperLocalTTSProvider implements TTSProviderPlugin {
     try {
       const root = await navigator.storage.getDirectory();
       const dir = await root.getDirectoryHandle("piper", { create: false });
-      for await (const name of (dir as any).keys()) {
-        if ((name as string).endsWith(".onnx")) return true;
+      for await (const name of (dir as FileSystemDirectoryHandleWithKeys).keys()) {
+        if (name.endsWith(".onnx")) return true;
       }
       return false;
     } catch {
@@ -128,9 +133,9 @@ export class PiperLocalTTSProvider implements TTSProviderPlugin {
       const root = await navigator.storage.getDirectory();
       const dir = await root.getDirectoryHandle("piper", { create: false });
       let totalSize = 0;
-      for await (const name of (dir as any).keys()) {
+      for await (const name of (dir as FileSystemDirectoryHandleWithKeys).keys()) {
         try {
-          const fileHandle = await dir.getFileHandle(name as string);
+          const fileHandle = await dir.getFileHandle(name);
           const file = await fileHandle.getFile();
           totalSize += file.size;
         } catch {

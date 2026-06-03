@@ -172,11 +172,13 @@ export async function handleVoidResponse(res: Response): Promise<void> {
   }
 }
 
-export function apiFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+export function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const token = getApiToken();
-  if (!token || !shouldAttachApiToken(input)) return fetch(input, init);
+  if (!token || !shouldAttachApiToken(input)) {
+    return init ? fetch(input, init) : fetch(input);
+  }
 
-  const headers = new Headers(init.headers);
+  const headers = new Headers(init?.headers);
   if (!headers.has("Authorization")) {
     headers.set("Authorization", `Bearer ${token}`);
   }

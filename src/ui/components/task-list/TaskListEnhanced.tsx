@@ -125,6 +125,7 @@ function VirtualizedTaskRows({
   onContextMenu?: (taskId: string, position: { x: number; y: number }) => void;
   onAddSubtask?: (parentId: string, title: string) => void;
 }) {
+  // eslint-disable-next-line react-hooks/incompatible-library -- TanStack Virtual exposes imperative methods by design.
   const virtualizer = useVirtualizer({
     count: visibleTasks.length,
     getScrollElement: () => scrollContainerRef.current,

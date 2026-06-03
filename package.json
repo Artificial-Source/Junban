@@ -53,7 +53,7 @@
     "tauri:dev": "node scripts/run-with-profile.mjs dev tauri dev",
     "tauri:build": "tauri build",
     "release:prepare": "tsx scripts/prepare-release.ts",
-    "release:tag": "git tag -a v$(node -p \"require('./package.json').version\") -m \"v$(node -p \"require('./package.json').version\")\" && git push --tags",
+    "release:tag": "git tag -a v$(node -p \"require('./package.json').version\") -m \"v$(node -p \"require('./package.json').version\")\" && git push origin v$(node -p \"require('./package.json').version\")",
     "plugin:create": "tsx scripts/create-plugin.ts",
     "prepare": "husky"
   },

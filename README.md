@@ -68,7 +68,9 @@ An open-source project by the [AI Strategic Forum (ASF)](https://github.com/Arti
 
 ---
 
-## Download
+## Install
+
+### Desktop Release
 
 Download the latest desktop release here:
 
@@ -88,28 +90,39 @@ Install notes:
 
 - Windows: download the installer and open it.
 - macOS: download the `.dmg`, open it, and move Junban to `Applications`.
-- Linux: use the commands below, or download the asset in your browser and run the matching install step.
+- Linux: download the `.deb` or `.AppImage`, then run the matching install step below.
 
-Linux quick install from the latest release:
+Linux terminal download with the GitHub CLI:
 
 ```bash
-# Debian/Ubuntu (.deb) - download latest, then install
-curl -fsSL https://api.github.com/repos/Artificial-Source-Foundation/Junban/releases/latest \
-  | grep -o 'https://[^"]*amd64\.deb' \
-  | head -n 1 \
-  | xargs curl -fL -o ASF-Junban-latest-amd64.deb
-sudo apt install ./ASF-Junban-latest-amd64.deb
+# Debian/Ubuntu (.deb)
+mkdir -p junban-release
+gh release download --repo Artificial-Source-Foundation/Junban --pattern '*amd64.deb' --dir junban-release --clobber
+sudo apt install ./junban-release/*amd64.deb
 
-# Portable (.AppImage) - download latest, make executable, then run
-curl -fsSL https://api.github.com/repos/Artificial-Source-Foundation/Junban/releases/latest \
-  | grep -o 'https://[^"]*amd64\.AppImage' \
-  | head -n 1 \
-  | xargs curl -fL -o ASF-Junban-latest-amd64.AppImage
-chmod +x ./ASF-Junban-latest-amd64.AppImage
-./ASF-Junban-latest-amd64.AppImage
+# Portable (.AppImage)
+mkdir -p junban-release
+gh release download --repo Artificial-Source-Foundation/Junban --pattern '*amd64.AppImage' --dir junban-release --clobber
+chmod +x ./junban-release/*amd64.AppImage
+./junban-release/*amd64.AppImage
 ```
 
-If you prefer the browser flow, download the `.deb` or `.AppImage` from the release page above and run the same install step on the downloaded file.
+If you do not use `gh`, download the same asset from the release page in your browser.
+
+### Source Install For Linux
+
+The source installer is for Linux users who want to build from a checkout instead of using a release asset:
+
+```bash
+git clone https://github.com/Artificial-Source-Foundation/Junban.git
+cd Junban
+chmod +x install.sh uninstall.sh
+./install.sh --desktop
+```
+
+If your shell still reports a permission error, run the installer through Bash: `bash install.sh --desktop`.
+
+Use `./install.sh --web` for the source-run web server launcher. The web launcher points at this checkout, so keep the repository directory after installing it.
 
 ## Why Junban
 
@@ -176,11 +189,15 @@ Plugin author docs:
 
 See `docs/guides/SETUP.md` for the full setup guide.
 
+Prerequisites: Node.js 22+, pnpm 10+, Git, and native build tools for Node packages. Desktop builds also require Rust and Tauri system libraries.
+
 Quick start:
 
 ```bash
 git clone https://github.com/Artificial-Source-Foundation/Junban.git
 cd Junban
+corepack enable
+corepack prepare pnpm@10.29.1 --activate
 pnpm install
 cp .env.example .env
 pnpm db:migrate

@@ -8,6 +8,41 @@ import type { STTProviderPlugin, STTOptions } from "../interface.js";
 
 export type ModelStatus = "idle" | "loading" | "ready" | "error";
 
+interface WhisperTranscript {
+  text?: string;
+}
+
+type WhisperPipeline = (
+  audio: Float32Array,
+  options: { return_timestamps: false },
+) => Promise<WhisperTranscript | WhisperTranscript[]>;
+
+type WhisperPipelineFactory = (
+  task: "automatic-speech-recognition",
+  model: string,
+  options: {
+    dtype: "q4";
+    device: "wasm";
+    progress_callback: (event: unknown) => void;
+  },
+) => Promise<WhisperPipeline>;
+
+function isProgressEvent(event: unknown): event is { status: "progress"; progress: number } {
+  return (
+    typeof event === "object" &&
+    event !== null &&
+    "status" in event &&
+    event.status === "progress" &&
+    "progress" in event &&
+    typeof event.progress === "number"
+  );
+}
+
+function getTranscriptText(result: WhisperTranscript | WhisperTranscript[]): string {
+  const output = Array.isArray(result) ? result[0] : result;
+  return (output?.text ?? "").trim();
+}
+
 export class WhisperLocalSTTProvider implements STTProviderPlugin {
   readonly id = "whisper-local";
   readonly name = "Whisper (Local)";
@@ -18,7 +53,7 @@ export class WhisperLocalSTTProvider implements STTProviderPlugin {
   progress = 0;
   onStatusChange?: (status: ModelStatus, progress: number) => void;
 
-  private pipelineInstance: any = null;
+  private pipelineInstance: WhisperPipeline | null = null;
   private loadPromise: Promise<void> | null = null;
 
   constructor(opts?: {
@@ -44,7 +79,7 @@ export class WhisperLocalSTTProvider implements STTProviderPlugin {
       return_timestamps: false,
     });
 
-    return (result?.text ?? "").trim();
+    return getTranscriptText(result);
   }
 
   async isAvailable(): Promise<boolean> {
@@ -136,11 +171,12 @@ export class WhisperLocalSTTProvider implements STTProviderPlugin {
 
     try {
       const { pipeline } = await import("@huggingface/transformers");
-      this.pipelineInstance = await pipeline("automatic-speech-recognition", this.modelId, {
+      const createPipeline = pipeline as unknown as WhisperPipelineFactory;
+      this.pipelineInstance = await createPipeline("automatic-speech-recognition", this.modelId, {
         dtype: "q4",
         device: "wasm",
-        progress_callback: (event: any) => {
-          if (event.status === "progress" && typeof event.progress === "number") {
+        progress_callback: (event: unknown) => {
+          if (isProgressEvent(event)) {
             this.progress = Math.round(event.progress);
             this.onStatusChange?.("loading", this.progress);
           }

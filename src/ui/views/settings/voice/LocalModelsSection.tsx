@@ -17,10 +17,40 @@ export interface LocalModelInfo {
   onStatusChange?: ((status: ModelStatus, progress: number) => void) | undefined;
 }
 
+interface LocalModelProvider {
+  id: string;
+  name: string;
+  modelId: string;
+  status: ModelStatus;
+  progress: number;
+  preload: () => Promise<void>;
+  checkCached?: () => Promise<boolean>;
+  deleteModel?: () => Promise<void>;
+  getModelSize?: () => Promise<number>;
+  onStatusChange?: ((status: ModelStatus, progress: number) => void) | undefined;
+}
+
+function isLocalModelProvider(provider: unknown): provider is LocalModelProvider {
+  if (typeof provider !== "object" || provider === null) return false;
+  const candidate = provider as Partial<LocalModelProvider>;
+  return (
+    typeof candidate.id === "string" &&
+    typeof candidate.name === "string" &&
+    typeof candidate.modelId === "string" &&
+    typeof candidate.status === "string" &&
+    typeof candidate.progress === "number" &&
+    typeof candidate.preload === "function"
+  );
+}
+
 /** Extract local model info from a provider via duck typing. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function toLocalModelInfo(provider: any, type: "STT" | "TTS"): LocalModelInfo | null {
-  if (provider && typeof provider.status === "string" && typeof provider.preload === "function") {
+export function toLocalModelInfo(provider: unknown, type: "STT" | "TTS"): LocalModelInfo | null {
+  if (isLocalModelProvider(provider)) {
+    const preload = provider.preload.bind(provider);
+    const checkCached = provider.checkCached?.bind(provider);
+    const deleteModel = provider.deleteModel?.bind(provider);
+    const getModelSize = provider.getModelSize?.bind(provider);
+
     return {
       id: provider.id,
       name: provider.name,
@@ -28,13 +58,10 @@ export function toLocalModelInfo(provider: any, type: "STT" | "TTS"): LocalModel
       type,
       status: provider.status,
       progress: provider.progress,
-      preload: () => provider.preload(),
-      checkCached:
-        typeof provider.checkCached === "function" ? () => provider.checkCached() : undefined,
-      deleteModel:
-        typeof provider.deleteModel === "function" ? () => provider.deleteModel() : undefined,
-      getModelSize:
-        typeof provider.getModelSize === "function" ? () => provider.getModelSize() : undefined,
+      preload,
+      checkCached,
+      deleteModel,
+      getModelSize,
       get onStatusChange() {
         return provider.onStatusChange;
       },
@@ -61,10 +88,10 @@ export function LocalModelsSection({ registry }: { registry: VoiceProviderRegist
   const [cachedIds, setCachedIds] = useState<Set<string>>(new Set());
   const [modelSizes, setModelSizes] = useState<Map<string, number>>(new Map());
 
-  // Memoize localModels to avoid recreating on every render.
-  // modelVersion is bumped after preload/delete to pick up status changes.
-  const localModels = useMemo<LocalModelInfo[]>(
-    () => [
+  const localModels = useMemo<LocalModelInfo[]>(() => {
+    // Include the refresh token so mutable provider status changes produce fresh rows.
+    void modelVersion;
+    return [
       ...registry
         .listSTT()
         .map((p) => toLocalModelInfo(p, "STT"))
@@ -73,9 +100,8 @@ export function LocalModelsSection({ registry }: { registry: VoiceProviderRegist
         .listTTS()
         .map((p) => toLocalModelInfo(p, "TTS"))
         .filter((m): m is LocalModelInfo => m !== null),
-    ],
-    [registry, modelVersion],
-  );
+    ];
+  }, [registry, modelVersion]);
 
   // Keep a ref so async callbacks always see the latest models
   const localModelsRef = useRef(localModels);

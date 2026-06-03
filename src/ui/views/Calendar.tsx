@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { CalendarRange, ChevronLeft, ChevronRight } from "lucide-react";
 import { SegmentedControl } from "./settings/components.js";
 import { useCalendarNavigation, type CalendarMode } from "./calendar/useCalendarNavigation.js";
@@ -34,14 +34,20 @@ export function Calendar({
     initialMode: modeProp ?? defaultMode ?? "week",
     onModeChange,
   });
+  const { mode, setMode, setDate } = nav;
+  const modeRef = useRef(mode);
+
+  useEffect(() => {
+    modeRef.current = mode;
+  }, [mode]);
 
   // Sync mode from route prop and reset date to today
   useEffect(() => {
-    if (modeProp && modeProp !== nav.mode) {
-      nav.setMode(modeProp);
-      nav.setDate(new Date());
+    if (modeProp && modeProp !== modeRef.current) {
+      setMode(modeProp);
+      setDate(new Date());
     }
-  }, [modeProp]);
+  }, [modeProp, setMode, setDate]);
 
   const taskCount = useMemo(() => {
     if (nav.mode === "day") {

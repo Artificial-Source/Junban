@@ -8,6 +8,7 @@ This guide describes how ASF Junban desktop releases, in-app updates, changelog 
 - Tauri update metadata is served from `releases/latest/download/latest.json`.
 - The desktop app checks that metadata from `Settings -> About`.
 - When an update is available, the app can download, install, and relaunch itself.
+- Release builds merge `src-tauri/tauri.release.conf.json` to generate updater artifacts; local `pnpm tauri:build` does not require updater signing keys.
 - The release workflow now fails if package metadata still uses pre-Junban branding or if `latest.json` is missing from the draft release.
 
 ## Where User Data Lives

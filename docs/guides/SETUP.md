@@ -4,20 +4,26 @@ Step-by-step guide to get ASF Junban running on your machine.
 
 ## Prerequisites
 
-| Tool    | Version | Install                                               |
-| ------- | ------- | ----------------------------------------------------- |
-| Node.js | 22+     | [nodejs.org](https://nodejs.org/) or `nvm install 22` |
-| pnpm    | 10+     | `npm install -g pnpm` or `corepack enable`            |
-| Git     | 2.x     | [git-scm.com](https://git-scm.com/)                   |
+| Tool    | Version | Install                                                       |
+| ------- | ------- | ------------------------------------------------------------- |
+| Node.js | 22+     | [nodejs.org](https://nodejs.org/) or `nvm install 22`         |
+| pnpm    | 10+     | `corepack enable && corepack prepare pnpm@10.29.1 --activate` |
+| Git     | 2.x     | [git-scm.com](https://git-scm.com/)                           |
+
+Junban depends on native Node packages such as `better-sqlite3`. Prebuilt binaries usually install automatically, but local compilation requires native build tools:
+
+- Linux: Python 3, `make`, and a C/C++ compiler such as `g++`
+- macOS: Xcode Command Line Tools (`xcode-select --install`)
+- Windows: Visual Studio Build Tools with the Desktop development workload
 
 ### Optional (for desktop app)
 
-| Tool      | Version       | Install                         |
-| --------- | ------------- | ------------------------------- |
-| Rust      | latest stable | [rustup.rs](https://rustup.rs/) |
-| Tauri CLI | 2.x           | `cargo install tauri-cli`       |
+| Tool                   | Version       | Install                                                       |
+| ---------------------- | ------------- | ------------------------------------------------------------- |
+| Rust                   | latest stable | [rustup.rs](https://rustup.rs/)                               |
+| Tauri system libraries | Tauri v2      | [Tauri prerequisites](https://tauri.app/start/prerequisites/) |
 
-Rust and Tauri are only needed if you want to build the desktop app. The web UI runs without them.
+Rust and Tauri system libraries are only needed if you want to build the desktop app. The web UI runs without them. You do not need to install a global Tauri CLI; the repo uses the local `@tauri-apps/cli` package through `pnpm` scripts.
 
 ## Setup
 
@@ -31,6 +37,8 @@ cd Junban
 ### 2. Install Dependencies
 
 ```bash
+corepack enable
+corepack prepare pnpm@10.29.1 --activate
 pnpm install
 ```
 

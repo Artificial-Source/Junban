@@ -10,6 +10,7 @@ import { getConnInfo } from "@hono/node-server/conninfo";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { bootstrap } from "./bootstrap.js";
+import { validateApiExposure } from "./config/api-exposure.js";
 import { loadEnv } from "./config/env.js";
 import { NotFoundError, ValidationError } from "./core/errors.js";
 import { createLogger, setDefaultLogLevel } from "./utils/logger.js";
@@ -28,6 +29,12 @@ import { voiceRoutes } from "./api/voice.js";
 const env = loadEnv();
 setDefaultLogLevel(env.LOG_LEVEL);
 const logger = createLogger("server");
+try {
+  validateApiExposure(env);
+} catch (err) {
+  logger.error(err instanceof Error ? err.message : String(err));
+  process.exit(1);
+}
 
 const API_HOST = env.API_HOST;
 const API_PORT = env.API_PORT;

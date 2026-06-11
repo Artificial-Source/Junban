@@ -182,6 +182,17 @@ export const ReorderInput = z.object({
 });
 export type ReorderInput = z.infer<typeof ReorderInput>;
 
+export const BulkTaskIdsInput = z.object({
+  ids: z.array(z.string().min(1)).max(500),
+});
+export type BulkTaskIdsInput = z.infer<typeof BulkTaskIdsInput>;
+
+export const AddTaskRelationInput = z.object({
+  relatedTaskId: z.string().min(1),
+  type: z.literal("blocks").optional().default("blocks"),
+});
+export type AddTaskRelationInput = z.infer<typeof AddTaskRelationInput>;
+
 export const CommentContentInput = z.object({
   content: z.string().min(1).max(10000),
 });

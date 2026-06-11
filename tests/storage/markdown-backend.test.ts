@@ -443,6 +443,26 @@ describe("MarkdownBackend", () => {
       expect(fs.existsSync(path.join(tmpDir, "_chat", "s1.yaml"))).toBe(false);
     });
 
+    it("rejects unsafe chat session IDs", () => {
+      backend.setAppSetting("theme", "dark");
+      const settingsPath = path.join(tmpDir, "_settings.yaml");
+
+      expect(() =>
+        backend.insertChatMessage({
+          sessionId: "../_settings",
+          role: "user",
+          content: "Hello",
+          toolCallId: null,
+          toolCalls: null,
+          createdAt: now,
+        }),
+      ).toThrow(StorageError);
+
+      expect(() => backend.deleteChatSession("../_settings")).toThrow(StorageError);
+      expect(fs.existsSync(settingsPath)).toBe(true);
+      expect(fs.readFileSync(settingsPath, "utf-8")).toContain("dark");
+    });
+
     it("getLatestSessionId returns most recent", () => {
       backend.insertChatMessage({
         sessionId: "s1",
@@ -465,6 +485,52 @@ describe("MarkdownBackend", () => {
 
     it("returns undefined when no sessions", () => {
       expect(backend.getLatestSessionId()).toBeUndefined();
+    });
+  });
+
+  describe("Task metadata", () => {
+    it("rejects comments and activity for missing tasks", () => {
+      expect(() =>
+        backend.insertTaskComment({
+          id: "comment-1",
+          taskId: "missing-task",
+          content: "Hello",
+          createdAt: now,
+          updatedAt: now,
+        }),
+      ).toThrow(StorageError);
+
+      expect(() =>
+        backend.insertTaskActivity({
+          id: "activity-1",
+          taskId: "missing-task",
+          action: "update",
+          field: null,
+          oldValue: null,
+          newValue: null,
+          createdAt: now,
+        }),
+      ).toThrow(StorageError);
+
+      expect(fs.existsSync(path.join(tmpDir, "_task_meta", "missing-task.yaml"))).toBe(false);
+    });
+
+    it("removes task metadata files after the last comment is deleted", () => {
+      backend.insertTask(makeTask());
+      backend.insertTaskComment({
+        id: "comment-1",
+        taskId: "task-abc123",
+        content: "Hello",
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      const metaPath = path.join(tmpDir, "_task_meta", "task-abc123.yaml");
+      expect(fs.existsSync(metaPath)).toBe(true);
+
+      backend.deleteTaskComment("comment-1");
+
+      expect(fs.existsSync(metaPath)).toBe(false);
     });
   });
 

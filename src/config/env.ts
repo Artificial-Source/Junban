@@ -41,6 +41,7 @@ const envSchema = z.object({
   API_PORT: z.coerce.number().int().min(1).max(65535).default(4822),
   API_ALLOWED_ORIGINS: z.string().default(""),
   API_TOKEN: optionalSecretSchema,
+  API_ALLOW_UNAUTHENTICATED_LAN: booleanStringSchema,
   API_SERVE_FRONTEND: booleanStringSchema,
   FRONTEND_DIST_PATH: pathSchema.default("./dist"),
   DEFAULT_THEME: z.enum(["light", "dark"]).default("light"),

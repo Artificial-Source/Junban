@@ -72,15 +72,18 @@ data/
 │   └── task-def456.md
 ├── projects/
 │   └── my-project/
-│       ├── task-ghi789.md
-│       └── .project.json
-├── tags.json
-├── templates/
-│   └── template-xyz.md
-└── settings/
-    ├── app.json
-    └── plugins/
-        └── pomodoro.json
+│       ├── _project.yaml
+│       └── task-ghi789.md
+├── _tags.yaml
+├── _settings.yaml
+├── _templates.yaml
+├── _plugins/
+│   ├── pomodoro.yaml
+│   └── permissions.yaml
+├── _chat/
+│   └── <sessionId>.yaml
+└── _task_meta/
+    └── <taskId>.yaml
 ```
 
 Key design decisions:
@@ -91,6 +94,8 @@ Key design decisions:
 - `markdown-utils.ts` handles YAML ↔ object conversion
 - Task move/rename writes are fail-safe: the new file is written first, and the old file is removed only after a successful write
 - Task/tag lookup helpers mirror the SQLite targeted-query surface so core services can keep the same optimized code paths across both backends
+- Metadata filenames for `_chat/<sessionId>.yaml` and `_task_meta/<taskId>.yaml` must be URL-safe ID segments; unsafe path segments are rejected before disk writes/deletes
+- Task comment and activity metadata writes verify that the task exists first; empty task metadata files are removed so deleted comments do not reappear after reload
 
 ## Backend Selection
 

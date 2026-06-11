@@ -5,6 +5,9 @@ import {
   UpdateTaskInput,
   CommentContentInput,
   RestoreTaskInput,
+  ReorderInput,
+  BulkTaskIdsInput,
+  AddTaskRelationInput,
 } from "../core/types.js";
 import { importTasksWithRollback } from "../core/import-execution.js";
 
@@ -58,42 +61,47 @@ export function taskRoutes(services: AppServices): Hono {
 
   // POST /tasks/bulk/complete
   app.post("/bulk/complete", async (c) => {
-    const { ids } = await c.req.json();
-    if (!Array.isArray(ids) || ids.length > 500) {
-      return c.json({ error: "ids must be an array with at most 500 items" }, 400);
+    const parsed = BulkTaskIdsInput.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json({ error: "Invalid task IDs", details: parsed.error.flatten() }, 400);
     }
-    const tasks = await services.taskService.completeMany(ids);
+    const tasks = await services.taskService.completeMany(parsed.data.ids);
     return c.json(tasks);
   });
 
   // POST /tasks/bulk/delete
   app.post("/bulk/delete", async (c) => {
-    const { ids } = await c.req.json();
-    if (!Array.isArray(ids) || ids.length > 500) {
-      return c.json({ error: "ids must be an array with at most 500 items" }, 400);
+    const parsed = BulkTaskIdsInput.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json({ error: "Invalid task IDs", details: parsed.error.flatten() }, 400);
     }
-    await services.taskService.deleteMany(ids);
+    await services.taskService.deleteMany(parsed.data.ids);
     return c.json({ ok: true });
   });
 
   // POST /tasks/bulk/update
   app.post("/bulk/update", async (c) => {
-    const { ids, changes } = await c.req.json();
-    if (!Array.isArray(ids) || ids.length > 500) {
-      return c.json({ error: "ids must be an array with at most 500 items" }, 400);
+    const body = await c.req.json();
+    const idsParsed = BulkTaskIdsInput.safeParse(body);
+    if (!idsParsed.success) {
+      return c.json({ error: "Invalid task IDs", details: idsParsed.error.flatten() }, 400);
     }
+    const { changes } = body as { changes: unknown };
     const parsed = UpdateTaskInput.safeParse(changes);
     if (!parsed.success) {
       return c.json({ error: "Invalid update payload", details: parsed.error.flatten() }, 400);
     }
-    const tasks = await services.taskService.updateMany(ids, parsed.data);
+    const tasks = await services.taskService.updateMany(idsParsed.data.ids, parsed.data);
     return c.json(tasks);
   });
 
   // POST /tasks/reorder
   app.post("/reorder", async (c) => {
-    const { orderedIds } = await c.req.json();
-    await services.taskService.reorder(orderedIds);
+    const parsed = ReorderInput.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json({ error: "Invalid reorder payload", details: parsed.error.flatten() }, 400);
+    }
+    await services.taskService.reorder(parsed.data.orderedIds);
     return c.json({ ok: true });
   });
 
@@ -190,8 +198,11 @@ export function taskRoutes(services: AppServices): Hono {
   // POST /tasks/:id/relations
   app.post("/:id/relations", async (c) => {
     const taskId = decodeURIComponent(c.req.param("id"));
-    const body = await c.req.json();
-    await services.taskService.addRelation(taskId, body.relatedTaskId, body.type ?? "blocks");
+    const parsed = AddTaskRelationInput.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json({ error: "Invalid relation payload", details: parsed.error.flatten() }, 400);
+    }
+    await services.taskService.addRelation(taskId, parsed.data.relatedTaskId, parsed.data.type);
     return c.json({ ok: true }, 201);
   });
 
@@ -213,6 +224,10 @@ export function taskRoutes(services: AppServices): Hono {
   // POST /tasks/:id/comments
   app.post("/:id/comments", async (c) => {
     const taskId = decodeURIComponent(c.req.param("id"));
+    const task = await services.taskService.get(taskId);
+    if (!task) {
+      return c.json({ error: `Task not found: ${taskId}` }, 404);
+    }
     const body = await c.req.json();
     const parsed = CommentContentInput.safeParse(body);
     if (!parsed.success) {

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
 import { StorageError } from "../../core/errors.js";
+import { safeMetadataPath } from "./path-safety.js";
 import type {
   TagRow,
   TemplateRow,
@@ -112,6 +113,7 @@ export function listChatMessages(idx: MarkdownIndexes, sessionId: string): ChatM
 }
 
 export function insertChatMessage(idx: MarkdownIndexes, msg: ChatMessageRow): MutationResult {
+  safeMetadataPath(path.join(idx.basePath, "_chat"), msg.sessionId, ".yaml", "chat session ID");
   let messages = idx.chatMessages.get(msg.sessionId);
   if (!messages) {
     messages = [];
@@ -123,10 +125,15 @@ export function insertChatMessage(idx: MarkdownIndexes, msg: ChatMessageRow): Mu
 }
 
 export function deleteChatSession(idx: MarkdownIndexes, sessionId: string): MutationResult {
+  const filePath = safeMetadataPath(
+    path.join(idx.basePath, "_chat"),
+    sessionId,
+    ".yaml",
+    "chat session ID",
+  );
   const had = idx.chatMessages.has(sessionId);
   idx.chatMessages.delete(sessionId);
 
-  const filePath = path.join(idx.basePath, "_chat", `${sessionId}.yaml`);
   try {
     if (fs.existsSync(filePath)) {
       fs.unlinkSync(filePath);
@@ -279,6 +286,9 @@ export function listTaskComments(idx: MarkdownIndexes, taskId: string): TaskComm
 }
 
 export function insertTaskComment(idx: MarkdownIndexes, comment: TaskCommentRow): MutationResult {
+  if (!idx.taskIndex.has(comment.taskId)) {
+    throw new StorageError(`task not found for comment metadata: ${comment.taskId}`);
+  }
   let comments = idx.taskCommentIndex.get(comment.taskId);
   if (!comments) {
     comments = [];
@@ -327,6 +337,9 @@ export function insertTaskActivity(
   idx: MarkdownIndexes,
   activity: TaskActivityRow,
 ): MutationResult {
+  if (!idx.taskIndex.has(activity.taskId)) {
+    throw new StorageError(`task not found for activity metadata: ${activity.taskId}`);
+  }
   let activities = idx.taskActivityIndex.get(activity.taskId);
   if (!activities) {
     activities = [];

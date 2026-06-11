@@ -120,6 +120,20 @@ export function buildApiUrl(path: string, params?: Record<string, string | undef
   return query ? `${url}?${query}` : url;
 }
 
+export class ApiError extends Error {
+  readonly status: number;
+  readonly details: unknown;
+  readonly headers: Headers;
+
+  constructor(message: string, status: number, details: unknown, headers: Headers) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.details = details;
+    this.headers = headers;
+  }
+}
+
 function getUrlString(input: RequestInfo | URL): string {
   if (input instanceof Request) return input.url;
   if (input instanceof URL) return input.toString();
@@ -147,29 +161,28 @@ function shouldAttachApiToken(input: RequestInfo | URL): boolean {
 
 export async function handleResponse<T>(res: Response): Promise<T> {
   if (!res.ok) {
-    let message = `HTTP ${res.status}`;
-    try {
-      const body = await res.json();
-      if (body.error) message = body.error;
-    } catch {
-      // Use status code message
-    }
-    throw new Error(message);
+    throw await createApiError(res);
   }
   return res.json() as Promise<T>;
 }
 
 export async function handleVoidResponse(res: Response): Promise<void> {
   if (!res.ok) {
-    let message = `HTTP ${res.status}`;
-    try {
-      const body = await res.json();
-      if (body.error) message = body.error;
-    } catch {
-      // Use status code message
-    }
-    throw new Error(message);
+    throw await createApiError(res);
   }
+}
+
+async function createApiError(res: Response): Promise<ApiError> {
+  let message = `HTTP ${res.status}`;
+  let details: unknown;
+  try {
+    const body = (await res.json()) as { error?: unknown; details?: unknown };
+    if (typeof body.error === "string" && body.error) message = body.error;
+    details = body.details;
+  } catch {
+    // Use the status code message when the response body is not JSON.
+  }
+  return new ApiError(message, res.status, details, new Headers(res.headers));
 }
 
 export function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {

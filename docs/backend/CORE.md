@@ -308,13 +308,15 @@ Performance notes:
 ### `types.ts`
 
 **Path:** `src/core/types.ts`
-**Lines:** 88
-**Purpose:** Central type definitions and Zod validation schemas for all core entities: tasks, projects, tags, and templates.
+**Purpose:** Central type definitions and Zod validation schemas for core entities and shared API payloads: tasks, projects, tags, templates, bulk task operations, task reorder requests, and task relations.
 **Key Exports:**
 
 - `TaskStatus` -- Zod enum: `"pending" | "completed" | "cancelled"`
 - `Priority` -- Zod number 1-4, nullable
 - `CreateTaskInput` / `UpdateTaskInput` -- Zod schemas for task creation/update
+- `BulkTaskIdsInput` -- Zod schema for bulk task operations, requiring at most 500 non-empty task IDs
+- `ReorderInput` -- Zod schema for task reorder payloads with non-empty ordered task IDs
+- `AddTaskRelationInput` -- Zod schema for dependency relation creation, currently limited to `"blocks"`
 - `Task` -- interface (id, title, description, status, priority, dueDate, dueTime, completedAt, projectId, recurrence, parentId, remindAt, tags, children, sortOrder, createdAt, updatedAt)
 - `Project` -- interface (id, name, color, icon, sortOrder, archived, createdAt)
 - `Tag` -- interface (id, name, color)
@@ -323,4 +325,4 @@ Performance notes:
   **Key Dependencies:**
 - `zod`
   **Used By:**
-- Nearly every file in the project
+- Nearly every file in the project. The Hono task routes and Vite inline task middleware import the shared task operation schemas to keep bulk, reorder, patch, and relation validation aligned across runtime paths.

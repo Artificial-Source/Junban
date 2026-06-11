@@ -4,11 +4,40 @@ import type { AppServices } from "../bootstrap.js";
 import type { ProviderRegistration } from "../ai/provider/registry.js";
 import { deserializeChatMessages } from "../ai/message-utils.js";
 import { DEFAULT_LMSTUDIO_BASE_URL } from "../config/defaults.js";
+import { ValidationError } from "../core/errors.js";
 import { createLogger } from "../utils/logger.js";
+import { getSafeIdSegmentDescription, isSafeIdSegment } from "../utils/safe-id.js";
 import { getSecureSetting, setSecureSetting } from "../storage/encrypted-settings.js";
 import { isAllowedAIBaseUrl } from "../ai/base-url-policy.js";
 
 const logger = createLogger("api:ai");
+
+function normalizeBaseUrl(baseUrl: unknown): string | null {
+  if (baseUrl == null) return null;
+  if (typeof baseUrl !== "string") {
+    throw new ValidationError("Invalid baseUrl");
+  }
+  const trimmed = baseUrl.trim();
+  if (!trimmed) return null;
+  if (!isAllowedAIBaseUrl(trimmed)) {
+    throw new ValidationError("Invalid baseUrl");
+  }
+  return trimmed;
+}
+
+function getStoredBaseUrl(services: AppServices): string | undefined {
+  const baseUrlSetting = services.storage.getAppSetting("ai_base_url");
+  if (!baseUrlSetting?.value) return undefined;
+  if (!isAllowedAIBaseUrl(baseUrlSetting.value)) {
+    throw new ValidationError("Stored AI baseUrl is no longer allowed");
+  }
+  return baseUrlSetting.value;
+}
+
+function isValidRouteId(id: string, label: string): { ok: true } | { ok: false; error: string } {
+  if (isSafeIdSegment(id)) return { ok: true };
+  return { ok: false, error: getSafeIdSegmentDescription(label) };
+}
 
 export function aiRoutes(services: AppServices): Hono {
   const app = new Hono();
@@ -68,8 +97,9 @@ export function aiRoutes(services: AppServices): Hono {
       }
     }
     if (baseUrl !== undefined) {
-      if (baseUrl) {
-        services.storage.setAppSetting("ai_base_url", baseUrl);
+      const normalized = normalizeBaseUrl(baseUrl);
+      if (normalized) {
+        services.storage.setAppSetting("ai_base_url", normalized);
       } else {
         services.storage.deleteAppSetting("ai_base_url");
       }
@@ -98,12 +128,12 @@ export function aiRoutes(services: AppServices): Hono {
       }
 
       const apiKey = await getSecureSetting(services.storage, "ai_api_key");
-      const baseUrlSetting = services.storage.getAppSetting("ai_base_url");
+      const storedBaseUrl = getStoredBaseUrl(services);
 
       const { fetchAvailableModels } = await import("../ai/model-discovery.js");
       const models = await fetchAvailableModels(providerName, {
         apiKey: apiKey ?? undefined,
-        baseUrl: baseUrlOverride || baseUrlSetting?.value,
+        baseUrl: baseUrlOverride || storedBaseUrl,
       });
       return c.json({ models });
     } catch {
@@ -124,14 +154,14 @@ export function aiRoutes(services: AppServices): Hono {
       return c.json({ error: "Invalid baseUrl" }, 400);
     }
 
-    const baseUrlSetting = services.storage.getAppSetting("ai_base_url");
+    const storedBaseUrl = getStoredBaseUrl(services);
     const apiKey = await getSecureSetting(services.storage, "ai_api_key");
 
     if (providerName === "lmstudio") {
       const { loadLMStudioModel } = await import("../ai/model-discovery.js");
       await loadLMStudioModel(
         modelKey,
-        baseUrlOverride || baseUrlSetting?.value || DEFAULT_LMSTUDIO_BASE_URL,
+        baseUrlOverride || storedBaseUrl || DEFAULT_LMSTUDIO_BASE_URL,
         apiKey ?? undefined,
       );
     }
@@ -152,14 +182,14 @@ export function aiRoutes(services: AppServices): Hono {
       return c.json({ error: "Invalid baseUrl" }, 400);
     }
 
-    const baseUrlSetting = services.storage.getAppSetting("ai_base_url");
+    const storedBaseUrl = getStoredBaseUrl(services);
     const apiKey = await getSecureSetting(services.storage, "ai_api_key");
 
     if (providerName === "lmstudio") {
       const { unloadLMStudioModel } = await import("../ai/model-discovery.js");
       await unloadLMStudioModel(
         modelKey,
-        baseUrlOverride || baseUrlSetting?.value || DEFAULT_LMSTUDIO_BASE_URL,
+        baseUrlOverride || storedBaseUrl || DEFAULT_LMSTUDIO_BASE_URL,
         apiKey ?? undefined,
       );
     }
@@ -193,7 +223,7 @@ export function aiRoutes(services: AppServices): Hono {
       const { gatherContext } = await import("../ai/chat.js");
       const apiKey = await getSecureSetting(services.storage, "ai_api_key");
       const modelSetting = services.storage.getAppSetting("ai_model");
-      const baseUrlSetting = services.storage.getAppSetting("ai_base_url");
+      const storedBaseUrl = getStoredBaseUrl(services);
       const authTypeSetting = services.storage.getAppSetting("ai_auth_type");
       const oauthToken = await getSecureSetting(services.storage, "ai_oauth_token");
 
@@ -201,7 +231,7 @@ export function aiRoutes(services: AppServices): Hono {
         provider: providerSetting.value as string,
         apiKey: apiKey ?? undefined,
         model: modelSetting?.value,
-        baseUrl: baseUrlSetting?.value,
+        baseUrl: storedBaseUrl,
         authType: authTypeSetting?.value as "api-key" | "oauth" | undefined,
         oauthToken: oauthToken ?? undefined,
       });
@@ -264,7 +294,7 @@ export function aiRoutes(services: AppServices): Hono {
         if (providerSetting?.value) {
           const apiKey = await getSecureSetting(services.storage, "ai_api_key");
           const modelSetting = services.storage.getAppSetting("ai_model");
-          const baseUrlSetting = services.storage.getAppSetting("ai_base_url");
+          const storedBaseUrl = getStoredBaseUrl(services);
           const authTypeSetting = services.storage.getAppSetting("ai_auth_type");
           const oauthToken = await getSecureSetting(services.storage, "ai_oauth_token");
 
@@ -272,7 +302,7 @@ export function aiRoutes(services: AppServices): Hono {
             provider: providerSetting.value as string,
             apiKey: apiKey ?? undefined,
             model: modelSetting?.value,
-            baseUrl: baseUrlSetting?.value,
+            baseUrl: storedBaseUrl,
             authType: authTypeSetting?.value as "api-key" | "oauth" | undefined,
             oauthToken: oauthToken ?? undefined,
           });
@@ -332,6 +362,8 @@ export function aiRoutes(services: AppServices): Hono {
   // PUT /ai/sessions/:id/title
   app.put("/sessions/:id/title", async (c) => {
     const sessionId = decodeURIComponent(c.req.param("id"));
+    const valid = isValidRouteId(sessionId, "chat session ID");
+    if (!valid.ok) return c.json({ error: valid.error }, 400);
     const body = await c.req.json();
     const title = (body as { title: string }).title;
     services.storage.renameChatSession(sessionId, title);
@@ -349,6 +381,8 @@ export function aiRoutes(services: AppServices): Hono {
         );
     }
     const sessionId = decodeURIComponent(c.req.param("id"));
+    const valid = isValidRouteId(sessionId, "chat session ID");
+    if (!valid.ok) return c.json({ error: valid.error }, 400);
     const providerSetting = services.storage.getAppSetting("ai_provider");
     if (!providerSetting?.value) {
       return c.json([]);
@@ -356,7 +390,7 @@ export function aiRoutes(services: AppServices): Hono {
 
     const apiKey = await getSecureSetting(services.storage, "ai_api_key");
     const modelSetting = services.storage.getAppSetting("ai_model");
-    const baseUrlSetting = services.storage.getAppSetting("ai_base_url");
+    const storedBaseUrl = getStoredBaseUrl(services);
     const authTypeSetting = services.storage.getAppSetting("ai_auth_type");
     const oauthToken = await getSecureSetting(services.storage, "ai_oauth_token");
 
@@ -364,7 +398,7 @@ export function aiRoutes(services: AppServices): Hono {
       provider: providerSetting.value as string,
       apiKey: apiKey ?? undefined,
       model: modelSetting?.value,
-      baseUrl: baseUrlSetting?.value,
+      baseUrl: storedBaseUrl,
       authType: authTypeSetting?.value as "api-key" | "oauth" | undefined,
       oauthToken: oauthToken ?? undefined,
     });
@@ -406,6 +440,8 @@ export function aiRoutes(services: AppServices): Hono {
   // DELETE /ai/sessions/:id
   app.delete("/sessions/:id", async (c) => {
     const sessionId = decodeURIComponent(c.req.param("id"));
+    const valid = isValidRouteId(sessionId, "chat session ID");
+    if (!valid.ok) return c.json({ error: valid.error }, 400);
     services.storage.deleteChatSession(sessionId);
     services.storage.deleteAppSetting(`chat_session_title:${sessionId}`);
     return c.json({ ok: true });

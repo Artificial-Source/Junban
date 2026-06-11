@@ -9,159 +9,174 @@ The database layer spans two directories: `src/db/` (SQLite-specific code includ
 Defined in `src/db/schema.ts` using Drizzle ORM. Fourteen tables:
 
 ### `tasks`
-| Column | Type | Constraints |
-|--------|------|-------------|
-| `id` | TEXT | PRIMARY KEY |
-| `title` | TEXT | NOT NULL |
-| `description` | TEXT | nullable |
-| `status` | TEXT | NOT NULL, default "pending", enum: pending/completed/cancelled |
-| `priority` | INTEGER | nullable, 1-4 |
-| `due_date` | TEXT | nullable, ISO 8601 |
-| `due_time` | INTEGER (boolean) | default false |
-| `completed_at` | TEXT | nullable, ISO 8601 |
-| `project_id` | TEXT | FK -> projects.id, ON DELETE SET NULL |
-| `recurrence` | TEXT | nullable |
-| `parent_id` | TEXT | FK -> tasks.id (self-ref), ON DELETE CASCADE |
-| `remind_at` | TEXT | nullable, ISO 8601 |
-| `sort_order` | INTEGER | NOT NULL, default 0 |
-| `estimated_minutes` | INTEGER | nullable |
-| `deadline` | TEXT | nullable, ISO 8601 |
-| `is_someday` | INTEGER (boolean) | NOT NULL, default false |
-| `section_id` | TEXT | FK -> sections.id, ON DELETE SET NULL |
-| `created_at` | TEXT | NOT NULL, ISO 8601 |
-| `updated_at` | TEXT | NOT NULL, ISO 8601 |
+
+| Column              | Type              | Constraints                                                    |
+| ------------------- | ----------------- | -------------------------------------------------------------- |
+| `id`                | TEXT              | PRIMARY KEY                                                    |
+| `title`             | TEXT              | NOT NULL                                                       |
+| `description`       | TEXT              | nullable                                                       |
+| `status`            | TEXT              | NOT NULL, default "pending", enum: pending/completed/cancelled |
+| `priority`          | INTEGER           | nullable, 1-4                                                  |
+| `due_date`          | TEXT              | nullable, ISO 8601                                             |
+| `due_time`          | INTEGER (boolean) | default false                                                  |
+| `completed_at`      | TEXT              | nullable, ISO 8601                                             |
+| `project_id`        | TEXT              | FK -> projects.id, ON DELETE SET NULL                          |
+| `recurrence`        | TEXT              | nullable                                                       |
+| `parent_id`         | TEXT              | FK -> tasks.id (self-ref), ON DELETE CASCADE                   |
+| `remind_at`         | TEXT              | nullable, ISO 8601                                             |
+| `sort_order`        | INTEGER           | NOT NULL, default 0                                            |
+| `estimated_minutes` | INTEGER           | nullable                                                       |
+| `deadline`          | TEXT              | nullable, ISO 8601                                             |
+| `is_someday`        | INTEGER (boolean) | NOT NULL, default false                                        |
+| `section_id`        | TEXT              | FK -> sections.id, ON DELETE SET NULL                          |
+| `created_at`        | TEXT              | NOT NULL, ISO 8601                                             |
+| `updated_at`        | TEXT              | NOT NULL, ISO 8601                                             |
 
 ### `projects`
-| Column | Type | Constraints |
-|--------|------|-------------|
-| `id` | TEXT | PRIMARY KEY |
-| `name` | TEXT | NOT NULL, UNIQUE |
-| `color` | TEXT | NOT NULL, default "#3b82f6" |
-| `icon` | TEXT | nullable |
-| `parent_id` | TEXT | FK -> projects.id (self-ref), ON DELETE SET NULL |
-| `is_favorite` | INTEGER (boolean) | NOT NULL, default false |
-| `view_style` | TEXT | NOT NULL, default "list", enum: list/board/calendar |
-| `sort_order` | INTEGER | NOT NULL, default 0 |
-| `archived` | INTEGER (boolean) | NOT NULL, default false |
-| `created_at` | TEXT | NOT NULL |
+
+| Column        | Type              | Constraints                                         |
+| ------------- | ----------------- | --------------------------------------------------- |
+| `id`          | TEXT              | PRIMARY KEY                                         |
+| `name`        | TEXT              | NOT NULL, UNIQUE                                    |
+| `color`       | TEXT              | NOT NULL, default "#3b82f6"                         |
+| `icon`        | TEXT              | nullable                                            |
+| `parent_id`   | TEXT              | FK -> projects.id (self-ref), ON DELETE SET NULL    |
+| `is_favorite` | INTEGER (boolean) | NOT NULL, default false                             |
+| `view_style`  | TEXT              | NOT NULL, default "list", enum: list/board/calendar |
+| `sort_order`  | INTEGER           | NOT NULL, default 0                                 |
+| `archived`    | INTEGER (boolean) | NOT NULL, default false                             |
+| `created_at`  | TEXT              | NOT NULL                                            |
 
 ### `tags`
-| Column | Type | Constraints |
-|--------|------|-------------|
-| `id` | TEXT | PRIMARY KEY |
-| `name` | TEXT | NOT NULL, UNIQUE |
+
+| Column  | Type | Constraints                 |
+| ------- | ---- | --------------------------- |
+| `id`    | TEXT | PRIMARY KEY                 |
+| `name`  | TEXT | NOT NULL, UNIQUE            |
 | `color` | TEXT | NOT NULL, default "#6b7280" |
 
 ### `task_tags` (junction table)
-| Column | Type | Constraints |
-|--------|------|-------------|
+
+| Column    | Type | Constraints                                 |
+| --------- | ---- | ------------------------------------------- |
 | `task_id` | TEXT | NOT NULL, FK -> tasks.id, ON DELETE CASCADE |
-| `tag_id` | TEXT | NOT NULL, FK -> tags.id, ON DELETE CASCADE |
-| | | PRIMARY KEY (task_id, tag_id) |
+| `tag_id`  | TEXT | NOT NULL, FK -> tags.id, ON DELETE CASCADE  |
+|           |      | PRIMARY KEY (task_id, tag_id)               |
 
 ### `task_relations` (junction table)
-| Column | Type | Constraints |
-|--------|------|-------------|
-| `task_id` | TEXT | NOT NULL, FK -> tasks.id, ON DELETE CASCADE |
+
+| Column            | Type | Constraints                                 |
+| ----------------- | ---- | ------------------------------------------- |
+| `task_id`         | TEXT | NOT NULL, FK -> tasks.id, ON DELETE CASCADE |
 | `related_task_id` | TEXT | NOT NULL, FK -> tasks.id, ON DELETE CASCADE |
-| `type` | TEXT | NOT NULL, default "blocks", enum: blocks |
-| | | PRIMARY KEY (task_id, related_task_id) |
+| `type`            | TEXT | NOT NULL, default "blocks", enum: blocks    |
+|                   |      | PRIMARY KEY (task_id, related_task_id)      |
 
 ### `ai_memories`
-| Column | Type | Constraints |
-|--------|------|-------------|
-| `id` | TEXT | PRIMARY KEY |
-| `content` | TEXT | NOT NULL |
-| `category` | TEXT | NOT NULL, default "context", enum: preference/habit/context/instruction/pattern |
-| `created_at` | TEXT | NOT NULL |
-| `updated_at` | TEXT | NOT NULL |
+
+| Column       | Type | Constraints                                                                     |
+| ------------ | ---- | ------------------------------------------------------------------------------- |
+| `id`         | TEXT | PRIMARY KEY                                                                     |
+| `content`    | TEXT | NOT NULL                                                                        |
+| `category`   | TEXT | NOT NULL, default "context", enum: preference/habit/context/instruction/pattern |
+| `created_at` | TEXT | NOT NULL                                                                        |
+| `updated_at` | TEXT | NOT NULL                                                                        |
 
 ### `plugin_settings`
-| Column | Type | Constraints |
-|--------|------|-------------|
-| `plugin_id` | TEXT | PRIMARY KEY |
-| `settings` | TEXT | NOT NULL, default "{}" |
-| `updated_at` | TEXT | NOT NULL |
+
+| Column       | Type | Constraints            |
+| ------------ | ---- | ---------------------- |
+| `plugin_id`  | TEXT | PRIMARY KEY            |
+| `settings`   | TEXT | NOT NULL, default "{}" |
+| `updated_at` | TEXT | NOT NULL               |
 
 ### `app_settings`
-| Column | Type | Constraints |
-|--------|------|-------------|
-| `key` | TEXT | PRIMARY KEY |
-| `value` | TEXT | NOT NULL |
-| `updated_at` | TEXT | NOT NULL |
+
+| Column       | Type | Constraints |
+| ------------ | ---- | ----------- |
+| `key`        | TEXT | PRIMARY KEY |
+| `value`      | TEXT | NOT NULL    |
+| `updated_at` | TEXT | NOT NULL    |
 
 ### `task_templates`
-| Column | Type | Constraints |
-|--------|------|-------------|
-| `id` | TEXT | PRIMARY KEY |
-| `name` | TEXT | NOT NULL |
-| `title` | TEXT | NOT NULL |
-| `description` | TEXT | nullable |
-| `priority` | INTEGER | nullable |
-| `tags` | TEXT | nullable (JSON array) |
-| `project_id` | TEXT | FK -> projects.id |
-| `recurrence` | TEXT | nullable |
-| `sort_order` | INTEGER | default 0 |
-| `created_at` | TEXT | NOT NULL |
-| `updated_at` | TEXT | NOT NULL |
+
+| Column        | Type    | Constraints           |
+| ------------- | ------- | --------------------- |
+| `id`          | TEXT    | PRIMARY KEY           |
+| `name`        | TEXT    | NOT NULL              |
+| `title`       | TEXT    | NOT NULL              |
+| `description` | TEXT    | nullable              |
+| `priority`    | INTEGER | nullable              |
+| `tags`        | TEXT    | nullable (JSON array) |
+| `project_id`  | TEXT    | FK -> projects.id     |
+| `recurrence`  | TEXT    | nullable              |
+| `sort_order`  | INTEGER | default 0             |
+| `created_at`  | TEXT    | NOT NULL              |
+| `updated_at`  | TEXT    | NOT NULL              |
 
 ### `chat_messages`
-| Column | Type | Constraints |
-|--------|------|-------------|
-| `id` | INTEGER | PRIMARY KEY, auto-increment |
-| `session_id` | TEXT | NOT NULL |
-| `role` | TEXT | NOT NULL, enum: system/user/assistant/tool |
-| `content` | TEXT | NOT NULL |
-| `tool_call_id` | TEXT | nullable |
-| `tool_calls` | TEXT | nullable (JSON) |
-| `created_at` | TEXT | NOT NULL |
+
+| Column         | Type    | Constraints                                |
+| -------------- | ------- | ------------------------------------------ |
+| `id`           | INTEGER | PRIMARY KEY, auto-increment                |
+| `session_id`   | TEXT    | NOT NULL                                   |
+| `role`         | TEXT    | NOT NULL, enum: system/user/assistant/tool |
+| `content`      | TEXT    | NOT NULL                                   |
+| `tool_call_id` | TEXT    | nullable                                   |
+| `tool_calls`   | TEXT    | nullable (JSON)                            |
+| `created_at`   | TEXT    | NOT NULL                                   |
 
 ### `sections`
-| Column | Type | Constraints |
-|--------|------|-------------|
-| `id` | TEXT | PRIMARY KEY |
-| `project_id` | TEXT | NOT NULL, FK -> projects.id, ON DELETE CASCADE |
-| `name` | TEXT | NOT NULL |
-| `sort_order` | INTEGER | NOT NULL, default 0 |
-| `is_collapsed` | INTEGER (boolean) | NOT NULL, default false |
-| `created_at` | TEXT | NOT NULL |
+
+| Column         | Type              | Constraints                                    |
+| -------------- | ----------------- | ---------------------------------------------- |
+| `id`           | TEXT              | PRIMARY KEY                                    |
+| `project_id`   | TEXT              | NOT NULL, FK -> projects.id, ON DELETE CASCADE |
+| `name`         | TEXT              | NOT NULL                                       |
+| `sort_order`   | INTEGER           | NOT NULL, default 0                            |
+| `is_collapsed` | INTEGER (boolean) | NOT NULL, default false                        |
+| `created_at`   | TEXT              | NOT NULL                                       |
 
 ### `task_comments`
-| Column | Type | Constraints |
-|--------|------|-------------|
-| `id` | TEXT | PRIMARY KEY |
-| `task_id` | TEXT | NOT NULL, FK -> tasks.id, ON DELETE CASCADE |
-| `content` | TEXT | NOT NULL |
-| `created_at` | TEXT | NOT NULL |
-| `updated_at` | TEXT | NOT NULL |
+
+| Column       | Type | Constraints                                 |
+| ------------ | ---- | ------------------------------------------- |
+| `id`         | TEXT | PRIMARY KEY                                 |
+| `task_id`    | TEXT | NOT NULL, FK -> tasks.id, ON DELETE CASCADE |
+| `content`    | TEXT | NOT NULL                                    |
+| `created_at` | TEXT | NOT NULL                                    |
+| `updated_at` | TEXT | NOT NULL                                    |
 
 ### `task_activity`
-| Column | Type | Constraints |
-|--------|------|-------------|
-| `id` | TEXT | PRIMARY KEY |
-| `task_id` | TEXT | NOT NULL, FK -> tasks.id, ON DELETE CASCADE |
-| `action` | TEXT | NOT NULL |
-| `field` | TEXT | nullable |
-| `old_value` | TEXT | nullable |
-| `new_value` | TEXT | nullable |
-| `created_at` | TEXT | NOT NULL |
+
+| Column       | Type | Constraints                                 |
+| ------------ | ---- | ------------------------------------------- |
+| `id`         | TEXT | PRIMARY KEY                                 |
+| `task_id`    | TEXT | NOT NULL, FK -> tasks.id, ON DELETE CASCADE |
+| `action`     | TEXT | NOT NULL                                    |
+| `field`      | TEXT | nullable                                    |
+| `old_value`  | TEXT | nullable                                    |
+| `new_value`  | TEXT | nullable                                    |
+| `created_at` | TEXT | NOT NULL                                    |
 
 ### `daily_stats`
-| Column | Type | Constraints |
-|--------|------|-------------|
-| `id` | TEXT | PRIMARY KEY |
-| `date` | TEXT | NOT NULL, UNIQUE |
+
+| Column            | Type    | Constraints         |
+| ----------------- | ------- | ------------------- |
+| `id`              | TEXT    | PRIMARY KEY         |
+| `date`            | TEXT    | NOT NULL, UNIQUE    |
 | `tasks_completed` | INTEGER | NOT NULL, default 0 |
-| `tasks_created` | INTEGER | NOT NULL, default 0 |
+| `tasks_created`   | INTEGER | NOT NULL, default 0 |
 | `minutes_tracked` | INTEGER | NOT NULL, default 0 |
-| `streak` | INTEGER | NOT NULL, default 0 |
-| `created_at` | TEXT | NOT NULL |
+| `streak`          | INTEGER | NOT NULL, default 0 |
+| `created_at`      | TEXT    | NOT NULL            |
 
 ---
 
 ## Database Files
 
 ### `schema.ts`
+
 **Path:** `src/db/schema.ts`
 **Lines:** 139
 **Purpose:** Drizzle ORM table definitions. Source of truth for the database schema. All fourteen tables are defined here using `sqliteTable`.
@@ -172,6 +187,7 @@ Defined in `src/db/schema.ts` using Drizzle ORM. Fourteen tables:
 ---
 
 ### `client.ts`
+
 **Path:** `src/db/client.ts`
 **Lines:** 20
 **Purpose:** Creates and caches a better-sqlite3 database connection with WAL mode and foreign keys enabled. Used in Node.js/Tauri desktop mode.
@@ -182,9 +198,9 @@ Defined in `src/db/schema.ts` using Drizzle ORM. Fourteen tables:
 ---
 
 ### `client-web.ts`
+
 **Path:** `src/db/client-web.ts`
-**Lines:** 18
-**Purpose:** Creates an in-browser SQLite database using sql.js (WebAssembly). Used in web/Tauri WebView mode where filesystem access is unavailable.
+**Purpose:** Creates an in-browser SQLite database using sql.js (WebAssembly). Used in web/Tauri WebView mode and runs `PRAGMA integrity_check` before accepting persisted bytes so corrupt databases fail closed instead of being overwritten by an empty replacement.
 **Key Exports:** `createWebDb(existingData?: Uint8Array): Promise<{ db, sqlite }>`
 **Key Dependencies:** `sql.js`, `drizzle-orm/sql-js`
 **Used By:** `src/bootstrap-web.ts`
@@ -192,18 +208,22 @@ Defined in `src/db/schema.ts` using Drizzle ORM. Fourteen tables:
 ---
 
 ### `queries.ts`
+
 **Path:** `src/db/queries.ts`
 **Lines:** 203
 **Purpose:** Query factory that creates all CRUD operations for every entity type. Returns a plain object of query functions built on top of Drizzle ORM. Covers tasks, task-tags, projects, tags, plugin settings, app settings, chat messages, plugin permissions, and task templates.
 **Key Exports:**
+
 - `createQueries(db): Queries` -- creates the full query object
 - `Queries` -- the return type of `createQueries`
+
 **Key Dependencies:** `drizzle-orm` operators (`eq`, `desc`, `inArray`, `and`, `lte`, `isNotNull`), `schema`
 **Used By:** `src/storage/sqlite-backend.ts`
 
 ---
 
 ### `migrate.ts`
+
 **Path:** `src/db/migrate.ts`
 **Lines:** 25
 **Purpose:** Runs Drizzle ORM migrations from the `migrations/` directory against a better-sqlite3 database. Can be executed standalone via `pnpm db:migrate`.
@@ -214,9 +234,9 @@ Defined in `src/db/schema.ts` using Drizzle ORM. Fourteen tables:
 ---
 
 ### `migrate-web.ts`
+
 **Path:** `src/db/migrate-web.ts`
-**Lines:** 16
-**Purpose:** Runs migrations in the browser by importing raw SQL strings (via Vite `?raw` imports) and executing them statement-by-statement against a sql.js database.
+**Purpose:** Runs sql.js migrations in the browser/Tauri path by importing raw SQL strings (via Vite `?raw` imports), recording applied migrations in `__junban_web_migrations`, and applying only missing migrations. Existing current-schema databases without a journal are detected and recorded instead of rerunning DDL.
 **Key Exports:** `runWebMigrations(sqlite: Database): void`
 **Key Dependencies:** Raw SQL migration files
 **Used By:** `src/bootstrap-web.ts`
@@ -224,12 +244,14 @@ Defined in `src/db/schema.ts` using Drizzle ORM. Fourteen tables:
 ---
 
 ### `persistence.ts`
+
 **Path:** `src/db/persistence.ts`
-**Lines:** 23
-**Purpose:** Tauri-specific file persistence for the sql.js database. Loads and saves the database binary to the Tauri AppData directory (`ASF Junban/junban.db`).
+**Purpose:** Tauri-specific file persistence for the sql.js database. Loads and saves the database binary to the Tauri AppData directory (`ASF Junban/junban.db`), distinguishes missing first-run files from read/corruption errors, and saves through temp/backup files plus rename to avoid clobbering the last good database on write failure.
 **Key Exports:**
+
 - `loadDbFile(): Promise<Uint8Array | null>`
 - `saveDbFile(data: Uint8Array): Promise<void>`
+
 **Key Dependencies:** `@tauri-apps/plugin-fs`
 **Used By:** `src/bootstrap-web.ts`
 
@@ -238,19 +260,23 @@ Defined in `src/db/schema.ts` using Drizzle ORM. Fourteen tables:
 ## Storage Abstraction
 
 ### `interface.ts`
+
 **Path:** `src/storage/interface.ts`
 **Lines:** 222
 **Purpose:** Defines the `IStorage` interface and all row types. Both SQLite and Markdown backends implement this interface, making the storage engine interchangeable.
 **Key Exports:**
+
 - Row types: `TaskRow`, `ProjectRow`, `TagRow`, `TaskTagJoin`, `PluginSettingsRow`, `AppSettingRow`, `ChatMessageRow`, `TemplateRow`, `SectionRow`, `TaskCommentRow`, `TaskActivityRow`, `DailyStatRow`
 - `MutationResult` -- `{ changes: number }`
 - `IStorage` -- the complete storage interface with methods for tasks (9 methods), task-tags (5), projects (6), tags (4), plugin settings (2), app settings (3), chat messages (6), plugin permissions (3), task templates (5), sections (5), task comments (4), task activity (2), daily stats (3)
+
 **Key Dependencies:** None (pure types)
 **Used By:** Every service class in `src/core/`, `src/plugins/`, `src/ai/chat.ts`, `src/bootstrap.ts`, `src/bootstrap-web.ts`
 
 ---
 
 ### `sqlite-backend.ts`
+
 **Path:** `src/storage/sqlite-backend.ts`
 **Lines:** 209
 **Purpose:** SQLite storage backend. Thin adapter that wraps `createQueries()` and satisfies the `IStorage` interface. Delegates all operations to the Drizzle-based query layer.
@@ -261,6 +287,7 @@ Defined in `src/db/schema.ts` using Drizzle ORM. Fourteen tables:
 ---
 
 ### `markdown-backend.ts`
+
 **Path:** `src/storage/markdown-backend.ts`
 **Lines:** 791
 **Purpose:** Markdown storage backend. Stores tasks as `.md` files with YAML frontmatter in a directory structure: `inbox/` for unassigned tasks, `projects/<name>/` for project tasks. Reads are served from in-memory indexes; writes update both index and disk. Also stores tags in `_tags.yaml`, settings in `_settings.yaml`, templates in `_templates.yaml`, plugin data in `_plugins/`, and chat history in `_chat/`.
@@ -269,6 +296,7 @@ Defined in `src/db/schema.ts` using Drizzle ORM. Fourteen tables:
 **Used By:** `src/bootstrap.ts` (when `STORAGE_MODE=markdown`)
 
 ### Directory Structure (Markdown Mode)
+
 ```
 <basePath>/
   inbox/              -- tasks without a project
@@ -285,21 +313,26 @@ Defined in `src/db/schema.ts` using Drizzle ORM. Fourteen tables:
     permissions.yaml  -- plugin permissions
   _chat/
     <sessionId>.yaml  -- chat history
+  _task_meta/
+    <taskId>.yaml     -- comments and activity metadata
 ```
 
 ---
 
 ### `markdown-utils.ts`
+
 **Path:** `src/storage/markdown-utils.ts`
 **Lines:** 167
 **Purpose:** Utility functions for the Markdown backend: YAML frontmatter parsing/serialization, string slugification, task filename generation, and bidirectional task file conversion.
 **Key Exports:**
+
 - `parseFrontmatter(content: string): { frontmatter, body }`
 - `serializeFrontmatter(frontmatter, body): string`
 - `slugify(str: string): string`
 - `taskFilename(title: string, id: string): string`
 - `parseTaskFile(content: string, projectId: string | null): { task, tagNames }`
 - `serializeTaskFile(task, title, description, tagNames): string`
+
 **Key Dependencies:** `yaml`
 **Used By:** `src/storage/markdown-backend.ts`
 
@@ -310,9 +343,9 @@ Defined in `src/db/schema.ts` using Drizzle ORM. Fourteen tables:
 Migrations are stored as SQL files in `src/db/migrations/`. Two migration approaches exist:
 
 1. **Node.js (desktop/CLI):** `migrate.ts` uses Drizzle's built-in migrator to scan the `migrations/` folder.
-2. **Browser (web/Tauri):** `migrate-web.ts` imports SQL files as raw strings via Vite and executes them directly against sql.js.
+2. **Browser (web/Tauri):** `migrate-web.ts` imports the SQL files as raw strings via Vite, tracks applied IDs in `__junban_web_migrations`, and applies only unapplied migrations against sql.js.
 
-Both approaches apply the same SQL migrations to maintain schema consistency across environments.
+Both approaches apply the same SQL migrations to maintain schema consistency across environments. The web migrator also recognizes legacy current-schema databases and journals those migrations without rerunning already-applied DDL.
 
 ---
 

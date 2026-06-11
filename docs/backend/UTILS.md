@@ -54,6 +54,21 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 
 ---
 
+### `safe-id.ts`
+
+**Path:** `src/utils/safe-id.ts`
+**Purpose:** Shared validation for IDs that are used as URL-safe path segments. Accepts only `A-Z`, `a-z`, `0-9`, `_`, and `-`, with a 1-128 character length limit.
+
+**Key Exports:**
+
+- `SAFE_ID_SEGMENT_RE` -- regular expression for safe ID path segments
+- `isSafeIdSegment(value: string): boolean` -- returns whether a value is safe as a single path segment
+- `getSafeIdSegmentDescription(label?: string): string` -- consistent validation message helper
+
+**Used By:** Markdown storage path-safety helpers and API route ID validation.
+
+---
+
 ### `dates.ts`
 
 **Path:** `src/utils/dates.ts`
@@ -171,6 +186,13 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 | `MARKDOWN_PATH` | string | `./tasks/` | Base directory for Markdown storage (must be non-empty; null bytes rejected) |
 | `LOG_LEVEL` | `"debug" \| "info" \| "warn" \| "error"` | `"info"` | Logging threshold |
 | `PORT` | number | `5173` | Dev server port |
+| `API_PORT` | number | `4822` | Standalone Hono API server port |
+| `API_HOST` | string | `127.0.0.1` | Standalone API bind host |
+| `API_ALLOWED_ORIGINS` | string | optional | Comma-separated extra browser origins allowed by API CORS |
+| `API_TOKEN` | string | optional | Shared bearer token for `/api` routes except `/api/health` |
+| `API_ALLOW_UNAUTHENTICATED_LAN` | boolean | `false` | Explicit danger override for non-loopback API binds without `API_TOKEN` |
+| `API_SERVE_FRONTEND` | boolean | `false` | Serve the built frontend from the Hono API server |
+| `FRONTEND_DIST_PATH` | string | `./dist` | Built frontend directory when `API_SERVE_FRONTEND=true` |
 | `DEFAULT_THEME` | `"light" \| "dark"` | `"light"` | Default UI theme |
 | `NLP_LOCALE` | string | `"en"` | NLP locale |
 | `PLUGIN_DIR` | string | `./plugins/` | Plugin directory path (must be non-empty; null bytes rejected) |
@@ -182,6 +204,20 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 **Key Dependencies:** `zod`
 
 **Used By:** `src/main.ts`, `src/bootstrap.ts`, `src/db/migrate.ts`
+
+---
+
+### `api-exposure.ts`
+
+**Path:** `src/config/api-exposure.ts`
+**Purpose:** Startup guard for the standalone Hono API server. It allows loopback binds without a token, but refuses non-loopback hosts unless `API_TOKEN` is set or `API_ALLOW_UNAUTHENTICATED_LAN=true` explicitly acknowledges the risk.
+
+**Key Exports:**
+
+- `isLoopbackHost(host: string): boolean`
+- `validateApiExposure(env): void`
+
+**Used By:** `src/server.ts` before services or plugins are bootstrapped.
 
 ---
 

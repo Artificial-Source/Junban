@@ -6,8 +6,22 @@ import {
   apiFetch,
 } from "../helpers.js";
 import { getServices } from "../direct-services.js";
+import { isAllowedAIBaseUrl } from "../../../ai/base-url-policy.js";
 import { getSecureSetting, setSecureSetting } from "../../../storage/encrypted-settings.js";
 import type { AIConfigInfo } from "./ai-types.js";
+
+function normalizeBaseUrl(baseUrl: unknown): string | null {
+  if (baseUrl == null) return null;
+  if (typeof baseUrl !== "string") {
+    throw new Error("Invalid baseUrl");
+  }
+  const trimmed = baseUrl.trim();
+  if (!trimmed) return null;
+  if (!isAllowedAIBaseUrl(trimmed)) {
+    throw new Error("Invalid baseUrl");
+  }
+  return trimmed;
+}
 
 export async function getAIConfig(): Promise<AIConfigInfo> {
   if (useDirectServices()) {
@@ -51,8 +65,9 @@ export async function updateAIConfig(config: {
       }
     }
     if (config.baseUrl !== undefined) {
-      if (config.baseUrl) {
-        svc.storage.setAppSetting("ai_base_url", config.baseUrl);
+      const normalized = normalizeBaseUrl(config.baseUrl);
+      if (normalized) {
+        svc.storage.setAppSetting("ai_base_url", normalized);
       } else {
         svc.storage.deleteAppSetting("ai_base_url");
       }

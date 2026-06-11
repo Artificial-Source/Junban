@@ -1,17 +1,37 @@
+import type { IncomingMessage } from "node:http";
+import type { ServerResponse } from "node:http";
 import type { RouteRegistrar } from "./types.js";
 import { parseBody } from "./types.js";
-import { CreateTaskInput, UpdateTaskInput, RestoreTaskInput } from "../src/core/types.js";
+import {
+  CreateTaskInput,
+  UpdateTaskInput,
+  RestoreTaskInput,
+  ReorderInput,
+  BulkTaskIdsInput,
+  AddTaskRelationInput,
+} from "../src/core/types.js";
+
+function getRequestUrl(req: IncomingMessage): URL {
+  const host = Array.isArray(req.headers.host) ? req.headers.host[0] : req.headers.host;
+  return new URL(req.url ?? "/", `http://${host ?? "localhost"}`);
+}
+
+function sendValidationError(res: ServerResponse, error: string, details: unknown): void {
+  res.statusCode = 400;
+  res.setHeader("Content-Type", "application/json");
+  res.end(JSON.stringify({ error, details }));
+}
 
 export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
   // POST /api/tasks — create task, GET /api/tasks — list tasks
   server.middlewares.use(async (req, res, next) => {
-    if (req.url !== "/api/tasks") return next();
+    const url = getRequestUrl(req);
+    if (url.pathname !== "/api/tasks") return next();
 
     try {
       const svc = await getServices();
 
       if (req.method === "GET") {
-        const url = new URL(req.url!, `http://${req.headers.host}`);
         const filter: Record<string, string> = {};
         const search = url.searchParams.get("search");
         const projectId = url.searchParams.get("projectId");
@@ -75,14 +95,12 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
     try {
       const svc = await getServices();
       const body = await parseBody(req);
-      const { ids } = body as { ids: string[] };
-      if (!Array.isArray(ids) || ids.length > 500) {
-        res.statusCode = 400;
-        res.setHeader("Content-Type", "application/json");
-        res.end(JSON.stringify({ error: "ids must be an array with at most 500 items" }));
+      const parsed = BulkTaskIdsInput.safeParse(body);
+      if (!parsed.success) {
+        sendValidationError(res, "Invalid task IDs", parsed.error.flatten());
         return;
       }
-      const tasks = await svc.taskService.completeMany(ids);
+      const tasks = await svc.taskService.completeMany(parsed.data.ids);
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify(tasks));
     } catch (err: unknown) {
@@ -99,14 +117,12 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
     try {
       const svc = await getServices();
       const body = await parseBody(req);
-      const { ids } = body as { ids: string[] };
-      if (!Array.isArray(ids) || ids.length > 500) {
-        res.statusCode = 400;
-        res.setHeader("Content-Type", "application/json");
-        res.end(JSON.stringify({ error: "ids must be an array with at most 500 items" }));
+      const parsed = BulkTaskIdsInput.safeParse(body);
+      if (!parsed.success) {
+        sendValidationError(res, "Invalid task IDs", parsed.error.flatten());
         return;
       }
-      await svc.taskService.deleteMany(ids);
+      await svc.taskService.deleteMany(parsed.data.ids);
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ ok: true }));
     } catch (err: unknown) {
@@ -124,11 +140,10 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
       const svc = await getServices();
       const body = await parseBody(req);
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { ids, changes } = body as { ids: string[]; changes: any };
-      if (!Array.isArray(ids) || ids.length > 500) {
-        res.statusCode = 400;
-        res.setHeader("Content-Type", "application/json");
-        res.end(JSON.stringify({ error: "ids must be an array with at most 500 items" }));
+      const { changes } = body as { changes: any };
+      const idsParsed = BulkTaskIdsInput.safeParse(body);
+      if (!idsParsed.success) {
+        sendValidationError(res, "Invalid task IDs", idsParsed.error.flatten());
         return;
       }
       const parsed = UpdateTaskInput.safeParse(changes);
@@ -140,7 +155,7 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
         );
         return;
       }
-      const tasks = await svc.taskService.updateMany(ids, parsed.data);
+      const tasks = await svc.taskService.updateMany(idsParsed.data.ids, parsed.data);
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify(tasks));
     } catch (err: unknown) {
@@ -157,8 +172,12 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
     try {
       const svc = await getServices();
       const body = await parseBody(req);
-      const { orderedIds } = body as { orderedIds: string[] };
-      await svc.taskService.reorder(orderedIds);
+      const parsed = ReorderInput.safeParse(body);
+      if (!parsed.success) {
+        sendValidationError(res, "Invalid reorder payload", parsed.error.flatten());
+        return;
+      }
+      await svc.taskService.reorder(parsed.data.orderedIds);
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ ok: true }));
     } catch (err: unknown) {
@@ -337,13 +356,12 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
         const svc = await getServices();
         const taskId = decodeURIComponent(relMatch[1]);
         const body = await parseBody(req);
-        await svc.taskService.addRelation(
-          taskId,
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          (body as any).relatedTaskId,
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          (body as any).type ?? "blocks",
-        );
+        const parsed = AddTaskRelationInput.safeParse(body);
+        if (!parsed.success) {
+          sendValidationError(res, "Invalid relation payload", parsed.error.flatten());
+          return;
+        }
+        await svc.taskService.addRelation(taskId, parsed.data.relatedTaskId, parsed.data.type);
         res.statusCode = 201;
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ ok: true }));
@@ -421,8 +439,12 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
     if (req.method === "PATCH") {
       try {
         const body = await parseBody(req);
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const task = await svc.taskService.update(id, body as any);
+        const parsed = UpdateTaskInput.safeParse(body);
+        if (!parsed.success) {
+          sendValidationError(res, "Validation failed", parsed.error.flatten());
+          return;
+        }
+        const task = await svc.taskService.update(id, parsed.data);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify(task));
         // eslint-disable-next-line @typescript-eslint/no-explicit-any

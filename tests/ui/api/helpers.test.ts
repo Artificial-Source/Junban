@@ -4,7 +4,14 @@ vi.mock("../../../src/utils/tauri.js", () => ({
   isTauri: () => false,
 }));
 
-import { apiFetch, buildApiUrl, normalizeApiBase } from "../../../src/ui/api/helpers.js";
+import {
+  ApiError,
+  apiFetch,
+  buildApiUrl,
+  handleResponse,
+  handleVoidResponse,
+  normalizeApiBase,
+} from "../../../src/ui/api/helpers.js";
 
 afterEach(() => {
   localStorage.clear();
@@ -86,5 +93,40 @@ describe("apiFetch", () => {
 
     const headers = new Headers(fetchMock.mock.calls[0]?.[1]?.headers);
     expect(headers.get("Authorization")).toBe("Bearer provided");
+  });
+});
+
+describe("response helpers", () => {
+  it("throws ApiError with status, details, and headers", async () => {
+    const details = { fieldErrors: { title: ["Required"] } };
+    const response = new Response(JSON.stringify({ error: "Validation failed", details }), {
+      status: 400,
+      headers: { "Retry-After": "10" },
+    });
+
+    try {
+      await handleResponse(response);
+      throw new Error("Expected handleResponse to throw");
+    } catch (error) {
+      expect(error).toBeInstanceOf(ApiError);
+      expect(error).toMatchObject({
+        message: "Validation failed",
+        status: 400,
+        details,
+      });
+      expect((error as ApiError).headers.get("Retry-After")).toBe("10");
+    }
+  });
+
+  it("throws ApiError for void responses without JSON bodies", async () => {
+    const response = new Response("not-json", { status: 503 });
+
+    try {
+      await handleVoidResponse(response);
+      throw new Error("Expected handleVoidResponse to throw");
+    } catch (error) {
+      expect(error).toBeInstanceOf(ApiError);
+      expect(error).toMatchObject({ message: "HTTP 503", status: 503 });
+    }
   });
 });

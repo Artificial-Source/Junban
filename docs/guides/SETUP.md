@@ -99,7 +99,7 @@ For a backend-only server that other frontends can connect to from Settings > Da
 pnpm server:lan
 ```
 
-Set `API_TOKEN` in your `.env` first, or use the portable direct form if you need to pass it inline:
+Set `API_TOKEN` in your `.env` first, or use the portable direct form if you need to pass it inline. The server refuses to bind to non-loopback hosts such as `0.0.0.0` without `API_TOKEN` unless `API_ALLOW_UNAUTHENTICATED_LAN=true` is set as an explicit danger override.
 
 ```bash
 node scripts/run-with-profile.mjs dev API_HOST=0.0.0.0 API_TOKEN="use-a-long-random-token" node --import tsx src/server.ts
@@ -119,6 +119,8 @@ Open `http://<server-ip>:4822`. The Hono server serves the built frontend and `/
 For Tailscale, use the same commands and browse to the server's Tailnet IP or MagicDNS name. For a separate frontend origin, set `API_ALLOWED_ORIGINS` to that exact origin, for example `http://192.168.1.20:5173` or `http://junban.tailnet.ts.net:5173`.
 
 Do not expose `API_HOST=0.0.0.0` to the public internet without HTTPS, an `API_TOKEN`, and a reverse proxy or firewall policy. The token is a shared secret, not a user account system.
+
+`API_ALLOW_UNAUTHENTICATED_LAN=true` is intended only for temporary local development on disposable, trusted networks. It disables the startup guard; it does not add any other protection.
 
 ### 7. Create Your First Task
 

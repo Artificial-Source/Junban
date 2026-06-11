@@ -124,6 +124,14 @@ Built-in adapters live in `src/ai/provider/adapters/`.
 
 The exact provider list may change over time, so this doc does not treat the set as canonical metadata. Check the adapter directory and the registry factories for the current built-ins.
 
+### Base URL policy
+
+Provider base URLs are a network egress boundary because provider adapters may attach AI API keys or OAuth tokens to outbound requests. User-provided and stored base URLs are validated both when configuration is saved and immediately before model discovery, model load/unload, or chat execution.
+
+Allowed targets are local provider loopback URLs (`localhost`, `127.0.0.1`, `::1`) and known built-in cloud provider domains/subdomains. The policy rejects credentials in URLs, non-HTTP(S) schemes, wildcard/private/link-local addresses, `.local`/`.internal` hostnames, and arbitrary domains.
+
+The Hono API path and frontend direct-services path both apply the same policy before persisting `ai_base_url`.
+
 ## Pipeline Layer
 
 The pipeline lives in `src/ai/core/`.

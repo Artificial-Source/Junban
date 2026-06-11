@@ -3,6 +3,8 @@ import path from "node:path";
 import YAML from "yaml";
 import { parseTaskFile } from "../markdown-utils.js";
 import { StorageError } from "../../core/errors.js";
+import { isSafeIdSegment } from "../../utils/safe-id.js";
+import { safeMetadataPath } from "./path-safety.js";
 import type {
   TagRow,
   ProjectRow,
@@ -60,7 +62,12 @@ export function persistPluginPermissions(idx: MarkdownIndexes): void {
 export function persistChatSession(idx: MarkdownIndexes, sessionId: string): void {
   const messages = idx.chatMessages.get(sessionId);
   if (!messages) return;
-  const filePath = path.join(idx.basePath, "_chat", `${sessionId}.yaml`);
+  const filePath = safeMetadataPath(
+    path.join(idx.basePath, "_chat"),
+    sessionId,
+    ".yaml",
+    "chat session ID",
+  );
   try {
     fs.writeFileSync(filePath, YAML.stringify(messages), "utf-8");
   } catch (err) {
@@ -93,14 +100,23 @@ export function persistSections(idx: MarkdownIndexes): void {
 export function persistTaskMeta(idx: MarkdownIndexes, taskId: string): void {
   const comments = idx.taskCommentIndex.get(taskId) ?? [];
   const activities = idx.taskActivityIndex.get(taskId) ?? [];
-  if (comments.length === 0 && activities.length === 0) return;
   const metaDir = path.join(idx.basePath, "_task_meta");
+  const filePath = safeMetadataPath(metaDir, taskId, ".yaml", "task ID");
   try {
     fs.mkdirSync(metaDir, { recursive: true });
   } catch {
     // directory may already exist
   }
-  const filePath = path.join(metaDir, `${taskId}.yaml`);
+
+  if (comments.length === 0 && activities.length === 0) {
+    try {
+      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    } catch (err) {
+      throw new StorageError(`delete ${filePath}`, err instanceof Error ? err : undefined);
+    }
+    return;
+  }
+
   try {
     fs.writeFileSync(filePath, YAML.stringify({ comments, activities }), "utf-8");
   } catch (err) {
@@ -286,6 +302,7 @@ export function loadChatData(idx: MarkdownIndexes): void {
   const files = fs.readdirSync(chatDir).filter((f) => f.endsWith(".yaml"));
   for (const file of files) {
     const sessionId = file.replace(".yaml", "");
+    if (!isSafeIdSegment(sessionId)) continue;
     const filePath = path.join(chatDir, file);
     const content = fs.readFileSync(filePath, "utf-8");
     const messages = YAML.parse(content);
@@ -341,6 +358,7 @@ export function loadTaskMeta(idx: MarkdownIndexes): void {
   const files = fs.readdirSync(metaDir).filter((f) => f.endsWith(".yaml"));
   for (const file of files) {
     const taskId = file.replace(".yaml", "");
+    if (!isSafeIdSegment(taskId)) continue;
     const filePath = path.join(metaDir, file);
     const content = fs.readFileSync(filePath, "utf-8");
     const data = YAML.parse(content);

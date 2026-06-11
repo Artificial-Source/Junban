@@ -122,4 +122,44 @@ describe("ui/api/ai direct-services updateAIConfig", () => {
     );
     expect(mockSave).toHaveBeenCalledTimes(2);
   });
+
+  it("rejects unsafe baseUrl values before saving", async () => {
+    await expect(
+      updateAIConfig({ baseUrl: "http://169.254.169.254/latest/meta-data" }),
+    ).rejects.toThrow("Invalid baseUrl");
+
+    expect(mockStorage.setAppSetting).not.toHaveBeenCalled();
+    expect(mockStorage.deleteAppSetting).not.toHaveBeenCalled();
+    expect(mockSave).not.toHaveBeenCalled();
+    expect(mockGetAIRuntime).not.toHaveBeenCalled();
+  });
+
+  it("trims and stores allowed baseUrl values", async () => {
+    mockGetAIRuntime.mockResolvedValue({
+      chatManager: {
+        clearSession: mockClearSession,
+      },
+    });
+
+    await updateAIConfig({ baseUrl: " https://api.openai.com/v1 " });
+
+    expect(mockStorage.setAppSetting).toHaveBeenCalledWith(
+      "ai_base_url",
+      "https://api.openai.com/v1",
+    );
+    expect(mockSave).toHaveBeenCalledTimes(2);
+  });
+
+  it("clears baseUrl when given an empty string", async () => {
+    mockGetAIRuntime.mockResolvedValue({
+      chatManager: {
+        clearSession: mockClearSession,
+      },
+    });
+
+    await updateAIConfig({ baseUrl: "   " });
+
+    expect(mockStorage.deleteAppSetting).toHaveBeenCalledWith("ai_base_url");
+    expect(mockSave).toHaveBeenCalledTimes(2);
+  });
 });

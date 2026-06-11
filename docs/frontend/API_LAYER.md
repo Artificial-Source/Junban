@@ -49,6 +49,7 @@ src/ui/api/
 - **Purpose:** Shared utilities for all API modules.
 - **Key Exports:**
   - `isTauri` -- re-exported from `utils/tauri.js`
+  - `ApiError` -- error class thrown by fetch helpers with `status`, `details`, and response `headers`
   - `RemoteApiConfig` -- `{ url, token }` shape persisted per device in `localStorage`
   - `normalizeApiBase(value): string` -- trims and normalizes server URLs, adding `/api` only for root server URLs
   - `getRemoteApiConfig(): RemoteApiConfig` -- reads the per-device remote API URL/token
@@ -56,12 +57,12 @@ src/ui/api/
   - `useDirectServices(): boolean` -- selects lazy in-process services for packaged Tauri without an external backend
   - `BASE: string` -- base URL for REST API (stored remote API URL, `VITE_API_URL`, Tauri sidecar URL, or `"/api"`)
   - `buildApiUrl(path, params?)` -- builds an API URL with optional query params
-  - `handleResponse<T>(res: Response): Promise<T>` -- parses JSON response, throws on HTTP error (extracts `error` field from JSON body if available)
-  - `handleVoidResponse(res: Response): Promise<void>` -- checks for HTTP error without parsing body
+  - `handleResponse<T>(res: Response): Promise<T>` -- parses JSON response, throws `ApiError` on HTTP error
+  - `handleVoidResponse(res: Response): Promise<void>` -- checks for HTTP error without parsing a success body and throws `ApiError` on failure
   - `apiFetch(input, init?)` -- wraps `fetch` and attaches the configured bearer token only for requests under `BASE`
   - `testRemoteApiConnection(url, token): Promise<void>` -- validates a remote server by calling `/settings/storage` with the configured token
 
-- **Notes:** Fetch-mode API modules should call `apiFetch()` instead of raw `fetch()` so `API_TOKEN`-protected self-hosted servers work consistently. Runtime remote server settings are per browser/device and require a reload because `BASE` is computed when the API modules load.
+- **Notes:** Fetch-mode API modules should call `apiFetch()` instead of raw `fetch()` so `API_TOKEN`-protected self-hosted servers work consistently. `handleResponse()` and `handleVoidResponse()` preserve HTTP status, structured validation `details`, and headers such as `Retry-After` through `ApiError`. Runtime remote server settings are per browser/device and require a reload because `BASE` is computed when the API modules load.
 
 ---
 
@@ -126,7 +127,7 @@ src/ui/api/
   - `GET /api/tasks/:id/relations`
   - `POST /api/tasks/:id/relations`
   - `DELETE /api/tasks/:id/relations/:relatedId`
-- **Notes:** Imports now run with rollback safety in both direct-services and server mode. If any item fails, tasks/projects created during that import run are rolled back and the result reports `imported: 0` with error details. In direct-services mode, `svc.save()` is only called after a successful import.
+- **Notes:** Imports now run with rollback safety in both direct-services and server mode. If any item fails, tasks/projects created during that import run are rolled back and the result reports `imported: 0` with error details. In direct-services mode, `svc.save()` is only called after a successful import. The Hono routes and Vite inline task routes share Zod validation for bulk task IDs, reorder payloads, patch payloads, and task relation payloads; Vite inline routing parses the request URL before matching so `GET /api/tasks?...` query strings hit the same list path.
 
 ---
 
@@ -428,7 +429,7 @@ interface ModelDiscoveryInfo {
   - `DELETE /api/ai/memories/:id`
 
 - **SSE Stream Format:** `sendChatMessage` returns a `ReadableStream<Uint8Array>`. In direct-services mode, this is constructed in-process by iterating over the chat session's async generator. Each SSE event is `data: {JSON}\n\n` with types: `token`, `tool_call`, `tool_result`, `done`, `error`.
-- **Notes:** In direct-services mode, `sendChatMessage` builds the entire AI pipeline in-process: loads provider, gathers context (compact mode for local providers), creates/restores session, and streams events. The `voiceCall` option passes a flag to the context gatherer for voice-optimized prompts. `updateAIConfig` clears the chat session when the provider changes. `getChatMessages` attempts to restore the session from storage if no active session exists. `switchChatSession` in direct-services mode manually reconstructs a `ChatSession` from stored messages. `deleteChatSession` also removes the title override setting. `createNewChatSession` in direct-services mode clears the in-memory session without deleting from the database. In direct-services mode, API key and OAuth token reads/writes use the same encrypted setting helpers as the Hono API path. AI memory APIs call storage directly in direct-services mode and use `/api/ai/memories` endpoints in fetch mode; `deleteAllAiMemories` lists then deletes memories because there is no bulk endpoint.
+- **Notes:** In direct-services mode, `sendChatMessage` builds the entire AI pipeline in-process: loads provider, gathers context (compact mode for local providers), creates/restores session, and streams events. The `voiceCall` option passes a flag to the context gatherer for voice-optimized prompts. `updateAIConfig` validates `baseUrl` with the same AI base URL policy as the Hono API path and clears the chat session when the provider changes. `getChatMessages` attempts to restore the session from storage if no active session exists. `switchChatSession` in direct-services mode manually reconstructs a `ChatSession` from stored messages. `deleteChatSession` also removes the title override setting. `createNewChatSession` in direct-services mode clears the in-memory session without deleting from the database. In direct-services mode, API key and OAuth token reads/writes use the same encrypted setting helpers as the Hono API path. AI memory APIs call storage directly in direct-services mode and use `/api/ai/memories` endpoints in fetch mode; `deleteAllAiMemories` lists then deletes memories because there is no bulk endpoint.
 
 ---
 

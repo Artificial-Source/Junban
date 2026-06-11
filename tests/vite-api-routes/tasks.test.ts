@@ -1,0 +1,127 @@
+import { Readable } from "node:stream";
+import { describe, expect, it, vi } from "vitest";
+import { registerTaskRoutes } from "../../vite-api-routes/tasks.js";
+
+type Handler = (
+  req: Record<string, unknown>,
+  res: Record<string, unknown>,
+  next: (err?: unknown) => void,
+) => unknown;
+
+function createHarness(services: unknown) {
+  const handlers: Handler[] = [];
+  const server = {
+    middlewares: {
+      use: vi.fn((handler: Handler) => handlers.push(handler)),
+    },
+  } as any;
+
+  registerTaskRoutes(server, async () => services);
+
+  return async function request(method: string, url: string, body?: unknown) {
+    const chunks = body === undefined ? [] : [Buffer.from(JSON.stringify(body))];
+    const req = Readable.from(chunks) as Record<string, unknown>;
+    req.method = method;
+    req.url = url;
+    req.headers = { host: "localhost", "content-type": "application/json" };
+
+    let ended = false;
+    let text = "";
+    const headers = new Map<string, string>();
+    const res = {
+      statusCode: 200,
+      setHeader(name: string, value: string) {
+        headers.set(name.toLowerCase(), value);
+      },
+      end(chunk?: string) {
+        ended = true;
+        if (chunk) text += chunk;
+      },
+    } as Record<string, unknown>;
+
+    async function dispatch(index: number): Promise<void> {
+      if (ended || index >= handlers.length) return;
+      let nextPromise: Promise<void> | undefined;
+      const next = (err?: unknown) => {
+        if (err) throw err;
+        nextPromise = dispatch(index + 1);
+      };
+      await Promise.resolve(handlers[index](req, res, next));
+      if (nextPromise) await nextPromise;
+    }
+
+    await dispatch(0);
+
+    return {
+      status: res.statusCode as number,
+      headers,
+      text,
+      json: text ? (JSON.parse(text) as unknown) : undefined,
+    };
+  };
+}
+
+describe("vite task routes", () => {
+  it("routes /api/tasks query strings to the list handler", async () => {
+    const services = {
+      taskService: {
+        list: vi.fn().mockResolvedValue([]),
+      },
+    };
+    const request = createHarness(services);
+
+    const response = await request("GET", "/api/tasks?search=milk&status=pending");
+
+    expect(response.status).toBe(200);
+    expect(response.json).toEqual([]);
+    expect(services.taskService.list).toHaveBeenCalledWith({ search: "milk", status: "pending" });
+  });
+
+  it("rejects invalid bulk IDs before calling the service", async () => {
+    const services = {
+      taskService: {
+        completeMany: vi.fn(),
+      },
+    };
+    const request = createHarness(services);
+
+    const response = await request("POST", "/api/tasks/bulk/complete", { ids: [null] });
+
+    expect(response.status).toBe(400);
+    expect(response.json).toMatchObject({ error: "Invalid task IDs" });
+    expect(services.taskService.completeMany).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid PATCH payloads before calling update", async () => {
+    const services = {
+      taskService: {
+        update: vi.fn(),
+      },
+    };
+    const request = createHarness(services);
+
+    const response = await request("PATCH", "/api/tasks/task-1", { priority: "urgent" });
+
+    expect(response.status).toBe(400);
+    expect(response.json).toMatchObject({ error: "Validation failed" });
+    expect(services.taskService.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid relation payloads before calling addRelation", async () => {
+    const services = {
+      taskService: {
+        addRelation: vi.fn(),
+      },
+    };
+    const request = createHarness(services);
+
+    const response = await request("POST", "/api/tasks/task-1/relations", {
+      relatedTaskId: "",
+      type: "blocks",
+    });
+
+    expect(response.status).toBe(400);
+    expect(response.json).toMatchObject({ error: "Invalid relation payload" });
+    expect(services.taskService.addRelation).not.toHaveBeenCalled();
+  });
+});

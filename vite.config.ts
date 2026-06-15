@@ -96,6 +96,7 @@ export default defineConfig(({ command }) => ({
     format: "es",
   },
   build: {
+    target: "es2022",
     modulePreload: {
       resolveDependencies: (_filename, deps, { hostType }) => {
         if (hostType !== "html") {

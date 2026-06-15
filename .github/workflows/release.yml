@@ -80,6 +80,8 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
+      - run: pnpm audit --prod --audit-level low
+      - run: pnpm audit --audit-level low
       - run: pnpm lint
       - run: pnpm format:check
       - run: pnpm docs:check

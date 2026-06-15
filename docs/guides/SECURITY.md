@@ -220,7 +220,8 @@ Junban uses a minimal dependency set. Each dependency was chosen intentionally:
 
 - **Lock file committed**: `pnpm-lock.yaml` is committed to ensure reproducible installs
 - **No post-install scripts**: Dependencies with install scripts are reviewed
-- **Regular audits**: CI enforces `pnpm audit --prod --audit-level low`; full dev-dependency and Rust/Tauri audits are reviewed during release and security work, and Dependabot tracks Cargo updates
+- **Regular audits**: CI enforces production and full `pnpm audit --audit-level low`; Rust/Tauri audits are reviewed during release and security work, and Dependabot tracks Cargo updates
+- **Tracked upstream residuals**: `glib` GHSA-wrw7-89jp-8q8g remains in the Linux Tauri GTK/WebKit stack through `tauri -> wry -> gtk 0.18 -> glib 0.18`; `gtk` requires `glib ^0.18`, so this cannot be overridden safely in Junban until Tauri/gtk-rs move to a patched binding line
 - **Minimal production deps**: Dev tools are devDependencies, not bundled
 
 ## Reporting Vulnerabilities

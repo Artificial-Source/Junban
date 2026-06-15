@@ -34,8 +34,8 @@ ctx.addEventListener("message", async (e: MessageEvent<KokoroWorkerRequest>) => 
 
   if (msg.type === "load") {
     try {
-      const { KokoroTTS } = await import("kokoro-js");
-      ttsInstance = (await KokoroTTS.from_pretrained(msg.modelId, {
+      const kokoro = await import("kokoro-js");
+      ttsInstance = (await kokoro.KokoroTTS.from_pretrained(msg.modelId, {
         device: "wasm",
         progress_callback: (event: { status: string; progress?: number }) => {
           if (event.status === "progress" && typeof event.progress === "number") {

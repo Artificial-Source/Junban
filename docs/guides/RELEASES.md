@@ -59,11 +59,11 @@ This guide describes how ASF Junban desktop releases, in-app updates, changelog 
 ## CI/CD Flow
 
 - `CI` runs on pushes to `developer` and `main`, on pull requests targeting those branches, and on manual dispatch.
-- The required quality gate is `Lint, Typecheck & Test`, which installs from the lockfile, runs the production `pnpm audit`, then runs lint, formatting, docs, typecheck, and unit tests.
+- The required quality gate is `Lint, Typecheck & Test`, which installs from the lockfile, runs production and full `pnpm audit`, then runs lint, formatting, docs, typecheck, and unit tests.
 - `Build Web App` runs after the quality gate to catch production build breaks before merge and to satisfy the branch-protection `Build Web App` status context.
 - Dependabot tracks pnpm-managed JavaScript packages, GitHub Actions, and Cargo updates on a weekly schedule.
 - `Release` can run from a pushed tag or manual dispatch, but it only proceeds when the tag resolves to a commit already present on `main`.
-- `Release` now also verifies package metadata still says `Junban` and confirms the draft release includes installer assets plus `latest.json` before publishing.
+- `Release` repeats the JavaScript dependency audits, verifies package metadata still says `Junban`, and confirms the draft release includes installer assets plus `latest.json` before publishing.
 
 ## Current Limits
 

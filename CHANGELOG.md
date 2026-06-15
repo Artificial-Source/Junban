@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.12] — 2026-06-15
+
 ### Added
 
 - Added a copyable in-app diagnostics log in Settings -> About and error boundaries so users can share captured frontend errors in bug reports.
@@ -14,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- macOS release builds now require Apple signing/notarization secrets and verify generated app bundles with `codesign` and `spctl` before publishing.
+- macOS release builds no longer require Apple Developer signing/notarization while Junban is self-distributed for local use.
+- Renamed the desktop bundle display name to `Junban` so macOS Command-Tab shows the product name without the ASF prefix.
 
 ### Fixed
 
@@ -82,3 +85,4 @@ First stable public release after extensive sprint work, broad test coverage, an
 
 [1.0.0]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.0
 [1.0.11]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.11
+[1.0.12]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.12

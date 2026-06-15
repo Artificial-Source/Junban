@@ -5,12 +5,14 @@ This guide describes how ASF Junban desktop releases, in-app updates, changelog 
 ## What Ships to Users
 
 - Desktop installers are published on the GitHub Releases page.
+- The packaged desktop app display name is `Junban`; existing local data remains under the historical `AppData/ASF Junban/junban.db` path.
 - A CLI tarball named `junban-cli.tgz` is published on the same release for terminal-only installs.
 - Tauri update metadata is served from `releases/latest/download/latest.json`.
 - The desktop app checks that metadata from `Settings -> About`.
 - When an update is available, the app can download, install, and relaunch itself.
 - Release builds merge `src-tauri/tauri.release.conf.json` to generate updater artifacts; local `pnpm tauri:build` does not require updater signing keys.
-- The release workflow now fails if package metadata still uses pre-Junban branding, if `latest.json` or `junban-cli.tgz` is missing from the draft release, or if macOS signing/notarization verification fails.
+- The release workflow now fails if package metadata still uses pre-Junban branding or if `latest.json` or `junban-cli.tgz` is missing from the draft release.
+- Apple Developer signing/notarization is currently disabled for macOS releases; DMGs are intended for local/self use and may show Gatekeeper warnings.
 
 ## Where User Data Lives
 
@@ -47,7 +49,7 @@ This guide describes how ASF Junban desktop releases, in-app updates, changelog 
 3. Open a release-prep PR into `developer`, or commit directly to `developer` for maintainer-owned release prep.
 4. Tag the merged `developer` commit as `v<version>`.
 5. Push the tag so GitHub Actions builds installers, updater metadata, and the CLI tarball.
-6. Let the release workflow verify the tagged commit branding metadata, macOS signatures/notarization, and the uploaded draft assets.
+6. Let the release workflow verify the tagged commit branding metadata and the uploaded draft assets.
 7. Review the draft GitHub release before publishing.
 
 ## Branch Roles
@@ -65,7 +67,7 @@ This guide describes how ASF Junban desktop releases, in-app updates, changelog 
 - Dependabot tracks pnpm-managed JavaScript packages, GitHub Actions, and Cargo updates on a weekly schedule.
 - `Release` can run from a pushed tag or manual dispatch, but it only proceeds when the tag resolves to a commit already present on `developer`.
 - `Release` repeats the JavaScript dependency audits, verifies package metadata still says `Junban`, builds and smoke-tests `junban-cli.tgz`, and confirms the draft release includes installer assets, `latest.json`, and the CLI tarball before publishing.
-- macOS release jobs require `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, and `APPLE_TEAM_ID`; the generated `.app` bundles are checked with `codesign --verify --deep --strict` and `spctl --assess` before the draft can publish.
+- macOS release jobs do not currently require Apple Developer credentials. Re-enable signing/notarization before public distribution beyond local/self use.
 
 ## Current Limits
 

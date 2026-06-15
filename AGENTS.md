@@ -44,7 +44,7 @@ Junban is a local-first task manager with:
 | Work on MCP                        | `src/mcp/`, `docs/backend/MCP.md`                                                |
 | Work on CLI                        | `src/cli/`, `docs/backend/CLI.md`                                                |
 | Understand release/setup/security  | `docs/guides/RELEASES.md`, `docs/guides/SETUP.md`, `docs/guides/SECURITY.md`     |
-| Check roadmap or internal planning | `docs/planning/ROADMAP.md`, `docs/development/`                                  |
+| Check roadmap or internal planning | `docs/planning/ROADMAP.md`                                                       |
 
 ## Top-Level Layout
 
@@ -154,9 +154,11 @@ Minimum ownership map:
 - `src/ui/views/**` -> `docs/frontend/VIEWS.md`
 - `src/ui/context/**` -> `docs/frontend/CONTEXT.md`
 - `src/ui/hooks/**` -> `docs/frontend/HOOKS.md`
+- `src/ui/shortcuts.ts`, shortcut hooks/settings -> `docs/frontend/SHORTCUTS.md`
 - `src/ui/themes/**` -> `docs/frontend/THEMES.md`
 - `src/ui/api/**` -> `docs/frontend/API_LAYER.md`
 - `src/core/**` -> `docs/backend/CORE.md`
+- `src/utils/**`, `src/config/**` -> `docs/backend/UTILS.md`
 - `src/db/**` -> `docs/backend/DATABASE.md`
 - `src/storage/**` -> `docs/backend/STORAGE.md`
 - `src/parser/**` -> `docs/backend/PARSER.md`
@@ -164,7 +166,7 @@ Minimum ownership map:
 - `src/ai/voice/**` -> `docs/backend/VOICE.md`
 - `src/mcp/**` -> `docs/backend/MCP.md`
 - `src/plugins/**` internals -> `docs/backend/PLUGINS.md`
-- Plugin author API changes -> `docs/plugins/API.md` and `docs/plugins/EXAMPLES.md`
+- Plugin author API changes -> `docs/plugins/README.md`, `docs/plugins/API.md`, and `docs/plugins/EXAMPLES.md`
 - `src/cli/**` -> `docs/backend/CLI.md`
 - Cross-cutting architecture/workflow changes -> `docs/guides/ARCHITECTURE.md`, `docs/planning/ROADMAP.md`, `CLAUDE.md`
 

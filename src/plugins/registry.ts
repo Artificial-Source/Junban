@@ -11,6 +11,9 @@ const RegistryEntry = z.object({
   downloadUrl: z.string().url().optional(),
   tags: z.array(z.string()),
   minJunbanVersion: z.string(),
+  icon: z.string().optional(),
+  downloads: z.number().optional(),
+  longDescription: z.string().optional(),
 });
 
 const _RegistrySchema = z.object({

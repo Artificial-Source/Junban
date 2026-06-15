@@ -196,9 +196,9 @@
   - `builtinPluginIds?: Set<string>` -- restricts navigation-slot views to built-in plugins
   - `savedFilters?: Array<{ id, name, query, color? }>` -- saved filter entries
   - `selectedFilterId?: string | null`
-- **Key Dependencies:** `lucide-react`, `core/types.js`, `api/index.js` (PanelInfo, ViewInfo)
+- **Key Dependencies:** `lucide-react`, `core/types.js`, `api/index.js` (PanelInfo, ViewInfo), `ProjectIcon.tsx`
 - **Used By:** `App.tsx`
-- **Notes:** The core sidebar stays intentionally lean by default: built-in nav items cover Inbox, Today, Upcoming, and Filters & Labels. Advanced built-in experiences like Calendar, Stats, Someday, Completed, Cancelled, Matrix, and Quick Wins now appear only when their built-in plugin is enabled. Plugin views are grouped by slot via `useMemo`: `navigation` views render inline after built-in nav items (restricted to built-in plugins), `tools` views render in a collapsible "Tools" section between My Projects and Workspace, and `workspace` views render in the bottom Workspace section alongside AI Chat and Settings. Emoji plugin icons are handled alongside Lucide component icons. Collapsed mode shows only icons with hover tooltips (`CollapsedTooltip` internal component). Badge counts on Inbox and Today items. Project items show a mini progress bar (w-12 h-1) showing completed/total task ratio alongside the pending count. Old "Plugin Panels" and "Custom Views" sections were removed in favor of slot-based rendering.
+- **Notes:** The core sidebar stays intentionally lean by default: built-in nav items cover Inbox, Today, Upcoming, and Filters & Labels. Advanced built-in experiences like Calendar, Stats, Someday, Completed, Cancelled, Matrix, and Quick Wins now appear only when their built-in plugin is enabled. Plugin views are grouped by slot via `useMemo`: `navigation` views render inline after built-in nav items (restricted to built-in plugins), `tools` views render in a collapsible "Tools" section between My Projects and Workspace, and `workspace` views render in the bottom Workspace section alongside AI Chat and Settings. Emoji plugin icons are handled alongside Lucide component icons. Project icons use `ProjectIcon.tsx`, so known string tokens such as `rocket`, `briefcase`, and `home` render as Lucide icons while custom emoji still render as text. Collapsed mode shows only icons with hover tooltips (`CollapsedTooltip` internal component). Badge counts on Inbox and Today items. Project items show a mini progress bar (w-12 h-1) showing completed/total task ratio alongside the pending count. Old "Plugin Panels" and "Custom Views" sections were removed in favor of slot-based rendering.
 
 ---
 
@@ -447,7 +447,7 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
   - `args: string` -- JSON string of tool arguments
 - **Key Dependencies:** None (self-contained)
 - **Used By:** `MessageBubble.tsx`
-- **Notes:** `TOOL_META` maps 21 tool names to emoji + verb pairs (e.g., `create_task` -> "Creating", `analyze_workload` -> "Analyzing workload"). Falls back to the tool name with underscores replaced by spaces for unknown tools. Parses args JSON to extract contextual labels: shows task title if available, search query, or status filter.
+- **Notes:** `TOOL_META` maps known tool names to emoji + verb pairs (e.g., `create_task` -> "Creating", `analyze_workload` -> "Analyzing workload"). Falls back to the tool name with underscores replaced by spaces for unknown tools. Parses args JSON to extract contextual labels: shows task title if available, search query, or status filter.
 
 ---
 
@@ -705,6 +705,18 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
 - **Key Dependencies:** `lucide-react` (X, Check icons), `DEFAULT_PROJECT_COLORS` from `config/defaults.js`
 - **Used By:** `App.tsx`
 - **Notes:** Name has 120 character limit with counter. Emoji input limited to 2 characters. 8 preset colors with check mark on selected. Blue selected by default. Auto-focuses name input on open. Closes on Escape or backdrop click.
+
+---
+
+### ProjectIcon.tsx
+
+- **Path:** `src/ui/components/ProjectIcon.tsx`
+- **Purpose:** Shared project icon renderer. Converts known project icon string tokens to Lucide icons, falls back to custom emoji/text, and renders a color dot when no icon is set.
+- **Key Exports:** `ProjectIcon`
+- **Props:** `icon`, `color`, optional sizing/class props
+- **Key Dependencies:** `lucide-react`
+- **Used By:** `ProjectTree.tsx`, `ProjectHeader.tsx`
+- **Notes:** Supports common tokens like `rocket`, `briefcase`, `work`, `home`, `personal`, `folder`, `calendar`, `star`, `heart`, `users`, and `zap`.
 
 ---
 

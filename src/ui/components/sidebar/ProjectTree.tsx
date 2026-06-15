@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import type { Project } from "../../../core/types.js";
+import { ProjectIcon } from "../ProjectIcon.js";
 import { CollapsedTooltip } from "./SidebarPrimitives.js";
 
 interface ProjectTreeProps {
@@ -127,11 +128,12 @@ export function ProjectButton({
             : "text-on-surface-secondary hover:bg-surface-tertiary hover:text-on-surface"
         }`}
       >
-        {project.icon ? (
-          <span className="text-base leading-none">{project.icon}</span>
-        ) : (
-          <div className="w-3 h-3 rounded-full" style={{ backgroundColor: project.color }} />
-        )}
+        <ProjectIcon
+          icon={project.icon}
+          color={project.color}
+          size={16}
+          fallbackClassName="h-3 w-3 rounded-full"
+        />
         <CollapsedTooltip visible={collapsed} label={project.name} />
       </button>
     );
@@ -147,17 +149,7 @@ export function ProjectButton({
           : "text-on-surface-secondary hover:bg-surface-tertiary hover:text-on-surface"
       }`}
     >
-      {project.icon ? (
-        <span aria-hidden="true" className="flex-shrink-0 text-base leading-none">
-          {project.icon}
-        </span>
-      ) : (
-        <span
-          aria-hidden="true"
-          className="w-2.5 h-2.5 rounded-full flex-shrink-0"
-          style={{ backgroundColor: project.color }}
-        />
-      )}
+      <ProjectIcon icon={project.icon} color={project.color} />
       <span className="flex-1 truncate">{project.name}</span>
       {totalCount > 0 && (
         <div className="flex items-center gap-2 flex-shrink-0">

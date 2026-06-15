@@ -257,6 +257,8 @@ Two files support community plugin distribution:
 - `registry.ts` for reading/searching the plugin registry metadata
 - `installer.ts` for downloading and installing plugin archives
 
+`sources.json` is the curated local registry seed. It may be empty, and entries should only be added when their repository and download URL are live.
+
 Install/download URLs are validated with the same shared outbound URL policy used by plugin runtime networking. For installs, HTTPS is required, local/internal destinations are rejected, and redirect responses are blocked.
 
 Both the Hono server routes and the Vite dev middleware use the same shared policy helpers so plugin approval, toggle, settings, install, and timeblocking RPC behavior stay aligned across dev and production paths.
@@ -265,7 +267,7 @@ This keeps discovery metadata separate from installation and runtime activation 
 
 ## Sandbox
 
-`src/plugins/sandbox.ts` provides runtime isolation for **community** plugins.
+`src/plugins/sandbox.ts` provides a restricted runtime for **community** plugins. It is not an OS-level isolation boundary for hostile code.
 
 Current behavior:
 
@@ -281,7 +283,7 @@ Current behavior:
 
 Built-in extensions remain trusted and use the host loader path.
 
-Permission checks in `createPluginAPI()` are still required. The sandbox is an additional boundary, not a replacement for capability gating.
+Permission checks in `createPluginAPI()` are still required. The restricted VM path reduces accidental access, but it is not a replacement for capability gating or trusted-source review.
 
 ### Sandbox mechanics that matter when editing it
 

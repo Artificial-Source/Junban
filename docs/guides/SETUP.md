@@ -30,7 +30,7 @@ Rust and Tauri system libraries are only needed if you want to build the desktop
 ### 1. Clone the Repository
 
 ```bash
-git clone https://github.com/Artificial-Source-Foundation/Junban.git
+git clone https://github.com/Artificial-Source/Junban.git
 cd Junban
 ```
 
@@ -41,6 +41,8 @@ corepack enable
 corepack prepare pnpm@10.29.1 --activate
 pnpm install
 ```
+
+This repository is pnpm-first. Use `pnpm`, `pnpm exec`, and `pnpm dlx` for local commands so scripts run against the locked dependency graph.
 
 ### 3. Configure Environment
 
@@ -232,7 +234,7 @@ await client.connect(transport);
 await client.callTool({ name: "create_task", arguments: { title: "Hello from MCP" } });
 ```
 
-See [MCP documentation](../backend/MCP.md) for the full reference (34 tools, 8 resources, 3 prompts).
+See [MCP documentation](../backend/MCP.md) for the full tool, resource, and prompt reference.
 
 ## Building the Desktop App (Optional)
 
@@ -262,7 +264,7 @@ Place plugin directories in `plugins/`:
 plugins/
 └── my-plugin/
     ├── manifest.json
-    └── index.ts
+    └── index.mjs
 ```
 
 Restart the dev server. The plugin appears in Settings > Extensions.
@@ -286,18 +288,16 @@ Create `plugins/my-plugin/manifest.json`:
   "version": "1.0.0",
   "author": "Your Name",
   "description": "Does something cool",
-  "main": "index.ts",
+  "main": "index.mjs",
   "minJunbanVersion": "1.0.0",
   "permissions": ["commands"]
 }
 ```
 
-Create `plugins/my-plugin/index.ts`:
+Create `plugins/my-plugin/index.mjs`:
 
-```typescript
-import { Plugin } from "@asf-junban/plugin-api";
-
-export default class MyPlugin extends Plugin {
+```javascript
+export default class MyPlugin {
   async onLoad() {
     this.app.commands.register({
       id: "my-plugin:hello",
@@ -309,6 +309,8 @@ export default class MyPlugin extends Plugin {
   async onUnload() {}
 }
 ```
+
+You can also scaffold the same structure with `pnpm plugin:create my-plugin`.
 
 ## Troubleshooting
 

@@ -25,7 +25,7 @@ export function SidebarHeader({
             <img
               src="/images/logo.svg"
               alt="Junban logo"
-              className="h-7 w-7 shrink-0 rounded-md ring-1 ring-border/60 bg-surface object-contain p-1 dark:invert"
+              className="h-7 w-7 shrink-0 rounded-md ring-1 ring-border/60 bg-white object-contain p-1"
             />
             <h2 className="text-base font-bold text-on-surface tracking-tight">Junban</h2>
           </div>
@@ -33,7 +33,7 @@ export function SidebarHeader({
           <img
             src="/images/logo.svg"
             alt="Junban logo"
-            className="h-7 w-7 shrink-0 rounded-md ring-1 ring-border/60 bg-surface object-contain p-1 dark:invert"
+            className="h-7 w-7 shrink-0 rounded-md ring-1 ring-border/60 bg-white object-contain p-1"
           />
         )}
         {onToggleCollapsed && !collapsed && (

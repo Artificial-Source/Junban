@@ -206,8 +206,6 @@ Tests use `InMemoryTransport` from the MCP SDK to create a linked server/client 
 | `tests/mcp/resources.test.ts`        | 14    | All 6 static resources + 2 templates, empty/populated data, not-found errors                     |
 | `tests/mcp/prompts.test.ts`          | 7     | All 3 prompts, argument handling, defaults, well-formed messages                                 |
 
-**Total:** 40 tests
-
 ---
 
 ## Key Design Decisions

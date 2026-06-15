@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="public/images/logo-192.png" alt="Junban logo" width="80" />
+<img src="public/images/logo.svg" alt="Junban logo" width="80" />
 
 # ASF Junban
 
@@ -11,7 +11,7 @@ and private by default because your data stays on your machine.
 No accounts. No tracking. No mandatory cloud.
 
 <p>
-  <a href="https://github.com/Artificial-Source-Foundation/Junban">Home</a> &nbsp;&middot;&nbsp;
+  <a href="https://github.com/Artificial-Source/Junban">Home</a> &nbsp;&middot;&nbsp;
   <a href="docs/guides/SETUP.md">Setup</a> &nbsp;&middot;&nbsp;
   <a href="docs/guides/ARCHITECTURE.md">Architecture</a> &nbsp;&middot;&nbsp;
   <a href="docs/guides/RELEASES.md">Releases</a> &nbsp;&middot;&nbsp;
@@ -19,54 +19,48 @@ No accounts. No tracking. No mandatory cloud.
   <a href="docs/planning/ROADMAP.md">Roadmap</a>
 </p>
 
-[![CI](https://github.com/Artificial-Source-Foundation/Junban/actions/workflows/ci.yml/badge.svg)](https://github.com/Artificial-Source-Foundation/Junban/actions/workflows/ci.yml)
+[![CI](https://github.com/Artificial-Source/Junban/actions/workflows/ci.yml/badge.svg)](https://github.com/Artificial-Source/Junban/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![GitHub stars](https://img.shields.io/github/stars/Artificial-Source-Foundation/Junban?style=social)](https://github.com/Artificial-Source-Foundation/Junban/stargazers)
+[![GitHub stars](https://img.shields.io/github/stars/Artificial-Source/Junban?style=social)](https://github.com/Artificial-Source/Junban/stargazers)
 
-An open-source project by the [AI Strategic Forum (ASF)](https://github.com/Artificial-Source-Foundation) community.
+An open-source project by the [AI Strategic Forum (ASF)](https://github.com/Artificial-Source) community.
 
-<br />
+</div>
+
+---
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/today-dark.png" />
-  <source media="(prefers-color-scheme: light)" srcset="screenshots/today-light.png" />
-  <img src="screenshots/today-light.png" alt="Junban - Today view" width="720" />
+  <img src="screenshots/today-light.png" alt="Junban Today view showing release tasks, priorities, projects, and tags" width="100%" />
 </picture>
 
-</div>
-
-<br />
-
 <details>
-<summary><strong>More screenshots</strong></summary>
+<summary>More screenshots</summary>
 
-<br />
-
-<div align="center">
-
-|                               Inbox (light)                               |                              Inbox (dark)                               |
-| :-----------------------------------------------------------------------: | :---------------------------------------------------------------------: |
-| <img src="screenshots/inbox-light.png" alt="Inbox - light" width="400" /> | <img src="screenshots/inbox-dark.png" alt="Inbox - dark" width="400" /> |
-
-|                                Upcoming                                |                                Calendar                                |
-| :--------------------------------------------------------------------: | :--------------------------------------------------------------------: |
-| <img src="screenshots/upcoming-dark.png" alt="Upcoming" width="400" /> | <img src="screenshots/calendar-dark.png" alt="Calendar" width="400" /> |
-
-|                         Eisenhower Matrix                          |                                   Command Palette                                    |
-| :----------------------------------------------------------------: | :----------------------------------------------------------------------------------: |
-| <img src="screenshots/matrix-dark.png" alt="Matrix" width="400" /> | <img src="screenshots/command-palette-dark.png" alt="Command Palette" width="400" /> |
-
-|                                 Task Detail                                  |                                Settings                                |
-| :--------------------------------------------------------------------------: | :--------------------------------------------------------------------: |
-| <img src="screenshots/task-detail-dark.png" alt="Task Detail" width="400" /> | <img src="screenshots/settings-dark.png" alt="Settings" width="400" /> |
-
-<img src="screenshots/stats-dark.png" alt="Stats dashboard" width="720" />
-
-</div>
+<table>
+  <tr>
+    <td width="50%"><img src="screenshots/inbox-light.png" alt="Junban Inbox in light mode" width="100%" /></td>
+    <td width="50%"><img src="screenshots/inbox-dark.png" alt="Junban Inbox in dark mode" width="100%" /></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="screenshots/upcoming-dark.png" alt="Junban Upcoming view in dark mode" width="100%" /></td>
+    <td width="50%"><img src="screenshots/calendar-dark.png" alt="Junban Calendar week view in dark mode" width="100%" /></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="screenshots/matrix-dark.png" alt="Junban Matrix view in dark mode" width="100%" /></td>
+    <td width="50%"><img src="screenshots/stats-dark.png" alt="Junban productivity stats in dark mode" width="100%" /></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="screenshots/task-detail-dark.png" alt="Junban task detail dialog in dark mode" width="100%" /></td>
+    <td width="50%"><img src="screenshots/settings-dark.png" alt="Junban settings appearance tab in dark mode" width="100%" /></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="screenshots/command-palette-dark.png" alt="Junban command palette in dark mode" width="100%" /></td>
+    <td width="50%"><img src="screenshots/today-dark.png" alt="Junban Today view in dark mode" width="100%" /></td>
+  </tr>
+</table>
 
 </details>
-
----
 
 ## Install
 
@@ -74,7 +68,7 @@ An open-source project by the [AI Strategic Forum (ASF)](https://github.com/Arti
 
 Download the latest desktop release here:
 
-<https://github.com/Artificial-Source-Foundation/Junban/releases/latest>
+<https://github.com/Artificial-Source/Junban/releases/latest>
 
 Pick the file for your platform:
 
@@ -97,12 +91,12 @@ Linux terminal download with the GitHub CLI:
 ```bash
 # Debian/Ubuntu (.deb)
 mkdir -p junban-release
-gh release download --repo Artificial-Source-Foundation/Junban --pattern '*amd64.deb' --dir junban-release --clobber
+gh release download --repo Artificial-Source/Junban --pattern '*amd64.deb' --dir junban-release --clobber
 sudo apt install ./junban-release/*amd64.deb
 
 # Portable (.AppImage)
 mkdir -p junban-release
-gh release download --repo Artificial-Source-Foundation/Junban --pattern '*amd64.AppImage' --dir junban-release --clobber
+gh release download --repo Artificial-Source/Junban --pattern '*amd64.AppImage' --dir junban-release --clobber
 chmod +x ./junban-release/*amd64.AppImage
 ./junban-release/*amd64.AppImage
 ```
@@ -114,7 +108,7 @@ If you do not use `gh`, download the same asset from the release page in your br
 The source installer is for Linux users who want to build from a checkout instead of using a release asset:
 
 ```bash
-git clone https://github.com/Artificial-Source-Foundation/Junban.git
+git clone https://github.com/Artificial-Source/Junban.git
 cd Junban
 chmod +x install.sh uninstall.sh
 ./install.sh --desktop
@@ -169,7 +163,7 @@ Current built-in providers include browser, hosted, and local model paths. See `
 Junban has an Obsidian-style plugin system with:
 
 - Manifest-based discovery
-- Sandboxed execution
+- Restricted plugin runtime
 - Permission-gated APIs
 - Commands, views, panels, settings, and AI extension points
 
@@ -189,12 +183,12 @@ Plugin author docs:
 
 See `docs/guides/SETUP.md` for the full setup guide.
 
-Prerequisites: Node.js 22+, pnpm 10+, Git, and native build tools for Node packages. Desktop builds also require Rust and Tauri system libraries.
+Prerequisites: Node.js 22+, pnpm 10+, Git, and native build tools for Node packages. Desktop builds also require Rust and Tauri system libraries. This repository is pnpm-first: use `pnpm`, `pnpm exec`, and `pnpm dlx` for local commands.
 
 Quick start:
 
 ```bash
-git clone https://github.com/Artificial-Source-Foundation/Junban.git
+git clone https://github.com/Artificial-Source/Junban.git
 cd Junban
 corepack enable
 corepack prepare pnpm@10.29.1 --activate

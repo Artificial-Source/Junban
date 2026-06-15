@@ -84,6 +84,13 @@ describe("Project", () => {
     expect(screen.getByText("🚀")).toBeTruthy();
   });
 
+  it("renders named project icon tokens as icons instead of text", () => {
+    const project = makeProject({ icon: "rocket" });
+    const { container } = render(<Project {...defaultProps} project={project} />);
+    expect(container.querySelector("svg")).toBeTruthy();
+    expect(screen.queryByText("rocket")).toBeNull();
+  });
+
   it("filters tasks to only this project's pending tasks", () => {
     const tasks = [
       makeTask({ id: "t1", title: "In project", projectId: "proj-1", status: "pending" }),

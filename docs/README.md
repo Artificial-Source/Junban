@@ -35,9 +35,11 @@ docs/
 | `src/ui/views/**`                               | `docs/frontend/VIEWS.md`                                                        |
 | `src/ui/context/**`                             | `docs/frontend/CONTEXT.md`                                                      |
 | `src/ui/hooks/**`                               | `docs/frontend/HOOKS.md`                                                        |
+| `src/ui/shortcuts.ts`, shortcut hooks/settings  | `docs/frontend/SHORTCUTS.md`                                                    |
 | `src/ui/themes/**` or design tokens             | `docs/frontend/THEMES.md`                                                       |
 | `src/ui/api/**`                                 | `docs/frontend/API_LAYER.md`                                                    |
 | `src/core/**`                                   | `docs/backend/CORE.md`                                                          |
+| `src/utils/**`, `src/config/**`                 | `docs/backend/UTILS.md`                                                         |
 | `src/db/**`                                     | `docs/backend/DATABASE.md`                                                      |
 | `src/storage/**`                                | `docs/backend/STORAGE.md`                                                       |
 | `src/parser/**`                                 | `docs/backend/PARSER.md`                                                        |

@@ -189,12 +189,12 @@ Full browser-based client (requires Junban Sync).
 - SQLite + Markdown dual storage backends
 - Large React surface area across reusable components, views, hooks, and contexts
 - AI assistant with multiple providers, built-in tools, OAuth support, and chat persistence
-- Voice I/O: 8 adapters (STT/TTS), VAD, Web Workers, voice call mode
+- Voice I/O: STT/TTS adapters, VAD, Web Workers, voice call mode
 - Plugin system with sandboxing, permissions, lifecycle, registry
 - Timeblocking plugin: day/week views, DnD, recurrence, AI auto-scheduling
 - Motivation engine: Eat the Frog, Dopamine Menu, Task Jar, Framer Motion animations
 - MCP server with tool, resource, and prompt support for external agent integration
-- CLI companion with 5 commands
+- CLI companion with core task commands
 - Tauri desktop app scaffold + auto-updater + global quick capture
 - CI/CD pipeline (GitHub Actions) + Husky pre-commit hooks + Dependabot
 - DevOps: graceful shutdown, uncaught exception handlers, `.nvmrc`, security policy

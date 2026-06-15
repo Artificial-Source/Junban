@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.0.0] — 2026-02-28
 
-First stable public release. 37 sprints, 1930+ tests, 251 features shipped.
+First stable public release after extensive sprint work, broad test coverage, and a large feature set.
 
 ### Added
 
@@ -30,17 +30,17 @@ First stable public release. 37 sprints, 1930+ tests, 251 features shipped.
 - **Natural language input** — `buy milk tomorrow 3pm p1 #groceries +shopping` parsed via chrono-node + custom grammar
 - **Project & tag system** — project sections, tag colors, filtering by any combination
 - **Dual storage backends** — SQLite (default, via Drizzle ORM) and Markdown files with YAML frontmatter, sharing the same `IStorage` interface
-- **AI assistant** — sidebar chat with 34 built-in tools: task/project/tag CRUD, reminders, task breakdown, duplicate detection, overcommitment checks, pattern analysis, workload detection, smart organization, energy-based scheduling, daily planning, productivity stats
-- **8 LLM providers** — OpenAI, Anthropic, OpenRouter, Ollama, LM Studio, and OpenAI-compatible; pluggable pipeline with middleware (retry, timeout)
-- **Voice I/O** — 8 adapters across 6 providers: Browser Speech API, Groq (Whisper STT + PlayAI TTS), Inworld AI TTS, Whisper local STT, Kokoro local TTS (Web Worker), Piper local TTS
+- **AI assistant** — sidebar chat with built-in tools for task/project/tag CRUD, reminders, task breakdown, duplicate detection, overcommitment checks, pattern analysis, workload detection, smart organization, energy-based scheduling, daily planning, productivity stats
+- **LLM providers** — OpenAI, Anthropic, OpenRouter, Ollama, LM Studio, and OpenAI-compatible; pluggable pipeline with middleware (retry, timeout)
+- **Voice I/O** — adapters for Browser Speech API, Groq (Whisper STT + PlayAI TTS), Inworld AI TTS, Whisper local STT, Kokoro local TTS (Web Worker), Piper local TTS
 - **Voice call mode** — hands-free AI conversation with VAD (voice activity detection), smart endpoint detection, grace period buffering
 - **Plugin system** — Obsidian-style: manifest validation, sandboxed execution, lifecycle hooks, command/panel/view registration, per-plugin settings and storage, community registry
 - **Built-in Pomodoro plugin** — example plugin demonstrating the full API
-- **MCP server** — 34 tools, 8 resources, 3 prompts exposed over stdio for Claude Desktop and custom AI agents
+- **MCP server** — tools, resources, and prompts exposed over stdio for Claude Desktop and custom AI agents
 - **CLI companion** — `junban add`, `junban list`, `junban done`, `junban edit`, `junban delete`
 - **Views** — Inbox, Today, Upcoming, Project, Board (Kanban), Calendar (month/week/day/agenda), Eisenhower Matrix, Stats dashboard, Completed, Cancelled, Someday, Filters & Labels, individual task pages
 - **UI features** — command palette (Ctrl+K), global search, keyboard-first navigation, drag-and-drop reordering, bulk operations, focus mode, responsive mobile UI (bottom nav, drawer, FAB), markdown descriptions
-- **Settings** — 10 tabs: general, appearance, features, AI, voice, plugins, templates, keyboard shortcuts, data, about
+- **Settings** — tabs for general preferences, appearance, features, AI, voice, plugins, templates, keyboard shortcuts, data, and about
 - **Themes** — light, dark, Nord; CSS design token system with custom theme support
 - **Sound effects** — Web Audio API feedback for task create/complete/delete/reminder with per-event toggles
 - **Undo/redo** — full stack for task mutations with UI integration
@@ -63,4 +63,4 @@ First stable public release. 37 sprints, 1930+ tests, 251 features shipped.
 - Voice call mode prevents duplicate auto-speak via `voiceCallActiveRef`
 - Markdown backend sorts YAML frontmatter keys alphabetically for git-friendly diffs
 
-[1.0.0]: https://github.com/Artificial-Source-Foundation/Junban/releases/tag/v1.0.0
+[1.0.0]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.0

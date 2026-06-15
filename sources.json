@@ -1,64 +1,6 @@
 {
-  "$schema": "./plugin-registry.schema.json",
   "version": 1,
   "description": "ASF Junban community plugin registry",
-  "lastUpdated": "2026-02-13",
-  "plugins": [
-    {
-      "id": "junban-kanban",
-      "name": "Kanban Board",
-      "description": "Kanban-style board view for tasks with drag-and-drop columns.",
-      "author": "ASF",
-      "version": "0.1.0",
-      "repository": "https://github.com/Artificial-Source-Foundation/junban-plugin-kanban",
-      "downloadUrl": "https://github.com/Artificial-Source-Foundation/junban-plugin-kanban/releases/latest/download/plugin.tar.gz",
-      "tags": ["view", "kanban", "productivity"],
-      "minJunbanVersion": "1.0.0",
-      "icon": "📋",
-      "downloads": 0,
-      "longDescription": "Adds a fully interactive Kanban board view to Junban. Organize tasks into customizable columns (e.g. To Do, In Progress, Done) with drag-and-drop support. Perfect for visual thinkers who prefer board-style workflows over traditional lists."
-    },
-    {
-      "id": "junban-calendar",
-      "name": "Calendar View",
-      "description": "Monthly/weekly calendar view showing tasks by due date.",
-      "author": "ASF",
-      "version": "0.1.0",
-      "repository": "https://github.com/Artificial-Source-Foundation/junban-plugin-calendar",
-      "downloadUrl": "https://github.com/Artificial-Source-Foundation/junban-plugin-calendar/releases/latest/download/plugin.tar.gz",
-      "tags": ["view", "calendar"],
-      "minJunbanVersion": "1.0.0",
-      "icon": "📅",
-      "downloads": 0,
-      "longDescription": "Visualize your tasks on a monthly or weekly calendar. See deadlines at a glance, drag tasks to reschedule them, and plan your week ahead. Supports color-coded projects and priority indicators."
-    },
-    {
-      "id": "junban-time-tracking",
-      "name": "Time Tracking",
-      "description": "Track time spent on tasks with start/stop timer and daily reports.",
-      "author": "ASF",
-      "version": "0.1.0",
-      "repository": "https://github.com/Artificial-Source-Foundation/junban-plugin-time-tracking",
-      "downloadUrl": "https://github.com/Artificial-Source-Foundation/junban-plugin-time-tracking/releases/latest/download/plugin.tar.gz",
-      "tags": ["productivity", "tracking"],
-      "minJunbanVersion": "1.0.0",
-      "icon": "⏱️",
-      "downloads": 0,
-      "longDescription": "Built-in time tracking for any task. Start and stop timers with one click, view daily and weekly time reports, and understand where your time goes. All data stays local — no external services required."
-    },
-    {
-      "id": "junban-git-sync",
-      "name": "Git Sync",
-      "description": "Sync task data via Git for version control and multi-device access.",
-      "author": "ASF",
-      "version": "0.1.0",
-      "repository": "https://github.com/Artificial-Source-Foundation/junban-plugin-git-sync",
-      "downloadUrl": "https://github.com/Artificial-Source-Foundation/junban-plugin-git-sync/releases/latest/download/plugin.tar.gz",
-      "tags": ["sync", "git"],
-      "minJunbanVersion": "1.0.0",
-      "icon": "🔄",
-      "downloads": 0,
-      "longDescription": "Keep your tasks in sync across multiple devices using Git. Automatically commits and pushes changes to a Git repository of your choice. Supports conflict resolution and works with any Git hosting provider (GitHub, GitLab, etc.)."
-    }
-  ]
+  "lastUpdated": "2026-06-13",
+  "plugins": []
 }

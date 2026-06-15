@@ -36,7 +36,7 @@ Plugins are the best way to add features without modifying core code:
 
 1. Build your plugin following the [Plugin API](../plugins/API.md) reference
 2. Test it locally in the `plugins/` directory
-3. Publish it to npm or a Git repository
+3. Publish it to a JavaScript package registry or a Git repository
 4. Submit a PR to add it to `sources.json` (the community plugin registry)
 
 See [Plugin Registry Submission](#plugin-registry-submission) below.
@@ -91,9 +91,11 @@ Use this mapping:
 - `src/ui/views/**` -> `docs/frontend/VIEWS.md`
 - `src/ui/context/**` -> `docs/frontend/CONTEXT.md`
 - `src/ui/hooks/**` -> `docs/frontend/HOOKS.md`
+- `src/ui/shortcuts.ts`, shortcut hooks/settings -> `docs/frontend/SHORTCUTS.md`
 - `src/ui/themes/**` -> `docs/frontend/THEMES.md`
 - `src/ui/api/**` -> `docs/frontend/API_LAYER.md`
 - `src/core/**` -> `docs/backend/CORE.md`
+- `src/utils/**`, `src/config/**` -> `docs/backend/UTILS.md`
 - `src/db/**` -> `docs/backend/DATABASE.md`
 - `src/storage/**` -> `docs/backend/STORAGE.md`
 - `src/parser/**` -> `docs/backend/PARSER.md`
@@ -101,7 +103,7 @@ Use this mapping:
 - `src/ai/voice/**` -> `docs/backend/VOICE.md`
 - `src/mcp/**` -> `docs/backend/MCP.md`
 - `src/plugins/**` internals -> `docs/backend/PLUGINS.md`
-- plugin author API changes -> `docs/plugins/API.md` and `docs/plugins/EXAMPLES.md`
+- plugin author API changes -> `docs/plugins/README.md`, `docs/plugins/API.md`, and `docs/plugins/EXAMPLES.md`
 - `src/cli/**` -> `docs/backend/CLI.md`
 - architecture, deployment shape, roadmap status -> `docs/guides/ARCHITECTURE.md`, `docs/planning/ROADMAP.md`, and `CLAUDE.md` if contributor workflow changes
 
@@ -186,12 +188,13 @@ describe("parseTask", () => {
 
 To add your plugin to the community registry:
 
-1. **Publish your plugin** to npm or a public Git repository
+1. **Publish your plugin** to a JavaScript package registry or a public Git repository
 2. **Ensure your plugin has**:
-   - A valid `manifest.json`
-   - A README with description, installation, and usage
-   - No bundled dependencies that duplicate Junban's (React, etc.)
-   - Tested on the latest Junban version
+    - A valid `manifest.json`
+    - A README with description, installation, and usage
+    - Live repository and download URLs
+    - No bundled dependencies that duplicate Junban's (React, etc.)
+    - Tested on the latest Junban version
 3. **Submit a PR** that adds your plugin to `sources.json`:
 
 ```json
@@ -202,8 +205,11 @@ To add your plugin to the community registry:
   "author": "Your Name",
   "version": "1.0.0",
   "repository": "https://github.com/you/junban-plugin-name",
+  "downloadUrl": "https://github.com/you/junban-plugin-name/releases/latest/download/plugin.tar.gz",
   "tags": ["relevant", "tags"],
-  "minJunbanVersion": "1.0.0"
+  "minJunbanVersion": "1.0.0",
+  "icon": "plugin",
+  "longDescription": "A longer description of what your plugin does."
 }
 ```
 

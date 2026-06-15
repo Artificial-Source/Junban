@@ -28,6 +28,8 @@ vi.mock("../../../src/ui/context/SettingsContext.js", () => ({
 vi.mock("lucide-react", () => {
   const icon = (name: string) => (props: any) => <svg data-testid={`${name}-icon`} {...props} />;
   return {
+    Briefcase: icon("briefcase"),
+    Calendar: icon("calendar"),
     Inbox: icon("inbox"),
     CalendarDays: icon("calendar-days"),
     CalendarRange: icon("calendar-range"),
@@ -47,6 +49,7 @@ vi.mock("lucide-react", () => {
     Lightbulb: icon("lightbulb"),
     Grid2x2: icon("grid2x2"),
     Filter: icon("filter"),
+    Folder: icon("folder"),
     EyeOff: icon("eye-off"),
     Eye: icon("eye"),
     RotateCcw: icon("rotate-ccw"),
@@ -56,6 +59,8 @@ vi.mock("lucide-react", () => {
     Link: icon("link"),
     Heart: icon("heart"),
     GripVertical: icon("grip-vertical"),
+    Rocket: icon("rocket"),
+    Users: icon("users"),
     Zap: icon("zap"),
   };
 });
@@ -182,6 +187,22 @@ describe("Sidebar", () => {
     render(<Sidebar {...defaultProps} projects={projects} />);
     expect(screen.getByText("Work")).toBeTruthy();
     expect(screen.getByText("Personal")).toBeTruthy();
+  });
+
+  it("renders named project icons as icons instead of raw text", () => {
+    const projects = [
+      makeProject({ id: "p1", name: "Launch", icon: "rocket" }),
+      makeProject({ id: "p2", name: "Work", icon: "briefcase" }),
+      makeProject({ id: "p3", name: "Personal", icon: "home" }),
+    ];
+    render(<Sidebar {...defaultProps} projects={projects} />);
+
+    expect(screen.getByTestId("rocket-icon")).toBeTruthy();
+    expect(screen.getByTestId("briefcase-icon")).toBeTruthy();
+    expect(screen.getByTestId("home-icon")).toBeTruthy();
+    expect(screen.queryByText("rocket")).toBeNull();
+    expect(screen.queryByText("briefcase")).toBeNull();
+    expect(screen.queryByText("home")).toBeNull();
   });
 
   it("shows project task counts when provided", () => {

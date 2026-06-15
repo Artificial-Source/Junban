@@ -46,7 +46,7 @@ describe("AboutTab", () => {
 
   it("renders app name and version", async () => {
     await renderAboutTab();
-    expect(screen.getByText(/ASF Junban/)).toBeDefined();
+    expect(screen.getByText(/ASF Junban/, { selector: "p" })).toBeDefined();
     expect(screen.getByText("v1.0.0")).toBeDefined();
   });
 
@@ -90,6 +90,12 @@ describe("AboutTab", () => {
   it("renders system info after loading", async () => {
     await renderAboutTab();
     expect(screen.getByText("SQLite")).toBeDefined();
+  });
+
+  it("renders copyable error logs", async () => {
+    await renderAboutTab();
+    expect(screen.getByText("Error Logs")).toBeDefined();
+    expect(screen.getByRole("textbox", { name: "Error log output" })).toBeDefined();
   });
 
   it("renders footer with ASF mention", async () => {

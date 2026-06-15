@@ -248,9 +248,19 @@ export function AppLayout({
             {loading && tasks.length === 0 ? (
               <ViewSkeleton view={currentView} />
             ) : error ? (
-              <p role="alert" className="text-error">
-                Error: {error}
-              </p>
+              <div role="alert" className="rounded-lg border border-error/30 bg-error/5 p-4">
+                <p className="text-sm font-medium text-error">Error: {error}</p>
+                <p className="mt-1 text-sm text-on-surface-secondary">
+                  The error has been captured in this session's diagnostics log.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => handleOpenSettingsTab("about")}
+                  className="mt-3 px-3 py-1.5 text-sm border border-border rounded-lg text-on-surface-secondary hover:bg-surface-secondary transition-colors"
+                >
+                  Open Error Logs
+                </button>
+              </div>
             ) : (
               <ErrorBoundary
                 key={`${currentView}-${selectedProjectId ?? ""}-${selectedPluginViewId ?? ""}`}

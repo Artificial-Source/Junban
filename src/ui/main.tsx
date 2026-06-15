@@ -4,6 +4,7 @@ import { App } from "./App.js";
 import "./index.css";
 import "./themes/manager.js"; // Initialize theme before render
 import { beginNamedPerfSpan, markPerf } from "../utils/perf.js";
+import { installGlobalErrorHandlers } from "./errors/error-log.js";
 
 const QuickCapture = lazy(() =>
   import("./views/QuickCapture.js").then((module) => ({ default: module.QuickCapture })),
@@ -14,6 +15,7 @@ const isQuickCapture = window.location.pathname === "/quick-capture";
 
 beginNamedPerfSpan("junban:startup");
 markPerf("junban:main-entry");
+installGlobalErrorHandlers();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

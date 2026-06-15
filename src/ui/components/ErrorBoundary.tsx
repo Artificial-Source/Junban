@@ -1,6 +1,7 @@
 import React from "react";
 import { AlertTriangle } from "lucide-react";
 import { createLogger } from "../../utils/logger.js";
+import { copyTextToClipboard, formatErrorLog, recordError } from "../errors/error-log.js";
 
 const log = createLogger("ui");
 
@@ -12,19 +13,23 @@ interface ErrorBoundaryProps {
 interface ErrorBoundaryState {
   hasError: boolean;
   error: Error | null;
+  copied: boolean;
 }
 
 export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
   constructor(props: ErrorBoundaryProps) {
     super(props);
-    this.state = { hasError: false, error: null };
+    this.state = { hasError: false, error: null, copied: false };
   }
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    return { hasError: true, error };
+    return { hasError: true, error, copied: false };
   }
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
+    recordError("react.error-boundary", error, {
+      componentStack: errorInfo.componentStack ?? undefined,
+    });
     log.error("ErrorBoundary caught an error", {
       error: error.message,
       componentStack: errorInfo.componentStack ?? undefined,
@@ -32,7 +37,16 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   }
 
   handleReset = () => {
-    this.setState({ hasError: false, error: null });
+    this.setState({ hasError: false, error: null, copied: false });
+  };
+
+  handleCopyLog = async () => {
+    try {
+      await copyTextToClipboard(formatErrorLog());
+      this.setState({ copied: true });
+    } catch {
+      this.setState({ copied: false });
+    }
   };
 
   render() {
@@ -48,12 +62,20 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
           <p className="text-sm text-on-surface-secondary mb-4">
             {this.state.error?.message ?? "An unexpected error occurred."}
           </p>
-          <button
-            onClick={this.handleReset}
-            className="px-4 py-2 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover transition-colors"
-          >
-            Try Again
-          </button>
+          <div className="flex flex-wrap justify-center gap-2">
+            <button
+              onClick={this.handleReset}
+              className="px-4 py-2 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover transition-colors"
+            >
+              Try Again
+            </button>
+            <button
+              onClick={() => void this.handleCopyLog()}
+              className="px-4 py-2 text-sm border border-border rounded-lg text-on-surface-secondary hover:bg-surface-secondary transition-colors"
+            >
+              {this.state.copied ? "Copied" : "Copy Error Log"}
+            </button>
+          </div>
         </div>
       );
     }

@@ -1,4 +1,5 @@
 import { isTauri } from "../../utils/tauri.js";
+import { recordError } from "../errors/error-log.js";
 
 export { isTauri };
 
@@ -161,14 +162,18 @@ function shouldAttachApiToken(input: RequestInfo | URL): boolean {
 
 export async function handleResponse<T>(res: Response): Promise<T> {
   if (!res.ok) {
-    throw await createApiError(res);
+    const error = await createApiError(res);
+    recordError("api.response", error, { status: res.status, url: res.url });
+    throw error;
   }
   return res.json() as Promise<T>;
 }
 
 export async function handleVoidResponse(res: Response): Promise<void> {
   if (!res.ok) {
-    throw await createApiError(res);
+    const error = await createApiError(res);
+    recordError("api.response", error, { status: res.status, url: res.url });
+    throw error;
   }
 }
 
@@ -185,18 +190,23 @@ async function createApiError(res: Response): Promise<ApiError> {
   return new ApiError(message, res.status, details, new Headers(res.headers));
 }
 
-export function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const token = getApiToken();
-  if (!token || !shouldAttachApiToken(input)) {
-    return init ? fetch(input, init) : fetch(input);
-  }
+  try {
+    if (!token || !shouldAttachApiToken(input)) {
+      return await (init ? fetch(input, init) : fetch(input));
+    }
 
-  const headers = new Headers(init?.headers);
-  if (!headers.has("Authorization")) {
-    headers.set("Authorization", `Bearer ${token}`);
-  }
+    const headers = new Headers(init?.headers);
+    if (!headers.has("Authorization")) {
+      headers.set("Authorization", `Bearer ${token}`);
+    }
 
-  return fetch(input, { ...init, headers });
+    return await fetch(input, { ...init, headers });
+  } catch (err) {
+    recordError("api.fetch", err, { url: getUrlString(input) });
+    throw err;
+  }
 }
 
 export async function testRemoteApiConnection(url: string, token: string): Promise<void> {

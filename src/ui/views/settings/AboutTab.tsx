@@ -3,9 +3,10 @@ import { ExternalLink, Bug, MessageSquarePlus } from "lucide-react";
 import { isTauri } from "../../../utils/tauri.js";
 import { APP_VERSION } from "../../../config/defaults.js";
 import { api } from "../../api/index.js";
+import { ErrorLogPanel } from "./ErrorLogPanel.js";
 
 const RELEASES_URL = "https://github.com/Artificial-Source/Junban/releases/latest";
-const CHANGELOG_URL = "https://github.com/Artificial-Source/Junban/blob/main/CHANGELOG.md";
+const CHANGELOG_URL = "https://github.com/Artificial-Source/Junban/blob/developer/CHANGELOG.md";
 
 interface PendingUpdate {
   version: string;
@@ -351,6 +352,8 @@ export function AboutTab() {
           </div>
         </div>
       )}
+
+      <ErrorLogPanel />
 
       {/* Feedback Links */}
       <div>

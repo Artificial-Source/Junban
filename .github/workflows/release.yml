@@ -185,6 +185,28 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
 
+      - name: Verify macOS signing secrets
+        if: matrix.platform == 'macos-latest'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          missing=()
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            if [ -z "${!name}" ]; then
+              missing+=("$name")
+            fi
+          done
+
+          if [ ${#missing[@]} -gt 0 ]; then
+            printf 'Missing required macOS signing/notarization secrets: %s\n' "${missing[*]}" >&2
+            exit 1
+          fi
+
       - run: pnpm install --frozen-lockfile
 
       - uses: tauri-apps/tauri-action@v0.5
@@ -192,20 +214,76 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          # macOS notarization (configure when Apple Developer account is available)
-          # APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          # APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          # APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          # APPLE_ID: ${{ secrets.APPLE_ID }}
-          # APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          # APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with:
           releaseId: ${{ needs.create-release.outputs.release_id }}
           args: ${{ matrix.args }}
 
+      - name: Verify macOS code signing and notarization
+        if: matrix.platform == 'macos-latest'
+        run: |
+          shopt -s nullglob
+          apps=(src-tauri/target/*/release/bundle/macos/*.app src-tauri/target/release/bundle/macos/*.app)
+          if [ ${#apps[@]} -eq 0 ]; then
+            echo "No macOS app bundles found for signing verification" >&2
+            exit 1
+          fi
+
+          for app in "${apps[@]}"; do
+            echo "Verifying $app"
+            codesign --verify --deep --strict --verbose=2 "$app"
+            spctl --assess --type execute --verbose=2 "$app"
+          done
+
+  build-cli-package:
+    name: Build CLI Package
+    needs: [verify-release, create-release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify-release.outputs.tag_sha }}
+
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:cli
+      - run: node dist-node/cli/index.js --help
+
+      - name: Pack and smoke-test CLI tarball
+        run: |
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
+          PACKAGE_TGZ=$(find "$RUNNER_TEMP" -maxdepth 1 -name 'asf-junban-*.tgz' -print -quit)
+          if [ -z "$PACKAGE_TGZ" ]; then
+            echo "npm pack did not produce an asf-junban tarball" >&2
+            exit 1
+          fi
+
+          cp "$PACKAGE_TGZ" "$RUNNER_TEMP/junban-cli.tgz"
+          npm install --global --prefix "$RUNNER_TEMP/junban-cli-smoke" "$RUNNER_TEMP/junban-cli.tgz"
+
+          PATH="$RUNNER_TEMP/junban-cli-smoke/bin:$PATH" junban --help
+          DB_PATH="$RUNNER_TEMP/junban-cli-smoke.db" STORAGE_MODE=sqlite PATH="$RUNNER_TEMP/junban-cli-smoke/bin:$PATH" junban list --json
+
+      - name: Upload CLI tarball
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload '${{ needs.verify-release.outputs.tag_name }}' "$RUNNER_TEMP/junban-cli.tgz" --clobber
+
   verify-release-assets:
     name: Verify Draft Release Assets
-    needs: [verify-release, create-release, build]
+    needs: [verify-release, create-release, build, build-cli-package]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -235,6 +313,11 @@ jobs:
               return;
             }
 
+            if (!assetNames.some((name) => name === "junban-cli.tgz")) {
+              core.setFailed("Draft release is missing junban-cli.tgz");
+              return;
+            }
+
             const platformAssetPatterns = [/\.deb$/i, /\.AppImage$/i, /\.dmg$/i, /\.msi$/i, /-setup\.exe$/i];
             const hasPlatformInstaller = assetNames.some((name) => platformAssetPatterns.some((pattern) => pattern.test(name)));
             if (!hasPlatformInstaller) {
@@ -242,7 +325,7 @@ jobs:
             }
 
   publish:
-    needs: [verify-release, create-release, build, verify-release-assets]
+    needs: [verify-release, create-release, build, build-cli-package, verify-release-assets]
     runs-on: ubuntu-latest
     permissions:
       contents: write

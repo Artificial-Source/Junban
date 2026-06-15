@@ -1,6 +1,6 @@
 # CLI Module Documentation
 
-The `src/cli/` directory implements the Junban CLI companion tool. It uses Commander.js for command registration and shares the same core services as the UI through the `bootstrap()` function.
+The `src/cli/` directory implements the Junban CLI companion tool. It uses Commander.js for command registration and shares the same core services as the UI through the `bootstrap()` function. Release builds also package the CLI as `junban-cli.tgz` for users who want the terminal client without installing the desktop app.
 
 ---
 
@@ -30,7 +30,7 @@ CLI Entry (index.ts)
 
 **Key Dependencies:** `commander`, `bootstrap()` from `src/bootstrap.ts`, `APP_VERSION` from `src/config/defaults.ts`
 
-**Used By:** Invoked directly via `pnpm cli`
+**Used By:** Invoked directly via `pnpm cli`, or through the packaged `junban` binary from the release tarball.
 
 **Registered Commands:**
 
@@ -39,6 +39,15 @@ CLI Entry (index.ts)
 - `junban done <id>` -- complete a task
 - `junban edit <id>` -- edit a task
 - `junban delete <id>` -- delete a task
+
+---
+
+## Packaging
+
+- `src/cli/index.ts` includes a Node shebang so the compiled entry can run as the `junban` binary.
+- `pnpm build:cli` compiles the CLI and its imported backend modules to `dist-node/` using `tsconfig.cli.json`, then copies database migrations for packaged use.
+- `package.json` exposes `bin.junban` at `dist-node/cli/index.js` and includes only `dist-node/` in npm pack output.
+- The release workflow builds, packs, installs, and smoke-tests `junban-cli.tgz` before uploading it to the GitHub release.
 
 ---
 

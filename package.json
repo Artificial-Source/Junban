@@ -23,6 +23,12 @@
     "mcp"
   ],
   "type": "module",
+  "bin": {
+    "junban": "./dist-node/cli/index.js"
+  },
+  "files": [
+    "dist-node"
+  ],
   "engines": {
     "node": ">=22.0.0"
   },
@@ -33,6 +39,7 @@
     "server": "node scripts/run-with-profile.mjs dev node --import tsx src/server.ts",
     "server:lan": "node scripts/run-with-profile.mjs dev API_HOST=0.0.0.0 node --import tsx src/server.ts",
     "build": "tsc && vite build",
+    "build:cli": "node scripts/build-cli.mjs",
     "start": "vite preview",
     "lint": "eslint src/ tests/",
     "lint:fix": "eslint src/ tests/ --fix",
@@ -55,6 +62,7 @@
     "release:prepare": "tsx scripts/prepare-release.ts",
     "release:tag": "git tag -a v$(node -p \"require('./package.json').version\") -m \"v$(node -p \"require('./package.json').version\")\" && git push origin v$(node -p \"require('./package.json').version\")",
     "plugin:create": "tsx scripts/create-plugin.ts",
+    "prepack": "pnpm build:cli",
     "prepare": "husky"
   },
   "dependencies": {

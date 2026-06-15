@@ -1,5 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
+import { clearErrorLog, getErrorLogEntries } from "../../../src/ui/errors/error-log.js";
 
 // Mock the API
 vi.mock("../../../src/ui/api/index.js", () => ({
@@ -11,6 +12,10 @@ vi.mock("../../../src/ui/api/index.js", () => ({
 
 import { PluginView, PluginErrorBoundary } from "../../../src/ui/views/PluginView.js";
 import type { ViewInfo } from "../../../src/ui/api/plugins.js";
+
+afterEach(() => {
+  clearErrorLog();
+});
 
 describe("PluginView", () => {
   beforeEach(() => {
@@ -58,6 +63,10 @@ describe("PluginView", () => {
     expect(screen.getByText("Plugin Error")).toBeDefined();
     expect(screen.getByText(/crashy-plugin/)).toBeDefined();
     expect(screen.getByText("Plugin crashed!")).toBeDefined();
+    expect(getErrorLogEntries()[0]).toMatchObject({
+      source: "plugin.crashy-plugin",
+      message: "Plugin crashed!",
+    });
 
     errorSpy.mockRestore();
   });
@@ -88,6 +97,10 @@ describe("PluginErrorBoundary", () => {
     expect(screen.getByText("Plugin Error")).toBeDefined();
     expect(screen.getByText(/bomb-plugin/)).toBeDefined();
     expect(screen.getByText("boom")).toBeDefined();
+    expect(getErrorLogEntries()[0]).toMatchObject({
+      source: "plugin.bomb-plugin",
+      message: "boom",
+    });
 
     errorSpy.mockRestore();
   });

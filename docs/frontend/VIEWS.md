@@ -230,6 +230,7 @@ Month navigation clamps to the last valid day in the target month when moving fr
 - The surrounding tab labels are intentionally product-facing: `AI`, `Voice`, `Extensions`, `Templates`, `Data`, and `About`.
 - First-run copy intentionally nudges users toward the `Minimal` preset, and `Templates` now sits later in the settings flow so it does not crowd the first-run essentials.
 - The `Data` tab includes storage information, per-device Server Connection controls for local-only vs remote Junban server mode, shared-backend/token warnings, and import/export tools.
+- The `About` tab includes system info and an in-memory Error Logs panel where users can copy captured diagnostics for support/debugging.
 
 It is responsible for:
 

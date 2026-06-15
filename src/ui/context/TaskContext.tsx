@@ -20,6 +20,7 @@ import {
   updateTask as updateTaskApi,
 } from "../api/tasks.js";
 import { endNamedPerfSpan, markPerf, measureAsync } from "../../utils/perf.js";
+import { getErrorMessage, recordError } from "../errors/error-log.js";
 
 interface TaskState {
   tasks: Task[];
@@ -91,6 +92,12 @@ interface TaskContextValue {
 
 const TaskContext = createContext<TaskContextValue | null>(null);
 
+function reportTaskError(source: string, err: unknown, prefix?: string): string {
+  recordError(source, err);
+  const message = getErrorMessage(err);
+  return prefix ? `${prefix}: ${message}` : message;
+}
+
 export function TaskProvider({ children }: { children: React.ReactNode }) {
   const [state, dispatch] = useReducer(taskReducer, {
     tasks: [],
@@ -112,7 +119,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
           endNamedPerfSpan("junban:startup", { taskCount: tasks.length });
         }
       } catch (err) {
-        dispatch({ type: "LOAD_ERROR", error: String(err) });
+        dispatch({ type: "LOAD_ERROR", error: reportTaskError("tasks.refresh", err) });
       }
     });
   }, []);
@@ -125,7 +132,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       } catch (err) {
         dispatch({
           type: "LOAD_ERROR",
-          error: `Failed to create task: ${err instanceof Error ? err.message : String(err)}`,
+          error: reportTaskError("tasks.create", err, "Failed to create task"),
         });
       }
     });
@@ -138,7 +145,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
     } catch (err) {
       dispatch({
         type: "LOAD_ERROR",
-        error: `Failed to update task: ${err instanceof Error ? err.message : String(err)}`,
+        error: reportTaskError("tasks.update", err, "Failed to update task"),
       });
     }
   }, []);
@@ -157,7 +164,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         } catch (err) {
           dispatch({
             type: "LOAD_ERROR",
-            error: `Failed to complete task: ${err instanceof Error ? err.message : String(err)}`,
+            error: reportTaskError("tasks.complete", err, "Failed to complete task"),
           });
         }
       });
@@ -172,7 +179,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
     } catch (err) {
       dispatch({
         type: "LOAD_ERROR",
-        error: `Failed to delete task: ${err instanceof Error ? err.message : String(err)}`,
+        error: reportTaskError("tasks.delete", err, "Failed to delete task"),
       });
     }
   }, []);
@@ -184,7 +191,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
     } catch (err) {
       dispatch({
         type: "LOAD_ERROR",
-        error: `Failed to restore task: ${err instanceof Error ? err.message : String(err)}`,
+        error: reportTaskError("tasks.restore", err, "Failed to restore task"),
       });
     }
   }, []);
@@ -202,7 +209,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       } catch (err) {
         dispatch({
           type: "LOAD_ERROR",
-          error: `Failed to complete tasks: ${err instanceof Error ? err.message : String(err)}`,
+          error: reportTaskError("tasks.completeMany", err, "Failed to complete tasks"),
         });
       }
     },
@@ -216,7 +223,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
     } catch (err) {
       dispatch({
         type: "LOAD_ERROR",
-        error: `Failed to delete tasks: ${err instanceof Error ? err.message : String(err)}`,
+        error: reportTaskError("tasks.deleteMany", err, "Failed to delete tasks"),
       });
     }
   }, []);
@@ -228,7 +235,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
     } catch (err) {
       dispatch({
         type: "LOAD_ERROR",
-        error: `Failed to update tasks: ${err instanceof Error ? err.message : String(err)}`,
+        error: reportTaskError("tasks.updateMany", err, "Failed to update tasks"),
       });
     }
   }, []);

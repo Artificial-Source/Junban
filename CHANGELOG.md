@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Added a copyable in-app diagnostics log in Settings -> About and error boundaries so users can share captured frontend errors in bug reports.
+- Restored CLI tarball packaging with `pnpm build:cli`, npm `bin` metadata, and a required `junban-cli.tgz` release asset.
+
+### Changed
+
+- macOS release builds now require Apple signing/notarization secrets and verify generated app bundles with `codesign` and `spctl` before publishing.
+
+### Fixed
+
+- Fixed packaged Tauri runtime detection by recognizing Tauri v2 globals, preventing self-contained desktop builds from falling back to browser `/api` fetches.
+- Fixed macOS window close behavior so closing the main window hides it in the background and reopening from the Dock restores focus.
+
 ## [1.0.11] — 2026-06-15
 
 ### Added

@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import { Command } from "commander";
 import { bootstrap } from "../bootstrap.js";
 import { APP_VERSION } from "../config/defaults.js";

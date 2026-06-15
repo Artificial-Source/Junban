@@ -109,8 +109,7 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 ### `tauri.ts`
 
 **Path:** `src/utils/tauri.ts`
-**Lines:** 6
-**Purpose:** Detects whether the app is running inside a Tauri WebView by checking for the `__TAURI__` global.
+**Purpose:** Detects whether the app is running inside a Tauri WebView by checking Tauri v2's `globalThis.isTauri` flag plus legacy `__TAURI__` and `__TAURI_INTERNALS__` globals.
 
 **Key Exports:**
 

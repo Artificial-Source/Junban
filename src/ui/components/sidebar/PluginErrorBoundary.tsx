@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { recordError } from "../../errors/error-log.js";
 
 interface PluginErrorBoundaryProps {
   pluginId: string;
@@ -24,6 +25,9 @@ export class PluginErrorBoundary extends Component<
   }
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
+    recordError(`plugin.${this.props.pluginId}`, error, {
+      componentStack: info.componentStack,
+    });
     console.error(`Plugin "${this.props.pluginId}" crashed:`, error, info.componentStack);
   }
 

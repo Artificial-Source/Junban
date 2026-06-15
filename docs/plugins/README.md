@@ -24,7 +24,7 @@ This section is the fastest way for developers and AI agents to understand how t
 - `this.app` is always present. Missing permissions throw clear runtime errors instead of giving you `undefined` APIs.
 - `settings` is for user-facing configuration. `storage` is for plugin-owned state.
 - Commands, views, panels, and status-bar items are removed automatically on unload.
-- Community plugins are sandboxed and must be self-contained JavaScript modules.
+- Community plugins run in a restricted runtime and must be self-contained JavaScript modules.
 
 ## Built-in Vs Community Plugins
 

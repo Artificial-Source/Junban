@@ -220,7 +220,7 @@ Junban uses a minimal dependency set. Each dependency was chosen intentionally:
 
 - **Lock file committed**: `pnpm-lock.yaml` is committed to ensure reproducible installs
 - **No post-install scripts**: Dependencies with install scripts are reviewed
-- **Regular audits**: run `pnpm audit` and Rust/Tauri dependency audits during release and security work; CI gating should be added before claiming automated audit enforcement
+- **Regular audits**: CI enforces `pnpm audit --prod --audit-level low`; full dev-dependency and Rust/Tauri audits are reviewed during release and security work, and Dependabot tracks Cargo updates
 - **Minimal production deps**: Dev tools are devDependencies, not bundled
 
 ## Reporting Vulnerabilities

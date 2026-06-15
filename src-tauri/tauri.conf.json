@@ -63,7 +63,7 @@
   "plugins": {
     "updater": {
       "endpoints": [
-        "https://github.com/Artificial-Source-Foundation/Junban/releases/latest/download/latest.json"
+        "https://github.com/Artificial-Source/Junban/releases/latest/download/latest.json"
       ],
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE3NzQ3QUYyQkZCNjhENTYKUldSV2piYS84bnAwcHpEMFVNSEplM2JXWk0vVlBqOC90WWF1NCsyQWRNbk8vUGNyY21DbkhDMVYK"
     }

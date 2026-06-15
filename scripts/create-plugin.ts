@@ -90,7 +90,7 @@ function indexTemplate(id: string, displayName: string): string {
  *   this.settings.set() — write plugin settings
  */
 export default class ${className} {
-  async onLoad(): Promise<void> {
+  async onLoad() {
     // Register a sample command accessible from the Command Palette
     this.app.commands.register({
       id: "${id}:hello",
@@ -103,7 +103,7 @@ export default class ${className} {
     console.log("[${id}] Plugin loaded.");
   }
 
-  async onUnload(): Promise<void> {
+  async onUnload() {
     // Clean up any resources (listeners, timers, etc.)
     console.log("[${id}] Plugin unloaded.");
   }

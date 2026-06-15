@@ -56,8 +56,8 @@ describe("MarkdownMessage", () => {
   });
 
   it("renders inline code", () => {
-    render(<MarkdownMessage content="Use `npm install` to install" />);
-    expect(screen.getByText("npm install")).toBeDefined();
+    render(<MarkdownMessage content="Use `pnpm install` to install" />);
+    expect(screen.getByText("pnpm install")).toBeDefined();
   });
 
   it("renders headings", () => {

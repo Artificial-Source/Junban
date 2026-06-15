@@ -196,7 +196,7 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 | `DEFAULT_THEME` | `"light" \| "dark"` | `"light"` | Default UI theme |
 | `NLP_LOCALE` | string | `"en"` | NLP locale |
 | `PLUGIN_DIR` | string | `./plugins/` | Plugin directory path (must be non-empty; null bytes rejected) |
-| `PLUGIN_SANDBOX` | boolean | `true` | Enable plugin sandboxing |
+| `PLUGIN_SANDBOX` | boolean | `true` | Reserved compatibility flag; community plugins currently always use the restricted runtime |
 | `PLUGIN_REGISTRY_URL` | string | optional | Remote plugin registry URL |
 | `PLUGIN_MAX_SIZE_MB` | number | `10` | Max plugin archive size |
 | `CLI_OUTPUT_FORMAT` | `"text" \| "json"` | `"text"` | Default CLI output format |

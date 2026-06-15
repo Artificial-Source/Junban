@@ -21,9 +21,6 @@
     "fs:allow-remove",
     "fs:allow-rename",
     "fs:allow-read-dir",
-    "shell:allow-spawn",
-    "shell:allow-execute",
-    "shell:allow-kill",
     "updater:default",
     {
       "identifier": "fs:scope",

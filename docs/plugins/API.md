@@ -58,7 +58,7 @@ plugins/my-plugin/
 
 ### Runtime Isolation (Community Plugins)
 
-Community plugins run in a sandboxed VM context.
+Community plugins run in a restricted VM context. Treat community plugin code as trusted unless you have reviewed it; the current VM restrictions are not a substitute for OS-level isolation.
 
 What this means for plugin authors:
 
@@ -73,7 +73,7 @@ All supported capabilities should go through `this.app` (permission-gated Plugin
 
 ### Entry File
 
-```typescript
+```javascript
 export default class MyPlugin {
   async onLoad() {
     // Called when the plugin is activated.
@@ -406,8 +406,8 @@ async onUnload() {
 }
 
 // Use arrow functions so `this` is correctly bound:
-private handleCreate = (task: Task) => { /* ... */ };
-private handleComplete = (task: Task) => { /* ... */ };
+handleCreate = (task) => { /* ... */ };
+handleComplete = (task) => { /* ... */ };
 ```
 
 ### Available Events
@@ -583,7 +583,7 @@ UI IDs are plugin-scoped at registration time (`<pluginId>:<localId>`), so panel
 Settings are defined in `manifest.json` and shown in the Settings view (Settings > Extensions > Your Plugin). Plugins read their values at runtime:
 
 ```typescript
-const value = this.settings.get<number>("workMinutes"); // Returns the user's value or the manifest default
+const value = this.settings.get("workMinutes"); // Returns the user's value or the manifest default
 await this.settings.set("workMinutes", 30);             // Override the value
 ```
 
@@ -638,8 +638,8 @@ await this.app.storage.set("sessions-today", 3);
 await this.app.storage.set("history", [{ date: "2025-01-15", count: 8 }]);
 
 // Read
-const count = await this.app.storage.get<number>("sessions-today");    // 3 or null
-const history = await this.app.storage.get<object[]>("history");       // array or null
+const count = await this.app.storage.get("sessions-today");    // 3 or null
+const history = await this.app.storage.get("history");          // array or null
 
 // Delete
 await this.app.storage.delete("sessions-today");

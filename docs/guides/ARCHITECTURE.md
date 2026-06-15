@@ -241,7 +241,7 @@ Plugins are implemented through `src/plugins/` and loaded from the `plugins/` di
 Key pieces:
 
 - Manifest parsing and validation
-- Sandboxed execution
+- Restricted VM execution for community plugins
 - Permission-gated API surface
 - Command, UI, and settings registration
 - AI extension hooks where allowed
@@ -302,7 +302,7 @@ Chat UI or voice UI -> AI pipeline/provider -> tool registry -> core service -> 
 ### Plugin load path
 
 ```text
-Plugin discovery -> manifest validation -> sandbox setup -> permission-gated API injection -> onLoad
+Plugin discovery -> manifest validation -> restricted runtime setup -> permission-gated API injection -> onLoad
 ```
 
 ### MCP path

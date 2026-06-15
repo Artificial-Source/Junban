@@ -82,8 +82,8 @@ A status bar item that shows how many pending tasks you have, updated in real ti
 
 ```javascript
 export default class TaskCounterPlugin {
-  private count = 0;
-  private statusItem: { update: (data: { text?: string }) => void } | null = null;
+  count = 0;
+  statusItem = null;
 
   async onLoad() {
     // Get initial count
@@ -115,22 +115,22 @@ export default class TaskCounterPlugin {
   }
 
   // Arrow functions so `this` is correctly bound
-  private onTaskCreate = (_task) => {
+  onTaskCreate = (_task) => {
     this.count++;
     this.statusItem?.update({ text: `${this.count} pending` });
   };
 
-  private onTaskComplete = (_task) => {
+  onTaskComplete = (_task) => {
     this.count = Math.max(0, this.count - 1);
     this.statusItem?.update({ text: `${this.count} pending` });
   };
 
-  private onTaskUncomplete = (_task) => {
+  onTaskUncomplete = (_task) => {
     this.count++;
     this.statusItem?.update({ text: `${this.count} pending` });
   };
 
-  private onTaskDelete = (task) => {
+  onTaskDelete = (task) => {
     if (task.status === "pending") {
       this.count = Math.max(0, this.count - 1);
       this.statusItem?.update({ text: `${this.count} pending` });
@@ -198,7 +198,7 @@ export default class DailyDigestPlugin {
 
   async onUnload() {}
 
-  private buildDigest(): string {
+  buildDigest() {
     // Note: render() is synchronous, so we can't await here.
     // For async data, use a React component (contentType: "react") instead.
     const today = new Date().toLocaleDateString();
@@ -268,15 +268,15 @@ export default class TaskTaggerPlugin {
     });
 
     // Auto-tag on startup if enabled
-    if (this.settings.get<boolean>("autoTag")) {
+    if (this.settings.get("autoTag")) {
       await this.tagOverdueTasks();
     }
   }
 
   async onUnload() {}
 
-  private async tagOverdueTasks(): Promise<void> {
-    const tagName = this.settings.get<string>("overdueTag");
+  async tagOverdueTasks() {
+    const tagName = this.settings.get("overdueTag");
     const now = new Date().toISOString();
 
     // Get all pending tasks
@@ -382,20 +382,16 @@ A full plugin with a structured view, status bar, settings, storage, and command
 ### `plugins/pomodoro/index.mjs`
 
 ```javascript
-
-type TimerState = "idle" | "running" | "paused";
-type Phase = "work" | "break" | "longBreak";
-
 export default class PomodoroPlugin {
-  private state: TimerState = "idle";
-  private phase: Phase = "work";
-  private timeLeft = 0;
-  private session = 1;
-  private intervalId: ReturnType<typeof setInterval> | null = null;
-  private statusHandle: { update: (data: { text?: string }) => void } | null = null;
+  state = "idle";
+  phase = "work";
+  timeLeft = 0;
+  session = 1;
+  intervalId = null;
+  statusHandle = null;
 
   async onLoad() {
-    this.timeLeft = this.settings.get<number>("workMinutes") * 60;
+    this.timeLeft = this.settings.get("workMinutes") * 60;
 
     // Register commands
     this.app.commands.register({
@@ -434,7 +430,7 @@ export default class PomodoroPlugin {
     });
 
     // Track sessions in storage
-    const totalSessions = (await this.app.storage.get<number>("total-sessions")) ?? 0;
+    const totalSessions = (await this.app.storage.get("total-sessions")) ?? 0;
     console.log(`[Pomodoro] Total sessions completed: ${totalSessions}`);
   }
 
@@ -446,14 +442,14 @@ export default class PomodoroPlugin {
     this.statusHandle = null;
   }
 
-  private start() {
+  start() {
     if (this.state === "running") return;
     this.state = "running";
     this.intervalId = setInterval(() => this.tick(), 1000);
     this.updateStatus();
   }
 
-  private pause() {
+  pause() {
     if (this.state !== "running") return;
     this.state = "paused";
     if (this.intervalId) {
@@ -463,7 +459,7 @@ export default class PomodoroPlugin {
     this.updateStatus();
   }
 
-  private reset() {
+  reset() {
     if (this.intervalId) {
       clearInterval(this.intervalId);
       this.intervalId = null;
@@ -473,7 +469,7 @@ export default class PomodoroPlugin {
     this.updateStatus();
   }
 
-  private tick() {
+  tick() {
     this.timeLeft--;
     if (this.timeLeft <= 0) {
       this.advancePhase();
@@ -481,13 +477,13 @@ export default class PomodoroPlugin {
     this.updateStatus();
   }
 
-  private async advancePhase() {
+  async advancePhase() {
     if (this.phase === "work") {
       // Record completed session
-      const total = ((await this.app.storage.get<number>("total-sessions")) ?? 0) + 1;
+      const total = ((await this.app.storage.get("total-sessions")) ?? 0) + 1;
       await this.app.storage.set("total-sessions", total);
 
-      const sessionsBeforeLong = this.settings.get<number>("sessionsBeforeLongBreak");
+      const sessionsBeforeLong = this.settings.get("sessionsBeforeLongBreak");
       if (this.session >= sessionsBeforeLong) {
         this.phase = "longBreak";
         this.session = 1;
@@ -501,18 +497,18 @@ export default class PomodoroPlugin {
     this.timeLeft = this.getPhaseSeconds();
   }
 
-  private getPhaseSeconds(): number {
+  getPhaseSeconds() {
     switch (this.phase) {
       case "work":
-        return this.settings.get<number>("workMinutes") * 60;
+        return this.settings.get("workMinutes") * 60;
       case "break":
-        return this.settings.get<number>("breakMinutes") * 60;
+        return this.settings.get("breakMinutes") * 60;
       case "longBreak":
-        return this.settings.get<number>("longBreakMinutes") * 60;
+        return this.settings.get("longBreakMinutes") * 60;
     }
   }
 
-  private updateStatus() {
+  updateStatus() {
     const time = this.formatTime(this.timeLeft);
     if (this.state === "idle") {
       this.statusHandle?.update({ text: "Ready" });
@@ -523,13 +519,13 @@ export default class PomodoroPlugin {
     }
   }
 
-  private formatTime(seconds: number): string {
+  formatTime(seconds) {
     const m = Math.floor(seconds / 60);
     const s = seconds % 60;
     return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
   }
 
-  private getViewContent(): string {
+  getViewContent() {
     const time = this.formatTime(this.timeLeft);
     const phaseLabels = { work: "Work", break: "Break", longBreak: "Long Break" };
 
@@ -641,7 +637,7 @@ A plugin that uses manifest-defined settings to control its behavior. The settin
 
 ```javascript
 export default class FocusModePlugin {
-  private statusHandle: { update: (data: { text?: string }) => void } | null = null;
+  statusHandle = null;
 
   async onLoad() {
     this.app.commands.register({
@@ -650,7 +646,7 @@ export default class FocusModePlugin {
       callback: () => this.showFocusTasks(),
     });
 
-    if (this.settings.get<boolean>("showCount")) {
+    if (this.settings.get("showCount")) {
       this.statusHandle = this.app.ui.addStatusBarItem({
         id: "focus-count",
         text: "Focus: ...",
@@ -664,21 +660,21 @@ export default class FocusModePlugin {
     this.statusHandle = null;
   }
 
-  private async updateCount() {
+  async updateCount() {
     const tasks = await this.getFocusTasks();
     this.statusHandle?.update({ text: `Focus: ${tasks.length}` });
   }
 
-  private async getFocusTasks() {
-    const minPriority = Number(this.settings.get<string>("minPriority"));
-    const maxTasks = this.settings.get<number>("maxTasks");
+  async getFocusTasks() {
+    const minPriority = Number(this.settings.get("minPriority"));
+    const maxTasks = this.settings.get("maxTasks");
     const all = await this.app.tasks.list({ status: "pending" });
     return all
       .filter((t) => t.priority !== null && t.priority <= minPriority)
       .slice(0, maxTasks);
   }
 
-  private async showFocusTasks() {
+  async showFocusTasks() {
     const tasks = await this.getFocusTasks();
     console.log(`[FocusMode] ${tasks.length} focus tasks:`);
     for (const t of tasks) {
@@ -692,7 +688,7 @@ export default class FocusModePlugin {
 **What this teaches:**
 
 - Defining settings in `manifest.json` (select, boolean, number types)
-- Reading settings with `this.settings.get<T>(id)` at runtime
+- Reading settings with `this.settings.get(id)` at runtime
 - Settings are automatically rendered as a form in Settings > Extensions > Focus Mode
 
 **Permissions needed:**
@@ -740,7 +736,7 @@ export default class ProjectOverviewPlugin {
 
   async onUnload() {}
 
-  private buildView(): string {
+  buildView() {
     // render() is synchronous, so we build from cached/static data.
     // For dynamic data, fetch it in onLoad() or via a command and store it.
     return JSON.stringify({

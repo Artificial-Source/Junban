@@ -1,11 +1,27 @@
-#[cfg(target_os = "macos")]
 use tauri::Manager;
 
-#[cfg(target_os = "macos")]
 const MAIN_WINDOW_LABEL: &str = "main";
+
+fn show_main_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
 
 pub fn run() {
     tauri::Builder::default()
+        .on_tray_icon_event(|app, event| {
+            if matches!(
+                event,
+                tauri::tray::TrayIconEvent::Click {
+                    button_state: tauri::tray::MouseButtonState::Up,
+                    ..
+                }
+            ) {
+                show_main_window(app);
+            }
+        })
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -45,10 +61,7 @@ pub fn run() {
                     ..
                 } => {
                     if !has_visible_windows {
-                        if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
-                            let _ = window.show();
-                            let _ = window.set_focus();
-                        }
+                        show_main_window(app);
                     }
                 }
                 _ => {}

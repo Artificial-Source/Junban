@@ -25,6 +25,7 @@
     {
       "identifier": "fs:scope",
       "allow": [
+        { "path": "$APPDATA/ASF Junban" },
         { "path": "$APPDATA/ASF Junban/**" },
         { "path": "$DOCUMENT/**" },
         { "path": "$DOWNLOAD/**" }

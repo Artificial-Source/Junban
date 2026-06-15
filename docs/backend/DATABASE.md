@@ -246,7 +246,7 @@ Defined in `src/db/schema.ts` using Drizzle ORM. Fourteen tables:
 ### `persistence.ts`
 
 **Path:** `src/db/persistence.ts`
-**Purpose:** Tauri-specific file persistence for the sql.js database. Loads and saves the database binary to the Tauri AppData directory (`ASF Junban/junban.db`), distinguishes missing first-run files from read/corruption errors, and saves through temp/backup files plus rename to avoid clobbering the last good database on write failure.
+**Purpose:** Tauri-specific file persistence for the sql.js database. Loads and saves the database binary to the Tauri AppData directory (`ASF Junban/junban.db`), distinguishes missing first-run files from read/corruption errors, and saves through temp/backup files plus rename to avoid clobbering the last good database on write failure. The desktop filesystem capability must allow both the `AppData/ASF Junban` directory and its contents because startup checks the directory before reading `junban.db`.
 **Key Exports:**
 
 - `loadDbFile(): Promise<Uint8Array | null>`

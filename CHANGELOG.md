@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.13] — 2026-06-15
+
+### Added
+
+- Added a native desktop tray/menu-bar icon that restores the main Junban window after it has been hidden.
+
+### Fixed
+
+- Allowed the packaged Tauri app to access its historical `AppData/ASF Junban` directory itself, fixing the macOS `forbidden path` database startup error.
+
 ## [1.0.12] — 2026-06-15
 
 ### Added
@@ -86,3 +96,4 @@ First stable public release after extensive sprint work, broad test coverage, an
 [1.0.0]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.0
 [1.0.11]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.11
 [1.0.12]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.12
+[1.0.13]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.13

@@ -49,13 +49,13 @@ jobs:
       - name: Check out release tag
         run: git checkout '${{ steps.tag.outputs.tag_name }}'
 
-      - name: Ensure tag commit is on main
+      - name: Ensure tag commit is on developer
         id: commit
         run: |
           TAG_SHA=$(git rev-list -n 1 '${{ steps.tag.outputs.tag_name }}')
           echo "tag_sha=$TAG_SHA" >> "$GITHUB_OUTPUT"
-          if ! git branch -r --contains "$TAG_SHA" | grep -q 'origin/main$'; then
-            echo "Release tags must point to a commit that is already on origin/main" >&2
+          if ! git branch -r --contains "$TAG_SHA" | grep -q 'origin/developer$'; then
+            echo "Release tags must point to a commit that is already on origin/developer" >&2
             exit 1
           fi
 

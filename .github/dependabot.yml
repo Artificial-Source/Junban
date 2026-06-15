@@ -3,6 +3,7 @@ updates:
   # GitHub's JavaScript ecosystem key is required for pnpm-lock.yaml updates.
   - package-ecosystem: "npm"
     directory: "/"
+    target-branch: "developer"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -39,6 +40,7 @@ updates:
 
   - package-ecosystem: "github-actions"
     directory: "/"
+    target-branch: "developer"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -46,6 +48,7 @@ updates:
 
   - package-ecosystem: "cargo"
     directory: "/src-tauri"
+    target-branch: "developer"
     schedule:
       interval: "weekly"
       day: "monday"

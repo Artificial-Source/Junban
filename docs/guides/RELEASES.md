@@ -42,27 +42,27 @@ This guide describes how ASF Junban desktop releases, in-app updates, changelog 
 ## Release Flow
 
 1. Merge day-to-day work into `developer` until the release candidate is stable.
-2. Open a promotion PR from `developer` into `main`.
-3. Update versions with `pnpm release:prepare <version>` and move the relevant items from `Unreleased` into a new version section in `CHANGELOG.md` as part of that promotion.
-4. Merge the promotion PR into `main`.
-5. Tag the merged `main` commit as `v<version>`.
-6. Push the tag so GitHub Actions builds installers and updater metadata.
-7. Let the release workflow verify the tagged commit branding metadata and the uploaded draft assets.
-8. Review the draft GitHub release before publishing.
+2. Update versions with `pnpm release:prepare <version>` and move the relevant items from `Unreleased` into a new version section in `CHANGELOG.md`.
+3. Open a release-prep PR into `developer`, or commit directly to `developer` for maintainer-owned release prep.
+4. Tag the merged `developer` commit as `v<version>`.
+5. Push the tag so GitHub Actions builds installers and updater metadata.
+6. Let the release workflow verify the tagged commit branding metadata and the uploaded draft assets.
+7. Review the draft GitHub release before publishing.
 
 ## Branch Roles
 
-- `developer` is the integration branch for active work.
-- `main` is the production branch and the only branch that should receive release tags.
-- The release workflow fails if a `v*` tag does not point to a commit in `main` history.
+- `developer` is the default, integration, and release branch.
+- Feature, fix, docs, and dependency work should happen on short-lived branches opened as pull requests into `developer`.
+- The repository does not maintain a separate `main` branch.
+- The release workflow fails if a `v*` tag does not point to a commit in `developer` history.
 
 ## CI/CD Flow
 
-- `CI` runs on pushes to `developer` and `main`, on pull requests targeting those branches, and on manual dispatch.
+- `CI` runs on pushes to `developer`, on pull requests targeting `developer`, and on manual dispatch.
 - The required quality gate is `Lint, Typecheck & Test`, which installs from the lockfile, runs production and full `pnpm audit`, then runs lint, formatting, docs, typecheck, and unit tests.
 - `Build Web App` runs after the quality gate to catch production build breaks before merge and to satisfy the branch-protection `Build Web App` status context.
 - Dependabot tracks pnpm-managed JavaScript packages, GitHub Actions, and Cargo updates on a weekly schedule.
-- `Release` can run from a pushed tag or manual dispatch, but it only proceeds when the tag resolves to a commit already present on `main`.
+- `Release` can run from a pushed tag or manual dispatch, but it only proceeds when the tag resolves to a commit already present on `developer`.
 - `Release` repeats the JavaScript dependency audits, verifies package metadata still says `Junban`, and confirms the draft release includes installer assets plus `latest.json` before publishing.
 
 ## Current Limits

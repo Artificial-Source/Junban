@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.11] — 2026-06-15
+
 ### Added
 
 - **DevOps hardening** — graceful shutdown (SIGTERM/SIGINT) with plugin unload, uncaught exception handlers, Husky + lint-staged pre-commit hooks, `.nvmrc` for Node 22, Dependabot config, `.github/SECURITY.md` vulnerability reporting policy
@@ -17,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Switched the repository release model to tag releases directly from `developer`; feature and fix work now branches from and opens pull requests into `developer`.
 - Removed `.swarm/` audit artifacts and `.mcp.json` from git tracking
 - Updated all README screenshots to reflect current UI state
 
@@ -64,3 +67,4 @@ First stable public release after extensive sprint work, broad test coverage, an
 - Markdown backend sorts YAML frontmatter keys alphabetically for git-friendly diffs
 
 [1.0.0]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.0
+[1.0.11]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.11

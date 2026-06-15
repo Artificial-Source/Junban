@@ -47,12 +47,14 @@ See [Plugin Registry Submission](#plugin-registry-submission) below.
 
 | Branch          | Purpose               |
 | --------------- | --------------------- |
-| `main`          | Stable, deployable    |
+| `developer`     | Default integration and release branch |
 | `feat/<name>`   | New features          |
 | `fix/<name>`    | Bug fixes             |
 | `docs/<name>`   | Documentation changes |
 | `plugin/<name>` | Plugin system changes |
 | `test/<name>`   | Test additions        |
+
+Open pull requests against `developer`; releases are tagged from commits already merged there.
 
 ### Commits
 

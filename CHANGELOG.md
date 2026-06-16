@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.15] — 2026-06-16
+
+### Fixed
+
+- Marked the native desktop tray/menu-bar icon as a macOS template image so it remains visible in light and dark menu bars.
+
 ## [1.0.14] — 2026-06-16
 
 ### Fixed
@@ -104,3 +110,4 @@ First stable public release after extensive sprint work, broad test coverage, an
 [1.0.12]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.12
 [1.0.13]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.13
 [1.0.14]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.14
+[1.0.15]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.15

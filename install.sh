@@ -18,7 +18,7 @@ set -euo pipefail
 # To uninstall: ./uninstall.sh
 # ============================================================================
 
-VERSION="1.0.15"
+VERSION="1.0.16"
 
 # Colors
 RED='\033[0;31m'

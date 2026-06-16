@@ -200,7 +200,7 @@ Defined in `src/db/schema.ts` using Drizzle ORM. Fourteen tables:
 ### `client-web.ts`
 
 **Path:** `src/db/client-web.ts`
-**Purpose:** Creates an in-browser SQLite database using sql.js (WebAssembly). Used in web/Tauri WebView mode and runs `PRAGMA integrity_check` before accepting persisted bytes so corrupt databases fail closed instead of being overwritten by an empty replacement.
+**Purpose:** Creates an in-browser SQLite database using sql.js (WebAssembly). Used in web/Tauri WebView mode, resolves the sql.js WASM file through Vite's bundled asset URL, and runs `PRAGMA integrity_check` before accepting persisted bytes so corrupt databases fail closed instead of being overwritten by an empty replacement.
 **Key Exports:** `createWebDb(existingData?: Uint8Array): Promise<{ db, sqlite }>`
 **Key Dependencies:** `sql.js`, `drizzle-orm/sql-js`
 **Used By:** `src/bootstrap-web.ts`

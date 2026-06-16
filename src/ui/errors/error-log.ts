@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { APP_VERSION } from "../../config/defaults.js";
 import { isTauri } from "../../utils/tauri.js";
 
 export interface ErrorLogEntry {
@@ -96,6 +97,7 @@ export function formatErrorLog(): string {
   const lines = [
     "ASF Junban Error Log",
     `Generated: ${new Date().toISOString()}`,
+    `Version: ${APP_VERSION}`,
     `Runtime: ${isTauri() ? "Tauri" : "Browser"}`,
     `URL: ${typeof window === "undefined" ? "unknown" : window.location.href}`,
     `User agent: ${typeof navigator === "undefined" ? "unknown" : navigator.userAgent}`,

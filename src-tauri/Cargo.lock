@@ -58,7 +58,7 @@ dependencies = [
 
 [[package]]
 name = "asf-junban"
-version = "1.0.13"
+version = "1.0.14"
 dependencies = [
  "serde",
  "serde_json",

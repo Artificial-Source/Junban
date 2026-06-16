@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.14] — 2026-06-16
+
+### Fixed
+
+- Avoided probing the bare Tauri AppData directory during packaged startup so macOS filesystem scope checks only touch the database file path.
+
 ## [1.0.13] — 2026-06-15
 
 ### Added
@@ -97,3 +103,4 @@ First stable public release after extensive sprint work, broad test coverage, an
 [1.0.11]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.11
 [1.0.12]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.12
 [1.0.13]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.13
+[1.0.14]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.14

@@ -25,6 +25,7 @@ describe("error log", () => {
 
     const output = formatErrorLog();
     expect(output).toContain("ASF Junban Error Log");
+    expect(output).toContain("Version: ");
     expect(output).toContain("Runtime: Browser");
     expect(output).toContain("test.source");
     expect(output).toContain('"route": "today"');

@@ -19,9 +19,6 @@ const DB_BACKUP_PATH = `${DB_DIR}/${DB_BACKUP_FILE}`;
 
 export async function loadDbFile(): Promise<Uint8Array | null> {
   try {
-    const dirExists = await exists(DB_DIR, { baseDir: BaseDirectory.AppData });
-    if (!dirExists) return null;
-
     const fileExists = await exists(DB_PATH, { baseDir: BaseDirectory.AppData });
     if (!fileExists) return null;
 

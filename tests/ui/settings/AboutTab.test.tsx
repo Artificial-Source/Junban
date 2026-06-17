@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { clearErrorLog, getErrorLogEntries } from "../../../src/ui/errors/error-log.js";
+
+const tauriMock = vi.hoisted(() => ({ isTauri: false }));
+const updaterMock = vi.hoisted(() => ({ check: vi.fn(), relaunch: vi.fn() }));
 
 vi.mock("lucide-react", () => ({
   ExternalLink: (props: any) => <svg data-testid="external-link" {...props} />,
@@ -8,7 +12,15 @@ vi.mock("lucide-react", () => ({
 }));
 
 vi.mock("../../../src/utils/tauri.js", () => ({
-  isTauri: () => false,
+  isTauri: () => tauriMock.isTauri,
+}));
+
+vi.mock("@tauri-apps/plugin-updater", () => ({
+  check: (...args: any[]) => updaterMock.check(...args),
+}));
+
+vi.mock("@tauri-apps/plugin-process", () => ({
+  relaunch: (...args: any[]) => updaterMock.relaunch(...args),
 }));
 
 vi.mock("../../../src/config/defaults.js", () => ({
@@ -39,6 +51,8 @@ async function renderAboutTab() {
 describe("AboutTab", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearErrorLog();
+    tauriMock.isTauri = false;
     mockGetStorageInfo.mockResolvedValue({ mode: "sqlite" });
     mockExportAllData.mockResolvedValue({ tasks: [1, 2, 3] });
     mockListPlugins.mockResolvedValue([1, 2]);
@@ -96,6 +110,29 @@ describe("AboutTab", () => {
     await renderAboutTab();
     expect(screen.getByText("Error Logs")).toBeDefined();
     expect(screen.getByRole("textbox", { name: "Error log output" })).toBeDefined();
+  });
+
+  it("shows and records updater install failures", async () => {
+    tauriMock.isTauri = true;
+    const downloadAndInstall = vi.fn().mockRejectedValue(new Error("Read-only file system"));
+    updaterMock.check.mockResolvedValue({
+      version: "1.0.18",
+      body: null,
+      downloadAndInstall,
+    });
+
+    await renderAboutTab();
+    fireEvent.click(screen.getByRole("button", { name: "Check for Updates" }));
+
+    await screen.findByText("Update available: v1.0.18");
+    fireEvent.click(screen.getByRole("button", { name: "Install and Restart" }));
+
+    await screen.findByText("Update install failed: Read-only file system");
+    expect(screen.getByText(/mounted DMG/)).toBeDefined();
+    expect(getErrorLogEntries()[0]).toMatchObject({
+      source: "updater.install",
+      message: "Read-only file system",
+    });
   });
 
   it("renders footer with ASF mention", async () => {

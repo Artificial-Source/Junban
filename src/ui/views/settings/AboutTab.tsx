@@ -3,6 +3,7 @@ import { ExternalLink, Bug, MessageSquarePlus } from "lucide-react";
 import { isTauri } from "../../../utils/tauri.js";
 import { APP_VERSION } from "../../../config/defaults.js";
 import { api } from "../../api/index.js";
+import { getErrorMessage, recordError } from "../../errors/error-log.js";
 import { ErrorLogPanel } from "./ErrorLogPanel.js";
 
 const RELEASES_URL = "https://github.com/Artificial-Source/Junban/releases/latest";
@@ -11,7 +12,15 @@ const CHANGELOG_URL = "https://github.com/Artificial-Source/Junban/blob/develope
 interface PendingUpdate {
   version: string;
   body?: string | null;
-  downloadAndInstall(): Promise<void>;
+  downloadAndInstall(onEvent?: (event: UpdateDownloadEvent) => void): Promise<void>;
+}
+
+interface UpdateDownloadEvent {
+  event: "Started" | "Progress" | "Finished";
+  data?: {
+    contentLength?: number | null;
+    chunkLength?: number;
+  };
 }
 
 interface Credit {
@@ -189,9 +198,11 @@ function detectOS(): string {
 
 export function AboutTab() {
   const [updateStatus, setUpdateStatus] = useState<
-    "idle" | "checking" | "available" | "up-to-date" | "error"
+    "idle" | "checking" | "available" | "installing" | "up-to-date" | "error"
   >("idle");
   const [pendingUpdate, setPendingUpdate] = useState<PendingUpdate | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const [updateProgress, setUpdateProgress] = useState<string | null>(null);
   const isTauriApp = isTauri();
 
   // System info state
@@ -231,6 +242,8 @@ export function AboutTab() {
   const handleCheckUpdate = async () => {
     setUpdateStatus("checking");
     setPendingUpdate(null);
+    setUpdateError(null);
+    setUpdateProgress(null);
     try {
       const { check } = await import("@tauri-apps/plugin-updater");
       const update = await check();
@@ -240,18 +253,58 @@ export function AboutTab() {
       } else {
         setUpdateStatus("up-to-date");
       }
-    } catch {
+    } catch (err) {
+      recordError("updater.check", err);
+      setUpdateError(`Update check failed: ${getErrorMessage(err)}`);
       setUpdateStatus("error");
     }
   };
 
   const handleInstallUpdate = async () => {
     if (!pendingUpdate) return;
+    setUpdateStatus("installing");
+    setUpdateError(null);
+    setUpdateProgress("Preparing update...");
+    let downloadedBytes = 0;
+    let totalBytes: number | null = null;
+
     try {
-      await pendingUpdate.downloadAndInstall();
+      await pendingUpdate.downloadAndInstall((event) => {
+        if (event.event === "Started") {
+          totalBytes = event.data?.contentLength ?? null;
+          setUpdateProgress("Downloading update...");
+        } else if (event.event === "Progress") {
+          downloadedBytes += event.data?.chunkLength ?? 0;
+          if (totalBytes && totalBytes > 0) {
+            const percent = Math.min(100, Math.round((downloadedBytes / totalBytes) * 100));
+            setUpdateProgress(`Downloading update... ${percent}%`);
+          } else {
+            setUpdateProgress("Downloading update...");
+          }
+        } else if (event.event === "Finished") {
+          setUpdateProgress("Installing update...");
+        }
+      });
+    } catch (err) {
+      recordError("updater.install", err, {
+        targetVersion: pendingUpdate.version,
+        downloadedBytes,
+        totalBytes,
+      });
+      setUpdateError(`Update install failed: ${getErrorMessage(err)}`);
+      setUpdateProgress(null);
+      setUpdateStatus("available");
+      return;
+    }
+
+    try {
+      setUpdateProgress("Update installed. Restarting Junban...");
       const { relaunch } = await import("@tauri-apps/plugin-process");
       await relaunch();
-    } catch {
+    } catch (err) {
+      recordError("updater.relaunch", err, { targetVersion: pendingUpdate.version });
+      setUpdateError(`Update installed, but restart failed: ${getErrorMessage(err)}`);
+      setUpdateProgress(null);
       setUpdateStatus("error");
     }
   };
@@ -285,15 +338,19 @@ export function AboutTab() {
             >
               {updateStatus === "checking" ? "Checking..." : "Check for Updates"}
             </button>
-            {updateStatus === "available" && pendingUpdate && (
+            {(updateStatus === "available" || updateStatus === "installing") && pendingUpdate && (
               <div className="mt-2">
                 <p className="text-sm text-success">Update available: v{pendingUpdate.version}</p>
                 <button
                   onClick={handleInstallUpdate}
+                  disabled={updateStatus === "installing"}
                   className="mt-1 px-3 py-1.5 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover"
                 >
-                  Install and Restart
+                  {updateStatus === "installing" ? "Installing..." : "Install and Restart"}
                 </button>
+                {updateProgress && (
+                  <p className="mt-2 text-sm text-on-surface-muted">{updateProgress}</p>
+                )}
                 {pendingUpdate.body?.trim() && (
                   <div className="mt-3 rounded-lg border border-border bg-surface-secondary p-3">
                     <p className="text-xs font-semibold uppercase tracking-wider text-on-surface-secondary">
@@ -309,8 +366,16 @@ export function AboutTab() {
             {updateStatus === "up-to-date" && (
               <p className="mt-2 text-sm text-on-surface-muted">You're up to date!</p>
             )}
-            {updateStatus === "error" && (
-              <p className="mt-2 text-sm text-error">Update check failed.</p>
+            {updateError && (
+              <div className="mt-2 rounded-lg border border-error/30 bg-error/5 p-3 text-sm text-error">
+                <p>{updateError}</p>
+                {updateError.startsWith("Update install failed") && (
+                  <p className="mt-2 text-xs text-on-surface-muted">
+                    If Junban is running from a mounted DMG, quit it, drag Junban.app into
+                    Applications, launch that installed copy, then try the updater again.
+                  </p>
+                )}
+              </div>
             )}
             <div className="mt-3 flex flex-wrap gap-3 text-xs">
               <a

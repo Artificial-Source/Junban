@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.18] — 2026-06-17
+
+### Fixed
+
+- Recorded and displayed native updater install/relaunch errors instead of collapsing them into a generic update-check failure, including a macOS DMG install-location hint.
+
 ## [1.0.17] — 2026-06-16
 
 ### Added
@@ -133,3 +139,4 @@ First stable public release after extensive sprint work, broad test coverage, an
 [1.0.15]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.15
 [1.0.16]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.16
 [1.0.17]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.17
+[1.0.18]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.18

@@ -231,7 +231,7 @@ Full browser-based client (requires Junban Sync).
 - Webhooks (trigger on task events)
 - Email-to-task
 - Browser extension (quick-add)
-- Widget support (system tray / menu bar)
+- Widget surfaces beyond the native tray/menu-bar icon
 
 ---
 

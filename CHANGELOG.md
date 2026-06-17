@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.17] — 2026-06-16
+
+### Added
+
+- Added native tray/menu-bar actions for showing, hiding, and quitting Junban.
+
+### Changed
+
+- Restored the tray/menu-bar icon to the regular Junban logo PNG instead of a macOS template mask.
+
+### Fixed
+
+- Made close-to-background behavior consistent across desktop platforms so tray actions can restore the main window after it is closed.
+
 ## [1.0.16] — 2026-06-16
 
 ### Fixed
@@ -118,3 +132,4 @@ First stable public release after extensive sprint work, broad test coverage, an
 [1.0.14]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.14
 [1.0.15]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.15
 [1.0.16]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.16
+[1.0.17]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.17

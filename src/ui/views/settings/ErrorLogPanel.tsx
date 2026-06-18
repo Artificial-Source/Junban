@@ -26,7 +26,7 @@ export function ErrorLogPanel() {
         <div>
           <h3 className="text-sm font-semibold text-on-surface">Error Logs</h3>
           <p className="text-xs text-on-surface-muted">
-            Copy these logs into a bug report when Junban shows an error.
+            Copy these saved logs into a bug report when Junban shows an error.
           </p>
         </div>
         <div className="flex gap-2">

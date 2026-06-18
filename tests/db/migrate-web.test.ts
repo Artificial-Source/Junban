@@ -36,7 +36,7 @@ describe("runWebMigrations", () => {
   it("migrates a fresh sql.js database to the current schema", () => {
     const sqlite = createDb();
     try {
-      runWebMigrations(sqlite);
+      expect(runWebMigrations(sqlite)).toBe(true);
 
       expect(tableExists(sqlite, "tasks")).toBe(true);
       expect(tableExists(sqlite, "chat_messages")).toBe(true);
@@ -59,8 +59,8 @@ describe("runWebMigrations", () => {
   it("can run repeatedly without reapplying migrations", () => {
     const sqlite = createDb();
     try {
-      runWebMigrations(sqlite);
-      runWebMigrations(sqlite);
+      expect(runWebMigrations(sqlite)).toBe(true);
+      expect(runWebMigrations(sqlite)).toBe(false);
 
       expect(recordedMigrations(sqlite)).toHaveLength(10);
     } finally {
@@ -74,7 +74,24 @@ describe("runWebMigrations", () => {
       runWebMigrations(sqlite);
       sqlite.run("DROP TABLE __junban_web_migrations");
 
-      expect(() => runWebMigrations(sqlite)).not.toThrow();
+      expect(runWebMigrations(sqlite)).toBe(true);
+      expect(recordedMigrations(sqlite)).toHaveLength(10);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("continues a partially-applied initial migration without failing on existing tables", () => {
+    const sqlite = createDb();
+    try {
+      sqlite.run(
+        "CREATE TABLE `app_settings` (`key` text PRIMARY KEY NOT NULL, `value` text NOT NULL, `updated_at` text NOT NULL)",
+      );
+
+      expect(runWebMigrations(sqlite)).toBe(true);
+      expect(tableExists(sqlite, "app_settings")).toBe(true);
+      expect(tableExists(sqlite, "plugin_settings")).toBe(true);
+      expect(tableExists(sqlite, "tasks")).toBe(true);
       expect(recordedMigrations(sqlite)).toHaveLength(10);
     } finally {
       sqlite.close();

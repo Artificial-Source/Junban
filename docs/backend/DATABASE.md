@@ -236,8 +236,8 @@ Defined in `src/db/schema.ts` using Drizzle ORM. Fourteen tables:
 ### `migrate-web.ts`
 
 **Path:** `src/db/migrate-web.ts`
-**Purpose:** Runs sql.js migrations in the browser/Tauri path by importing raw SQL strings (via Vite `?raw` imports), recording applied migrations in `__junban_web_migrations`, and applying only missing migrations. Existing current-schema databases without a journal are detected and recorded instead of rerunning DDL.
-**Key Exports:** `runWebMigrations(sqlite: Database): void`
+**Purpose:** Runs sql.js migrations in the browser/Tauri path by importing raw SQL strings (via Vite `?raw` imports), recording applied migrations in `__junban_web_migrations`, and applying only missing migrations. Existing current-schema databases without a journal are detected and recorded instead of rerunning DDL, and duplicate table/index/column DDL from a partially applied migration is skipped only when the target object already exists.
+**Key Exports:** `runWebMigrations(sqlite: Database): boolean` -- returns `true` when migrations or journal backfills changed the sql.js database.
 **Key Dependencies:** Raw SQL migration files
 **Used By:** `src/bootstrap-web.ts`
 
@@ -345,7 +345,7 @@ Migrations are stored as SQL files in `src/db/migrations/`. Two migration approa
 1. **Node.js (desktop/CLI):** `migrate.ts` uses Drizzle's built-in migrator to scan the `migrations/` folder.
 2. **Browser (web/Tauri):** `migrate-web.ts` imports the SQL files as raw strings via Vite, tracks applied IDs in `__junban_web_migrations`, and applies only unapplied migrations against sql.js.
 
-Both approaches apply the same SQL migrations to maintain schema consistency across environments. The web migrator also recognizes legacy current-schema databases and journals those migrations without rerunning already-applied DDL.
+Both approaches apply the same SQL migrations to maintain schema consistency across environments. The web migrator also recognizes legacy current-schema databases and journals those migrations without rerunning already-applied DDL. If a browser/Tauri database was interrupted mid-migration before its journal row was written, duplicate table/index/column creation is treated as already applied only after verifying the target object exists, then the remaining statements continue.
 
 ---
 

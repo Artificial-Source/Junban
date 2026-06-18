@@ -24,7 +24,7 @@ The view layer currently includes:
 - calendar views
 - settings surfaces
 - AI and plugin-owned view surfaces
-- lightweight utility views such as quick capture
+- lightweight utility views such as quick capture, which is created lazily in the Tauri shell when the global quick-capture shortcut is used
 
 ## Core Routed Views
 
@@ -230,7 +230,7 @@ Month navigation clamps to the last valid day in the target month when moving fr
 - The surrounding tab labels are intentionally product-facing: `AI`, `Voice`, `Extensions`, `Templates`, `Data`, and `About`.
 - First-run copy intentionally nudges users toward the `Minimal` preset, and `Templates` now sits later in the settings flow so it does not crowd the first-run essentials.
 - The `Data` tab includes storage information, per-device Server Connection controls for local-only vs remote Junban server mode, shared-backend/token warnings, and import/export tools.
-- The `About` tab includes app/version metadata, Tauri update controls, system info, and an in-memory Error Logs panel where users can copy captured diagnostics, app version, runtime, URL, and user-agent details for support/debugging.
+- The `About` tab includes app/version metadata, Tauri update controls, system info, and a saved Error Logs panel where users can copy captured diagnostics, app version, runtime, URL, and user-agent details for support/debugging. In Tauri the log is stored under app data; in browser mode it uses localStorage.
 - Updater check, install, and relaunch failures are recorded in the diagnostics log and displayed inline so packaged-app users can report the native updater error rather than a generic failure.
 
 It is responsible for:

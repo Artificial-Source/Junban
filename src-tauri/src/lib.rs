@@ -5,7 +5,7 @@ const TRAY_ID: &str = "junban";
 const TRAY_SHOW_ID: &str = "tray-show";
 const TRAY_HIDE_ID: &str = "tray-hide";
 const TRAY_QUIT_ID: &str = "tray-quit";
-const TRAY_ICON: tauri::image::Image<'_> = tauri::include_image!("./icons/32x32.png");
+const TRAY_ICON: tauri::image::Image<'_> = tauri::include_image!("./icons/tray-template.png");
 
 fn show_main_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
@@ -52,7 +52,7 @@ pub fn run() {
 
             tauri::tray::TrayIconBuilder::with_id(TRAY_ID)
                 .icon(TRAY_ICON)
-                .icon_as_template(false)
+                .icon_as_template(cfg!(target_os = "macos"))
                 .menu(&menu)
                 .tooltip("Junban")
                 .show_menu_on_left_click(false)

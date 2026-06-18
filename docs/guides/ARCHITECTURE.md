@@ -70,7 +70,7 @@ The browser/Tauri path also lazy-loads AI runtime code through `src/bootstrap-we
 
 ### Desktop shell behavior
 
-The Tauri shell in `src-tauri/` owns OS-level desktop behavior that does not belong in React. The native tray/menu-bar icon embeds the normal Junban PNG logo, left-click restores the main window, and the tray context menu provides Show, Hide, and Quit actions. On all desktop platforms, closing the main window hides it in the background instead of exiting; on macOS, reopening from the Dock also restores focus.
+The Tauri shell in `src-tauri/` owns OS-level desktop behavior that does not belong in React. The native tray/menu-bar icon embeds a transparent template icon, left-click restores the main window, and the tray context menu provides Show, Hide, and Quit actions. On all desktop platforms, closing the main window hides it in the background instead of exiting; on macOS, reopening from the Dock also restores focus. The quick-capture webview is created lazily when the global quick-capture shortcut is used so startup only creates the main webview.
 
 ## Service Graph
 

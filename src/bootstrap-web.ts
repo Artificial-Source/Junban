@@ -19,6 +19,7 @@ import { loadDbFile, saveDbFile } from "./db/persistence.js";
 import { SQLiteBackend } from "./storage/sqlite-backend.js";
 import type { IStorage } from "./storage/interface.js";
 import { createLogger } from "./utils/logger.js";
+import { isTauri } from "./utils/tauri.js";
 import type { EventName, EventCallback } from "./core/event-bus.js";
 import { BUILTIN_MANIFESTS, BUILTIN_PLUGIN_LOADERS } from "./plugins/builtin/registry.js";
 import { measureAsync } from "./utils/perf.js";
@@ -76,8 +77,13 @@ async function createWebServices(): Promise<WebAppServices> {
     logger.info("Web bootstrap starting");
     const existingData = await loadDbFile();
     const { db, sqlite } = await createWebDb(existingData ?? undefined);
-    runWebMigrations(sqlite);
-    logger.info("Web SQLite initialized", { hasExistingData: !!existingData });
+    const migrationsChanged = runWebMigrations(sqlite);
+    if (migrationsChanged && isTauri()) {
+      await saveDbFile(sqlite.export()).catch((err: unknown) => {
+        logger.error("Failed to persist web SQLite migrations", { error: String(err) });
+      });
+    }
+    logger.info("Web SQLite initialized", { hasExistingData: !!existingData, migrationsChanged });
 
     const storage: IStorage = new SQLiteBackend(db);
     const tagService = new TagService(storage);

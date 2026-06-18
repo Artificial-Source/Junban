@@ -159,6 +159,15 @@
 
 ---
 
+## Tauri desktop hooks
+
+- **Paths:** `src/ui/hooks/useGlobalShortcut.ts`, `src/ui/hooks/useQuickCaptureWindow.ts`
+- **Purpose:** Desktop-only helpers for registering system-wide shortcuts and showing the quick-capture window.
+- **Key Exports:** `useGlobalShortcut`, `useQuickCaptureWindow`
+- **Notes:** Both hooks no-op outside Tauri. `useQuickCaptureWindow` creates the `quick-capture` webview lazily on first use, then centers, shows, and focuses it on later shortcut triggers.
+
+---
+
 ## useIsMobile.ts
 
 - **Path:** `src/ui/hooks/useIsMobile.ts` (20 lines)

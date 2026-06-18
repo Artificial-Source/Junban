@@ -12,11 +12,15 @@ export interface ErrorLogEntry {
 }
 
 const MAX_ENTRIES = 75;
+const PERSISTED_LOG_STORAGE_KEY = "junban:error-log:v1";
+const PERSISTED_LOG_PATH = "ASF Junban/error-log.json";
 
 let entries: ErrorLogEntry[] = [];
 let installed = false;
 let removeGlobalHandlers: (() => void) | null = null;
 let nextId = 0;
+let persistedLoaded = false;
+let persistedLoadPromise: Promise<void> | null = null;
 const listeners = new Set<() => void>();
 
 function notify() {
@@ -72,12 +76,15 @@ export function recordError(source: string, error: unknown, details?: unknown): 
 
   entries = [entry, ...entries].slice(0, MAX_ENTRIES);
   notify();
+  persistErrorLog();
   return entry;
 }
 
 export function clearErrorLog(): void {
   entries = [];
+  persistedLoaded = true;
   notify();
+  void writePersistedEntries(entries).catch(() => undefined);
 }
 
 export function getErrorLogEntries(): ErrorLogEntry[] {
@@ -106,7 +113,7 @@ export function formatErrorLog(): string {
   ];
 
   if (entries.length === 0) {
-    lines.push("No errors have been captured in this session.");
+    lines.push("No errors have been captured.");
     return lines.join("\n");
   }
 
@@ -119,6 +126,28 @@ export function formatErrorLog(): string {
   }
 
   return lines.join("\n");
+}
+
+export function loadPersistedErrorLog(): Promise<void> {
+  if (persistedLoaded) return Promise.resolve();
+  if (persistedLoadPromise) return persistedLoadPromise;
+
+  persistedLoadPromise = readPersistedEntries()
+    .then((persistedEntries) => {
+      if (persistedLoaded) return;
+
+      entries = mergeEntries(entries, persistedEntries);
+      persistedLoaded = true;
+      notify();
+    })
+    .catch(() => {
+      persistedLoaded = true;
+    })
+    .finally(() => {
+      persistedLoadPromise = null;
+    });
+
+  return persistedLoadPromise;
 }
 
 export async function copyTextToClipboard(text: string): Promise<void> {
@@ -151,6 +180,7 @@ export async function copyTextToClipboard(text: string): Promise<void> {
 export function installGlobalErrorHandlers(): void {
   if (installed || typeof window === "undefined") return;
   installed = true;
+  void loadPersistedErrorLog();
 
   const handleError = (event: ErrorEvent) => {
     recordError("window.error", event.error ?? event.message, {
@@ -177,4 +207,84 @@ export function resetGlobalErrorHandlersForTest(): void {
   removeGlobalHandlers?.();
   removeGlobalHandlers = null;
   installed = false;
+  persistedLoaded = false;
+  persistedLoadPromise = null;
+}
+
+function persistErrorLog(): void {
+  if (typeof window === "undefined") return;
+
+  void loadPersistedErrorLog()
+    .then(() => writePersistedEntries(entries))
+    .catch(() => undefined);
+}
+
+function mergeEntries(
+  currentEntries: ErrorLogEntry[],
+  persistedEntries: ErrorLogEntry[],
+): ErrorLogEntry[] {
+  const merged = new Map<string, ErrorLogEntry>();
+  for (const entry of [...currentEntries, ...persistedEntries]) merged.set(entry.id, entry);
+
+  return Array.from(merged.values())
+    .sort((a, b) => Date.parse(b.time) - Date.parse(a.time))
+    .slice(0, MAX_ENTRIES);
+}
+
+async function readPersistedEntries(): Promise<ErrorLogEntry[]> {
+  if (typeof window === "undefined") return [];
+
+  if (isTauri()) {
+    const { BaseDirectory, exists, readFile } = await import("@tauri-apps/plugin-fs");
+    const fileExists = await exists(PERSISTED_LOG_PATH, { baseDir: BaseDirectory.AppData });
+    if (!fileExists) return [];
+
+    const data = await readFile(PERSISTED_LOG_PATH, { baseDir: BaseDirectory.AppData });
+    return parsePersistedEntries(new TextDecoder().decode(data));
+  }
+
+  const stored = window.localStorage.getItem(PERSISTED_LOG_STORAGE_KEY);
+  return parsePersistedEntries(stored);
+}
+
+async function writePersistedEntries(nextEntries: ErrorLogEntry[]): Promise<void> {
+  if (typeof window === "undefined") return;
+
+  const payload = JSON.stringify(nextEntries.slice(0, MAX_ENTRIES));
+
+  if (isTauri()) {
+    const { BaseDirectory, mkdir, writeFile } = await import("@tauri-apps/plugin-fs");
+    await mkdir("ASF Junban", { baseDir: BaseDirectory.AppData, recursive: true });
+    await writeFile(PERSISTED_LOG_PATH, new TextEncoder().encode(payload), {
+      baseDir: BaseDirectory.AppData,
+    });
+    return;
+  }
+
+  window.localStorage.setItem(PERSISTED_LOG_STORAGE_KEY, payload);
+}
+
+function parsePersistedEntries(raw: string | null): ErrorLogEntry[] {
+  if (!raw) return [];
+
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(isErrorLogEntry).slice(0, MAX_ENTRIES);
+  } catch {
+    return [];
+  }
+}
+
+function isErrorLogEntry(value: unknown): value is ErrorLogEntry {
+  if (typeof value !== "object" || value === null) return false;
+  const entry = value as Partial<ErrorLogEntry>;
+  return (
+    typeof entry.id === "string" &&
+    typeof entry.time === "string" &&
+    typeof entry.source === "string" &&
+    typeof entry.message === "string" &&
+    (entry.stack === undefined || typeof entry.stack === "string") &&
+    (entry.details === undefined || typeof entry.details === "string")
+  );
 }

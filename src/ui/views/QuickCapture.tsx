@@ -1,4 +1,4 @@
-import { useEffect, useCallback } from "react";
+import { useEffect, useCallback, useState } from "react";
 import { TaskInput } from "../components/TaskInput.js";
 import { isTauri } from "../../utils/tauri.js";
 import type { ParsedTask } from "../../parser/task-parser.js";
@@ -13,6 +13,8 @@ import type { ParsedTask } from "../../parser/task-parser.js";
  * - On blur: hides the window
  */
 export function QuickCapture() {
+  const [focusTrigger, setFocusTrigger] = useState(1);
+
   const hideWindow = useCallback(async () => {
     if (!isTauri()) return;
     try {
@@ -21,6 +23,12 @@ export function QuickCapture() {
     } catch {
       // Degrade gracefully
     }
+  }, []);
+
+  useEffect(() => {
+    const handleFocus = () => setFocusTrigger((current) => current + 1);
+    window.addEventListener("focus", handleFocus);
+    return () => window.removeEventListener("focus", handleFocus);
   }, []);
 
   // Hide on Escape
@@ -74,7 +82,7 @@ export function QuickCapture() {
         <TaskInput
           onSubmit={handleSubmit}
           placeholder='Quick capture... (e.g., "buy milk tomorrow p1 #groceries")'
-          autoFocusTrigger={1}
+          autoFocusTrigger={focusTrigger}
         />
       </div>
     </div>

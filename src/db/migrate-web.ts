@@ -89,22 +89,52 @@ const migrations: Migration[] = [
   },
 ];
 
-export function runWebMigrations(sqlite: Database): void {
+export function runWebMigrations(sqlite: Database): boolean {
   ensureMigrationJournal(sqlite);
+  let changed = false;
 
   for (const migration of migrations) {
     if (migrationRecorded(sqlite, migration.id)) continue;
     if (migration.isApplied(sqlite)) {
       recordMigration(sqlite, migration.id);
+      changed = true;
       continue;
     }
 
     for (const stmt of migration.sql.split("--> statement-breakpoint")) {
       const trimmed = stmt.trim();
-      if (trimmed) sqlite.run(trimmed);
+      if (trimmed) runStatement(sqlite, trimmed);
     }
     recordMigration(sqlite, migration.id);
+    changed = true;
   }
+
+  return changed;
+}
+
+function runStatement(sqlite: Database, statement: string): void {
+  try {
+    sqlite.run(statement);
+  } catch (err) {
+    if (isAlreadyAppliedDdl(sqlite, statement, err)) return;
+    throw err;
+  }
+}
+
+function isAlreadyAppliedDdl(sqlite: Database, statement: string, err: unknown): boolean {
+  const message = getErrorMessage(err);
+  if (!/(already exists|duplicate column name)/i.test(message)) return false;
+
+  const createdTable = parseCreatedTable(statement);
+  if (createdTable) return tableExists(sqlite, createdTable);
+
+  const createdIndex = parseCreatedIndex(statement);
+  if (createdIndex) return indexExists(sqlite, createdIndex);
+
+  const addedColumn = parseAddedColumn(statement);
+  if (addedColumn) return columnExists(sqlite, addedColumn.tableName, addedColumn.columnName);
+
+  return false;
 }
 
 function ensureMigrationJournal(sqlite: Database): void {
@@ -117,20 +147,27 @@ function ensureMigrationJournal(sqlite: Database): void {
 }
 
 function migrationRecorded(sqlite: Database, id: string): boolean {
-  return hasRows(sqlite, `SELECT 1 FROM ${JOURNAL_TABLE} WHERE id = ? LIMIT 1`, [id]);
+  return hasRows(sqlite, `SELECT 1 FROM ${JOURNAL_TABLE} WHERE id = ${quoteString(id)} LIMIT 1`);
 }
 
 function recordMigration(sqlite: Database, id: string): void {
-  sqlite.run(`INSERT OR IGNORE INTO ${JOURNAL_TABLE} (id, applied_at) VALUES (?, ?)`, [
-    id,
-    new Date().toISOString(),
-  ]);
+  sqlite.run(
+    `INSERT OR IGNORE INTO ${JOURNAL_TABLE} (id, applied_at) VALUES (${quoteString(id)}, ${quoteString(new Date().toISOString())})`,
+  );
 }
 
 function tableExists(sqlite: Database, tableName: string): boolean {
-  return hasRows(sqlite, "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1", [
-    tableName,
-  ]);
+  return hasRows(
+    sqlite,
+    `SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ${quoteString(tableName)} LIMIT 1`,
+  );
+}
+
+function indexExists(sqlite: Database, indexName: string): boolean {
+  return hasRows(
+    sqlite,
+    `SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ${quoteString(indexName)} LIMIT 1`,
+  );
 }
 
 function columnExists(sqlite: Database, tableName: string, columnName: string): boolean {
@@ -139,11 +176,51 @@ function columnExists(sqlite: Database, tableName: string, columnName: string): 
   return rows.some((row) => row[1] === columnName);
 }
 
-function hasRows(sqlite: Database, sql: string, params: string[]): boolean {
-  const result = sqlite.exec(sql, params);
+function hasRows(sqlite: Database, sql: string): boolean {
+  const result = sqlite.exec(sql);
   return (result[0]?.values.length ?? 0) > 0;
+}
+
+function parseCreatedTable(statement: string): string | null {
+  return parseIdentifier(statement, /^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?/i);
+}
+
+function parseCreatedIndex(statement: string): string | null {
+  return parseIdentifier(statement, /^CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?/i);
+}
+
+function parseAddedColumn(statement: string): { tableName: string; columnName: string } | null {
+  const tableName = parseIdentifier(statement, /^ALTER\s+TABLE\s+/i);
+  if (!tableName) return null;
+
+  const addIndex = statement.search(/\sADD\s+(?:COLUMN\s+)?/i);
+  if (addIndex === -1) return null;
+
+  const columnName = parseIdentifier(statement.slice(addIndex).trim(), /^ADD\s+(?:COLUMN\s+)?/i);
+  if (!columnName) return null;
+
+  return { tableName, columnName };
+}
+
+function parseIdentifier(statement: string, prefix: RegExp): string | null {
+  const rest = statement.replace(prefix, "").trimStart();
+  if (!rest) return null;
+
+  const quoted = rest.match(/^[`"[]([^`"\]]+)[`"\]]/);
+  if (quoted) return quoted[1] ?? null;
+
+  const unquoted = rest.match(/^([A-Za-z_][A-Za-z0-9_]*)/);
+  return unquoted?.[1] ?? null;
+}
+
+function getErrorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }
 
 function quoteIdentifier(identifier: string): string {
   return `"${identifier.replace(/"/g, '""')}"`;
+}
+
+function quoteString(value: string): string {
+  return `'${value.replace(/'/g, "''")}'`;
 }

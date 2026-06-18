@@ -103,6 +103,8 @@ Additionally, keyboard navigation shortcuts (handled separately in `useKeyboardN
 | `Enter` | Open selected task |
 | `Escape` | Deselect / close panels |
 
+In Tauri desktop builds, `quick_capture_hotkey` is registered through `useGlobalShortcut.ts`. The default is `CmdOrCtrl+Shift+Space`; triggering it lazily creates and focuses the `quick-capture` webview instead of preloading that hidden window at app startup.
+
 Focus mode shortcuts (handled in `FocusMode.tsx`):
 
 | Key | Action |

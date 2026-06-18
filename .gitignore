@@ -68,6 +68,7 @@ docs/development/
 # Dev / E2E test screenshots (except README screenshots)
 *.png
 !screenshots/*.png
+!src-tauri/icons/tray-template.png
 
 # Dev tool artifacts
 .claude/

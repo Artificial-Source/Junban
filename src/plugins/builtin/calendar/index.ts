@@ -6,7 +6,7 @@ export default class CalendarPlugin extends Plugin {
     this.app.ui.addView({
       id: "calendar",
       name: "Calendar",
-      icon: "🗓️",
+      icon: "calendar-days",
       slot: "navigation",
       contentType: "react",
       component: CalendarPluginView,

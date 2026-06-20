@@ -6,7 +6,7 @@ export default class CompletedPlugin extends Plugin {
     this.app.ui.addView({
       id: "completed",
       name: "Completed",
-      icon: "✅",
+      icon: "check-circle-2",
       slot: "navigation",
       contentType: "react",
       component: CompletedPluginView,

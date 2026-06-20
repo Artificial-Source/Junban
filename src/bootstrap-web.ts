@@ -25,7 +25,6 @@ import { BUILTIN_MANIFESTS, BUILTIN_PLUGIN_LOADERS } from "./plugins/builtin/reg
 import { measureAsync } from "./utils/perf.js";
 
 const logger = createLogger("bootstrap-web");
-const LEGACY_AUTO_ENABLED_PLUGIN_IDS = new Set(["pomodoro", "timeblocking"]);
 
 // Web/Tauri mode always uses SQLite (sql.js in browser has no filesystem access).
 // Markdown storage requires Node.js for file I/O.
@@ -301,7 +300,9 @@ async function createWebServices(): Promise<WebAppServices> {
         removePluginListeners(pluginId);
         commandRegistry.unregisterByPlugin(pluginId);
         uiRegistry.removeByPlugin(pluginId);
+        aiRuntime?.aiProviderRegistry.unregisterByPlugin(pluginId);
         pluginToolRegistry.unregisterBySource(pluginId);
+        aiRuntime?.toolRegistry.unregisterBySource(pluginId);
         pluginInstances.delete(pluginId);
         builtinPlugin.enabled = false;
         logger.error("Failed to initialize built-in plugin in web bootstrap", {
@@ -382,17 +383,6 @@ async function createWebServices(): Promise<WebAppServices> {
     eventBus.on("section:update", save);
     eventBus.on("section:delete", save);
     eventBus.on("section:reorder", save);
-
-    for (const builtinPlugin of builtinPlugins) {
-      if (
-        existingData &&
-        storage.getPluginPermissions(builtinPlugin.id) === null &&
-        LEGACY_AUTO_ENABLED_PLUGIN_IDS.has(builtinPlugin.id)
-      ) {
-        storage.setPluginPermissions(builtinPlugin.id, builtinPlugin.permissions);
-        save();
-      }
-    }
 
     await Promise.all(builtinPlugins.map((builtinPlugin) => loadBuiltinPlugin(builtinPlugin.id)));
 

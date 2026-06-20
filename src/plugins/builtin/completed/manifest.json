@@ -1,6 +1,6 @@
 {
   "id": "completed",
-  "icon": "✅",
+  "icon": "check-circle-2",
   "name": "Completed",
   "version": "1.0.0",
   "author": "ASF",

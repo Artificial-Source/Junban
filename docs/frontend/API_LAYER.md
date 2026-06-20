@@ -324,7 +324,7 @@ interface StorePluginInfo {
 }
 ```
 
-- **Notes:** In Tauri/direct-services mode, built-in plugins are discovered during web bootstrap but stay disabled until the user activates them. Direct-services now supports built-in permission approval, revocation, and toggle so plugin views/commands/status items can appear without the server route path once enabled. Community plugin install/uninstall is still unsupported in this mode. Existing desktop users are grandfathered for the legacy `pomodoro` and `timeblocking` built-ins so upgrades do not silently remove those views. `PluginInfo` includes an optional `icon` field. `StorePluginInfo` includes optional `icon`, `downloads` count, and `longDescription` for the store detail view.
+- **Notes:** In Tauri/direct-services mode, built-in plugins are discovered during web bootstrap but stay disabled until the user activates them. Bootstrap no longer creates default approvals for legacy `pomodoro` or `timeblocking` built-ins; existing approvals remain enabled until the user revokes or disables them. Direct-services supports built-in permission approval, revocation, and toggle so plugin views/commands/status items can appear without the server route path once enabled. Community plugin install/uninstall is still unsupported in this mode. `PluginInfo` includes an optional `icon` field. `StorePluginInfo` includes optional `icon`, `downloads` count, and `longDescription` for the store detail view.
 
 ---
 

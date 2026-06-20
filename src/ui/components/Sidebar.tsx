@@ -99,7 +99,7 @@ export function Sidebar({
     for (const view of pluginViews) {
       if (view.slot === "navigation" && builtinPluginIds.has(view.pluginId)) {
         const viewId = `plugin-view-${view.id}`;
-        map.set(viewId, { id: viewId, label: view.name, icon: view.icon ?? "🧩" });
+        map.set(viewId, { id: viewId, label: view.name, icon: view.icon ?? "puzzle" });
       }
     }
     return map;

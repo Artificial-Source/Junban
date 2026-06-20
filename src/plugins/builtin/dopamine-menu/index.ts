@@ -6,7 +6,7 @@ export default class DopamineMenuPlugin extends Plugin {
     this.app.ui.addView({
       id: "dopamine-menu",
       name: "Quick Wins",
-      icon: "⚡",
+      icon: "zap",
       slot: "tools",
       contentType: "react",
       component: DopamineMenuPluginView,

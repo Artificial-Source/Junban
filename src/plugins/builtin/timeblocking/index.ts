@@ -28,7 +28,7 @@ export default class TimeblockingPlugin extends Plugin {
     this.app.ui.addView({
       id: "timeblocking",
       name: "Timeblocking",
-      icon: "📅",
+      icon: "calendar-days",
       slot: "navigation",
       contentType: "react",
       component: this.createViewComponent,

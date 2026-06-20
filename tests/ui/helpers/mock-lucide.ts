@@ -14,10 +14,6 @@
 
 function icon(name: string) {
   return (props: any) => {
-    // Use createElement-style to avoid JSX in .ts files
-    const _el = Object.assign(document.createElementNS("http://www.w3.org/2000/svg", "svg"), {
-      // For @testing-library: data-testid on the wrapper
-    });
     // Return a props-compatible mock for React rendering
     return {
       $$typeof: Symbol.for("react.element"),
@@ -36,6 +32,7 @@ export const lucideIcons: Record<string, ReturnType<typeof icon>> = {
   ArrowLeft: icon("arrow-left"),
   ArrowRight: icon("arrow-right"),
   ArrowUp: icon("arrow-up"),
+  BarChart3: icon("bar-chart-3"),
   Bot: icon("bot"),
   Briefcase: icon("briefcase"),
   Calendar: icon("calendar"),
@@ -43,6 +40,7 @@ export const lucideIcons: Record<string, ReturnType<typeof icon>> = {
   Check: icon("check"),
   CheckCircle: icon("check-circle"),
   CheckCircle2: icon("check-circle-2"),
+  Columns3: icon("columns"),
   ChevronDown: icon("chevron-down"),
   ChevronLeft: icon("chevron-left"),
   ChevronRight: icon("chevron-right"),
@@ -50,6 +48,7 @@ export const lucideIcons: Record<string, ReturnType<typeof icon>> = {
   Circle: icon("circle"),
   CircleDot: icon("circle-dot"),
   Clock: icon("clock"),
+  Compass: icon("compass"),
   Copy: icon("copy"),
   Download: icon("download"),
   Edit: icon("edit"),
@@ -130,6 +129,7 @@ export const lucideIcons: Record<string, ReturnType<typeof icon>> = {
   Tags: icon("tags"),
   Target: icon("target"),
   Terminal: icon("terminal"),
+  Timer: icon("timer"),
   Trash: icon("trash"),
   Trash2: icon("trash-2"),
   Undo: icon("undo"),

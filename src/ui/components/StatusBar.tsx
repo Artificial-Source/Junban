@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 import { usePluginContext } from "../context/PluginContext.js";
 import { useDirectServices, BASE, apiFetch } from "../api/helpers.js";
+import { PluginIcon } from "./PluginIcon.js";
 
 export function StatusBar() {
   const { statusBarItems } = usePluginContext();
@@ -50,7 +51,7 @@ export function StatusBar() {
                   : undefined
               }
             >
-              <span>{item.icon}</span>
+              <PluginIcon icon={item.icon} size={14} textClassName="text-sm leading-none" />
               <span>{item.text}</span>
             </span>
           );

@@ -6,7 +6,7 @@ export default class StatsPlugin extends Plugin {
     this.app.ui.addView({
       id: "stats",
       name: "Stats",
-      icon: "📊",
+      icon: "bar-chart-3",
       slot: "navigation",
       contentType: "react",
       component: StatsPluginView,

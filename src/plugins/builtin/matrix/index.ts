@@ -6,7 +6,7 @@ export default class MatrixPlugin extends Plugin {
     this.app.ui.addView({
       id: "matrix",
       name: "Matrix",
-      icon: "🧭",
+      icon: "compass",
       slot: "navigation",
       contentType: "react",
       component: MatrixPluginView,

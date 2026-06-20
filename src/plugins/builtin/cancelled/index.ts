@@ -6,7 +6,7 @@ export default class CancelledPlugin extends Plugin {
     this.app.ui.addView({
       id: "cancelled",
       name: "Cancelled",
-      icon: "✖️",
+      icon: "x-circle",
       slot: "navigation",
       contentType: "react",
       component: CancelledPluginView,

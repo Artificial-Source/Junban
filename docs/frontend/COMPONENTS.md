@@ -196,9 +196,9 @@
   - `builtinPluginIds?: Set<string>` -- restricts navigation-slot views to built-in plugins
   - `savedFilters?: Array<{ id, name, query, color? }>` -- saved filter entries
   - `selectedFilterId?: string | null`
-- **Key Dependencies:** `lucide-react`, `core/types.js`, `api/index.js` (PanelInfo, ViewInfo), `ProjectIcon.tsx`
+- **Key Dependencies:** `lucide-react`, `core/types.js`, `api/index.js` (PanelInfo, ViewInfo), `ProjectIcon.tsx`, `PluginIcon.tsx`
 - **Used By:** `App.tsx`
-- **Notes:** The core sidebar stays intentionally lean by default: built-in nav items cover Inbox, Today, Upcoming, and Filters & Labels. Advanced built-in experiences like Calendar, Stats, Someday, Completed, Cancelled, Matrix, and Quick Wins now appear only when their built-in plugin is enabled. Plugin views are grouped by slot via `useMemo`: `navigation` views render inline after built-in nav items (restricted to built-in plugins), `tools` views render in a collapsible "Tools" section between My Projects and Workspace, and `workspace` views render in the bottom Workspace section alongside AI Chat and Settings. Emoji plugin icons are handled alongside Lucide component icons. Project icons use `ProjectIcon.tsx`, so known string tokens such as `rocket`, `briefcase`, and `home` render as Lucide icons while custom emoji still render as text. Collapsed mode shows only icons with hover tooltips (`CollapsedTooltip` internal component). Badge counts on Inbox and Today items. Project items show a mini progress bar (w-12 h-1) showing completed/total task ratio alongside the pending count. Old "Plugin Panels" and "Custom Views" sections were removed in favor of slot-based rendering.
+- **Notes:** The core sidebar stays intentionally lean by default: built-in nav items cover Inbox, Today, Upcoming, and Filters & Labels. Advanced built-in experiences like Calendar, Stats, Someday, Completed, Cancelled, Matrix, and Quick Wins now appear only when their built-in plugin is enabled. Plugin views are grouped by slot via `useMemo`: `navigation` views render inline after built-in nav items (restricted to built-in plugins), `tools` views render in a collapsible "Tools" section between My Projects and Workspace, and `workspace` views render in the bottom Workspace section alongside AI Chat and Settings. Plugin view icon strings render through `PluginIcon.tsx`, so known tokens such as `timer`, `calendar-days`, and `bar-chart-3` render as Lucide icons while unknown custom emoji/text still render as text. Project icons use `ProjectIcon.tsx`, so known string tokens such as `rocket`, `briefcase`, and `home` render as Lucide icons while custom emoji still render as text. Collapsed mode shows only icons with hover tooltips (`CollapsedTooltip` internal component). Badge counts on Inbox and Today items. Project items show a mini progress bar (w-12 h-1) showing completed/total task ratio alongside the pending count. Old "Plugin Panels" and "Custom Views" sections were removed in favor of slot-based rendering.
 
 ---
 
@@ -582,22 +582,22 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
 
 ### PluginBrowser.tsx
 
-- **Path:** `src/ui/components/PluginBrowser.tsx` (657 lines)
+- **Path:** `src/ui/components/PluginBrowser.tsx`
 - **Purpose:** Full-featured plugin browser modal for discovering, installing, uninstalling, enabling, and disabling community and built-in plugins. Master-detail layout with search, filtering, and plugin detail view.
 - **Key Exports:** `PluginBrowser`
 - **Props:**
   - `open: boolean`
   - `onClose: () => void`
-- **Key Dependencies:** `lucide-react` (X, Search, Download, Trash2, Loader2, ExternalLink, Shield, ArrowLeft), `api` from `../api/index.js` (PluginInfo, StorePluginInfo, SettingDefinitionInfo), `usePluginContext`, `useFocusTrap`, `useIsMobile`, `PluginCard.tsx` (getGradient, formatDownloads, PluginSettings)
+- **Key Dependencies:** `lucide-react` (X, Search, Loader2, ArrowLeft), `api` from `../api/index.js`, `usePluginContext`, `useFocusTrap`, `useIsMobile`, and plugin-browser submodules (`merge-plugins`, `PluginListItem`, `PluginDetail`)
 - **Used By:** `App.tsx`
-- **Notes:** Opens as a centered modal (max 5xl, 90vh) on desktop with a two-panel layout: left panel (280px) has search input, filter tabs (All / Installed / Not Installed), and scrollable plugin list; right panel shows selected plugin detail. On mobile, renders full-screen with separate list and detail views (detail has back arrow navigation). Merges installed plugins with store plugins via internal `mergePlugins` function. Fetches store data from `api.getPluginStore()` on open. Supports install/uninstall/toggle operations with per-plugin loading states tracked via `Set<string>`. Error messages displayed in a red banner within the detail panel. Plugin detail shows gradient banner, metadata (version, author, downloads), repository link, action buttons, description, permissions (as monospace badges), tags, and settings (only when installed and enabled). Escape closes modal (or goes back on mobile). Auto-focuses search input on open. Includes internal `PluginListItem` and `PluginDetail` sub-components.
+- **Notes:** Opens as a centered modal (max 5xl, 90vh) on desktop with a two-panel layout: left panel (280px) has search input, filter tabs (All / Installed / Not Installed), and scrollable plugin list; right panel shows selected plugin detail. On mobile, renders full-screen with separate list and detail views (detail has back arrow navigation). Merges installed plugins with store plugins via `plugin-browser/merge-plugins.ts`. Fetches store data from `api.getPluginStore()` on open. Supports install/uninstall/toggle operations with per-plugin loading states tracked via `Set<string>`. Error messages display in a red banner within the detail panel. Plugin detail rendering lives in `plugin-browser/PluginDetail.tsx`; list rows live in `plugin-browser/PluginListItem.tsx`; shared gradient and formatting utilities live in `plugin-browser/gradient-utils.tsx`. Escape closes modal (or goes back on mobile). Auto-focuses search input on open.
 
 ---
 
 ### PluginCard.tsx
 
-- **Path:** `src/ui/components/PluginCard.tsx` (559 lines)
-- **Purpose:** Reusable plugin card component with two operating modes: "store" mode (for the plugin browser grid view) and "settings" mode (for the settings panel). Includes shared utilities for gradient generation, download count formatting, and per-plugin settings UI.
+- **Path:** `src/ui/components/PluginCard.tsx`
+- **Purpose:** Re-export facade and mode switcher for plugin cards. Store/settings card implementations and shared utilities live under `src/ui/components/plugin-browser/`.
 - **Key Exports:** `PluginCard`, `PluginSettings`, `GradientBanner`, `getGradient`, `formatDownloads`, `hashString`, `GRADIENT_PALETTE` (type: `PluginCardProps = StoreCardProps | SettingsCardProps`)
 - **Props (StoreCardProps -- mode "store"):**
   - `plugin: StorePluginInfo`
@@ -619,9 +619,9 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
   - `onToggle?: () => void`
   - `onRequestApproval?: () => void`
   - `onRevoke?: () => void`
-- **Key Dependencies:** `lucide-react` (Download, Trash2, Loader2, ChevronDown, ChevronUp, ExternalLink, Shield), `api` from `../api/index.js` (PluginInfo, StorePluginInfo, SettingDefinitionInfo)
+- **Key Dependencies:** `plugin-browser/StorePluginCard.tsx`, `plugin-browser/SettingsPluginCard.tsx`, `plugin-browser/PluginSettingsPanel.tsx`, and `plugin-browser/gradient-utils.tsx`
 - **Used By:** `PluginBrowser.tsx` (utilities), `PluginsTab.tsx` (settings view)
-- **Notes:** `GradientBanner` renders a colored gradient header using a 12-color palette deterministically derived from the plugin ID via `hashString`. `PluginSettings` fetches and manages per-plugin settings via `api.getPluginSettings()` / `api.updatePluginSetting()`, rendering text, number, boolean (toggle switch), and select inputs via internal `SettingField` component. Store mode cards show install/uninstall/activate buttons, tags, download count, and version. Settings mode cards show enable/disable toggle (for built-in), permission approval/revoke buttons (for community), and inline settings. Both modes have expandable detail sections with permissions display and repository links.
+- **Notes:** `PluginCard` delegates to `StorePluginCard` when `mode === "store"` and to `SettingsPluginCard` otherwise. `GradientBanner` renders a colored gradient header using a 12-color palette deterministically derived from the plugin ID via `hashString` and uses `PluginIcon` for token/custom icon rendering. `PluginSettings` fetches and manages per-plugin settings via `api.getPluginSettings()` / `api.updatePluginSetting()`, rendering text, number, boolean, and select inputs. Store mode cards show install/uninstall/activate buttons, tags, download count, and version. Settings mode cards show enable/disable toggle (for built-in), permission approval/revoke buttons (for community), and inline settings. Both modes have expandable detail sections with permissions display and repository links.
 
 ---
 
@@ -717,6 +717,18 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
 - **Key Dependencies:** `lucide-react`
 - **Used By:** `ProjectTree.tsx`, `ProjectHeader.tsx`
 - **Notes:** Supports common tokens like `rocket`, `briefcase`, `work`, `home`, `personal`, `folder`, `calendar`, `star`, `heart`, `users`, and `zap`.
+
+---
+
+### PluginIcon.tsx
+
+- **Path:** `src/ui/components/PluginIcon.tsx`
+- **Purpose:** Shared plugin icon renderer. Converts known plugin icon string tokens to Lucide icons, falls back to the puzzle icon when no icon is set, and preserves unknown custom emoji/text icons for third-party plugins.
+- **Key Exports:** `PluginIcon`
+- **Props:** `icon`, optional `size`, `className`, `iconClassName`, `textClassName`, and `fallback`
+- **Key Dependencies:** `lucide-react`
+- **Used By:** `Sidebar.tsx`, sidebar primitives, `StatusBar.tsx`, `PluginBrowser.tsx` internals, and plugin card gradient banners
+- **Notes:** Supports built-in tokens `timer`, `calendar`, `calendar-days`, `bar-chart`, `bar-chart-3`, `check-circle`, `check-circle-2`, `columns`, `compass`, `lightbulb`, `list`, `play`, `puzzle`, `target`, `x-circle`, and `zap`.
 
 ---
 
@@ -869,14 +881,13 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
 
 ### StatusBar.tsx
 
-- **Path:** `src/ui/components/StatusBar.tsx` (20 lines)
+- **Path:** `src/ui/components/StatusBar.tsx`
 - **Purpose:** Bottom status bar displaying plugin-registered status bar items.
 - **Key Exports:** `StatusBar`
-- **Props:**
-  - `items: StatusBarItemInfo[]`
-- **Key Dependencies:** `api/index.js` (StatusBarItemInfo type)
+- **Props:** None
+- **Key Dependencies:** `usePluginContext`, `useDirectServices`, `apiFetch`, `BASE`, and `PluginIcon.tsx`
 - **Used By:** `App.tsx`
-- **Notes:** Each item shows icon + text. Only visible when plugins register status bar items.
+- **Notes:** Reads status items from `usePluginContext()`. Each item renders its icon through `PluginIcon.tsx` so supported tokens become Lucide icons and custom emoji/text remains supported. Direct-services items can invoke an in-memory `onClick`; REST-backed items fire a POST to the status-bar click endpoint. The bar keeps a hidden spacer when there are no items so layout height remains stable.
 
 ---
 

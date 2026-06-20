@@ -1,5 +1,7 @@
 // ── Gradient system ──────────────────────────────────
 
+import { PluginIcon } from "../PluginIcon.js";
+
 export const GRADIENT_PALETTE = [
   ["from-violet-500", "to-purple-600"],
   ["from-blue-500", "to-cyan-500"],
@@ -42,7 +44,12 @@ export function GradientBanner({ pluginId, icon }: { pluginId: string; icon?: st
     <div
       className={`h-16 rounded-t-lg bg-gradient-to-r ${from} ${to} flex items-center justify-center`}
     >
-      <span className="text-3xl drop-shadow-sm">{icon || "🧩"}</span>
+      <PluginIcon
+        icon={icon}
+        size={32}
+        className="drop-shadow-sm"
+        textClassName="text-3xl leading-none"
+      />
     </div>
   );
 }

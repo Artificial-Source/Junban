@@ -2,6 +2,7 @@ import { type MouseEvent as ReactMouseEvent } from "react";
 import type { LucideIcon } from "lucide-react";
 import type { Project } from "../../../core/types.js";
 import type { ViewInfo } from "../../api/plugins.js";
+import { PluginIcon } from "../PluginIcon.js";
 import { CollapsedTooltip, SECTION_IDS, renderNavButton } from "./SidebarPrimitives.js";
 import { ProjectButton } from "./ProjectTree.js";
 
@@ -99,7 +100,7 @@ export function CollapsedNav({
                       : "text-on-surface-secondary hover:bg-surface-tertiary hover:text-on-surface"
                   }`}
                 >
-                  <span className="text-base leading-none">{view.icon}</span>
+                  <PluginIcon icon={view.icon} size={16} textClassName="text-base leading-none" />
                   <CollapsedTooltip visible={collapsed} label={view.name} />
                 </button>
               </div>

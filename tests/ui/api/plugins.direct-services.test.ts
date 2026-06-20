@@ -44,7 +44,7 @@ describe("ui/api/plugins direct-services settings path", () => {
           permissions: DIRECT_PLUGIN_POLICIES.pomodoro.permissions,
           settings: DIRECT_PLUGIN_POLICIES.pomodoro.settings,
           builtin: true,
-          icon: "🍅",
+          icon: "timer",
         },
       ],
       settingsManager: mockSettingsManager,
@@ -59,7 +59,7 @@ describe("ui/api/plugins direct-services settings path", () => {
       id: "pomodoro",
       builtin: true,
       enabled: true,
-      icon: "🍅",
+      icon: "timer",
     });
   });
 

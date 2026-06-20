@@ -1,6 +1,7 @@
 import { Download, Trash2, Loader2, ExternalLink, Shield } from "lucide-react";
 import { getGradient, formatDownloads } from "../PluginCard.js";
 import { PluginSettings } from "../PluginCard.js";
+import { PluginIcon } from "../PluginIcon.js";
 import type { BrowserPlugin } from "./plugin-browser-types.js";
 
 // ── PluginDetail ─────────────────────────────────────
@@ -30,7 +31,12 @@ export function PluginDetail({
     <div className="flex flex-col">
       {/* Gradient banner */}
       <div className={`h-32 bg-gradient-to-r ${from} ${to} flex items-center justify-center`}>
-        <span className="text-5xl drop-shadow-md">{plugin.icon || "🧩"}</span>
+        <PluginIcon
+          icon={plugin.icon}
+          size={56}
+          className="drop-shadow-md"
+          textClassName="text-6xl leading-none"
+        />
       </div>
 
       <div className="p-5 space-y-5">

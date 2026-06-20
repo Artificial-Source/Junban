@@ -1,6 +1,6 @@
 {
   "id": "cancelled",
-  "icon": "✖️",
+  "icon": "x-circle",
   "name": "Cancelled",
   "version": "1.0.0",
   "author": "ASF",

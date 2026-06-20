@@ -32,6 +32,17 @@ vi.mock("../../../src/ui/context/PluginContext.js", () => ({
         settings: [],
       },
       {
+        id: "focus-mode",
+        name: "Focus Mode",
+        description: "Built-in focus helper",
+        author: "ASF",
+        version: "1.0.0",
+        enabled: false,
+        builtin: true,
+        permissions: ["tasks:read"],
+        settings: [],
+      },
+      {
         id: "community-plugin",
         name: "Community Plugin",
         description: "A community plugin",
@@ -171,6 +182,28 @@ describe("PluginsTab", () => {
     await waitFor(() => {
       expect(mockTogglePlugin).toHaveBeenCalledWith("pomodoro");
     });
+  });
+
+  it("asks for permissions before enabling a disabled built-in plugin", async () => {
+    render(<PluginsTab />);
+
+    fireEvent.click(screen.getByTestId("toggle-focus-mode"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("permission-dialog")).toBeDefined();
+    });
+    expect(mockTogglePlugin).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("permission-approve"));
+
+    await waitFor(() => {
+      expect(mockApprovePluginPermissions).toHaveBeenCalledWith("focus-mode", ["tasks:read"]);
+    });
+    expect(mockRefreshPlugins).toHaveBeenCalled();
+    expect(mockRefreshViews).toHaveBeenCalled();
+    expect(mockRefreshPanels).toHaveBeenCalled();
+    expect(mockRefreshStatusBar).toHaveBeenCalled();
+    expect(mockRefreshCommands).toHaveBeenCalled();
   });
 
   it("shows an error message when toggle fails", async () => {

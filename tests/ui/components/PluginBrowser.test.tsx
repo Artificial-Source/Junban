@@ -2,13 +2,26 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 vi.mock("lucide-react", () => ({
+  BarChart3: (props: any) => <svg data-testid="bar-chart-icon" {...props} />,
+  CalendarDays: (props: any) => <svg data-testid="calendar-days-icon" {...props} />,
+  CheckCircle2: (props: any) => <svg data-testid="check-circle-icon" {...props} />,
+  Columns3: (props: any) => <svg data-testid="columns-icon" {...props} />,
+  Compass: (props: any) => <svg data-testid="compass-icon" {...props} />,
   X: (props: any) => <svg data-testid="x-icon" {...props} />,
   Search: (props: any) => <svg data-testid="search-icon" {...props} />,
   Download: (props: any) => <svg data-testid="download-icon" {...props} />,
+  Lightbulb: (props: any) => <svg data-testid="lightbulb-icon" {...props} />,
+  List: (props: any) => <svg data-testid="list-icon" {...props} />,
   Trash2: (props: any) => <svg data-testid="trash-icon" {...props} />,
   Loader2: (props: any) => <svg data-testid="loader-icon" {...props} />,
   ExternalLink: (props: any) => <svg data-testid="external-link" {...props} />,
+  Play: (props: any) => <svg data-testid="play-icon" {...props} />,
+  Puzzle: (props: any) => <svg data-testid="puzzle-icon" {...props} />,
   Shield: (props: any) => <svg data-testid="shield-icon" {...props} />,
+  Target: (props: any) => <svg data-testid="target-icon" {...props} />,
+  Timer: (props: any) => <svg data-testid="timer-icon" {...props} />,
+  XCircle: (props: any) => <svg data-testid="x-circle-icon" {...props} />,
+  Zap: (props: any) => <svg data-testid="zap-icon" {...props} />,
   ArrowLeft: (props: any) => <svg data-testid="arrow-left" {...props} />,
 }));
 

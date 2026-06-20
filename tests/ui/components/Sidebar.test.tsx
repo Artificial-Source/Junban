@@ -34,6 +34,7 @@ vi.mock("lucide-react", () => {
     CalendarDays: icon("calendar-days"),
     CalendarRange: icon("calendar-range"),
     Clock: icon("clock"),
+    Columns3: icon("columns"),
     Settings: icon("settings"),
     MessageSquare: icon("message"),
     ChevronDown: icon("chevron-down"),
@@ -43,6 +44,7 @@ vi.mock("lucide-react", () => {
     Search: icon("search"),
     SlidersHorizontal: icon("sliders"),
     CheckCircle2: icon("check-circle"),
+    Compass: icon("compass"),
     Star: icon("star"),
     XCircle: icon("x-circle"),
     BarChart3: icon("bar-chart"),
@@ -57,9 +59,14 @@ vi.mock("lucide-react", () => {
     ArrowDownToLine: icon("arrow-down-to-line"),
     Home: icon("home"),
     Link: icon("link"),
+    List: icon("list"),
     Heart: icon("heart"),
     GripVertical: icon("grip-vertical"),
+    Play: icon("play"),
+    Puzzle: icon("puzzle"),
     Rocket: icon("rocket"),
+    Target: icon("target"),
+    Timer: icon("timer"),
     Users: icon("users"),
     Zap: icon("zap"),
   };
@@ -158,6 +165,31 @@ describe("Sidebar", () => {
     );
     fireEvent.click(screen.getByText("Calendar"));
     expect(onNavigate).toHaveBeenCalledWith("plugin-view", "calendar");
+  });
+
+  it("demotes community plugin navigation views to the tools section", () => {
+    const onNavigate = vi.fn();
+    render(
+      <Sidebar
+        {...defaultProps}
+        onNavigate={onNavigate}
+        pluginViews={[
+          makePluginView({
+            id: "community-view",
+            name: "Community View",
+            pluginId: "community-plugin",
+            slot: "navigation",
+          }),
+        ]}
+        builtinPluginIds={new Set()}
+      />,
+    );
+
+    const toolsSection = screen.getByLabelText("Views").querySelector('[data-section-id="tools"]');
+    expect(toolsSection?.textContent).toContain("Tools");
+    expect(toolsSection?.textContent).toContain("Community View");
+    fireEvent.click(screen.getByText("Community View"));
+    expect(onNavigate).toHaveBeenCalledWith("plugin-view", "community-view");
   });
 
   it("highlights the active view", () => {

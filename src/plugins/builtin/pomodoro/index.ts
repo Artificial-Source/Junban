@@ -43,14 +43,14 @@ export default class PomodoroPlugin extends Plugin {
     this.statusHandle = this.app.ui.addStatusBarItem({
       id: "pomodoro-timer",
       text: "Ready",
-      icon: "\uD83C\uDF45",
+      icon: "timer",
     });
 
     // View (replaces old sidebar panel)
     this.app.ui.addView({
       id: "pomodoro",
       name: "Pomodoro",
-      icon: "\uD83C\uDF45",
+      icon: "timer",
       slot: "tools",
       contentType: "structured",
       render: () => this.getViewContent(),

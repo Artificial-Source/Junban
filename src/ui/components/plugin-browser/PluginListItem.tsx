@@ -1,5 +1,6 @@
 import { Download } from "lucide-react";
 import { formatDownloads } from "../PluginCard.js";
+import { PluginIcon } from "../PluginIcon.js";
 import type { BrowserPlugin } from "./plugin-browser-types.js";
 
 // ── PluginListItem ───────────────────────────────────
@@ -23,7 +24,7 @@ export function PluginListItem({
       }`}
     >
       <div className="flex items-start gap-2.5">
-        <span className="text-lg mt-0.5 shrink-0">{plugin.icon || "🧩"}</span>
+        <PluginIcon icon={plugin.icon} size={18} className="mt-0.5" />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <span className="text-sm font-medium text-on-surface truncate">{plugin.name}</span>

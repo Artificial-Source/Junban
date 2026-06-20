@@ -9,6 +9,7 @@ import {
   GripVertical,
 } from "lucide-react";
 import type { GeneralSettings } from "../../context/SettingsContext.js";
+import { PluginIcon } from "../PluginIcon.js";
 
 export function CollapsedTooltip({ visible, label }: { visible: boolean; label: string }) {
   if (!visible) return null;
@@ -144,7 +145,12 @@ export function renderNavButton(
       }`}
     >
       {typeof icon === "string" ? (
-        <span className="text-lg leading-none w-[18px] text-center flex-shrink-0">{icon}</span>
+        <PluginIcon
+          icon={icon}
+          size={18}
+          iconClassName="w-[18px] flex-shrink-0"
+          textClassName="text-lg leading-none w-[18px] text-center flex-shrink-0"
+        />
       ) : (
         (() => {
           const Icon = icon;

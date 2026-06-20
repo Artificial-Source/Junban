@@ -6,7 +6,7 @@ export default class SomedayPlugin extends Plugin {
     this.app.ui.addView({
       id: "someday",
       name: "Someday / Maybe",
-      icon: "💡",
+      icon: "lightbulb",
       slot: "navigation",
       contentType: "react",
       component: SomedayPluginView,

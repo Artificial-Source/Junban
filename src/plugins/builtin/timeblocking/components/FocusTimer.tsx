@@ -63,7 +63,7 @@ export function FocusTimer({ block, onComplete, onStatusUpdate }: FocusTimerProp
   // Update status bar
   useEffect(() => {
     if (focusing && remainingMinutes > 0) {
-      onStatusUpdate?.(`📅 Focus: ${block.title} (${formatRemaining(remainingMinutes)} left)`);
+      onStatusUpdate?.(`Focus: ${block.title} (${formatRemaining(remainingMinutes)} left)`);
     }
   }, [focusing, remainingMinutes, block.title, onStatusUpdate]);
 

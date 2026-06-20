@@ -44,7 +44,7 @@ plugins/my-plugin/
 | Field | Type | Description |
 |-------|------|-------------|
 | `targetApiVersion` | `string` | Plugin API version this plugin targets. If provided, it must be semver and its **major** version must match the running Plugin API major, or the plugin is rejected. |
-| `icon` | `string` | Emoji or icon name for the plugin. |
+| `icon` | `string` | Emoji/custom text or a supported icon token for the plugin. Supported tokens include `timer`, `calendar`, `calendar-days`, `bar-chart`, `bar-chart-3`, `check-circle`, `check-circle-2`, `columns`, `compass`, `lightbulb`, `list`, `play`, `puzzle`, `target`, `x-circle`, and `zap`. |
 | `permissions` | `string[]` | Required permissions (see [Permissions](#2-permissions)). Defaults to `[]`. |
 | `settings` | `SettingDefinition[]` | Plugin settings schema (see [Settings](#9-settings)). |
 | `repository` | `string` | URL to source code repository. |

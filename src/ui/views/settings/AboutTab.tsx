@@ -309,6 +309,8 @@ export function AboutTab() {
     }
   };
 
+  const isLinuxDesktop = (systemInfo?.os ?? detectOS()) === "Linux";
+
   return (
     <section className="space-y-8">
       {/* App info */}
@@ -370,10 +372,20 @@ export function AboutTab() {
               <div className="mt-2 rounded-lg border border-error/30 bg-error/5 p-3 text-sm text-error">
                 <p>{updateError}</p>
                 {updateError.startsWith("Update install failed") && (
-                  <p className="mt-2 text-xs text-on-surface-muted">
-                    If Junban is running from a mounted DMG, quit it, drag Junban.app into
-                    Applications, launch that installed copy, then try the updater again.
-                  </p>
+                  <>
+                    <p className="mt-2 text-xs text-on-surface-muted">
+                      If Junban is running from a mounted DMG, quit it, drag Junban.app into
+                      Applications, launch that installed copy, then try the updater again.
+                    </p>
+                    {isLinuxDesktop && (
+                      <p className="mt-2 text-xs text-on-surface-muted">
+                        On Linux, in-app updates are intended for the AppImage install. If you
+                        installed Junban from a .deb or .rpm package, update manually from the
+                        GitHub release or your package manager; replacing package-managed installs
+                        may require an admin password.
+                      </p>
+                    )}
+                  </>
                 )}
               </div>
             )}

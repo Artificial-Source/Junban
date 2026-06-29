@@ -109,7 +109,7 @@ function ToolResultVisual({
   }
 
   const toolName = result.toolName;
-  let content: React.ReactNode = null;
+  let content: React.ReactNode;
 
   switch (toolName) {
     case "analyze_workload":

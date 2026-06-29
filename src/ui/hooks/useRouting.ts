@@ -153,7 +153,7 @@ function buildHashFromRoute(route: RouteState): string {
   if (route.focusModeOpen) {
     params.set("focus", "1");
   }
-  let path = "/inbox";
+  let path: string;
   switch (route.view) {
     case "today":
       path = "/today";

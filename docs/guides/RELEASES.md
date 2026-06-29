@@ -9,9 +9,10 @@ This guide describes how ASF Junban desktop releases, in-app updates, changelog 
 - A CLI tarball named `junban-cli.tgz` is published on the same release for terminal-only installs.
 - Tauri update metadata is served from `releases/latest/download/latest.json`.
 - The desktop app checks that metadata from `Settings -> About`.
-- When an update is available, the app can download, install, and relaunch itself.
+- When an update is available, the app can download, install, and relaunch itself on supported install channels.
+- On Linux, in-app updates are intended for the AppImage install path. `.deb` and `.rpm` package-manager installs should be updated manually from GitHub Releases or the package manager and may require admin privileges.
 - Release builds merge `src-tauri/tauri.release.conf.json` to generate updater artifacts; local `pnpm tauri:build` does not require updater signing keys.
-- The release workflow now fails if package metadata still uses pre-Junban branding or if `latest.json` or `junban-cli.tgz` is missing from the draft release.
+- The release workflow now fails if package metadata still uses pre-Junban branding, if any advertised platform installer, updater metadata, or `junban-cli.tgz` is missing from the draft release, or if `latest.json` lacks a required updater platform entry.
 - Apple Developer signing/notarization is currently disabled for macOS releases; DMGs are intended for local/self use and may show Gatekeeper warnings.
 
 ## Where User Data Lives
@@ -66,7 +67,7 @@ This guide describes how ASF Junban desktop releases, in-app updates, changelog 
 - `Build Web App` runs after the quality gate to catch production build breaks before merge and to satisfy the branch-protection `Build Web App` status context.
 - Dependabot tracks pnpm-managed JavaScript packages, GitHub Actions, and Cargo updates on a weekly schedule.
 - `Release` can run from a pushed tag or manual dispatch, but it only proceeds when the tag resolves to a commit already present on `developer`.
-- `Release` repeats the JavaScript dependency audits, verifies package metadata still says `Junban`, builds and smoke-tests `junban-cli.tgz`, and confirms the draft release includes installer assets, `latest.json`, and the CLI tarball before publishing.
+- `Release` repeats the JavaScript dependency audits, verifies package metadata still says `Junban`, builds and smoke-tests `junban-cli.tgz`, and confirms the draft release includes each advertised installer, updater metadata for every supported update platform, and the CLI tarball before publishing.
 - macOS release jobs do not currently require Apple Developer credentials. Re-enable signing/notarization before public distribution beyond local/self use.
 
 ## Current Limits
@@ -74,7 +75,7 @@ This guide describes how ASF Junban desktop releases, in-app updates, changelog 
 - Update checks are desktop-only.
 - Release notes shown in-app depend on the updater metadata / release body.
 - We do not yet publish checksums or detached verification steps in the README.
-- Linux package-manager based installs are not yet supported as an update channel.
+- Linux package-manager based installs are not yet supported as an in-app update channel; use the AppImage path for in-app updates.
 
 ## Alpha Checklist
 

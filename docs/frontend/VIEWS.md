@@ -231,7 +231,7 @@ Month navigation clamps to the last valid day in the target month when moving fr
 - First-run copy intentionally nudges users toward the `Minimal` preset, and `Templates` now sits later in the settings flow so it does not crowd the first-run essentials.
 - The `Data` tab includes storage information, per-device Server Connection controls for local-only vs remote Junban server mode, shared-backend/token warnings, and import/export tools.
 - The `About` tab includes app/version metadata, Tauri update controls, system info, and a saved Error Logs panel where users can copy captured diagnostics, app version, runtime, URL, and user-agent details for support/debugging. In Tauri the log is stored under app data; in browser mode it uses localStorage.
-- Updater check, install, and relaunch failures are recorded in the diagnostics log and displayed inline so packaged-app users can report the native updater error rather than a generic failure.
+- Updater check, install, and relaunch failures are recorded in the diagnostics log and displayed inline so packaged-app users can report the native updater error rather than a generic failure. Linux install failures also remind users that AppImage is the in-app update path while `.deb` and `.rpm` installs update manually through package-manager style flows.
 
 It is responsible for:
 

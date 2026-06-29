@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.19] — 2026-06-29
+
+### Changed
+
+- Clarified Linux install/update guidance so the AppImage path is documented as the supported in-app update channel and package-manager installs are manual/admin update paths.
+- Strengthened release asset verification so publishing fails when an advertised platform installer, updater artifact, updater metadata, or CLI tarball is missing.
+- Added RPM guidance to the main install table and verified updater metadata contains every required platform entry before publishing.
+
+### Fixed
+
+- Updated the pinned `undici` override to a patched release so full dependency audits pass.
+- Made CLI help/version output avoid bootstrapping storage, preventing `junban --help` from creating a SQLite database or printing backend logs before usage.
+- Fixed TypeScript/Zod compatibility for plugin dependency manifests and TypeScript path aliases.
+- Bundled VAD ONNX model files with the web/Tauri build so packaged voice activity detection can load its local model assets.
+- Bundled the Linux AppImage media framework so packaged voice/audio features can resolve WebKit/GStreamer media components.
+
 ## [1.0.18] — 2026-06-17
 
 ### Fixed

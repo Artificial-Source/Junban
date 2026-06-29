@@ -1,6 +1,6 @@
 {
   "name": "asf-junban",
-  "version": "1.0.18",
+  "version": "1.0.19",
   "description": "ASF Junban — Open-source task management with an Obsidian-style plugin system",
   "author": "AI Strategic Forum (ASF)",
   "repository": {
@@ -169,7 +169,7 @@
       "qs": "6.15.2",
       "rollup": "4.59.0",
       "shell-quote": "1.8.4",
-      "undici": "7.24.0"
+      "undici": "7.28.0"
     },
     "onlyBuiltDependencies": [
       "better-sqlite3",

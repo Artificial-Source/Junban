@@ -1,10 +1,15 @@
 #!/usr/bin/env node
 import { Command } from "commander";
-import { bootstrap } from "../bootstrap.js";
+import { bootstrap, type AppServices } from "../bootstrap.js";
 import { APP_VERSION } from "../config/defaults.js";
 
 const program = new Command();
-const services = bootstrap();
+let services: AppServices | null = null;
+
+function getServices(): AppServices {
+  services ??= bootstrap();
+  return services;
+}
 
 program
   .name("junban")
@@ -17,7 +22,7 @@ program
   .option("--json", "Output as JSON")
   .action(async (description: string, options) => {
     const { addTask } = await import("./commands/add.js");
-    await addTask(description, services, options);
+    await addTask(description, getServices(), options);
   });
 
 program
@@ -30,7 +35,7 @@ program
   .option("--json", "Output as JSON")
   .action(async (options) => {
     const { listTasks } = await import("./commands/list.js");
-    await listTasks(options, services);
+    await listTasks(options, getServices());
   });
 
 program
@@ -39,7 +44,7 @@ program
   .option("--json", "Output as JSON")
   .action(async (id: string, options) => {
     const { doneTask } = await import("./commands/done.js");
-    await doneTask(id, services, options);
+    await doneTask(id, getServices(), options);
   });
 
 program
@@ -52,7 +57,7 @@ program
   .option("--json", "Output as JSON")
   .action(async (id: string, options) => {
     const { editTask } = await import("./commands/edit.js");
-    await editTask(id, options, services);
+    await editTask(id, options, getServices());
   });
 
 program
@@ -61,7 +66,7 @@ program
   .option("--json", "Output as JSON")
   .action(async (id: string, options) => {
     const { deleteTask } = await import("./commands/delete.js");
-    await deleteTask(id, services, options);
+    await deleteTask(id, getServices(), options);
   });
 
 program.parse();

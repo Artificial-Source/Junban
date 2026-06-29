@@ -72,33 +72,39 @@ Download the latest desktop release here:
 
 Pick the file for your platform:
 
-| Platform              | Download this file         |
-| --------------------- | -------------------------- |
-| Windows               | `.exe` installer or `.msi` |
-| macOS (Apple Silicon) | `.dmg` with `aarch64`      |
-| macOS (Intel)         | `.dmg` with `x64`          |
-| Linux (Debian/Ubuntu) | `.deb` with `amd64`        |
-| Linux (portable)      | `.AppImage` with `amd64`   |
+| Platform                | Download this file         |
+| ----------------------- | -------------------------- |
+| Windows                 | `.exe` installer or `.msi` |
+| macOS (Apple Silicon)   | `.dmg` with `aarch64`      |
+| macOS (Intel)           | `.dmg` with `x64`          |
+| Linux (in-app updates)  | `.AppImage` with `amd64`   |
+| Linux (Debian/Ubuntu)   | `.deb` with `amd64`        |
+| Linux (Fedora/openSUSE) | `.rpm` with `x86_64`       |
 
 Install notes:
 
 - Windows: download the installer and open it.
 - macOS: download the `.dmg`, open it, and move Junban to `Applications`.
-- Linux: download the `.deb` or `.AppImage`, then run the matching install step below.
+- Linux: use the `.AppImage` if you want Settings -> About in-app updates. The `.deb` and `.rpm` packages install system-wide and should be updated manually from GitHub Releases or your package manager; replacing them can require an admin password.
 
 Linux terminal download with the GitHub CLI:
 
 ```bash
-# Debian/Ubuntu (.deb)
-mkdir -p junban-release
-gh release download --repo Artificial-Source/Junban --pattern '*amd64.deb' --dir junban-release --clobber
-sudo apt install ./junban-release/*amd64.deb
-
-# Portable (.AppImage)
+# Portable AppImage with in-app updates
 mkdir -p junban-release
 gh release download --repo Artificial-Source/Junban --pattern '*amd64.AppImage' --dir junban-release --clobber
 chmod +x ./junban-release/*amd64.AppImage
 ./junban-release/*amd64.AppImage
+
+# Debian/Ubuntu package, updated manually
+mkdir -p junban-release
+gh release download --repo Artificial-Source/Junban --pattern '*amd64.deb' --dir junban-release --clobber
+sudo apt install ./junban-release/*amd64.deb
+
+# Fedora/openSUSE package, updated manually
+mkdir -p junban-release
+gh release download --repo Artificial-Source/Junban --pattern '*.rpm' --dir junban-release --clobber
+sudo dnf install ./junban-release/*.rpm
 ```
 
 If you do not use `gh`, download the same asset from the release page in your browser.

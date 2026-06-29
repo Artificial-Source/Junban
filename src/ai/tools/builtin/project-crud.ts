@@ -121,16 +121,14 @@ export function registerProjectCrudTools(registry: ToolRegistry): void {
       },
     },
     async (args, ctx) => {
-      let project = null;
-      if (args.projectId) {
-        project = await ctx.projectService.get(args.projectId as string);
-      } else if (args.name) {
-        project = await ctx.projectService.getByName(args.name as string);
-      } else {
+      if (!args.projectId && !args.name) {
         return JSON.stringify({
           error: "Provide either projectId or name",
         });
       }
+      const project = args.projectId
+        ? await ctx.projectService.get(args.projectId as string)
+        : await ctx.projectService.getByName(args.name as string);
       if (!project) {
         return JSON.stringify({ error: "Project not found" });
       }

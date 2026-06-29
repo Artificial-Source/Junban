@@ -270,20 +270,78 @@ jobs:
               return;
             }
 
-            if (!assetNames.some((name) => name === "latest.json")) {
+            const requiredAssets = [
+              ["latest.json updater metadata", (name) => name === "latest.json"],
+              ["junban-cli.tgz", (name) => name === "junban-cli.tgz"],
+              ["Linux AppImage", (name) => /\.AppImage$/i.test(name)],
+              ["Linux Debian package", (name) => /_amd64\.deb$/i.test(name)],
+              ["Linux RPM package", (name) => /\.rpm$/i.test(name)],
+              ["macOS Apple Silicon DMG", (name) => /_aarch64\.dmg$/i.test(name)],
+              ["macOS Intel DMG", (name) => /_x64\.dmg$/i.test(name)],
+              ["macOS Apple Silicon updater archive", (name) => /_aarch64\.app\.tar\.gz$/i.test(name)],
+              ["macOS Intel updater archive", (name) => /_x64\.app\.tar\.gz$/i.test(name)],
+              ["Windows MSI", (name) => /_x64.*\.msi$/i.test(name)],
+              ["Windows NSIS installer", (name) => /_x64-setup\.exe$/i.test(name)],
+            ];
+
+            const missingAssets = requiredAssets
+              .filter(([, matches]) => !assetNames.some(matches))
+              .map(([label]) => label);
+
+            if (missingAssets.length > 0) {
+              core.setFailed(`Draft release is missing required assets: ${missingAssets.join(", ")}`);
+              return;
+            }
+
+            const latestAsset = data.assets.find((asset) => asset.name === "latest.json");
+            if (!latestAsset) {
               core.setFailed("Draft release is missing latest.json updater metadata");
               return;
             }
 
-            if (!assetNames.some((name) => name === "junban-cli.tgz")) {
-              core.setFailed("Draft release is missing junban-cli.tgz");
-              return;
-            }
+            const latestResponse = await github.rest.repos.getReleaseAsset({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              asset_id: latestAsset.id,
+              headers: {
+                accept: "application/octet-stream",
+              },
+            });
 
-            const platformAssetPatterns = [/\.deb$/i, /\.AppImage$/i, /\.dmg$/i, /\.msi$/i, /-setup\.exe$/i];
-            const hasPlatformInstaller = assetNames.some((name) => platformAssetPatterns.some((pattern) => pattern.test(name)));
-            if (!hasPlatformInstaller) {
-              core.setFailed("Draft release is missing platform installer assets");
+            const latestData = latestResponse.data;
+            const latestJson =
+              typeof latestData === "string"
+                ? JSON.parse(latestData)
+                : latestData instanceof ArrayBuffer
+                  ? JSON.parse(Buffer.from(latestData).toString("utf8"))
+                  : ArrayBuffer.isView(latestData)
+                    ? JSON.parse(Buffer.from(latestData).toString("utf8"))
+                    : latestData;
+            const platforms = latestJson.platforms ?? {};
+            const requiredUpdaterPlatforms = [
+              "darwin-aarch64",
+              "darwin-aarch64-app",
+              "darwin-x86_64",
+              "darwin-x86_64-app",
+              "linux-x86_64",
+              "linux-x86_64-appimage",
+              "linux-x86_64-deb",
+              "linux-x86_64-rpm",
+              "windows-x86_64",
+              "windows-x86_64-msi",
+              "windows-x86_64-nsis",
+            ];
+
+            const missingUpdaterPlatforms = requiredUpdaterPlatforms.filter((platform) => {
+              const entry = platforms[platform];
+              return !entry?.url || !entry?.signature;
+            });
+
+            if (missingUpdaterPlatforms.length > 0) {
+              core.setFailed(
+                `latest.json is missing required updater platform entries: ${missingUpdaterPlatforms.join(", ")}`,
+              );
+              return;
             }
 
   publish:

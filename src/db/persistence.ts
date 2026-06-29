@@ -29,6 +29,7 @@ export async function loadDbFile(): Promise<Uint8Array | null> {
     if (isTauri()) {
       throw new Error(
         `Failed to load persisted database; refusing to start with an empty replacement: ${String(err)}`,
+        { cause: err },
       );
     }
     return null;

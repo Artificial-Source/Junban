@@ -50,7 +50,7 @@ export const PluginManifest = z.object({
   repository: z.string().url().optional(),
   license: z.string().optional(),
   keywords: z.array(z.string()).optional().default([]),
-  dependencies: z.record(z.string()).optional(),
+  dependencies: z.record(z.string(), z.string()).optional(),
 });
 
 export type PluginManifest = z.infer<typeof PluginManifest>;

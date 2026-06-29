@@ -6,12 +6,12 @@ The `src/cli/` directory implements the Junban CLI companion tool. It uses Comma
 
 ## Architecture
 
-The CLI bootstraps the full application services (database, storage, task/project/tag services) and then dispatches to command handlers via Commander.js. Each command handler is lazily imported for fast startup.
+The CLI registers commands first, then bootstraps the full application services (database, storage, task/project/tag services) only when a task command runs. Help and version output do not initialize storage. Each command handler is lazily imported for fast startup.
 
 ```
 CLI Entry (index.ts)
-  |-> bootstrap() -- initializes storage + services
   |-> Commander.js parses argv
+  |-> getServices() bootstraps storage + services when an action runs
   |-> Dispatches to command handler
   |-> Handler uses services (taskService, projectService, etc.)
 ```
@@ -23,8 +23,7 @@ CLI Entry (index.ts)
 ### `index.ts`
 
 **Path:** `src/cli/index.ts`
-**Lines:** 62
-**Purpose:** CLI entry point. Registers all commands with Commander.js and bootstraps the application services. Each command handler is dynamically imported to minimize startup time.
+**Purpose:** CLI entry point. Registers all commands with Commander.js and lazily bootstraps the application services for command actions. Each command handler is dynamically imported to minimize startup time.
 
 **Key Exports:** None (side-effect: parses process.argv and executes commands)
 

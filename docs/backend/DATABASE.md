@@ -225,8 +225,7 @@ Defined in `src/db/schema.ts` using Drizzle ORM. Fourteen tables:
 ### `migrate.ts`
 
 **Path:** `src/db/migrate.ts`
-**Lines:** 25
-**Purpose:** Runs Drizzle ORM migrations from the `migrations/` directory against a better-sqlite3 database. Can be executed standalone via `pnpm db:migrate`.
+**Purpose:** Runs Drizzle ORM migrations from the `migrations/` directory against a better-sqlite3 database. It preflights `PRAGMA foreign_key_check` before disabling FK enforcement for migration rebuilds, re-enables FK enforcement afterward, and checks again before reporting success. Can be executed standalone via `pnpm db:migrate`.
 **Key Exports:** `runMigrations(db: BetterSQLite3Database)`
 **Key Dependencies:** `drizzle-orm/better-sqlite3/migrator`
 **Used By:** `src/bootstrap.ts`
@@ -355,6 +354,6 @@ Both approaches apply the same SQL migrations to maintain schema consistency acr
 
 ## 9+ remediation notes
 
-- Migration `0010_equal_the_call` rebuilds the affected SQLite tables to correct foreign-key actions that SQLite cannot alter in place. The Node migration wrapper disables foreign-key enforcement before Drizzle's transaction and re-enables/checks it afterward so populated child tables are not cascaded during table rebuilds. `projects.parent_id` and `tasks.section_id` now migrate to `ON DELETE SET NULL` parity with `src/db/schema.ts`.
+- Migration `0010_equal_the_call` rebuilds the affected SQLite tables to correct foreign-key actions that SQLite cannot alter in place. The Node migration wrapper first blocks databases that already have foreign-key violations, then disables foreign-key enforcement before Drizzle's transaction and re-enables/checks it afterward so populated child tables are not cascaded during table rebuilds. `projects.parent_id` and `tasks.section_id` now migrate to `ON DELETE SET NULL` parity with `src/db/schema.ts`.
 - The same migration adds targeted indexes for task list/reminder hot paths, section lookups, comments, activity, chat sessions, tag reverse lookups, relation reverse lookups, and task-template project lookups.
 - `runWebMigrations()` imports the same migration, wraps migration statements in a transaction, and verifies full index/FK parity for sql.js databases rather than relying only on table/column presence.

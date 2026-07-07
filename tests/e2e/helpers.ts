@@ -100,11 +100,19 @@ export async function resetFeatureFlags(page: Page) {
   );
 }
 
+/** Bootstrap the local runtime API session used by page.request helpers. */
+export async function ensureApiSession(page: Page) {
+  const response = await page.request.get("/api/session-token");
+  expect(response.ok()).toBe(true);
+}
+
 /** Navigate to a fresh page and dismiss onboarding. */
 export async function setupPage(page: Page) {
   await page.goto("/");
+  await ensureApiSession(page);
   // Reset the database so each test starts with a clean slate
-  await page.request.post("/api/test-reset");
+  const reset = await page.request.post("/api/test-reset");
+  expect(reset.ok()).toBe(true);
   await resetFeatureFlags(page);
   await page.reload();
   await dismissOnboarding(page);

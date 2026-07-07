@@ -15,11 +15,14 @@ import { registerMcpPrompts } from "../../src/mcp/prompts.js";
 import type { ToolContext } from "../../src/ai/tools/types.js";
 import type { AppServices } from "../../src/bootstrap.js";
 
-export async function createMcpTestEnv() {
+export async function createMcpTestEnv(
+  configureToolRegistry?: (toolRegistry: ReturnType<typeof createDefaultToolRegistry>) => void,
+) {
   // Create base test services
   const base = createTestServices();
   const statsService = new StatsService(base.storage);
   const toolRegistry = createDefaultToolRegistry();
+  configureToolRegistry?.(toolRegistry);
 
   // Build a minimal AppServices-like object for resource registration
   const services = {

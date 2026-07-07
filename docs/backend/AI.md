@@ -132,6 +132,8 @@ Allowed targets are local provider loopback URLs (`localhost`, `127.0.0.1`, `::1
 
 The Hono API path, Vite inline API path, and frontend direct-services path apply the same policy before persisting `ai_base_url` or using a stored base URL for model discovery/load/unload/chat execution. Direct-services configuration updates validate the full payload (provider, model, auth type, base URL, API key, and OAuth token) before mutating settings so invalid requests cannot partially clear or rewrite secrets. Stored provider secrets use the shared encrypted-settings helpers, which write new `enc:v2` values and continue to read legacy envelopes for migration.
 
+Provider names in HTTP model discovery/load routes are path-encoded by the frontend and decoded by both Hono and Vite inline API handlers before registry/model-discovery lookup. This keeps plugin-scoped provider names containing reserved characters, such as `pluginId:name`, consistent across transports.
+
 ## Pipeline Layer
 
 The pipeline lives in `src/ai/core/`.
@@ -166,6 +168,7 @@ The registry entry point for built-ins is `src/ai/tool-registry.ts`.
 Operational guardrails in `src/ai/tools/registry.ts`:
 
 - tool execution is time-bounded (default 15 seconds) so a stuck tool cannot block a chat run forever
+- tool arguments are validated against the registered JSON Schema before execution, preserving JSON Schema's default open-object semantics unless `additionalProperties: false` is declared
 - plugin-contributed tools are registered under plugin-scoped names (`<pluginId>__<toolName>`) to avoid collisions with built-ins or other plugins
 - registries support explicit `clear()` for teardown/reset paths
 
@@ -254,4 +257,4 @@ When changing the AI subsystem:
 
 - AI HTTP routes in both Hono and Vite inline mode validate config, model load/unload, chat, session-title, and memory-update bodies with shared Zod schemas before mutating storage or provider state.
 - AI memory categories are limited at runtime to `preference`, `habit`, `context`, `instruction`, and `pattern`; invalid categories return a 400 response instead of being cast into storage.
-- AI tool execution validates arguments against each registered tool's JSON Schema before invoking the executor, including nested bulk-operation payloads.
+- AI tool execution validates arguments against each registered tool's JSON Schema before invoking the executor, including nested bulk-operation payloads and open/dynamic object payloads allowed by `additionalProperties`.

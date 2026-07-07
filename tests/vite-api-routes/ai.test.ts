@@ -1,6 +1,13 @@
 import { Readable } from "node:stream";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { registerAIRoutes } from "../../vite-api-routes/ai.js";
+
+const modelDiscoveryMocks = vi.hoisted(() => ({
+  fetchAvailableModels: vi.fn(),
+  loadLMStudioModel: vi.fn(),
+}));
+
+vi.mock("../../src/ai/model-discovery.js", () => modelDiscoveryMocks);
 
 type Handler = (
   req: Record<string, unknown>,
@@ -86,6 +93,11 @@ function createHarness() {
 }
 
 describe("vite AI routes", () => {
+  beforeEach(() => {
+    modelDiscoveryMocks.fetchAvailableModels.mockReset();
+    modelDiscoveryMocks.loadLMStudioModel.mockReset();
+  });
+
   it("rejects disallowed provider base URLs when saving config", async () => {
     const { request, svc } = createHarness();
 
@@ -128,5 +140,19 @@ describe("vite AI routes", () => {
     expect(response.status).toBe(400);
     expect(response.json).toMatchObject({ error: "Validation failed" });
     expect(svc.storage.updateAiMemory).not.toHaveBeenCalled();
+  });
+
+  it("decodes encoded provider names when fetching models", async () => {
+    modelDiscoveryMocks.fetchAvailableModels.mockResolvedValue(["plugin-model"]);
+    const { request } = createHarness();
+
+    const response = await request("GET", "/api/ai/providers/plugin%3Acustom/models");
+
+    expect(response.status).toBe(200);
+    expect(response.json).toEqual({ models: ["plugin-model"] });
+    expect(modelDiscoveryMocks.fetchAvailableModels).toHaveBeenCalledWith("plugin:custom", {
+      apiKey: undefined,
+      baseUrl: undefined,
+    });
   });
 });

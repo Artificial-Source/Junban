@@ -7,10 +7,17 @@ export const Priority = z.number().int().min(1).max(4).nullable();
 export type Priority = z.infer<typeof Priority>;
 
 const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function isValidDateOnly(value: string): boolean {
+  if (!DATE_ONLY_RE.test(value)) return false;
+  const timestamp = Date.parse(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value;
+}
+
 const DueDateString = z
   .string()
   .refine(
-    (value) => DATE_ONLY_RE.test(value) || z.string().datetime().safeParse(value).success,
+    (value) => isValidDateOnly(value) || z.string().datetime().safeParse(value).success,
     "Expected ISO datetime or YYYY-MM-DD date",
   );
 

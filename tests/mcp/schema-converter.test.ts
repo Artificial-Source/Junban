@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
-import { jsonSchemaToZod } from "../../src/mcp/schema-converter.js";
+import { jsonSchemaToZod, jsonSchemaToZodObject } from "../../src/mcp/schema-converter.js";
 
 describe("jsonSchemaToZod", () => {
   it("converts a string property", () => {
@@ -167,6 +167,60 @@ describe("jsonSchemaToZod", () => {
     expect(schema.safeParse({ changes: { status: "pending" } }).success).toBe(true);
     expect(schema.safeParse({ changes: "pending" }).success).toBe(false);
     expect(schema.safeParse({ changes: {} }).success).toBe(false);
+  });
+
+  it("preserves additional fields on nested objects by default", () => {
+    const shape = jsonSchemaToZod({
+      type: "object",
+      properties: {
+        payload: {
+          type: "object",
+          properties: { known: { type: "string" } },
+          required: ["known"],
+        },
+      },
+      required: ["payload"],
+    });
+
+    const result = z.object(shape).parse({ payload: { known: "yes", dynamic: { value: 1 } } });
+    expect(result.payload).toEqual({ known: "yes", dynamic: { value: 1 } });
+  });
+
+  it("preserves top-level additional fields when using the full object converter", () => {
+    const schema = jsonSchemaToZodObject({
+      type: "object",
+      properties: { known: { type: "string" } },
+      required: ["known"],
+    });
+
+    expect(schema.parse({ known: "yes", dynamic: { value: 1 } })).toEqual({
+      known: "yes",
+      dynamic: { value: 1 },
+    });
+  });
+
+  it("validates additionalProperties schemas", () => {
+    const schema = jsonSchemaToZodObject({
+      type: "object",
+      properties: { known: { type: "string" } },
+      required: ["known"],
+      additionalProperties: { type: "number" },
+    });
+
+    expect(schema.safeParse({ known: "yes", count: 1 }).success).toBe(true);
+    expect(schema.safeParse({ known: "yes", count: "one" }).success).toBe(false);
+  });
+
+  it("rejects unknown object fields when additionalProperties is false", () => {
+    const schema = jsonSchemaToZodObject({
+      type: "object",
+      properties: { known: { type: "string" } },
+      required: ["known"],
+      additionalProperties: false,
+    });
+
+    expect(schema.safeParse({ known: "yes" }).success).toBe(true);
+    expect(schema.safeParse({ known: "yes", dynamic: true }).success).toBe(false);
   });
 
   it("converts a real tool schema (create_task-like)", () => {

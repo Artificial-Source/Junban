@@ -335,8 +335,10 @@ export class TaskService {
 
   async delete(id: string): Promise<boolean> {
     const existing = await this.get(id);
-    this.queries.deleteTaskTags(id);
-    const result = this.queries.deleteTask(id);
+    const result = this.runTaskMutation(() => {
+      this.queries.deleteTaskTags(id);
+      return this.queries.deleteTask(id);
+    });
     const deleted = result.changes > 0;
     if (deleted && existing) {
       logger.debug("Task deleted", { id });
@@ -364,8 +366,10 @@ export class TaskService {
       if (task) snapshots.push(task);
     }
     if (ids.length > 0) {
-      this.queries.deleteManyTaskTags(ids);
-      this.queries.deleteManyTasks(ids);
+      this.runTaskMutation(() => {
+        this.queries.deleteManyTaskTags(ids);
+        this.queries.deleteManyTasks(ids);
+      });
     }
     for (const task of snapshots) {
       this.eventBus?.emit("task:delete", task);

@@ -73,6 +73,11 @@ describe("update input schemas", () => {
     });
   });
 
+  it("rejects malformed calendar dates in date-only due dates", () => {
+    expect(() => UpdateTaskInput.parse({ dueDate: "2026-99-99" })).toThrow();
+    expect(() => CreateTaskInput.parse({ title: "Invalid", dueDate: "2026-02-30" })).toThrow();
+  });
+
   it("does not materialize create defaults for partial project updates", () => {
     const result = UpdateProjectInput.parse({ name: "Renamed" });
 

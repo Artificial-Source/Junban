@@ -23,6 +23,11 @@ Performance notes:
 - `getChildren()` now uses backend-level parent queries instead of loading every task and filtering in memory.
 - `getDueReminders()` hydrates tags only for due reminder rows instead of scanning all task-tag joins.
 - `updateMany()` resolves shared tag names once per batch before applying tag assignments across tasks.
+- Task create/update/batch-update and destructive delete paths run through `IStorage.runInTransaction()` so SQLite and Markdown storage keep the same all-or-nothing behavior for composite mutations.
+
+Validation notes:
+
+- Task `dueDate` accepts ISO datetimes or calendar-valid `YYYY-MM-DD` strings. Invalid date-only values such as impossible months or days are rejected before reaching storage.
 
 ---
 
@@ -49,8 +54,10 @@ Performance notes:
 - `ProjectService` -- class with methods: `create`, `list`, `get`, `getByName`, `getOrCreate`, `update`, `archive`, `delete`
   **Key Dependencies:**
 - `IStorage`, `generateId`, `createLogger`
-  **Used By:**
+**Used By:**
 - `src/bootstrap.ts`, `src/bootstrap-web.ts`, `src/cli/commands/add.ts`, `src/cli/commands/list.ts`, `src/ai/tools/builtin/project-crud.ts`, `src/ai/chat.ts`
+
+Delete operations run through `IStorage.runInTransaction()` because Markdown project deletion can rewrite multiple files/directories.
 
 ---
 
@@ -64,8 +71,10 @@ Performance notes:
 - `TagService` -- class with methods: `create`, `list`, `getByName`, `getOrCreate`, `delete`
   **Key Dependencies:**
 - `IStorage`, `generateId`, `createLogger`
-  **Used By:**
+**Used By:**
 - `src/core/tasks.ts`, `src/bootstrap.ts`, `src/bootstrap-web.ts`, `src/ai/tools/builtin/tag-crud.ts`
+
+Delete operations run through `IStorage.runInTransaction()` because Markdown tag deletion rewrites task metadata and tag indexes.
 
 ---
 

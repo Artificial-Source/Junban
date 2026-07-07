@@ -3,10 +3,9 @@
  * Built-in tools are registered at startup; plugins can add tools at runtime.
  */
 
-import { z } from "zod";
 import type { ToolDefinition, ToolExecutor, ToolContext, RegisteredTool } from "./types.js";
 import { createLogger } from "../../utils/logger.js";
-import { jsonSchemaToZod } from "../../utils/json-schema-to-zod.js";
+import { jsonSchemaToZodObject } from "../../utils/json-schema-to-zod.js";
 import { TOOL_EXECUTION_TIMEOUT_MS } from "../../config/defaults.js";
 
 const logger = createLogger("tool-registry");
@@ -79,7 +78,7 @@ export class ToolRegistry {
       throw new Error(`Unknown tool: ${name}`);
     }
     logger.debug("Executing tool", { name });
-    const parsedArgs = z.object(jsonSchemaToZod(tool.definition.parameters)).safeParse(args);
+    const parsedArgs = jsonSchemaToZodObject(tool.definition.parameters).safeParse(args);
     if (!parsedArgs.success) {
       throw new Error(`Invalid arguments for tool "${name}": ${parsedArgs.error.message}`);
     }

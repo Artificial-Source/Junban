@@ -188,4 +188,35 @@ describe("SQLite migrations", () => {
       fs.rmSync(tempMigrations, { recursive: true, force: true });
     }
   });
+
+  it("blocks the FK rebuild migration when pre-existing foreign key violations exist", () => {
+    const tempMigrations = copyMigrationsThrough0009();
+    const sqlite = new Database(":memory:");
+    try {
+      sqlite.pragma("foreign_keys = ON");
+      const db = drizzle(sqlite, { schema });
+      migrate(db, { migrationsFolder: tempMigrations });
+
+      sqlite.pragma("foreign_keys = OFF");
+      sqlite
+        .prepare(
+          "INSERT INTO tasks (id, title, status, project_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .run(
+          "orphan-task",
+          "Orphan",
+          "pending",
+          "missing-project",
+          "2026-01-01T00:00:00.000Z",
+          "2026-01-01T00:00:00.000Z",
+        );
+      sqlite.pragma("foreign_keys = ON");
+
+      expect(() => runMigrations(db)).toThrow(/blocked before applying migrations: 1 foreign key/);
+      expect(indexExists(sqlite, "idx_tasks_project_id")).toBe(false);
+    } finally {
+      sqlite.close();
+      fs.rmSync(tempMigrations, { recursive: true, force: true });
+    }
+  });
 });

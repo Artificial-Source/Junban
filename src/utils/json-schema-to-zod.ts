@@ -4,7 +4,7 @@
  * into Zod raw shapes compatible with McpServer.registerTool().
  *
  * Handles nested objects/arrays, required fields, enums, numeric/string
- * bounds, array item bounds, nullable union types, and descriptions.
+ * bounds, array item bounds, nullable union types, additionalProperties, and descriptions.
  */
 
 import { z } from "zod";
@@ -15,6 +15,7 @@ interface JsonSchemaNode {
   enum?: unknown[];
   properties?: Record<string, JsonSchemaNode>;
   required?: string[];
+  additionalProperties?: boolean | JsonSchemaNode;
   items?: JsonSchemaNode;
   minItems?: number;
   maxItems?: number;
@@ -28,6 +29,7 @@ interface JsonSchemaObject extends JsonSchemaNode {
   type: "object";
   properties?: Record<string, JsonSchemaNode>;
   required?: string[];
+  additionalProperties?: boolean | JsonSchemaNode;
 }
 
 function literalUnion(values: unknown[]): z.ZodTypeAny | null {
@@ -73,7 +75,7 @@ function applyArrayBounds(
   return bounded;
 }
 
-function objectToZod(node: JsonSchemaNode): z.ZodObject<Record<string, z.ZodTypeAny>> {
+function objectToZod(node: JsonSchemaNode) {
   const properties = node.properties ?? {};
   const required = new Set(node.required ?? []);
   const shape: Record<string, z.ZodTypeAny> = {};
@@ -82,13 +84,19 @@ function objectToZod(node: JsonSchemaNode): z.ZodObject<Record<string, z.ZodType
     shape[key] = nodeToZod(property, required.has(key));
   }
 
-  return z.object(shape);
+  const schema = z.object(shape);
+  if (node.additionalProperties === false) return schema.strict();
+  if (typeof node.additionalProperties === "object") {
+    return schema.catchall(nodeToZod(node.additionalProperties, true));
+  }
+  return schema.passthrough();
 }
 
 /** Convert a single JSON Schema node to a Zod type. */
 function nodeToZod(node: JsonSchemaNode, isRequired: boolean): z.ZodTypeAny {
   const { types, nullable } = getTypes(node);
-  const primaryType = types[0] ?? (node.properties ? "object" : undefined);
+  const primaryType =
+    types[0] ?? (node.properties || node.additionalProperties ? "object" : undefined);
   let schema: z.ZodTypeAny;
 
   if (node.enum) {
@@ -143,4 +151,9 @@ export function jsonSchemaToZod(schema: Record<string, unknown>): Record<string,
   const obj = schema as unknown as JsonSchemaObject;
   const objectSchema = objectToZod(obj);
   return objectSchema.shape;
+}
+
+/** Convert a JSON Schema object to a full Zod object parser. */
+export function jsonSchemaToZodObject(schema: Record<string, unknown>) {
+  return objectToZod(schema as unknown as JsonSchemaObject);
 }

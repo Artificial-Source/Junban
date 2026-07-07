@@ -77,7 +77,7 @@ export class ProjectService {
   }
 
   async delete(id: string): Promise<boolean> {
-    const result = this.queries.deleteProject(id);
+    const result = this.queries.runInTransaction(() => this.queries.deleteProject(id));
     if (result.changes > 0) logger.debug("Project deleted", { id });
     return result.changes > 0;
   }

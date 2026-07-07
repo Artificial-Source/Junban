@@ -115,6 +115,31 @@ describe("ToolRegistry", () => {
     ).rejects.toThrow(/Invalid arguments/);
   });
 
+  it("preserves valid dynamic object arguments for open JSON schemas", async () => {
+    const registry = new ToolRegistry();
+    const { taskService, projectService } = createTestServices();
+    registry.register(
+      {
+        name: "open_payload",
+        description: "Accepts dynamic payloads",
+        parameters: {
+          type: "object",
+          properties: { known: { type: "string" } },
+          required: ["known"],
+        },
+      },
+      async (args) => JSON.stringify(args),
+    );
+
+    const result = await registry.execute(
+      "open_payload",
+      { known: "yes", dynamic: { nested: true } },
+      { taskService, projectService },
+    );
+
+    expect(JSON.parse(result)).toEqual({ known: "yes", dynamic: { nested: true } });
+  });
+
   it("times out tool execution when tool hangs", async () => {
     const registry = new ToolRegistry({ executionTimeoutMs: 10 });
     const { taskService, projectService } = createTestServices();

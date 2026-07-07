@@ -83,11 +83,11 @@ const today = await client.readResource({ uri: "junban://tasks/today" });
 ### `tools.ts`
 
 **Path:** `src/mcp/tools.ts`
-**Purpose:** Registers all `ToolRegistry` tools as MCP tools. Iterates `toolRegistry.getDefinitions()`, converts each tool's JSON Schema parameters to a Zod shape via `jsonSchemaToZod()`, and delegates execution to `toolRegistry.execute()`.
+**Purpose:** Registers all `ToolRegistry` tools as MCP tools. Iterates `toolRegistry.getDefinitions()`, converts each tool's JSON Schema parameters to a full Zod object schema via `jsonSchemaToZodObject()`, and delegates execution to `toolRegistry.execute()`.
 **Key Exports:**
 
 - `registerMcpTools(server, toolRegistry, toolContext)` — registers all tools on the MCP server
-  **Key Dependencies:** `ToolRegistry`, `jsonSchemaToZod`, `toMcpError`
+  **Key Dependencies:** `ToolRegistry`, `jsonSchemaToZodObject`, `toMcpError`
 
 ### `resources.ts`
 
@@ -110,10 +110,11 @@ const today = await client.readResource({ uri: "junban://tasks/today" });
 ### `schema-converter.ts`
 
 **Path:** `src/mcp/schema-converter.ts` (re-export shim) and `src/utils/json-schema-to-zod.ts` (implementation)
-**Purpose:** Converts JSON Schema objects (as used by `ToolDefinition.parameters`) to Zod raw shapes for `McpServer.registerTool()`. The shared converter recursively handles nested objects, arrays of objects, arrays of scalars, enums, required/optional fields, descriptions, and common string/number bounds used by Junban tools.
+**Purpose:** Converts JSON Schema objects (as used by `ToolDefinition.parameters`) to Zod schemas for `McpServer.registerTool()` and tool execution. The shared converter recursively handles nested objects, arrays of objects, arrays of scalars, enums, required/optional fields, descriptions, `additionalProperties`, and common string/number bounds used by Junban tools.
 **Key Exports:**
 
-- `jsonSchemaToZod(schema)` — returns `Record<string, z.ZodTypeAny>`
+- `jsonSchemaToZod(schema)` — returns `Record<string, z.ZodTypeAny>` for raw-shape callers
+- `jsonSchemaToZodObject(schema)` — returns the full object parser, preserving top-level passthrough, strict, and catchall behavior
 
 ### `context.ts`
 
@@ -201,8 +202,8 @@ Tests use `InMemoryTransport` from the MCP SDK to create a linked server/client 
 
 | Test File                            | What's Covered                                                                                                      |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
-| `tests/mcp/schema-converter.test.ts` | JSON Schema → Zod for scalar fields, nested objects, arrays of objects, enums, required/optional fields, and bounds |
-| `tests/mcp/tools.test.ts`            | Tool listing, create/complete/query tasks via MCP, project CRUD, error handling                                     |
+| `tests/mcp/schema-converter.test.ts` | JSON Schema → Zod for scalar fields, nested objects, arrays of objects, enums, required/optional fields, bounds, and `additionalProperties` |
+| `tests/mcp/tools.test.ts`            | Tool listing, create/complete/query tasks via MCP, project CRUD, dynamic argument preservation, error handling                    |
 | `tests/mcp/resources.test.ts`        | Static resources and dynamic templates, empty/populated data, not-found errors                                      |
 | `tests/mcp/prompts.test.ts`          | Prompt listing, argument handling, defaults, well-formed messages                                                   |
 
@@ -214,7 +215,7 @@ Tests use `InMemoryTransport` from the MCP SDK to create a linked server/client 
 
 2. **Same bootstrap**: The MCP server calls the same `bootstrap()` as the CLI, sharing identical service wiring.
 
-3. **JSON Schema → Zod bridge**: The existing tools define parameters as JSON Schema objects (for LLM providers). The MCP SDK expects Zod shapes. `src/utils/json-schema-to-zod.ts` is the shared recursive converter, and `src/mcp/schema-converter.ts` re-exports it for MCP ownership compatibility.
+3. **JSON Schema → Zod bridge**: The existing tools define parameters as JSON Schema objects (for LLM providers). MCP registration uses the full-object converter so top-level `additionalProperties` semantics match direct AI tool execution. `src/utils/json-schema-to-zod.ts` is the shared recursive converter, and `src/mcp/schema-converter.ts` re-exports it for MCP ownership compatibility.
 
 4. **stdio transport**: Standard for local MCP servers. Claude Desktop, the MCP CLI inspector, and custom agents all support stdio.
 
@@ -222,4 +223,4 @@ Tests use `InMemoryTransport` from the MCP SDK to create a linked server/client 
 
 ## 9+ remediation notes
 
-- MCP tool input schemas are converted from JSON Schema recursively. Nested objects, arrays of objects, required fields, enums, bounds, nullable types, and descriptions are preserved so bulk tool contracts are not degraded to strings.
+- MCP tool input schemas are converted from JSON Schema recursively. Nested objects, arrays of objects, required fields, enums, bounds, nullable types, descriptions, and top-level `additionalProperties` semantics are preserved so bulk and plugin tool contracts are not degraded or silently stripped.

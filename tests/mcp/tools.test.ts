@@ -45,6 +45,36 @@ describe("MCP Tools", () => {
     expect(parsed.task.priority).toBe(2);
   });
 
+  it("preserves top-level dynamic fields for open tool schemas", async () => {
+    await env.cleanup();
+    env = await createMcpTestEnv((toolRegistry) => {
+      toolRegistry.register(
+        {
+          name: "echo_dynamic_payload",
+          description: "Echo dynamic payload",
+          parameters: {
+            type: "object",
+            properties: { known: { type: "string" } },
+            required: ["known"],
+          },
+        },
+        async (args) => JSON.stringify(args),
+        "test",
+      );
+    });
+
+    const result = await env.client.callTool({
+      name: "echo_dynamic_payload",
+      arguments: { known: "yes", dynamic: { nested: true } },
+    });
+
+    expect(result.isError).toBeFalsy();
+    expect(JSON.parse((result.content[0] as { type: "text"; text: string }).text)).toEqual({
+      known: "yes",
+      dynamic: { nested: true },
+    });
+  });
+
   it("completes a task via MCP tool call", async () => {
     // Create first
     const createResult = await env.client.callTool({

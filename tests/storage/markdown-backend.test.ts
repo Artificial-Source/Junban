@@ -974,11 +974,29 @@ describe("MarkdownBackend", () => {
       expect(fs.existsSync(tmpDir)).toBe(true);
     });
 
-    it("recovers rollback artifacts even when a partial live base path still exists", () => {
+    it("keeps live data when a stale rollback artifact remains after a committed write", () => {
       backend.insertTask(makeTask({ id: "before-crash", title: "Before crash" }));
       const parent = path.dirname(tmpDir);
       const rollbackPath = path.join(parent, `${path.basename(tmpDir)}.rollback-test`);
       fs.cpSync(tmpDir, rollbackPath, { recursive: true });
+      backend.insertTask(makeTask({ id: "committed", title: "Committed write" }));
+
+      const recovered = new MarkdownBackend(tmpDir);
+      recovered.initialize();
+
+      expect(recovered.getTask("before-crash")).toHaveLength(1);
+      expect(recovered.getTask("committed")).toHaveLength(1);
+      expect(fs.existsSync(rollbackPath)).toBe(false);
+    });
+
+    it("recovers an in-progress transaction rollback artifact on startup", () => {
+      backend.insertTask(makeTask({ id: "before-crash", title: "Before crash" }));
+      const parent = path.dirname(tmpDir);
+      const suffix = "test";
+      const rollbackPath = path.join(parent, `${path.basename(tmpDir)}.rollback-${suffix}`);
+      const markerPath = path.join(parent, `${path.basename(tmpDir)}.transaction-${suffix}`);
+      fs.cpSync(tmpDir, rollbackPath, { recursive: true });
+      fs.writeFileSync(markerPath, JSON.stringify({ hadBasePath: true }), "utf-8");
       backend.insertTask(makeTask({ id: "partial", title: "Partial write" }));
 
       const recovered = new MarkdownBackend(tmpDir);
@@ -987,6 +1005,33 @@ describe("MarkdownBackend", () => {
       expect(recovered.getTask("before-crash")).toHaveLength(1);
       expect(recovered.getTask("partial")).toHaveLength(0);
       expect(fs.existsSync(rollbackPath)).toBe(false);
+      expect(fs.existsSync(markerPath)).toBe(false);
+    });
+
+    it("prefers a marked rollback backup over a partial restore artifact", () => {
+      backend.insertTask(makeTask({ id: "before-crash", title: "Before crash" }));
+      const parent = path.dirname(tmpDir);
+      const suffix = "test";
+      const rollbackPath = path.join(parent, `${path.basename(tmpDir)}.rollback-${suffix}`);
+      const restorePath = path.join(parent, `${path.basename(tmpDir)}.restore-${suffix}`);
+      const markerPath = path.join(parent, `${path.basename(tmpDir)}.transaction-${suffix}`);
+      fs.cpSync(tmpDir, rollbackPath, { recursive: true });
+      fs.mkdirSync(restorePath, { recursive: true });
+      const partialRestore = new MarkdownBackend(restorePath);
+      partialRestore.initialize();
+      partialRestore.insertTask(makeTask({ id: "partial-restore", title: "Partial restore" }));
+      fs.writeFileSync(markerPath, JSON.stringify({ hadBasePath: true }), "utf-8");
+      backend.insertTask(makeTask({ id: "partial-live", title: "Partial live" }));
+
+      const recovered = new MarkdownBackend(tmpDir);
+      recovered.initialize();
+
+      expect(recovered.getTask("before-crash")).toHaveLength(1);
+      expect(recovered.getTask("partial-live")).toHaveLength(0);
+      expect(recovered.getTask("partial-restore")).toHaveLength(0);
+      expect(fs.existsSync(rollbackPath)).toBe(false);
+      expect(fs.existsSync(restorePath)).toBe(false);
+      expect(fs.existsSync(markerPath)).toBe(false);
     });
   });
 

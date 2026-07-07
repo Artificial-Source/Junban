@@ -38,12 +38,7 @@ function isApiPath(pathname: string): boolean {
 }
 
 function isAuthExemptPath(pathname: string): boolean {
-  return (
-    process.env.NODE_ENV === "test" ||
-    process.env.E2E_MODE === "true" ||
-    pathname === "/api/health" ||
-    pathname === LOCAL_API_SESSION_PATH
-  );
+  return pathname === "/api/health" || pathname === LOCAL_API_SESSION_PATH;
 }
 
 export function registerApiSecurityMiddleware(

@@ -10,7 +10,12 @@ import { getConnInfo } from "@hono/node-server/conninfo";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { bootstrap } from "./bootstrap.js";
-import { isAllowedHostHeader, validateApiExposure } from "./config/api-exposure.js";
+import {
+  isAllowedHostHeader,
+  isLoopbackAddress,
+  isLoopbackHost,
+  validateApiExposure,
+} from "./config/api-exposure.js";
 import { loadEnv } from "./config/env.js";
 import { NotFoundError, ValidationError } from "./core/errors.js";
 import { createLogger, setDefaultLogLevel } from "./utils/logger.js";
@@ -116,16 +121,27 @@ function maybeSetRuntimeSessionCookie(c: Context): void {
 }
 
 function isAuthExemptPath(pathName: string): boolean {
-  return (
-    process.env.NODE_ENV === "test" ||
-    process.env.E2E_MODE === "true" ||
-    pathName === "/api/health" ||
-    pathName === LOCAL_API_SESSION_PATH
-  );
+  return pathName === "/api/health" || pathName === LOCAL_API_SESSION_PATH;
+}
+
+function getRequestRemoteAddress(c: Context): string | undefined {
+  try {
+    return getConnInfo(c).remote.address;
+  } catch {
+    return undefined;
+  }
 }
 
 function getClientAddress(c: Context): string {
-  return getConnInfo(c).remote.address ?? "unknown";
+  return getRequestRemoteAddress(c) ?? "unknown";
+}
+
+function isLoopbackTestResetClient(c: Context): boolean {
+  const remoteAddress = getRequestRemoteAddress(c);
+  if (remoteAddress) return isLoopbackAddress(remoteAddress);
+
+  // In-process Hono tests do not have a socket, so fall back to loopback Host only in tests.
+  return process.env.NODE_ENV === "test" && isLoopbackHost(c.req.header("Host") ?? "");
 }
 
 function pruneAuthFailures(now: number): void {
@@ -338,6 +354,10 @@ app.get(LOCAL_API_SESSION_PATH, (c) => {
 // POST /api/test-reset — delete all data (for E2E tests only)
 if (process.env.NODE_ENV === "test" || process.env.E2E_MODE === "true") {
   app.post("/api/test-reset", async (c) => {
+    if (!isLoopbackTestResetClient(c)) {
+      return c.json({ error: "Test reset is only available to loopback clients" }, 403);
+    }
+
     const tasks = await services.taskService.list();
     if (tasks.length > 0) {
       await services.taskService.deleteMany(tasks.map((t) => t.id));

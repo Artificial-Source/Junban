@@ -190,6 +190,7 @@ Recommended controls:
 
 - Use `API_TOKEN` for any LAN, Tailnet, reverse-proxy, or public access path. This is required by default for non-loopback binds.
 - Do not rely on `/api/session-token` for remote clients; it is a same-origin loopback bootstrap endpoint for local source-run development.
+- Do not rely on `NODE_ENV=test` or `E2E_MODE=true` as an auth bypass. Test and E2E API routes still require the normal API credential; `/api/test-reset` is only registered in test/E2E mode and is additionally restricted to loopback clients.
 - Keep `API_ALLOWED_ORIGINS` narrow when browsers call the API directly from a separate frontend origin.
 - Set `API_ALLOWED_HOSTS` for LAN IPs, Tailnet/MagicDNS names, or reverse-proxy hostnames that should pass Host-header validation.
 - Prefer Tailscale, WireGuard, or a private LAN over raw public exposure.

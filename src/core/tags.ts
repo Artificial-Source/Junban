@@ -36,7 +36,7 @@ export class TagService {
   }
 
   async delete(id: string): Promise<boolean> {
-    const result = this.queries.deleteTag(id);
+    const result = this.queries.runInTransaction(() => this.queries.deleteTag(id));
     if (result.changes > 0) logger.debug("Tag deleted", { id });
     return result.changes > 0;
   }

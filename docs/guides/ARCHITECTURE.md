@@ -193,7 +193,7 @@ Key controls:
 
 - `API_HOST` and `API_PORT` choose the bind address and API port.
 - `API_ALLOWED_ORIGINS` extends CORS beyond the default localhost and Tauri origins.
-- All `/api/*` routes require authentication, except OPTIONS, `/api/health`, `/api/session-token`, and explicit test/E2E mode. The credential is either a configured `API_TOKEN` sent as bearer/header token or a generated per-run loopback token bootstrapped through an HttpOnly SameSite cookie from `/api/session-token`; non-loopback binds require an explicit `API_TOKEN`.
+- All `/api/*` routes require authentication, except OPTIONS, `/api/health`, and `/api/session-token`. The credential is either a configured `API_TOKEN` sent as bearer/header token or a generated per-run loopback token bootstrapped through an HttpOnly SameSite cookie from `/api/session-token`; non-loopback binds require an explicit `API_TOKEN`. `/api/test-reset` is only registered in test/E2E mode, but it still requires the normal API credential and is restricted to loopback clients.
 - API requests are Host-header validated against loopback/default hosts plus `API_ALLOWED_HOSTS`, and failed authentication attempts are logged and rate-limited in memory.
 - `API_SERVE_FRONTEND=true` serves the built React app from `FRONTEND_DIST_PATH`, with `/api` remaining reserved for API routes.
 

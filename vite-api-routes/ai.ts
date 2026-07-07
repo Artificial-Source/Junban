@@ -132,7 +132,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
     if (!modelsMatch || req.method !== "GET") return next();
 
     try {
-      const providerName = modelsMatch[1];
+      const providerName = decodeURIComponent(modelsMatch[1]);
       const svc = await getServices();
       const url = new URL(req.url!, `http://${req.headers.host ?? "localhost"}`);
       const baseUrlOverride = url.searchParams.get("baseUrl");
@@ -166,7 +166,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
     if (!loadMatch || req.method !== "POST") return next();
 
     try {
-      const providerName = loadMatch[1];
+      const providerName = decodeURIComponent(loadMatch[1]);
       const svc = await getServices();
       const parsed = AiModelActionInput.safeParse(await parseBody(req));
       if (!parsed.success) {

@@ -1,5 +1,6 @@
 import type { RouteRegistrar } from "./types.js";
 import { getBodyParseErrorStatus, parseBody } from "./types.js";
+import { isLoopbackAddress } from "../src/config/api-exposure.js";
 import { importTasksWithRollback } from "../src/core/import-execution.js";
 import { getDiagnosticsSnapshot } from "../src/utils/diagnostics.js";
 
@@ -22,6 +23,12 @@ export const registerMiscRoutes: RouteRegistrar = (server, getServices) => {
       res.statusCode = 404;
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ error: "Not found" }));
+      return;
+    }
+    if (!isLoopbackAddress(req.socket?.remoteAddress)) {
+      res.statusCode = 403;
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({ error: "Test reset is only available to loopback clients" }));
       return;
     }
     try {

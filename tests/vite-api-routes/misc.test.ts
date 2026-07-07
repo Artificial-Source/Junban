@@ -19,12 +19,18 @@ function createHarness(services: unknown) {
 
   registerMiscRoutes(server, async () => services);
 
-  return async function request(method: string, url: string, body?: unknown) {
+  return async function request(
+    method: string,
+    url: string,
+    body?: unknown,
+    remoteAddress = "127.0.0.1",
+  ) {
     const chunks = body === undefined ? [] : [Buffer.from(JSON.stringify(body))];
     const req = Readable.from(chunks) as Record<string, unknown>;
     req.method = method;
     req.url = url;
     req.headers = { host: "localhost", "content-type": "application/json" };
+    req.socket = { remoteAddress };
 
     let ended = false;
     let text = "";
@@ -151,7 +157,7 @@ describe("vite misc routes", () => {
     expect(deletedTaskIds).toEqual(["task-1"]);
   });
 
-  it("allows /api/test-reset in E2E mode", async () => {
+  it("allows /api/test-reset for loopback clients in E2E mode", async () => {
     vi.stubEnv("NODE_ENV", "development");
     vi.stubEnv("E2E_MODE", "true");
     const services = {
@@ -166,5 +172,22 @@ describe("vite misc routes", () => {
     expect(response.status).toBe(200);
     expect(response.json).toEqual({ ok: true });
     expect(services.taskService.list).toHaveBeenCalled();
+  });
+
+  it("rejects /api/test-reset from non-loopback clients in E2E mode", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("E2E_MODE", "true");
+    const services = {
+      taskService: { list: vi.fn().mockResolvedValue([]), deleteMany: vi.fn() },
+      projectService: { list: vi.fn().mockResolvedValue([]), delete: vi.fn() },
+      tagService: { list: vi.fn().mockResolvedValue([]), delete: vi.fn() },
+    };
+    const request = createHarness(services);
+
+    const response = await request("POST", "/api/test-reset", undefined, "192.168.1.10");
+
+    expect(response.status).toBe(403);
+    expect(response.json).toEqual({ error: "Test reset is only available to loopback clients" });
+    expect(services.taskService.list).not.toHaveBeenCalled();
   });
 });

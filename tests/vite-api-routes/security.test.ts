@@ -91,6 +91,17 @@ describe("vite API security middleware", () => {
     expect(response.json).toEqual({ error: "Unauthorized" });
   });
 
+  it("requires a token for non-exempt API routes in E2E mode", async () => {
+    vi.stubEnv("E2E_MODE", "true");
+    const request = createHarness();
+
+    const response = await request("GET", "/api/tasks");
+
+    expect(response.nextCalled).toBe(false);
+    expect(response.status).toBe(401);
+    expect(response.json).toEqual({ error: "Unauthorized" });
+  });
+
   it("allows API routes with a valid bearer token", async () => {
     const request = createHarness();
 

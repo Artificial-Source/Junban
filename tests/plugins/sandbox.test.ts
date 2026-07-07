@@ -202,6 +202,36 @@ export default class TestPlugin {
     });
   });
 
+  it("does not allow constructor-chain access to host process", async () => {
+    const pluginDir = makePluginDir();
+    const entry = writePluginFile(
+      pluginDir,
+      "index.mjs",
+      `
+let probe = "not-run";
+try {
+  probe = ({}).constructor.constructor("return typeof process")();
+} catch (err) {
+  probe = "blocked";
+}
+module.exports.probe = probe;
+
+export default class TestPlugin {
+  async onLoad() {}
+  async onUnload() {}
+}
+`,
+    );
+
+    const sandbox = createSandbox({
+      ...defaultOptions,
+      pluginDir,
+    });
+
+    const module = await sandbox.execute(entry);
+    expect((module as { probe?: string }).probe).toBe("blocked");
+  });
+
   it("blocks symlink escapes outside plugin root", async () => {
     const pluginDir = makePluginDir();
     const outsideDir = makePluginDir();

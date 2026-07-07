@@ -128,9 +128,9 @@ The exact provider list may change over time, so this doc does not treat the set
 
 Provider base URLs are a network egress boundary because provider adapters may attach AI API keys or OAuth tokens to outbound requests. User-provided and stored base URLs are validated both when configuration is saved and immediately before model discovery, model load/unload, or chat execution.
 
-Allowed targets are local provider loopback URLs (`localhost`, `127.0.0.1`, `::1`) and known built-in cloud provider domains/subdomains. The policy rejects credentials in URLs, non-HTTP(S) schemes, wildcard/private/link-local addresses, `.local`/`.internal` hostnames, and arbitrary domains.
+Allowed targets are local provider loopback URLs (`localhost`, `127.0.0.1`, `::1`) and known built-in cloud provider domains/subdomains. HTTP is accepted only for loopback local-provider URLs; cloud-provider hosts require HTTPS. Current cloud-provider host allowlist: `openai.com`, `anthropic.com`, `openrouter.ai`, `groq.com`, `dashscope.aliyuncs.com`, `api.deepseek.com`, `generativelanguage.googleapis.com`, `api.moonshot.cn`, `api.mistral.ai`, and `open.bigmodel.cn`. The policy rejects credentials in URLs, non-HTTP(S) schemes, wildcard/private/link-local addresses, `.local`/`.internal` hostnames, and arbitrary domains.
 
-The Hono API path and frontend direct-services path both apply the same policy before persisting `ai_base_url`.
+The Hono API path, Vite inline API path, and frontend direct-services path apply the same policy before persisting `ai_base_url` or using a stored base URL for model discovery/load/unload/chat execution. Direct-services configuration updates validate the full payload (provider, model, auth type, base URL, API key, and OAuth token) before mutating settings so invalid requests cannot partially clear or rewrite secrets. Stored provider secrets use the shared encrypted-settings helpers, which write new `enc:v2` values and continue to read legacy envelopes for migration.
 
 ## Pipeline Layer
 
@@ -249,3 +249,9 @@ When changing the AI subsystem:
 - `docs/frontend/CONTEXT.md`
 - `docs/frontend/VIEWS.md`
 - `docs/guides/ARCHITECTURE.md`
+
+## 9+ remediation notes
+
+- AI HTTP routes in both Hono and Vite inline mode validate config, model load/unload, chat, session-title, and memory-update bodies with shared Zod schemas before mutating storage or provider state.
+- AI memory categories are limited at runtime to `preference`, `habit`, `context`, `instruction`, and `pattern`; invalid categories return a 400 response instead of being cast into storage.
+- AI tool execution validates arguments against each registered tool's JSON Schema before invoking the executor, including nested bulk-operation payloads.

@@ -142,13 +142,31 @@ export function PluginProvider({ children }: { children: React.ReactNode }) {
     };
   }, [refreshPlugins, refreshCommands, refreshStatusBar, refreshPanels, refreshViews]);
 
-  // Poll status bar and panels every 30s for live data
+  // Poll status bar and panels every 30s for live data, but pause while hidden.
   useEffect(() => {
-    const interval = setInterval(() => {
+    const refreshLiveData = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
       refreshStatusBar();
       refreshPanels();
-    }, 30000);
-    return () => clearInterval(interval);
+    };
+
+    const handleVisibilityChange = () => {
+      if (typeof document !== "undefined" && !document.hidden) {
+        refreshStatusBar();
+        refreshPanels();
+      }
+    };
+
+    const interval = setInterval(refreshLiveData, 30000);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", handleVisibilityChange);
+    }
+    return () => {
+      clearInterval(interval);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", handleVisibilityChange);
+      }
+    };
   }, [refreshStatusBar, refreshPanels]);
 
   const value = useMemo(

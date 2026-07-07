@@ -6,27 +6,41 @@ export type TaskStatus = z.infer<typeof TaskStatus>;
 export const Priority = z.number().int().min(1).max(4).nullable();
 export type Priority = z.infer<typeof Priority>;
 
-export const CreateTaskInput = z.object({
+const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const DueDateString = z
+  .string()
+  .refine(
+    (value) => DATE_ONLY_RE.test(value) || z.string().datetime().safeParse(value).success,
+    "Expected ISO datetime or YYYY-MM-DD date",
+  );
+
+const TaskInputFields = {
   title: z.string().min(1).max(500),
   description: z.string().max(10000).nullable().optional(),
   priority: Priority.optional(),
-  dueDate: z.string().datetime().nullable().optional(),
-  dueTime: z.boolean().optional().default(false),
+  dueDate: DueDateString.nullable().optional(),
+  dueTime: z.boolean().optional(),
   projectId: z.string().nullable().optional(),
   recurrence: z.string().nullable().optional(),
   parentId: z.string().nullable().optional(),
   remindAt: z.string().datetime().nullable().optional(),
-  tags: z.array(z.string()).optional().default([]),
+  tags: z.array(z.string()).optional(),
   estimatedMinutes: z.number().int().min(1).nullable().optional(),
   actualMinutes: z.number().int().min(0).nullable().optional(),
   deadline: z.string().datetime().nullable().optional(),
   isSomeday: z.boolean().optional(),
   sectionId: z.string().nullable().optional(),
   dreadLevel: z.number().int().min(1).max(5).nullable().optional(),
+} satisfies z.ZodRawShape;
+
+export const CreateTaskInput = z.object({
+  ...TaskInputFields,
+  dueTime: z.boolean().optional().default(false),
+  tags: z.array(z.string()).optional().default([]),
 });
 export type CreateTaskInput = z.infer<typeof CreateTaskInput>;
 
-export const UpdateTaskInput = CreateTaskInput.partial().extend({
+export const UpdateTaskInput = z.object(TaskInputFields).partial().extend({
   status: TaskStatus.optional(),
   completedAt: z.string().datetime().nullable().optional(),
 });
@@ -64,7 +78,7 @@ export const RestoreTaskInput = z.object({
   description: z.string().nullable(),
   status: TaskStatus,
   priority: Priority,
-  dueDate: z.string().datetime().nullable(),
+  dueDate: DueDateString.nullable(),
   dueTime: z.boolean(),
   completedAt: z.string().datetime().nullable(),
   projectId: z.string().nullable(),
@@ -109,17 +123,28 @@ export interface Tag {
   color: string;
 }
 
-export const CreateProjectInput = z.object({
+const ProjectInputFields = {
   name: z.string().min(1).max(200),
   color: z.string().max(50).optional(),
   icon: z.string().max(100).nullable().optional(),
   parentId: z.string().nullable().optional(),
+  isFavorite: z.boolean().optional(),
+  viewStyle: z.enum(["list", "board", "calendar"]).optional(),
+} satisfies z.ZodRawShape;
+
+export const CreateProjectInput = z.object({
+  ...ProjectInputFields,
   isFavorite: z.boolean().optional().default(false),
   viewStyle: z.enum(["list", "board", "calendar"]).optional().default("list"),
 });
 export type CreateProjectInput = z.infer<typeof CreateProjectInput>;
 
-export const UpdateProjectInput = CreateProjectInput.partial();
+export const UpdateProjectInput = z
+  .object({
+    ...ProjectInputFields,
+    archived: z.boolean().optional(),
+  })
+  .partial();
 export type UpdateProjectInput = z.infer<typeof UpdateProjectInput>;
 
 export const CreateTagInput = z.object({
@@ -128,18 +153,23 @@ export const CreateTagInput = z.object({
 });
 export type CreateTagInput = z.infer<typeof CreateTagInput>;
 
-export const CreateTemplateInput = z.object({
+const TemplateInputFields = {
   name: z.string().min(1).max(200),
   title: z.string().min(1).max(500),
   description: z.string().max(10000).nullable().optional(),
   priority: Priority.optional(),
-  tags: z.array(z.string()).optional().default([]),
+  tags: z.array(z.string()).optional(),
   projectId: z.string().nullable().optional(),
   recurrence: z.string().nullable().optional(),
+} satisfies z.ZodRawShape;
+
+export const CreateTemplateInput = z.object({
+  ...TemplateInputFields,
+  tags: z.array(z.string()).optional().default([]),
 });
 export type CreateTemplateInput = z.infer<typeof CreateTemplateInput>;
 
-export const UpdateTemplateInput = CreateTemplateInput.partial();
+export const UpdateTemplateInput = z.object(TemplateInputFields).partial();
 export type UpdateTemplateInput = z.infer<typeof UpdateTemplateInput>;
 
 export interface TaskTemplate {

@@ -50,7 +50,7 @@ test.describe("Today view", () => {
     await expect(page.getByText("2 tasks")).toBeVisible({ timeout: 5000 });
   });
 
-  test("shows date header with Today label", async ({ page }) => {
+  test("shows Today header", async ({ page }) => {
     const today = localDateKey();
     await createTaskViaApi(page, "Header test", { dueDate: today });
 
@@ -59,8 +59,9 @@ test.describe("Today view", () => {
 
     await navigateTo(page, "Today");
 
-    // Date header should contain "Today"
-    await expect(page.getByText(/· Today ·/).first()).toBeVisible({ timeout: 5000 });
+    await expect(page.getByRole("heading", { name: "Today", exact: true })).toBeVisible({
+      timeout: 5000,
+    });
   });
 
   test("new task created in Today defaults to today", async ({ page }) => {

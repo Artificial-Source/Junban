@@ -5,6 +5,7 @@ import { viteStaticCopy } from "vite-plugin-static-copy";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { apiPlugin } from "./vite-api-plugin.js";
+import { isLoopbackAddress } from "./src/config/api-exposure.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -17,6 +18,20 @@ const backendHost =
   process.env.API_HOST && process.env.API_HOST !== "0.0.0.0" ? process.env.API_HOST : "localhost";
 const backendTargetHost = backendHost.includes(":") ? `[${backendHost}]` : backendHost;
 const backendTarget = `http://${backendTargetHost}:${backendPort}`;
+
+function rejectNonLoopbackUnauthenticatedApiProxy(
+  req: { socket?: { remoteAddress?: string } },
+  res: {
+    writeHead: (statusCode: number, headers?: Record<string, string>) => void;
+    end: (body?: string) => void;
+  },
+): false | undefined {
+  if (process.env.API_TOKEN || isLoopbackAddress(req.socket?.remoteAddress)) return undefined;
+
+  res.writeHead(403, { "Content-Type": "application/json" });
+  res.end(JSON.stringify({ error: "API_TOKEN is required for non-loopback dev API access" }));
+  return false;
+}
 
 const NON_CRITICAL_MODULEPRELOAD_MARKERS = [
   "ai-vendors",
@@ -83,6 +98,7 @@ export default defineConfig(({ command }) => ({
             "/api": {
               target: backendTarget,
               changeOrigin: true,
+              bypass: rejectNonLoopbackUnauthenticatedApiProxy,
             },
           },
         }

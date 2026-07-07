@@ -280,3 +280,7 @@ Supporting hooks in `src/ui/context/ai/`:
 - `useAISessionManagement.ts` -- session CRUD and switching
 
 The `useAIContext()` hook from `AIContext.tsx` merges all three contexts into a single flat object for backward compatibility.
+
+## 9+ remediation notes
+
+- `PluginProvider` pauses live status/panel polling while `document.hidden` is true and refreshes once when the document becomes visible again. This preserves live plugin UI updates without wasting background work.

@@ -52,6 +52,13 @@ describe("ChatInput", () => {
     expect(screen.getByPlaceholderText("Ask anything...")).toBeDefined();
   });
 
+  it("keeps a visible focus indicator in view mode", () => {
+    render(<ChatInput {...defaultProps} mode="view" />);
+    expect(screen.getByPlaceholderText("Ask anything...").className).toContain(
+      "focus-visible:ring-2",
+    );
+  });
+
   it("submits on Enter with non-empty text", () => {
     render(<ChatInput {...defaultProps} />);
     const input = screen.getByPlaceholderText("Ask about your tasks...");
@@ -93,20 +100,24 @@ describe("ChatInput", () => {
 
   it("shows call button when showCallButton is true", () => {
     render(<ChatInput {...defaultProps} showCallButton={true} />);
-    expect(screen.getByTitle("Start voice call")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Start voice call" })).toBeDefined();
   });
 
   it("hides call button when showCallButton is false", () => {
     render(<ChatInput {...defaultProps} showCallButton={false} />);
-    expect(screen.queryByTitle("Start voice call")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Start voice call" })).toBeNull();
+  });
+
+  it("labels icon-only send controls in panel and view modes", () => {
+    const { rerender } = render(<ChatInput {...defaultProps} />);
+    expect(screen.getByRole("button", { name: "Send message" })).toBeDefined();
+
+    rerender(<ChatInput {...defaultProps} mode="view" />);
+    expect(screen.getByRole("button", { name: "Send message" })).toBeDefined();
   });
 
   it("submit button is disabled when input is empty", () => {
     render(<ChatInput {...defaultProps} />);
-    const _submitButton = screen.getByRole("button", { name: "" }); // send button has no text
-    // The submit button should be disabled (via disabled prop)
-    const buttons = screen.getAllByRole("button");
-    const sendButton = buttons.find((b) => b.getAttribute("type") === "submit");
-    expect(sendButton?.hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
   });
 });

@@ -44,6 +44,7 @@ src/plugins/
   route-policy.ts       Shared route-level policy/permission helpers
   sandbox.ts            Sandbox hook point
   settings.ts           Per-plugin settings manager
+  timeblocking-rpc.ts   Shared first-party timeblocking RPC execution
   timeblocking-rpc-validation.ts Shared RPC input validation for timeblocking routes
   types.ts              Manifest, settings, and permission schemas
   ui-registry.ts        Plugin panels, views, status items
@@ -172,6 +173,7 @@ Design properties:
 - Missing permissions produce clear runtime errors
 - plugin authors do not have to optional-chain every namespace
 - AI, UI, data, and command extensions all flow through one explicit surface
+- task/project/tag writes are validated against the same runtime schemas as core/API inputs before reaching services
 
 Major namespaces include:
 
@@ -196,7 +198,7 @@ The plugin API version and stability metadata are also defined here.
 Route-layer policy and validation that must stay consistent across Hono and Vite surfaces is intentionally shared in:
 
 - `route-policy.ts` for community-plugin gating, settings permission checks, and approval payload validation
-- `timeblocking-rpc-validation.ts` for RPC payload and argument validation
+- `timeblocking-rpc.ts` and `timeblocking-rpc-validation.ts` for the first-party timeblocking RPC bridge and its payload/argument validation
 
 There is a third surface to remember: frontend direct-services mode in `src/ui/api/plugins.ts`. Built-in plugin manifest-derived policy is mirrored there for desktop mode, and drift is guarded by `tests/ui/api/plugins.policy-sync.test.ts`.
 
@@ -204,6 +206,7 @@ There is a third surface to remember: frontend direct-services mode in `src/ui/a
 
 - only `http:` / `https:` schemes are allowed
 - local/internal targets are blocked (`localhost`, `127.0.0.0/8`, `::1`, private/link-local ranges, IPv4-mapped IPv6 private/loopback forms, `.local`, `.internal`, `.localhost`)
+- DNS results are resolved and checked before a request is issued; Node runtime requests are pinned to one of the validated addresses to reduce DNS-rebinding risk
 - redirect responses are blocked (no automatic redirect-follow)
 - blocked calls throw clear runtime errors before issuing a request
 
@@ -259,7 +262,7 @@ Two files support community plugin distribution:
 
 `sources.json` is the curated local registry seed. It may be empty, and entries should only be added when their repository and download URL are live.
 
-Install/download URLs are validated with the same shared outbound URL policy used by plugin runtime networking. For installs, HTTPS is required, local/internal destinations are rejected, and redirect responses are blocked.
+Install/download URLs are validated with the same shared outbound URL policy used by plugin runtime networking. For installs, HTTPS is required, local/internal destinations are rejected after DNS resolution, Node downloads are pinned to a validated address, and redirect responses are blocked.
 
 Both the Hono server routes and the Vite dev middleware use the same shared policy helpers so plugin approval, toggle, settings, install, and timeblocking RPC behavior stay aligned across dev and production paths.
 
@@ -328,3 +331,9 @@ When working on the plugin system:
 - `docs/backend/AI.md`
 - `docs/frontend/VIEWS.md`
 - `docs/guides/ARCHITECTURE.md`
+
+## 9+ remediation notes
+
+- Community plugins remain disabled by default. Enabling community plugins is a trusted-code mode, not a claim that Node `vm` isolates hostile code. Users enable it from Settings > Plugins, which sets `community_plugins_enabled=true` through the dedicated plugin API.
+- Community plugin mode is changed only through the dedicated plugin API (`POST /api/plugins/community-mode`); the generic settings API does not write `community_plugins_enabled`. Plugin install (`POST /api/plugins/install`), community-plugin enablement/toggle, and community-plugin permission approval (`POST /api/plugins/:id/permissions/approve`) require `localConfirmation: "trusted-local-plugin"` in addition to API authentication. The marker is an acknowledgement workflow guardrail, not a security boundary if the local API token is compromised. Built-in extensions are still governed by their built-in activation and permission flow.
+- The current plugin runtime withholds accidental access to host APIs and DNS-pins policy-approved runtime/install fetches, but process/OS isolation, artifact signatures, publisher provenance, and independent review remain future requirements before Junban can safely host untrusted community plugins.

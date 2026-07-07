@@ -17,6 +17,7 @@ The product goal is consistent across the codebase:
 - `AGENTS.md` for fast navigation
 - `docs/README.md` for the canonical docs map
 - `docs/guides/ARCHITECTURE.md` for the full architecture pass
+- `docs/guides/PERFORMANCE.md` for runtime budgets and performance checks
 
 ## Current Tech Stack
 
@@ -181,6 +182,7 @@ pnpm test
 pnpm test:watch
 pnpm test:coverage
 pnpm test:e2e
+pnpm test:e2e:smoke
 pnpm db:generate
 pnpm db:migrate
 pnpm cli
@@ -190,6 +192,8 @@ pnpm tauri:dev
 pnpm tauri:build
 pnpm plugin:create
 pnpm check
+pnpm check:ci
+pnpm check:full
 ```
 
 ## Environment And Profiles
@@ -233,7 +237,7 @@ Vitest is configured as multiple projects:
 - `ui`
 - `plugin-ui`
 
-Run `pnpm check` before considering a change complete unless the task explicitly says otherwise.
+Run `pnpm check` before considering a change complete unless the task explicitly says otherwise. It covers lint, format checking, docs checking, type checking, and Vitest. Use `pnpm check:ci` (check + coverage + widened smoke e2e + audits + build), `pnpm check:full`, and `pnpm test:e2e:smoke` for CI/release-risk changes. Use `PLANS.md` for non-trivial changes that need an ExecPlan or specialist review gates.
 
 ## Common Change Paths
 

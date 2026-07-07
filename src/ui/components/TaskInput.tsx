@@ -11,6 +11,7 @@ interface TaskInputProps {
   placeholder?: string;
   autoFocusTrigger?: number;
   defaultDueDate?: Date;
+  autoFocus?: boolean;
 }
 
 let parseTaskLoader: Promise<typeof import("../../parser/task-parser.js")> | null = null;
@@ -27,6 +28,7 @@ export function TaskInput({
   placeholder,
   autoFocusTrigger,
   defaultDueDate,
+  autoFocus = false,
 }: TaskInputProps) {
   const [value, setValue] = useState("");
   const [preview, setPreview] = useState<ParsedTask | null>(null);
@@ -95,6 +97,7 @@ export function TaskInput({
         </div>
         <input
           ref={inputRef}
+          data-autofocus={autoFocus ? "true" : undefined}
           type="text"
           value={value}
           onChange={(e) => setValue(e.target.value)}

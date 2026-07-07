@@ -2,7 +2,7 @@
 
 The voice subsystem (`src/ai/voice/`) implements Junban's speech-to-text (STT) and text-to-speech (TTS) capabilities. It follows the same provider-plugin pattern as the LLM subsystem: a registry holds provider plugins, each implementing a common interface. Providers range from free browser-native APIs to cloud services (Groq, Inworld AI) and fully local WASM-based models (Whisper, Kokoro, Piper).
 
-**Total files:** 14 | **Total lines:** 1,388
+Remote Groq/Inworld providers now use an injectable voice transport. Fetch/server mode uses the existing `/api/voice/*` proxy routes, while packaged Tauri/direct-services mode injects a direct cloud transport so the self-contained desktop path does not depend on a missing local REST sidecar. Both paths use the same request sanitization and size limits documented below.
 
 ---
 
@@ -99,7 +99,7 @@ Local Model Flow (Whisper/Kokoro):
 **Purpose:** Factory that creates a `VoiceProviderRegistry` with all default providers registered.
 **Key Exports:**
 
-- `VoiceProviderConfig` — `{ groqApiKey?, inworldApiKey? }`
+- `VoiceProviderConfig` — `{ groqApiKey?, inworldApiKey?, transport? }`
 - `createDefaultVoiceRegistry(config?)` — creates registry and registers:
   - **Always registered (no API key needed):**
     - `BrowserSTTProvider` (free fallback)
@@ -111,8 +111,20 @@ Local Model Flow (Whisper/Kokoro):
     - `GroqSTTProvider` (when `groqApiKey` provided)
     - `GroqTTSProvider` (when `groqApiKey` provided)
   - **Conditionally registered (require API key):** - `InworldTTSProvider` (registered only when `inworldApiKey` is provided)
-    **Key Dependencies:** All adapter classes
+    **Key Dependencies:** All adapter classes, optional `RemoteVoiceTransport`
     **Used By:** App initialization, settings context
+
+---
+
+### `transport.ts`
+
+**Path:** `src/ai/voice/transport.ts`
+**Purpose:** Shared remote voice transport contract plus the direct cloud transport used by packaged Tauri/direct-services mode.
+**Key Exports:**
+
+- `RemoteVoiceTransport` — methods for Groq transcription, Groq synthesis, Inworld synthesis, and Inworld voice listing.
+- `createDirectVoiceTransport(fetcher?)` — calls Groq/Inworld APIs directly, applies the same request sanitization helpers as the Hono/Vite routes, rejects oversized audio, and decodes Inworld NDJSON audio chunks.
+  **Used By:** `VoiceContext.tsx` when `useDirectServices()` is true, and remote voice provider adapters via constructor injection.
 
 ---
 
@@ -166,22 +178,22 @@ Local Model Flow (Whisper/Kokoro):
 ### `groq-stt.ts`
 
 **Path:** `src/ai/voice/adapters/groq-stt.ts`
-**Lines:** 47
-**Purpose:** Groq cloud STT adapter. Uses Whisper via OpenAI-compatible API, proxied through Vite middleware to avoid CORS.
+**Purpose:** Groq cloud STT adapter. Uses Whisper via OpenAI-compatible API through an injected transport. Fetch/server mode uses the `/api/voice/transcribe` proxy; direct-services mode uses `RemoteVoiceTransport.transcribeGroq()`.
 **Key Exports:**
 
 - `GroqSTTProvider` — implements `STTProviderPlugin`:
   - `id`: `"groq-stt"`
   - `name`: `"Groq (Whisper)"`
   - `needsApiKey`: `true`
-  - `transcribe(audio, opts?)` — sends `FormData` with audio blob to `/api/voice/transcribe`. Uses model `whisper-large-v3-turbo` by default. Passes API key via `X-Api-Key` header.
+  - `transcribe(audio, opts?)` — sends `FormData` with audio blob to the configured route proxy or direct transport. Uses model `whisper-large-v3-turbo` by default.
   - `isAvailable()` — returns `true` if API key is set
     **Configuration:**
 - `apiKey` — required, passed to constructor
-- `baseUrl` — proxy endpoint (default: `/api/voice/transcribe`)
+- `baseUrl` — proxy endpoint fallback (default: `/api/voice/transcribe`)
+- `transport` — optional direct/shared remote voice transport
 - `model` — via opts (default: `whisper-large-v3-turbo`)
 - `language` — via opts
-  **Key Dependencies:** Fetch API, Vite proxy middleware
+  **Key Dependencies:** Fetch API, optional `RemoteVoiceTransport`, Vite/Hono proxy routes in fetch mode
   **Used By:** `provider.ts`
 
 ---
@@ -246,24 +258,24 @@ Local Model Flow (Whisper/Kokoro):
 ### `groq-tts.ts`
 
 **Path:** `src/ai/voice/adapters/groq-tts.ts`
-**Lines:** 75
-**Purpose:** Groq cloud TTS adapter using PlayAI TTS. Proxied through Vite middleware to avoid CORS.
+**Purpose:** Groq cloud TTS adapter using PlayAI TTS. Uses an injected transport; fetch/server mode uses `/api/voice/synthesize`, while direct-services mode calls Groq directly through `RemoteVoiceTransport.synthesizeGroq()`.
 **Key Exports:**
 
 - `GroqTTSProvider` — implements `TTSProviderPlugin`:
   - `id`: `"groq-tts"`
   - `name`: `"Groq (PlayAI)"`
   - `needsApiKey`: `true`
-  - `synthesize(text, opts?)` — POSTs JSON to `/api/voice/synthesize`. Default voice: `"Fritz-PlayAI"`, format: `"wav"`.
+  - `synthesize(text, opts?)` — POSTs JSON through the route proxy or direct transport. Default voice: `"Fritz-PlayAI"`, format: `"wav"`.
   - `getVoices()` — returns 20 hardcoded PlayAI voices
   - `isAvailable()` — returns true if API key is set
     **Available voices (20):** Arista, Atlas, Basil, Briggs, Calista, Celeste, Cheyenne, Chip, Cillian, Deedee, Fritz, Gail, Indigo, Mamaw, Mason, Mikail, Mitch, Nia, Quinn, Thunder
     **Configuration:**
 - `apiKey` — required
-- `baseUrl` — proxy endpoint (default: `/api/voice/synthesize`)
+- `baseUrl` — proxy endpoint fallback (default: `/api/voice/synthesize`)
+- `transport` — optional direct/shared remote voice transport
 - `voice` — via opts
 - `speed` — via opts
-  **Key Dependencies:** Fetch API, Vite proxy middleware
+  **Key Dependencies:** Fetch API, optional `RemoteVoiceTransport`, Vite/Hono proxy routes in fetch mode
   **Used By:** `provider.ts`
 
 ---
@@ -271,16 +283,15 @@ Local Model Flow (Whisper/Kokoro):
 ### `inworld-tts.ts`
 
 **Path:** `src/ai/voice/adapters/inworld-tts.ts`
-**Lines:** 76
-**Purpose:** Inworld AI TTS adapter. High-quality, low-latency TTS with 15-language support. Proxied through Vite middleware.
+**Purpose:** Inworld AI TTS adapter. High-quality, low-latency TTS with 15-language support. Uses an injected transport; fetch/server mode uses `/api/voice/inworld-*`, while direct-services mode calls Inworld directly through `RemoteVoiceTransport`.
 **Key Exports:**
 
 - `InworldTTSProvider` — implements `TTSProviderPlugin`:
   - `id`: `"inworld-tts"`
   - `name`: `"Inworld AI"`
   - `needsApiKey`: `true`
-  - `synthesize(text, opts?)` — POSTs to `/api/voice/inworld-synthesize`. Default voice: `"Ashley"`, default model: `"inworld-tts-1.5-max"`, audio format: MP3.
-  - `getVoices()` — fetches voice list from `/api/voice/inworld-voices` endpoint
+  - `synthesize(text, opts?)` — POSTs through the route proxy or direct transport. Default voice: `"Ashley"`, default model: `"inworld-tts-1.5-max"`, audio format: MP3. Adapter options are sanitized through shared voice contract helpers used by Hono, Vite, and direct transports.
+  - `getVoices()` — fetches voice list from the route proxy or direct transport
   - `getModels()` — returns 4 hardcoded models
   - `isAvailable()` — returns true if API key is set
     **Available models:**
@@ -290,10 +301,11 @@ Local Model Flow (Whisper/Kokoro):
 - `inworld-tts-1` — TTS 1.0
   **Configuration:**
 - `apiKey` — required
-- `baseUrl` — proxy endpoint (default: `/api/voice/inworld-synthesize`)
+- `baseUrl` — proxy endpoint fallback (default: `/api/voice/inworld-synthesize`)
+- `transport` — optional direct/shared remote voice transport
 - `voice` — voice ID string
 - `model` — model ID string
-  **Key Dependencies:** Fetch API, Vite proxy middleware
+  **Key Dependencies:** Fetch API, optional `RemoteVoiceTransport`, Vite/Hono proxy routes in fetch mode
   **Used By:** `provider.ts`
 
 ---

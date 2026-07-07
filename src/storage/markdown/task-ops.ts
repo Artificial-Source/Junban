@@ -3,6 +3,8 @@ import path from "node:path";
 import { serializeTaskFile, taskFilename } from "../markdown-utils.js";
 import { StorageError } from "../../core/errors.js";
 import type { TaskRow, MutationResult, MarkdownIndexes } from "./types.js";
+import type { TaskStorageFilter } from "../interface.js";
+import { persistTaskMeta, persistTaskRelations } from "./persistence.js";
 import { OK, NOOP } from "./types.js";
 import type { TaskTagJoin } from "../interface.js";
 
@@ -14,8 +16,7 @@ export function getTaskDir(idx: MarkdownIndexes, projectId: string | null): stri
   const projEntry = idx.projectIndex.get(projectId);
   if (projEntry) return projEntry.dirPath;
 
-  // Fallback to inbox if project not found
-  return path.join(idx.basePath, "inbox");
+  throw new StorageError(`Project "${projectId}" not found`);
 }
 
 export function getTagNamesForTask(idx: MarkdownIndexes, taskId: string): string[] {
@@ -42,6 +43,15 @@ export function rewriteTaskFile(idx: MarkdownIndexes, taskId: string): void {
   }
 }
 
+function validateTaskReferences(idx: MarkdownIndexes, task: TaskRow): void {
+  if (task.parentId && !idx.taskIndex.has(task.parentId)) {
+    throw new StorageError(`Parent task "${task.parentId}" not found`);
+  }
+  if (task.sectionId && !idx.sectionIndex.has(task.sectionId)) {
+    throw new StorageError(`Section "${task.sectionId}" not found`);
+  }
+}
+
 // ── Task CRUD ──
 
 export function listTasks(idx: MarkdownIndexes): TaskRow[] {
@@ -54,6 +64,12 @@ export function getTask(idx: MarkdownIndexes, id: string): TaskRow[] {
 }
 
 export function insertTask(idx: MarkdownIndexes, task: TaskRow): MutationResult {
+  if (idx.taskIndex.has(task.id)) {
+    throw new StorageError(`Task "${task.id}" already exists`);
+  }
+
+  validateTaskReferences(idx, task);
+
   const description = task.description;
   const dir = getTaskDir(idx, task.projectId);
   const filename = taskFilename(task.title, task.id);
@@ -86,6 +102,7 @@ export function updateTask(
 
   const oldRow = entry.row;
   const newRow = { ...oldRow, ...data };
+  validateTaskReferences(idx, newRow);
   let newDescription = entry.description;
   if ("description" in data) {
     newDescription = data.description ?? null;
@@ -137,6 +154,13 @@ export function deleteTask(idx: MarkdownIndexes, id: string): MutationResult {
   const entry = idx.taskIndex.get(id);
   if (!entry) return NOOP;
 
+  const childIds = Array.from(idx.taskIndex.values())
+    .filter((taskEntry) => taskEntry.row.parentId === id)
+    .map((taskEntry) => taskEntry.row.id);
+  for (const childId of childIds) {
+    deleteTask(idx, childId);
+  }
+
   try {
     if (fs.existsSync(entry.filePath)) {
       fs.unlinkSync(entry.filePath);
@@ -146,6 +170,13 @@ export function deleteTask(idx: MarkdownIndexes, id: string): MutationResult {
   }
   idx.taskIndex.delete(id);
   idx.taskTagIndex.delete(id);
+  idx.taskCommentIndex.delete(id);
+  idx.taskActivityIndex.delete(id);
+  persistTaskMeta(idx, id);
+  idx.taskRelationList = idx.taskRelationList.filter(
+    (relation) => relation.taskId !== id && relation.relatedTaskId !== id,
+  );
+  persistTaskRelations(idx);
   return OK;
 }
 
@@ -167,6 +198,19 @@ export function updateManyTasks(
     if (updateTask(idx, id, data).changes > 0) changes++;
   }
   return { changes };
+}
+
+export function listTasksFiltered(idx: MarkdownIndexes, filter: TaskStorageFilter): TaskRow[] {
+  return listTasks(idx).filter((task) => {
+    if (filter.status && task.status !== filter.status) return false;
+    if (filter.projectId !== undefined && task.projectId !== filter.projectId) return false;
+    if (filter.sectionId !== undefined && task.sectionId !== filter.sectionId) return false;
+    if (filter.parentId !== undefined && task.parentId !== filter.parentId) return false;
+    if (filter.priority !== undefined && task.priority !== filter.priority) return false;
+    if (filter.dueBefore && (!task.dueDate || task.dueDate > filter.dueBefore)) return false;
+    if (filter.dueAfter && (!task.dueDate || task.dueDate < filter.dueAfter)) return false;
+    return true;
+  });
 }
 
 export function listTasksDueForReminder(idx: MarkdownIndexes, beforeTime: string): TaskRow[] {
@@ -229,6 +273,13 @@ export function getTaskTagsByTaskIds(idx: MarkdownIndexes, taskIds: string[]): T
 }
 
 export function insertTaskTag(idx: MarkdownIndexes, taskId: string, tagId: string): MutationResult {
+  if (!idx.taskIndex.has(taskId)) {
+    throw new StorageError(`Task "${taskId}" not found`);
+  }
+  if (!idx.tagIndex.has(tagId)) {
+    throw new StorageError(`Tag "${tagId}" not found`);
+  }
+
   let set = idx.taskTagIndex.get(taskId);
   if (!set) {
     set = new Set();

@@ -46,50 +46,78 @@ export class TaskService {
     }));
   }
 
-  private async resolveTags(tagNames: string[] | undefined): Promise<Tag[]> {
+  private normalizeUniqueTagNames(tagNames: string[] | undefined): string[] {
     if (!tagNames || tagNames.length === 0) {
       return [];
     }
 
-    return Promise.all(tagNames.map((tagName) => this.tagService.getOrCreate(tagName)));
+    const seen = new Set<string>();
+    const result: string[] = [];
+    for (const tagName of tagNames) {
+      const normalized = tagName.toLowerCase().trim();
+      if (!normalized || seen.has(normalized)) continue;
+      seen.add(normalized);
+      result.push(normalized);
+    }
+    return result;
+  }
+
+  private resolveTagsForMutation(tagNames: string[] | undefined): Tag[] {
+    const uniqueTagNames = this.normalizeUniqueTagNames(tagNames);
+    if (uniqueTagNames.length === 0) {
+      return [];
+    }
+
+    return uniqueTagNames.map((tagName) => {
+      const existing = this.queries.getTagByName(tagName)[0];
+      if (existing) return existing;
+      const tag: Tag = { id: generateId(), name: tagName, color: "#6b7280" };
+      this.queries.insertTag(tag);
+      return tag;
+    });
+  }
+
+  private runTaskMutation<T>(operation: () => T): T {
+    return this.queries.runInTransaction(operation);
   }
 
   async create(input: CreateTaskInput): Promise<Task> {
     const now = new Date().toISOString();
     const id = generateId();
 
-    // Resolve tags: getOrCreate each tag name
-    const tags = await this.resolveTags(input.tags);
+    const tags = this.runTaskMutation(() => {
+      const resolvedTags = this.resolveTagsForMutation(input.tags);
 
-    // Insert the task row
-    this.queries.insertTask({
-      id,
-      title: input.title,
-      description: input.description ?? null,
-      status: "pending",
-      priority: input.priority ?? null,
-      dueDate: input.dueDate ?? null,
-      dueTime: input.dueTime ?? false,
-      completedAt: null,
-      projectId: input.projectId ?? null,
-      recurrence: input.recurrence ?? null,
-      parentId: input.parentId ?? null,
-      remindAt: input.remindAt ?? null,
-      estimatedMinutes: input.estimatedMinutes ?? null,
-      actualMinutes: input.actualMinutes ?? null,
-      deadline: input.deadline ?? null,
-      isSomeday: input.isSomeday ?? false,
-      sectionId: input.sectionId ?? null,
-      dreadLevel: input.dreadLevel ?? null,
-      sortOrder: 0,
-      createdAt: now,
-      updatedAt: now,
+      this.queries.insertTask({
+        id,
+        title: input.title,
+        description: input.description ?? null,
+        status: "pending",
+        priority: input.priority ?? null,
+        dueDate: input.dueDate ?? null,
+        dueTime: input.dueTime ?? false,
+        completedAt: null,
+        projectId: input.projectId ?? null,
+        recurrence: input.recurrence ?? null,
+        parentId: input.parentId ?? null,
+        remindAt: input.remindAt ?? null,
+        estimatedMinutes: input.estimatedMinutes ?? null,
+        actualMinutes: input.actualMinutes ?? null,
+        deadline: input.deadline ?? null,
+        isSomeday: input.isSomeday ?? false,
+        sectionId: input.sectionId ?? null,
+        dreadLevel: input.dreadLevel ?? null,
+        sortOrder: 0,
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      for (const tag of resolvedTags) {
+        this.queries.insertTaskTag(id, tag.id);
+      }
+
+      return resolvedTags;
     });
-
-    // Insert task-tag associations
-    for (const tag of tags) {
-      this.queries.insertTaskTag(id, tag.id);
-    }
 
     const task: Task = {
       id,
@@ -123,13 +151,25 @@ export class TaskService {
   }
 
   async list(filter?: TaskFilter): Promise<Task[]> {
-    const rows = this.queries.listTasks();
-    const tasks = this.hydrateTasks(rows, this.queries.listAllTaskTags());
+    const storageFilter = filter
+      ? {
+          status: filter.status,
+          projectId: filter.projectId,
+          priority: filter.priority,
+          dueBefore: filter.dueBefore,
+          dueAfter: filter.dueAfter,
+        }
+      : undefined;
+    const rows = storageFilter
+      ? this.queries.listTasksFiltered(storageFilter)
+      : this.queries.listTasks();
+    const tagRows =
+      rows.length > 0 ? this.queries.getTaskTagsByTaskIds(rows.map((row) => row.id)) : [];
+    const tasks = this.hydrateTasks(rows, tagRows);
 
-    // Apply in-memory filtering (reuses existing filterTasks)
+    // Apply any non-storage filters (tag/search) and preserve shared semantics.
     let result = filter ? filterTasks(tasks, filter) : tasks;
 
-    // Apply priority sorting
     result = sortByPriority(result);
 
     return result;
@@ -165,19 +205,19 @@ export class TaskService {
     const now = new Date().toISOString();
     const { tags: tagNames, ...fields } = input;
 
-    // Update task fields
-    this.queries.updateTask(id, { ...fields, updatedAt: now });
+    const updated = this.runTaskMutation(() => {
+      this.queries.updateTask(id, { ...fields, updatedAt: now });
 
-    // If tags are being updated, replace all tag associations
-    if (tagNames !== undefined) {
-      this.queries.deleteTaskTags(id);
-      const resolvedTags = await this.resolveTags(tagNames);
-      for (const tag of resolvedTags) {
-        this.queries.insertTaskTag(id, tag.id);
+      if (tagNames !== undefined) {
+        const resolvedTags = this.resolveTagsForMutation(tagNames);
+        this.queries.deleteTaskTags(id);
+        for (const tag of resolvedTags) {
+          this.queries.insertTaskTag(id, tag.id);
+        }
       }
-    }
 
-    const updated = (await this.get(id))!;
+      return this.hydrateTasks(this.queries.getTask(id), this.queries.getTaskTags(id))[0]!;
+    });
     logger.debug("Task updated", { id, fields: Object.keys(fields) });
     this.eventBus?.emit("task:update", { task: updated, changes: fields });
 
@@ -202,7 +242,7 @@ export class TaskService {
     return updated;
   }
 
-  async complete(id: string): Promise<Task> {
+  async complete(id: string, options: { createNextOccurrence?: boolean } = {}): Promise<Task> {
     const existing = await this.get(id);
     if (!existing) throw new NotFoundError("Task", id);
 
@@ -217,14 +257,14 @@ export class TaskService {
     const children = await this.getChildren(id);
     for (const child of children) {
       if (child.status === "pending") {
-        await this.complete(child.id);
+        await this.complete(child.id, options);
       }
     }
 
     logger.debug("Task completed", { id });
 
     // Create next occurrence for recurring tasks
-    if (existing.recurrence) {
+    if (existing.recurrence && options.createNextOccurrence !== false) {
       const fromDate = existing.dueDate ? new Date(existing.dueDate) : new Date();
       const nextDate = getNextOccurrence(existing.recurrence, fromDate);
       if (nextDate) {
@@ -339,28 +379,27 @@ export class TaskService {
     const { tags: tagNames, ...fields } = changes;
     const now = new Date().toISOString();
 
-    if (Object.keys(fields).length > 0) {
-      this.queries.updateManyTasks(ids, { ...fields, updatedAt: now });
-    }
+    const results = this.runTaskMutation(() => {
+      if (Object.keys(fields).length > 0) {
+        this.queries.updateManyTasks(ids, { ...fields, updatedAt: now });
+      }
 
-    // Handle tags per-task if provided
-    if (tagNames !== undefined) {
-      const resolvedTags = await this.resolveTags([...new Set(tagNames)]);
-      for (const id of ids) {
-        this.queries.deleteTaskTags(id);
-        for (const tag of resolvedTags) {
-          this.queries.insertTaskTag(id, tag.id);
+      if (tagNames !== undefined) {
+        const resolvedTags = this.resolveTagsForMutation(tagNames);
+        for (const id of ids) {
+          this.queries.deleteTaskTags(id);
+          for (const tag of resolvedTags) {
+            this.queries.insertTaskTag(id, tag.id);
+          }
         }
       }
-    }
 
-    const results: Task[] = [];
-    for (const id of ids) {
-      const updated = await this.get(id);
-      if (updated) {
-        results.push(updated);
-        this.eventBus?.emit("task:update", { task: updated, changes: fields });
-      }
+      const rows = ids.flatMap((id) => this.queries.getTask(id));
+      return this.hydrateTasks(rows, this.queries.getTaskTagsByTaskIds(ids));
+    });
+
+    for (const updated of results) {
+      this.eventBus?.emit("task:update", { task: updated, changes: fields });
     }
     return results;
   }

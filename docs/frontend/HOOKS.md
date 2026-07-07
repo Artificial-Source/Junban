@@ -278,8 +278,8 @@
   - `active: boolean` -- whether the trap is active
 - **Return Value:** None (side effect only)
 - **Key Dependencies:** None
-- **Used By:** `MobileDrawer.tsx`
-- **Notes:** Queries all focusable elements (`a[href]`, `button:not([disabled])`, `textarea:not([disabled])`, `input:not([disabled])`, `select:not([disabled])`, `[tabindex]:not([tabindex="-1"])`) within the container. Tab on the last element wraps to the first; Shift+Tab on the first wraps to the last. Restores the originally focused element when the trap deactivates.
+- **Used By:** `MobileDrawer.tsx`, `CommandPalette.tsx`, `SearchModal.tsx`, `ConfirmDialog.tsx`, `AddProjectModal.tsx`, `TaskDetailPanel.tsx`, `TaskJar.tsx`, `FocusMode.tsx`, and plugin permission dialogs.
+- **Notes:** Queries tabbable elements (`a[href]`, enabled form controls/buttons, and explicit `tabindex` targets) while excluding `tabindex="-1"` controls. Tab on the last element wraps to the first; Shift+Tab on the first wraps to the last. Restores the originally focused element when the trap deactivates.
 
 ---
 
@@ -322,3 +322,7 @@
   - `getWeekStart(date: Date, weekStartDay: number): Date` -- returns the start of the week containing `date`, respecting the given week start day
   - `getWeekDays(date: Date, weekStartDay: number): Date[]` -- returns all 7 days of the week containing `date`
 - **Notes:** The `week_start` setting supports `"sunday"`, `"monday"`, and `"saturday"` values, which are converted to numeric offsets (0, 1, 6). `isCurrentPeriod` checks whether today falls within the currently displayed day/week/month. `periodLabel` formats differently for each mode: full date for day, date range for week (handling cross-month and cross-year ranges), and month+year for month. Month navigation clamps to the last valid day in the target month when moving from a longer month.
+
+## 9+ remediation notes
+
+- `useFocusTrap` is now part of the required modal pattern for dialogs that overlay the app. New modals should pair it with `role="dialog"`, `aria-modal="true"`, a visible label, Escape handling, and focus restoration.

@@ -134,6 +134,24 @@ describe("CLI commands", () => {
       expect(fetched!.priority).toBe(1);
     });
 
+    it("rejects invalid priority before calling the task service", async () => {
+      const task = await taskService.create({ title: "Task", priority: 4 });
+      const updateSpy = vi.spyOn(taskService, "update");
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => {
+        throw new Error("process.exit");
+      }) as never);
+
+      await expect(editTask(task.id, { priority: "urgent" }, services)).rejects.toThrow(
+        "process.exit",
+      );
+
+      expect(errorSpy).toHaveBeenCalledWith("Priority must be an integer from 1 to 4.");
+      expect(updateSpy).not.toHaveBeenCalled();
+      exitSpy.mockRestore();
+      errorSpy.mockRestore();
+    });
+
     it("outputs JSON when --json flag is set", async () => {
       const task = await taskService.create({ title: "Edit JSON" });
 

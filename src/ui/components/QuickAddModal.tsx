@@ -1,6 +1,7 @@
 import { useEffect, useRef, useCallback } from "react";
 import { X } from "lucide-react";
 import { TaskInput } from "./TaskInput.js";
+import { useFocusTrap } from "../hooks/useFocusTrap.js";
 import type { parseTask } from "../../parser/task-parser.js";
 
 interface QuickAddModalProps {
@@ -11,6 +12,8 @@ interface QuickAddModalProps {
 
 export function QuickAddModal({ open, onClose, onCreateTask }: QuickAddModalProps) {
   const overlayRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef, open);
 
   const handleSubmit = useCallback(
     (input: ReturnType<typeof parseTask>) => {
@@ -39,15 +42,24 @@ export function QuickAddModal({ open, onClose, onCreateTask }: QuickAddModalProp
         if (e.target === overlayRef.current) onClose();
       }}
     >
-      <div className="w-full max-w-lg mx-4 bg-surface rounded-xl shadow-2xl border border-border animate-scale-fade-in">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="quick-add-title"
+        className="w-full max-w-lg mx-4 bg-surface rounded-xl shadow-2xl border border-border animate-scale-fade-in"
+      >
         <div className="flex items-center justify-between px-4 pt-3 pb-1">
-          <span className="text-xs font-medium text-on-surface-muted uppercase tracking-wider">
+          <span
+            id="quick-add-title"
+            className="text-xs font-medium text-on-surface-muted uppercase tracking-wider"
+          >
             Quick Add
           </span>
           <button
             onClick={onClose}
-            aria-label="Close"
-            className="p-1 text-on-surface-muted hover:text-on-surface rounded-md hover:bg-surface-tertiary transition-colors"
+            aria-label="Close quick add"
+            className="p-1 text-on-surface-muted hover:text-on-surface rounded-md hover:bg-surface-tertiary transition-colors focus:outline-none focus:ring-2 focus:ring-accent"
           >
             <X size={16} />
           </button>
@@ -56,7 +68,7 @@ export function QuickAddModal({ open, onClose, onCreateTask }: QuickAddModalProp
           <TaskInput
             onSubmit={handleSubmit}
             placeholder='Add a task... (e.g., "buy milk tomorrow p1 #groceries")'
-            autoFocusTrigger={open ? 1 : 0}
+            autoFocus
           />
         </div>
       </div>

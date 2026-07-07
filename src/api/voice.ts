@@ -1,7 +1,11 @@
 import { Hono } from "hono";
-
-/** Maximum audio upload size (25 MB, matching Groq's limit). */
-const MAX_AUDIO_SIZE = 25 * 1024 * 1024;
+import {
+  AUDIO_TOO_LARGE_ERROR,
+  hasOversizedAudioContentLength,
+  MAX_AUDIO_SIZE,
+  sanitizeGroqSpeechRequest,
+  sanitizeInworldSpeechRequest,
+} from "./voice-contracts.js";
 
 export function voiceRoutes(): Hono {
   const app = new Hono();
@@ -15,13 +19,13 @@ export function voiceRoutes(): Hono {
 
     // Reject oversized audio uploads
     const contentLength = c.req.header("content-length");
-    if (contentLength && parseInt(contentLength, 10) > MAX_AUDIO_SIZE) {
-      return c.json({ error: "Request body too large (max 25MB)" }, 413);
+    if (hasOversizedAudioContentLength(contentLength)) {
+      return c.json({ error: AUDIO_TOO_LARGE_ERROR }, 413);
     }
 
     const bodyBuffer = await c.req.arrayBuffer();
     if (bodyBuffer.byteLength > MAX_AUDIO_SIZE) {
-      return c.json({ error: "Request body too large (max 25MB)" }, 413);
+      return c.json({ error: AUDIO_TOO_LARGE_ERROR }, 413);
     }
     const contentType = c.req.header("content-type") ?? "application/octet-stream";
 
@@ -48,15 +52,7 @@ export function voiceRoutes(): Hono {
       return c.json({ error: "Missing API key" }, 401);
     }
 
-    const body = await c.req.json();
-    // Whitelist only expected fields before forwarding
-    const sanitizedBody = {
-      model: body.model,
-      input: body.input,
-      voice: body.voice,
-      ...(body.response_format ? { response_format: body.response_format } : {}),
-      ...(body.speed ? { speed: body.speed } : {}),
-    };
+    const sanitizedBody = sanitizeGroqSpeechRequest(await c.req.json());
     const groqRes = await fetch("https://api.groq.com/openai/v1/audio/speech", {
       method: "POST",
       headers: {
@@ -87,13 +83,7 @@ export function voiceRoutes(): Hono {
       return c.json({ error: "Missing API key" }, 401);
     }
 
-    const body = await c.req.json();
-    // Whitelist only expected fields before forwarding
-    const sanitizedBody = {
-      ...(body.text ? { text: body.text } : {}),
-      ...(body.voice ? { voice: body.voice } : {}),
-      ...(body.output_spec ? { output_spec: body.output_spec } : {}),
-    };
+    const sanitizedBody = sanitizeInworldSpeechRequest(await c.req.json());
     const inworldRes = await fetch("https://api.inworld.ai/tts/v1/voice:stream", {
       method: "POST",
       headers: {

@@ -1,5 +1,6 @@
 import { useRef, useCallback } from "react";
 import { Inbox, CalendarDays, Clock, Menu, MessageCircle } from "lucide-react";
+import { t, type MessageKey } from "../i18n/index.js";
 
 interface BottomNavBarProps {
   currentView: string;
@@ -11,11 +12,13 @@ interface BottomNavBarProps {
 }
 
 const LEFT_ITEMS = [
-  { id: "inbox", label: "Inbox", icon: Inbox, countKey: "inbox" as const },
-  { id: "today", label: "Today", icon: CalendarDays, countKey: "today" as const },
+  { id: "inbox", labelKey: "nav.inbox", icon: Inbox, countKey: "inbox" as const },
+  { id: "today", labelKey: "nav.today", icon: CalendarDays, countKey: "today" as const },
 ] as const;
 
-const RIGHT_ITEMS = [{ id: "upcoming", label: "Upcoming", icon: Clock, countKey: null }] as const;
+const RIGHT_ITEMS = [
+  { id: "upcoming", labelKey: "nav.upcoming", icon: Clock, countKey: null },
+] as const;
 
 const LONG_PRESS_MS = 400;
 
@@ -44,9 +47,13 @@ export function BottomNavBar({
       clearTimeout(longPressTimer.current);
       longPressTimer.current = null;
     }
+  }, []);
+
+  const handleAiClick = useCallback(() => {
     if (!didLongPress.current) {
       onNavigate("ai-chat");
     }
+    didLongPress.current = false;
   }, [onNavigate]);
 
   const handlePointerCancel = useCallback(() => {
@@ -58,11 +65,12 @@ export function BottomNavBar({
 
   const renderNavItem = (item: {
     id: string;
-    label: string;
+    labelKey: MessageKey;
     icon: typeof Inbox;
     countKey: "inbox" | "today" | null;
   }) => {
     const Icon = item.icon;
+    const label = t(item.labelKey);
     const isActive = currentView === item.id;
     const count = item.countKey ? counts[item.countKey] : undefined;
     return (
@@ -82,14 +90,14 @@ export function BottomNavBar({
             </span>
           )}
         </span>
-        <span className="text-[10px] font-medium">{item.label}</span>
+        <span className="text-[10px] font-medium">{label}</span>
       </button>
     );
   };
 
   return (
     <nav
-      aria-label="Mobile navigation"
+      aria-label={t("nav.mobileNavigation")}
       className="fixed bottom-0 left-0 right-0 z-40 md:hidden border-t border-border bg-surface pb-safe"
     >
       <div className="flex items-stretch h-[--height-bottom-nav]">
@@ -98,11 +106,12 @@ export function BottomNavBar({
         {/* Center AI button — raised accent orb */}
         <div className="flex-1 flex items-center justify-center">
           <button
+            onClick={handleAiClick}
             onPointerDown={handlePointerDown}
             onPointerUp={handlePointerUp}
             onPointerCancel={handlePointerCancel}
             onContextMenu={(e) => e.preventDefault()}
-            aria-label="AI assistant — hold for voice"
+            aria-label={t("nav.aiAssistant")}
             className={`-mt-5 w-12 h-12 rounded-full shadow-lg flex items-center justify-center transition-all active:scale-95 ${
               currentView === "ai-chat"
                 ? "bg-accent text-white shadow-accent/30"
@@ -116,11 +125,11 @@ export function BottomNavBar({
         {RIGHT_ITEMS.map(renderNavItem)}
         <button
           onClick={onMenuOpen}
-          aria-label="Open menu"
+          aria-label={t("nav.menu")}
           className="flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[44px] text-on-surface-muted transition-colors"
         >
           <Menu size={20} strokeWidth={1.75} />
-          <span className="text-[10px] font-medium">Menu</span>
+          <span className="text-[10px] font-medium">{t("nav.menu")}</span>
         </button>
       </div>
     </nav>

@@ -1,5 +1,14 @@
 import { describe, it, expect } from "vitest";
-import { CreateTaskInput, TaskStatus, Priority } from "../../src/core/types.js";
+import {
+  CreateProjectInput,
+  CreateTaskInput,
+  CreateTemplateInput,
+  Priority,
+  TaskStatus,
+  UpdateProjectInput,
+  UpdateTaskInput,
+  UpdateTemplateInput,
+} from "../../src/core/types.js";
 
 describe("TaskStatus schema", () => {
   it("accepts 'pending'", () => {
@@ -44,6 +53,55 @@ describe("Priority schema", () => {
 
   it("rejects negative numbers", () => {
     expect(() => Priority.parse(-1)).toThrow();
+  });
+});
+
+describe("update input schemas", () => {
+  it("does not materialize create defaults for partial task updates", () => {
+    const result = UpdateTaskInput.parse({ title: "Renamed" });
+
+    expect(result).toEqual({ title: "Renamed" });
+    expect("tags" in result).toBe(false);
+    expect("dueTime" in result).toBe(false);
+    expect("priority" in result).toBe(false);
+  });
+
+  it("accepts date-only due-date task updates for UI/server parity", () => {
+    expect(UpdateTaskInput.parse({ dueDate: "2026-07-06" })).toEqual({ dueDate: "2026-07-06" });
+    expect(CreateTaskInput.parse({ title: "Date-only", dueDate: "2026-07-06" })).toMatchObject({
+      dueDate: "2026-07-06",
+    });
+  });
+
+  it("does not materialize create defaults for partial project updates", () => {
+    const result = UpdateProjectInput.parse({ name: "Renamed" });
+
+    expect(result).toEqual({ name: "Renamed" });
+    expect("isFavorite" in result).toBe(false);
+    expect("viewStyle" in result).toBe(false);
+  });
+
+  it("preserves archived project updates through shared validation", () => {
+    expect(UpdateProjectInput.parse({ archived: true })).toEqual({ archived: true });
+    expect(UpdateProjectInput.parse({ archived: false })).toEqual({ archived: false });
+  });
+
+  it("does not materialize create defaults for partial template updates", () => {
+    const result = UpdateTemplateInput.parse({ name: "Tpl" });
+
+    expect(result).toEqual({ name: "Tpl" });
+    expect("tags" in result).toBe(false);
+  });
+
+  it("keeps create defaults for creates only", () => {
+    expect(CreateTaskInput.parse({ title: "t" })).toMatchObject({ dueTime: false, tags: [] });
+    expect(CreateProjectInput.parse({ name: "p" })).toMatchObject({
+      isFavorite: false,
+      viewStyle: "list",
+    });
+    expect(CreateTemplateInput.parse({ name: "tpl", title: "Task" })).toMatchObject({
+      tags: [],
+    });
   });
 });
 

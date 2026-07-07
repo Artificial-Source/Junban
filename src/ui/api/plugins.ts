@@ -7,7 +7,11 @@ import {
 } from "./helpers.js";
 import { getServices } from "./direct-services.js";
 import type { SettingDefinition } from "../../plugins/types.js";
-import { hasSettingsPermission, settingsPermissionError } from "../../plugins/route-policy.js";
+import {
+  LOCAL_PLUGIN_CONFIRMATION,
+  hasSettingsPermission,
+  settingsPermissionError,
+} from "../../plugins/route-policy.js";
 import { DIRECT_PLUGIN_POLICIES } from "../../plugins/builtin/registry.js";
 
 export { DIRECT_PLUGIN_POLICIES };
@@ -279,7 +283,7 @@ export async function approvePluginPermissions(
     await apiFetch(`${BASE}/plugins/${pluginId}/permissions/approve`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ permissions }),
+      body: JSON.stringify({ permissions, localConfirmation: LOCAL_PLUGIN_CONFIRMATION }),
     }),
   );
 }
@@ -311,6 +315,22 @@ export async function getPluginStore(): Promise<{ plugins: StorePluginInfo[] }> 
   return handleResponse<{ plugins: StorePluginInfo[] }>(res);
 }
 
+export async function setCommunityPluginsEnabled(enabled: boolean): Promise<void> {
+  if (useDirectServices()) {
+    throw new Error("Community plugin mode is not available in direct-services mode");
+  }
+  await handleVoidResponse(
+    await apiFetch(`${BASE}/plugins/community-mode`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        enabled,
+        ...(enabled ? { localConfirmation: LOCAL_PLUGIN_CONFIRMATION } : {}),
+      }),
+    }),
+  );
+}
+
 export async function installPlugin(pluginId: string, downloadUrl: string): Promise<void> {
   if (useDirectServices()) {
     throw new Error("Plugin install not available in desktop mode");
@@ -318,7 +338,7 @@ export async function installPlugin(pluginId: string, downloadUrl: string): Prom
   const res = await apiFetch(`${BASE}/plugins/install`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ pluginId, downloadUrl }),
+    body: JSON.stringify({ pluginId, downloadUrl, localConfirmation: LOCAL_PLUGIN_CONFIRMATION }),
   });
   const data = await handleResponse<{ success: boolean; error?: string }>(res);
   if (!data.success) {
@@ -351,6 +371,8 @@ export async function togglePlugin(pluginId: string): Promise<void> {
   await handleVoidResponse(
     await apiFetch(`${BASE}/plugins/${pluginId}/toggle`, {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ localConfirmation: LOCAL_PLUGIN_CONFIRMATION }),
     }),
   );
 }

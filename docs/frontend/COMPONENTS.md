@@ -89,7 +89,7 @@
   - `onReorderSubtasks?: (ids) => void`
 - **Key Dependencies:** `SubtaskSection.tsx`, `TaskMetadataSidebar.tsx`, `MarkdownMessage.tsx`, `lucide-react`
 - **Used By:** `App.tsx` (rendered as overlay when a task is selected)
-- **Notes:** Title is inline-editable. Description toggles between Markdown preview (using `MarkdownMessage`) and edit mode (textarea) — click preview or pencil icon to edit, blur to save. Arrow key navigation between tasks in the list. Closes on Escape. Mobile-responsive -- stacks columns vertically on small screens.
+- **Notes:** Title is inline-editable. Description toggles between Markdown preview (using `MarkdownMessage`) and edit mode (textarea) — click preview or pencil icon to edit, blur to save. Arrow key navigation between tasks in the list. Focus is trapped in the dialog while open. Closes on Escape. Mobile-responsive -- stacks columns vertically on small screens.
 
 ---
 
@@ -204,20 +204,19 @@
 
 ### BottomNavBar.tsx
 
-- **Path:** `src/ui/components/BottomNavBar.tsx` (132 lines)
-- **Purpose:** Mobile-only bottom navigation bar with Inbox, Today, Search, and Settings buttons, plus a center AI orb button that supports long-press for voice mode.
+- **Path:** `src/ui/components/BottomNavBar.tsx`
+- **Purpose:** Mobile-only bottom navigation bar with Inbox, Today, Upcoming, Menu, and a center AI orb button that supports pointer long-press for voice mode.
 - **Key Exports:** `BottomNavBar`
 - **Props:**
   - `currentView: string`
-  - `onNavigate: (view) => void`
-  - `onToggleChat?: () => void`
-  - `chatOpen?: boolean`
-  - `onOpenSettings?: () => void`
-  - `onSearch?: () => void`
-  - `onStartVoiceCall?: () => void`
-- **Key Dependencies:** `lucide-react`, `useIsMobile` (implicit -- rendered only on mobile by parent)
+  - `onNavigate: (view: string) => void`
+  - `onMenuOpen: () => void`
+  - `onOpenVoice: () => void`
+  - `inboxCount?: number`
+  - `todayCount?: number`
+- **Key Dependencies:** `lucide-react`, `src/ui/i18n` labels
 - **Used By:** `App.tsx`
-- **Notes:** The center button uses a `setTimeout` for long-press detection (400ms). Short tap toggles AI chat; long press starts voice call. Pulsing animation on the AI orb when chat is open.
+- **Notes:** The center button uses a `setTimeout` for pointer long-press detection (400ms). Short tap or keyboard activation opens AI chat; pointer long-press opens voice mode. Labels are read through the i18n helper so the mobile nav is the representative migrated slice for the localization foundation.
 
 ---
 
@@ -247,24 +246,24 @@
   - `onClose: () => void`
 - **Key Dependencies:** `lucide-react` (Search icon)
 - **Used By:** `App.tsx`
-- **Notes:** Case-insensitive fuzzy matching on command labels. Auto-focuses input on open. Closes on Escape or backdrop click. Each command can optionally have an icon string.
+- **Notes:** Case-insensitive fuzzy matching on command labels. Auto-focuses input on open and traps focus while open. Closes on Escape or backdrop click. Each command can optionally have an icon string. Keyboard selection uses focus-visible styles for accessibility.
 
 ---
 
 ### SearchModal.tsx
 
-- **Path:** `src/ui/components/SearchModal.tsx` (248 lines)
+- **Path:** `src/ui/components/SearchModal.tsx`
 - **Purpose:** Global task search modal. Searches task titles, descriptions, and tag names. Shows results grouped with keyboard navigation.
 - **Key Exports:** `SearchModal`
 - **Props:**
-  - `open: boolean`
+  - `isOpen: boolean`
   - `onClose: () => void`
-  - `onNavigateToTask: (taskId) => void`
+  - `onSelectTask: (taskId) => void`
   - `tasks: Task[]`
   - `projects: Project[]`
 - **Key Dependencies:** `lucide-react` (Search, X icons)
 - **Used By:** `App.tsx`
-- **Notes:** Debounced search (150ms). Highlights matching text in results. Keyboard navigation with arrow keys and Enter to select. Closes on Escape.
+- **Notes:** Highlights matching text in results. Keyboard navigation with arrow keys and Enter to select. Focus is trapped while open and restored on close. Closes on Escape. The icon-only clear button is labelled `Clear search` for assistive technology.
 
 ---
 
@@ -307,7 +306,7 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
 
 #### ChatHistory.tsx
 
-- **Path:** `src/ui/components/chat/ChatHistory.tsx` (166 lines)
+- **Path:** `src/ui/components/chat/ChatHistory.tsx`
 - **Purpose:** Session history sidebar/dropdown listing all chat sessions with relative timestamps, message counts, and inline rename/delete actions.
 - **Key Exports:** `ChatHistory` (wrapped in `React.memo`)
 - **Props:**
@@ -320,13 +319,13 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
   - `mode: "panel" | "view"` -- controls layout (sidebar with border in view mode, max-height dropdown in panel mode)
 - **Key Dependencies:** `lucide-react` (Plus, Trash2, MessageSquare, Check, X, Pencil), `ChatSessionInfo` from `../../api/index.js`
 - **Used By:** `AIChatPanel.tsx`
-- **Notes:** Returns `null` when sessions list is empty. Each session entry shows title, relative time (e.g., "2h ago"), and message count. Inline rename uses input with Enter to confirm and Escape to cancel. Delete and rename buttons appear on hover via `group-hover` opacity. Includes internal `SessionEntry` component and `getRelativeTime` utility.
+- **Notes:** Returns `null` when sessions list is empty. Each session entry shows title, relative time (e.g., "2h ago"), and message count. Inline rename uses an input with a visible focus ring, Enter to confirm, and Escape to cancel. Delete and rename buttons appear on hover via `group-hover` opacity. Includes internal `SessionEntry` component and `getRelativeTime` utility.
 
 ---
 
 #### ChatInput.tsx
 
-- **Path:** `src/ui/components/chat/ChatInput.tsx` (117 lines)
+- **Path:** `src/ui/components/chat/ChatInput.tsx`
 - **Purpose:** Chat message input form with send button, voice input button, and optional voice call button. Renders differently for panel and view modes.
 - **Key Exports:** `ChatInput`, `ChatInputRef` (type)
 - **Props:**
@@ -340,7 +339,7 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
   - `showCallButton: boolean`
 - **Key Dependencies:** `VoiceButton.tsx`, `lucide-react` (Send, Phone), `useVoiceContext` type from `../../context/VoiceContext.js`
 - **Used By:** `AIChatPanel.tsx`
-- **Notes:** Uses `forwardRef` with `useImperativeHandle` to expose a `focus()` method via `ChatInputRef`. View mode renders a larger, centered input with rounded-2xl styling. Panel mode renders a compact input with border. Auto-focuses after streaming ends. Submits on Enter, clears on success. Disabled while streaming.
+- **Notes:** Uses `forwardRef` with `useImperativeHandle` to expose a `focus()` method via `ChatInputRef`. View mode renders a larger, centered input with rounded-2xl styling and a visible focus ring. Panel mode renders a compact input with border. Auto-focuses after streaming ends. Submits on Enter, clears on success. Disabled while streaming. Icon-only send and voice-call controls use explicit accessible labels.
 
 ---
 
@@ -704,7 +703,7 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
   - `onSubmit: (name, color, icon) => void`
 - **Key Dependencies:** `lucide-react` (X, Check icons), `DEFAULT_PROJECT_COLORS` from `config/defaults.js`
 - **Used By:** `App.tsx`
-- **Notes:** Name has 120 character limit with counter. Emoji input limited to 2 characters. 8 preset colors with check mark on selected. Blue selected by default. Auto-focuses name input on open. Closes on Escape or backdrop click.
+- **Notes:** Name has 120 character limit with counter. Emoji input limited to 2 characters. 8 preset colors with check mark on selected. Blue selected by default. Auto-focuses name input on open and traps focus while open. Closes on Escape or backdrop click.
 
 ---
 
@@ -764,7 +763,7 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
   - `onCancel: () => void`
 - **Key Dependencies:** `lucide-react` (AlertTriangle icon for danger variant)
 - **Used By:** `App.tsx` (task deletion confirmation when `confirm_delete` setting is enabled)
-- **Notes:** Danger variant shows red confirm button and warning icon. Entrance animation with zoom-in effect. Closes on Escape.
+- **Notes:** Danger variant shows red confirm button and warning icon. Entrance animation with zoom-in effect. Focus is trapped while open and restored on close. Closes on Escape.
 
 ---
 
@@ -859,7 +858,7 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
   - `onSkip?: () => void`
 - **Key Dependencies:** `lucide-react`, `core/types.js`
 - **Used By:** `App.tsx`
-- **Notes:** Keyboard shortcuts: Space to complete, N for next, P for previous, Escape to exit. Shows progress bar (X of Y tasks). Dark backdrop. Displays task priority, due date, description, and tags.
+- **Notes:** Keyboard shortcuts: Space to complete, N for next, P for previous, Escape to exit. Shows progress bar (X of Y tasks). Dark backdrop. Displays task priority, due date, description, and tags. Full-screen controls use focus-visible styles and focus trapping while active.
 
 ---
 
@@ -1035,7 +1034,7 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
   - `onSelectTask: (id: string) => void` -- navigate to the selected task
 - **Key Dependencies:** `lucide-react` (Dices, X), `toDateKey` from `utils/format-date.js`
 - **Used By:** `Today.tsx`
-- **Notes:** `buildJarPool` filters to pending tasks due today or overdue. `pickRandom` selects a random task excluding the current one. Slot-machine CSS animation cycles through task titles before landing on the chosen one. Dismiss button (X) closes the jar. Button disabled when pool is empty.
+- **Notes:** `buildJarPool` filters to pending tasks due today or overdue. `pickRandom` selects a random task excluding the current one. Slot-machine CSS animation cycles through task titles before landing on the chosen one. Dismiss button (X) closes the jar. Button disabled when pool is empty. Buttons expose focus-visible outlines for keyboard users.
 
 ---
 
@@ -1094,3 +1093,8 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
 - **Key Dependencies:** `useReducedMotion` from `./useReducedMotion.js`
 - **Used By:** `TaskItem.tsx` (on completion toggle)
 - **Notes:** Returns `null` when `active` is false or reduced motion is preferred. Uses CSS custom properties `--burst-angle` and `--burst-color` for each particle. Colors cycle through success (green), accent (indigo), and warning (amber) using CSS variables. Animation defined in `index.css` via `completion-burst-particle` class.
+
+## 9+ remediation notes
+
+- `BottomNavBar` uses a real click handler for the center AI button, so keyboard activation opens AI chat while pointer long-press still opens voice.
+- `QuickAddModal` is a labeled modal dialog with `role="dialog"`, `aria-modal="true"`, focus trapping, Escape dismissal, backdrop dismissal, and focus restoration through `useFocusTrap`.

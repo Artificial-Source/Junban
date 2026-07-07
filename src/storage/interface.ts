@@ -85,6 +85,16 @@ export interface TaskTagJoin {
   tags: TagRow;
 }
 
+export interface TaskStorageFilter {
+  status?: "pending" | "completed" | "cancelled";
+  projectId?: string;
+  sectionId?: string | null;
+  parentId?: string | null;
+  priority?: number;
+  dueBefore?: string;
+  dueAfter?: string;
+}
+
 export interface PluginSettingsRow {
   pluginId: string;
   settings: string;
@@ -154,6 +164,7 @@ export interface MutationResult {
 export interface IStorage {
   // ── Tasks ──
   listTasks(): TaskRow[];
+  listTasksFiltered(filter: TaskStorageFilter): TaskRow[];
   listTasksByParent(parentId: string): TaskRow[];
   getTask(id: string): TaskRow[];
   insertTask(task: TaskRow): MutationResult;
@@ -250,4 +261,7 @@ export interface IStorage {
   insertAiMemory(row: AiMemoryRow): void;
   updateAiMemory(id: string, content: string, category: AiMemoryRow["category"]): void;
   deleteAiMemory(id: string): MutationResult;
+
+  // ── Transaction support ──
+  runInTransaction<T>(operation: () => T): T;
 }

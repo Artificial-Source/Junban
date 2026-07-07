@@ -14,6 +14,7 @@ No accounts. No tracking. No mandatory cloud.
   <a href="https://github.com/Artificial-Source/Junban">Home</a> &nbsp;&middot;&nbsp;
   <a href="docs/guides/SETUP.md">Setup</a> &nbsp;&middot;&nbsp;
   <a href="docs/guides/ARCHITECTURE.md">Architecture</a> &nbsp;&middot;&nbsp;
+  <a href="docs/guides/PERFORMANCE.md">Performance</a> &nbsp;&middot;&nbsp;
   <a href="docs/guides/RELEASES.md">Releases</a> &nbsp;&middot;&nbsp;
   <a href="docs/plugins/API.md">Plugin API</a> &nbsp;&middot;&nbsp;
   <a href="docs/planning/ROADMAP.md">Roadmap</a>
@@ -213,7 +214,9 @@ pnpm server
 pnpm build
 pnpm test
 pnpm test:e2e
+pnpm test:e2e:smoke
 pnpm check
+pnpm check:ci
 pnpm tauri:dev
 pnpm mcp
 pnpm cli
@@ -253,7 +256,7 @@ Source-run dev commands use an isolated dev profile by default. Packaged desktop
 
 ## Contributing
 
-See `docs/guides/CONTRIBUTING.md`. Run `pnpm check` before opening a PR.
+See `docs/guides/CONTRIBUTING.md`. Run `pnpm check` before opening a PR; use `pnpm check:ci` for release/security-risk changes.
 
 ## License
 

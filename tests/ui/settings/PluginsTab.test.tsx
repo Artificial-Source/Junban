@@ -16,6 +16,8 @@ const mockRefreshCommands = vi.fn().mockResolvedValue(undefined);
 const mockTogglePlugin = vi.fn().mockResolvedValue(undefined);
 const mockApprovePluginPermissions = vi.fn().mockResolvedValue(undefined);
 const mockRevokePluginPermissions = vi.fn().mockResolvedValue(undefined);
+const mockSetCommunityPluginsEnabled = vi.fn().mockResolvedValue(undefined);
+const mockRefreshSettings = vi.fn().mockResolvedValue(undefined);
 
 vi.mock("../../../src/ui/context/PluginContext.js", () => ({
   usePluginContext: () => ({
@@ -67,6 +69,7 @@ vi.mock("../../../src/ui/api/index.js", () => ({
     togglePlugin: (...args: any[]) => mockTogglePlugin(...args),
     approvePluginPermissions: (...args: any[]) => mockApprovePluginPermissions(...args),
     revokePluginPermissions: (...args: any[]) => mockRevokePluginPermissions(...args),
+    setCommunityPluginsEnabled: (...args: any[]) => mockSetCommunityPluginsEnabled(...args),
   },
 }));
 
@@ -113,6 +116,7 @@ vi.mock("../../../src/ui/context/SettingsContext.js", () => ({
     settings: { community_plugins_enabled: "false" },
     loaded: true,
     updateSetting: vi.fn(),
+    refreshSettings: (...args: any[]) => mockRefreshSettings(...args),
   }),
 }));
 
@@ -204,6 +208,31 @@ describe("PluginsTab", () => {
     expect(mockRefreshPanels).toHaveBeenCalled();
     expect(mockRefreshStatusBar).toHaveBeenCalled();
     expect(mockRefreshCommands).toHaveBeenCalled();
+  });
+
+  it("enables community plugins through the dedicated plugin mode API", async () => {
+    render(<PluginsTab />);
+
+    fireEvent.click(screen.getByText("Turn off Restricted Mode"));
+    expect(screen.getByRole("dialog", { name: "Enable community plugins?" })).toBeDefined();
+    expect(screen.getByText("Keep Restricted")).toHaveFocus();
+    fireEvent.click(screen.getByText("I understand, enable"));
+
+    await waitFor(() => {
+      expect(mockSetCommunityPluginsEnabled).toHaveBeenCalledWith(true);
+    });
+    expect(mockRefreshSettings).toHaveBeenCalled();
+  });
+
+  it("closes the community plugin safety dialog with Escape", () => {
+    render(<PluginsTab />);
+
+    fireEvent.click(screen.getByText("Turn off Restricted Mode"));
+    expect(screen.getByRole("dialog", { name: "Enable community plugins?" })).toBeDefined();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    expect(screen.queryByRole("dialog", { name: "Enable community plugins?" })).toBeNull();
   });
 
   it("shows an error message when toggle fails", async () => {

@@ -1,10 +1,29 @@
 import type { RouteRegistrar } from "./types.js";
-import { parseBody } from "./types.js";
+import { getBodyParseErrorStatus, parseBody } from "./types.js";
+import { importTasksWithRollback } from "../src/core/import-execution.js";
+import { getDiagnosticsSnapshot } from "../src/utils/diagnostics.js";
+
+export function isTestResetAllowed(): boolean {
+  return process.env.NODE_ENV === "test" || process.env.E2E_MODE === "true";
+}
 
 export const registerMiscRoutes: RouteRegistrar = (server, getServices) => {
-  // POST /api/test-reset — delete all data (for E2E tests)
+  // GET /api/health — local diagnostics/status surface
+  server.middlewares.use((req, res, next) => {
+    if (req.url !== "/api/health" || req.method !== "GET") return next();
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify({ ok: true, diagnostics: getDiagnosticsSnapshot() }));
+  });
+
+  // POST /api/test-reset — delete all data (for E2E tests only)
   server.middlewares.use(async (req, res, next) => {
     if (req.url !== "/api/test-reset" || req.method !== "POST") return next();
+    if (!isTestResetAllowed()) {
+      res.statusCode = 404;
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({ error: "Not found" }));
+      return;
+    }
     try {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const svc = await getServices();
@@ -29,7 +48,7 @@ export const registerMiscRoutes: RouteRegistrar = (server, getServices) => {
       res.end(JSON.stringify({ ok: true }));
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Internal server error";
-      res.statusCode = 500;
+      res.statusCode = getBodyParseErrorStatus(err) ?? 500;
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ error: message }));
     }
@@ -41,58 +60,27 @@ export const registerMiscRoutes: RouteRegistrar = (server, getServices) => {
     try {
       const svc = await getServices();
       const body = await parseBody(req);
-      const { tasks: importedTasks } = body as {
-        tasks: Array<{
-          title: string;
-          description: string | null;
-          status: "pending" | "completed";
-          priority: number | null;
-          dueDate: string | null;
-          dueTime: boolean;
-          projectName: string | null;
-          tagNames: string[];
-          recurrence: string | null;
-        }>;
-      };
-
-      const errors: string[] = [];
-      let imported = 0;
-
-      for (const t of importedTasks) {
-        try {
-          let projectId: string | undefined;
-          if (t.projectName) {
-            const project = await svc.projectService.getOrCreate(t.projectName);
-            projectId = project.id;
-          }
-
-          const task = await svc.taskService.create({
-            title: t.title,
-            description: t.description ?? undefined,
-            priority: t.priority,
-            dueDate: t.dueDate ?? undefined,
-            dueTime: t.dueTime,
-            projectId,
-            recurrence: t.recurrence ?? undefined,
-            tags: t.tagNames,
-          });
-
-          if (t.status === "completed") {
-            await svc.taskService.complete(task.id);
-          }
-
-          imported++;
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        } catch (err: any) {
-          errors.push(`Failed to import "${t.title}": ${err.message ?? "unknown error"}`);
-        }
+      if (!body || !Array.isArray(body.tasks)) {
+        res.statusCode = 400;
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({ error: "tasks must be an array" }));
+        return;
       }
 
+      const result = await importTasksWithRollback(
+        {
+          taskService: svc.taskService,
+          projectService: svc.projectService,
+          tagService: svc.tagService,
+        },
+        body.tasks,
+      );
+
       res.setHeader("Content-Type", "application/json");
-      res.end(JSON.stringify({ imported, errors }));
+      res.end(JSON.stringify(result));
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Internal server error";
-      res.statusCode = message.includes("Invalid JSON") ? 400 : 500;
+      res.statusCode = getBodyParseErrorStatus(err) ?? 500;
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ error: message }));
     }

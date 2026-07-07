@@ -9,7 +9,6 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 ### `logger.ts`
 
 **Path:** `src/utils/logger.ts`
-**Lines:** 49
 **Purpose:** Simple structured JSON logger with module-scoped instances. Each logger is created with a module name and outputs JSON entries with level, timestamp, module, message, and optional data fields. Log levels can be set globally at startup.
 
 **Key Exports:**
@@ -41,7 +40,6 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 ### `ids.ts`
 
 **Path:** `src/utils/ids.ts`
-**Lines:** 12
 **Purpose:** Generates unique 21-character URL-safe IDs using the Web Crypto API. Similar to nanoid but with no external dependency.
 
 **Key Exports:**
@@ -72,7 +70,6 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 ### `dates.ts`
 
 **Path:** `src/utils/dates.ts`
-**Lines:** 33
 **Purpose:** Basic date utility functions for checking if a date is today, overdue, formatting dates, and getting today's start/end boundaries.
 
 **Key Exports:**
@@ -92,7 +89,6 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 ### `format-date.ts`
 
 **Path:** `src/utils/format-date.ts`
-**Lines:** 65
 **Purpose:** Advanced date formatting with four modes: relative (Today, Tomorrow, Yesterday, weekday name, or short date), short (Feb 20, 2026), long (February 20, 2026), and ISO (2026-02-20). Also provides time formatting in 12h or 24h modes.
 
 **Key Exports:**
@@ -124,7 +120,6 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 ### `color.ts`
 
 **Path:** `src/utils/color.ts`
-**Lines:** 27
 **Purpose:** Converts hex color strings to `rgba()` CSS values. Handles shorthand (#abc), full (#aabbcc), and bare (aabbcc) formats. Returns a fallback gray on invalid input.
 
 **Key Exports:**
@@ -140,7 +135,6 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 ### `sounds.ts`
 
 **Path:** `src/utils/sounds.ts`
-**Lines:** 86
 **Purpose:** Procedural UI sound effects using the Web Audio API. Each sound event has a unique musical signature synthesized at runtime -- no audio files needed. Supports volume control and lazy AudioContext initialization.
 
 **Key Exports:**
@@ -164,12 +158,41 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 
 ---
 
+### `crypto.ts` / `crypto-constants.ts`
+
+**Path:** `src/utils/crypto.ts`, `src/utils/crypto-constants.ts`
+**Purpose:** Encrypts AI provider API keys and OAuth tokens before they are saved to app settings. New writes use the `enc:v2:` envelope with AES-GCM and protected key material. Node/server runs derive from `JUNBAN_SECRET_KEY`, `JUNBAN_SECRET_KEY_FILE`, or a per-install key file under app data. Browser/Tauri direct-services runs derive from an origin-local random key. Legacy `enc:v1:` values remain readable only for migration/resave compatibility.
+
+**Key Exports:**
+
+- `encrypt(value: string): Promise<string>` -- returns `enc:v2:<base64url>` for non-empty secrets
+- `decrypt(value: string | null | undefined): Promise<string | null>` -- reads `enc:v2`, legacy `enc:v1`, or plaintext legacy values
+- `ENCRYPTION_PREFIX`, `LEGACY_ENCRYPTION_PREFIX` -- envelope markers used by tests and storage helpers
+
+**Notes:** This is local at-rest protection for casual database inspection, not a replacement for OS keychain storage or full-disk encryption. Keep configured secret keys stable; rotating them requires re-saving provider secrets.
+
+---
+
+### `diagnostics.ts`
+
+**Path:** `src/utils/diagnostics.ts`
+**Purpose:** Lightweight local diagnostics for security-, storage-, migration-, plugin-, and API-relevant failures such as failed local API auth, database recovery, API response errors, and fetch/network errors. Node/server mode persists recent events to `JUNBAN_DIAGNOSTICS_PATH` or beside the resolved `DB_PATH`; browser/Tauri direct-services mode persists them in origin-local `localStorage` and includes them in the Settings > About error-log output.
+
+**Key Exports:**
+
+- `recordDiagnostic(source, message, details?, level?)`
+- `getDiagnosticsSnapshot()`
+- `clearDiagnosticsForTests()`
+
+**Used By:** API auth middleware, server health output, storage recovery, web bootstrap, and frontend support/error logging.
+
+---
+
 ## Configuration (`src/config/`)
 
 ### `env.ts`
 
 **Path:** `src/config/env.ts`
-**Lines:** 25
 **Purpose:** Zod-validated environment variable loading. Defines all configurable environment variables with defaults and type coercion.
 
 **Key Exports:**
@@ -180,16 +203,21 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 **Environment Variables:**
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
-| `DB_PATH` | string | `./data/junban.db` | SQLite database file path (must be non-empty; null bytes rejected) |
+| `JUNBAN_PROFILE` | `"daily" \| "dev"` | `"daily"` | Storage profile used to derive default `DB_PATH`/`MARKDOWN_PATH`; repo dev scripts set `dev` automatically |
+| `DB_PATH` | string | profile-specific | SQLite database file path (must be non-empty; null bytes rejected) |
 | `STORAGE_MODE` | `"sqlite" \| "markdown"` | `"sqlite"` | Storage backend |
 | `MARKDOWN_PATH` | string | `./tasks/` | Base directory for Markdown storage (must be non-empty; null bytes rejected) |
+| `JUNBAN_SECRET_KEY` | string | optional | Protected key material for new `enc:v2` AI credential encryption |
+| `JUNBAN_SECRET_KEY_FILE` | string | optional | File containing protected key material for new `enc:v2` encryption |
+| `JUNBAN_DIAGNOSTICS_PATH` | string | optional | Optional path for the local diagnostics status file; defaults beside `DB_PATH` in Node/server mode |
 | `LOG_LEVEL` | `"debug" \| "info" \| "warn" \| "error"` | `"info"` | Logging threshold |
 | `PORT` | number | `5173` | Dev server port |
 | `API_PORT` | number | `4822` | Standalone Hono API server port |
 | `API_HOST` | string | `127.0.0.1` | Standalone API bind host |
 | `API_ALLOWED_ORIGINS` | string | optional | Comma-separated extra browser origins allowed by API CORS |
-| `API_TOKEN` | string | optional | Shared bearer token for `/api` routes except `/api/health` |
-| `API_ALLOW_UNAUTHENTICATED_LAN` | boolean | `false` | Explicit danger override for non-loopback API binds without `API_TOKEN` |
+| `API_ALLOWED_HOSTS` | string | optional | Comma-separated Host header names allowed for LAN/Tailnet/reverse-proxy API access |
+| `API_TOKEN` | string | optional | Shared bearer token for `/api` routes except `/api/health` and `/api/session-token` |
+| `API_ALLOW_UNAUTHENTICATED_LAN` | boolean | `false` | Legacy knob; no longer bypasses authentication. Non-loopback binds require `API_TOKEN` |
 | `API_SERVE_FRONTEND` | boolean | `false` | Serve the built frontend from the Hono API server |
 | `FRONTEND_DIST_PATH` | string | `./dist` | Built frontend directory when `API_SERVE_FRONTEND=true` |
 | `DEFAULT_THEME` | `"light" \| "dark"` | `"light"` | Default UI theme |
@@ -209,7 +237,7 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 ### `api-exposure.ts`
 
 **Path:** `src/config/api-exposure.ts`
-**Purpose:** Startup guard for the standalone Hono API server. It allows loopback binds without a token, but refuses non-loopback hosts unless `API_TOKEN` is set or `API_ALLOW_UNAUTHENTICATED_LAN=true` explicitly acknowledges the risk.
+**Purpose:** Startup guard for the standalone Hono API server. It allows loopback binds without a configured token by using the generated per-run runtime token, but refuses non-loopback hosts unless `API_TOKEN` is set. Loopback token bootstrap is delivered as an HttpOnly SameSite cookie rather than returning the token in a readable JSON body. `API_ALLOW_UNAUTHENTICATED_LAN` is retained only as a legacy knob and does not bypass authentication.
 
 **Key Exports:**
 
@@ -223,7 +251,6 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 ### `defaults.ts`
 
 **Path:** `src/config/defaults.ts`
-**Lines:** 25
 **Purpose:** Application-wide constants and default values: priority definitions (label, value, color), task statuses, project color palette, and UI constants.
 
 **Key Exports:**
@@ -244,7 +271,6 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 ### `themes.ts`
 
 **Path:** `src/config/themes.ts`
-**Lines:** 13
 **Purpose:** Built-in theme definitions with id, display name, and type (light/dark).
 
 **Key Exports:**
@@ -255,3 +281,10 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 **Key Dependencies:** None
 
 **Used By:** UI settings and theme switching
+
+## 9+ remediation notes
+
+- API exposure config now distinguishes CORS origins from Host-header validation. Use `API_ALLOWED_HOSTS` for accepted LAN/Tailnet/reverse-proxy hostnames and `API_ALLOWED_ORIGINS` for browser origins.
+- `API_ALLOW_UNAUTHENTICATED_LAN` is legacy-only and does not bypass token requirements; non-loopback binds require `API_TOKEN`.
+- Loopback runtime auth no longer exposes the generated bearer token to JavaScript; `/api/session-token` sets/refreshes the HttpOnly cookie and returns only metadata.
+- Secret encryption writes `enc:v2` using protected key material. Existing `enc:v1`/plaintext secrets are readable for migration but should be re-saved to upgrade the envelope.

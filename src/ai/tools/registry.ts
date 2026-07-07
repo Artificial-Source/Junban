@@ -3,8 +3,10 @@
  * Built-in tools are registered at startup; plugins can add tools at runtime.
  */
 
+import { z } from "zod";
 import type { ToolDefinition, ToolExecutor, ToolContext, RegisteredTool } from "./types.js";
 import { createLogger } from "../../utils/logger.js";
+import { jsonSchemaToZod } from "../../utils/json-schema-to-zod.js";
 import { TOOL_EXECUTION_TIMEOUT_MS } from "../../config/defaults.js";
 
 const logger = createLogger("tool-registry");
@@ -77,15 +79,20 @@ export class ToolRegistry {
       throw new Error(`Unknown tool: ${name}`);
     }
     logger.debug("Executing tool", { name });
+    const parsedArgs = z.object(jsonSchemaToZod(tool.definition.parameters)).safeParse(args);
+    if (!parsedArgs.success) {
+      throw new Error(`Invalid arguments for tool "${name}": ${parsedArgs.error.message}`);
+    }
+
     const timeoutMs = this.executionTimeoutMs;
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-      return tool.executor(args, ctx);
+      return tool.executor(parsedArgs.data, ctx);
     }
 
     let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
     try {
       return await Promise.race([
-        tool.executor(args, ctx),
+        tool.executor(parsedArgs.data, ctx),
         new Promise<string>((_, reject) => {
           timeoutHandle = setTimeout(() => {
             reject(new Error(`Tool "${name}" timed out after ${timeoutMs}ms`));

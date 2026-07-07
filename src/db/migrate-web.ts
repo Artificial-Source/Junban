@@ -8,7 +8,9 @@ import m0006 from "./migrations/0006_solid_mephisto.sql?raw";
 import m0007 from "./migrations/0007_cold_living_mummy.sql?raw";
 import m0008 from "./migrations/0008_sparkling_micromacro.sql?raw";
 import m0009 from "./migrations/0009_damp_retro_girl.sql?raw";
+import m0010 from "./migrations/0010_equal_the_call.sql?raw";
 import type { Database } from "sql.js";
+import { assertSqliteForeignKeys, assertSqliteHealth } from "./sqlite-health.js";
 
 type Migration = {
   id: string;
@@ -87,33 +89,96 @@ const migrations: Migration[] = [
     sql: m0009,
     isApplied: (sqlite) => columnExists(sqlite, "tasks", "dread_level"),
   },
+  {
+    id: "0010_equal_the_call",
+    sql: m0010,
+    isApplied: (sqlite) =>
+      indexExists(sqlite, "projects_name_unique") &&
+      indexExists(sqlite, "idx_chat_messages_session_id") &&
+      indexExists(sqlite, "idx_task_tags_tag_id") &&
+      indexExists(sqlite, "idx_task_relations_related_task_id") &&
+      indexExists(sqlite, "idx_task_templates_project_id") &&
+      indexExists(sqlite, "idx_sections_project_id") &&
+      indexExists(sqlite, "idx_task_activity_task_id") &&
+      indexExists(sqlite, "idx_task_comments_task_id") &&
+      indexExists(sqlite, "idx_tasks_status") &&
+      indexExists(sqlite, "idx_tasks_project_id") &&
+      indexExists(sqlite, "idx_tasks_section_id") &&
+      indexExists(sqlite, "idx_tasks_parent_id") &&
+      indexExists(sqlite, "idx_tasks_remind_at") &&
+      indexExists(sqlite, "idx_tasks_due_date") &&
+      foreignKeyOnDelete(sqlite, "projects", "parent_id") === "SET NULL" &&
+      foreignKeyOnDelete(sqlite, "tasks", "section_id") === "SET NULL",
+  },
 ];
 
 export function runWebMigrations(sqlite: Database): boolean {
   ensureMigrationJournal(sqlite);
+  sqlite.run("PRAGMA foreign_keys=ON");
   let changed = false;
 
   for (const migration of migrations) {
     if (migrationRecorded(sqlite, migration.id)) continue;
     if (migration.isApplied(sqlite)) {
+      assertSqliteHealth(sqlite);
       recordMigration(sqlite, migration.id);
       changed = true;
       continue;
     }
 
-    for (const stmt of migration.sql.split("--> statement-breakpoint")) {
-      const trimmed = stmt.trim();
-      if (trimmed) runStatement(sqlite, trimmed);
-    }
+    runMigration(sqlite, migration);
     recordMigration(sqlite, migration.id);
     changed = true;
   }
 
+  sqlite.run("PRAGMA foreign_keys=ON");
+  assertSqliteHealth(sqlite);
   return changed;
+}
+
+function runMigration(sqlite: Database, migration: Migration): void {
+  const statements = migration.sql
+    .split("--> statement-breakpoint")
+    .map((stmt) => stmt.trim())
+    .filter(Boolean);
+  const togglesForeignKeys = statements.some(isForeignKeysPragma);
+
+  if (togglesForeignKeys) sqlite.run("PRAGMA foreign_keys=OFF");
+
+  let transactionStarted = false;
+  try {
+    sqlite.run("BEGIN");
+    transactionStarted = true;
+
+    for (const statement of statements) {
+      if (isForeignKeysPragma(statement)) continue;
+      runStatement(sqlite, statement);
+    }
+
+    sqlite.run("COMMIT");
+    transactionStarted = false;
+  } catch (err) {
+    if (transactionStarted) {
+      try {
+        sqlite.run("ROLLBACK");
+      } catch {
+        // Preserve the original migration failure.
+      }
+    }
+    throw err;
+  } finally {
+    if (togglesForeignKeys) sqlite.run("PRAGMA foreign_keys=ON");
+  }
+
+  assertSqliteHealth(sqlite);
 }
 
 function runStatement(sqlite: Database, statement: string): void {
   try {
+    if (isForeignKeyCheckPragma(statement)) {
+      assertSqliteForeignKeys(sqlite);
+      return;
+    }
     sqlite.run(statement);
   } catch (err) {
     if (isAlreadyAppliedDdl(sqlite, statement, err)) return;
@@ -121,15 +186,23 @@ function runStatement(sqlite: Database, statement: string): void {
   }
 }
 
+function isForeignKeysPragma(statement: string): boolean {
+  return /^PRAGMA\s+foreign_keys\s*=\s*(?:ON|OFF)\s*;?$/i.test(statement);
+}
+
+function isForeignKeyCheckPragma(statement: string): boolean {
+  return /^PRAGMA\s+foreign_key_check\s*;?$/i.test(statement);
+}
+
 function isAlreadyAppliedDdl(sqlite: Database, statement: string, err: unknown): boolean {
   const message = getErrorMessage(err);
   if (!/(already exists|duplicate column name)/i.test(message)) return false;
 
   const createdTable = parseCreatedTable(statement);
-  if (createdTable) return tableExists(sqlite, createdTable);
+  if (createdTable) return /already exists/i.test(message) || tableExists(sqlite, createdTable);
 
-  const createdIndex = parseCreatedIndex(statement);
-  if (createdIndex) return indexExists(sqlite, createdIndex);
+  const createdIndex = parseCreatedIndex(statement) ?? parseExistingIndexFromError(message);
+  if (createdIndex) return /already exists/i.test(message) || indexExists(sqlite, createdIndex);
 
   const addedColumn = parseAddedColumn(statement);
   if (addedColumn) return columnExists(sqlite, addedColumn.tableName, addedColumn.columnName);
@@ -176,6 +249,17 @@ function columnExists(sqlite: Database, tableName: string, columnName: string): 
   return rows.some((row) => row[1] === columnName);
 }
 
+function foreignKeyOnDelete(
+  sqlite: Database,
+  tableName: string,
+  columnName: string,
+): string | undefined {
+  const result = sqlite.exec(`PRAGMA foreign_key_list(${quoteIdentifier(tableName)})`);
+  const rows = result[0]?.values ?? [];
+  const row = rows.find((entry) => entry[3] === columnName);
+  return typeof row?.[6] === "string" ? row[6] : undefined;
+}
+
 function hasRows(sqlite: Database, sql: string): boolean {
   const result = sqlite.exec(sql);
   return (result[0]?.values.length ?? 0) > 0;
@@ -187,6 +271,11 @@ function parseCreatedTable(statement: string): string | null {
 
 function parseCreatedIndex(statement: string): string | null {
   return parseIdentifier(statement, /^CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?/i);
+}
+
+function parseExistingIndexFromError(message: string): string | null {
+  const match = message.match(/index\s+[`"]?([^`"\s]+)[`"]?\s+already exists/i);
+  return match?.[1] ?? null;
 }
 
 function parseAddedColumn(statement: string): { tableName: string; columnName: string } | null {

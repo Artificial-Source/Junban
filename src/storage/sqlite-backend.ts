@@ -7,6 +7,7 @@ import type {
   ProjectRow,
   TagRow,
   TaskTagJoin,
+  TaskStorageFilter,
   PluginSettingsRow,
   AppSettingRow,
   ChatMessageRow,
@@ -31,6 +32,7 @@ import type {
 interface StorageQueries {
   // ── Tasks ──
   listTasks(): TaskRow[];
+  listTasksFiltered(filter: TaskStorageFilter): TaskRow[];
   listTasksByParent(parentId: string): TaskRow[];
   getTask(id: string): TaskRow[];
   insertTask(task: TaskRow): MutationResult;
@@ -135,17 +137,28 @@ interface StorageQueries {
  * SQLite backend — thin wrapper that delegates to the existing createQueries() function.
  * Satisfies IStorage so services can use either backend interchangeably.
  */
+type SQLiteBackendOptions = {
+  getRowsModified?: () => number;
+};
+
 export class SQLiteBackend implements IStorage {
   private q: StorageQueries;
 
-  constructor(db: BaseSQLiteDatabase<"sync", unknown, typeof schema>) {
-    this.q = createQueries(db) as unknown as StorageQueries;
+  constructor(
+    private db: BaseSQLiteDatabase<"sync", unknown, typeof schema>,
+    private options: SQLiteBackendOptions = {},
+  ) {
+    this.q = createQueries(db, options) as unknown as StorageQueries;
   }
 
   // ── Tasks ──
 
   listTasks(): TaskRow[] {
     return this.q.listTasks();
+  }
+
+  listTasksFiltered(filter: TaskStorageFilter): TaskRow[] {
+    return this.q.listTasksFiltered(filter);
   }
 
   listTasksByParent(parentId: string): TaskRow[] {
@@ -461,5 +474,20 @@ export class SQLiteBackend implements IStorage {
 
   deleteAiMemory(id: string): MutationResult {
     return this.q.deleteAiMemory(id);
+  }
+
+  runInTransaction<T>(operation: () => T): T {
+    const previousQueries = this.q;
+    return this.db.transaction((tx) => {
+      this.q = createQueries(
+        tx as BaseSQLiteDatabase<"sync", unknown, typeof schema>,
+        this.options,
+      ) as unknown as StorageQueries;
+      try {
+        return operation();
+      } finally {
+        this.q = previousQueries;
+      }
+    });
   }
 }

@@ -94,6 +94,27 @@ describe("ToolRegistry", () => {
     ).rejects.toThrow("Unknown tool: unknown_tool");
   });
 
+  it("validates tool arguments against the registered JSON schema before execution", async () => {
+    const registry = new ToolRegistry();
+    const { taskService, projectService } = createTestServices();
+    registry.register(
+      {
+        name: "needs_title",
+        description: "Requires title",
+        parameters: {
+          type: "object",
+          properties: { title: { type: "string" } },
+          required: ["title"],
+        },
+      },
+      async () => "should not run",
+    );
+
+    await expect(
+      registry.execute("needs_title", {}, { taskService, projectService }),
+    ).rejects.toThrow(/Invalid arguments/);
+  });
+
   it("times out tool execution when tool hangs", async () => {
     const registry = new ToolRegistry({ executionTimeoutMs: 10 });
     const { taskService, projectService } = createTestServices();

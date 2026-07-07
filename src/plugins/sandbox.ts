@@ -3,10 +3,11 @@ import path from "node:path";
 import * as vm from "node:vm";
 
 /**
- * Plugin sandbox for community plugins.
+ * Compatibility runtime for explicitly trusted community plugins.
  *
- * Community plugin code executes in an isolated `vm` context and cannot use
- * unrestricted host imports.
+ * Node's `vm` module is not a security boundary. This runtime only limits the
+ * accidental API surface for plugins the user has already chosen to trust; the
+ * loader must keep untrusted/community plugins disabled by default.
  */
 
 export interface SandboxOptions {

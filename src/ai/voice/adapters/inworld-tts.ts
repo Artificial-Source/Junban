@@ -4,7 +4,9 @@
  * Proxied through vite middleware to avoid CORS and handle base64 decoding.
  */
 
+import { apiFetch } from "../../../ui/api/helpers.js";
 import type { TTSProviderPlugin, TTSOptions, TTSModel, Voice } from "../interface.js";
+import type { RemoteVoiceTransport } from "../transport.js";
 
 const INWORLD_MODELS: TTSModel[] = [
   { id: "inworld-tts-1.5-max", name: "TTS 1.5 Max (best quality, ~200ms)" },
@@ -20,14 +22,24 @@ export class InworldTTSProvider implements TTSProviderPlugin {
 
   private apiKey: string;
   private baseUrl: string;
+  private transport: RemoteVoiceTransport | undefined;
 
-  constructor(apiKey: string, baseUrl = "/api/voice/inworld-synthesize") {
+  constructor(
+    apiKey: string,
+    baseUrl = "/api/voice/inworld-synthesize",
+    transport?: RemoteVoiceTransport,
+  ) {
     this.apiKey = apiKey;
     this.baseUrl = baseUrl;
+    this.transport = transport;
   }
 
   async synthesize(text: string, opts?: TTSOptions): Promise<ArrayBuffer> {
-    const res = await fetch(this.baseUrl, {
+    if (this.transport) {
+      return this.transport.synthesizeInworld(this.apiKey, text, opts);
+    }
+
+    const res = await apiFetch(this.baseUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -51,8 +63,12 @@ export class InworldTTSProvider implements TTSProviderPlugin {
   }
 
   async getVoices(): Promise<Voice[]> {
+    if (this.transport) {
+      return this.transport.listInworldVoices(this.apiKey);
+    }
+
     try {
-      const res = await fetch(this.baseUrl.replace("inworld-synthesize", "inworld-voices"), {
+      const res = await apiFetch(this.baseUrl.replace("inworld-synthesize", "inworld-voices"), {
         headers: { "X-Api-Key": this.apiKey },
       });
 

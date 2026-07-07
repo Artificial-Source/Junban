@@ -1,0 +1,191 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import Database from "better-sqlite3";
+import { drizzle } from "drizzle-orm/better-sqlite3";
+import { migrate } from "drizzle-orm/better-sqlite3/migrator";
+import { describe, expect, it } from "vitest";
+import * as schema from "../../src/db/schema.js";
+import { runMigrations } from "../../src/db/migrate.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const migrationsFolder = path.resolve(__dirname, "../../src/db/migrations");
+
+function foreignKeyOnDelete(sqlite: Database.Database, tableName: string, columnName: string) {
+  const rows = sqlite.prepare(`PRAGMA foreign_key_list(${tableName})`).all() as Array<{
+    from: string;
+    on_delete: string;
+  }>;
+  return rows.find((row) => row.from === columnName)?.on_delete;
+}
+
+function indexExists(sqlite: Database.Database, indexName: string): boolean {
+  const row = sqlite
+    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?")
+    .get(indexName);
+  return Boolean(row);
+}
+
+function copyMigrationsThrough0009(): string {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-migrations-"));
+  fs.mkdirSync(path.join(tempDir, "meta"), { recursive: true });
+  for (const entry of fs.readdirSync(migrationsFolder)) {
+    if (entry.startsWith("0010_")) continue;
+    const source = path.join(migrationsFolder, entry);
+    const dest = path.join(tempDir, entry);
+    if (fs.statSync(source).isFile()) fs.copyFileSync(source, dest);
+  }
+  for (const entry of fs.readdirSync(path.join(migrationsFolder, "meta"))) {
+    if (entry.startsWith("0010_")) continue;
+    if (entry === "_journal.json") {
+      const journal = JSON.parse(
+        fs.readFileSync(path.join(migrationsFolder, "meta", entry), "utf-8"),
+      ) as { entries: Array<{ tag: string }> };
+      journal.entries = journal.entries.filter(
+        (migration) => migration.tag !== "0010_equal_the_call",
+      );
+      fs.writeFileSync(path.join(tempDir, "meta", entry), JSON.stringify(journal, null, 2));
+      continue;
+    }
+    fs.copyFileSync(path.join(migrationsFolder, "meta", entry), path.join(tempDir, "meta", entry));
+  }
+  return tempDir;
+}
+
+describe("SQLite migrations", () => {
+  it("apply FK corrections and targeted indexes", () => {
+    const sqlite = new Database(":memory:");
+    try {
+      sqlite.pragma("foreign_keys = ON");
+      const db = drizzle(sqlite, { schema });
+      migrate(db, { migrationsFolder });
+
+      expect(foreignKeyOnDelete(sqlite, "projects", "parent_id")).toBe("SET NULL");
+      expect(foreignKeyOnDelete(sqlite, "tasks", "section_id")).toBe("SET NULL");
+      expect(indexExists(sqlite, "idx_tasks_project_id")).toBe(true);
+      expect(indexExists(sqlite, "idx_tasks_section_id")).toBe(true);
+      expect(indexExists(sqlite, "idx_chat_messages_session_id")).toBe(true);
+      expect(indexExists(sqlite, "idx_task_tags_tag_id")).toBe(true);
+      expect(indexExists(sqlite, "idx_task_relations_related_task_id")).toBe(true);
+      expect(indexExists(sqlite, "idx_task_templates_project_id")).toBe(true);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("preserves populated child rows when applying the FK table rebuild migration", () => {
+    const tempMigrations = copyMigrationsThrough0009();
+    const sqlite = new Database(":memory:");
+    try {
+      sqlite.pragma("foreign_keys = ON");
+      const db = drizzle(sqlite, { schema });
+      migrate(db, { migrationsFolder: tempMigrations });
+
+      sqlite
+        .prepare(
+          "INSERT INTO projects (id, name, color, parent_id, is_favorite, view_style, sort_order, archived, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .run("project-1", "Project", "#3b82f6", null, 0, "list", 0, 0, "2026-01-01T00:00:00.000Z");
+      sqlite
+        .prepare(
+          "INSERT INTO projects (id, name, color, parent_id, is_favorite, view_style, sort_order, archived, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .run(
+          "project-child",
+          "Child Project",
+          "#3b82f6",
+          "project-1",
+          0,
+          "list",
+          0,
+          0,
+          "2026-01-01T00:00:00.000Z",
+        );
+      sqlite
+        .prepare(
+          "INSERT INTO sections (id, project_id, name, sort_order, is_collapsed, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .run("section-1", "project-1", "Backlog", 0, 0, "2026-01-01T00:00:00.000Z");
+      sqlite
+        .prepare(
+          "INSERT INTO tasks (id, title, status, project_id, section_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .run(
+          "task-1",
+          "Parent",
+          "pending",
+          "project-1",
+          "section-1",
+          "2026-01-01T00:00:00.000Z",
+          "2026-01-01T00:00:00.000Z",
+        );
+      sqlite
+        .prepare(
+          "INSERT INTO tasks (id, title, status, project_id, parent_id, section_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .run(
+          "task-2",
+          "Child",
+          "pending",
+          "project-1",
+          "task-1",
+          "section-1",
+          "2026-01-01T00:00:00.000Z",
+          "2026-01-01T00:00:00.000Z",
+        );
+      sqlite
+        .prepare("INSERT INTO tags (id, name, color) VALUES (?, ?, ?)")
+        .run("tag-1", "tag", "#fff");
+      sqlite
+        .prepare("INSERT INTO task_tags (task_id, tag_id) VALUES (?, ?)")
+        .run("task-1", "tag-1");
+      sqlite
+        .prepare(
+          "INSERT INTO task_comments (id, task_id, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+        )
+        .run(
+          "comment-1",
+          "task-1",
+          "comment",
+          "2026-01-01T00:00:00.000Z",
+          "2026-01-01T00:00:00.000Z",
+        );
+      sqlite
+        .prepare("INSERT INTO task_activity (id, task_id, action, created_at) VALUES (?, ?, ?, ?)")
+        .run("activity-1", "task-1", "created", "2026-01-01T00:00:00.000Z");
+      sqlite
+        .prepare("INSERT INTO task_relations (task_id, related_task_id, type) VALUES (?, ?, ?)")
+        .run("task-1", "task-2", "blocks");
+
+      runMigrations(db);
+
+      expect(
+        sqlite.prepare("SELECT project_id, section_id FROM tasks WHERE id = ?").get("task-1"),
+      ).toMatchObject({
+        project_id: "project-1",
+        section_id: "section-1",
+      });
+      expect(
+        sqlite.prepare("SELECT parent_id FROM projects WHERE id = ?").get("project-child"),
+      ).toMatchObject({
+        parent_id: "project-1",
+      });
+      expect(sqlite.prepare("SELECT COUNT(*) AS count FROM task_tags").get()).toMatchObject({
+        count: 1,
+      });
+      expect(sqlite.prepare("SELECT COUNT(*) AS count FROM task_comments").get()).toMatchObject({
+        count: 1,
+      });
+      expect(sqlite.prepare("SELECT COUNT(*) AS count FROM task_activity").get()).toMatchObject({
+        count: 1,
+      });
+      expect(sqlite.prepare("SELECT COUNT(*) AS count FROM task_relations").get()).toMatchObject({
+        count: 1,
+      });
+    } finally {
+      sqlite.close();
+      fs.rmSync(tempMigrations, { recursive: true, force: true });
+    }
+  });
+});

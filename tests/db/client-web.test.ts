@@ -1,5 +1,20 @@
-import { describe, expect, it } from "vitest";
+import path from "node:path";
+import { drizzle } from "drizzle-orm/sql-js";
+import initSqlJs from "sql.js";
+import { beforeAll, describe, expect, it } from "vitest";
 import { locateSqlJsFile } from "../../src/db/client-web.js";
+import { runWebMigrations } from "../../src/db/migrate-web.js";
+import * as schema from "../../src/db/schema.js";
+import { ProjectService } from "../../src/core/projects.js";
+import { SQLiteBackend } from "../../src/storage/sqlite-backend.js";
+
+let SQL: Awaited<ReturnType<typeof initSqlJs>>;
+
+beforeAll(async () => {
+  SQL = await initSqlJs({
+    locateFile: (file) => path.join(process.cwd(), "node_modules/sql.js/dist", file),
+  });
+});
 
 describe("locateSqlJsFile", () => {
   it("uses the bundled Vite asset URL for sql.js wasm", () => {
@@ -12,5 +27,28 @@ describe("locateSqlJsFile", () => {
 
   it("leaves non-wasm sql.js files unchanged", () => {
     expect(locateSqlJsFile("sql-wasm.js")).toBe("sql-wasm.js");
+  });
+});
+
+describe("sql.js mutation result normalization", () => {
+  it("reports rows changed for web storage mutations", async () => {
+    const sqlite = new SQL.Database();
+    try {
+      runWebMigrations(sqlite);
+      const db = drizzle(sqlite, { schema });
+      const storage = new SQLiteBackend(db, {
+        getRowsModified: () => sqlite.getRowsModified(),
+      });
+      const projects = new ProjectService(storage);
+
+      const project = await projects.create("Web Project");
+      const updated = await projects.update(project.id, { name: "Renamed Web Project" });
+      const deleted = await projects.delete(project.id);
+
+      expect(updated?.name).toBe("Renamed Web Project");
+      expect(deleted).toBe(true);
+    } finally {
+      sqlite.close();
+    }
   });
 });

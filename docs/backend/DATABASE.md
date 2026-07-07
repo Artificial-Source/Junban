@@ -236,7 +236,7 @@ Defined in `src/db/schema.ts` using Drizzle ORM. Fourteen tables:
 ### `migrate-web.ts`
 
 **Path:** `src/db/migrate-web.ts`
-**Purpose:** Runs sql.js migrations in the browser/Tauri path by importing raw SQL strings (via Vite `?raw` imports), recording applied migrations in `__junban_web_migrations`, and applying only missing migrations. Existing current-schema databases without a journal are detected and recorded instead of rerunning DDL, and duplicate table/index/column DDL from a partially applied migration is skipped only when the target object already exists.
+**Purpose:** Runs sql.js migrations in the browser/Tauri path by importing raw SQL strings (via Vite `?raw` imports), recording applied migrations in `__junban_web_migrations`, and applying only missing migrations. Existing current-schema databases without a journal are detected and recorded instead of rerunning DDL only after required tables, columns, and indexes are present; missing expected indexes keep the migration pending. Duplicate table/index/column DDL from a partially applied migration is skipped only when the target object already exists.
 **Key Exports:** `runWebMigrations(sqlite: Database): boolean` -- returns `true` when migrations or journal backfills changed the sql.js database.
 **Key Dependencies:** Raw SQL migration files
 **Used By:** `src/bootstrap-web.ts`
@@ -345,10 +345,16 @@ Migrations are stored as SQL files in `src/db/migrations/`. Two migration approa
 1. **Node.js (desktop/CLI):** `migrate.ts` uses Drizzle's built-in migrator to scan the `migrations/` folder.
 2. **Browser (web/Tauri):** `migrate-web.ts` imports the SQL files as raw strings via Vite, tracks applied IDs in `__junban_web_migrations`, and applies only unapplied migrations against sql.js.
 
-Both approaches apply the same SQL migrations to maintain schema consistency across environments. The web migrator also recognizes legacy current-schema databases and journals those migrations without rerunning already-applied DDL. If a browser/Tauri database was interrupted mid-migration before its journal row was written, duplicate table/index/column creation is treated as already applied only after verifying the target object exists, then the remaining statements continue.
+Both approaches apply the same SQL migrations to maintain schema consistency across environments. The web migrator also recognizes legacy current-schema databases and journals those migrations without rerunning already-applied DDL only when expected tables, columns, and indexes exist. If a browser/Tauri database was interrupted mid-migration before its journal row was written, duplicate table/index/column creation is treated as already applied only after verifying the target object exists, then the remaining statements continue. Each web migration is run in a transaction, with migration-declared `PRAGMA foreign_key_check` statements inspected before commit and full integrity/FK health checked before journaling success.
 
 ---
 
 ## See Also
 
 - [STORAGE.md](STORAGE.md) — Concise reference for the IStorage interface and backend selection
+
+## 9+ remediation notes
+
+- Migration `0010_equal_the_call` rebuilds the affected SQLite tables to correct foreign-key actions that SQLite cannot alter in place. The Node migration wrapper disables foreign-key enforcement before Drizzle's transaction and re-enables/checks it afterward so populated child tables are not cascaded during table rebuilds. `projects.parent_id` and `tasks.section_id` now migrate to `ON DELETE SET NULL` parity with `src/db/schema.ts`.
+- The same migration adds targeted indexes for task list/reminder hot paths, section lookups, comments, activity, chat sessions, tag reverse lookups, relation reverse lookups, and task-template project lookups.
+- `runWebMigrations()` imports the same migration, wraps migration statements in a transaction, and verifies full index/FK parity for sql.js databases rather than relying only on table/column presence.

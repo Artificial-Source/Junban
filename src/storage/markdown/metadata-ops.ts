@@ -32,7 +32,7 @@ import {
   persistTaskRelations,
   persistAiMemories,
 } from "./persistence.js";
-import { updateTask } from "./task-ops.js";
+import { rewriteTaskFile, updateTask } from "./task-ops.js";
 
 // ── Tags ──
 
@@ -48,6 +48,12 @@ export function getTagByName(idx: MarkdownIndexes, name: string): TagRow[] {
 }
 
 export function insertTag(idx: MarkdownIndexes, tag: TagRow): MutationResult {
+  if (idx.tagIndex.has(tag.id)) {
+    throw new StorageError(`Tag "${tag.id}" already exists`);
+  }
+  if (getTagByName(idx, tag.name).length > 0) {
+    throw new StorageError(`Tag name "${tag.name}" already exists`);
+  }
   idx.tagIndex.set(tag.id, tag);
   persistTags(idx);
   return OK;
@@ -55,9 +61,17 @@ export function insertTag(idx: MarkdownIndexes, tag: TagRow): MutationResult {
 
 export function deleteTag(idx: MarkdownIndexes, id: string): MutationResult {
   const had = idx.tagIndex.has(id);
+  if (!had) return NOOP;
+
   idx.tagIndex.delete(id);
+  for (const [taskId, tagIds] of idx.taskTagIndex) {
+    if (tagIds.delete(id)) {
+      rewriteTaskFile(idx, taskId);
+    }
+    if (tagIds.size === 0) idx.taskTagIndex.delete(taskId);
+  }
   persistTags(idx);
-  return had ? OK : NOOP;
+  return OK;
 }
 
 // ── Plugin Settings ──
@@ -214,6 +228,12 @@ export function getTemplate(idx: MarkdownIndexes, id: string): TemplateRow | und
 }
 
 export function insertTemplate(idx: MarkdownIndexes, template: TemplateRow): MutationResult {
+  if (idx.templateIndex.has(template.id)) {
+    throw new StorageError(`Template "${template.id}" already exists`);
+  }
+  if (template.projectId && !idx.projectIndex.has(template.projectId)) {
+    throw new StorageError(`Project "${template.projectId}" not found for template`);
+  }
   idx.templateIndex.set(template.id, template);
   persistTemplates(idx);
   return OK;
@@ -226,7 +246,11 @@ export function updateTemplate(
 ): MutationResult {
   const existing = idx.templateIndex.get(id);
   if (!existing) return NOOP;
-  idx.templateIndex.set(id, { ...existing, ...data });
+  const next = { ...existing, ...data };
+  if (next.projectId && !idx.projectIndex.has(next.projectId)) {
+    throw new StorageError(`Project "${next.projectId}" not found for template`);
+  }
+  idx.templateIndex.set(id, next);
   persistTemplates(idx);
   return OK;
 }
@@ -249,6 +273,12 @@ export function getSection(idx: MarkdownIndexes, id: string): SectionRow | undef
 }
 
 export function insertSection(idx: MarkdownIndexes, section: SectionRow): MutationResult {
+  if (idx.sectionIndex.has(section.id)) {
+    throw new StorageError(`Section "${section.id}" already exists`);
+  }
+  if (!idx.projectIndex.has(section.projectId)) {
+    throw new StorageError(`Project "${section.projectId}" not found for section`);
+  }
   idx.sectionIndex.set(section.id, section);
   persistSections(idx);
   return OK;
@@ -261,7 +291,11 @@ export function updateSection(
 ): MutationResult {
   const existing = idx.sectionIndex.get(id);
   if (!existing) return NOOP;
-  idx.sectionIndex.set(id, { ...existing, ...data });
+  const next = { ...existing, ...data };
+  if (!idx.projectIndex.has(next.projectId)) {
+    throw new StorageError(`Project "${next.projectId}" not found for section`);
+  }
+  idx.sectionIndex.set(id, next);
   persistSections(idx);
   return OK;
 }
@@ -390,6 +424,21 @@ export function insertTaskRelation(
   idx: MarkdownIndexes,
   relation: TaskRelationRow,
 ): MutationResult {
+  if (!idx.taskIndex.has(relation.taskId)) {
+    throw new StorageError(`Task "${relation.taskId}" not found for relation`);
+  }
+  if (!idx.taskIndex.has(relation.relatedTaskId)) {
+    throw new StorageError(`Related task "${relation.relatedTaskId}" not found for relation`);
+  }
+  const exists = idx.taskRelationList.some(
+    (existing) =>
+      existing.taskId === relation.taskId && existing.relatedTaskId === relation.relatedTaskId,
+  );
+  if (exists) {
+    throw new StorageError(
+      `Task relation "${relation.taskId}" -> "${relation.relatedTaskId}" already exists`,
+    );
+  }
   idx.taskRelationList.push({ ...relation });
   persistTaskRelations(idx);
   return OK;

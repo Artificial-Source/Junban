@@ -3,6 +3,7 @@ import { X, Check, Smile, Palette, List, Columns3, Calendar } from "lucide-react
 import EmojiPicker, { Theme } from "emoji-picker-react";
 import { DEFAULT_PROJECT_COLORS, PROJECT_COLOR_LABELS } from "../../config/defaults.js";
 import type { Project } from "../../core/types.js";
+import { useFocusTrap } from "../hooks/useFocusTrap.js";
 
 const MAX_NAME_LENGTH = 120;
 const HEX_REGEX = /^#[0-9a-fA-F]{6}$/;
@@ -39,8 +40,11 @@ export function AddProjectModal({ open, onClose, onSubmit, projects }: AddProjec
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
 
   const nameRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const emojiPickerRef = useRef<HTMLDivElement>(null);
   const emojiButtonRef = useRef<HTMLButtonElement>(null);
+
+  useFocusTrap(dialogRef, open);
 
   // Root-level, non-archived projects for parent dropdown
   const rootProjects = projects.filter((p) => !p.archived && p.parentId === null);
@@ -118,7 +122,10 @@ export function AddProjectModal({ open, onClose, onSubmit, projects }: AddProjec
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="bg-surface rounded-xl shadow-2xl max-w-md w-full mx-4 border border-border animate-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto">
+      <div
+        ref={dialogRef}
+        className="bg-surface rounded-xl shadow-2xl max-w-md w-full mx-4 border border-border animate-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto"
+      >
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-border">
           <h2 id="add-project-title" className="text-base font-semibold text-on-surface">
@@ -182,6 +189,7 @@ export function AddProjectModal({ open, onClose, onSubmit, projects }: AddProjec
                   value={name}
                   onChange={(e) => setName(e.target.value.slice(0, MAX_NAME_LENGTH))}
                   placeholder="My project"
+                  data-autofocus
                   className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-accent"
                 />
                 <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-on-surface-muted">

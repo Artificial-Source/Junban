@@ -2,6 +2,8 @@ import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { Search, X, FileText, Hash, Calendar, Flag } from "lucide-react";
 import type { Task } from "../../core/types.js";
 import type { Project } from "../../core/types.js";
+import { useFocusTrap } from "../hooks/useFocusTrap.js";
+import { t } from "../i18n/index.js";
 
 interface SearchModalProps {
   isOpen: boolean;
@@ -23,6 +25,8 @@ export function SearchModal({ isOpen, onClose, tasks, projects, onSelectTask }: 
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef, isOpen);
 
   useEffect(() => {
     if (isOpen) {
@@ -117,6 +121,7 @@ export function SearchModal({ isOpen, onClose, tasks, projects, onSelectTask }: 
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
         className="w-full max-w-md mx-3 md:mx-0 bg-surface rounded-xl shadow-2xl overflow-hidden border border-border animate-drop-fade-in"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
@@ -129,14 +134,17 @@ export function SearchModal({ isOpen, onClose, tasks, projects, onSelectTask }: 
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search tasks..."
-            className="w-full py-3 bg-transparent text-sm text-on-surface placeholder-on-surface-muted focus:outline-none"
+            placeholder={t("search.placeholder")}
+            className="w-full py-3 bg-transparent text-sm text-on-surface placeholder-on-surface-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface rounded-sm"
+            data-autofocus
             role="combobox"
             aria-expanded={results.length > 0}
             aria-controls="search-results-list"
           />
           {query && (
             <button
+              type="button"
+              aria-label="Clear search"
               onClick={() => {
                 setQuery("");
                 inputRef.current?.focus();
@@ -157,7 +165,7 @@ export function SearchModal({ isOpen, onClose, tasks, projects, onSelectTask }: 
         >
           {query.trim() && results.length === 0 && (
             <div className="px-4 py-8 text-center text-sm text-on-surface-muted">
-              No tasks found
+              {t("search.noTasks")}
             </div>
           )}
           {results.map((task, index) => {

@@ -1,0 +1,212 @@
+import { Readable } from "node:stream";
+import { describe, expect, it, vi } from "vitest";
+import { registerPluginRoutes } from "../../vite-api-routes/plugins.js";
+
+type Handler = (
+  req: Record<string, unknown>,
+  res: Record<string, unknown>,
+  next: (err?: unknown) => void,
+) => unknown;
+
+function createHarness(serviceOverrides: Record<string, unknown> = {}) {
+  const handlers: Handler[] = [];
+  const server = {
+    middlewares: {
+      use: vi.fn((handler: Handler) => handlers.push(handler)),
+    },
+    ssrLoadModule: vi.fn(),
+  } as never;
+  const storage = { getAppSetting: vi.fn(), setAppSetting: vi.fn() };
+  const services = {
+    storage,
+    pluginLoader: {
+      setModuleLoader: vi.fn(),
+      loadAll: vi.fn().mockResolvedValue(undefined),
+      getAll: vi.fn(() => []),
+      get: vi.fn(),
+    },
+    settingsManager: {
+      get: vi.fn(),
+      setSetting: vi.fn().mockResolvedValue(undefined),
+    },
+    taskService: {
+      list: vi.fn().mockResolvedValue([]),
+    },
+    ...serviceOverrides,
+  };
+
+  registerPluginRoutes(server, async () => services as never);
+
+  return {
+    services,
+    storage,
+    async request(method: string, url: string, body?: unknown, raw = false) {
+      const chunks =
+        body === undefined ? [] : [Buffer.from(raw ? String(body) : JSON.stringify(body))];
+      const req = Readable.from(chunks) as Record<string, unknown>;
+      req.method = method;
+      req.url = url;
+      req.headers = { host: "localhost", "content-type": "application/json" };
+
+      let ended = false;
+      let text = "";
+      const res = {
+        statusCode: 200,
+        setHeader: vi.fn(),
+        end(chunk?: string | Buffer) {
+          ended = true;
+          if (chunk) text += chunk.toString();
+        },
+      } as Record<string, unknown>;
+
+      async function dispatch(index: number): Promise<void> {
+        if (ended || index >= handlers.length) return;
+        let nextPromise: Promise<void> | undefined;
+        const next = (err?: unknown) => {
+          if (err) throw err;
+          nextPromise = dispatch(index + 1);
+        };
+        await Promise.resolve(handlers[index](req, res, next));
+        if (nextPromise) await nextPromise;
+      }
+
+      await dispatch(0);
+
+      return {
+        status: res.statusCode as number,
+        json: text ? (JSON.parse(text) as unknown) : undefined,
+      };
+    },
+  };
+}
+
+describe("vite plugin routes", () => {
+  it("requires a boolean enabled field for community plugin mode", async () => {
+    const { request, storage } = createHarness();
+
+    const response = await request("POST", "/api/plugins/community-mode", {
+      enabled: "false",
+      localConfirmation: "trusted-local-plugin",
+    });
+
+    expect(response.status).toBe(400);
+    expect(response.json).toEqual({ error: "enabled must be a boolean" });
+    expect(storage.setAppSetting).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 for malformed community-mode JSON", async () => {
+    const { request, storage } = createHarness();
+
+    const response = await request("POST", "/api/plugins/community-mode", "{", true);
+
+    expect(response.status).toBe(400);
+    expect(response.json).toEqual({ error: "Invalid JSON in request body" });
+    expect(storage.setAppSetting).not.toHaveBeenCalled();
+  });
+
+  it("returns 413 for oversized community-mode JSON", async () => {
+    const { request, storage } = createHarness();
+    const oversizedBody = `{"enabled":true,"localConfirmation":"trusted-local-plugin","padding":"${"x".repeat(10 * 1024 * 1024 + 1)}"}`;
+
+    const response = await request("POST", "/api/plugins/community-mode", oversizedBody, true);
+
+    expect(response.status).toBe(413);
+    expect(response.json).toMatchObject({ error: expect.stringContaining("too large") });
+    expect(storage.setAppSetting).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 for malformed community plugin toggle JSON", async () => {
+    const pluginLoader = {
+      setModuleLoader: vi.fn(),
+      loadAll: vi.fn().mockResolvedValue(undefined),
+      getAll: vi.fn(() => []),
+      get: vi.fn(() => ({
+        enabled: false,
+        builtin: false,
+        manifest: { id: "community-plugin", permissions: [] },
+      })),
+      approveAndLoad: vi.fn().mockResolvedValue(undefined),
+    };
+    const { request } = createHarness({ pluginLoader });
+
+    const response = await request("POST", "/api/plugins/community-plugin/toggle", "{", true);
+
+    expect(response.status).toBe(400);
+    expect(response.json).toEqual({ error: "Invalid JSON in request body" });
+    expect(pluginLoader.approveAndLoad).not.toHaveBeenCalled();
+  });
+
+  it("returns 413 for oversized community plugin toggle JSON", async () => {
+    const pluginLoader = {
+      setModuleLoader: vi.fn(),
+      loadAll: vi.fn().mockResolvedValue(undefined),
+      getAll: vi.fn(() => []),
+      get: vi.fn(() => ({
+        enabled: false,
+        builtin: false,
+        manifest: { id: "community-plugin", permissions: [] },
+      })),
+      approveAndLoad: vi.fn().mockResolvedValue(undefined),
+    };
+    const { request } = createHarness({ pluginLoader });
+    const oversizedBody = `{"localConfirmation":"trusted-local-plugin","padding":"${"x".repeat(10 * 1024 * 1024 + 1)}"}`;
+
+    const response = await request(
+      "POST",
+      "/api/plugins/community-plugin/toggle",
+      oversizedBody,
+      true,
+    );
+
+    expect(response.status).toBe(413);
+    expect(response.json).toMatchObject({ error: expect.stringContaining("too large") });
+    expect(pluginLoader.approveAndLoad).not.toHaveBeenCalled();
+  });
+
+  it("routes timeblocking slot update and delete calls like the Hono plugin route", async () => {
+    const updatedSlot = { id: "slot-1", title: "Deep Work", taskIds: [] };
+    const store = {
+      updateSlot: vi.fn().mockResolvedValue(updatedSlot),
+      deleteSlot: vi.fn().mockResolvedValue(undefined),
+    };
+    const pluginLoader = {
+      setModuleLoader: vi.fn(),
+      loadAll: vi.fn().mockResolvedValue(undefined),
+      getAll: vi.fn().mockReturnValue([
+        {
+          enabled: true,
+          manifest: { id: "timeblocking", permissions: [] },
+          instance: { store },
+        },
+      ]),
+      get: vi.fn(),
+    };
+    const { request } = createHarness({ pluginLoader });
+
+    const updateResponse = await request("POST", "/api/plugins/timeblocking/rpc", {
+      method: "updateSlot",
+      args: ["slot-1", { taskIds: [] }],
+    });
+    expect(updateResponse.status).toBe(200);
+    expect(updateResponse.json).toEqual({ result: updatedSlot });
+    expect(store.updateSlot).toHaveBeenCalledWith("slot-1", { taskIds: [] });
+
+    const invalidUpdateResponse = await request("POST", "/api/plugins/timeblocking/rpc", {
+      method: "updateSlot",
+      args: ["slot-1", null],
+    });
+    expect(invalidUpdateResponse.status).toBe(400);
+    expect(invalidUpdateResponse.json).toEqual({
+      error: "slot updates (args[1]) must be an object",
+    });
+    expect(store.updateSlot).toHaveBeenCalledTimes(1);
+
+    const deleteResponse = await request("POST", "/api/plugins/timeblocking/rpc", {
+      method: "deleteSlot",
+      args: ["slot-1"],
+    });
+    expect(deleteResponse.status).toBe(200);
+    expect(deleteResponse.json).toEqual({ result: null });
+    expect(store.deleteSlot).toHaveBeenCalledWith("slot-1");
+  });
+});

@@ -1,3 +1,4 @@
+import { AiMemoryUpdateInput, applyAiMemoryUpdate } from "../../../api/ai-contracts.js";
 import {
   useDirectServices,
   BASE,
@@ -23,8 +24,10 @@ export async function updateAiMemory(
   category: AiMemoryRow["category"],
 ): Promise<void> {
   if (useDirectServices()) {
+    const parsed = AiMemoryUpdateInput.safeParse({ content, category });
+    if (!parsed.success) throw new Error("Validation failed");
     const svc = await getServices();
-    svc.storage.updateAiMemory(id, content, category);
+    applyAiMemoryUpdate(svc.storage, id, parsed.data);
     svc.save();
     return;
   }

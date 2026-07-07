@@ -4,6 +4,8 @@ import { Search } from "lucide-react";
 import { AnimatedPresence } from "./AnimatedPresence.js";
 import { useReducedMotion } from "./useReducedMotion.js";
 import { scaleIn, backdrop } from "../utils/animation-variants.js";
+import { useFocusTrap } from "../hooks/useFocusTrap.js";
+import { t } from "../i18n/index.js";
 
 interface Command {
   id: string;
@@ -22,6 +24,8 @@ export function CommandPalette({ commands, isOpen, onClose }: CommandPaletteProp
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const listRef = useRef<HTMLUListElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef, isOpen);
 
   useEffect(() => {
     if (isOpen) {
@@ -97,6 +101,7 @@ export function CommandPalette({ commands, isOpen, onClose }: CommandPaletteProp
           exit="exit"
         >
           <motion.div
+            ref={dialogRef}
             className="w-full max-w-lg mx-3 md:mx-0 bg-surface rounded-lg shadow-2xl overflow-hidden border border-border"
             onClick={(e) => e.stopPropagation()}
             onKeyDown={handleKeyDown}
@@ -111,9 +116,9 @@ export function CommandPalette({ commands, isOpen, onClose }: CommandPaletteProp
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Type a command..."
-                className="w-full py-3 bg-transparent text-on-surface placeholder-on-surface-muted focus:outline-none"
-                autoFocus
+                placeholder={t("command.placeholder")}
+                className="w-full py-3 bg-transparent text-on-surface placeholder-on-surface-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface rounded-sm"
+                data-autofocus
                 role="combobox"
                 aria-expanded={filtered.length > 0}
                 aria-controls="command-palette-list"
@@ -155,7 +160,9 @@ export function CommandPalette({ commands, isOpen, onClose }: CommandPaletteProp
                 </li>
               ))}
               {filtered.length === 0 && (
-                <li className="px-4 py-2 text-sm text-on-surface-muted">No matching commands</li>
+                <li className="px-4 py-2 text-sm text-on-surface-muted">
+                  {t("command.noMatches")}
+                </li>
               )}
             </ul>
           </motion.div>

@@ -11,7 +11,7 @@ This guide describes how ASF Junban desktop releases, in-app updates, changelog 
 - The desktop app checks that metadata from `Settings -> About`.
 - When an update is available, the app can download, install, and relaunch itself on supported install channels.
 - On Linux, in-app updates are intended for the AppImage install path. `.deb` and `.rpm` package-manager installs should be updated manually from GitHub Releases or the package manager and may require admin privileges.
-- Release builds merge `src-tauri/tauri.release.conf.json` to generate updater artifacts; local `pnpm tauri:build` does not require updater signing keys.
+- Release builds merge `src-tauri/tauri.release.conf.json` to generate updater artifacts; local `pnpm tauri:build` does not require updater signing keys, and private updater keys must never be committed under `src-tauri/keys/`.
 - The release workflow now fails if package metadata still uses pre-Junban branding, if any advertised platform installer, updater metadata, or `junban-cli.tgz` is missing from the draft release, or if `latest.json` lacks a required updater platform entry.
 - Apple Developer signing/notarization is currently disabled for macOS releases; DMGs are intended for local/self use and may show Gatekeeper warnings.
 
@@ -63,11 +63,11 @@ This guide describes how ASF Junban desktop releases, in-app updates, changelog 
 ## CI/CD Flow
 
 - `CI` runs on pushes to `developer`, on pull requests targeting `developer`, and on manual dispatch.
-- The required quality gate is `Lint, Typecheck & Test`, which installs from the lockfile, runs production and full `pnpm audit`, then runs lint, formatting, docs, typecheck, and unit tests.
+- The required quality gate is `Lint, Format, Docs, Typecheck & Unit Tests`, which installs from the lockfile, runs production and full `pnpm audit`, then runs lint, formatting, docs, typecheck, and unit tests.
 - `Build Web App` runs after the quality gate to catch production build breaks before merge and to satisfy the branch-protection `Build Web App` status context.
 - Dependabot tracks pnpm-managed JavaScript packages, GitHub Actions, and Cargo updates on a weekly schedule.
 - `Release` can run from a pushed tag or manual dispatch, but it only proceeds when the tag resolves to a commit already present on `developer`.
-- `Release` repeats the JavaScript dependency audits, verifies package metadata still says `Junban`, builds and smoke-tests `junban-cli.tgz`, and confirms the draft release includes each advertised installer, updater metadata for every supported update platform, and the CLI tarball before publishing.
+- `Release` repeats the JavaScript dependency audits, verifies package metadata still says `Junban`, builds and smoke-tests `junban-cli.tgz`, and confirms the draft release includes each advertised installer, updater metadata for every supported update platform, and the CLI tarball before publishing. Security closure work also runs the widened `pnpm test:e2e:smoke`, coverage, production/full audits, build, docs check, and Cargo audit when available.
 - macOS release jobs do not currently require Apple Developer credentials. Re-enable signing/notarization before public distribution beyond local/self use.
 
 ## Current Limits
@@ -84,3 +84,8 @@ This guide describes how ASF Junban desktop releases, in-app updates, changelog 
 - Verify data still exists after restart.
 - Test one release-to-release in-app update on a real install.
 - Review `CHANGELOG.md` before every tagged release.
+
+## 9+ remediation notes
+
+- Normal CI now includes lint, format, docs, typecheck, Vitest, coverage thresholds, Playwright smoke tests, npm audits, and a Rust advisory audit for `src-tauri`.
+- Release integrity work should continue to publish checksums/SBOM/provenance for desktop and CLI artifacts. Until detached signatures and publisher provenance are in place, release notes must not overstate artifact authenticity beyond the workflow's generated checks.

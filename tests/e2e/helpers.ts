@@ -20,12 +20,16 @@ export async function dismissOnboarding(page: Page) {
 
 /** Navigate to a view via the sidebar. */
 export async function navigateTo(page: Page, viewLabel: string) {
-  // Nav buttons may include a count badge (e.g. "Today 2"), so match the button
-  // whose accessible name starts with the label.
-  await page
-    .getByRole("navigation", { name: "Views" })
-    .getByRole("button", { name: new RegExp(`^${viewLabel}`) })
-    .click();
+  const escapedLabel = viewLabel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const namePattern = new RegExp(`^${escapedLabel}(?:\\s|$)`);
+  const navigation = page.getByRole("navigation", { name: "Views" });
+  const button = navigation.getByRole("button", { name: namePattern }).first();
+
+  await expect(button).toBeVisible({ timeout: 10000 });
+  await expect(async () => {
+    await button.click();
+    await expect(button).toHaveAttribute("aria-current", "page", { timeout: 1000 });
+  }).toPass({ timeout: 5000 });
 }
 
 /** Create a task using the task input field. */

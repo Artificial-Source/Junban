@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { clearDiagnosticsForTests, recordDiagnostic } from "../../../src/utils/diagnostics.js";
 import { clearErrorLog, getErrorLogEntries } from "../../../src/ui/errors/error-log.js";
 
 const tauriMock = vi.hoisted(() => ({ isTauri: false }));
@@ -51,6 +52,7 @@ async function renderAboutTab() {
 describe("AboutTab", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearDiagnosticsForTests();
     clearErrorLog();
     tauriMock.isTauri = false;
     mockGetStorageInfo.mockResolvedValue({ mode: "sqlite" });
@@ -106,10 +108,15 @@ describe("AboutTab", () => {
     expect(screen.getByText("SQLite")).toBeDefined();
   });
 
-  it("renders copyable error logs", async () => {
+  it("renders copyable error logs with backend diagnostics", async () => {
+    recordDiagnostic("storage", "Recovered markdown rollback artifact", undefined, "warn");
+
     await renderAboutTab();
+
     expect(screen.getByText("Error Logs")).toBeDefined();
-    expect(screen.getByRole("textbox", { name: "Error log output" })).toBeDefined();
+    expect(
+      screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Error log output" }).value,
+    ).toContain("Recovered markdown rollback artifact");
   });
 
   it("shows and records updater install failures", async () => {

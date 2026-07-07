@@ -59,6 +59,25 @@ describe("AddProjectModal", () => {
     expect(screen.getByText("Add project")).toBeDefined();
   });
 
+  it("focuses the name input and restores focus when closed", () => {
+    const opener = document.createElement("button");
+    opener.textContent = "Open add project";
+    document.body.appendChild(opener);
+    opener.focus();
+
+    const { rerender } = render(<AddProjectModal {...defaultProps} open={false} />);
+
+    rerender(<AddProjectModal {...defaultProps} open={true} />);
+
+    expect(screen.getByRole("dialog")).toHaveAttribute("aria-modal", "true");
+    const nameInput = screen.getByPlaceholderText("My project");
+    expect(document.activeElement).toBe(nameInput);
+
+    rerender(<AddProjectModal {...defaultProps} open={false} />);
+    expect(document.activeElement).toBe(opener);
+    opener.remove();
+  });
+
   it("renders name input", () => {
     render(<AddProjectModal {...defaultProps} />);
     expect(screen.getByPlaceholderText("My project")).toBeDefined();

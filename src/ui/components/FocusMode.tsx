@@ -1,6 +1,7 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { X, Check, SkipForward, ChevronLeft } from "lucide-react";
 import type { Task } from "../../core/types.js";
+import { useFocusTrap } from "../hooks/useFocusTrap.js";
 
 interface FocusModeProps {
   tasks: Task[];
@@ -10,6 +11,8 @@ interface FocusModeProps {
 
 export function FocusMode({ tasks, onComplete, onClose }: FocusModeProps) {
   const [currentIndex, setCurrentIndex] = useState(0);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef, true);
 
   const currentTask = tasks[currentIndex] ?? null;
   const total = tasks.length;
@@ -76,7 +79,9 @@ export function FocusMode({ tasks, onComplete, onClose }: FocusModeProps) {
   if (total === 0 || !currentTask) {
     return (
       <div
+        ref={dialogRef}
         role="dialog"
+        aria-modal="true"
         aria-label="Focus mode"
         className="fixed inset-0 z-50 bg-surface/95 backdrop-blur-sm flex items-center justify-center"
       >
@@ -84,6 +89,7 @@ export function FocusMode({ tasks, onComplete, onClose }: FocusModeProps) {
           <h2 className="text-2xl font-bold text-on-surface mb-2">All done!</h2>
           <p className="text-on-surface-muted mb-6">No more pending tasks to focus on.</p>
           <button
+            data-autofocus
             onClick={onClose}
             className="px-6 py-2 bg-accent text-white rounded-lg hover:bg-accent-hover transition-colors"
           >
@@ -96,7 +102,9 @@ export function FocusMode({ tasks, onComplete, onClose }: FocusModeProps) {
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
+      aria-modal="true"
       aria-label="Focus mode"
       className="fixed inset-0 z-50 bg-surface/95 backdrop-blur-sm flex flex-col"
     >
@@ -109,6 +117,7 @@ export function FocusMode({ tasks, onComplete, onClose }: FocusModeProps) {
           </span>
         </div>
         <button
+          data-autofocus
           onClick={onClose}
           aria-label="Exit focus mode"
           className="p-2 text-on-surface-muted hover:text-on-surface hover:bg-surface-tertiary rounded-lg transition-colors"

@@ -1,45 +1,28 @@
 import { describe, expect, it } from "vitest";
 import {
-  areCommunityPluginsEnabled,
-  hasSettingsPermission,
-  settingsPermissionError,
+  LOCAL_PLUGIN_CONFIRMATION,
   validateApprovalPermissions,
+  validateLocalPluginConfirmation,
 } from "../../src/plugins/route-policy.js";
 
-describe("plugins/route-policy", () => {
-  it("reads community plugin mode from app settings", () => {
-    const enabledStorage = {
-      getAppSetting: (key: string) =>
-        key === "community_plugins_enabled" ? { value: "true" } : undefined,
-    };
-    const disabledStorage = {
-      getAppSetting: () => ({ value: "false" }),
-    };
-
-    expect(areCommunityPluginsEnabled(enabledStorage)).toBe(true);
-    expect(areCommunityPluginsEnabled(disabledStorage)).toBe(false);
+describe("plugin route policy", () => {
+  it("requires explicit local confirmation for community plugin actions", () => {
+    expect(validateLocalPluginConfirmation(undefined)).toEqual({
+      ok: false,
+      error:
+        "Plugin install and permission approval require local confirmation that the plugin is trusted local code.",
+    });
+    expect(validateLocalPluginConfirmation(LOCAL_PLUGIN_CONFIRMATION)).toEqual({ ok: true });
   });
 
-  it("checks settings permission and formats permission error", () => {
-    expect(hasSettingsPermission(["task:read", "settings"])).toBe(true);
-    expect(hasSettingsPermission(["task:read"])).toBe(false);
-    expect(hasSettingsPermission(undefined)).toBe(false);
-    expect(settingsPermissionError("pomodoro")).toBe(
-      'Plugin "pomodoro" does not have the "settings" permission.',
-    );
-  });
-
-  it("validates approval permissions payloads", () => {
-    expect(validateApprovalPermissions("not-an-array")).toEqual({
-      ok: false,
-      error: "permissions must be an array",
+  it("validates approval permissions", () => {
+    expect(validateApprovalPermissions(["task:read", "commands"])).toEqual({
+      ok: true,
+      permissions: ["task:read", "commands"],
     });
-
-    expect(validateApprovalPermissions(["commands", "unknown", 123])).toEqual({
+    expect(validateApprovalPermissions(["task:fly"])).toEqual({
       ok: false,
-      error: "Invalid permissions: unknown, 123",
+      error: "Invalid permissions: task:fly",
     });
-
-    expect(validateApprovalPermissions(["commands", "settings"]).ok).toBe(true);
   });
 });

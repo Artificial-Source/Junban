@@ -57,8 +57,10 @@ The defaults work out of the box. Edit `.env` if you want to change:
 - `STORAGE_MODE` — `sqlite` (default) or `markdown`
 - `LOG_LEVEL` — `debug`, `info`, `warn`, `error`
 - `API_HOST` / `API_PORT` — standalone API bind address and port for server-backed use
-- `API_TOKEN` — optional bearer token for self-hosted API access
+- `API_TOKEN` — bearer token for self-hosted/non-loopback API access; loopback source runs bootstrap a per-run HttpOnly cookie token when this is omitted
+- `JUNBAN_SECRET_KEY` / `JUNBAN_SECRET_KEY_FILE` — optional protected key material for `enc:v2` AI credential encryption
 - `API_ALLOWED_ORIGINS` — comma-separated browser origins allowed to call the API directly
+- `API_ALLOWED_HOSTS` — comma-separated Host header names allowed for LAN/Tailnet/reverse-proxy access
 
 Repo-run development commands automatically use the `dev` profile, which keeps local testing data separate from your packaged desktop install. By default that means:
 
@@ -101,7 +103,7 @@ For a backend-only server that other frontends can connect to from Settings > Da
 pnpm server:lan
 ```
 
-Set `API_TOKEN` in your `.env` first, or use the portable direct form if you need to pass it inline. The server refuses to bind to non-loopback hosts such as `0.0.0.0` without `API_TOKEN` unless `API_ALLOW_UNAUTHENTICATED_LAN=true` is set as an explicit danger override.
+Set `API_TOKEN` in your `.env` first, or use the portable direct form if you need to pass it inline. The server refuses to bind to non-loopback hosts such as `0.0.0.0` without `API_TOKEN`; `API_ALLOW_UNAUTHENTICATED_LAN` no longer disables authentication.
 
 ```bash
 node scripts/run-with-profile.mjs dev API_HOST=0.0.0.0 API_TOKEN="use-a-long-random-token" node --import tsx src/server.ts
@@ -118,11 +120,11 @@ node scripts/run-with-profile.mjs dev API_HOST=0.0.0.0 API_TOKEN="use-a-long-ran
 
 Open `http://<server-ip>:4822`. The Hono server serves the built frontend and `/api` from the same origin.
 
-For Tailscale, use the same commands and browse to the server's Tailnet IP or MagicDNS name. For a separate frontend origin, set `API_ALLOWED_ORIGINS` to that exact origin, for example `http://192.168.1.20:5173` or `http://junban.tailnet.ts.net:5173`.
+For Tailscale, use the same commands and browse to the server's Tailnet IP or MagicDNS name. For a separate frontend origin, set `API_ALLOWED_ORIGINS` to that exact origin, for example `http://192.168.1.20:5173` or `http://junban.tailnet.ts.net:5173`. If clients reach the API with a LAN IP, MagicDNS name, or reverse-proxy hostname, add that host to `API_ALLOWED_HOSTS` so Host validation can distinguish expected local access from DNS-rebinding attempts.
 
 Do not expose `API_HOST=0.0.0.0` to the public internet without HTTPS, an `API_TOKEN`, and a reverse proxy or firewall policy. The token is a shared secret, not a user account system.
 
-`API_ALLOW_UNAUTHENTICATED_LAN=true` is intended only for temporary local development on disposable, trusted networks. It disables the startup guard; it does not add any other protection.
+`API_ALLOW_UNAUTHENTICATED_LAN=true` is retained only as a legacy environment knob and does not bypass the authentication requirement. Use an explicit `API_TOKEN` for all LAN, Tailnet, and reverse-proxy access.
 
 ### 7. Create Your First Task
 
@@ -176,10 +178,14 @@ pnpm start           # Preview production build
 pnpm test            # Run tests
 pnpm test:watch      # Run tests in watch mode
 pnpm test:coverage   # Run tests with coverage
+pnpm test:e2e        # Run full end-to-end tests with Playwright
+pnpm test:e2e:smoke  # Run the CI Playwright smoke subset (inbox, today, command/search/settings/keyboard)
 pnpm lint            # Run ESLint
 pnpm lint:fix        # Fix lint issues
 pnpm typecheck       # TypeScript type checking
-pnpm check           # Run lint + typecheck + test (all at once)
+pnpm check           # Run lint + format:check + docs:check + typecheck + test
+pnpm check:ci        # Run pnpm check + coverage + smoke e2e + npm audits + build
+pnpm check:full      # Run check:ci plus the performance e2e suite
 pnpm db:generate     # Generate a new migration after schema change
 pnpm db:migrate      # Apply migrations to the dev-profile database by default
 pnpm cli             # Run CLI companion against the dev-profile database

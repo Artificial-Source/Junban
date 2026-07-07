@@ -3,7 +3,9 @@
  * Proxied through vite middleware to avoid CORS.
  */
 
+import { apiFetch } from "../../../ui/api/helpers.js";
 import type { TTSProviderPlugin, TTSOptions, Voice } from "../interface.js";
+import type { RemoteVoiceTransport } from "../transport.js";
 
 const GROQ_VOICES: Voice[] = [
   { id: "Arista-PlayAI", name: "Arista" },
@@ -35,14 +37,20 @@ export class GroqTTSProvider implements TTSProviderPlugin {
 
   private apiKey: string;
   private baseUrl: string;
+  private transport: RemoteVoiceTransport | undefined;
 
-  constructor(apiKey: string, baseUrl = "/api/voice/synthesize") {
+  constructor(apiKey: string, baseUrl = "/api/voice/synthesize", transport?: RemoteVoiceTransport) {
     this.apiKey = apiKey;
     this.baseUrl = baseUrl;
+    this.transport = transport;
   }
 
   async synthesize(text: string, opts?: TTSOptions): Promise<ArrayBuffer> {
-    const res = await fetch(this.baseUrl, {
+    if (this.transport) {
+      return this.transport.synthesizeGroq(this.apiKey, text, opts);
+    }
+
+    const res = await apiFetch(this.baseUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

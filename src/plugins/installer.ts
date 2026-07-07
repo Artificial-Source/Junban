@@ -6,7 +6,7 @@ import { Readable } from "node:stream";
 import * as tar from "tar";
 import { PluginManifest } from "./types.js";
 import { validateManifestVersionCompatibility } from "./compatibility.js";
-import { validateOutboundNetworkUrl } from "./network-policy.js";
+import { fetchOutboundNetworkUrl, validateOutboundNetworkUrl } from "./network-policy.js";
 import { createLogger } from "../utils/logger.js";
 
 const logger = createLogger("plugin-installer");
@@ -31,7 +31,10 @@ export interface InstallResult {
  * Plugin installer — downloads and extracts plugin archives.
  */
 export class PluginInstaller {
-  constructor(private pluginDir: string) {}
+  constructor(
+    private pluginDir: string,
+    private downloadFetch: typeof fetchOutboundNetworkUrl = fetchOutboundNetworkUrl,
+  ) {}
 
   /** Download and install a plugin from a tar.gz URL. */
   async install(pluginId: string, downloadUrl: string): Promise<InstallResult> {
@@ -53,9 +56,12 @@ export class PluginInstaller {
     try {
       validateOutboundNetworkUrl(downloadUrl, { context: "plugin install download", requireHttps: true });
 
-      // Download the archive
+      // Download the archive after DNS-aware private-target validation.
       logger.info(`Downloading plugin "${pluginId}" from ${downloadUrl}`);
-      const res = await fetch(downloadUrl, { redirect: "manual" });
+      const res = await this.downloadFetch(downloadUrl, {
+        context: "plugin install download",
+        requireHttps: true,
+      });
       if (res.status >= 300 && res.status < 400) {
         return {
           success: false,

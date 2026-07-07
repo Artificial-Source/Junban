@@ -1,6 +1,13 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
 import type { Task } from "../../../src/core/types.js";
-import { buildJarPool, pickRandom } from "../../../src/ui/components/TaskJar.js";
+
+vi.mock("lucide-react", () => ({
+  Dices: (props: any) => <svg data-testid="dices-icon" {...props} />,
+  X: (props: any) => <svg data-testid="x-icon" {...props} />,
+}));
+
+import { buildJarPool, pickRandom, TaskJar } from "../../../src/ui/components/TaskJar.js";
 
 function localDateKey(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -69,6 +76,24 @@ describe("TaskJar pool building", () => {
 
   it("returns empty for no tasks", () => {
     expect(buildJarPool([])).toEqual([]);
+  });
+});
+
+describe("TaskJar dialog", () => {
+  it("focuses the close button and restores focus to the trigger", () => {
+    render(<TaskJar tasks={[makeTask({ id: "jar-task" })]} onSelectTask={vi.fn()} />);
+
+    const trigger = screen.getByLabelText("Pick a random task");
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    const dialog = screen.getByRole("dialog", { name: "Task Jar" });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    const close = screen.getByRole("button", { name: "Close" });
+    expect(document.activeElement).toBe(close);
+
+    fireEvent.click(close);
+    expect(document.activeElement).toBe(trigger);
   });
 });
 

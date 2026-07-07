@@ -4,6 +4,7 @@
 
 import { useEffect, useRef } from "react";
 import { AlertTriangle } from "lucide-react";
+import { useFocusTrap } from "../hooks/useFocusTrap.js";
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -27,6 +28,8 @@ export function ConfirmDialog({
   onCancel,
 }: ConfirmDialogProps) {
   const confirmRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef, open);
 
   // Focus confirm button on open, handle Escape key
   useEffect(() => {
@@ -62,7 +65,10 @@ export function ConfirmDialog({
         if (e.target === e.currentTarget) onCancel();
       }}
     >
-      <div className="bg-surface rounded-xl shadow-2xl max-w-sm w-full mx-4 p-6 border border-border animate-in zoom-in-95 duration-150">
+      <div
+        ref={dialogRef}
+        className="bg-surface rounded-xl shadow-2xl max-w-sm w-full mx-4 p-6 border border-border animate-in zoom-in-95 duration-150"
+      >
         <div className="flex items-start gap-3 mb-4">
           <div
             className={`shrink-0 w-10 h-10 rounded-full flex items-center justify-center ${
@@ -88,6 +94,7 @@ export function ConfirmDialog({
           </button>
           <button
             ref={confirmRef}
+            data-autofocus
             onClick={onConfirm}
             className={`px-4 py-2 text-sm font-medium text-white rounded-lg transition-colors ${
               isDanger ? "bg-error hover:bg-error/90" : "bg-accent hover:bg-accent-hover"

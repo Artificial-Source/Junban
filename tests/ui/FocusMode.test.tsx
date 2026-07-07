@@ -31,6 +31,23 @@ describe("FocusMode", () => {
     expect(screen.getByText("My Important Task")).toBeDefined();
   });
 
+  it("focuses the exit button and restores focus when unmounted", () => {
+    const opener = document.createElement("button");
+    opener.textContent = "Open focus mode";
+    document.body.appendChild(opener);
+    opener.focus();
+
+    const tasks = [makeTask({ title: "My Important Task" })];
+    const { unmount } = render(<FocusMode tasks={tasks} onComplete={vi.fn()} onClose={vi.fn()} />);
+
+    expect(screen.getByRole("dialog")).toHaveAttribute("aria-modal", "true");
+    expect(document.activeElement).toBe(screen.getByLabelText("Exit focus mode"));
+
+    unmount();
+    expect(document.activeElement).toBe(opener);
+    opener.remove();
+  });
+
   it("shows progress indicator", () => {
     const tasks = [
       makeTask({ id: "t1", title: "Task 1" }),

@@ -3,7 +3,11 @@ import { VALID_PERMISSIONS } from "./types.js";
 const validPermissions = new Set<string>(VALID_PERMISSIONS);
 
 export const COMMUNITY_PLUGINS_DISABLED_ERROR =
-  "Community plugins are disabled. Enable them in Settings > Plugins.";
+  "Community plugins are disabled. Enable trusted-only mode in Settings > Plugins.";
+
+export const LOCAL_PLUGIN_CONFIRMATION = "trusted-local-plugin";
+export const LOCAL_PLUGIN_CONFIRMATION_ERROR =
+  "Plugin install and permission approval require local confirmation that the plugin is trusted local code.";
 
 type AppSettingReader = {
   getAppSetting(key: string): { value: string } | undefined;
@@ -19,6 +23,19 @@ export function hasSettingsPermission(permissions: string[] | undefined): boolea
 
 export function settingsPermissionError(pluginId: string): string {
   return `Plugin "${pluginId}" does not have the "settings" permission.`;
+}
+
+export type ValidateLocalPluginConfirmationResult =
+  | { ok: true }
+  | { ok: false; error: string };
+
+export function validateLocalPluginConfirmation(
+  confirmation: unknown,
+): ValidateLocalPluginConfirmationResult {
+  if (confirmation !== LOCAL_PLUGIN_CONFIRMATION) {
+    return { ok: false, error: LOCAL_PLUGIN_CONFIRMATION_ERROR };
+  }
+  return { ok: true };
 }
 
 export type ValidateApprovalPermissionsResult =

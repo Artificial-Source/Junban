@@ -13,17 +13,16 @@ describe("PluginInstaller", () => {
   let pluginDir: string;
   let tempDir: string;
   let installer: PluginInstaller;
-  let originalFetch: typeof globalThis.fetch;
+  let downloadFetch: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     pluginDir = createTestPluginDir();
     tempDir = createTestPluginDir();
-    installer = new PluginInstaller(pluginDir);
-    originalFetch = globalThis.fetch;
+    downloadFetch = vi.fn();
+    installer = new PluginInstaller(pluginDir, downloadFetch);
   });
 
   afterEach(() => {
-    globalThis.fetch = originalFetch;
     try {
       fs.rmSync(pluginDir, { recursive: true, force: true });
       fs.rmSync(tempDir, { recursive: true, force: true });
@@ -55,53 +54,47 @@ describe("PluginInstaller", () => {
 
   describe("install", () => {
     it("rejects non-HTTPS download URLs", async () => {
-      const fetchSpy = vi.fn().mockResolvedValue(new Response("ok", { status: 200 }));
-      globalThis.fetch = fetchSpy;
-
       const result = await installer.install("test-plugin", "http://example.com/plugin.tar.gz");
 
       expect(result.success).toBe(false);
       expect(result.error).toContain("HTTPS is required");
-      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(downloadFetch).not.toHaveBeenCalled();
     });
 
     it("rejects localhost download targets", async () => {
-      const fetchSpy = vi.fn().mockResolvedValue(new Response("ok", { status: 200 }));
-      globalThis.fetch = fetchSpy;
-
       const result = await installer.install("test-plugin", "https://localhost/plugin.tar.gz");
 
       expect(result.success).toBe(false);
       expect(result.error).toContain('host "localhost" is not allowed');
-      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(downloadFetch).not.toHaveBeenCalled();
     });
 
     it("rejects IPv4-mapped IPv6 private download targets", async () => {
-      const fetchSpy = vi.fn().mockResolvedValue(new Response("ok", { status: 200 }));
-      globalThis.fetch = fetchSpy;
-
-      const result = await installer.install("test-plugin", "https://[::ffff:c0a8:0102]/plugin.tar.gz");
+      const result = await installer.install(
+        "test-plugin",
+        "https://[::ffff:c0a8:0102]/plugin.tar.gz",
+      );
 
       expect(result.success).toBe(false);
       expect(result.error).toContain("local/private IPv6 ranges are not allowed");
-      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(downloadFetch).not.toHaveBeenCalled();
     });
 
     it("rejects redirect responses to prevent SSRF bypass", async () => {
-      const fetchSpy = vi.fn().mockResolvedValue(
+      downloadFetch.mockResolvedValue(
         new Response(null, {
           status: 302,
           headers: { location: "http://localhost/internal" },
         }),
       );
-      globalThis.fetch = fetchSpy;
 
       const result = await installer.install("test-plugin", "https://example.com/plugin.tar.gz");
 
       expect(result.success).toBe(false);
       expect(result.error).toContain("redirects are not allowed");
-      expect(fetchSpy).toHaveBeenCalledWith("https://example.com/plugin.tar.gz", {
-        redirect: "manual",
+      expect(downloadFetch).toHaveBeenCalledWith("https://example.com/plugin.tar.gz", {
+        context: "plugin install download",
+        requireHttps: true,
       });
     });
 
@@ -116,11 +109,12 @@ describe("PluginInstaller", () => {
         minJunbanVersion: "1.0.0",
       });
 
-      globalThis.fetch = async () =>
+      downloadFetch.mockResolvedValue(
         new Response(archive, {
           status: 200,
           headers: { "content-length": String(archive.length) },
-        });
+        }),
+      );
 
       const result = await installer.install(
         "requested-id",
@@ -143,11 +137,12 @@ describe("PluginInstaller", () => {
         minJunbanVersion: "999.0.0",
       });
 
-      globalThis.fetch = async () =>
+      downloadFetch.mockResolvedValue(
         new Response(archive, {
           status: 200,
           headers: { "content-length": String(archive.length) },
-        });
+        }),
+      );
 
       const result = await installer.install(
         "compat-check",

@@ -2,7 +2,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, act, waitFor } from "@testing-library/react";
 
 // Use vi.hoisted so the mock registry is available inside vi.mock factories (which are hoisted)
-const { mockRegistry } = vi.hoisted(() => ({
+const {
+  mockRegistry,
+  mockCreateDefaultVoiceRegistry,
+  mockCreateDirectVoiceTransport,
+  mockDirectVoiceTransport,
+  mockUseDirectServices,
+} = vi.hoisted(() => ({
   mockRegistry: {
     getSTT: vi.fn().mockReturnValue(undefined),
     getTTS: vi.fn().mockReturnValue(undefined),
@@ -11,11 +17,29 @@ const { mockRegistry } = vi.hoisted(() => ({
     registerSTT: vi.fn(),
     registerTTS: vi.fn(),
   },
+  mockCreateDefaultVoiceRegistry: vi.fn(),
+  mockCreateDirectVoiceTransport: vi.fn(),
+  mockDirectVoiceTransport: {
+    transcribeGroq: vi.fn(),
+    synthesizeGroq: vi.fn(),
+    synthesizeInworld: vi.fn(),
+    listInworldVoices: vi.fn(),
+  },
+  mockUseDirectServices: vi.fn(),
 }));
 
 // Mock voice dependencies BEFORE importing the context
 vi.mock("../../../src/ai/voice/provider.js", () => ({
-  createDefaultVoiceRegistry: vi.fn().mockReturnValue(mockRegistry),
+  createDefaultVoiceRegistry: mockCreateDefaultVoiceRegistry,
+  hasLocalVoiceProviders: vi.fn().mockReturnValue(false),
+}));
+
+vi.mock("../../../src/ai/voice/transport.js", () => ({
+  createDirectVoiceTransport: mockCreateDirectVoiceTransport,
+}));
+
+vi.mock("../../../src/ui/api/helpers.js", () => ({
+  useDirectServices: mockUseDirectServices,
 }));
 
 vi.mock("../../../src/ai/voice/registry.js", () => ({
@@ -55,6 +79,7 @@ function TestConsumer() {
     stopListening,
     speak,
     cancelSpeech,
+    ensureRegistryLoaded,
   } = useVoiceContext();
   return (
     <div>
@@ -94,6 +119,9 @@ function TestConsumer() {
       <button data-testid="cancel-speech" onClick={() => cancelSpeech()}>
         Cancel Speech
       </button>
+      <button data-testid="load-registry" onClick={() => void ensureRegistryLoaded()}>
+        Load Registry
+      </button>
     </div>
   );
 }
@@ -116,9 +144,15 @@ describe("VoiceContext", () => {
       delete mockLocalStorage[key];
     });
 
+    mockUseDirectServices.mockReturnValue(false);
+    mockCreateDefaultVoiceRegistry.mockReturnValue(mockRegistry);
+    mockCreateDirectVoiceTransport.mockReturnValue(mockDirectVoiceTransport);
+
     // Reset mock registry
     mockRegistry.getSTT.mockReturnValue(undefined);
     mockRegistry.getTTS.mockReturnValue(undefined);
+    mockRegistry.listSTT.mockReturnValue([]);
+    mockRegistry.listTTS.mockReturnValue([]);
   });
 
   afterEach(() => {
@@ -290,6 +324,28 @@ describe("VoiceContext", () => {
     );
 
     expect(screen.getByTestId("registry").textContent).toBe("exists");
+  });
+
+  it("injects the direct voice transport for direct-service desktop mode", async () => {
+    mockUseDirectServices.mockReturnValue(true);
+    mockRegistry.listSTT.mockReturnValue([{ id: "browser-stt" }]);
+
+    render(
+      <VoiceProvider>
+        <TestConsumer />
+      </VoiceProvider>,
+    );
+
+    await act(async () => {
+      screen.getByTestId("load-registry").click();
+    });
+
+    await waitFor(() => {
+      expect(mockCreateDirectVoiceTransport).toHaveBeenCalledTimes(1);
+      expect(mockCreateDefaultVoiceRegistry).toHaveBeenCalledWith(
+        expect.objectContaining({ transport: mockDirectVoiceTransport }),
+      );
+    });
   });
 
   it("fetches TTS voices when provider changes", async () => {

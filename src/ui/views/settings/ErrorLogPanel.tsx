@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { getDiagnosticsSnapshot } from "../../../utils/diagnostics.js";
 import {
   clearErrorLog,
   copyTextToClipboard,
@@ -9,7 +10,11 @@ import {
 export function ErrorLogPanel() {
   const entries = useErrorLogEntries();
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
-  const logText = formatErrorLog();
+  const diagnostics = getDiagnosticsSnapshot();
+  const diagnosticsText = diagnostics.events.length
+    ? JSON.stringify(diagnostics.events, null, 2)
+    : "No backend diagnostics have been captured.";
+  const logText = `${formatErrorLog()}\n\nJunban Backend Diagnostics\n${diagnosticsText}`;
 
   const handleCopy = async () => {
     try {

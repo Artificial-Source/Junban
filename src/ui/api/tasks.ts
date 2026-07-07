@@ -223,6 +223,7 @@ export async function importTasks(tasks: ImportedTask[]): Promise<ImportResult> 
       {
         taskService: svc.taskService,
         projectService: svc.projectService,
+        tagService: svc.tagService,
       },
       tasks,
     );

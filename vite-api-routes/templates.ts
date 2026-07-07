@@ -1,5 +1,14 @@
 import type { RouteRegistrar } from "./types.js";
-import { parseBody } from "./types.js";
+import { getBodyParseErrorStatus, parseBody } from "./types.js";
+import {
+  CreateTemplateInput,
+  InstantiateTemplateInput,
+  UpdateTemplateInput,
+} from "../src/core/types.js";
+
+function statusFromError(err: { name?: string }): number {
+  return getBodyParseErrorStatus(err) ?? (err.name === "NotFoundError" ? 404 : 500);
+}
 
 export const registerTemplateRoutes: RouteRegistrar = (server, getServices) => {
   // GET/POST /api/templates
@@ -19,8 +28,14 @@ export const registerTemplateRoutes: RouteRegistrar = (server, getServices) => {
 
       if (req.method === "POST") {
         const body = await parseBody(req);
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const template = await templateService.create(body as any);
+        const parsed = CreateTemplateInput.safeParse(body);
+        if (!parsed.success) {
+          res.statusCode = 400;
+          res.setHeader("Content-Type", "application/json");
+          res.end(JSON.stringify({ error: "Validation failed", details: parsed.error.flatten() }));
+          return;
+        }
+        const template = await templateService.create(parsed.data);
         res.setHeader("Content-Type", "application/json");
         res.statusCode = 201;
         res.end(JSON.stringify(template));
@@ -30,7 +45,7 @@ export const registerTemplateRoutes: RouteRegistrar = (server, getServices) => {
       next();
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Internal server error";
-      res.statusCode = 500;
+      res.statusCode = getBodyParseErrorStatus(err) ?? 500;
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ error: message }));
     }
@@ -45,17 +60,20 @@ export const registerTemplateRoutes: RouteRegistrar = (server, getServices) => {
         const { TemplateService } = await import("../src/core/templates.js");
         const templateService = new TemplateService(svc.storage, svc.taskService);
         const body = await parseBody(req);
-        const task = await templateService.instantiate(
-          instantiateMatch[1],
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          (body as any).variables,
-        );
+        const parsed = InstantiateTemplateInput.safeParse(body);
+        if (!parsed.success) {
+          res.statusCode = 400;
+          res.setHeader("Content-Type", "application/json");
+          res.end(JSON.stringify({ error: "Validation failed", details: parsed.error.flatten() }));
+          return;
+        }
+        const task = await templateService.instantiate(instantiateMatch[1], parsed.data.variables);
         res.setHeader("Content-Type", "application/json");
         res.statusCode = 201;
         res.end(JSON.stringify(task));
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
       } catch (err: any) {
-        res.statusCode = err.name === "NotFoundError" ? 404 : 500;
+        res.statusCode = statusFromError(err);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ error: err.message }));
       }
@@ -73,8 +91,14 @@ export const registerTemplateRoutes: RouteRegistrar = (server, getServices) => {
 
       if (req.method === "PATCH") {
         const body = await parseBody(req);
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const template = await templateService.update(id, body as any);
+        const parsed = UpdateTemplateInput.safeParse(body);
+        if (!parsed.success) {
+          res.statusCode = 400;
+          res.setHeader("Content-Type", "application/json");
+          res.end(JSON.stringify({ error: "Validation failed", details: parsed.error.flatten() }));
+          return;
+        }
+        const template = await templateService.update(id, parsed.data);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify(template));
         return;
@@ -90,7 +114,7 @@ export const registerTemplateRoutes: RouteRegistrar = (server, getServices) => {
       next();
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } catch (err: any) {
-      res.statusCode = err.name === "NotFoundError" ? 404 : 500;
+      res.statusCode = statusFromError(err);
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ error: err.message }));
     }

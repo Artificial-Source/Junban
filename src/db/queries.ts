@@ -1,11 +1,84 @@
-import { eq, desc, inArray, and, or, lte, gte, isNotNull, min, count } from "drizzle-orm";
+import {
+  eq,
+  desc,
+  inArray,
+  and,
+  or,
+  lte,
+  gte,
+  isNotNull,
+  isNull,
+  min,
+  count,
+  type SQL,
+} from "drizzle-orm";
 import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core";
 import * as schema from "./schema.js";
 
-export function createQueries(db: BaseSQLiteDatabase<"sync", unknown, typeof schema>) {
+type MutationRunResult = { changes: number };
+
+type QueryOptions = {
+  getRowsModified?: () => number;
+};
+
+export function createQueries(
+  db: BaseSQLiteDatabase<"sync", unknown, typeof schema>,
+  options: QueryOptions = {},
+) {
+  const runMutation = (operation: () => unknown): MutationRunResult => {
+    const result = operation() as { changes?: unknown } | undefined;
+    if (typeof result?.changes === "number") {
+      return { changes: result.changes };
+    }
+    if (options.getRowsModified) {
+      return { changes: options.getRowsModified() };
+    }
+    return { changes: 0 };
+  };
+
   return {
     // ── Tasks ────────────────────────────────────────────
     listTasks: () => db.select().from(schema.tasks).all(),
+
+    listTasksFiltered: (filter: {
+      status?: "pending" | "completed" | "cancelled";
+      projectId?: string;
+      sectionId?: string | null;
+      parentId?: string | null;
+      priority?: number;
+      dueBefore?: string;
+      dueAfter?: string;
+    }) => {
+      const conditions: SQL[] = [];
+      if (filter.status) conditions.push(eq(schema.tasks.status, filter.status));
+      if (filter.projectId !== undefined)
+        conditions.push(eq(schema.tasks.projectId, filter.projectId));
+      if (filter.sectionId !== undefined) {
+        conditions.push(
+          filter.sectionId === null
+            ? isNull(schema.tasks.sectionId)
+            : eq(schema.tasks.sectionId, filter.sectionId),
+        );
+      }
+      if (filter.parentId !== undefined) {
+        conditions.push(
+          filter.parentId === null
+            ? isNull(schema.tasks.parentId)
+            : eq(schema.tasks.parentId, filter.parentId),
+        );
+      }
+      if (filter.priority !== undefined)
+        conditions.push(eq(schema.tasks.priority, filter.priority));
+      if (filter.dueBefore) conditions.push(lte(schema.tasks.dueDate, filter.dueBefore));
+      if (filter.dueAfter) conditions.push(gte(schema.tasks.dueDate, filter.dueAfter));
+      return conditions.length > 0
+        ? db
+            .select()
+            .from(schema.tasks)
+            .where(and(...conditions))
+            .all()
+        : db.select().from(schema.tasks).all();
+    },
 
     listTasksByParent: (parentId: string) =>
       db.select().from(schema.tasks).where(eq(schema.tasks.parentId, parentId)).all(),
@@ -13,25 +86,30 @@ export function createQueries(db: BaseSQLiteDatabase<"sync", unknown, typeof sch
     getTask: (id: string) => db.select().from(schema.tasks).where(eq(schema.tasks.id, id)).all(),
 
     insertTask: (task: typeof schema.tasks.$inferInsert) =>
-      db.insert(schema.tasks).values(task).run(),
+      runMutation(() => db.insert(schema.tasks).values(task).run()),
 
     updateTask: (id: string, data: Partial<typeof schema.tasks.$inferInsert>) =>
-      db.update(schema.tasks).set(data).where(eq(schema.tasks.id, id)).run(),
+      runMutation(() => db.update(schema.tasks).set(data).where(eq(schema.tasks.id, id)).run()),
 
-    deleteTask: (id: string) => db.delete(schema.tasks).where(eq(schema.tasks.id, id)).run(),
+    deleteTask: (id: string) =>
+      runMutation(() => db.delete(schema.tasks).where(eq(schema.tasks.id, id)).run()),
 
     // ── Batch Task Operations ───────────────────────────
     deleteManyTasks: (ids: string[]) =>
-      db.delete(schema.tasks).where(inArray(schema.tasks.id, ids)).run(),
+      runMutation(() => db.delete(schema.tasks).where(inArray(schema.tasks.id, ids)).run()),
 
     updateManyTasks: (ids: string[], data: Partial<typeof schema.tasks.$inferInsert>) =>
-      db.update(schema.tasks).set(data).where(inArray(schema.tasks.id, ids)).run(),
+      runMutation(() =>
+        db.update(schema.tasks).set(data).where(inArray(schema.tasks.id, ids)).run(),
+      ),
 
     deleteManyTaskTags: (taskIds: string[]) =>
-      db.delete(schema.taskTags).where(inArray(schema.taskTags.taskId, taskIds)).run(),
+      runMutation(() =>
+        db.delete(schema.taskTags).where(inArray(schema.taskTags.taskId, taskIds)).run(),
+      ),
 
     insertTaskWithId: (task: typeof schema.tasks.$inferInsert) =>
-      db.insert(schema.tasks).values(task).run(),
+      runMutation(() => db.insert(schema.tasks).values(task).run()),
 
     listTasksDueForReminder: (beforeTime: string) =>
       db
@@ -73,10 +151,10 @@ export function createQueries(db: BaseSQLiteDatabase<"sync", unknown, typeof sch
         .all(),
 
     insertTaskTag: (taskId: string, tagId: string) =>
-      db.insert(schema.taskTags).values({ taskId, tagId }).run(),
+      runMutation(() => db.insert(schema.taskTags).values({ taskId, tagId }).run()),
 
     deleteTaskTags: (taskId: string) =>
-      db.delete(schema.taskTags).where(eq(schema.taskTags.taskId, taskId)).run(),
+      runMutation(() => db.delete(schema.taskTags).where(eq(schema.taskTags.taskId, taskId)).run()),
 
     // ── Projects ─────────────────────────────────────────
     listProjects: () => db.select().from(schema.projects).all(),
@@ -88,13 +166,15 @@ export function createQueries(db: BaseSQLiteDatabase<"sync", unknown, typeof sch
       db.select().from(schema.projects).where(eq(schema.projects.name, name)).all(),
 
     insertProject: (project: typeof schema.projects.$inferInsert) =>
-      db.insert(schema.projects).values(project).run(),
+      runMutation(() => db.insert(schema.projects).values(project).run()),
 
     updateProject: (id: string, data: Partial<typeof schema.projects.$inferInsert>) =>
-      db.update(schema.projects).set(data).where(eq(schema.projects.id, id)).run(),
+      runMutation(() =>
+        db.update(schema.projects).set(data).where(eq(schema.projects.id, id)).run(),
+      ),
 
     deleteProject: (id: string) =>
-      db.delete(schema.projects).where(eq(schema.projects.id, id)).run(),
+      runMutation(() => db.delete(schema.projects).where(eq(schema.projects.id, id)).run()),
 
     // ── Tags ─────────────────────────────────────────────
     listTags: () => db.select().from(schema.tags).all(),
@@ -102,9 +182,11 @@ export function createQueries(db: BaseSQLiteDatabase<"sync", unknown, typeof sch
     getTagByName: (name: string) =>
       db.select().from(schema.tags).where(eq(schema.tags.name, name)).all(),
 
-    insertTag: (tag: typeof schema.tags.$inferInsert) => db.insert(schema.tags).values(tag).run(),
+    insertTag: (tag: typeof schema.tags.$inferInsert) =>
+      runMutation(() => db.insert(schema.tags).values(tag).run()),
 
-    deleteTag: (id: string) => db.delete(schema.tags).where(eq(schema.tags.id, id)).run(),
+    deleteTag: (id: string) =>
+      runMutation(() => db.delete(schema.tags).where(eq(schema.tags.id, id)).run()),
 
     // ── Plugin Settings ─────────────────────────────────
     loadPluginSettings: (pluginId: string) =>
@@ -143,7 +225,7 @@ export function createQueries(db: BaseSQLiteDatabase<"sync", unknown, typeof sch
     },
 
     deleteAppSetting: (key: string) =>
-      db.delete(schema.appSettings).where(eq(schema.appSettings.key, key)).run(),
+      runMutation(() => db.delete(schema.appSettings).where(eq(schema.appSettings.key, key)).run()),
 
     // ── Chat Messages ──────────────────────────────────
     listChatMessages: (sessionId: string) =>
@@ -154,10 +236,12 @@ export function createQueries(db: BaseSQLiteDatabase<"sync", unknown, typeof sch
         .all(),
 
     insertChatMessage: (msg: typeof schema.chatMessages.$inferInsert) =>
-      db.insert(schema.chatMessages).values(msg).run(),
+      runMutation(() => db.insert(schema.chatMessages).values(msg).run()),
 
     deleteChatSession: (sessionId: string) =>
-      db.delete(schema.chatMessages).where(eq(schema.chatMessages.sessionId, sessionId)).run(),
+      runMutation(() =>
+        db.delete(schema.chatMessages).where(eq(schema.chatMessages.sessionId, sessionId)).run(),
+      ),
 
     getLatestSessionId: () =>
       db
@@ -215,10 +299,12 @@ export function createQueries(db: BaseSQLiteDatabase<"sync", unknown, typeof sch
     },
 
     deletePluginPermissions: (pluginId: string) =>
-      db
-        .delete(schema.appSettings)
-        .where(eq(schema.appSettings.key, `plugin_permissions:${pluginId}`))
-        .run(),
+      runMutation(() =>
+        db
+          .delete(schema.appSettings)
+          .where(eq(schema.appSettings.key, `plugin_permissions:${pluginId}`))
+          .run(),
+      ),
 
     // ── Task Templates ────────────────────────────────
     listTemplates: () => db.select().from(schema.taskTemplates).all(),
@@ -227,13 +313,17 @@ export function createQueries(db: BaseSQLiteDatabase<"sync", unknown, typeof sch
       db.select().from(schema.taskTemplates).where(eq(schema.taskTemplates.id, id)).get(),
 
     insertTemplate: (template: typeof schema.taskTemplates.$inferInsert) =>
-      db.insert(schema.taskTemplates).values(template).run(),
+      runMutation(() => db.insert(schema.taskTemplates).values(template).run()),
 
     updateTemplate: (id: string, data: Partial<typeof schema.taskTemplates.$inferInsert>) =>
-      db.update(schema.taskTemplates).set(data).where(eq(schema.taskTemplates.id, id)).run(),
+      runMutation(() =>
+        db.update(schema.taskTemplates).set(data).where(eq(schema.taskTemplates.id, id)).run(),
+      ),
 
     deleteTemplate: (id: string) =>
-      db.delete(schema.taskTemplates).where(eq(schema.taskTemplates.id, id)).run(),
+      runMutation(() =>
+        db.delete(schema.taskTemplates).where(eq(schema.taskTemplates.id, id)).run(),
+      ),
 
     // ── Sections ────────────────────────────────────
     listSections: (projectId: string) =>
@@ -243,53 +333,58 @@ export function createQueries(db: BaseSQLiteDatabase<"sync", unknown, typeof sch
       db.select().from(schema.sections).where(eq(schema.sections.id, id)).get(),
 
     insertSection: (section: typeof schema.sections.$inferInsert) =>
-      db.insert(schema.sections).values(section).run(),
+      runMutation(() => db.insert(schema.sections).values(section).run()),
 
     updateSection: (id: string, data: Partial<typeof schema.sections.$inferInsert>) =>
-      db.update(schema.sections).set(data).where(eq(schema.sections.id, id)).run(),
+      runMutation(() =>
+        db.update(schema.sections).set(data).where(eq(schema.sections.id, id)).run(),
+      ),
 
     deleteSection: (id: string) =>
-      db.delete(schema.sections).where(eq(schema.sections.id, id)).run(),
+      runMutation(() => db.delete(schema.sections).where(eq(schema.sections.id, id)).run()),
 
     // ── Task Comments ──────────────────────────────
     listTaskComments: (taskId: string) =>
       db.select().from(schema.taskComments).where(eq(schema.taskComments.taskId, taskId)).all(),
 
     insertTaskComment: (comment: typeof schema.taskComments.$inferInsert) =>
-      db.insert(schema.taskComments).values(comment).run(),
+      runMutation(() => db.insert(schema.taskComments).values(comment).run()),
 
     updateTaskComment: (id: string, data: Partial<typeof schema.taskComments.$inferInsert>) =>
-      db.update(schema.taskComments).set(data).where(eq(schema.taskComments.id, id)).run(),
+      runMutation(() =>
+        db.update(schema.taskComments).set(data).where(eq(schema.taskComments.id, id)).run(),
+      ),
 
     deleteTaskComment: (id: string) =>
-      db.delete(schema.taskComments).where(eq(schema.taskComments.id, id)).run(),
+      runMutation(() => db.delete(schema.taskComments).where(eq(schema.taskComments.id, id)).run()),
 
     // ── Task Activity ──────────────────────────────
     listTaskActivity: (taskId: string) =>
       db.select().from(schema.taskActivity).where(eq(schema.taskActivity.taskId, taskId)).all(),
 
     insertTaskActivity: (activity: typeof schema.taskActivity.$inferInsert) =>
-      db.insert(schema.taskActivity).values(activity).run(),
+      runMutation(() => db.insert(schema.taskActivity).values(activity).run()),
 
     // ── Daily Stats ────────────────────────────────
     getDailyStat: (date: string) =>
       db.select().from(schema.dailyStats).where(eq(schema.dailyStats.date, date)).get(),
 
-    upsertDailyStat: (stat: typeof schema.dailyStats.$inferInsert) => {
-      db.insert(schema.dailyStats)
-        .values(stat)
-        .onConflictDoUpdate({
-          target: schema.dailyStats.date,
-          set: {
-            tasksCompleted: stat.tasksCompleted,
-            tasksCreated: stat.tasksCreated,
-            minutesTracked: stat.minutesTracked,
-            streak: stat.streak,
-          },
-        })
-        .run();
-      return { changes: 1 };
-    },
+    upsertDailyStat: (stat: typeof schema.dailyStats.$inferInsert) =>
+      runMutation(() =>
+        db
+          .insert(schema.dailyStats)
+          .values(stat)
+          .onConflictDoUpdate({
+            target: schema.dailyStats.date,
+            set: {
+              tasksCompleted: stat.tasksCompleted,
+              tasksCreated: stat.tasksCreated,
+              minutesTracked: stat.minutesTracked,
+              streak: stat.streak,
+            },
+          })
+          .run(),
+      ),
 
     listDailyStats: (startDate: string, endDate: string) =>
       db
@@ -314,49 +409,55 @@ export function createQueries(db: BaseSQLiteDatabase<"sync", unknown, typeof sch
         .all(),
 
     insertTaskRelation: (relation: typeof schema.taskRelations.$inferInsert) =>
-      db.insert(schema.taskRelations).values(relation).run(),
+      runMutation(() => db.insert(schema.taskRelations).values(relation).run()),
 
     deleteTaskRelation: (taskId: string, relatedTaskId: string) =>
-      db
-        .delete(schema.taskRelations)
-        .where(
-          and(
-            eq(schema.taskRelations.taskId, taskId),
-            eq(schema.taskRelations.relatedTaskId, relatedTaskId),
-          ),
-        )
-        .run(),
+      runMutation(() =>
+        db
+          .delete(schema.taskRelations)
+          .where(
+            and(
+              eq(schema.taskRelations.taskId, taskId),
+              eq(schema.taskRelations.relatedTaskId, relatedTaskId),
+            ),
+          )
+          .run(),
+      ),
 
     deleteAllTaskRelations: (taskId: string) =>
-      db
-        .delete(schema.taskRelations)
-        .where(
-          or(
-            eq(schema.taskRelations.taskId, taskId),
-            eq(schema.taskRelations.relatedTaskId, taskId),
-          ),
-        )
-        .run(),
+      runMutation(() =>
+        db
+          .delete(schema.taskRelations)
+          .where(
+            or(
+              eq(schema.taskRelations.taskId, taskId),
+              eq(schema.taskRelations.relatedTaskId, taskId),
+            ),
+          )
+          .run(),
+      ),
 
     // ── AI Memories ────────────────────────────────
     listAiMemories: () => db.select().from(schema.aiMemories).all(),
 
     insertAiMemory: (memory: typeof schema.aiMemories.$inferInsert) =>
-      db.insert(schema.aiMemories).values(memory).run(),
+      runMutation(() => db.insert(schema.aiMemories).values(memory).run()),
 
     updateAiMemory: (
       id: string,
       content: string,
       category: "preference" | "habit" | "context" | "instruction" | "pattern",
     ) =>
-      db
-        .update(schema.aiMemories)
-        .set({ content, category, updatedAt: new Date().toISOString() })
-        .where(eq(schema.aiMemories.id, id))
-        .run(),
+      runMutation(() =>
+        db
+          .update(schema.aiMemories)
+          .set({ content, category, updatedAt: new Date().toISOString() })
+          .where(eq(schema.aiMemories.id, id))
+          .run(),
+      ),
 
     deleteAiMemory: (id: string) =>
-      db.delete(schema.aiMemories).where(eq(schema.aiMemories.id, id)).run(),
+      runMutation(() => db.delete(schema.aiMemories).where(eq(schema.aiMemories.id, id)).run()),
   };
 }
 

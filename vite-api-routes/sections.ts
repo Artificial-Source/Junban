@@ -1,5 +1,6 @@
 import type { RouteRegistrar } from "./types.js";
-import { parseBody } from "./types.js";
+import { getBodyParseErrorStatus, parseBody } from "./types.js";
+import { CreateSectionInput, ReorderInput, UpdateSectionInput } from "../src/core/types.js";
 
 export const registerSectionRoutes: RouteRegistrar = (server, getServices) => {
   // GET/POST /api/sections, POST /api/sections/reorder, PATCH/DELETE /api/sections/:id
@@ -10,14 +11,19 @@ export const registerSectionRoutes: RouteRegistrar = (server, getServices) => {
     if (req.url === "/api/sections/reorder" && req.method === "POST") {
       try {
         const svc = await getServices();
-        const body = await parseBody(req);
-        const { orderedIds } = body as { orderedIds: string[] };
-        await svc.sectionService.reorder(orderedIds);
+        const parsed = ReorderInput.safeParse(await parseBody(req));
+        if (!parsed.success) {
+          res.statusCode = 400;
+          res.setHeader("Content-Type", "application/json");
+          res.end(JSON.stringify({ error: "Validation failed", details: parsed.error.flatten() }));
+          return;
+        }
+        await svc.sectionService.reorder(parsed.data.orderedIds);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ ok: true }));
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : "Internal server error";
-        res.statusCode = 500;
+        res.statusCode = getBodyParseErrorStatus(err) ?? 500;
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ error: message }));
       }
@@ -32,14 +38,22 @@ export const registerSectionRoutes: RouteRegistrar = (server, getServices) => {
 
       if (req.method === "PATCH") {
         try {
-          const body = await parseBody(req);
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          const section = await svc.sectionService.update(id, body as any);
+          const parsed = UpdateSectionInput.safeParse(await parseBody(req));
+          if (!parsed.success) {
+            res.statusCode = 400;
+            res.setHeader("Content-Type", "application/json");
+            res.end(
+              JSON.stringify({ error: "Validation failed", details: parsed.error.flatten() }),
+            );
+            return;
+          }
+          const section = await svc.sectionService.update(id, parsed.data);
           res.setHeader("Content-Type", "application/json");
           res.end(JSON.stringify(section));
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
         } catch (err: any) {
-          res.statusCode = err.name === "NotFoundError" ? 404 : 500;
+          res.statusCode =
+            err.name === "NotFoundError" ? 404 : (getBodyParseErrorStatus(err) ?? 500);
           res.setHeader("Content-Type", "application/json");
           res.end(JSON.stringify({ error: err.message }));
         }
@@ -84,9 +98,16 @@ export const registerSectionRoutes: RouteRegistrar = (server, getServices) => {
         }
 
         if (req.method === "POST") {
-          const body = await parseBody(req);
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          const section = await svc.sectionService.create(body as any);
+          const parsed = CreateSectionInput.safeParse(await parseBody(req));
+          if (!parsed.success) {
+            res.statusCode = 400;
+            res.setHeader("Content-Type", "application/json");
+            res.end(
+              JSON.stringify({ error: "Validation failed", details: parsed.error.flatten() }),
+            );
+            return;
+          }
+          const section = await svc.sectionService.create(parsed.data);
           res.setHeader("Content-Type", "application/json");
           res.statusCode = 201;
           res.end(JSON.stringify(section));
@@ -94,7 +115,7 @@ export const registerSectionRoutes: RouteRegistrar = (server, getServices) => {
         }
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : "Internal server error";
-        res.statusCode = 500;
+        res.statusCode = getBodyParseErrorStatus(err) ?? 500;
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ error: message }));
       }

@@ -1,10 +1,24 @@
-import { describe, it, expect } from "vitest";
-import { encryptValue, decryptValue, isEncryptedValue } from "../../src/utils/crypto.js";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, it, expect } from "vitest";
+import {
+  decryptValue,
+  encryptValue,
+  isEncryptedValue,
+  resetCryptoKeyCacheForTests,
+} from "../../src/utils/crypto.js";
 
 describe("crypto", () => {
+  afterEach(() => {
+    delete process.env.JUNBAN_SECRET_KEY;
+    delete process.env.JUNBAN_SECRET_KEY_FILE;
+    resetCryptoKeyCacheForTests();
+  });
   describe("isEncryptedValue", () => {
-    it("returns true for values with the encryption prefix", () => {
+    it("returns true for legacy and current encryption prefixes", () => {
       expect(isEncryptedValue("enc:v1:abc123")).toBe(true);
+      expect(isEncryptedValue("enc:v2:abc123")).toBe(true);
     });
 
     it("returns false for plain text", () => {
@@ -27,6 +41,7 @@ describe("crypto", () => {
       const encrypted = await encryptValue(plaintext);
 
       expect(isEncryptedValue(encrypted)).toBe(true);
+      expect(encrypted.startsWith("enc:v2:")).toBe(true);
       expect(encrypted).not.toContain(plaintext);
 
       const decrypted = await decryptValue(encrypted);
@@ -53,6 +68,20 @@ describe("crypto", () => {
       const encrypted = await encryptValue(plaintext);
       const decrypted = await decryptValue(encrypted);
       expect(decrypted).toBe(plaintext);
+    });
+
+    it("uses a separate protected key file instead of deterministic host/user derivation", async () => {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-crypto-"));
+      const keyPath = path.join(tempDir, "secret.key");
+      process.env.JUNBAN_SECRET_KEY_FILE = keyPath;
+      resetCryptoKeyCacheForTests();
+
+      const encrypted = await encryptValue("file-protected-secret");
+
+      expect(encrypted.startsWith("enc:v2:")).toBe(true);
+      expect(fs.existsSync(keyPath)).toBe(true);
+      expect(fs.statSync(keyPath).mode & 0o777).toBe(0o600);
+      expect(await decryptValue(encrypted)).toBe("file-protected-secret");
     });
 
     it("produces different ciphertexts for the same plaintext (random IV)", async () => {

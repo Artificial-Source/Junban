@@ -91,15 +91,15 @@ pnpm test:perf
 
 The benchmark suite currently records and budgets:
 
-- empty-start startup (`junban:startup`)
-- initial task refresh (`junban:tasks-refresh`)
-- startup with a seeded task dataset
-- task creation latency (`junban:task-create`)
-- task completion latency (`junban:task-complete`)
-- settings open latency (`junban:settings-open`)
-- route transition latency (`junban:route-change`)
+- empty-start startup (`junban:startup`) below 1,000 ms
+- initial task refresh (`junban:tasks-refresh`) below 500 ms on an empty start and 900 ms with 200 seeded tasks
+- startup with a seeded task dataset below 1,500 ms
+- task creation latency (`junban:task-create`) below 250 ms
+- task completion latency (`junban:task-complete`) below 250 ms
+- settings open latency (`junban:settings-open`) below 500 ms
+- route transition latency (`junban:route-change`) below 250 ms
 
-Metrics are collected through a lightweight in-browser performance registry exposed as `window.__JUNBAN_PERF__`, backed by `src/utils/perf.ts`. The Playwright test attaches the raw JSON results to the test output so regressions are easier to inspect.
+Metrics are collected through a lightweight in-browser performance registry exposed as `window.__JUNBAN_PERF__`, backed by `src/utils/perf.ts`. The Playwright test attaches the raw JSON results to the test output so regressions are easier to inspect. CI runs `pnpm test:perf` as a dedicated Playwright performance-budget job.
 
 ## Current Low-Risk Optimizations
 
@@ -111,6 +111,16 @@ The current startup path also includes a few small scheduling optimizations aime
 - built-in plugin bootstrap can load enabled built-ins in parallel in the web path
 - task-service hot paths now avoid whole-database scans for child lookup and reminder-tag hydration
 - bulk tag updates resolve shared tags once per batch instead of once per task
+
+## Bundle and Chunk Budget
+
+Vite's default 500 kB chunk warning is treated as an investigation trigger, not as an automatic release blocker. The accepted local-first budget is:
+
+- default Inbox route code should stay lean and avoid AI/voice provider registries on first render
+- AI and voice provider chunks may exceed 500 kB when users explicitly open/configure those features
+- `pnpm build` warnings must be recorded here or fixed before a 9+ closure/release claim
+
+The web SQLite/sql.js loader is dynamically imported from `bootstrap-web.ts` so persistence helpers can validate recovered database bytes without pulling the browser database client into unrelated chunks. Current production builds still report browser-externalized Node modules for optional AI/voice provider code, plugin network validation, crypto key-file support, and the diagnostics helper's Node persistence path; the local TTS dependency also leaves an ONNX Runtime WASM `new URL(...)` reference for runtime resolution. Those chunks are not on the default Inbox interaction path and are accepted warnings for the trusted local-first target. If future build output reports `INEFFECTIVE_DYNAMIC_IMPORT`, either restore the lazy boundary or document why the eager import is intentional.
 
 ## Recent Results
 
@@ -143,3 +153,8 @@ Update this guide when:
 - a previously eager feature becomes deferred
 - a new heavyweight dependency is added to startup-critical UI
 - measurement workflow or baseline expectations change
+
+## 9+ remediation notes
+
+- Plugin status/panel polling is paused when the document is hidden and refreshed on visibility restore. Keep future polling/background work visibility-aware unless there is a measured user-facing reason not to.
+- CI runs `pnpm test:coverage` with initial coverage thresholds, a Playwright smoke job, and a dedicated `pnpm test:perf` performance-budget job. Keep performance budgets near observed baselines with enough headroom for CI variance; do not loosen them without recording fresh measurements here.

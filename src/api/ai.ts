@@ -4,35 +4,24 @@ import type { AppServices } from "../bootstrap.js";
 import type { ProviderRegistration } from "../ai/provider/registry.js";
 import { deserializeChatMessages } from "../ai/message-utils.js";
 import { DEFAULT_LMSTUDIO_BASE_URL } from "../config/defaults.js";
-import { ValidationError } from "../core/errors.js";
+import {
+  AiChatInput,
+  AiConfigInput,
+  AiMemoryUpdateInput,
+  AiModelActionInput,
+  AiSessionTitleInput,
+  applyAiConfigUpdate,
+  applyAiMemoryUpdate,
+  getStoredBaseUrl,
+  readAiConfig,
+  validationErrorBody,
+} from "./ai-contracts.js";
 import { createLogger } from "../utils/logger.js";
 import { getSafeIdSegmentDescription, isSafeIdSegment } from "../utils/safe-id.js";
-import { getSecureSetting, setSecureSetting } from "../storage/encrypted-settings.js";
+import { getSecureSetting } from "../storage/encrypted-settings.js";
 import { isAllowedAIBaseUrl } from "../ai/base-url-policy.js";
 
 const logger = createLogger("api:ai");
-
-function normalizeBaseUrl(baseUrl: unknown): string | null {
-  if (baseUrl == null) return null;
-  if (typeof baseUrl !== "string") {
-    throw new ValidationError("Invalid baseUrl");
-  }
-  const trimmed = baseUrl.trim();
-  if (!trimmed) return null;
-  if (!isAllowedAIBaseUrl(trimmed)) {
-    throw new ValidationError("Invalid baseUrl");
-  }
-  return trimmed;
-}
-
-function getStoredBaseUrl(services: AppServices): string | undefined {
-  const baseUrlSetting = services.storage.getAppSetting("ai_base_url");
-  if (!baseUrlSetting?.value) return undefined;
-  if (!isAllowedAIBaseUrl(baseUrlSetting.value)) {
-    throw new ValidationError("Stored AI baseUrl is no longer allowed");
-  }
-  return baseUrlSetting.value;
-}
 
 function isValidRouteId(id: string, label: string): { ok: true } | { ok: false; error: string } {
   if (isSafeIdSegment(id)) return { ok: true };
@@ -60,58 +49,16 @@ export function aiRoutes(services: AppServices): Hono {
 
   // GET /ai/config
   app.get("/config", async (c) => {
-    const providerSetting = services.storage.getAppSetting("ai_provider");
-    const modelSetting = services.storage.getAppSetting("ai_model");
-    const baseUrlSetting = services.storage.getAppSetting("ai_base_url");
-    const apiKey = await getSecureSetting(services.storage, "ai_api_key");
-    const authTypeSetting = services.storage.getAppSetting("ai_auth_type");
-    const oauthToken = await getSecureSetting(services.storage, "ai_oauth_token");
-    return c.json({
-      provider: providerSetting?.value ?? null,
-      model: modelSetting?.value ?? null,
-      baseUrl: baseUrlSetting?.value ?? null,
-      hasApiKey: !!apiKey,
-      authType: authTypeSetting?.value ?? undefined,
-      hasOAuthToken: !!oauthToken,
-    });
+    return c.json(await readAiConfig(services.storage));
   });
 
   // PUT /ai/config
   app.put("/config", async (c) => {
-    const body = await c.req.json();
-    const { provider, apiKey, model, baseUrl, authType, oauthToken } = body as {
-      provider?: string;
-      apiKey?: string;
-      model?: string;
-      baseUrl?: string;
-      authType?: string;
-      oauthToken?: string;
-    };
-    if (provider) services.storage.setAppSetting("ai_provider", provider);
-    if (apiKey) await setSecureSetting(services.storage, "ai_api_key", apiKey);
-    if (model !== undefined) {
-      if (model) {
-        services.storage.setAppSetting("ai_model", model);
-      } else {
-        services.storage.deleteAppSetting("ai_model");
-      }
+    const parsed = AiConfigInput.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json(validationErrorBody(parsed.error), 400);
     }
-    if (baseUrl !== undefined) {
-      const normalized = normalizeBaseUrl(baseUrl);
-      if (normalized) {
-        services.storage.setAppSetting("ai_base_url", normalized);
-      } else {
-        services.storage.deleteAppSetting("ai_base_url");
-      }
-    }
-    if (authType !== undefined) {
-      if (authType) {
-        services.storage.setAppSetting("ai_auth_type", authType);
-      } else {
-        services.storage.deleteAppSetting("ai_auth_type");
-      }
-    }
-    if (oauthToken) await setSecureSetting(services.storage, "ai_oauth_token", oauthToken);
+    await applyAiConfigUpdate(services.storage, parsed.data);
     services.chatManager.clearSession(services.storage);
     return c.json({ ok: true });
   });
@@ -144,11 +91,11 @@ export function aiRoutes(services: AppServices): Hono {
   // POST /ai/providers/:name/models/load
   app.post("/providers/:name/models/load", async (c) => {
     const providerName = c.req.param("name");
-    const body = await c.req.json();
-    const { model: modelKey, baseUrl: baseUrlOverride } = body as {
-      model: string;
-      baseUrl?: string;
-    };
+    const parsed = AiModelActionInput.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json(validationErrorBody(parsed.error), 400);
+    }
+    const { model: modelKey, baseUrl: baseUrlOverride } = parsed.data;
     // Validate baseUrl override to prevent SSRF
     if (baseUrlOverride && !isAllowedAIBaseUrl(baseUrlOverride)) {
       return c.json({ error: "Invalid baseUrl" }, 400);
@@ -171,11 +118,11 @@ export function aiRoutes(services: AppServices): Hono {
   // POST /ai/providers/:name/models/unload
   app.post("/providers/:name/models/unload", async (c) => {
     const providerName = decodeURIComponent(c.req.param("name"));
-    const body = await c.req.json();
-    const { model: modelKey, baseUrl: baseUrlOverride } = body as {
-      model: string;
-      baseUrl?: string;
-    };
+    const parsed = AiModelActionInput.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json(validationErrorBody(parsed.error), 400);
+    }
+    const { model: modelKey, baseUrl: baseUrlOverride } = parsed.data;
 
     // Validate baseUrl override to prevent SSRF
     if (baseUrlOverride && !isAllowedAIBaseUrl(baseUrlOverride)) {
@@ -198,14 +145,11 @@ export function aiRoutes(services: AppServices): Hono {
 
   // POST /ai/chat — SSE streaming chat
   app.post("/chat", async (c) => {
-    const body = await c.req.json();
-    const message = body.message as string;
-    const voiceCall = body.voiceCall as boolean | undefined;
-    const focusedTaskId = body.focusedTaskId as string | undefined;
-
-    if (!message) {
-      return c.json({ error: "message is required" }, 400);
+    const parsed = AiChatInput.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json(validationErrorBody(parsed.error), 400);
     }
+    const { message, voiceCall, focusedTaskId } = parsed.data;
 
     const providerSetting = services.storage.getAppSetting("ai_provider");
     if (!providerSetting?.value) {
@@ -364,9 +308,11 @@ export function aiRoutes(services: AppServices): Hono {
     const sessionId = decodeURIComponent(c.req.param("id"));
     const valid = isValidRouteId(sessionId, "chat session ID");
     if (!valid.ok) return c.json({ error: valid.error }, 400);
-    const body = await c.req.json();
-    const title = (body as { title: string }).title;
-    services.storage.renameChatSession(sessionId, title);
+    const parsed = AiSessionTitleInput.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json(validationErrorBody(parsed.error), 400);
+    }
+    services.storage.renameChatSession(sessionId, parsed.data.title);
     return c.json({ ok: true });
   });
 
@@ -456,12 +402,11 @@ export function aiRoutes(services: AppServices): Hono {
   // PUT /ai/memories/:id
   app.put("/memories/:id", async (c) => {
     const id = decodeURIComponent(c.req.param("id"));
-    const body = await c.req.json();
-    const { content, category } = body as {
-      content: string;
-      category: "preference" | "habit" | "context" | "instruction" | "pattern";
-    };
-    services.storage.updateAiMemory(id, content, category);
+    const parsed = AiMemoryUpdateInput.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json(validationErrorBody(parsed.error), 400);
+    }
+    applyAiMemoryUpdate(services.storage, id, parsed.data);
     return c.json({ ok: true });
   });
 

@@ -157,6 +157,20 @@ export function persistAiMemories(idx: MarkdownIndexes): void {
 
 // ── Load helpers (read from disk into indexes) ──
 
+function assertUniqueLoadedValue(
+  seen: Set<string>,
+  value: unknown,
+  description: string,
+): asserts value is string {
+  if (typeof value !== "string" || !value) {
+    throw new StorageError(`${description} must be a non-empty string`);
+  }
+  if (seen.has(value)) {
+    throw new StorageError(`${description} "${value}" already exists in Markdown files`);
+  }
+  seen.add(value);
+}
+
 export function loadTags(idx: MarkdownIndexes): void {
   const filePath = path.join(idx.basePath, "_tags.yaml");
   if (!fs.existsSync(filePath)) return;
@@ -164,7 +178,11 @@ export function loadTags(idx: MarkdownIndexes): void {
   const content = fs.readFileSync(filePath, "utf-8");
   const tags = YAML.parse(content);
   if (Array.isArray(tags)) {
+    const seenIds = new Set<string>();
+    const seenNames = new Set<string>();
     for (const tag of tags) {
+      assertUniqueLoadedValue(seenIds, tag.id, "Tag");
+      assertUniqueLoadedValue(seenNames, tag.name, "Tag name");
       idx.tagIndex.set(tag.id, tag as TagRow);
     }
   }
@@ -174,6 +192,8 @@ export function loadProjects(idx: MarkdownIndexes): void {
   const projectsDir = path.join(idx.basePath, "projects");
   if (!fs.existsSync(projectsDir)) return;
 
+  const seenIds = new Set<string>();
+  const seenNames = new Set<string>();
   const entries = fs.readdirSync(projectsDir, { withFileTypes: true });
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
@@ -183,9 +203,12 @@ export function loadProjects(idx: MarkdownIndexes): void {
 
     const content = fs.readFileSync(metaPath, "utf-8");
     const meta = YAML.parse(content);
+    const projectName = meta.name ?? entry.name; // prefer stored name, fall back to directory name
+    assertUniqueLoadedValue(seenIds, meta.id, "Project");
+    assertUniqueLoadedValue(seenNames, projectName, "Project name");
     const row: ProjectRow = {
       id: meta.id,
-      name: meta.name ?? entry.name, // prefer stored name, fall back to directory name
+      name: projectName,
       color: meta.color ?? "#3b82f6",
       icon: meta.icon ?? null,
       parentId: meta.parentId ?? null,
@@ -224,6 +247,9 @@ export function loadTasksFromDir(
     const { task, tagNames } = parseTaskFile(content, projectId);
 
     if (!task.id) continue; // Skip files without an ID
+    if (idx.taskIndex.has(task.id)) {
+      throw new StorageError(`Task "${task.id}" already exists in Markdown files`);
+    }
 
     idx.taskIndex.set(task.id, {
       row: { ...task, description: null },
@@ -319,7 +345,9 @@ export function loadTemplates(idx: MarkdownIndexes): void {
   const content = fs.readFileSync(filePath, "utf-8");
   const templates = YAML.parse(content);
   if (Array.isArray(templates)) {
+    const seenIds = new Set<string>();
     for (const t of templates) {
+      assertUniqueLoadedValue(seenIds, t.id, "Template");
       idx.templateIndex.set(t.id, t as TemplateRow);
     }
   }
@@ -332,7 +360,9 @@ export function loadSections(idx: MarkdownIndexes): void {
   const content = fs.readFileSync(filePath, "utf-8");
   const sections = YAML.parse(content);
   if (Array.isArray(sections)) {
+    const seenIds = new Set<string>();
     for (const s of sections) {
+      assertUniqueLoadedValue(seenIds, s.id, "Section");
       idx.sectionIndex.set(s.id, s as SectionRow);
     }
   }
@@ -345,7 +375,9 @@ export function loadDailyStatsFile(idx: MarkdownIndexes): void {
   const content = fs.readFileSync(filePath, "utf-8");
   const stats = YAML.parse(content);
   if (Array.isArray(stats)) {
+    const seenDates = new Set<string>();
     for (const s of stats) {
+      assertUniqueLoadedValue(seenDates, s.date, "Daily stat date");
       idx.dailyStatIndex.set(s.date, s as DailyStatRow);
     }
   }
@@ -384,6 +416,105 @@ export function loadTaskRelations(idx: MarkdownIndexes): void {
   }
 }
 
+export function validateLoadedIntegrity(idx: MarkdownIndexes): void {
+  for (const projectEntry of idx.projectIndex.values()) {
+    const { id, name, parentId } = projectEntry.row;
+    if (parentId && !idx.projectIndex.has(parentId)) {
+      throw new StorageError(`Parent project "${parentId}" not found for project "${id}"`);
+    }
+    const duplicateNames = Array.from(idx.projectIndex.values()).filter(
+      (entry) => entry.row.name === name,
+    );
+    if (duplicateNames.length > 1) {
+      throw new StorageError(`Project name "${name}" already exists`);
+    }
+  }
+
+  for (const template of idx.templateIndex.values()) {
+    if (template.projectId && !idx.projectIndex.has(template.projectId)) {
+      throw new StorageError(`Project "${template.projectId}" not found for template`);
+    }
+  }
+
+  for (const section of idx.sectionIndex.values()) {
+    if (!idx.projectIndex.has(section.projectId)) {
+      throw new StorageError(`Project "${section.projectId}" not found for section`);
+    }
+  }
+
+  for (const entry of idx.taskIndex.values()) {
+    const task = entry.row;
+    if (task.projectId && !idx.projectIndex.has(task.projectId)) {
+      throw new StorageError(`Project "${task.projectId}" not found for task "${task.id}"`);
+    }
+    if (task.parentId && !idx.taskIndex.has(task.parentId)) {
+      throw new StorageError(`Parent task "${task.parentId}" not found for task "${task.id}"`);
+    }
+    if (task.sectionId && !idx.sectionIndex.has(task.sectionId)) {
+      throw new StorageError(`Section "${task.sectionId}" not found for task "${task.id}"`);
+    }
+  }
+
+  for (const [taskId, tagIds] of idx.taskTagIndex) {
+    if (!idx.taskIndex.has(taskId)) {
+      throw new StorageError(`Task "${taskId}" not found for task tags`);
+    }
+    for (const tagId of tagIds) {
+      if (!idx.tagIndex.has(tagId)) {
+        throw new StorageError(`Tag "${tagId}" not found for task "${taskId}"`);
+      }
+    }
+  }
+
+  const commentIds = new Set<string>();
+  for (const [taskId, comments] of idx.taskCommentIndex) {
+    if (!idx.taskIndex.has(taskId)) {
+      throw new StorageError(`Task "${taskId}" not found for comments metadata`);
+    }
+    for (const comment of comments) {
+      if (comment.taskId !== taskId) {
+        throw new StorageError(
+          `Comment "${comment.id}" taskId does not match metadata task "${taskId}"`,
+        );
+      }
+      assertUniqueLoadedValue(commentIds, comment.id, "Task comment");
+    }
+  }
+  const activityIds = new Set<string>();
+  for (const [taskId, activities] of idx.taskActivityIndex) {
+    if (!idx.taskIndex.has(taskId)) {
+      throw new StorageError(`Task "${taskId}" not found for activity metadata`);
+    }
+    for (const activity of activities) {
+      if (activity.taskId !== taskId) {
+        throw new StorageError(
+          `Activity "${activity.id}" taskId does not match metadata task "${taskId}"`,
+        );
+      }
+      assertUniqueLoadedValue(activityIds, activity.id, "Task activity");
+    }
+  }
+
+  const relationKeys = new Set<string>();
+  for (const relation of idx.taskRelationList) {
+    if (typeof relation.taskId !== "string" || !idx.taskIndex.has(relation.taskId)) {
+      throw new StorageError(`Task "${String(relation.taskId)}" not found for relation`);
+    }
+    if (typeof relation.relatedTaskId !== "string" || !idx.taskIndex.has(relation.relatedTaskId)) {
+      throw new StorageError(
+        `Related task "${String(relation.relatedTaskId)}" not found for relation`,
+      );
+    }
+    const key = `${relation.taskId}\0${relation.relatedTaskId}`;
+    if (relationKeys.has(key)) {
+      throw new StorageError(
+        `Task relation "${relation.taskId}" -> "${relation.relatedTaskId}" already exists`,
+      );
+    }
+    relationKeys.add(key);
+  }
+}
+
 export function loadAiMemories(idx: MarkdownIndexes): void {
   const filePath = path.join(idx.basePath, "_ai_memories.json");
   if (!fs.existsSync(filePath)) return;
@@ -391,7 +522,9 @@ export function loadAiMemories(idx: MarkdownIndexes): void {
   const content = fs.readFileSync(filePath, "utf-8");
   const memories = JSON.parse(content);
   if (Array.isArray(memories)) {
+    const seenIds = new Set<string>();
     for (const m of memories) {
+      assertUniqueLoadedValue(seenIds, m.id, "AI memory");
       idx.aiMemoryIndex.set(m.id, m as AiMemoryRow);
     }
   }

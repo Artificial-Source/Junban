@@ -79,6 +79,51 @@ describe("SearchModal", () => {
     expect(screen.getByPlaceholderText("Search tasks...")).toBeTruthy();
   });
 
+  it("focuses the search input, traps focus, and restores focus on close", () => {
+    const opener = document.createElement("button");
+    opener.textContent = "Open search";
+    document.body.appendChild(opener);
+    opener.focus();
+
+    const { rerender } = render(
+      <SearchModal
+        isOpen={false}
+        onClose={onClose}
+        tasks={tasks}
+        projects={projects}
+        onSelectTask={onSelectTask}
+      />,
+    );
+
+    rerender(
+      <SearchModal
+        isOpen={true}
+        onClose={onClose}
+        tasks={tasks}
+        projects={projects}
+        onSelectTask={onSelectTask}
+      />,
+    );
+
+    const input = screen.getByPlaceholderText("Search tasks...");
+    expect(input.className).toContain("focus-visible:ring-2");
+    expect(document.activeElement).toBe(input);
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(input);
+
+    rerender(
+      <SearchModal
+        isOpen={false}
+        onClose={onClose}
+        tasks={tasks}
+        projects={projects}
+        onSelectTask={onSelectTask}
+      />,
+    );
+    expect(document.activeElement).toBe(opener);
+    opener.remove();
+  });
+
   it("shows no results initially (empty query)", () => {
     render(
       <SearchModal
@@ -111,6 +156,25 @@ describe("SearchModal", () => {
     expect(screen.getByText("Buy groceries")).toBeTruthy();
     expect(screen.getByText("Buy milk")).toBeTruthy();
     expect(screen.queryByText("Write report")).toBeNull();
+  });
+
+  it("labels and activates the clear search button", () => {
+    render(
+      <SearchModal
+        isOpen={true}
+        onClose={onClose}
+        tasks={tasks}
+        projects={projects}
+        onSelectTask={onSelectTask}
+      />,
+    );
+
+    const input = screen.getByPlaceholderText("Search tasks...") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "buy" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(input.value).toBe("");
+    expect(document.activeElement).toBe(input);
   });
 
   it("shows no results message when nothing matches", () => {

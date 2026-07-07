@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, type ReactNode } from "react";
 import { ErrorBoundary } from "../components/ErrorBoundary.js";
 import { Sidebar } from "../components/Sidebar.js";
 import { Breadcrumb, type BreadcrumbItem } from "../components/Breadcrumb.js";
@@ -187,6 +187,12 @@ export function AppLayout({
   appState,
   children,
 }: AppLayoutProps) {
+  const mainRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    mainRef.current?.focus({ preventScroll: true });
+  }, [currentView, selectedProjectId, selectedPluginViewId, selectedFilterId]);
+
   return (
     <div className="flex flex-col h-screen bg-surface text-on-surface pb-[--height-bottom-nav] md:pb-0">
       <a
@@ -228,8 +234,9 @@ export function AppLayout({
         </div>
         <main
           id="main-content"
+          ref={mainRef}
           tabIndex={-1}
-          className="flex-1 overflow-auto p-3 md:p-6 flex flex-col"
+          className="flex-1 overflow-auto p-3 md:p-6 flex flex-col focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset"
         >
           <div className="max-w-7xl w-full mx-auto flex-1 flex flex-col">
             {multiSelectedIds.size > 0 && (

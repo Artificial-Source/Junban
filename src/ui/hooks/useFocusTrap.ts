@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 
 const FOCUSABLE_SELECTOR =
-  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  'a[href]:not([tabindex="-1"]), button:not([disabled]):not([tabindex="-1"]), textarea:not([disabled]):not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), select:not([disabled]):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])';
 
 export function useFocusTrap(containerRef: React.RefObject<HTMLElement | null>, active: boolean) {
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -14,8 +14,10 @@ export function useFocusTrap(containerRef: React.RefObject<HTMLElement | null>, 
 
     // Focus the first focusable child
     const container = containerRef.current;
-    const firstFocusable = container.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
-    firstFocusable?.focus();
+    const initialFocusable =
+      container.querySelector<HTMLElement>("[data-autofocus]") ??
+      container.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+    initialFocusable?.focus();
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Tab") return;

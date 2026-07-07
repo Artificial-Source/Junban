@@ -66,4 +66,11 @@ describe("ChatHistory", () => {
     fireEvent.click(screen.getByText("Second Chat"));
     expect(defaultProps.onSwitchSession).toHaveBeenCalledWith("s2");
   });
+
+  it("keeps a visible focus indicator while renaming a session", () => {
+    render(<ChatHistory {...defaultProps} />);
+    fireEvent.click(screen.getAllByTitle("Rename")[0]);
+    const input = screen.getByDisplayValue("First Chat");
+    expect(input.className).toContain("focus-visible:ring-2");
+  });
 });

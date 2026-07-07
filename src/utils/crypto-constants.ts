@@ -1,1 +1,7 @@
-export const ENCRYPTED_VALUE_PREFIX = "enc:v1:";
+export const LEGACY_ENCRYPTED_VALUE_PREFIX = "enc:v1:";
+export const ENCRYPTED_VALUE_PREFIX = "enc:v2:";
+
+export const ENCRYPTED_VALUE_PREFIXES = [
+  LEGACY_ENCRYPTED_VALUE_PREFIX,
+  ENCRYPTED_VALUE_PREFIX,
+] as const;

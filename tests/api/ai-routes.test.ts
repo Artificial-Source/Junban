@@ -27,6 +27,69 @@ function makeServices() {
   };
 }
 
+describe("aiRoutes memory validation", () => {
+  it("rejects invalid AI memory categories before writing", async () => {
+    const services = {
+      ...makeServices(),
+      storage: {
+        ...makeServices().storage,
+        updateAiMemory: vi.fn(),
+      },
+    };
+    const app = makeApp(services);
+
+    const response = await app.request("http://localhost/memories/mem-1", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content: "Remember this", category: "server" }),
+    });
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({ error: "Validation failed" });
+    expect(services.storage.updateAiMemory).not.toHaveBeenCalled();
+  });
+
+  it("accepts valid AI memory categories", async () => {
+    const services = {
+      ...makeServices(),
+      storage: {
+        ...makeServices().storage,
+        updateAiMemory: vi.fn(),
+      },
+    };
+    const app = makeApp(services);
+
+    const response = await app.request("http://localhost/memories/mem-1", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content: "Remember this", category: "context" }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(services.storage.updateAiMemory).toHaveBeenCalledWith(
+      "mem-1",
+      "Remember this",
+      "context",
+    );
+  });
+});
+
+describe("aiRoutes chat validation", () => {
+  it("uses shared validation error body for invalid chat requests", async () => {
+    const services = makeServices();
+    const app = makeApp(services);
+
+    const response = await app.request("http://localhost/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: "" }),
+    });
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({ error: "Validation failed" });
+  });
+});
+
 describe("aiRoutes config baseUrl validation", () => {
   it("rejects unsafe baseUrl values before saving", async () => {
     const services = makeServices();

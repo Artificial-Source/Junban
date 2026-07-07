@@ -785,3 +785,7 @@ export default class ProjectOverviewPlugin {
 - Read the full [Plugin API Reference](API.md) for all methods and types
 - Browse the built-in Pomodoro plugin at `src/plugins/builtin/pomodoro/` for a production example
 - Browse the example plugin at `plugins/example-plugin/` for a comprehensive API demo
+
+## 9+ remediation notes
+
+Example community plugins should include a short trust note in their README: users should install only from trusted sources, review requested permissions, and understand that community plugins currently run as trusted local code.

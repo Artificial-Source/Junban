@@ -56,6 +56,12 @@
   .border-l-3 {
     border-left-width: 3px;
   }
+  .bg-accent.text-white {
+    color: var(--color-on-accent) !important;
+  }
+  .bg-warning.text-white {
+    color: var(--color-on-warning) !important;
+  }
   .scrollbar-hide {
     -ms-overflow-style: none;
     scrollbar-width: none;

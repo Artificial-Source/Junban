@@ -3,12 +3,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mockGetServices = vi.fn();
 const mockGetSecureSetting = vi.fn();
 const mockSetSecureSetting = vi.fn();
+const mockFetchAvailableModels = vi.fn();
+const mockLoadLMStudioModel = vi.fn();
 
 vi.mock("../../../src/ui/api/helpers.js", () => ({
   useDirectServices: () => true,
   BASE: "/api",
+  buildApiUrl: (path: string) => path,
   handleResponse: async (res: Response) => res.json(),
   handleVoidResponse: async () => {},
+  apiFetch: vi.fn(),
 }));
 
 vi.mock("../../../src/ui/api/direct-services.js", () => ({
@@ -20,13 +24,38 @@ vi.mock("../../../src/storage/encrypted-settings.js", () => ({
   setSecureSetting: (...args: unknown[]) => mockSetSecureSetting(...args),
 }));
 
-import { getAIConfig, updateAIConfig } from "../../../src/ui/api/ai.js";
+vi.mock("../../../src/ai/model-discovery.js", () => ({
+  fetchAvailableModels: (...args: unknown[]) => mockFetchAvailableModels(...args),
+  loadLMStudioModel: (...args: unknown[]) => mockLoadLMStudioModel(...args),
+}));
+
+import {
+  fetchModels,
+  getAIConfig,
+  loadModel,
+  sendChatMessage,
+  updateAIConfig,
+  updateAiMemory,
+} from "../../../src/ui/api/ai.js";
+
+async function readStreamText(stream: ReadableStream<Uint8Array> | null): Promise<string> {
+  expect(stream).not.toBeNull();
+  const reader = stream!.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) return text;
+    text += decoder.decode(value, { stream: true });
+  }
+}
 
 describe("ui/api/ai direct-services updateAIConfig", () => {
   const mockStorage = {
     getAppSetting: vi.fn(),
     setAppSetting: vi.fn(),
     deleteAppSetting: vi.fn(),
+    updateAiMemory: vi.fn(),
   };
   const mockSave = vi.fn();
   const mockClearSession = vi.fn();
@@ -36,6 +65,8 @@ describe("ui/api/ai direct-services updateAIConfig", () => {
     vi.clearAllMocks();
     mockGetSecureSetting.mockResolvedValue(null);
     mockSetSecureSetting.mockResolvedValue(undefined);
+    mockFetchAvailableModels.mockResolvedValue([]);
+    mockLoadLMStudioModel.mockResolvedValue(undefined);
     mockGetServices.mockResolvedValue({
       storage: mockStorage,
       save: mockSave,
@@ -123,6 +154,17 @@ describe("ui/api/ai direct-services updateAIConfig", () => {
     expect(mockSave).toHaveBeenCalledTimes(2);
   });
 
+  it("rejects invalid authType values before saving any partial config", async () => {
+    await expect(updateAIConfig({ provider: "anthropic", authType: "bearer" })).rejects.toThrow(
+      /Validation failed/,
+    );
+
+    expect(mockStorage.setAppSetting).not.toHaveBeenCalled();
+    expect(mockSetSecureSetting).not.toHaveBeenCalled();
+    expect(mockSave).not.toHaveBeenCalled();
+    expect(mockGetAIRuntime).not.toHaveBeenCalled();
+  });
+
   it("rejects unsafe baseUrl values before saving", async () => {
     await expect(
       updateAIConfig({ baseUrl: "http://169.254.169.254/latest/meta-data" }),
@@ -161,5 +203,70 @@ describe("ui/api/ai direct-services updateAIConfig", () => {
 
     expect(mockStorage.deleteAppSetting).toHaveBeenCalledWith("ai_base_url");
     expect(mockSave).toHaveBeenCalledTimes(2);
+  });
+
+  it("validates direct-service AI memory updates before writing", async () => {
+    await expect(updateAiMemory("memory-1", "", "preference")).rejects.toThrow("Validation failed");
+    await expect(updateAiMemory("memory-1", "remember this", "invalid" as any)).rejects.toThrow(
+      "Validation failed",
+    );
+
+    expect(mockStorage.updateAiMemory).not.toHaveBeenCalled();
+    expect(mockSave).not.toHaveBeenCalled();
+  });
+
+  it("uses the shared AI memory operation for direct-service updates", async () => {
+    await updateAiMemory("memory-1", "remember this", "preference");
+
+    expect(mockStorage.updateAiMemory).toHaveBeenCalledWith(
+      "memory-1",
+      "remember this",
+      "preference",
+    );
+    expect(mockSave).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns no models for invalid direct-service baseUrl overrides before discovery", async () => {
+    const models = await fetchModels("openai", "http://api.openai.com/v1");
+
+    expect(models).toEqual([]);
+    expect(mockFetchAvailableModels).not.toHaveBeenCalled();
+  });
+
+  it("returns no models when a stored direct-service baseUrl is no longer allowed", async () => {
+    mockStorage.getAppSetting.mockImplementation((key: string) => {
+      if (key === "ai_base_url") return { value: "http://api.openai.com/v1" };
+      return undefined;
+    });
+
+    const models = await fetchModels("openai");
+
+    expect(models).toEqual([]);
+    expect(mockFetchAvailableModels).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid direct-service model-load baseUrl overrides", async () => {
+    await expect(loadModel("lmstudio", "llama-3.1", "http://api.deepseek.com/v1")).rejects.toThrow(
+      "Invalid baseUrl",
+    );
+
+    expect(mockLoadLMStudioModel).not.toHaveBeenCalled();
+  });
+
+  it("returns a direct-service chat error before creating an executor for invalid stored baseUrl", async () => {
+    const createExecutor = vi.fn();
+    mockGetAIRuntime.mockResolvedValue({
+      aiProviderRegistry: { createExecutor },
+    });
+    mockStorage.getAppSetting.mockImplementation((key: string) => {
+      if (key === "ai_provider") return { value: "openai" };
+      if (key === "ai_base_url") return { value: "http://api.openai.com/v1" };
+      return undefined;
+    });
+
+    const text = await readStreamText(await sendChatMessage("hello"));
+
+    expect(text).toContain("Stored AI baseUrl is no longer allowed");
+    expect(createExecutor).not.toHaveBeenCalled();
   });
 });

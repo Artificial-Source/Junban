@@ -5,6 +5,7 @@ import { slugify } from "../markdown-utils.js";
 import { StorageError } from "../../core/errors.js";
 import type { ProjectRow, MutationResult, MarkdownIndexes } from "./types.js";
 import { OK, NOOP } from "./types.js";
+import { deleteSection } from "./metadata-ops.js";
 import { updateTask } from "./task-ops.js";
 
 export function listProjects(idx: MarkdownIndexes): ProjectRow[] {
@@ -24,11 +25,22 @@ export function getProjectByName(idx: MarkdownIndexes, name: string): ProjectRow
 }
 
 export function insertProject(idx: MarkdownIndexes, project: ProjectRow): MutationResult {
+  if (idx.projectIndex.has(project.id)) {
+    throw new StorageError(`Project "${project.id}" already exists`);
+  }
+  if (getProjectByName(idx, project.name).length > 0) {
+    throw new StorageError(`Project name "${project.name}" already exists`);
+  }
+  if (project.parentId && !idx.projectIndex.has(project.parentId)) {
+    throw new StorageError(`Parent project "${project.parentId}" not found`);
+  }
+
   const dirName = slugify(project.name) || project.id;
   const dirPath = path.join(idx.basePath, "projects", dirName);
 
   const meta: Record<string, unknown> = {
     id: project.id,
+    name: project.name,
     color: project.color,
     icon: project.icon,
     parentId: project.parentId,
@@ -58,6 +70,13 @@ export function updateProject(
   if (!entry) return NOOP;
 
   const newRow = { ...entry.row, ...data };
+  if (data.name && data.name !== entry.row.name && getProjectByName(idx, data.name).length > 0) {
+    throw new StorageError(`Project name "${data.name}" already exists`);
+  }
+  if (newRow.parentId && !idx.projectIndex.has(newRow.parentId)) {
+    throw new StorageError(`Parent project "${newRow.parentId}" not found`);
+  }
+
   const meta: Record<string, unknown> = {
     id: newRow.id,
     name: newRow.name,
@@ -87,10 +106,29 @@ export function deleteProject(idx: MarkdownIndexes, id: string): MutationResult 
   const entry = idx.projectIndex.get(id);
   if (!entry) return NOOP;
 
+  for (const template of idx.templateIndex.values()) {
+    if (template.projectId === id) {
+      throw new StorageError(`delete project ${id}: referenced by task template ${template.id}`);
+    }
+  }
+
+  // Mirror SQLite FK behavior: child projects and tasks are detached; project sections cascade.
+  for (const [projectId, projectEntry] of idx.projectIndex) {
+    if (projectEntry.row.parentId === id) {
+      updateProject(idx, projectId, { parentId: null });
+    }
+  }
+
+  for (const section of Array.from(idx.sectionIndex.values())) {
+    if (section.projectId === id) {
+      deleteSection(idx, section.id);
+    }
+  }
+
   // Move project tasks to inbox
   for (const [taskId, taskEntry] of idx.taskIndex) {
     if (taskEntry.row.projectId === id) {
-      updateTask(idx, taskId, { projectId: null });
+      updateTask(idx, taskId, { projectId: null, sectionId: null });
     }
   }
 

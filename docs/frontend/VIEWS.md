@@ -26,6 +26,10 @@ The view layer currently includes:
 - AI and plugin-owned view surfaces
 - lightweight utility views such as quick capture, which is created lazily in the Tauri shell when the global quick-capture shortcut is used
 
+## Localization readiness
+
+`src/ui/i18n/` provides the current lightweight localization foundation: message keys, `t()` lookups, `Intl` date/plural helpers, persisted locale selection, and a pseudo-locale for expansion testing. The migrated UI slices are mobile navigation (`BottomNavBar`) plus command/search placeholders and empty-state strings; new or substantially changed view-facing strings should either use this helper or record why they remain literal text until the broader catalog migration.
+
 ## Core Routed Views
 
 ### Inbox
@@ -230,7 +234,7 @@ Month navigation clamps to the last valid day in the target month when moving fr
 - The surrounding tab labels are intentionally product-facing: `AI`, `Voice`, `Extensions`, `Templates`, `Data`, and `About`.
 - First-run copy intentionally nudges users toward the `Minimal` preset, and `Templates` now sits later in the settings flow so it does not crowd the first-run essentials.
 - The `Data` tab includes storage information, per-device Server Connection controls for local-only vs remote Junban server mode, shared-backend/token warnings, and import/export tools.
-- The `About` tab includes app/version metadata, Tauri update controls, system info, and a saved Error Logs panel where users can copy captured diagnostics, app version, runtime, URL, and user-agent details for support/debugging. In Tauri the log is stored under app data; in browser mode it uses localStorage.
+- The `About` tab includes app/version metadata, Tauri update controls, system info, and a saved Error Logs panel where users can copy captured frontend errors plus backend diagnostics (storage/migration/auth/API events), app version, runtime, URL, and user-agent details for support/debugging. In Tauri the frontend error log is stored under app data; backend diagnostics are included from the shared diagnostics helper and browser/Tauri direct-services mode persists them in localStorage.
 - Updater check, install, and relaunch failures are recorded in the diagnostics log and displayed inline so packaged-app users can report the native updater error rather than a generic failure. Linux install failures also remind users that AppImage is the in-app update path while `.deb` and `.rpm` installs update manually through package-manager style flows.
 
 It is responsible for:
@@ -287,3 +291,8 @@ When editing views:
 - `docs/frontend/API_LAYER.md`
 - `docs/backend/PLUGINS.md`
 - `docs/guides/ARCHITECTURE.md`
+
+## 9+ remediation notes
+
+- Route changes focus the `#main-content` region in `AppLayout` with `preventScroll`, giving keyboard and assistive-technology users a stable route-change target.
+- Settings > Plugins labels community-plugin mode as trusted local code. Restricted mode remains the default for third-party plugins.

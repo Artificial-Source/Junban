@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking local API hardening:** local API access now requires a configured or generated runtime token in normal modes, and Hono/Vite API requests validate the `Host` header to reduce DNS-rebinding and unauthenticated loopback risk.
+  - LAN/self-hosted users who bind with `API_HOST=0.0.0.0` must set `API_TOKEN` and add expected LAN IPs, MagicDNS names, or reverse-proxy hostnames to `API_ALLOWED_HOSTS` or `API_ALLOWED_ORIGINS`.
+  - `API_ALLOW_UNAUTHENTICATED_LAN=true` is no longer accepted as an auth bypass.
+- **Breaking plugin-management hardening:** community plugins are trusted local code and remain disabled by default; enabling community-plugin mode now uses `POST /api/plugins/community-mode` instead of the generic settings write path.
+  - Direct plugin-management API clients must send `localConfirmation: "trusted-local-plugin"` when enabling trusted community-plugin mode, installing a community plugin, enabling/toggling a community plugin, or approving community-plugin permissions.
+  - Node `vm` restrictions are documented as accident-reduction only, not a hostile-code sandbox boundary.
+- Tightened Hono/Vite/API contract parity for malformed JSON, oversized request bodies, AI base URL validation, AI memory categories, community-mode request shape, voice routes, and representative project/tag/task import paths.
+- Allowed user-configured HTTPS AI base URLs for all built-in cloud provider default hosts while keeping cloud HTTP URLs, arbitrary domains, credentials, private addresses, and local-name hosts rejected.
+- Hardened stored-secret encryption with `enc:v2` protected key material (`JUNBAN_SECRET_KEY`, local key file, or browser-origin random material) while keeping legacy `enc:v1` secrets readable; re-save AI credentials to upgrade old envelopes.
+- Narrowed Tauri desktop exposure with an explicit CSP `connect-src` allowlist and AppData-scoped filesystem capability.
+- Hardened trusted-local plugin boundaries with DNS-aware network egress checks and runtime Zod validation for plugin task/project/tag API inputs.
+
+### Added
+
+- Added 9+ remediation planning/review standards, coverage gates, Playwright smoke coverage in CI, plugin trusted-local-mode tests, local API auth/Host tests, storage recovery/migration tests, theme contrast tests, i18n foundation tests, and route-contract regression tests.
+- Added sql.js/Tauri database recovery checks that validate final/tmp/backup candidates, quarantine invalid persisted databases, and refuse to overwrite corrupt data with an empty replacement.
+- Added durable storage/migration/plugin/auth diagnostics that persist across restarts and surface through `/api/health` plus Settings > About logs.
+
+### Fixed
+
+- Fixed PATCH schemas so update requests no longer materialize create-time defaults or reset unrelated task/project/template fields.
+- Guarded destructive test-reset endpoints so they are unavailable outside test/E2E modes.
+- Corrected SQLite foreign-key actions with migration `0010_equal_the_call`, added targeted indexes, and hardened native/web migration validation with post-migration foreign-key checks.
+- Made task/tag mutations atomic across SQLite/sql.js and improved Markdown rollback recovery so failed imports and interrupted restores do not leave orphaned tags or partial metadata.
+- Improved Markdown storage parity for recursive task deletion, relation and metadata persistence, tag/project cleanup, and task-template project delete behavior.
+- Fixed Vite dev plugin RPC parity for the built-in timeblocking plugin so `updateSlot` and `deleteSlot` behave like the Hono API route.
+- Improved modal/dialog focus management, route-change focus, mobile bottom-nav keyboard behavior, plugin safety dialog semantics, and theme contrast tokens.
+
 ## [1.0.19] — 2026-06-29
 
 ### Changed
@@ -156,3 +186,4 @@ First stable public release after extensive sprint work, broad test coverage, an
 [1.0.16]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.16
 [1.0.17]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.17
 [1.0.18]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.18
+[1.0.19]: https://github.com/Artificial-Source/Junban/releases/tag/v1.0.19

@@ -9,6 +9,7 @@ import { getServices } from "../direct-services.js";
 import type { AIChatMessage, ChatSessionInfo } from "./ai-types.js";
 import { deserializeChatMessages } from "../../../ai/message-utils.js";
 import { createLogger } from "../../../utils/logger.js";
+import { getStoredBaseUrl } from "../../../api/ai-contracts.js";
 import { getSecureSetting } from "../../../storage/encrypted-settings.js";
 
 const log = createLogger("ai-sessions");
@@ -76,7 +77,7 @@ export async function switchChatSession(sessionId: string): Promise<AIChatMessag
 
     const apiKey = await getSecureSetting(svc.storage, "ai_api_key");
     const modelSetting = svc.storage.getAppSetting("ai_model");
-    const baseUrlSetting = svc.storage.getAppSetting("ai_base_url");
+    const storedBaseUrl = getStoredBaseUrl(svc);
     const authTypeSetting = svc.storage.getAppSetting("ai_auth_type");
     const oauthToken = await getSecureSetting(svc.storage, "ai_oauth_token");
 
@@ -84,7 +85,7 @@ export async function switchChatSession(sessionId: string): Promise<AIChatMessag
       provider: providerSetting.value as string,
       apiKey: apiKey ?? undefined,
       model: modelSetting?.value,
-      baseUrl: baseUrlSetting?.value,
+      baseUrl: storedBaseUrl,
       authType: normalizeAuthType(authTypeSetting?.value),
       oauthToken: oauthToken ?? undefined,
     });

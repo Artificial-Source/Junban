@@ -117,6 +117,58 @@ describe("jsonSchemaToZod", () => {
     expect(shape.name.description).toBe("The user's name");
   });
 
+  it("converts nested arrays of objects without degrading them to strings", () => {
+    const shape = jsonSchemaToZod({
+      type: "object",
+      properties: {
+        tasks: {
+          type: "array",
+          minItems: 1,
+          maxItems: 2,
+          items: {
+            type: "object",
+            properties: {
+              title: { type: "string" },
+              priority: { type: "number", enum: [1, 2, 3, 4] },
+              tags: { type: "array", items: { type: "string" } },
+            },
+            required: ["title"],
+          },
+        },
+      },
+      required: ["tasks"],
+    });
+
+    const schema = z.object(shape);
+    expect(schema.safeParse({ tasks: [{ title: "A", priority: 1, tags: ["x"] }] }).success).toBe(
+      true,
+    );
+    expect(schema.safeParse({ tasks: ["A"] }).success).toBe(false);
+    expect(schema.safeParse({ tasks: [{ priority: 1 }] }).success).toBe(false);
+    expect(schema.safeParse({ tasks: [] }).success).toBe(false);
+  });
+
+  it("converts nested object properties", () => {
+    const shape = jsonSchemaToZod({
+      type: "object",
+      properties: {
+        changes: {
+          type: "object",
+          properties: {
+            status: { type: "string", enum: ["pending", "completed", "cancelled"] },
+          },
+          required: ["status"],
+        },
+      },
+      required: ["changes"],
+    });
+
+    const schema = z.object(shape);
+    expect(schema.safeParse({ changes: { status: "pending" } }).success).toBe(true);
+    expect(schema.safeParse({ changes: "pending" }).success).toBe(false);
+    expect(schema.safeParse({ changes: {} }).success).toBe(false);
+  });
+
   it("converts a real tool schema (create_task-like)", () => {
     const shape = jsonSchemaToZod({
       type: "object",

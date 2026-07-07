@@ -10,35 +10,11 @@ import {
   hasSettingsPermission,
   settingsPermissionError,
   validateApprovalPermissions,
+  validateLocalPluginConfirmation,
 } from "../plugins/route-policy.js";
-import {
-  expectRpcObject,
-  expectRpcOptionalString,
-  expectRpcString,
-  expectRpcStringArray,
-  validateTimeblockingRpcPayload,
-} from "../plugins/timeblocking-rpc-validation.js";
+import { executeTimeblockingRpc } from "../plugins/timeblocking-rpc.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-
-interface TimeblockingStoreRpcTarget {
-  listBlocks(date?: string): unknown;
-  listBlocksInRange(startDate: string, endDate: string): unknown;
-  listSlots(date?: string): unknown;
-  listSlotsInRange(startDate: string, endDate: string): unknown;
-  createBlock(input: Record<string, unknown>): Promise<unknown>;
-  updateBlock(id: string, updates: Record<string, unknown>): Promise<unknown>;
-  deleteBlock(id: string): Promise<unknown>;
-  createSlot(input: Record<string, unknown>): Promise<unknown>;
-  updateSlot(id: string, updates: Record<string, unknown>): Promise<unknown>;
-  deleteSlot(id: string): Promise<unknown>;
-  addTaskToSlot(slotId: string, taskId: string): Promise<unknown>;
-  reorderSlotTasks(slotId: string, taskIds: string[]): Promise<unknown>;
-}
-
-interface TimeblockingPluginInstance {
-  store?: TimeblockingStoreRpcTarget;
-}
 
 export function pluginRoutes(services: AppServices): Hono {
   const app = new Hono();
@@ -146,11 +122,42 @@ export function pluginRoutes(services: AppServices): Hono {
     }
   });
 
+  // POST /plugins/community-mode — enable/disable trusted community plugin mode.
+  app.post("/community-mode", async (c) => {
+    const body = await c.req.json();
+    if (
+      !body ||
+      typeof body !== "object" ||
+      typeof (body as { enabled?: unknown }).enabled !== "boolean"
+    ) {
+      return c.json({ error: "enabled must be a boolean" }, 400);
+    }
+    const enabled = (body as { enabled: boolean }).enabled;
+    if (enabled) {
+      const confirmation = validateLocalPluginConfirmation(
+        (body as { localConfirmation?: unknown }).localConfirmation,
+      );
+      if (!confirmation.ok) {
+        return c.json({ error: confirmation.error }, 403);
+      }
+    }
+    services.storage.setAppSetting("community_plugins_enabled", enabled ? "true" : "false");
+    return c.json({ ok: true, enabled });
+  });
+
   // POST /plugins/install
   app.post("/install", async (c) => {
     await ensurePlugins();
     const body = await c.req.json();
-    const { pluginId, downloadUrl } = body as { pluginId: string; downloadUrl: string };
+    const { pluginId, downloadUrl, localConfirmation } = body as {
+      pluginId: string;
+      downloadUrl: string;
+      localConfirmation?: unknown;
+    };
+    const confirmation = validateLocalPluginConfirmation(localConfirmation);
+    if (!confirmation.ok) {
+      return c.json({ success: false, error: confirmation.error }, 403);
+    }
 
     try {
       validateOutboundNetworkUrl(downloadUrl, {
@@ -191,159 +198,11 @@ export function pluginRoutes(services: AppServices): Hono {
   // POST /plugins/timeblocking/rpc — RPC bridge for timeblocking plugin store
   app.post("/timeblocking/rpc", async (c) => {
     await ensurePlugins();
-    const payloadValidation = validateTimeblockingRpcPayload(await c.req.json());
-    if (!payloadValidation.ok) {
-      return c.json({ error: payloadValidation.error }, 400);
+    const rpcResult = await executeTimeblockingRpc(services, await c.req.json());
+    if (!rpcResult.ok) {
+      return c.json({ error: rpcResult.error }, rpcResult.status as 400 | 403 | 404 | 500);
     }
-    const { method, args } = payloadValidation.value;
-
-    const plugin = services.pluginLoader.getAll().find((p) => p.manifest.id === "timeblocking");
-    if (!plugin || !plugin.enabled) {
-      return c.json({ error: "Timeblocking plugin not loaded" }, 404);
-    }
-
-    const instance = plugin.instance as TimeblockingPluginInstance;
-    const store = instance?.store;
-    if (!store) {
-      return c.json({ error: "Timeblocking store not available" }, 500);
-    }
-
-    let result: unknown;
-    switch (method) {
-      case "listBlocks": {
-        const date = expectRpcOptionalString(args, 0, "date");
-        if (!date.ok) return c.json({ error: date.error }, 400);
-        result = store.listBlocks(date.value);
-        break;
-      }
-      case "listBlocksInRange": {
-        const start = expectRpcString(args, 0, "startDate");
-        if (!start.ok) return c.json({ error: start.error }, 400);
-        const end = expectRpcString(args, 1, "endDate");
-        if (!end.ok) return c.json({ error: end.error }, 400);
-        result = store.listBlocksInRange(start.value, end.value);
-        break;
-      }
-      case "listSlots": {
-        const date = expectRpcOptionalString(args, 0, "date");
-        if (!date.ok) return c.json({ error: date.error }, 400);
-        result = store.listSlots(date.value);
-        break;
-      }
-      case "listSlotsInRange": {
-        const start = expectRpcString(args, 0, "startDate");
-        if (!start.ok) return c.json({ error: start.error }, 400);
-        const end = expectRpcString(args, 1, "endDate");
-        if (!end.ok) return c.json({ error: end.error }, 400);
-        result = store.listSlotsInRange(start.value, end.value);
-        break;
-      }
-      case "createBlock": {
-        const input = expectRpcObject(args, 0, "block input");
-        if (!input.ok) return c.json({ error: input.error }, 400);
-        result = await store.createBlock(input.value);
-        break;
-      }
-      case "updateBlock": {
-        const id = expectRpcString(args, 0, "blockId");
-        if (!id.ok) return c.json({ error: id.error }, 400);
-        const updates = expectRpcObject(args, 1, "block updates");
-        if (!updates.ok) return c.json({ error: updates.error }, 400);
-        result = await store.updateBlock(id.value, updates.value);
-        break;
-      }
-      case "deleteBlock": {
-        const id = expectRpcString(args, 0, "blockId");
-        if (!id.ok) return c.json({ error: id.error }, 400);
-        result = await store.deleteBlock(id.value);
-        break;
-      }
-      case "createSlot": {
-        const input = expectRpcObject(args, 0, "slot input");
-        if (!input.ok) return c.json({ error: input.error }, 400);
-        result = await store.createSlot(input.value);
-        break;
-      }
-      case "updateSlot": {
-        const id = expectRpcString(args, 0, "slotId");
-        if (!id.ok) return c.json({ error: id.error }, 400);
-        const updates = expectRpcObject(args, 1, "slot updates");
-        if (!updates.ok) return c.json({ error: updates.error }, 400);
-        result = await store.updateSlot(id.value, updates.value);
-        break;
-      }
-      case "deleteSlot": {
-        const id = expectRpcString(args, 0, "slotId");
-        if (!id.ok) return c.json({ error: id.error }, 400);
-        result = await store.deleteSlot(id.value);
-        break;
-      }
-      case "addTaskToSlot": {
-        const slotId = expectRpcString(args, 0, "slotId");
-        if (!slotId.ok) return c.json({ error: slotId.error }, 400);
-        const taskId = expectRpcString(args, 1, "taskId");
-        if (!taskId.ok) return c.json({ error: taskId.error }, 400);
-        result = await store.addTaskToSlot(slotId.value, taskId.value);
-        break;
-      }
-      case "reorderSlotTasks": {
-        const slotId = expectRpcString(args, 0, "slotId");
-        if (!slotId.ok) return c.json({ error: slotId.error }, 400);
-        const taskIds = expectRpcStringArray(args, 1, "taskIds");
-        if (!taskIds.ok) return c.json({ error: taskIds.error }, 400);
-        result = await store.reorderSlotTasks(slotId.value, taskIds.value);
-        break;
-      }
-      case "getSettings": {
-        if (!hasSettingsPermission(plugin.manifest.permissions)) {
-          return c.json(
-            {
-              error: settingsPermissionError(plugin.manifest.id),
-            },
-            403,
-          );
-        }
-        const key = expectRpcString(args, 0, "settingKey");
-        if (!key.ok) return c.json({ error: key.error }, 400);
-        const definitions = plugin.manifest.settings ?? [];
-        const val = services.settingsManager.get(plugin.manifest.id, key.value, definitions);
-        result = val;
-        break;
-      }
-      case "setSettings": {
-        if (!hasSettingsPermission(plugin.manifest.permissions)) {
-          return c.json(
-            {
-              error: settingsPermissionError(plugin.manifest.id),
-            },
-            403,
-          );
-        }
-        const sKey = expectRpcString(args, 0, "settingKey");
-        if (!sKey.ok) return c.json({ error: sKey.error }, 400);
-        if (args[1] === undefined) {
-          return c.json({ error: "settingValue (args[1]) is required" }, 400);
-        }
-        const definitions = plugin.manifest.settings ?? [];
-        await services.settingsManager.setSetting(
-          plugin.manifest.id,
-          sKey.value,
-          args[1],
-          definitions,
-        );
-        result = { ok: true };
-        break;
-      }
-      case "listTasks": {
-        const tasks = await services.taskService.list();
-        result = tasks;
-        break;
-      }
-      default:
-        return c.json({ error: `Unknown method: ${method}` }, 400);
-    }
-
-    return c.json({ result: result ?? null });
+    return c.json({ result: rpcResult.result });
   });
 
   // GET /plugins — list all discovered plugins
@@ -376,7 +235,16 @@ export function pluginRoutes(services: AppServices): Hono {
     }
 
     const body = await c.req.json();
-    const { permissions } = body as { permissions: string[] };
+    const { permissions, localConfirmation } = body as {
+      permissions: string[];
+      localConfirmation?: unknown;
+    };
+    if (plugin && !plugin.builtin) {
+      const confirmation = validateLocalPluginConfirmation(localConfirmation);
+      if (!confirmation.ok) {
+        return c.json({ error: confirmation.error }, 403);
+      }
+    }
     const validation = validateApprovalPermissions(permissions);
     if (!validation.ok) {
       return c.json({ error: validation.error }, 400);
@@ -474,9 +342,23 @@ export function pluginRoutes(services: AppServices): Hono {
       return c.json({ error: "Plugin not found" }, 404);
     }
 
+    let body: Record<string, unknown> = {};
+    if (!plugin.enabled && !plugin.builtin) {
+      const text = await c.req.text();
+      body = text.trim() ? (JSON.parse(text) as Record<string, unknown>) : {};
+    }
+
     // Block enabling community plugins when restricted mode is on
     if (!plugin.enabled && !plugin.builtin && !areCommunityPluginsEnabled(services.storage)) {
       return c.json({ error: COMMUNITY_PLUGINS_DISABLED_ERROR }, 403);
+    }
+    if (!plugin.enabled && !plugin.builtin) {
+      const confirmation = validateLocalPluginConfirmation(
+        (body as { localConfirmation?: unknown }).localConfirmation,
+      );
+      if (!confirmation.ok) {
+        return c.json({ error: confirmation.error }, 403);
+      }
     }
 
     if (plugin.enabled) {

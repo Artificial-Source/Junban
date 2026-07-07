@@ -14,6 +14,7 @@ This is the canonical documentation entry point for Junban contributors and AI a
 | Understand performance     | [`guides/PERFORMANCE.md`](guides/PERFORMANCE.md)   |
 | Check roadmap and status   | [`planning/ROADMAP.md`](planning/ROADMAP.md)       |
 | Review security model      | [`guides/SECURITY.md`](guides/SECURITY.md)         |
+| Plan non-trivial changes   | [`../PLANS.md`](../PLANS.md)                       |
 
 ## Structure
 
@@ -27,6 +28,10 @@ docs/
 └── planning/        Public roadmap and project status
 ```
 
+## Audit and Planning Artifacts
+
+The 9+ closure effort also keeps root-level audit inputs (`CODEBASE_AUDIT.md`, `CODEX_GOALS_9_PLUS_MATRIX.md`, `CODEX_9_PLUS_GOAL_INSTRUCTIONS.md`, and `CODEX_9_PLUS_RECHECK_GOAL_INSTRUCTIONS.md`) plus live plans under `goals/`. Treat them as project planning artifacts, not canonical product/user documentation.
+
 ## Ownership Map
 
 | If you change...                                | You must update...                                                              |
@@ -37,6 +42,7 @@ docs/
 | `src/ui/hooks/**`                               | `docs/frontend/HOOKS.md`                                                        |
 | `src/ui/shortcuts.ts`, shortcut hooks/settings  | `docs/frontend/SHORTCUTS.md`                                                    |
 | `src/ui/themes/**` or design tokens             | `docs/frontend/THEMES.md`                                                       |
+| `src/ui/i18n/**`                                | `docs/frontend/VIEWS.md`, `docs/frontend/COMPONENTS.md`                         |
 | `src/ui/api/**`                                 | `docs/frontend/API_LAYER.md`                                                    |
 | `src/core/**`                                   | `docs/backend/CORE.md`                                                          |
 | `src/utils/**`, `src/config/**`                 | `docs/backend/UTILS.md`                                                         |

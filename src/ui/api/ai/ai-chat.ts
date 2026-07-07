@@ -7,6 +7,7 @@ import {
 } from "../helpers.js";
 import { getServices } from "../direct-services.js";
 import type { AIChatMessage } from "./ai-types.js";
+import { getStoredBaseUrl } from "../../../api/ai-contracts.js";
 import { getSecureSetting } from "../../../storage/encrypted-settings.js";
 
 function normalizeAuthType(value: string | undefined): "api-key" | "oauth" | undefined {
@@ -40,7 +41,7 @@ export async function sendChatMessage(
       const { gatherContext } = await import("../../../ai/chat.js");
       const apiKey = await getSecureSetting(svc.storage, "ai_api_key");
       const modelSetting = svc.storage.getAppSetting("ai_model");
-      const baseUrlSetting = svc.storage.getAppSetting("ai_base_url");
+      const storedBaseUrl = getStoredBaseUrl(svc);
       const authTypeSetting = svc.storage.getAppSetting("ai_auth_type");
       const oauthToken = await getSecureSetting(svc.storage, "ai_oauth_token");
 
@@ -48,7 +49,7 @@ export async function sendChatMessage(
         provider: providerSetting.value as string,
         apiKey: apiKey ?? undefined,
         model: modelSetting?.value,
-        baseUrl: baseUrlSetting?.value,
+        baseUrl: storedBaseUrl,
         authType: normalizeAuthType(authTypeSetting?.value),
         oauthToken: oauthToken ?? undefined,
       });
@@ -133,7 +134,7 @@ export async function getChatMessages(): Promise<AIChatMessage[]> {
         if (providerSetting?.value) {
           const apiKey = await getSecureSetting(svc.storage, "ai_api_key");
           const modelSetting = svc.storage.getAppSetting("ai_model");
-          const baseUrlSetting = svc.storage.getAppSetting("ai_base_url");
+          const storedBaseUrl = getStoredBaseUrl(svc);
           const authTypeSetting = svc.storage.getAppSetting("ai_auth_type");
           const oauthToken = await getSecureSetting(svc.storage, "ai_oauth_token");
 
@@ -141,7 +142,7 @@ export async function getChatMessages(): Promise<AIChatMessage[]> {
             provider: providerSetting.value as string,
             apiKey: apiKey ?? undefined,
             model: modelSetting?.value,
-            baseUrl: baseUrlSetting?.value,
+            baseUrl: storedBaseUrl,
             authType: normalizeAuthType(authTypeSetting?.value),
             oauthToken: oauthToken ?? undefined,
           });

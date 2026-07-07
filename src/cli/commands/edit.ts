@@ -15,7 +15,14 @@ export async function editTask(id: string, options: EditOptions, services: AppSe
   const updates: UpdateTaskInput = {};
 
   if (options.title) updates.title = options.title;
-  if (options.priority) updates.priority = parseInt(options.priority, 10);
+  if (options.priority) {
+    const priority = Number(options.priority);
+    if (!Number.isInteger(priority) || priority < 1 || priority > 4) {
+      console.error("Priority must be an integer from 1 to 4.");
+      process.exit(1);
+    }
+    updates.priority = priority;
+  }
   if (options.description) updates.description = options.description;
 
   if (options.due) {

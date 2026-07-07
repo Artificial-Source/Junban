@@ -58,7 +58,7 @@ plugins/my-plugin/
 
 ### Runtime Isolation (Community Plugins)
 
-Community plugins run in a restricted VM context. Treat community plugin code as trusted unless you have reviewed it; the current VM restrictions are not a substitute for OS-level isolation.
+Community plugins run as trusted local code inside a restricted VM context. The VM restrictions reduce accidental access to host APIs, but they are not a sandbox for hostile code and are not a substitute for OS/process isolation. Install and enable only plugins whose source and distribution path you trust.
 
 What this means for plugin authors:
 
@@ -70,6 +70,8 @@ What this means for plugin authors:
 - Use JavaScript module files at runtime (`.js`, `.mjs`, `.cjs`).
 
 All supported capabilities should go through `this.app` (permission-gated Plugin API).
+
+Programmatic plugin installation and permission approval are local trusted-code actions. Clients that call the plugin API directly must send `localConfirmation: "trusted-local-plugin"` when installing a community plugin, enabling/toggling community plugin mode, or approving community-plugin permissions. The marker is an acknowledgement guardrail in addition to local API authentication; it is not a sandbox boundary.
 
 ### Entry File
 
@@ -676,6 +678,7 @@ Wraps the standard `fetch()` API. All requests are logged.
 Security policy for `network.fetch()`:
 
 - Allowed schemes: `http:` and `https:` only.
+- Hostnames are DNS-resolved and every returned address is checked before the request is issued; Node runtime requests are pinned to a validated address to reduce DNS-rebinding risk.
 - Blocked targets: localhost/internal/private destinations, including:
   - `localhost`, `*.localhost`, `127.0.0.0/8`, `::1`
   - `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`
@@ -686,6 +689,7 @@ Security policy for `network.fetch()`:
 
 `network.fetch()` is intended for calling external services. It is not a supported path for reaching the local machine, metadata endpoints, or private networks.
 - Blocked requests throw a clear error and are not sent.
+- Plugin task/project/tag write payloads are runtime-validated against the same schemas used by Junban core and API routes; malformed values fail before any write.
 
 ## 12. AI
 
@@ -812,3 +816,7 @@ Plugins can check the version at runtime:
 console.log(this.app.meta.version);   // "2.0.0"
 console.log(this.app.meta.stability); // "stable"
 ```
+
+## 9+ remediation notes
+
+Plugin API permissions gate Junban-provided capabilities, but they are not a substitute for process isolation. Plugin authors should treat declared permissions as a user-facing contract and must not attempt to bypass Junban APIs with host/runtime escape techniques.

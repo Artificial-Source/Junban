@@ -40,6 +40,7 @@ const envSchema = z.object({
   API_HOST: z.string().trim().min(1).default("127.0.0.1"),
   API_PORT: z.coerce.number().int().min(1).max(65535).default(4822),
   API_ALLOWED_ORIGINS: z.string().default(""),
+  API_ALLOWED_HOSTS: z.string().default(""),
   API_TOKEN: optionalSecretSchema,
   API_ALLOW_UNAUTHENTICATED_LAN: booleanStringSchema,
   API_SERVE_FRONTEND: booleanStringSchema,

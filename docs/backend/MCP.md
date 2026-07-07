@@ -109,8 +109,8 @@ const today = await client.readResource({ uri: "junban://tasks/today" });
 
 ### `schema-converter.ts`
 
-**Path:** `src/mcp/schema-converter.ts`
-**Purpose:** Converts JSON Schema objects (as used by `ToolDefinition.parameters`) to Zod raw shapes for `McpServer.registerTool()`. Handles the subset used by our tools: string, number, integer, boolean, array (of strings), enum, required, description.
+**Path:** `src/mcp/schema-converter.ts` (re-export shim) and `src/utils/json-schema-to-zod.ts` (implementation)
+**Purpose:** Converts JSON Schema objects (as used by `ToolDefinition.parameters`) to Zod raw shapes for `McpServer.registerTool()`. The shared converter recursively handles nested objects, arrays of objects, arrays of scalars, enums, required/optional fields, descriptions, and common string/number bounds used by Junban tools.
 **Key Exports:**
 
 - `jsonSchemaToZod(schema)` — returns `Record<string, z.ZodTypeAny>`
@@ -199,12 +199,12 @@ Tool execution errors are caught and returned as MCP error content:
 
 Tests use `InMemoryTransport` from the MCP SDK to create a linked server/client pair without stdio.
 
-| Test File                            | Tests | What's Covered                                                                                   |
-| ------------------------------------ | ----- | ------------------------------------------------------------------------------------------------ |
-| `tests/mcp/schema-converter.test.ts` | 12    | JSON Schema → Zod: string, number, integer, boolean, array, enum, required/optional, description |
-| `tests/mcp/tools.test.ts`            | 7     | Tool listing, create/complete/query tasks via MCP, project CRUD, error handling                  |
-| `tests/mcp/resources.test.ts`        | 14    | All 6 static resources + 2 templates, empty/populated data, not-found errors                     |
-| `tests/mcp/prompts.test.ts`          | 7     | All 3 prompts, argument handling, defaults, well-formed messages                                 |
+| Test File                            | What's Covered                                                                                                      |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `tests/mcp/schema-converter.test.ts` | JSON Schema → Zod for scalar fields, nested objects, arrays of objects, enums, required/optional fields, and bounds |
+| `tests/mcp/tools.test.ts`            | Tool listing, create/complete/query tasks via MCP, project CRUD, error handling                                     |
+| `tests/mcp/resources.test.ts`        | Static resources and dynamic templates, empty/populated data, not-found errors                                      |
+| `tests/mcp/prompts.test.ts`          | Prompt listing, argument handling, defaults, well-formed messages                                                   |
 
 ---
 
@@ -214,8 +214,12 @@ Tests use `InMemoryTransport` from the MCP SDK to create a linked server/client 
 
 2. **Same bootstrap**: The MCP server calls the same `bootstrap()` as the CLI, sharing identical service wiring.
 
-3. **JSON Schema → Zod bridge**: The existing tools define parameters as JSON Schema objects (for LLM providers). The MCP SDK expects Zod shapes. `schema-converter.ts` bridges the gap for the subset of JSON Schema our tools use.
+3. **JSON Schema → Zod bridge**: The existing tools define parameters as JSON Schema objects (for LLM providers). The MCP SDK expects Zod shapes. `src/utils/json-schema-to-zod.ts` is the shared recursive converter, and `src/mcp/schema-converter.ts` re-exports it for MCP ownership compatibility.
 
 4. **stdio transport**: Standard for local MCP servers. Claude Desktop, the MCP CLI inspector, and custom agents all support stdio.
 
 5. **Console redirection**: MCP stdio requires only JSON-RPC on stdout. All console output is redirected to stderr so logging doesn't corrupt the protocol stream.
+
+## 9+ remediation notes
+
+- MCP tool input schemas are converted from JSON Schema recursively. Nested objects, arrays of objects, required fields, enums, bounds, nullable types, and descriptions are preserved so bulk tool contracts are not degraded to strings.

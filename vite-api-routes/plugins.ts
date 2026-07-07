@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ViteDevServer } from "vite";
 import type { GetServices } from "./types.js";
-import { parseBody } from "./types.js";
+import { getBodyParseErrorStatus, parseBody } from "./types.js";
 import { ValidationError } from "../src/core/errors.js";
 import { validateOutboundNetworkUrl } from "../src/plugins/network-policy.js";
 import {
@@ -11,19 +11,16 @@ import {
   hasSettingsPermission,
   settingsPermissionError,
   validateApprovalPermissions,
+  validateLocalPluginConfirmation,
 } from "../src/plugins/route-policy.js";
-import {
-  expectRpcObject,
-  expectRpcOptionalString,
-  expectRpcString,
-  expectRpcStringArray,
-  validateTimeblockingRpcPayload,
-} from "../src/plugins/timeblocking-rpc-validation.js";
+import { executeTimeblockingRpc } from "../src/plugins/timeblocking-rpc.js";
 
 // Plugin initialization lock — shared across all plugin routes
 let pluginInitPromise: Promise<void> | null = null;
 
 function statusFromError(message: string, err: unknown): number {
+  const bodyStatus = getBodyParseErrorStatus(err);
+  if (bodyStatus) return bodyStatus;
   if (message.includes("Invalid JSON") || err instanceof ValidationError) {
     return 400;
   }
@@ -74,7 +71,7 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
       res.end(JSON.stringify(plugins));
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Internal server error";
-      res.statusCode = 500;
+      res.statusCode = getBodyParseErrorStatus(err) ?? 500;
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ error: message }));
     }
@@ -99,7 +96,19 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
         }
 
         const body = await parseBody(req);
-        const { permissions } = body as { permissions: string[] };
+        const { permissions, localConfirmation } = body as {
+          permissions: string[];
+          localConfirmation?: unknown;
+        };
+        if (plugin && !plugin.builtin) {
+          const confirmation = validateLocalPluginConfirmation(localConfirmation);
+          if (!confirmation.ok) {
+            res.statusCode = 403;
+            res.setHeader("Content-Type", "application/json");
+            res.end(JSON.stringify({ error: confirmation.error }));
+            return;
+          }
+        }
         const validation = validateApprovalPermissions(permissions);
         if (!validation.ok) {
           res.statusCode = 400;
@@ -138,7 +147,7 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
       next();
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Internal server error";
-      res.statusCode = message.includes("Invalid JSON") ? 400 : 500;
+      res.statusCode = getBodyParseErrorStatus(err) ?? 500;
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ error: message }));
     }
@@ -229,7 +238,7 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
       res.end(JSON.stringify(commands));
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Internal server error";
-      res.statusCode = message.includes("Invalid JSON") ? 400 : 500;
+      res.statusCode = getBodyParseErrorStatus(err) ?? 500;
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ error: message }));
     }
@@ -271,7 +280,7 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
       res.end(JSON.stringify(items));
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Internal server error";
-      res.statusCode = message.includes("Invalid JSON") ? 400 : 500;
+      res.statusCode = getBodyParseErrorStatus(err) ?? 500;
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ error: message }));
     }
@@ -328,7 +337,7 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
       res.end(JSON.stringify(panels));
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Internal server error";
-      res.statusCode = message.includes("Invalid JSON") ? 400 : 500;
+      res.statusCode = getBodyParseErrorStatus(err) ?? 500;
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ error: message }));
     }
@@ -365,7 +374,7 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
       res.end(JSON.stringify(views));
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Internal server error";
-      res.statusCode = message.includes("Invalid JSON") ? 400 : 500;
+      res.statusCode = getBodyParseErrorStatus(err) ?? 500;
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ error: message }));
     }
@@ -378,262 +387,12 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
     try {
       const svc = await getServices();
       await ensurePlugins();
-      const payloadValidation = validateTimeblockingRpcPayload(await parseBody(req));
-      if (!payloadValidation.ok) {
-        res.statusCode = 400;
-        res.setHeader("Content-Type", "application/json");
-        res.end(JSON.stringify({ error: payloadValidation.error }));
-        return;
-      }
-      const { method, args } = payloadValidation.value;
-
-      // Get the timeblocking plugin instance
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const plugin = svc.pluginLoader.getAll().find((p: any) => p.manifest.id === "timeblocking");
-      if (!plugin || !plugin.enabled) {
-        res.statusCode = 404;
-        res.setHeader("Content-Type", "application/json");
-        res.end(JSON.stringify({ error: "Timeblocking plugin not loaded" }));
-        return;
-      }
-
-      // Access the store from the plugin instance
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const instance = plugin.instance as any;
-      const store = instance?.store;
-      if (!store) {
-        res.statusCode = 500;
-        res.setHeader("Content-Type", "application/json");
-        res.end(JSON.stringify({ error: "Timeblocking store not available" }));
-        return;
-      }
-
-      // Route method calls
-      let result: unknown;
-      switch (method) {
-        case "listBlocks": {
-          const date = expectRpcOptionalString(args, 0, "date");
-          if (!date.ok) {
-            res.statusCode = 400;
-            res.setHeader("Content-Type", "application/json");
-            res.end(JSON.stringify({ error: date.error }));
-            return;
-          }
-
-          result = store.listBlocks(date.value);
-          break;
-        }
-        case "listBlocksInRange": {
-          const start = expectRpcString(args, 0, "startDate");
-          if (!start.ok) {
-            res.statusCode = 400;
-            res.setHeader("Content-Type", "application/json");
-            res.end(JSON.stringify({ error: start.error }));
-            return;
-          }
-
-          const end = expectRpcString(args, 1, "endDate");
-          if (!end.ok) {
-            res.statusCode = 400;
-            res.setHeader("Content-Type", "application/json");
-            res.end(JSON.stringify({ error: end.error }));
-            return;
-          }
-
-          result = store.listBlocksInRange(start.value, end.value);
-          break;
-        }
-        case "listSlots": {
-          const date = expectRpcOptionalString(args, 0, "date");
-          if (!date.ok) {
-            res.statusCode = 400;
-            res.setHeader("Content-Type", "application/json");
-            res.end(JSON.stringify({ error: date.error }));
-            return;
-          }
-
-          result = store.listSlots(date.value);
-          break;
-        }
-        case "listSlotsInRange": {
-          const start = expectRpcString(args, 0, "startDate");
-          if (!start.ok) {
-            res.statusCode = 400;
-            res.setHeader("Content-Type", "application/json");
-            res.end(JSON.stringify({ error: start.error }));
-            return;
-          }
-
-          const end = expectRpcString(args, 1, "endDate");
-          if (!end.ok) {
-            res.statusCode = 400;
-            res.setHeader("Content-Type", "application/json");
-            res.end(JSON.stringify({ error: end.error }));
-            return;
-          }
-
-          result = store.listSlotsInRange(start.value, end.value);
-          break;
-        }
-        case "createBlock": {
-          const input = expectRpcObject(args, 0, "block input");
-          if (!input.ok) {
-            res.statusCode = 400;
-            res.setHeader("Content-Type", "application/json");
-            res.end(JSON.stringify({ error: input.error }));
-            return;
-          }
-
-          result = await store.createBlock(input.value);
-          break;
-        }
-        case "updateBlock": {
-          const id = expectRpcString(args, 0, "blockId");
-          if (!id.ok) {
-            res.statusCode = 400;
-            res.setHeader("Content-Type", "application/json");
-            res.end(JSON.stringify({ error: id.error }));
-            return;
-          }
-
-          const updates = expectRpcObject(args, 1, "block updates");
-          if (!updates.ok) {
-            res.statusCode = 400;
-            res.setHeader("Content-Type", "application/json");
-            res.end(JSON.stringify({ error: updates.error }));
-            return;
-          }
-
-          result = await store.updateBlock(id.value, updates.value);
-          break;
-        }
-        case "deleteBlock": {
-          const id = expectRpcString(args, 0, "blockId");
-          if (!id.ok) {
-            res.statusCode = 400;
-            res.setHeader("Content-Type", "application/json");
-            res.end(JSON.stringify({ error: id.error }));
-            return;
-          }
-
-          result = await store.deleteBlock(id.value);
-          break;
-        }
-        case "createSlot": {
-          const input = expectRpcObject(args, 0, "slot input");
-          if (!input.ok) {
-            res.statusCode = 400;
-            res.setHeader("Content-Type", "application/json");
-            res.end(JSON.stringify({ error: input.error }));
-            return;
-          }
-
-          result = await store.createSlot(input.value);
-          break;
-        }
-        case "addTaskToSlot": {
-          const slotId = expectRpcString(args, 0, "slotId");
-          if (!slotId.ok) {
-            res.statusCode = 400;
-            res.setHeader("Content-Type", "application/json");
-            res.end(JSON.stringify({ error: slotId.error }));
-            return;
-          }
-
-          const taskId = expectRpcString(args, 1, "taskId");
-          if (!taskId.ok) {
-            res.statusCode = 400;
-            res.setHeader("Content-Type", "application/json");
-            res.end(JSON.stringify({ error: taskId.error }));
-            return;
-          }
-
-          result = await store.addTaskToSlot(slotId.value, taskId.value);
-          break;
-        }
-        case "reorderSlotTasks": {
-          const slotId = expectRpcString(args, 0, "slotId");
-          if (!slotId.ok) {
-            res.statusCode = 400;
-            res.setHeader("Content-Type", "application/json");
-            res.end(JSON.stringify({ error: slotId.error }));
-            return;
-          }
-
-          const taskIds = expectRpcStringArray(args, 1, "taskIds");
-          if (!taskIds.ok) {
-            res.statusCode = 400;
-            res.setHeader("Content-Type", "application/json");
-            res.end(JSON.stringify({ error: taskIds.error }));
-            return;
-          }
-
-          result = await store.reorderSlotTasks(slotId.value, taskIds.value);
-          break;
-        }
-        case "getSettings": {
-          if (!hasSettingsPermission(plugin.manifest.permissions)) {
-            res.statusCode = 403;
-            res.setHeader("Content-Type", "application/json");
-            res.end(JSON.stringify({ error: settingsPermissionError(plugin.manifest.id) }));
-            return;
-          }
-
-          const key = expectRpcString(args, 0, "settingKey");
-          if (!key.ok) {
-            res.statusCode = 400;
-            res.setHeader("Content-Type", "application/json");
-            res.end(JSON.stringify({ error: key.error }));
-            return;
-          }
-
-          const definitions = plugin.manifest.settings ?? [];
-          const val = svc.settingsManager.get(plugin.manifest.id, key.value, definitions);
-          result = val;
-          break;
-        }
-        case "setSettings": {
-          if (!hasSettingsPermission(plugin.manifest.permissions)) {
-            res.statusCode = 403;
-            res.setHeader("Content-Type", "application/json");
-            res.end(JSON.stringify({ error: settingsPermissionError(plugin.manifest.id) }));
-            return;
-          }
-
-          const sKey = expectRpcString(args, 0, "settingKey");
-          if (!sKey.ok) {
-            res.statusCode = 400;
-            res.setHeader("Content-Type", "application/json");
-            res.end(JSON.stringify({ error: sKey.error }));
-            return;
-          }
-          if (args[1] === undefined) {
-            res.statusCode = 400;
-            res.setHeader("Content-Type", "application/json");
-            res.end(JSON.stringify({ error: "settingValue (args[1]) is required" }));
-            return;
-          }
-
-          const sVal = args[1] as unknown;
-          const definitions = plugin.manifest.settings ?? [];
-          await svc.settingsManager.setSetting(plugin.manifest.id, sKey.value, sVal, definitions);
-          result = { ok: true };
-          break;
-        }
-        case "listTasks": {
-          const tasks = await svc.taskService.list();
-          result = tasks;
-          break;
-        }
-        default:
-          res.statusCode = 400;
-          res.setHeader("Content-Type", "application/json");
-          res.end(JSON.stringify({ error: `Unknown method: ${method}` }));
-          return;
-      }
-
+      const rpcResult = await executeTimeblockingRpc(svc, await parseBody(req));
+      res.statusCode = rpcResult.ok ? 200 : rpcResult.status;
       res.setHeader("Content-Type", "application/json");
-      res.end(JSON.stringify({ result: result ?? null }));
+      res.end(
+        JSON.stringify(rpcResult.ok ? { result: rpcResult.result } : { error: rpcResult.error }),
+      );
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Internal server error";
       res.statusCode = statusFromError(message, err);
@@ -657,6 +416,46 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
     }
   });
 
+  // POST /api/plugins/community-mode — enable/disable trusted community plugin mode
+  server.middlewares.use(async (req, res, next) => {
+    if (req.url !== "/api/plugins/community-mode" || req.method !== "POST") return next();
+
+    try {
+      const svc = await getServices();
+      const body = await parseBody(req);
+      if (
+        !body ||
+        typeof body !== "object" ||
+        typeof (body as { enabled?: unknown }).enabled !== "boolean"
+      ) {
+        res.statusCode = 400;
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({ error: "enabled must be a boolean" }));
+        return;
+      }
+      const enabled = (body as { enabled: boolean }).enabled;
+      if (enabled) {
+        const confirmation = validateLocalPluginConfirmation(
+          (body as { localConfirmation?: unknown }).localConfirmation,
+        );
+        if (!confirmation.ok) {
+          res.statusCode = 403;
+          res.setHeader("Content-Type", "application/json");
+          res.end(JSON.stringify({ error: confirmation.error }));
+          return;
+        }
+      }
+      svc.storage.setAppSetting("community_plugins_enabled", enabled ? "true" : "false");
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({ ok: true, enabled }));
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Internal server error";
+      res.statusCode = statusFromError(message, err);
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({ error: message }));
+    }
+  });
+
   // POST /api/plugins/install — install a plugin from URL
   server.middlewares.use(async (req, res, next) => {
     if (req.url !== "/api/plugins/install" || req.method !== "POST") return next();
@@ -665,7 +464,18 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
       const svc = await getServices();
       await ensurePlugins();
       const body = await parseBody(req);
-      const { pluginId, downloadUrl } = body as { pluginId: string; downloadUrl: string };
+      const { pluginId, downloadUrl, localConfirmation } = body as {
+        pluginId: string;
+        downloadUrl: string;
+        localConfirmation?: unknown;
+      };
+      const confirmation = validateLocalPluginConfirmation(localConfirmation);
+      if (!confirmation.ok) {
+        res.statusCode = 403;
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({ success: false, error: confirmation.error }));
+        return;
+      }
 
       try {
         validateOutboundNetworkUrl(downloadUrl, {
@@ -710,7 +520,7 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
       res.end(JSON.stringify(result));
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Internal server error";
-      res.statusCode = message.includes("Invalid JSON") ? 400 : 500;
+      res.statusCode = getBodyParseErrorStatus(err) ?? 500;
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ error: message }));
     }
@@ -755,7 +565,7 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
       res.end(JSON.stringify(result));
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Internal server error";
-      res.statusCode = message.includes("Invalid JSON") ? 400 : 500;
+      res.statusCode = getBodyParseErrorStatus(err) ?? 500;
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ error: message }));
     }
@@ -779,12 +589,25 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
         return;
       }
 
+      const body = !plugin.enabled && !plugin.builtin ? await parseBody(req) : {};
+
       // Block enabling community plugins when restricted mode is on
       if (!plugin.enabled && !plugin.builtin && !areCommunityPluginsEnabled(svc.storage)) {
         res.statusCode = 403;
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ error: COMMUNITY_PLUGINS_DISABLED_ERROR }));
         return;
+      }
+      if (!plugin.enabled && !plugin.builtin) {
+        const confirmation = validateLocalPluginConfirmation(
+          (body as { localConfirmation?: unknown }).localConfirmation,
+        );
+        if (!confirmation.ok) {
+          res.statusCode = 403;
+          res.setHeader("Content-Type", "application/json");
+          res.end(JSON.stringify({ error: confirmation.error }));
+          return;
+        }
       }
 
       if (plugin.enabled) {
@@ -801,7 +624,7 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
       res.end(JSON.stringify({ ok: true, enabled: plugin.enabled }));
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Internal server error";
-      res.statusCode = 500;
+      res.statusCode = getBodyParseErrorStatus(err) ?? 500;
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ error: message }));
     }

@@ -31,19 +31,20 @@ Junban is a local-first application. By default, no data leaves the user's machi
 
 ### Attack Surfaces
 
-| Surface                  | Threat                                | Mitigation                                                                                          |
-| ------------------------ | ------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Plugin system            | Arbitrary code execution              | Restricted runtime, permission model, community plugins treated as trusted until stronger isolation |
-| Plugin event bus         | Task data exfiltration                | Task event access requires task permissions and must be documented as task-data access              |
-| Plugin registry          | Supply malicious plugin               | Manual review, signature verification (future)                                                      |
-| Natural language parser  | Input injection                       | Parser produces structured data, no eval                                                            |
-| SQLite database          | SQL injection                         | Drizzle ORM parameterized queries                                                                   |
-| CLI arguments            | Command injection                     | Commander.js argument parsing, no shell exec                                                        |
-| MCP stdio server         | Local process reads/writes all data   | Local-only stdio transport; treat MCP clients as fully trusted                                      |
-| Self-hosted API/frontend | Unauthorized task access over network | Localhost default, explicit LAN bind, required bearer token for non-loopback binds, explicit CORS   |
-| Sync (future)            | MITM, data tampering                  | TLS required, integrity checks                                                                      |
+| Surface                  | Threat                                | Mitigation                                                                                                                              |
+| ------------------------ | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Plugin system            | Arbitrary code execution              | Restricted runtime, permission model, community plugins treated as trusted until stronger isolation                                     |
+| Plugin event bus         | Task data exfiltration                | Task event access requires task permissions and must be documented as task-data access                                                  |
+| Plugin registry          | Supply malicious plugin               | Manual review, signature verification (future)                                                                                          |
+| Natural language parser  | Input injection                       | Parser produces structured data, no eval                                                                                                |
+| SQLite database          | SQL injection                         | Drizzle ORM parameterized queries                                                                                                       |
+| CLI arguments            | Command injection                     | Commander.js argument parsing, no shell exec                                                                                            |
+| MCP stdio server         | Local process reads/writes all data   | Local-only stdio transport; treat MCP clients as fully trusted                                                                          |
+| Self-hosted API/frontend | Unauthorized task access over network | Localhost default, HttpOnly per-run loopback cookie token, required bearer token for non-loopback binds, Host validation, explicit CORS |
+| Sync (future)            | MITM, data tampering                  | TLS required, integrity checks                                                                                                          |
+| Tauri desktop shell      | Overbroad filesystem/network reach    | App-owned data FS capability scope, no committed private updater key, explicit CSP connect-src allowlist                                |
 
-## Plugin Sandboxing
+## Plugin Runtime Trust Model
 
 ### Execution Environment
 
@@ -83,17 +84,17 @@ Community plugins run in a restricted JavaScript context with controlled access,
 
 ### What Plugins CAN Access
 
-| Feature              | Requires Permission | Notes                                  |
-| -------------------- | ------------------- | -------------------------------------- |
-| Read tasks           | `task:read`         | Via Plugin API and task event hooks    |
-| Write tasks          | `task:write`        | Via Plugin API only                    |
-| Register commands    | `commands`          | Command palette integration            |
-| Add UI panels        | `ui:panel`          | Rendered in designated slots           |
-| Add views            | `ui:view`           | Full-page views in the app             |
-| Add status bar items | `ui:status`         | Bottom status bar                      |
-| Plugin storage       | `storage`           | Isolated key-value store per plugin    |
-| Plugin settings      | `settings`          | Defined in manifest, managed by Junban |
-| HTTP requests        | `network`           | Prompted per-domain, user must approve |
+| Feature              | Requires Permission | Notes                                                           |
+| -------------------- | ------------------- | --------------------------------------------------------------- |
+| Read tasks           | `task:read`         | Via Plugin API and task event hooks                             |
+| Write tasks          | `task:write`        | Via Plugin API only                                             |
+| Register commands    | `commands`          | Command palette integration                                     |
+| Add UI panels        | `ui:panel`          | Rendered in designated slots                                    |
+| Add views            | `ui:view`           | Full-page views in the app                                      |
+| Add status bar items | `ui:status`         | Bottom status bar                                               |
+| Plugin storage       | `storage`           | Isolated key-value store per plugin                             |
+| Plugin settings      | `settings`          | Defined in manifest, managed by Junban                          |
+| HTTP requests        | `network`           | Policy-enforced external egress with DNS/private-address checks |
 
 ### What Plugins Are Not Intentionally Given
 
@@ -113,7 +114,7 @@ These capabilities are withheld from the normal plugin API surface. This is usef
 
 ### Network Permission
 
-The `network` permission is special because it lets a plugin make outbound HTTP requests through the Plugin API. Current enforcement is coarse-grained: plugins must declare `network`, obvious local/private hosts are blocked, and redirects are rechecked. It is not a DNS-aware egress firewall and should not be treated as per-domain approval until that model is implemented end-to-end.
+The `network` permission is special because it lets a plugin make outbound HTTP requests through the Plugin API. Plugins must declare `network`; runtime and installer egress share the same URL policy. The policy allows only `http:`/`https:` URLs, rejects localhost/private/link-local/internal hostnames, resolves DNS before connecting, pins Node runtime requests to an already-validated address, and blocks redirects instead of following them. This is still not an untrusted-plugin sandbox or a public marketplace trust model: plugins remain trusted local code until process isolation, signatures, publisher reputation, and review are added.
 
 ### Permission Enforcement
 
@@ -144,13 +145,13 @@ Plugins receive a proxy object with only the methods their permissions allow. At
 
 ### What Junban Stores
 
-| Data                  | Location                         | Encrypted         |
-| --------------------- | -------------------------------- | ----------------- |
-| Tasks, projects, tags | `data/junban.db` or `tasks/*.md` | No (local files)  |
-| Plugin settings       | `data/junban.db`                 | No                |
-| App settings          | `data/junban.db`                 | No                |
-| AI credentials        | `data/junban.db`                 | Local obfuscation |
-| Plugin storage        | `data/junban.db`                 | No                |
+| Data                  | Location                         | Encrypted                 |
+| --------------------- | -------------------------------- | ------------------------- |
+| Tasks, projects, tags | `data/junban.db` or `tasks/*.md` | No (local files)          |
+| Plugin settings       | `data/junban.db`                 | No                        |
+| App settings          | `data/junban.db`                 | No                        |
+| AI credentials        | `data/junban.db`                 | `enc:v2` local encryption |
+| Plugin storage        | `data/junban.db`                 | No                        |
 
 ### What Junban Does NOT Do
 
@@ -161,7 +162,7 @@ Plugins receive a proxy object with only the methods their permissions allow. At
 
 ### Data at Rest
 
-Task data is stored unencrypted in local files. AI provider secrets are encrypted with a local derivation helper, but this should be treated as protection against casual inspection rather than strong protection against malware or an attacker who can read the database and local environment. This is a deliberate trade-off:
+Task data is stored unencrypted in local files. AI provider secrets are encrypted with the `enc:v2` helper using protected key material from `JUNBAN_SECRET_KEY`, `JUNBAN_SECRET_KEY_FILE`, a per-install key file, or an origin-local browser/Tauri random key. Legacy `enc:v1` values remain readable for migration. This should be treated as protection against casual database inspection rather than strong protection against malware, a compromised plugin, or an attacker who can read both the database and the local key material. This is a deliberate trade-off:
 
 - **Pro**: Users can read/edit data with external tools (SQLite browsers, text editors)
 - **Pro**: No risk of losing data due to a forgotten encryption key
@@ -183,17 +184,19 @@ When sync plugins are available, they must:
 
 ## Self-hosted Server Exposure
 
-The standalone Hono server is local-only by default. Binding `API_HOST=0.0.0.0` intentionally exposes the backend to other devices on reachable networks. Startup refuses non-loopback binds unless `API_TOKEN` is set or `API_ALLOW_UNAUTHENTICATED_LAN=true` is provided as an explicit danger override.
+The standalone Hono server is local-only by default. Source-run loopback access uses a generated per-run token when `API_TOKEN` is omitted; `/api/session-token` sets that token as an HttpOnly SameSite cookie and does not return the bearer secret in a JSON body. Binding `API_HOST=0.0.0.0` intentionally exposes the backend to other devices on reachable networks, so startup refuses non-loopback binds unless `API_TOKEN` is set. `API_ALLOW_UNAUTHENTICATED_LAN` is retained only as a legacy knob and no longer disables authentication.
 
 Recommended controls:
 
 - Use `API_TOKEN` for any LAN, Tailnet, reverse-proxy, or public access path. This is required by default for non-loopback binds.
+- Do not rely on `/api/session-token` for remote clients; it is a same-origin loopback bootstrap endpoint for local source-run development.
 - Keep `API_ALLOWED_ORIGINS` narrow when browsers call the API directly from a separate frontend origin.
+- Set `API_ALLOWED_HOSTS` for LAN IPs, Tailnet/MagicDNS names, or reverse-proxy hostnames that should pass Host-header validation.
 - Prefer Tailscale, WireGuard, or a private LAN over raw public exposure.
 - Use HTTPS at the reverse proxy for any non-private network.
 - Treat `VITE_API_TOKEN` as suitable only for private deployments because it is embedded in the frontend bundle.
 - Treat remote-server tokens saved from Settings > Data as browser-local secrets stored in plaintext `localStorage`.
-- Do not use `API_ALLOW_UNAUTHENTICATED_LAN=true` outside disposable, trusted development networks.
+- Do not rely on `API_ALLOW_UNAUTHENTICATED_LAN=true`; it does not bypass the token requirement.
 - Use a long random token. The server logs failed token checks and applies a basic in-memory failure limit, but this is not a replacement for a firewall or reverse-proxy controls.
 
 The self-hosted server shares one backend and storage location. It does not provide per-user authorization, conflict resolution, or offline multi-device sync.

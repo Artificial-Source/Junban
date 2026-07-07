@@ -21,12 +21,13 @@ import type {
   Voice,
 } from "../../ai/voice/interface.js";
 import { createLogger } from "../../utils/logger.js";
-import { ENCRYPTED_VALUE_PREFIX } from "../../utils/crypto-constants.js";
+import { isEncryptedValue } from "../../utils/crypto.js";
 import {
   loadStoredVoiceSettings,
   VOICE_SETTINGS_STORAGE_KEY,
   type VoiceSettings,
 } from "./voice-settings.js";
+import { useDirectServices as shouldUseDirectServices } from "../api/helpers.js";
 
 const log = createLogger("voice");
 
@@ -59,10 +60,9 @@ async function decryptSettings(settings: VoiceSettings): Promise<VoiceSettings> 
   const { decryptValue } = await import("../../utils/crypto.js");
   for (const key of VOICE_SENSITIVE_KEYS) {
     const val = decrypted[key];
-    if (typeof val === "string" && val && val.startsWith(ENCRYPTED_VALUE_PREFIX)) {
+    if (typeof val === "string" && val && isEncryptedValue(val)) {
       const nextValue = await decryptValue(val);
-      (decrypted[key] as string) =
-        !nextValue || nextValue.startsWith(ENCRYPTED_VALUE_PREFIX) ? "" : nextValue;
+      (decrypted[key] as string) = !nextValue || isEncryptedValue(nextValue) ? "" : nextValue;
     }
   }
   return decrypted;
@@ -77,7 +77,7 @@ async function saveSettings(settings: VoiceSettings): Promise<void> {
     const { encryptValue } = await import("../../utils/crypto.js");
     for (const key of VOICE_SENSITIVE_KEYS) {
       const val = toStore[key];
-      if (typeof val === "string" && val && !val.startsWith(ENCRYPTED_VALUE_PREFIX)) {
+      if (typeof val === "string" && val && !isEncryptedValue(val)) {
         (toStore[key] as string) = await encryptValue(val);
       }
     }
@@ -160,12 +160,20 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       }
 
       if (!registryLoadRef.current) {
-        registryLoadRef.current = import("../../ai/voice/provider.js")
-          .then((module) => {
+        registryLoadRef.current = Promise.all([
+          import("../../ai/voice/provider.js"),
+          shouldUseDirectServices()
+            ? import("../../ai/voice/transport.js").then((module) =>
+                module.createDirectVoiceTransport(),
+              )
+            : Promise.resolve(undefined),
+        ])
+          .then(([module, transport]) => {
             providerModuleRef.current = module;
             const nextRegistry = module.createDefaultVoiceRegistry({
               groqApiKey: settings.groqApiKey || undefined,
               inworldApiKey: settings.inworldApiKey || undefined,
+              transport,
             });
             registrySignatureRef.current = registrySignature;
             registryRef.current = nextRegistry;

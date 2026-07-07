@@ -183,7 +183,7 @@ The server is responsible for:
 - route-specific transport concerns
 - mapping domain errors to HTTP responses
 
-The API layer should remain thin. Domain logic belongs in `src/core/`.
+The API layer should remain thin. Domain logic belongs in `src/core/`. The Vite inline API middleware used by development/browser paths keeps the same request body limits and shared route contract helpers as the Hono server for contract-sensitive routes, including AI config updates, voice proxy sanitization, and the first-party timeblocking RPC bridge.
 
 ### Self-hosted server mode
 
@@ -193,7 +193,8 @@ Key controls:
 
 - `API_HOST` and `API_PORT` choose the bind address and API port.
 - `API_ALLOWED_ORIGINS` extends CORS beyond the default localhost and Tauri origins.
-- `API_TOKEN` enables optional bearer-token protection for `/api/*` routes except health checks, with failed attempts logged and rate-limited in memory.
+- All `/api/*` routes require authentication, except OPTIONS, `/api/health`, `/api/session-token`, and explicit test/E2E mode. The credential is either a configured `API_TOKEN` sent as bearer/header token or a generated per-run loopback token bootstrapped through an HttpOnly SameSite cookie from `/api/session-token`; non-loopback binds require an explicit `API_TOKEN`.
+- API requests are Host-header validated against loopback/default hosts plus `API_ALLOWED_HOSTS`, and failed authentication attempts are logged and rate-limited in memory.
 - `API_SERVE_FRONTEND=true` serves the built React app from `FRONTEND_DIST_PATH`, with `/api` remaining reserved for API routes.
 
 The frontend data layer still owns client path selection. `src/ui/api/helpers.ts` uses a per-device remote API setting or `VITE_API_URL` before falling back to `/api` or direct services. Fetch-mode modules use `apiFetch()` so the configured bearer token is attached consistently to the selected API base, without leaking to unrelated URLs.
@@ -245,7 +246,7 @@ Plugins are implemented through `src/plugins/` and loaded from the `plugins/` di
 Key pieces:
 
 - Manifest parsing and validation
-- Restricted VM execution for community plugins
+- Trusted community-plugin VM execution that reduces accidental host access but is not a hostile-code sandbox
 - Permission-gated API surface
 - Command, UI, and settings registration
 - AI extension hooks where allowed
@@ -355,3 +356,9 @@ When changing this codebase:
 4. Keep transport/UI layers thin.
 5. Preserve storage and plugin boundaries.
 6. Update the mapped docs in the same change.
+
+## 9+ remediation notes
+
+- The production target for this remediation is trusted local-first desktop/web usage, not a public multi-user SaaS or untrusted plugin marketplace. The local API is token-protected/cookie-bootstrapped for loopback and Host-validated; non-loopback binds require an explicit `API_TOKEN`.
+- Hono and Vite remain separate adapters, but new contract-sensitive work should move toward shared schemas/helpers and parity tests rather than duplicating casts at each transport.
+- Community plugins are a trusted-code extension mechanism until process/OS isolation exists. Rich built-ins remain first-party extensions.

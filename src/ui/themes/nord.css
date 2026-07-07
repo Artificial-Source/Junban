@@ -1,22 +1,24 @@
 /* ASF Junban — Nord Theme (overrides dark theme tokens with Nord palette) */
 
 .nord {
-  --color-surface: #2E3440;
-  --color-surface-secondary: #3B4252;
-  --color-surface-tertiary: #434C5E;
-  --color-on-surface: #ECEFF4;
-  --color-on-surface-secondary: #D8DEE9;
-  --color-on-surface-muted: #4C566A;
+  --color-surface: #2e3440;
+  --color-surface-secondary: #3b4252;
+  --color-surface-tertiary: #434c5e;
+  --color-on-surface: #eceff4;
+  --color-on-surface-secondary: #d8dee9;
+  --color-on-surface-muted: #b1bdd0;
   --color-border: rgba(216, 222, 233, 0.1);
-  --color-accent: #88C0D0;
-  --color-accent-hover: #81A1C1;
-  --color-success: #A3BE8C;
-  --color-warning: #EBCB8B;
-  --color-error: #BF616A;
-  --color-priority-1: #BF616A;
-  --color-priority-2: #EBCB8B;
-  --color-priority-3: #B48EAD;
-  --color-priority-4: #4C566A;
+  --color-accent: #88c0d0;
+  --color-accent-hover: #81a1c1;
+  --color-on-accent: #2e3440;
+  --color-success: #a3be8c;
+  --color-warning: #ebcb8b;
+  --color-on-warning: #2e3440;
+  --color-error: #bf616a;
+  --color-priority-1: #bf616a;
+  --color-priority-2: #ebcb8b;
+  --color-priority-3: #b48ead;
+  --color-priority-4: #b1bdd0;
   --color-glass: rgba(46, 52, 64, 0.7);
   --color-glass-border: rgba(216, 222, 233, 0.06);
 }

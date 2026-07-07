@@ -11,6 +11,32 @@ export default defineConfig({
     globals: true,
     restoreMocks: true,
     setupFiles: ["tests/ui/setup.ts"],
+    coverage: {
+      provider: "v8",
+      reporter: ["text", "json", "html"],
+      reportsDirectory: "coverage",
+      thresholds: {
+        lines: 55,
+        functions: 55,
+        branches: 50,
+        statements: 55,
+        "vite-api-routes/**/*.ts": {
+          lines: 30,
+          functions: 80,
+          branches: 30,
+          statements: 30,
+        },
+      },
+      exclude: [
+        "coverage/**",
+        "dist/**",
+        "dist-node/**",
+        "src-tauri/**",
+        "tests/**",
+        "vite.config.ts",
+        "vitest.config.ts",
+      ],
+    },
     projects: [
       {
         resolve: { alias },

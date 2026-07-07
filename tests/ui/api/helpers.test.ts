@@ -94,6 +94,38 @@ describe("apiFetch", () => {
     const headers = new Headers(fetchMock.mock.calls[0]?.[1]?.headers);
     expect(headers.get("Authorization")).toBe("Bearer provided");
   });
+
+  it("bootstraps the runtime API with an HttpOnly cookie instead of reading a bearer token", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            authMode: "runtime",
+            token: null,
+            credential: "http-only-cookie",
+          }),
+          {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          },
+        ),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await apiFetch("/api/tasks");
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/tasks");
+    expect(fetchMock.mock.calls[0]?.[1]).toBeUndefined();
+    expect(fetchMock.mock.calls[1]?.[0]).toBe("/api/session-token");
+    expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({ credentials: "include" });
+    expect(fetchMock.mock.calls[2]?.[0]).toBe("/api/tasks");
+    expect(fetchMock.mock.calls[2]?.[1]).toBeUndefined();
+    const headers = new Headers(fetchMock.mock.calls[2]?.[1]?.headers);
+    expect(headers.get("Authorization")).toBeNull();
+  });
 });
 
 describe("response helpers", () => {

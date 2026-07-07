@@ -1,6 +1,15 @@
+import type { z } from "zod";
 import type { Permission, SettingDefinition } from "./types.js";
 import { createLogger } from "../utils/logger.js";
-import type { CreateTaskInput, UpdateTaskInput } from "../core/types.js";
+import {
+  CreateProjectInput,
+  CreateTagInput,
+  CreateTaskInput,
+  UpdateProjectInput,
+  UpdateTaskInput,
+  type CreateTaskInput as CreateTaskInputType,
+  type UpdateTaskInput as UpdateTaskInputType,
+} from "../core/types.js";
 import type { TaskService } from "../core/tasks.js";
 import type { ProjectService } from "../core/projects.js";
 import type { TagService } from "../core/tags.js";
@@ -13,7 +22,7 @@ import type { LLMProviderRegistry } from "../ai/provider/registry.js";
 import type { ToolRegistry } from "../ai/tools/registry.js";
 import type { LLMProviderPlugin } from "../ai/provider/interface.js";
 import type { ToolDefinition, ToolExecutor } from "../ai/tools/types.js";
-import { validateOutboundNetworkUrl } from "./network-policy.js";
+import { fetchOutboundNetworkUrl } from "./network-policy.js";
 
 /** Current Plugin API version (semver). */
 export const PLUGIN_API_VERSION = "2.0.0";
@@ -38,6 +47,7 @@ export interface PluginAPIOptions {
     event: E,
     callback: EventCallback<E>,
   ) => void;
+  networkFetch?: typeof fetchOutboundNetworkUrl;
 }
 
 /** Accessor bound to a specific plugin for reading/writing settings. */
@@ -66,6 +76,18 @@ function buildScopedToolName(pluginId: string, toolName: string): string {
   return toolName.startsWith(scopedPrefix) ? toolName : `${scopedPrefix}${toolName}`;
 }
 
+function validationFailureMessage(error: z.ZodError): string {
+  const first = error.issues[0];
+  const path = first?.path.length ? `${first.path.map(String).join(".")}: ` : "";
+  return `Validation failed: ${path}${first?.message ?? "invalid plugin API payload"}`;
+}
+
+function parsePluginInput<T>(schema: z.ZodType<T>, input: unknown): T {
+  const parsed = schema.safeParse(input);
+  if (!parsed.success) throw new Error(validationFailureMessage(parsed.error));
+  return parsed.data;
+}
+
 /**
  * Plugin API surface — the controlled interface that plugins interact with.
  *
@@ -88,6 +110,7 @@ export function createPluginAPI(options: PluginAPIOptions) {
     aiProviderRegistry,
     toolRegistry,
     onEventListenerRegistered,
+    networkFetch = fetchOutboundNetworkUrl,
   } = options;
 
   const has = (p: Permission) => permissions.includes(p);
@@ -120,12 +143,13 @@ export function createPluginAPI(options: PluginAPIOptions) {
         : (denied(pluginId, "task:read", "tasks.get()") as unknown as (id: string) => Promise<never>),
 
       create: has("task:write")
-        ? async (input: CreateTaskInput) => taskService.create(input)
-        : (denied(pluginId, "task:write", "tasks.create()") as unknown as (input: CreateTaskInput) => Promise<never>),
+        ? async (input: CreateTaskInputType) => taskService.create(parsePluginInput(CreateTaskInput, input))
+        : (denied(pluginId, "task:write", "tasks.create()") as unknown as (input: CreateTaskInputType) => Promise<never>),
 
       update: has("task:write")
-        ? async (id: string, changes: UpdateTaskInput) => taskService.update(id, changes)
-        : (denied(pluginId, "task:write", "tasks.update()") as unknown as (id: string, changes: UpdateTaskInput) => Promise<never>),
+        ? async (id: string, changes: UpdateTaskInputType) =>
+            taskService.update(id, parsePluginInput(UpdateTaskInput, changes))
+        : (denied(pluginId, "task:write", "tasks.update()") as unknown as (id: string, changes: UpdateTaskInputType) => Promise<never>),
 
       complete: has("task:write")
         ? async (id: string) => taskService.complete(id)
@@ -153,13 +177,16 @@ export function createPluginAPI(options: PluginAPIOptions) {
         : (denied(pluginId, "project:read", "projects.get()") as unknown as (id: string) => Promise<never>),
 
       create: has("project:write")
-        ? async (name: string, opts?: { color?: string; parentId?: string | null; isFavorite?: boolean; viewStyle?: "list" | "board" | "calendar" }) =>
-            projectService.create(name, opts)
+        ? async (name: string, opts?: { color?: string; parentId?: string | null; isFavorite?: boolean; viewStyle?: "list" | "board" | "calendar" }) => {
+            const parsed = parsePluginInput(CreateProjectInput, { name, ...(opts ?? {}) });
+            const { name: parsedName, ...projectOptions } = parsed;
+            return projectService.create(parsedName, projectOptions);
+          }
         : (denied(pluginId, "project:write", "projects.create()") as unknown as (name: string, opts?: Record<string, unknown>) => Promise<never>),
 
       update: has("project:write")
         ? async (id: string, changes: Partial<{ name: string; color: string; icon: string | null; archived: boolean; parentId: string | null; isFavorite: boolean; viewStyle: "list" | "board" | "calendar" }>) =>
-            projectService.update(id, changes)
+            projectService.update(id, parsePluginInput(UpdateProjectInput, changes))
         : (denied(pluginId, "project:write", "projects.update()") as unknown as (id: string, changes: Record<string, unknown>) => Promise<never>),
 
       delete: has("project:write")
@@ -176,7 +203,10 @@ export function createPluginAPI(options: PluginAPIOptions) {
         : (denied(pluginId, "tag:read", "tags.list()") as unknown as () => Promise<never>),
 
       create: has("tag:write")
-        ? async (name: string, color?: string) => tagService.create(name, color)
+        ? async (name: string, color?: string) => {
+            const parsed = parsePluginInput(CreateTagInput, { name, color });
+            return tagService.create(parsed.name, parsed.color);
+          }
         : (denied(pluginId, "tag:write", "tags.create()") as unknown as (name: string, color?: string) => Promise<never>),
 
       delete: has("tag:write")
@@ -276,7 +306,6 @@ export function createPluginAPI(options: PluginAPIOptions) {
     network: {
       fetch: has("network")
         ? async (url: string, init?: RequestInit): Promise<Response> => {
-            validateOutboundNetworkUrl(url, { context: `network.fetch() for plugin "${pluginId}"` });
             const networkLogger = createLogger("plugin-network");
             networkLogger.info("Plugin fetch request", {
               pluginId,
@@ -284,7 +313,11 @@ export function createPluginAPI(options: PluginAPIOptions) {
               method: init?.method ?? "GET",
             });
 
-            const response = await fetch(url, { ...init, redirect: "manual" });
+            const response = await networkFetch(
+              url,
+              { context: `network.fetch() for plugin "${pluginId}"` },
+              init,
+            );
             if (response.status >= 300 && response.status < 400) {
               throw new Error(
                 `Blocked network.fetch() for plugin "${pluginId}": redirects are not allowed`,

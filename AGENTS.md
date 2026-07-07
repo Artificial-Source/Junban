@@ -44,6 +44,7 @@ Junban is a local-first task manager with:
 | Work on MCP                        | `src/mcp/`, `docs/backend/MCP.md`                                                |
 | Work on CLI                        | `src/cli/`, `docs/backend/CLI.md`                                                |
 | Understand release/setup/security  | `docs/guides/RELEASES.md`, `docs/guides/SETUP.md`, `docs/guides/SECURITY.md`     |
+| Understand performance             | `docs/guides/PERFORMANCE.md`                                                     |
 | Check roadmap or internal planning | `docs/planning/ROADMAP.md`                                                       |
 
 ## Top-Level Layout
@@ -122,7 +123,10 @@ pnpm format:check
 pnpm typecheck
 pnpm test
 pnpm test:e2e
+pnpm test:e2e:smoke
 pnpm check
+pnpm check:ci
+pnpm check:full
 pnpm db:generate
 pnpm db:migrate
 pnpm cli
@@ -143,6 +147,12 @@ pnpm plugin:create
 - Source imports commonly use the `@/` alias.
 - Tests live in `tests/` and are split across unit, UI, plugin-UI, integration, and e2e coverage.
 - `plugins/` is excluded from the main TypeScript project; do not assume plugin code is compiled with the main app.
+
+## Planning and Review Rule
+
+Use `PLANS.md` for non-trivial changes involving security, plugin trust, API/MCP/CLI/tool contracts, storage/migrations, accessibility, performance, CI/release workflow, or broad refactors. Create a live ExecPlan under `goals/<slug>/execplan.md`, compare implementation approaches, keep validation evidence current, and run the specialist reviewer gates listed in `PLANS.md` before marking the work complete.
+
+Review guidance: flag unauthenticated mutation, plugin sandbox bypass, secret exposure, migration data loss, destructive test endpoints outside test mode, public contract changes without validation/tests, accessibility regressions, and missing docs/tests as material findings.
 
 ## Documentation Rule
 

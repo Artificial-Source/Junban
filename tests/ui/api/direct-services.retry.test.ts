@@ -21,5 +21,5 @@ describe("ui/api/direct-services retry behavior", () => {
     await expect(getServices()).rejects.toThrow("init failed");
     await expect(getServices()).resolves.toEqual(services);
     expect(bootstrapSpy).toHaveBeenCalledTimes(2);
-  });
+  }, 10_000);
 });

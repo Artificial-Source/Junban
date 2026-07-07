@@ -1,3 +1,16 @@
+const ALLOWED_CLOUD_AI_BASE_URL_HOSTS = [
+  "openai.com",
+  "anthropic.com",
+  "openrouter.ai",
+  "groq.com",
+  "dashscope.aliyuncs.com",
+  "api.deepseek.com",
+  "generativelanguage.googleapis.com",
+  "api.moonshot.cn",
+  "api.mistral.ai",
+  "open.bigmodel.cn",
+] as const;
+
 /**
  * Validate user-supplied AI provider base URLs.
  *
@@ -26,11 +39,12 @@ export function isAllowedAIBaseUrl(baseUrl: string): boolean {
       return false;
     }
 
-    return (
-      matchesHostOrSubdomain(host, "openai.com") ||
-      matchesHostOrSubdomain(host, "anthropic.com") ||
-      matchesHostOrSubdomain(host, "openrouter.ai") ||
-      matchesHostOrSubdomain(host, "groq.com")
+    if (parsed.protocol !== "https:") {
+      return false;
+    }
+
+    return ALLOWED_CLOUD_AI_BASE_URL_HOSTS.some((allowedHost) =>
+      matchesHostOrSubdomain(host, allowedHost),
     );
   } catch {
     return false;

@@ -1,4 +1,6 @@
+import { useEffect, useRef } from "react";
 import { Shield, Info } from "lucide-react";
+import { useFocusTrap } from "../hooks/useFocusTrap.js";
 
 const PERMISSION_DESCRIPTIONS: Record<string, string> = {
   "task:read": "Read your tasks, projects, and tags",
@@ -26,14 +28,33 @@ export function PermissionDialog({
   onApprove,
   onCancel,
 }: PermissionDialogProps) {
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef, true);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onCancel();
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [onCancel]);
+
   return (
     <div
+      ref={overlayRef}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="perm-dialog-title"
+      onClick={(event) => {
+        if (event.target === overlayRef.current) onCancel();
+      }}
     >
-      <div className="bg-surface rounded-lg shadow-xl max-w-md w-full mx-4 p-6 border border-border">
+      <div
+        ref={dialogRef}
+        className="bg-surface rounded-lg shadow-xl max-w-md w-full mx-4 p-6 border border-border"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="perm-dialog-title"
+      >
         <div className="flex items-center gap-2 mb-1">
           <Shield size={18} className="text-accent" />
           <h2 id="perm-dialog-title" className="text-lg font-semibold text-on-surface">
@@ -65,14 +86,15 @@ export function PermissionDialog({
 
         <div className="flex justify-end gap-3">
           <button
+            data-autofocus="true"
             onClick={onCancel}
-            className="px-4 py-2 text-sm text-on-surface-secondary hover:bg-surface-tertiary rounded-lg transition-colors"
+            className="px-4 py-2 text-sm text-on-surface-secondary hover:bg-surface-tertiary rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-accent"
           >
             Cancel
           </button>
           <button
             onClick={() => onApprove(permissions)}
-            className="px-4 py-2 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover transition-colors"
+            className="px-4 py-2 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover transition-colors focus:outline-none focus:ring-2 focus:ring-accent"
           >
             Approve
           </button>

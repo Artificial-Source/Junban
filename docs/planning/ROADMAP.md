@@ -69,7 +69,7 @@ The Obsidian-style plugin architecture.
 - [x] Plugin registry search
 - [x] Plugin loader (discovery, validation, loading)
 - [x] Plugin lifecycle management (load, unload, enable, disable)
-- [x] Sandboxed plugin execution environment
+- [x] Restricted trusted-local plugin execution environment
 - [x] Plugin API surface: task read/write, events, commands
 - [x] Plugin UI extension points: sidebar panels, views, status bar
 - [x] Plugin settings system (defined in manifest, managed by Junban)
@@ -173,7 +173,7 @@ Full browser-based client (requires Junban Sync).
 | Parser & NLP                | Complete       | Natural language task parsing is in place                 |
 | UI — Views & Components     | Complete       | Core desktop UI is feature-rich and mature                |
 | CLI                         | Mostly done    | Core commands shipped; richer picker UX is open           |
-| Plugin System               | Complete       | Sandboxed plugin platform is shipped                      |
+| Plugin System               | Complete       | Trusted-local plugin platform is shipped                  |
 | AI Assistant                | Mature         | Multi-provider AI, voice, MCP, and more ideas             |
 | Storage & Data              | Complete       | SQLite and Markdown storage are both supported            |
 | Testing                     | Complete       | Broad automated coverage with green E2E baseline          |
@@ -190,7 +190,7 @@ Full browser-based client (requires Junban Sync).
 - Large React surface area across reusable components, views, hooks, and contexts
 - AI assistant with multiple providers, built-in tools, OAuth support, and chat persistence
 - Voice I/O: STT/TTS adapters, VAD, Web Workers, voice call mode
-- Plugin system with sandboxing, permissions, lifecycle, registry
+- Plugin system with trusted-local VM restrictions, permissions, lifecycle, registry
 - Timeblocking plugin: day/week views, DnD, recurrence, AI auto-scheduling
 - Motivation engine: Eat the Frog, Dopamine Menu, Task Jar, Framer Motion animations
 - MCP server with tool, resource, and prompt support for external agent integration

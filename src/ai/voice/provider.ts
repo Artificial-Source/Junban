@@ -9,10 +9,12 @@ import { BrowserTTSProvider } from "./adapters/browser-tts.js";
 import { GroqSTTProvider } from "./adapters/groq-stt.js";
 import { GroqTTSProvider } from "./adapters/groq-tts.js";
 import { InworldTTSProvider } from "./adapters/inworld-tts.js";
+import type { RemoteVoiceTransport } from "./transport.js";
 
 export interface VoiceProviderConfig {
   groqApiKey?: string;
   inworldApiKey?: string;
+  transport?: RemoteVoiceTransport;
 }
 
 const LOCAL_STT_PROVIDER_ID = "whisper-local-stt";
@@ -35,13 +37,13 @@ export function createDefaultVoiceRegistry(config?: VoiceProviderConfig): VoiceP
 
   // Register Groq providers when API key is available
   if (config?.groqApiKey) {
-    registry.registerSTT(new GroqSTTProvider(config.groqApiKey));
-    registry.registerTTS(new GroqTTSProvider(config.groqApiKey));
+    registry.registerSTT(new GroqSTTProvider(config.groqApiKey, undefined, config.transport));
+    registry.registerTTS(new GroqTTSProvider(config.groqApiKey, undefined, config.transport));
   }
 
   // Register Inworld TTS only when API key is available
   if (config?.inworldApiKey?.trim()) {
-    registry.registerTTS(new InworldTTSProvider(config.inworldApiKey));
+    registry.registerTTS(new InworldTTSProvider(config.inworldApiKey, undefined, config.transport));
   }
 
   return registry;

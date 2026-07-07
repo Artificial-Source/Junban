@@ -1,7 +1,7 @@
 import type { IncomingMessage } from "node:http";
 import type { ServerResponse } from "node:http";
 import type { RouteRegistrar } from "./types.js";
-import { parseBody } from "./types.js";
+import { getBodyParseErrorStatus, parseBody } from "./types.js";
 import {
   CreateTaskInput,
   UpdateTaskInput,
@@ -20,6 +20,14 @@ function sendValidationError(res: ServerResponse, error: string, details: unknow
   res.statusCode = 400;
   res.setHeader("Content-Type", "application/json");
   res.end(JSON.stringify({ error, details }));
+}
+
+function statusFromError(err: { name?: string; message?: string }, fallback = 500): number {
+  const bodyStatus = getBodyParseErrorStatus(err);
+  if (bodyStatus) return bodyStatus;
+  if (err.name === "NotFoundError") return 404;
+  if (err.message?.includes("cycle")) return 400;
+  return fallback;
 }
 
 export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
@@ -67,7 +75,7 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
       next();
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Internal server error";
-      res.statusCode = message.includes("Invalid JSON") ? 400 : 500;
+      res.statusCode = getBodyParseErrorStatus(err) ?? 500;
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ error: message }));
     }
@@ -105,7 +113,7 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
       res.end(JSON.stringify(tasks));
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Internal server error";
-      res.statusCode = message.includes("Invalid JSON") ? 400 : 500;
+      res.statusCode = getBodyParseErrorStatus(err) ?? 500;
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ error: message }));
     }
@@ -127,7 +135,7 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
       res.end(JSON.stringify({ ok: true }));
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Internal server error";
-      res.statusCode = message.includes("Invalid JSON") ? 400 : 500;
+      res.statusCode = getBodyParseErrorStatus(err) ?? 500;
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ error: message }));
     }
@@ -160,7 +168,7 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
       res.end(JSON.stringify(tasks));
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Internal server error";
-      res.statusCode = message.includes("Invalid JSON") ? 400 : 500;
+      res.statusCode = getBodyParseErrorStatus(err) ?? 500;
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ error: message }));
     }
@@ -182,7 +190,7 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
       res.end(JSON.stringify({ ok: true }));
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Internal server error";
-      res.statusCode = message.includes("Invalid JSON") ? 400 : 500;
+      res.statusCode = getBodyParseErrorStatus(err) ?? 500;
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ error: message }));
     }
@@ -207,7 +215,7 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
       res.end(JSON.stringify(task));
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Internal server error";
-      res.statusCode = message.includes("Invalid JSON") ? 400 : 500;
+      res.statusCode = getBodyParseErrorStatus(err) ?? 500;
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ error: message }));
     }
@@ -223,7 +231,7 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
       res.end(JSON.stringify(tasks));
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Internal server error";
-      res.statusCode = 500;
+      res.statusCode = getBodyParseErrorStatus(err) ?? 500;
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ error: message }));
     }
@@ -239,7 +247,7 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
       res.end(JSON.stringify(tree));
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Internal server error";
-      res.statusCode = 500;
+      res.statusCode = getBodyParseErrorStatus(err) ?? 500;
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ error: message }));
     }
@@ -256,7 +264,7 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
         res.end(JSON.stringify(task));
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
       } catch (err: any) {
-        res.statusCode = err.name === "NotFoundError" ? 404 : 500;
+        res.statusCode = statusFromError(err);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ error: err.message }));
       }
@@ -272,7 +280,7 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
         res.end(JSON.stringify(task));
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
       } catch (err: any) {
-        res.statusCode = err.name === "NotFoundError" ? 404 : 500;
+        res.statusCode = statusFromError(err);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ error: err.message }));
       }
@@ -289,7 +297,7 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
         res.end(JSON.stringify(children));
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
       } catch (err: any) {
-        res.statusCode = err.name === "NotFoundError" ? 404 : 500;
+        res.statusCode = statusFromError(err);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ error: err.message }));
       }
@@ -314,7 +322,7 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
         res.end();
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
       } catch (err: any) {
-        res.statusCode = err.name === "NotFoundError" ? 404 : 500;
+        res.statusCode = statusFromError(err);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ error: err.message }));
       }
@@ -343,7 +351,7 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
         res.end(JSON.stringify({ blocks: blocksTasks, blockedBy: blockedByTasks }));
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
       } catch (err: any) {
-        res.statusCode = err.name === "NotFoundError" ? 404 : 500;
+        res.statusCode = statusFromError(err);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ error: err.message }));
       }
@@ -367,8 +375,7 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
         res.end(JSON.stringify({ ok: true }));
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
       } catch (err: any) {
-        res.statusCode = err.message?.includes("cycle") ? 400 : 500;
-        if (err.name === "NotFoundError") res.statusCode = 404;
+        res.statusCode = statusFromError(err);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ error: err.message }));
       }
@@ -388,7 +395,7 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify(task));
       } catch (err: any) {
-        res.statusCode = err.name === "NotFoundError" ? 404 : 500;
+        res.statusCode = statusFromError(err);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ error: err.message }));
       }
@@ -404,7 +411,7 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
         res.end(JSON.stringify(task));
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
       } catch (err: any) {
-        res.statusCode = err.name === "NotFoundError" ? 404 : 500;
+        res.statusCode = statusFromError(err);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ error: err.message }));
       }
@@ -429,7 +436,7 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify(task));
       } catch (err: any) {
-        res.statusCode = err.name === "NotFoundError" ? 404 : 500;
+        res.statusCode = statusFromError(err);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ error: err.message }));
       }
@@ -449,7 +456,7 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
         res.end(JSON.stringify(task));
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
       } catch (err: any) {
-        res.statusCode = err.name === "NotFoundError" ? 404 : 500;
+        res.statusCode = statusFromError(err);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ error: err.message }));
       }

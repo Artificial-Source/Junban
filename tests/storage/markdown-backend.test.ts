@@ -4,7 +4,7 @@ import path from "node:path";
 import os from "node:os";
 import { MarkdownBackend } from "../../src/storage/markdown-backend.js";
 import { StorageError } from "../../src/core/errors.js";
-import type { TaskRow, ProjectRow, TagRow } from "../../src/storage/interface.js";
+import type { TaskRow, ProjectRow, TagRow, TemplateRow } from "../../src/storage/interface.js";
 
 const now = "2025-01-01T00:00:00.000Z";
 
@@ -20,6 +20,14 @@ function makeTask(overrides: Partial<TaskRow> = {}): TaskRow {
     completedAt: null,
     projectId: null,
     recurrence: null,
+    parentId: null,
+    remindAt: null,
+    estimatedMinutes: null,
+    actualMinutes: null,
+    deadline: null,
+    isSomeday: false,
+    sectionId: null,
+    dreadLevel: null,
     sortOrder: 0,
     createdAt: now,
     updatedAt: now,
@@ -33,6 +41,9 @@ function makeProject(overrides: Partial<ProjectRow> = {}): ProjectRow {
     name: "Work",
     color: "#3b82f6",
     icon: null,
+    parentId: null,
+    isFavorite: false,
+    viewStyle: "list",
     sortOrder: 0,
     archived: false,
     createdAt: now,
@@ -45,6 +56,23 @@ function makeTag(overrides: Partial<TagRow> = {}): TagRow {
     id: "tag-1",
     name: "urgent",
     color: "#ef4444",
+    ...overrides,
+  };
+}
+
+function makeTemplate(overrides: Partial<TemplateRow> = {}): TemplateRow {
+  return {
+    id: "template-1",
+    name: "Template",
+    title: "Task from template",
+    description: null,
+    priority: null,
+    tags: null,
+    projectId: null,
+    recurrence: null,
+    sortOrder: 0,
+    createdAt: now,
+    updatedAt: now,
     ...overrides,
   };
 }
@@ -184,6 +212,48 @@ describe("MarkdownBackend", () => {
       expect(inboxFiles).toHaveLength(0);
     });
 
+    it("deletes child tasks, comments, activity, relations, and tag joins like SQLite cascades", () => {
+      backend.insertTask(makeTask({ id: "parent", title: "Parent" }));
+      backend.insertTask(makeTask({ id: "child", title: "Child", parentId: "parent" }));
+      backend.insertTask(makeTask({ id: "related", title: "Related" }));
+      backend.insertTag(makeTag());
+      backend.insertTaskTag("child", "tag-1");
+      backend.insertTaskComment({
+        id: "comment-1",
+        taskId: "child",
+        content: "note",
+        createdAt: now,
+        updatedAt: now,
+      });
+      backend.insertTaskActivity({
+        id: "activity-1",
+        taskId: "child",
+        action: "created",
+        field: null,
+        oldValue: null,
+        newValue: null,
+        createdAt: now,
+      });
+      backend.insertTaskRelation({ taskId: "child", relatedTaskId: "related", type: "blocks" });
+
+      backend.deleteTask("parent");
+
+      expect(backend.getTask("parent")).toHaveLength(0);
+      expect(backend.getTask("child")).toHaveLength(0);
+      expect(backend.getTaskTags("child")).toHaveLength(0);
+      expect(backend.listTaskComments("child")).toHaveLength(0);
+      expect(backend.listTaskActivity("child")).toHaveLength(0);
+      expect(backend.listTaskRelations()).toHaveLength(0);
+      expect(backend.getTask("related")).toHaveLength(1);
+      expect(fs.existsSync(path.join(tmpDir, "_task_meta", "child.yaml"))).toBe(false);
+
+      const reloaded = new MarkdownBackend(tmpDir);
+      reloaded.initialize();
+      expect(reloaded.listTaskRelations()).toHaveLength(0);
+      expect(reloaded.listTaskComments("child")).toHaveLength(0);
+      expect(reloaded.listTaskActivity("child")).toHaveLength(0);
+    });
+
     it("deleteManyTasks", () => {
       backend.insertTask(makeTask({ id: "t1", title: "Task 1" }));
       backend.insertTask(makeTask({ id: "t2", title: "Task 2" }));
@@ -210,6 +280,32 @@ describe("MarkdownBackend", () => {
 
       expect(content).toContain("# Buy groceries");
       expect(content).toContain("Detailed notes here");
+    });
+
+    it("rejects duplicate task IDs like SQLite primary keys", () => {
+      backend.insertTask(makeTask({ id: "dupe", title: "First" }));
+
+      expect(() => backend.insertTask(makeTask({ id: "dupe", title: "Second" }))).toThrow(
+        /already exists/,
+      );
+      expect(backend.getTask("dupe")[0].title).toBe("First");
+    });
+
+    it("rejects missing parent and section references like SQLite foreign keys", () => {
+      expect(() => backend.insertTask(makeTask({ parentId: "missing-parent" }))).toThrow(
+        /Parent task "missing-parent" not found/,
+      );
+      expect(() => backend.insertTask(makeTask({ sectionId: "missing-section" }))).toThrow(
+        /Section "missing-section" not found/,
+      );
+      expect(backend.listTasks()).toHaveLength(0);
+    });
+
+    it("rejects missing project references instead of silently falling back to inbox", () => {
+      expect(() => backend.insertTask(makeTask({ projectId: "missing-project" }))).toThrow(
+        /Project "missing-project" not found/,
+      );
+      expect(backend.listTasks()).toHaveLength(0);
     });
   });
 
@@ -275,6 +371,18 @@ describe("MarkdownBackend", () => {
       const content = fs.readFileSync(path.join(tmpDir, "inbox", mdFile), "utf-8");
       expect(content).not.toContain("tags:");
     });
+
+    it("rejects task-tag joins with missing tasks or tags", () => {
+      backend.insertTag(makeTag());
+      backend.insertTask(makeTask());
+
+      expect(() => backend.insertTaskTag("missing-task", "tag-1")).toThrow(
+        /Task "missing-task" not found/,
+      );
+      expect(() => backend.insertTaskTag("task-abc123", "missing-tag")).toThrow(
+        /Tag "missing-tag" not found/,
+      );
+    });
   });
 
   describe("Projects", () => {
@@ -284,7 +392,18 @@ describe("MarkdownBackend", () => {
 
       const projectDir = path.join(tmpDir, "projects", "work");
       expect(fs.existsSync(projectDir)).toBe(true);
-      expect(fs.existsSync(path.join(projectDir, "_project.yaml"))).toBe(true);
+      const metaPath = path.join(projectDir, "_project.yaml");
+      expect(fs.existsSync(metaPath)).toBe(true);
+      expect(fs.readFileSync(metaPath, "utf-8")).toContain("name: Work");
+    });
+
+    it("persists inserted project name after reload", () => {
+      backend.insertProject(makeProject({ name: "Long Form Project" }));
+
+      const reloaded = new MarkdownBackend(tmpDir);
+      reloaded.initialize();
+
+      expect(reloaded.getProject("proj-1")[0].name).toBe("Long Form Project");
     });
 
     it("gets project by ID", () => {
@@ -296,6 +415,19 @@ describe("MarkdownBackend", () => {
       backend.insertProject(makeProject());
       expect(backend.getProjectByName("Work")).toHaveLength(1);
       expect(backend.getProjectByName("Nonexistent")).toHaveLength(0);
+    });
+
+    it("rejects duplicate projects and missing parent references like SQLite", () => {
+      backend.insertProject(makeProject());
+      expect(() => backend.insertProject(makeProject({ name: "Other" }))).toThrow(
+        /Project "proj-1" already exists/,
+      );
+      expect(() => backend.insertProject(makeProject({ id: "proj-2", name: "Work" }))).toThrow(
+        /Project name "Work" already exists/,
+      );
+      expect(() =>
+        backend.insertProject(makeProject({ id: "proj-3", name: "Child", parentId: "missing" })),
+      ).toThrow(/Parent project "missing" not found/);
     });
 
     it("updates a project", () => {
@@ -319,16 +451,63 @@ describe("MarkdownBackend", () => {
       expect(project.name).toBe("Personal");
     });
 
-    it("deletes a project → moves tasks to inbox", () => {
+    it("rejects template and section references to missing projects like SQLite", () => {
+      expect(() => backend.insertTemplate(makeTemplate({ projectId: "missing-project" }))).toThrow(
+        /Project "missing-project" not found for template/,
+      );
+      expect(() =>
+        backend.insertSection({
+          id: "section-1",
+          projectId: "missing-project",
+          name: "Backlog",
+          sortOrder: 0,
+          isCollapsed: false,
+          createdAt: now,
+        }),
+      ).toThrow(/Project "missing-project" not found for section/);
+    });
+
+    it("refuses to delete a project referenced by a task template like SQLite", () => {
       backend.insertProject(makeProject());
-      backend.insertTask(makeTask({ projectId: "proj-1" }));
+      backend.insertTemplate(makeTemplate({ projectId: "proj-1" }));
+
+      expect(() => backend.deleteProject("proj-1")).toThrow(/referenced by task template/);
+      expect(backend.getProject("proj-1")).toHaveLength(1);
+    });
+
+    it("deletes project, detaches children, removes sections, and moves tasks to inbox", () => {
+      backend.insertProject(makeProject());
+      backend.insertProject(
+        makeProject({ id: "child-project", name: "Child", parentId: "proj-1" }),
+      );
+      backend.insertSection({
+        id: "section-1",
+        projectId: "proj-1",
+        name: "Backlog",
+        sortOrder: 0,
+        isCollapsed: false,
+        createdAt: now,
+      });
+      backend.insertTask(makeTask({ projectId: "proj-1", sectionId: "section-1" }));
 
       backend.deleteProject("proj-1");
 
-      expect(backend.listProjects()).toHaveLength(0);
-      // Task should now be in inbox
+      expect(backend.listProjects()).toHaveLength(1);
+      expect(backend.getProject("child-project")[0].parentId).toBeNull();
+      expect(backend.listSections("proj-1")).toHaveLength(0);
+      // Task should now be in inbox without a dangling section.
       const task = backend.getTask("task-abc123")[0];
       expect(task.projectId).toBeNull();
+      expect(task.sectionId).toBeNull();
+
+      const reloaded = new MarkdownBackend(tmpDir);
+      reloaded.initialize();
+      expect(reloaded.getProject("child-project")[0].parentId).toBeNull();
+      expect(reloaded.listSections("proj-1")).toHaveLength(0);
+      expect(reloaded.getTask("task-abc123")[0]).toMatchObject({
+        projectId: null,
+        sectionId: null,
+      });
     });
   });
 
@@ -336,6 +515,16 @@ describe("MarkdownBackend", () => {
     it("inserts and lists tags", () => {
       backend.insertTag(makeTag());
       expect(backend.listTags()).toHaveLength(1);
+    });
+
+    it("rejects duplicate tag IDs and names like SQLite", () => {
+      backend.insertTag(makeTag());
+      expect(() => backend.insertTag(makeTag({ name: "home" }))).toThrow(
+        /Tag "tag-1" already exists/,
+      );
+      expect(() => backend.insertTag(makeTag({ id: "tag-2", name: "urgent" }))).toThrow(
+        /Tag name "urgent" already exists/,
+      );
     });
 
     it("persists to _tags.yaml", () => {
@@ -350,10 +539,19 @@ describe("MarkdownBackend", () => {
       expect(backend.getTagByName("nonexistent")).toHaveLength(0);
     });
 
-    it("deletes a tag", () => {
+    it("deletes a tag and removes persisted task frontmatter references", () => {
       backend.insertTag(makeTag());
+      backend.insertTask(makeTask());
+      backend.insertTaskTag("task-abc123", "tag-1");
+
       backend.deleteTag("tag-1");
+
       expect(backend.listTags()).toHaveLength(0);
+      expect(backend.getTaskTags("task-abc123")).toHaveLength(0);
+
+      const reloaded = new MarkdownBackend(tmpDir);
+      reloaded.initialize();
+      expect(reloaded.getTaskTags("task-abc123")).toHaveLength(0);
     });
   });
 
@@ -489,6 +687,23 @@ describe("MarkdownBackend", () => {
   });
 
   describe("Task metadata", () => {
+    it("rejects task relations with missing tasks and duplicate primary keys", () => {
+      backend.insertTask(makeTask({ id: "source", title: "Source" }));
+      backend.insertTask(makeTask({ id: "target", title: "Target" }));
+
+      expect(() =>
+        backend.insertTaskRelation({ taskId: "missing", relatedTaskId: "target", type: "blocks" }),
+      ).toThrow(/Task "missing" not found for relation/);
+      expect(() =>
+        backend.insertTaskRelation({ taskId: "source", relatedTaskId: "missing", type: "blocks" }),
+      ).toThrow(/Related task "missing" not found for relation/);
+
+      backend.insertTaskRelation({ taskId: "source", relatedTaskId: "target", type: "blocks" });
+      expect(() =>
+        backend.insertTaskRelation({ taskId: "source", relatedTaskId: "target", type: "blocks" }),
+      ).toThrow(/already exists/);
+    });
+
     it("rejects comments and activity for missing tasks", () => {
       expect(() =>
         backend.insertTaskComment({
@@ -550,6 +765,128 @@ describe("MarkdownBackend", () => {
       expect(backend2.getTaskTags("task-abc123")).toHaveLength(1);
     });
 
+    it("rejects persisted missing parent and section references on re-initialization", () => {
+      backend.insertProject(makeProject());
+      backend.insertSection({ id: "section-1", name: "Next", projectId: "proj-1", sortOrder: 0 });
+      backend.insertTask(makeTask({ id: "child", title: "Child", projectId: "proj-1" }));
+
+      const projectTaskPath = path.join(
+        tmpDir,
+        "projects",
+        "work",
+        fs.readdirSync(path.join(tmpDir, "projects", "work")).find((file) => file.endsWith(".md"))!,
+      );
+      const original = fs.readFileSync(projectTaskPath, "utf-8");
+      fs.writeFileSync(
+        projectTaskPath,
+        original
+          .replace("parentId: null", "parentId: missing-parent")
+          .replace("sectionId: null", "sectionId: section-1"),
+        "utf-8",
+      );
+
+      const missingParentBackend = new MarkdownBackend(tmpDir);
+      expect(() => missingParentBackend.initialize()).toThrow(
+        /Parent task "missing-parent" not found for task "child"/,
+      );
+
+      fs.writeFileSync(
+        projectTaskPath,
+        original.replace("sectionId: null", "sectionId: missing-section"),
+        "utf-8",
+      );
+      const missingSectionBackend = new MarkdownBackend(tmpDir);
+      expect(() => missingSectionBackend.initialize()).toThrow(
+        /Section "missing-section" not found for task "child"/,
+      );
+    });
+
+    it("rejects persisted duplicate and dangling task relations on re-initialization", () => {
+      backend.insertTask(makeTask({ id: "source", title: "Source" }));
+      backend.insertTask(makeTask({ id: "target", title: "Target" }));
+      backend.insertTaskRelation({ taskId: "source", relatedTaskId: "target", type: "blocks" });
+
+      const relationPath = path.join(tmpDir, "_task_relations.yaml");
+      const validRelation = "- taskId: source\n  relatedTaskId: target\n  type: blocks\n";
+      fs.writeFileSync(relationPath, `${validRelation}${validRelation}`, "utf-8");
+
+      const duplicateBackend = new MarkdownBackend(tmpDir);
+      expect(() => duplicateBackend.initialize()).toThrow(
+        /Task relation "source" -> "target" already exists/,
+      );
+
+      fs.writeFileSync(
+        relationPath,
+        "- taskId: source\n  relatedTaskId: missing-target\n  type: blocks\n",
+        "utf-8",
+      );
+      const danglingBackend = new MarkdownBackend(tmpDir);
+      expect(() => danglingBackend.initialize()).toThrow(
+        /Related task "missing-target" not found for relation/,
+      );
+    });
+
+    it("rejects persisted duplicate metadata rows on re-initialization", () => {
+      fs.writeFileSync(
+        path.join(tmpDir, "_tags.yaml"),
+        "- id: tag-1\n  name: urgent\n  color: '#ef4444'\n- id: tag-1\n  name: later\n  color: '#3b82f6'\n",
+        "utf-8",
+      );
+      expect(() => new MarkdownBackend(tmpDir).initialize()).toThrow(/Tag "tag-1" already exists/);
+
+      fs.writeFileSync(
+        path.join(tmpDir, "_tags.yaml"),
+        "- id: tag-1\n  name: urgent\n  color: '#ef4444'\n- id: tag-2\n  name: urgent\n  color: '#3b82f6'\n",
+        "utf-8",
+      );
+      expect(() => new MarkdownBackend(tmpDir).initialize()).toThrow(
+        /Tag name "urgent" already exists/,
+      );
+
+      fs.writeFileSync(path.join(tmpDir, "_tags.yaml"), "[]", "utf-8");
+      fs.writeFileSync(
+        path.join(tmpDir, "_templates.yaml"),
+        `- id: template-1\n  name: Template\n  title: One\n  description: null\n  priority: null\n  tags: null\n  projectId: null\n  recurrence: null\n  sortOrder: 0\n  createdAt: ${now}\n  updatedAt: ${now}\n- id: template-1\n  name: Other\n  title: Two\n  description: null\n  priority: null\n  tags: null\n  projectId: null\n  recurrence: null\n  sortOrder: 1\n  createdAt: ${now}\n  updatedAt: ${now}\n`,
+        "utf-8",
+      );
+      expect(() => new MarkdownBackend(tmpDir).initialize()).toThrow(
+        /Template "template-1" already exists/,
+      );
+    });
+
+    it("rejects persisted duplicate and mismatched task metadata rows", () => {
+      backend.insertTask(makeTask({ id: "task-with-meta", title: "Task with metadata" }));
+      const metaDir = path.join(tmpDir, "_task_meta");
+      fs.mkdirSync(metaDir, { recursive: true });
+      const metaPath = path.join(metaDir, "task-with-meta.yaml");
+      fs.writeFileSync(
+        metaPath,
+        `comments:\n  - id: comment-1\n    taskId: task-with-meta\n    content: One\n    createdAt: ${now}\n    updatedAt: ${now}\n  - id: comment-1\n    taskId: task-with-meta\n    content: Two\n    createdAt: ${now}\n    updatedAt: ${now}\n`,
+        "utf-8",
+      );
+      expect(() => new MarkdownBackend(tmpDir).initialize()).toThrow(
+        /Task comment "comment-1" already exists/,
+      );
+
+      fs.writeFileSync(
+        metaPath,
+        `comments:\n  - id: comment-2\n    taskId: other-task\n    content: Wrong task\n    createdAt: ${now}\n    updatedAt: ${now}\nactivities:\n  - id: activity-1\n    taskId: task-with-meta\n    action: update\n    field: title\n    oldValue: null\n    newValue: New\n    createdAt: ${now}\n`,
+        "utf-8",
+      );
+      expect(() => new MarkdownBackend(tmpDir).initialize()).toThrow(
+        /Comment "comment-2" taskId does not match metadata task "task-with-meta"/,
+      );
+
+      fs.writeFileSync(
+        metaPath,
+        `activities:\n  - id: activity-1\n    taskId: task-with-meta\n    action: update\n    field: title\n    oldValue: null\n    newValue: New\n    createdAt: ${now}\n  - id: activity-1\n    taskId: task-with-meta\n    action: update\n    field: status\n    oldValue: null\n    newValue: pending\n    createdAt: ${now}\n`,
+        "utf-8",
+      );
+      expect(() => new MarkdownBackend(tmpDir).initialize()).toThrow(
+        /Task activity "activity-1" already exists/,
+      );
+    });
+
     it("reloads projects after re-initialization", () => {
       backend.insertProject(makeProject());
 
@@ -601,6 +938,55 @@ describe("MarkdownBackend", () => {
 
       expect(backend2.listChatMessages("s1")).toHaveLength(1);
       expect(backend2.listChatMessages("s1")[0].content).toBe("Hello");
+    });
+  });
+
+  describe("Markdown transaction rollback", () => {
+    it("restores index and files when a transaction fails", () => {
+      backend.insertTask(makeTask({ id: "existing", title: "Existing" }));
+
+      expect(() =>
+        backend.runInTransaction(() => {
+          backend.insertTask(makeTask({ id: "transient", title: "Transient" }));
+          throw new Error("boom");
+        }),
+      ).toThrow(/boom/);
+
+      expect(backend.getTask("existing")).toHaveLength(1);
+      expect(backend.getTask("transient")).toHaveLength(0);
+      expect(fs.existsSync(tmpDir)).toBe(true);
+      expect(
+        fs.readdirSync(path.join(tmpDir, "inbox")).filter((f) => f.endsWith(".md")),
+      ).toHaveLength(1);
+    });
+
+    it("recovers from a staged rollback artifact if the base path is missing on startup", () => {
+      backend.insertTask(makeTask({ id: "recoverable", title: "Recoverable" }));
+      const parent = path.dirname(tmpDir);
+      const restorePath = path.join(parent, `${path.basename(tmpDir)}.restore-test`);
+      fs.cpSync(tmpDir, restorePath, { recursive: true });
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+
+      const recovered = new MarkdownBackend(tmpDir);
+      recovered.initialize();
+
+      expect(recovered.getTask("recoverable")).toHaveLength(1);
+      expect(fs.existsSync(tmpDir)).toBe(true);
+    });
+
+    it("recovers rollback artifacts even when a partial live base path still exists", () => {
+      backend.insertTask(makeTask({ id: "before-crash", title: "Before crash" }));
+      const parent = path.dirname(tmpDir);
+      const rollbackPath = path.join(parent, `${path.basename(tmpDir)}.rollback-test`);
+      fs.cpSync(tmpDir, rollbackPath, { recursive: true });
+      backend.insertTask(makeTask({ id: "partial", title: "Partial write" }));
+
+      const recovered = new MarkdownBackend(tmpDir);
+      recovered.initialize();
+
+      expect(recovered.getTask("before-crash")).toHaveLength(1);
+      expect(recovered.getTask("partial")).toHaveLength(0);
+      expect(fs.existsSync(rollbackPath)).toBe(false);
     });
   });
 

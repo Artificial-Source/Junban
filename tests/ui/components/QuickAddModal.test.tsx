@@ -7,12 +7,15 @@ vi.mock("../../../src/ui/components/TaskInput.js", () => ({
   TaskInput: ({
     onSubmit,
     placeholder,
+    autoFocus,
   }: {
     onSubmit: (v: unknown) => void;
     placeholder?: string;
+    autoFocus?: boolean;
   }) => (
     <input
       data-testid="task-input"
+      data-autofocus={autoFocus ? "true" : undefined}
       placeholder={placeholder}
       onKeyDown={(e) => {
         if (e.key === "Enter") {
@@ -38,10 +41,12 @@ describe("QuickAddModal", () => {
     expect(container.firstElementChild).toBeNull();
   });
 
-  it("renders when open", () => {
+  it("renders when open and focuses the task input", () => {
     render(<QuickAddModal open={true} onClose={vi.fn()} onCreateTask={vi.fn()} />);
-    expect(screen.getByText("Quick Add")).toBeDefined();
-    expect(screen.getByTestId("task-input")).toBeDefined();
+    expect(screen.getByRole("dialog", { name: "Quick Add" })).toBeDefined();
+    const input = screen.getByTestId("task-input");
+    expect(input).toBeDefined();
+    expect(input).toHaveFocus();
   });
 
   it("calls onClose when Escape is pressed", () => {
@@ -54,9 +59,26 @@ describe("QuickAddModal", () => {
   it("calls onClose when close button is clicked", () => {
     const onClose = vi.fn();
     render(<QuickAddModal open={true} onClose={onClose} onCreateTask={vi.fn()} />);
-    const closeBtn = screen.getByLabelText("Close");
+    const closeBtn = screen.getByLabelText("Close quick add");
     fireEvent.click(closeBtn);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns focus to the previously focused element when closed", () => {
+    const trigger = document.createElement("button");
+    trigger.textContent = "Open quick add";
+    document.body.appendChild(trigger);
+    trigger.focus();
+
+    const { rerender } = render(
+      <QuickAddModal open={true} onClose={vi.fn()} onCreateTask={vi.fn()} />,
+    );
+    expect(screen.getByTestId("task-input")).toHaveFocus();
+
+    rerender(<QuickAddModal open={false} onClose={vi.fn()} onCreateTask={vi.fn()} />);
+
+    expect(trigger).toHaveFocus();
+    trigger.remove();
   });
 
   it("calls onClose when backdrop is clicked", () => {

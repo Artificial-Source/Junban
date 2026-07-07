@@ -3,6 +3,7 @@
  * Used in Vite dev mode where the plugin runs server-side and
  * React components need a plugin-like interface via REST.
  */
+import { apiFetch } from "../../../ui/api/helpers.js";
 import type {
   TimeBlock,
   TimeSlot,
@@ -16,7 +17,7 @@ import type { Task } from "../../../core/types.js";
 const RPC_URL = "/api/plugins/timeblocking/rpc";
 
 async function rpc<T>(method: string, ...args: unknown[]): Promise<T> {
-  const res = await fetch(RPC_URL, {
+  const res = await apiFetch(RPC_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ method, args }),

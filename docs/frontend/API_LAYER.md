@@ -199,7 +199,7 @@ src/ui/api/
   - `PATCH /api/comments/:commentId`
   - `DELETE /api/comments/:commentId`
   - `GET /api/tasks/:taskId/activity`
-- **Notes:** In direct-services mode, `addTaskComment` generates an ID via `generateId()` and constructs the full `TaskComment` object in-process. All mutations call `svc.save()` after writing. Uses `TaskComment` and `TaskActivity` types from `core/types.js`.
+- **Notes:** In direct-services mode, comment create/update uses the same `CommentContentInput` validation and shared comment operation helpers as the Hono/Vite routes. Creates verify the task exists before inserting, then call `svc.save()` after writing. Uses `TaskComment` and `TaskActivity` types from `core/types.js`.
 
 ---
 
@@ -429,7 +429,7 @@ interface ModelDiscoveryInfo {
   - `DELETE /api/ai/memories/:id`
 
 - **SSE Stream Format:** `sendChatMessage` returns a `ReadableStream<Uint8Array>`. In direct-services mode, this is constructed in-process by iterating over the chat session's async generator. Each SSE event is `data: {JSON}\n\n` with types: `token`, `tool_call`, `tool_result`, `done`, `error`.
-- **Notes:** In direct-services mode, `sendChatMessage` builds the entire AI pipeline in-process: loads provider, gathers context (compact mode for local providers), creates/restores session, and streams events. The `voiceCall` option passes a flag to the context gatherer for voice-optimized prompts. `updateAIConfig` validates `baseUrl` with the same AI base URL policy as the Hono API path and clears the chat session when the provider changes. `getChatMessages` attempts to restore the session from storage if no active session exists. `switchChatSession` in direct-services mode manually reconstructs a `ChatSession` from stored messages. `deleteChatSession` also removes the title override setting. `createNewChatSession` in direct-services mode clears the in-memory session without deleting from the database. In direct-services mode, API key and OAuth token reads/writes use the same encrypted setting helpers as the Hono API path. AI memory APIs call storage directly in direct-services mode and use `/api/ai/memories` endpoints in fetch mode; `deleteAllAiMemories` lists then deletes memories because there is no bulk endpoint.
+- **Notes:** In direct-services mode, `sendChatMessage` builds the entire AI pipeline in-process: loads provider, gathers context (compact mode for local providers), creates/restores session, and streams events. The `voiceCall` option passes a flag to the context gatherer for voice-optimized prompts. `updateAIConfig` validates `baseUrl` with the same AI base URL policy as the Hono API path and clears the chat session when the provider changes. `getChatMessages` attempts to restore the session from storage if no active session exists. `switchChatSession` in direct-services mode manually reconstructs a `ChatSession` from stored messages. `deleteChatSession` also removes the title override setting. `createNewChatSession` in direct-services mode clears the in-memory session without deleting from the database. In direct-services mode, API key and OAuth token reads/writes use the same encrypted setting helpers as the Hono API path. AI memory updates use the shared `AiMemoryUpdateInput`/operation helper before direct storage writes; memory APIs use `/api/ai/memories` endpoints in fetch mode, and `deleteAllAiMemories` lists then deletes memories because there is no bulk endpoint.
 
 ---
 
@@ -453,3 +453,9 @@ interface ModelDiscoveryInfo {
   - `PUT /api/settings/:key`
   - `GET /api/settings/storage`
 - **Notes:** In direct-services mode, `getStorageInfo` returns the packaged desktop SQLite location (`AppData/ASF Junban/junban.db`). In server mode, `exportAllData` extracts unique tags from task data since there is no dedicated tags export endpoint. Settings are key-value pairs stored in the app_settings table. Used for keyboard shortcuts, notification preferences, AI config, and general settings. In direct-services mode, settings access mirrors the Hono settings policy: `getAllSettings` filters sensitive keys, `getAppSetting` redacts sensitive values, and `setAppSetting` enforces the writable-key allowlist.
+
+## 9+ remediation notes
+
+- `apiFetch()` attaches configured remote/API tokens when available. Outside unit tests, local loopback auth is bootstrapped by calling `/api/session-token` with credentials included before protected calls; after a 401 it clears and refetches once. The session endpoint sets an HttpOnly SameSite cookie and returns only metadata, never the generated bearer token body.
+- Community-plugin mode is toggled through `POST /api/plugins/community-mode`, not the generic settings API. Plugin install, community-plugin enablement, and permission-approval requests include `localConfirmation: "trusted-local-plugin"` as a user-acknowledgement workflow marker; it is not a security boundary beyond local API authentication.
+- Direct-services AI configuration validates provider, model, auth type, tokens, and base URLs before mutating encrypted settings so invalid payloads cannot partially clear or rewrite existing secrets.

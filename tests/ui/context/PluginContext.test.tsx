@@ -49,6 +49,7 @@ describe("PluginContext", () => {
   });
 
   afterEach(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: false });
     vi.useRealTimers();
   });
 
@@ -166,6 +167,45 @@ describe("PluginContext", () => {
     expect(pluginApiMocks.executePluginCommand).toHaveBeenCalledWith("cmd-1");
     expect(pluginApiMocks.getStatusBarItems).toHaveBeenCalled();
     expect(pluginApiMocks.getPluginPanels).toHaveBeenCalled();
+  });
+
+  it("pauses status and panel polling while the document is hidden", async () => {
+    render(
+      <PluginProvider>
+        <TestConsumer />
+      </PluginProvider>,
+    );
+
+    await waitFor(() => {
+      expect(pluginApiMocks.listPlugins).toHaveBeenCalled();
+    });
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    await waitFor(() => {
+      expect(pluginApiMocks.getStatusBarItems).toHaveBeenCalled();
+    });
+
+    const initialStatusBarCalls = pluginApiMocks.getStatusBarItems.mock.calls.length;
+    const initialPanelCalls = pluginApiMocks.getPluginPanels.mock.calls.length;
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+
+    act(() => {
+      vi.advanceTimersByTime(30000);
+    });
+
+    expect(pluginApiMocks.getStatusBarItems).toHaveBeenCalledTimes(initialStatusBarCalls);
+    expect(pluginApiMocks.getPluginPanels).toHaveBeenCalledTimes(initialPanelCalls);
+
+    Object.defineProperty(document, "hidden", { configurable: true, value: false });
+    document.dispatchEvent(new Event("visibilitychange"));
+
+    await waitFor(() => {
+      expect(pluginApiMocks.getStatusBarItems.mock.calls.length).toBeGreaterThan(
+        initialStatusBarCalls,
+      );
+      expect(pluginApiMocks.getPluginPanels.mock.calls.length).toBeGreaterThan(initialPanelCalls);
+    });
   });
 
   it("polls status bar and panels every 30 seconds", async () => {

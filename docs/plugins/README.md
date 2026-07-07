@@ -45,3 +45,7 @@ Junban now treats advanced built-in experiences like `timeblocking`, `pomodoro`,
 - Putting internal state in `settings` instead of `storage`.
 - Assuming local UI IDs are global. Junban namespaces them by plugin automatically.
 - Assuming a plugin can reach localhost or private network hosts through `network.fetch()`.
+
+## 9+ remediation notes
+
+Community plugins are trusted local code. Restricted mode is on by default, and enabling community plugins means the user accepts that third-party plugin code can run with local-user privileges. The current runtime is not a hard sandbox for hostile code. Direct plugin-management API clients must include the local acknowledgement field `localConfirmation: "trusted-local-plugin"` for community-plugin install, enablement/toggle, and permission approval actions.

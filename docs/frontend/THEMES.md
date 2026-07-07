@@ -101,7 +101,7 @@ All themes define the same set of CSS custom properties (design tokens). The lig
 - **Selector:** `@theme` (root-level defaults)
 - **Color Palette:**
   - Surface: whites and light grays (`#ffffff`, `#f5f5f7`, `#e8e8ed`)
-  - Text: dark grays (`#1d1d1f`, `#6e6e73`, `#aeaeb2`)
+  - Text: dark grays (`#1d1d1f`, `#4b4b51`, `#6e6e73`) chosen to keep muted text above contrast thresholds on light surfaces
   - Border: `rgba(0, 0, 0, 0.08)` (subtle black)
   - Accent: `#BF5AF2` (purple)
   - Success: `#28a745`, Warning: `#e6a817`, Error: `#dc3545`
@@ -127,7 +127,7 @@ All themes define the same set of CSS custom properties (design tokens). The lig
 - **Selector:** `.nord { ... }`
 - **Color Palette:**
   - Surface: Nord polar night (`#2E3440`, `#3B4252`, `#434C5E`)
-  - Text: Nord snow storm (`#ECEFF4`, `#D8DEE9`, `#4C566A`)
+  - Text: Nord snow storm (`#ECEFF4`, `#D8DEE9`, `#B1BDD0`) chosen to keep muted text legible on Nord surfaces
   - Border: `rgba(216, 222, 233, 0.1)` (subtle snow)
   - Accent: `#88C0D0` (Nord frost -- teal/cyan)
   - Success: `#A3BE8C` (Nord aurora green), Warning: `#EBCB8B` (yellow), Error: `#BF616A` (red)
@@ -180,3 +180,7 @@ The 8 preset accent colors come from `DEFAULT_PROJECT_COLORS` in `src/config/def
   - `drop-fade-in` -- translate Y from above + fade
   - `toast-in` -- translate X from right + fade (for toast notifications)
   - `pop-in` -- scale 0 to 1 (for FAB)
+
+## 9+ remediation notes
+
+- Muted text tokens in light and dark themes are set to WCAG AA contrast against their primary surfaces. `tests/ui/themes/contrast.test.ts` protects the baseline for `--color-on-surface-muted`.

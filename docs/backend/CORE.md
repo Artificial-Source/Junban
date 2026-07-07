@@ -26,6 +26,19 @@ Performance notes:
 
 ---
 
+### `task-comments.ts`
+
+**Path:** `src/core/task-comments.ts`
+**Purpose:** Shared task-comment mutation helpers used by Hono routes, Vite inline routes, and direct-services API calls so comment creation and updates do not drift across transports.
+**Key Exports:**
+
+- `createTaskComment(services, taskId, content)` -- verifies the task exists, creates the timestamped comment row, and inserts it through storage.
+- `updateTaskCommentContent(services, commentId, content)` -- updates comment content and `updatedAt` consistently.
+  **Key Dependencies:** `IStorage`, `TaskService`, `NotFoundError`, `generateId`
+  **Used By:** `src/api/tasks.ts`, `vite-api-routes/comments.ts`, `src/ui/api/comments.ts`
+
+---
+
 ### `projects.ts`
 
 **Path:** `src/core/projects.ts`
@@ -326,3 +339,8 @@ Performance notes:
 - `zod`
   **Used By:**
 - Nearly every file in the project. The Hono task routes and Vite inline task middleware import the shared task operation schemas to keep bulk, reorder, patch, and relation validation aligned across runtime paths.
+
+## 9+ remediation notes
+
+- Create schemas keep creation defaults, but update schemas intentionally do **not** materialize defaults. PATCH-like callers must use `UpdateTaskInput`, `UpdateProjectInput`, and `UpdateTemplateInput` so omitted fields preserve existing values.
+- `TaskService` normalizes and deduplicates tag names before task/tag writes. This prevents duplicate primary-key inserts from partially creating a task when a user supplies variants such as `Work`, `work`, and `WORK`.

@@ -8,7 +8,7 @@ Thank you for considering contributing to Junban! This guide covers everything y
 2. Follow [SETUP.md](SETUP.md) to get your development environment running
 3. Create a branch for your work (see [Branching](#branching) below)
 4. Make your changes
-5. Run `pnpm check` to verify lint, typecheck, and tests pass
+5. Run `pnpm check` to verify lint, format, docs, typecheck, and tests pass
 6. Submit a pull request
 
 ## What to Contribute
@@ -45,14 +45,14 @@ See [Plugin Registry Submission](#plugin-registry-submission) below.
 
 ### Branching
 
-| Branch          | Purpose               |
-| --------------- | --------------------- |
+| Branch          | Purpose                                |
+| --------------- | -------------------------------------- |
 | `developer`     | Default integration and release branch |
-| `feat/<name>`   | New features          |
-| `fix/<name>`    | Bug fixes             |
-| `docs/<name>`   | Documentation changes |
-| `plugin/<name>` | Plugin system changes |
-| `test/<name>`   | Test additions        |
+| `feat/<name>`   | New features                           |
+| `fix/<name>`    | Bug fixes                              |
+| `docs/<name>`   | Documentation changes                  |
+| `plugin/<name>` | Plugin system changes                  |
+| `test/<name>`   | Test additions                         |
 
 Open pull requests against `developer`; releases are tagged from commits already merged there.
 
@@ -160,10 +160,18 @@ All PRs require at least one review. Reviewers will check:
 ### How to Test
 
 ```bash
-pnpm test              # Run all tests
+pnpm check             # Lint, format check, docs check, typecheck, and Vitest
+pnpm test              # Run all Vitest projects
 pnpm test:watch        # Watch mode
-pnpm test:coverage     # Coverage report
+pnpm test:coverage     # Coverage report and thresholds
+pnpm test:e2e:smoke    # CI Playwright smoke subset (inbox, today, command/search/settings/keyboard)
+pnpm test:e2e          # Full Playwright suite
+pnpm check:ci          # check + coverage + smoke e2e + JS dependency audits + build
+pnpm check:full        # check:ci plus performance e2e
+(cd src-tauri && cargo audit)  # required for Tauri/Rust dependency or release/security-risk changes
 ```
+
+`cargo audit` is intentionally separate from `check:ci`/`check:full` because it requires the Rust toolchain and the `cargo-audit` subcommand, but CI runs the same Rust advisory gate for `src-tauri`.
 
 Tests use [Vitest](https://vitest.dev/). Example:
 
@@ -192,11 +200,11 @@ To add your plugin to the community registry:
 
 1. **Publish your plugin** to a JavaScript package registry or a public Git repository
 2. **Ensure your plugin has**:
-    - A valid `manifest.json`
-    - A README with description, installation, and usage
-    - Live repository and download URLs
-    - No bundled dependencies that duplicate Junban's (React, etc.)
-    - Tested on the latest Junban version
+   - A valid `manifest.json`
+   - A README with description, installation, and usage
+   - Live repository and download URLs
+   - No bundled dependencies that duplicate Junban's (React, etc.)
+   - Tested on the latest Junban version
 3. **Submit a PR** that adds your plugin to `sources.json`:
 
 ```json
@@ -228,7 +236,7 @@ To add your plugin to the community registry:
 - **Never commit secrets** (API keys, tokens, etc.) — use `.env`
 - **Validate inputs** — especially in plugins and CLI
 - **No `eval()` or `new Function()`** — ever
-- **Plugin sandbox**: Plugins run in a restricted environment by design. Don't try to break out.
+- **Plugin runtime**: Plugins run in a restricted VM for trusted local code, not a hostile-code security sandbox. Do not rely on it for untrusted plugins, and do not try to bypass the permission-gated API.
 
 See [SECURITY.md](SECURITY.md) for the full threat model.
 

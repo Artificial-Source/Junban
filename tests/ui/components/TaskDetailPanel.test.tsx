@@ -103,6 +103,25 @@ describe("TaskDetailPanel", () => {
     expect(screen.getByRole("dialog")).toBeTruthy();
   });
 
+  it("focuses the title input and restores focus when unmounted", () => {
+    const opener = document.createElement("button");
+    opener.textContent = "Open task details";
+    document.body.appendChild(opener);
+    opener.focus();
+
+    const { unmount } = render(<TaskDetailPanel {...defaultProps} />);
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    const titleInput = screen.getByDisplayValue("Detail Task");
+    expect(titleInput.className).toContain("focus-visible:ring-2");
+    expect(document.activeElement).toBe(titleInput);
+
+    unmount();
+    expect(document.activeElement).toBe(opener);
+    opener.remove();
+  });
+
   it("displays task title in editable input", () => {
     render(<TaskDetailPanel {...defaultProps} />);
     expect(screen.getByDisplayValue("Detail Task")).toBeTruthy();

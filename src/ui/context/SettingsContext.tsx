@@ -118,12 +118,14 @@ interface SettingsContextValue {
   settings: GeneralSettings;
   loaded: boolean;
   updateSetting: <K extends keyof GeneralSettings>(key: K, value: GeneralSettings[K]) => void;
+  refreshSettings: () => Promise<void>;
 }
 
 const SettingsContext = createContext<SettingsContextValue>({
   settings: DEFAULT_SETTINGS,
   loaded: false,
   updateSetting: () => {},
+  refreshSettings: async () => {},
 });
 
 /** Darken a hex color by reducing lightness in HSL space. */
@@ -203,36 +205,39 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<GeneralSettings>(DEFAULT_SETTINGS);
   const [loaded, setLoaded] = useState(false);
 
+  const loadSettings = useCallback(async (shouldApply: () => boolean = () => true) => {
+    try {
+      const allSettings = await getAllSettings();
+      if (!shouldApply()) return;
+      const next = { ...DEFAULT_SETTINGS };
+      for (const key of SETTING_KEYS) {
+        if (key in allSettings) {
+          (next as Record<keyof GeneralSettings, string>)[key] = allSettings[key];
+        }
+      }
+      setSettings(next);
+      applyAccentColor(next.accent_color);
+      applyDensity(next.density);
+      applyFontSize(next.font_size);
+      applyReduceAnimations(next.reduce_animations);
+      applyFontFamily(next.font_family);
+      setLoaded(true);
+    } catch (err) {
+      log.warn("Failed to load settings, using defaults", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      if (shouldApply()) setLoaded(true);
+    }
+  }, []);
+
   // Load all settings on mount via single batch fetch
   useEffect(() => {
     let mounted = true;
-    getAllSettings()
-      .then((allSettings) => {
-        if (!mounted) return;
-        const next = { ...DEFAULT_SETTINGS };
-        for (const key of SETTING_KEYS) {
-          if (key in allSettings) {
-            (next as Record<keyof GeneralSettings, string>)[key] = allSettings[key];
-          }
-        }
-        setSettings(next);
-        applyAccentColor(next.accent_color);
-        applyDensity(next.density);
-        applyFontSize(next.font_size);
-        applyReduceAnimations(next.reduce_animations);
-        applyFontFamily(next.font_family);
-        setLoaded(true);
-      })
-      .catch((err) => {
-        log.warn("Failed to load settings, using defaults", {
-          error: err instanceof Error ? err.message : String(err),
-        });
-        if (mounted) setLoaded(true);
-      });
+    void loadSettings(() => mounted);
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [loadSettings]);
 
   const updateSetting = useCallback(
     <K extends keyof GeneralSettings>(key: K, value: GeneralSettings[K]) => {
@@ -259,8 +264,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   return (
     <SettingsContext.Provider
       value={useMemo(
-        () => ({ settings, loaded, updateSetting }),
-        [settings, loaded, updateSetting],
+        () => ({ settings, loaded, updateSetting, refreshSettings: () => loadSettings() }),
+        [settings, loaded, updateSetting, loadSettings],
       )}
     >
       {children}

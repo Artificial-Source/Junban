@@ -10,6 +10,7 @@ import {
   AddTaskRelationInput,
 } from "../core/types.js";
 import { importTasksWithRollback } from "../core/import-execution.js";
+import { createTaskComment } from "../core/task-comments.js";
 
 export function taskRoutes(services: AppServices): Hono {
   const app = new Hono();
@@ -117,6 +118,7 @@ export function taskRoutes(services: AppServices): Hono {
       {
         taskService: services.taskService,
         projectService: services.projectService,
+        tagService: services.tagService,
       },
       importedTasks,
     );
@@ -233,16 +235,7 @@ export function taskRoutes(services: AppServices): Hono {
     if (!parsed.success) {
       return c.json({ error: "Validation failed", details: parsed.error.flatten() }, 400);
     }
-    const { generateId } = await import("../utils/ids.js");
-    const now = new Date().toISOString();
-    const comment = {
-      id: generateId(),
-      taskId,
-      content: parsed.data.content,
-      createdAt: now,
-      updatedAt: now,
-    };
-    services.storage.insertTaskComment(comment);
+    const comment = await createTaskComment(services, taskId, parsed.data.content);
     return c.json(comment, 201);
   });
 

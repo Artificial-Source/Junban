@@ -63,7 +63,7 @@ export const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(function ChatI
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder="Ask anything..."
-            className="min-w-0 flex-1 bg-transparent text-base text-on-surface placeholder-on-surface-muted focus:outline-none"
+            className="min-w-0 flex-1 bg-transparent text-base text-on-surface placeholder-on-surface-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface rounded-sm"
           />
           <VoiceButton onResult={onVoiceResult} disabled={isStreaming} voice={voice} />
           {showCallButton && (
@@ -71,6 +71,7 @@ export const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(function ChatI
               type="button"
               onClick={onStartCall}
               disabled={isStreaming}
+              aria-label="Start voice call"
               title="Start voice call"
               className="shrink-0 p-2 text-sm rounded-lg text-on-surface-muted hover:bg-surface-tertiary disabled:opacity-50 transition-colors"
             >
@@ -80,6 +81,7 @@ export const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(function ChatI
           <button
             type="submit"
             disabled={isStreaming || !input.trim()}
+            aria-label="Send message"
             className="shrink-0 p-2 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             <Send size={18} />
@@ -106,6 +108,7 @@ export const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(function ChatI
             type="button"
             onClick={onStartCall}
             disabled={isStreaming}
+            aria-label="Start voice call"
             title="Start voice call"
             className="shrink-0 px-2.5 py-2.5 text-sm rounded-lg border border-border text-on-surface-muted hover:bg-surface-secondary disabled:opacity-50 transition-colors"
           >
@@ -115,6 +118,7 @@ export const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(function ChatI
         <button
           type="submit"
           disabled={isStreaming || !input.trim()}
+          aria-label="Send message"
           className="shrink-0 px-3 py-2.5 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
         >
           <Send size={16} />

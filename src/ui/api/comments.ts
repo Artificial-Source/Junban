@@ -1,4 +1,5 @@
-import type { TaskComment, TaskActivity } from "../../core/types.js";
+import { createTaskComment, updateTaskCommentContent } from "../../core/task-comments.js";
+import { CommentContentInput, type TaskComment, type TaskActivity } from "../../core/types.js";
 import {
   useDirectServices,
   BASE,
@@ -19,17 +20,10 @@ export async function listTaskComments(taskId: string): Promise<TaskComment[]> {
 
 export async function addTaskComment(taskId: string, content: string): Promise<TaskComment> {
   if (useDirectServices()) {
-    const { generateId } = await import("../../utils/ids.js");
+    const parsed = CommentContentInput.safeParse({ content });
+    if (!parsed.success) throw new Error("Validation failed");
     const svc = await getServices();
-    const now = new Date().toISOString();
-    const comment: TaskComment = {
-      id: generateId(),
-      taskId,
-      content,
-      createdAt: now,
-      updatedAt: now,
-    };
-    svc.storage.insertTaskComment(comment);
+    const comment = await createTaskComment(svc, taskId, parsed.data.content);
     svc.save();
     return comment;
   }
@@ -43,11 +37,10 @@ export async function addTaskComment(taskId: string, content: string): Promise<T
 
 export async function updateTaskComment(commentId: string, content: string): Promise<void> {
   if (useDirectServices()) {
+    const parsed = CommentContentInput.safeParse({ content });
+    if (!parsed.success) throw new Error("Validation failed");
     const svc = await getServices();
-    svc.storage.updateTaskComment(commentId, {
-      content,
-      updatedAt: new Date().toISOString(),
-    });
+    updateTaskCommentContent(svc, commentId, parsed.data.content);
     svc.save();
     return;
   }

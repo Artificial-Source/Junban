@@ -24,12 +24,13 @@ We will acknowledge your report within **48 hours** and aim to provide a fix wit
 
 Junban is a local-first desktop application. The primary security concerns are:
 
-- **Plugin sandboxing** — community plugins must not escape their sandbox
-- **Data integrity** — task data must not be corrupted or exfiltrated
+- **Plugin trust boundaries** — community plugins are trusted local code unless and until process/OS isolation exists
+- **Data integrity** — task data must not be corrupted or lost
 - **Supply chain** — dependencies are audited and pinned
-- **API key storage** — encrypted at rest with AES-256-GCM
+- **API credential storage** — provider tokens use `enc:v2` local encryption helpers, not a guarantee against malware or an attacker who can read both the database and local key material
+- **Local API exposure** — loopback/source-run access is token-protected with a generated per-run HttpOnly cookie token when no explicit `API_TOKEN` is configured; non-loopback binds require `API_TOKEN` and Host validation
 
-For the full threat model, plugin sandboxing design, and dependency posture, see [docs/guides/SECURITY.md](../docs/guides/SECURITY.md).
+For the full threat model, plugin trust model, local API posture, and dependency posture, see [docs/guides/SECURITY.md](../docs/guides/SECURITY.md).
 
 ## Disclosure Policy
 

@@ -76,6 +76,18 @@ describe("TaskService", () => {
       expect(task.tags.map((t) => t.name).sort()).toEqual(["important", "work"]);
     });
 
+    it("deduplicates normalized tag names before inserting task-tag links", async () => {
+      const task = await taskService.create({
+        title: "Duplicate tags",
+        tags: ["Work", " work ", "WORK"],
+      });
+
+      expect(task.tags.map((t) => t.name)).toEqual(["work"]);
+      await expect(taskService.get(task.id)).resolves.toMatchObject({
+        tags: [{ name: "work" }],
+      });
+    });
+
     it("creates a task with dueDate and dueTime", async () => {
       const task = await taskService.create({
         title: "Meeting",
@@ -96,6 +108,22 @@ describe("TaskService", () => {
 
       expect(task.estimatedMinutes).toBe(45);
       expect(task.dreadLevel).toBe(4);
+    });
+
+    it("rolls back task and tag writes when creating task-tag links fails", async () => {
+      const services = createTestServices();
+      const originalInsertTaskTag = services.storage.insertTaskTag.bind(services.storage);
+      services.storage.insertTaskTag = vi.fn(() => {
+        throw new Error("link failure");
+      });
+
+      await expect(
+        services.taskService.create({ title: "Atomic create", tags: ["work"] }),
+      ).rejects.toThrow("link failure");
+
+      expect(await services.taskService.list()).toEqual([]);
+      expect(await services.tagService.list()).toEqual([]);
+      services.storage.insertTaskTag = originalInsertTaskTag;
     });
 
     it("emits task:create event", async () => {
@@ -166,6 +194,13 @@ describe("TaskService", () => {
       expect(updated.tags.map((t) => t.name).sort()).toEqual(["another", "new-tag"]);
     });
 
+    it("deduplicates normalized tag names when updating tags", async () => {
+      const task = await taskService.create({ title: "Retag duplicate", tags: ["old"] });
+      const updated = await taskService.update(task.id, { tags: ["New", " new ", "NEW"] });
+
+      expect(updated.tags.map((t) => t.name)).toEqual(["new"]);
+    });
+
     it("throws NotFoundError for non-existent task", async () => {
       await expect(taskService.update("missing-id", { title: "Nope" })).rejects.toThrow(
         NotFoundError,
@@ -185,6 +220,24 @@ describe("TaskService", () => {
           task: expect.objectContaining({ title: "Updated" }),
         }),
       );
+    });
+
+    it("rolls back task and tag writes when updating task tags fails", async () => {
+      const services = createTestServices();
+      const task = await services.taskService.create({ title: "Atomic update", tags: ["old"] });
+      const originalInsertTaskTag = services.storage.insertTaskTag.bind(services.storage);
+      services.storage.insertTaskTag = vi.fn(() => {
+        throw new Error("link failure");
+      });
+
+      await expect(
+        services.taskService.update(task.id, { title: "Changed", tags: ["new"] }),
+      ).rejects.toThrow("link failure");
+
+      const after = await services.taskService.get(task.id);
+      expect(after).toMatchObject({ title: "Atomic update" });
+      expect(after?.tags.map((tag) => tag.name)).toEqual(["old"]);
+      services.storage.insertTaskTag = originalInsertTaskTag;
     });
 
     it("sets updatedAt to a newer timestamp", async () => {
@@ -284,6 +337,21 @@ describe("TaskService", () => {
         new Date("2026-03-20T09:00:00.000Z").getTime(),
       );
     });
+
+    it("can complete recurring tasks without generating the next occurrence", async () => {
+      const task = await taskService.create({
+        title: "Imported recurring task",
+        dueDate: "2026-03-20T09:00:00.000Z",
+        dueTime: true,
+        recurrence: "daily",
+      });
+
+      await taskService.complete(task.id, { createNextOccurrence: false });
+
+      const allTasks = await taskService.list();
+      expect(allTasks).toHaveLength(1);
+      expect(allTasks[0].status).toBe("completed");
+    });
   });
 
   describe("uncomplete()", () => {
@@ -329,12 +397,22 @@ describe("TaskService", () => {
       expect(tasks).toHaveLength(3);
     });
 
-    it("applies status filter", async () => {
-      await taskService.create({ title: "Pending one" });
-      const toComplete = await taskService.create({ title: "Will complete" });
-      await taskService.complete(toComplete.id);
+    it("applies status filter through the storage filtered-query path", async () => {
+      const services = createTestServices();
+      const listTasksFilteredSpy = vi.spyOn(services.storage, "listTasksFiltered");
+      await services.taskService.create({ title: "Pending one" });
+      const toComplete = await services.taskService.create({ title: "Will complete" });
+      await services.taskService.complete(toComplete.id);
 
-      const pending = await taskService.list({ status: "pending" });
+      const pending = await services.taskService.list({ status: "pending" });
+
+      expect(listTasksFilteredSpy).toHaveBeenCalledWith({
+        status: "pending",
+        projectId: undefined,
+        priority: undefined,
+        dueBefore: undefined,
+        dueAfter: undefined,
+      });
       expect(pending).toHaveLength(1);
       expect(pending[0].title).toBe("Pending one");
     });
@@ -458,6 +536,28 @@ describe("TaskService", () => {
       const results = await taskService.updateMany([t1.id, t2.id], { priority: 1 });
       expect(results).toHaveLength(2);
       expect(results.every((t) => t.priority === 1)).toBe(true);
+    });
+
+    it("rolls back all batch task/tag writes when updateMany tag replacement fails", async () => {
+      const services = createTestServices();
+      const t1 = await services.taskService.create({ title: "Bulk atomic 1", tags: ["old"] });
+      const t2 = await services.taskService.create({ title: "Bulk atomic 2", tags: ["old"] });
+      const originalInsertTaskTag = services.storage.insertTaskTag.bind(services.storage);
+      services.storage.insertTaskTag = vi.fn(() => {
+        throw new Error("link failure");
+      });
+
+      await expect(
+        services.taskService.updateMany([t1.id, t2.id], { priority: 1, tags: ["new"] }),
+      ).rejects.toThrow("link failure");
+
+      const after1 = await services.taskService.get(t1.id);
+      const after2 = await services.taskService.get(t2.id);
+      expect(after1?.priority).toBeNull();
+      expect(after2?.priority).toBeNull();
+      expect(after1?.tags.map((tag) => tag.name)).toEqual(["old"]);
+      expect(after2?.tags.map((tag) => tag.name)).toEqual(["old"]);
+      services.storage.insertTaskTag = originalInsertTaskTag;
     });
   });
 

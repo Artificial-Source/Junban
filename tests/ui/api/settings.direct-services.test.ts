@@ -62,6 +62,9 @@ describe("ui/api/settings direct-services parity", () => {
     await expect(setAppSetting("ai_api_key", "sk-secret")).rejects.toThrow(
       'Setting key "ai_api_key" is not allowed',
     );
+    await expect(setAppSetting("community_plugins_enabled", "true")).rejects.toThrow(
+      'Setting key "community_plugins_enabled" is not allowed',
+    );
 
     expect(mockStorage.setAppSetting).not.toHaveBeenCalled();
     expect(mockSave).not.toHaveBeenCalled();

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useMemo } from "react";
+import { lazy, Suspense, useState, useMemo, useEffect, useRef } from "react";
 import { Puzzle, Search, ShieldCheck, ShieldAlert } from "lucide-react";
 import { usePluginContext } from "../../context/PluginContext.js";
 import { useGeneralSettings } from "../../context/SettingsContext.js";
@@ -7,6 +7,7 @@ import { PluginCard } from "../../components/PluginCard.js";
 import { ErrorBoundary } from "../../components/ErrorBoundary.js";
 import { Toggle } from "./components.js";
 import { measureAsync } from "../../../utils/perf.js";
+import { useFocusTrap } from "../../hooks/useFocusTrap.js";
 
 const PluginBrowser = lazy(() =>
   import("../../components/PluginBrowser.js").then((module) => ({ default: module.PluginBrowser })),
@@ -26,7 +27,7 @@ export function PluginsTab() {
     refreshStatusBar,
     refreshCommands,
   } = usePluginContext();
-  const { settings, updateSetting } = useGeneralSettings();
+  const { settings, refreshSettings } = useGeneralSettings();
   const [expandedPlugin, setExpandedPlugin] = useState<string | null>(null);
   const [permissionPlugin, setPermissionPlugin] = useState<PluginInfo | null>(null);
   const [toggling, setToggling] = useState<Set<string>>(new Set());
@@ -34,6 +35,9 @@ export function PluginsTab() {
   const [searchQuery, setSearchQuery] = useState("");
   const [showSafetyDialog, setShowSafetyDialog] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const safetyOverlayRef = useRef<HTMLDivElement>(null);
+  const safetyDialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(safetyDialogRef, showSafetyDialog);
 
   const isRestricted = settings.community_plugins_enabled !== "true";
 
@@ -45,6 +49,15 @@ export function PluginsTab() {
       (p) => p.name.toLowerCase().includes(q) || p.description.toLowerCase().includes(q),
     );
   }, [plugins, searchQuery]);
+
+  useEffect(() => {
+    if (!showSafetyDialog) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setShowSafetyDialog(false);
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [showSafetyDialog]);
 
   const communityPlugins = useMemo(() => {
     const community = plugins.filter((p) => !p.builtin);
@@ -229,7 +242,14 @@ export function PluginsTab() {
                 enabled={settings.community_plugins_enabled === "true"}
                 onToggle={() => {
                   if (settings.community_plugins_enabled === "true") {
-                    updateSetting("community_plugins_enabled", "false");
+                    api
+                      .setCommunityPluginsEnabled(false)
+                      .then(() => refreshSettings())
+                      .catch((err) => {
+                        const message =
+                          err instanceof Error ? err.message : "Failed to update plugin mode";
+                        setActionError(message);
+                      });
                   } else {
                     setShowSafetyDialog(true);
                   }
@@ -310,11 +330,28 @@ export function PluginsTab() {
 
       {/* Safety Confirmation Dialog */}
       {showSafetyDialog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-          <div className="bg-surface rounded-xl shadow-2xl max-w-sm w-full mx-4 border border-border p-5">
+        <div
+          ref={safetyOverlayRef}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
+          onClick={(event) => {
+            if (event.target === safetyOverlayRef.current) setShowSafetyDialog(false);
+          }}
+        >
+          <div
+            ref={safetyDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="community-plugin-safety-title"
+            className="bg-surface rounded-xl shadow-2xl max-w-sm w-full mx-4 border border-border p-5"
+          >
             <div className="flex items-center gap-3 mb-3">
               <ShieldAlert size={24} className="text-warning" />
-              <h3 className="text-base font-semibold text-on-surface">Enable community plugins?</h3>
+              <h3
+                id="community-plugin-safety-title"
+                className="text-base font-semibold text-on-surface"
+              >
+                Enable community plugins?
+              </h3>
             </div>
             <p className="text-sm text-on-surface-muted mb-4">
               Community plugins are created by third-party developers and can run arbitrary code on
@@ -322,17 +359,25 @@ export function PluginsTab() {
             </p>
             <div className="flex justify-end gap-2">
               <button
+                data-autofocus="true"
                 onClick={() => setShowSafetyDialog(false)}
-                className="px-4 py-2 text-sm font-medium text-on-surface-secondary hover:bg-surface-tertiary rounded-lg"
+                className="px-4 py-2 text-sm font-medium text-on-surface-secondary hover:bg-surface-tertiary rounded-lg focus:outline-none focus:ring-2 focus:ring-accent"
               >
                 Keep Restricted
               </button>
               <button
                 onClick={() => {
-                  updateSetting("community_plugins_enabled", "true");
+                  api
+                    .setCommunityPluginsEnabled(true)
+                    .then(() => refreshSettings())
+                    .catch((err) => {
+                      const message =
+                        err instanceof Error ? err.message : "Failed to update plugin mode";
+                      setActionError(message);
+                    });
                   setShowSafetyDialog(false);
                 }}
-                className="px-4 py-2 text-sm font-medium text-white bg-warning hover:bg-warning/90 rounded-lg"
+                className="px-4 py-2 text-sm font-medium text-on-warning bg-warning hover:bg-warning/90 rounded-lg focus:outline-none focus:ring-2 focus:ring-accent"
               >
                 I understand, enable
               </button>

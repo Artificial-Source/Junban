@@ -18,8 +18,9 @@ function createHarness(services: unknown) {
 
   registerTaskRoutes(server, async () => services);
 
-  return async function request(method: string, url: string, body?: unknown) {
-    const chunks = body === undefined ? [] : [Buffer.from(JSON.stringify(body))];
+  return async function request(method: string, url: string, body?: unknown, raw = false) {
+    const chunks =
+      body === undefined ? [] : [Buffer.from(raw ? String(body) : JSON.stringify(body))];
     const req = Readable.from(chunks) as Record<string, unknown>;
     req.method = method;
     req.url = url;
@@ -104,6 +105,37 @@ describe("vite task routes", () => {
 
     expect(response.status).toBe(400);
     expect(response.json).toMatchObject({ error: "Validation failed" });
+    expect(services.taskService.update).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 for malformed PATCH JSON", async () => {
+    const services = {
+      taskService: {
+        update: vi.fn(),
+      },
+    };
+    const request = createHarness(services);
+
+    const response = await request("PATCH", "/api/tasks/task-1", "{", true);
+
+    expect(response.status).toBe(400);
+    expect(response.json).toMatchObject({ error: "Invalid JSON in request body" });
+    expect(services.taskService.update).not.toHaveBeenCalled();
+  });
+
+  it("returns 413 for oversized PATCH JSON", async () => {
+    const services = {
+      taskService: {
+        update: vi.fn(),
+      },
+    };
+    const request = createHarness(services);
+
+    const oversizedBody = `{"title":"${"x".repeat(10 * 1024 * 1024 + 1)}"}`;
+    const response = await request("PATCH", "/api/tasks/task-1", oversizedBody, true);
+
+    expect(response.status).toBe(413);
+    expect(response.json).toMatchObject({ error: expect.stringContaining("too large") });
     expect(services.taskService.update).not.toHaveBeenCalled();
   });
 

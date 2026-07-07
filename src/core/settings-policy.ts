@@ -57,8 +57,6 @@ export const WRITABLE_SETTING_KEYS = new Set<string>([
   // Eat the frog
   "eat_the_frog_enabled",
   "eat_the_frog_morning_only",
-  // Plugins
-  "community_plugins_enabled",
   // Notifications
   "notif_browser",
   "notif_toast",

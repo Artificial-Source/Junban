@@ -85,9 +85,9 @@ test.describe("Performance Benchmarks", () => {
     const metrics = { startup, tasksRefresh, navigation };
     await attachMetrics(testInfo, "startup-empty", metrics);
 
-    expect(startup.duration).toBeLessThan(2000);
-    expect(tasksRefresh.duration).toBeLessThan(1200);
-    expect(navigation.domContentLoaded).toBeLessThan(2000);
+    expect(startup.duration).toBeLessThan(1000);
+    expect(tasksRefresh.duration).toBeLessThan(500);
+    expect(navigation.domContentLoaded).toBeLessThan(1500);
   });
 
   test("measures startup with a larger task set", async ({ page }, testInfo) => {
@@ -111,8 +111,8 @@ test.describe("Performance Benchmarks", () => {
     const metrics = { startup, tasksRefresh, seededTaskCount: 200 };
     await attachMetrics(testInfo, "startup-seeded", metrics);
 
-    expect(startup.duration).toBeLessThan(3000);
-    expect(tasksRefresh.duration).toBeLessThan(1800);
+    expect(startup.duration).toBeLessThan(1500);
+    expect(tasksRefresh.duration).toBeLessThan(900);
   });
 
   test("measures key runtime interactions", async ({ page }, testInfo) => {
@@ -146,9 +146,9 @@ test.describe("Performance Benchmarks", () => {
     const metrics = { taskCreate, taskComplete, settingsOpen, routeChange };
     await attachMetrics(testInfo, "runtime-interactions", metrics);
 
-    expect(taskCreate.duration).toBeLessThan(1000);
-    expect(taskComplete.duration).toBeLessThan(1000);
-    expect(settingsOpen.duration).toBeLessThan(600);
-    expect(routeChange.duration).toBeLessThan(600);
+    expect(taskCreate.duration).toBeLessThan(250);
+    expect(taskComplete.duration).toBeLessThan(250);
+    expect(settingsOpen.duration).toBeLessThan(500);
+    expect(routeChange.duration).toBeLessThan(250);
   });
 });

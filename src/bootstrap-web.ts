@@ -1,4 +1,3 @@
-import { createWebDb } from "./db/client-web.js";
 import { runWebMigrations } from "./db/migrate-web.js";
 import { TaskService } from "./core/tasks.js";
 import { ProjectService } from "./core/projects.js";
@@ -18,6 +17,7 @@ import { ToolRegistry } from "./ai/tools/registry.js";
 import { loadDbFile, saveDbFile } from "./db/persistence.js";
 import { SQLiteBackend } from "./storage/sqlite-backend.js";
 import type { IStorage } from "./storage/interface.js";
+import { recordDiagnostic } from "./utils/diagnostics.js";
 import { createLogger } from "./utils/logger.js";
 import { isTauri } from "./utils/tauri.js";
 import type { EventName, EventCallback } from "./core/event-bus.js";
@@ -75,16 +75,25 @@ async function createWebServices(): Promise<WebAppServices> {
   return measureAsync("junban:web-services-bootstrap", async () => {
     logger.info("Web bootstrap starting");
     const existingData = await loadDbFile();
+    const { createWebDb } = await import("./db/client-web.js");
     const { db, sqlite } = await createWebDb(existingData ?? undefined);
     const migrationsChanged = runWebMigrations(sqlite);
     if (migrationsChanged && isTauri()) {
       await saveDbFile(sqlite.export()).catch((err: unknown) => {
         logger.error("Failed to persist web SQLite migrations", { error: String(err) });
+        recordDiagnostic(
+          "migration",
+          "Failed to persist web SQLite migrations",
+          { error: String(err) },
+          "error",
+        );
       });
     }
     logger.info("Web SQLite initialized", { hasExistingData: !!existingData, migrationsChanged });
 
-    const storage: IStorage = new SQLiteBackend(db);
+    const storage: IStorage = new SQLiteBackend(db, {
+      getRowsModified: () => sqlite.getRowsModified(),
+    });
     const tagService = new TagService(storage);
     const projectService = new ProjectService(storage);
     const eventBus = new EventBus();

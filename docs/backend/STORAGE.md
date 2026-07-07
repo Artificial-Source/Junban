@@ -37,7 +37,7 @@ Defined in `interface.ts`. All methods are synchronous (both backends return val
 
 | Group              | Methods                                                                                                                                                                    |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Tasks              | `listTasks`, `listTasksByParent`, `getTask`, `insertTask`, `insertTaskWithId`, `updateTask`, `deleteTask`, `deleteManyTasks`, `updateManyTasks`, `listTasksDueForReminder` |
+| Tasks              | `listTasks`, `listTasksFiltered`, `listTasksByParent`, `getTask`, `insertTask`, `insertTaskWithId`, `updateTask`, `deleteTask`, `deleteManyTasks`, `updateManyTasks`, `listTasksDueForReminder` |
 | Task-Tag Relations | `getTaskTags`, `getTaskTagsByTaskIds`, `listAllTaskTags`, `insertTaskTag`, `deleteTaskTags`, `deleteManyTaskTags`                                                          |
 | Projects           | `listProjects`, `getProject`, `getProjectByName`, `insertProject`, `updateProject`, `deleteProject`                                                                        |
 | Tags               | `listTags`, `getTagByName`, `insertTag`, `deleteTag`                                                                                                                       |
@@ -51,6 +51,7 @@ Defined in `interface.ts`. All methods are synchronous (both backends return val
 | Plugin Settings    | `loadPluginSettings`, `savePluginSettings`                                                                                                                                 |
 | Plugin Permissions | `getPluginPermissions`, `setPluginPermissions`, `deletePluginPermissions`                                                                                                  |
 | App Settings       | `getAppSetting`, `setAppSetting`, `deleteAppSetting`                                                                                                                       |
+| Transactions       | `runInTransaction`                                                                                                                                                         |
 
 ## SQLite Backend
 
@@ -58,8 +59,10 @@ Defined in `interface.ts`. All methods are synchronous (both backends return val
 
 Recent performance-oriented additions:
 
+- `listTasksFiltered(filter)` supports SQL-side filtering for project, section, parent, status, priority, due-date, search text, tag sets, archived-project inclusion, and completion filters without forcing core services to fetch every task first.
 - `listTasksByParent(parentId)` supports targeted child-task lookup without full task scans.
 - `getTaskTagsByTaskIds(taskIds)` supports batched tag hydration for reminder and child-task flows.
+- `runInTransaction(callback)` keeps multi-step writes such as task creation plus task/tag joins atomic.
 
 ## Markdown Backend
 
@@ -94,6 +97,7 @@ Key design decisions:
 - `markdown-utils.ts` handles YAML ↔ object conversion
 - Task move/rename writes are fail-safe: the new file is written first, and the old file is removed only after a successful write
 - Task/tag lookup helpers mirror the SQLite targeted-query surface so core services can keep the same optimized code paths across both backends
+- Duplicate task/project/tag IDs and dangling task-to-project, task-to-section, task-to-parent, or task-to-tag references are rejected during load/import instead of silently overwriting or dropping relationships
 - Metadata filenames for `_chat/<sessionId>.yaml` and `_task_meta/<taskId>.yaml` must be URL-safe ID segments; unsafe path segments are rejected before disk writes/deletes
 - Task comment and activity metadata writes verify that the task exists first; empty task metadata files are removed so deleted comments do not reappear after reload
 
@@ -112,3 +116,9 @@ Key design decisions:
 
 - [DATABASE.md](DATABASE.md) — Drizzle schema, tables, migrations
 - [CORE.md](CORE.md) — Services that consume IStorage (TaskService, ProjectService, TagService)
+
+## 9+ remediation notes
+
+- Browser/Tauri sql.js persistence now performs startup recovery for crash windows where `junban.db.tmp` or `junban.db.bak` exists or the final `junban.db` fails integrity validation. It validates candidates before promotion, quarantines an invalid final DB, restores a valid tmp/backup file when available, and refuses to start with an empty replacement when no valid candidate remains. Web migrations also detect missing expected indexes before journaling a legacy current-schema database as complete.
+- Markdown storage now persists project names on initial insert, rejects duplicate IDs and missing references during load/import, and task deletion recursively removes child tasks plus comments, activity, relations, and task/tag joins to match SQLite cascade behavior for supported fields.
+- `TaskService.createTask` writes task rows and tag joins through `runInTransaction()` so a failed tag insert cannot leave a partially created task in SQLite or Markdown storage.

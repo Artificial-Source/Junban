@@ -392,12 +392,13 @@ export class PluginLoader {
 
       logger.info(`Loading plugin: ${pluginId}`);
 
-      // Block community plugins when restricted mode is on
+      // Block community plugins unless the user explicitly enables trusted-only mode.
+      // Community plugin execution currently uses a Node vm compatibility runtime,
+      // which is not a security boundary for untrusted code.
       if (!loaded.builtin) {
-        const setting =
-          this.services.queries.getAppSetting("community_plugins_enabled");
+        const setting = this.services.queries.getAppSetting("community_plugins_enabled");
         if (setting?.value !== "true") {
-          logger.info(`Community plugins disabled, skipping "${pluginId}"`);
+          logger.info(`Trusted community plugins disabled, skipping "${pluginId}"`);
           return;
         }
       }

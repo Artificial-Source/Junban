@@ -15,8 +15,21 @@ describe("isAllowedAIBaseUrl", () => {
     expect(isAllowedAIBaseUrl("https://api.groq.com/openai/v1")).toBe(true);
   });
 
-  it("rejects credentials and non-http schemes", () => {
+  it("allows all built-in cloud provider default hosts", () => {
+    expect(isAllowedAIBaseUrl("https://dashscope.aliyuncs.com/compatible-mode/v1")).toBe(true);
+    expect(isAllowedAIBaseUrl("https://api.deepseek.com/v1")).toBe(true);
+    expect(isAllowedAIBaseUrl("https://generativelanguage.googleapis.com/v1beta/openai")).toBe(
+      true,
+    );
+    expect(isAllowedAIBaseUrl("https://api.moonshot.cn/v1")).toBe(true);
+    expect(isAllowedAIBaseUrl("https://api.mistral.ai/v1")).toBe(true);
+    expect(isAllowedAIBaseUrl("https://open.bigmodel.cn/api/paas/v4")).toBe(true);
+  });
+
+  it("rejects credentials, cloud HTTP, and non-http schemes", () => {
     expect(isAllowedAIBaseUrl("https://user:pass@api.openai.com/v1")).toBe(false);
+    expect(isAllowedAIBaseUrl("http://api.openai.com/v1")).toBe(false);
+    expect(isAllowedAIBaseUrl("http://api.deepseek.com/v1")).toBe(false);
     expect(isAllowedAIBaseUrl("file:///etc/passwd")).toBe(false);
     expect(isAllowedAIBaseUrl("not a url")).toBe(false);
   });

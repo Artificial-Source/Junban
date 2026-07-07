@@ -8,6 +8,7 @@ import {
 } from "../helpers.js";
 import { getServices } from "../direct-services.js";
 import type { AIProviderInfo, ModelDiscoveryInfo } from "./ai-types.js";
+import { normalizeBaseUrl, getStoredBaseUrl } from "../../../api/ai-contracts.js";
 import { DEFAULT_LMSTUDIO_BASE_URL } from "../../../config/defaults.js";
 import { getSecureSetting } from "../../../storage/encrypted-settings.js";
 
@@ -36,14 +37,19 @@ export async function fetchModels(
   baseUrl?: string,
 ): Promise<ModelDiscoveryInfo[]> {
   if (useDirectServices()) {
-    const svc = await getServices();
-    const apiKey = await getSecureSetting(svc.storage, "ai_api_key");
-    const baseUrlSetting = svc.storage.getAppSetting("ai_base_url");
-    const { fetchAvailableModels } = await import("../../../ai/model-discovery.js");
-    return fetchAvailableModels(providerName, {
-      apiKey: apiKey ?? undefined,
-      baseUrl: baseUrl || baseUrlSetting?.value,
-    });
+    try {
+      const svc = await getServices();
+      const apiKey = await getSecureSetting(svc.storage, "ai_api_key");
+      const baseUrlOverride = baseUrl === undefined ? undefined : normalizeBaseUrl(baseUrl);
+      const storedBaseUrl = getStoredBaseUrl(svc);
+      const { fetchAvailableModels } = await import("../../../ai/model-discovery.js");
+      return fetchAvailableModels(providerName, {
+        apiKey: apiKey ?? undefined,
+        baseUrl: baseUrlOverride || storedBaseUrl,
+      });
+    } catch {
+      return [];
+    }
   }
   const res = await apiFetch(
     buildApiUrl(`/ai/providers/${encodeURIComponent(providerName)}/models`, {
@@ -61,13 +67,14 @@ export async function loadModel(
 ): Promise<void> {
   if (useDirectServices()) {
     const svc = await getServices();
-    const baseUrlSetting = svc.storage.getAppSetting("ai_base_url");
+    const baseUrlOverride = baseUrl === undefined ? undefined : normalizeBaseUrl(baseUrl);
+    const storedBaseUrl = getStoredBaseUrl(svc);
     const apiKey = await getSecureSetting(svc.storage, "ai_api_key");
     if (providerName === "lmstudio") {
       const { loadLMStudioModel } = await import("../../../ai/model-discovery.js");
       await loadLMStudioModel(
         modelKey,
-        baseUrl || baseUrlSetting?.value || DEFAULT_LMSTUDIO_BASE_URL,
+        baseUrlOverride || storedBaseUrl || DEFAULT_LMSTUDIO_BASE_URL,
         apiKey ?? undefined,
       );
     }
@@ -89,13 +96,14 @@ export async function unloadModel(
 ): Promise<void> {
   if (useDirectServices()) {
     const svc = await getServices();
-    const baseUrlSetting = svc.storage.getAppSetting("ai_base_url");
+    const baseUrlOverride = baseUrl === undefined ? undefined : normalizeBaseUrl(baseUrl);
+    const storedBaseUrl = getStoredBaseUrl(svc);
     const apiKey = await getSecureSetting(svc.storage, "ai_api_key");
     if (providerName === "lmstudio") {
       const { unloadLMStudioModel } = await import("../../../ai/model-discovery.js");
       await unloadLMStudioModel(
         modelKey,
-        baseUrl || baseUrlSetting?.value || DEFAULT_LMSTUDIO_BASE_URL,
+        baseUrlOverride || storedBaseUrl || DEFAULT_LMSTUDIO_BASE_URL,
         apiKey ?? undefined,
       );
     }

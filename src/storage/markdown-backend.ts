@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { StorageError } from "../core/errors.js";
+import { recordDiagnostic } from "../utils/diagnostics.js";
 import { createLogger } from "../utils/logger.js";
 import type { MarkdownIndexes } from "./markdown/types.js";
 import type {
@@ -9,6 +10,7 @@ import type {
   ProjectRow,
   TagRow,
   TaskTagJoin,
+  TaskStorageFilter,
   PluginSettingsRow,
   AppSettingRow,
   ChatMessageRow,
@@ -38,9 +40,60 @@ import {
   loadTaskMeta,
   loadTaskRelations,
   loadAiMemories,
+  validateLoadedIntegrity,
 } from "./markdown/persistence.js";
 
 const logger = createLogger("storage-md");
+
+function recoverRollbackArtifacts(basePath: string): void {
+  const parent = path.dirname(basePath);
+  const baseName = path.basename(basePath);
+  if (!fs.existsSync(parent)) return;
+
+  const artifacts = fs
+    .readdirSync(parent)
+    .filter(
+      (name) =>
+        name.startsWith(`${baseName}.restore-`) ||
+        name.startsWith(`${baseName}.rollback-`) ||
+        name.startsWith(`${baseName}.failed-`),
+    )
+    .map((name) => {
+      const filePath = path.join(parent, name);
+      return { filePath, name, mtimeMs: fs.statSync(filePath).mtimeMs };
+    })
+    .sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+  const candidate = artifacts.find(
+    (artifact) =>
+      artifact.name.startsWith(`${baseName}.restore-`) ||
+      artifact.name.startsWith(`${baseName}.rollback-`),
+  );
+  if (!candidate) return;
+
+  logger.warn("Recovering markdown storage from rollback artifact", {
+    basePath,
+    artifact: candidate.filePath,
+    replacedLivePath: fs.existsSync(basePath),
+  });
+  recordDiagnostic("storage", "Recovering markdown storage from rollback artifact", {
+    basePath,
+    artifact: candidate.filePath,
+    replacedLivePath: fs.existsSync(basePath),
+  });
+
+  const failedPath = `${basePath}.failed-recovery-${process.pid}-${Date.now()}`;
+  if (fs.existsSync(basePath)) {
+    fs.renameSync(basePath, failedPath);
+  }
+  fs.renameSync(candidate.filePath, basePath);
+
+  for (const artifact of artifacts) {
+    if (artifact.filePath === candidate.filePath) continue;
+    fs.rmSync(artifact.filePath, { recursive: true, force: true });
+  }
+  fs.rmSync(failedPath, { recursive: true, force: true });
+}
 
 /**
  * Markdown storage backend — stores tasks as .md files with YAML frontmatter.
@@ -73,6 +126,7 @@ export class MarkdownBackend implements IStorage {
   /** Scan directory tree, parse all files, build in-memory indexes. */
   initialize(): void {
     logger.info("Initializing markdown backend", { basePath: this.idx.basePath });
+    recoverRollbackArtifacts(this.idx.basePath);
     // Ensure base directories exist
     const dirs = [
       path.join(this.idx.basePath, "inbox"),
@@ -100,6 +154,7 @@ export class MarkdownBackend implements IStorage {
     loadTaskMeta(this.idx);
     loadTaskRelations(this.idx);
     loadAiMemories(this.idx);
+    validateLoadedIntegrity(this.idx);
 
     logger.info("Markdown backend ready", {
       tasks: this.idx.taskIndex.size,
@@ -112,6 +167,10 @@ export class MarkdownBackend implements IStorage {
 
   listTasks(): TaskRow[] {
     return taskOps.listTasks(this.idx);
+  }
+
+  listTasksFiltered(filter: TaskStorageFilter): TaskRow[] {
+    return taskOps.listTasksFiltered(this.idx, filter);
   }
 
   getTask(id: string): TaskRow[] {
@@ -412,5 +471,48 @@ export class MarkdownBackend implements IStorage {
 
   deleteAiMemory(id: string): MutationResult {
     return metadataOps.deleteAiMemory(this.idx, id);
+  }
+
+  runInTransaction<T>(operation: () => T): T {
+    const snapshot = structuredClone(this.idx) as MarkdownIndexes;
+    const basePath = this.idx.basePath;
+    const suffix = `${process.pid}-${Date.now()}`;
+    const backupPath = `${basePath}.rollback-${suffix}`;
+    const restorePath = `${basePath}.restore-${suffix}`;
+    const failedPath = `${basePath}.failed-${suffix}`;
+    const hadBasePath = fs.existsSync(basePath);
+
+    if (hadBasePath) {
+      fs.cpSync(basePath, backupPath, { recursive: true });
+    }
+
+    try {
+      const result = operation();
+      if (hadBasePath) fs.rmSync(backupPath, { recursive: true, force: true });
+      return result;
+    } catch (err) {
+      this.idx = snapshot;
+      let restored = false;
+      try {
+        if (hadBasePath) {
+          // Prepare the full restore tree before moving the live tree aside; this
+          // avoids the previous delete-then-copy data-loss window.
+          fs.cpSync(backupPath, restorePath, { recursive: true });
+          if (fs.existsSync(basePath)) fs.renameSync(basePath, failedPath);
+          fs.renameSync(restorePath, basePath);
+          restored = true;
+        } else {
+          fs.rmSync(basePath, { recursive: true, force: true });
+          restored = true;
+        }
+      } finally {
+        if (restored) {
+          if (hadBasePath) fs.rmSync(backupPath, { recursive: true, force: true });
+          fs.rmSync(failedPath, { recursive: true, force: true });
+          fs.rmSync(restorePath, { recursive: true, force: true });
+        }
+      }
+      throw err;
+    }
   }
 }

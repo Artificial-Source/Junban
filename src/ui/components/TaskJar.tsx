@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { Dices, X } from "lucide-react";
 import type { Task } from "../../core/types.js";
 import { toDateKey } from "../../utils/format-date.js";
+import { useFocusTrap } from "../hooks/useFocusTrap.js";
 
 /** Build the pool of tasks eligible for the jar: pending + due today or overdue. */
 export function buildJarPool(tasks: Task[]): Task[] {
@@ -32,6 +33,8 @@ export function TaskJar({ tasks, onSelectTask }: TaskJarProps) {
   const [displayTitle, setDisplayTitle] = useState("");
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef, open);
 
   const pool = useMemo(() => buildJarPool(tasks), [tasks]);
 
@@ -116,6 +119,18 @@ export function TaskJar({ tasks, onSelectTask }: TaskJarProps) {
     setSpinning(false);
   }, [cleanup]);
 
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        handleClose();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [open, handleClose]);
+
   return (
     <>
       <button
@@ -136,6 +151,7 @@ export function TaskJar({ tasks, onSelectTask }: TaskJarProps) {
           onClick={handleClose}
         >
           <div
+            ref={dialogRef}
             className="w-full max-w-md mx-4 bg-surface rounded-xl shadow-2xl border border-border animate-scale-fade-in overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
@@ -147,6 +163,7 @@ export function TaskJar({ tasks, onSelectTask }: TaskJarProps) {
               </div>
               <button
                 onClick={handleClose}
+                data-autofocus
                 className="p-1.5 rounded-md text-on-surface-muted hover:bg-surface-tertiary hover:text-on-surface transition-colors"
                 aria-label="Close"
               >

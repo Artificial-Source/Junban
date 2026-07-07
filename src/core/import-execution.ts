@@ -1,4 +1,4 @@
-import type { ImportedTask, ImportResult } from "./import.js";
+import { ImportedTaskInput, type ImportedTask, type ImportResult } from "./import.js";
 
 interface ImportTaskService {
   create(input: {
@@ -11,7 +11,7 @@ interface ImportTaskService {
     recurrence?: string;
     tags: string[];
   }): Promise<{ id: string }>;
-  complete(id: string): Promise<unknown>;
+  complete(id: string, options?: { createNextOccurrence?: boolean }): Promise<unknown>;
   delete(id: string): Promise<unknown>;
 }
 
@@ -21,13 +21,23 @@ interface ImportProjectService {
   delete(id: string): Promise<boolean>;
 }
 
+interface ImportTagService {
+  getByName(name: string): Promise<{ id: string } | null>;
+  delete(id: string): Promise<boolean>;
+}
+
 export interface ImportExecutionServices {
   taskService: ImportTaskService;
   projectService: ImportProjectService;
+  tagService?: ImportTagService;
 }
 
 function messageForError(err: unknown): string {
   return err instanceof Error ? err.message : "unknown error";
+}
+
+function normalizeTagName(name: string): string {
+  return name.toLowerCase().trim();
 }
 
 /**
@@ -42,12 +52,37 @@ export async function importTasksWithRollback(
   services: ImportExecutionServices,
   importedTasks: ImportedTask[],
 ): Promise<ImportResult> {
+  const parsedImportedTasks = ImportedTaskInput.array().safeParse(importedTasks);
+  if (!parsedImportedTasks.success) {
+    const firstIssue = parsedImportedTasks.error.issues[0];
+    const path = firstIssue?.path.length ? `${firstIssue.path.map(String).join(".")}: ` : "";
+    return {
+      imported: 0,
+      errors: [`Import validation failed: ${path}${firstIssue?.message ?? "invalid task"}`],
+    };
+  }
+
   const createdTaskIds: string[] = [];
   const createdProjectIds: string[] = [];
   const projectIdByName = new Map<string, string>();
+  const tagNamesCreatedByImport = new Set<string>();
+
+  if (services.tagService) {
+    const candidateTagNames = new Set<string>();
+    for (const task of parsedImportedTasks.data) {
+      for (const tagName of task.tagNames) {
+        const normalized = normalizeTagName(tagName);
+        if (normalized) candidateTagNames.add(normalized);
+      }
+    }
+    for (const tagName of candidateTagNames) {
+      const existing = await services.tagService.getByName(tagName);
+      if (!existing) tagNamesCreatedByImport.add(tagName);
+    }
+  }
 
   try {
-    for (const t of importedTasks) {
+    for (const t of parsedImportedTasks.data) {
       let projectId: string | undefined;
 
       if (t.projectName) {
@@ -80,7 +115,7 @@ export async function importTasksWithRollback(
       createdTaskIds.push(task.id);
 
       if (t.status === "completed") {
-        await services.taskService.complete(task.id);
+        await services.taskService.complete(task.id, { createNextOccurrence: false });
       }
     }
 
@@ -103,6 +138,17 @@ export async function importTasksWithRollback(
         rollbackErrors.push(
           `Failed to rollback project ${projectId}: ${messageForError(rollbackErr)}`,
         );
+      }
+    }
+
+    if (services.tagService) {
+      for (const tagName of Array.from(tagNamesCreatedByImport).reverse()) {
+        try {
+          const tag = await services.tagService.getByName(tagName);
+          if (tag) await services.tagService.delete(tag.id);
+        } catch (rollbackErr) {
+          rollbackErrors.push(`Failed to rollback tag ${tagName}: ${messageForError(rollbackErr)}`);
+        }
       }
     }
 

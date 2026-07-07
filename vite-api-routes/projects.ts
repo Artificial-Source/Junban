@@ -1,5 +1,6 @@
 import type { RouteRegistrar } from "./types.js";
-import { parseBody } from "./types.js";
+import { getBodyParseErrorStatus, parseBody } from "./types.js";
+import { CreateProjectInput, UpdateProjectInput } from "../src/core/types.js";
 
 export const registerProjectRoutes: RouteRegistrar = (server, getServices) => {
   // GET/POST /api/projects
@@ -18,22 +19,23 @@ export const registerProjectRoutes: RouteRegistrar = (server, getServices) => {
 
       if (req.method === "POST") {
         const body = await parseBody(req);
-        const name = body.name as string;
-        if (!name) {
+        const parsed = CreateProjectInput.safeParse(body);
+        if (!parsed.success) {
           res.statusCode = 400;
           res.setHeader("Content-Type", "application/json");
-          res.end(JSON.stringify({ error: "name is required" }));
+          res.end(JSON.stringify({ error: "Validation failed", details: parsed.error.flatten() }));
           return;
         }
+        const { name, color, parentId, isFavorite, viewStyle, icon } = parsed.data;
         const project = await svc.projectService.create(name, {
-          color: (body.color as string) || undefined,
-          parentId: (body.parentId as string) || null,
-          isFavorite: (body.isFavorite as boolean) || false,
-          viewStyle: (body.viewStyle as "list" | "board" | "calendar") || "list",
+          color: color || undefined,
+          parentId: parentId || null,
+          isFavorite: isFavorite || false,
+          viewStyle: viewStyle || "list",
         });
-        if (body.icon) {
+        if (icon) {
           const updated = await svc.projectService.update(project.id, {
-            icon: body.icon as string,
+            icon,
           });
           res.setHeader("Content-Type", "application/json");
           res.statusCode = 201;
@@ -49,7 +51,7 @@ export const registerProjectRoutes: RouteRegistrar = (server, getServices) => {
       next();
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Internal server error";
-      res.statusCode = 500;
+      res.statusCode = getBodyParseErrorStatus(err) ?? 500;
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ error: message }));
     }
@@ -66,8 +68,14 @@ export const registerProjectRoutes: RouteRegistrar = (server, getServices) => {
     if (req.method === "PATCH") {
       try {
         const body = await parseBody(req);
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const project = await svc.projectService.update(id, body as any);
+        const parsed = UpdateProjectInput.safeParse(body);
+        if (!parsed.success) {
+          res.statusCode = 400;
+          res.setHeader("Content-Type", "application/json");
+          res.end(JSON.stringify({ error: "Validation failed", details: parsed.error.flatten() }));
+          return;
+        }
+        const project = await svc.projectService.update(id, parsed.data);
         if (!project) {
           res.statusCode = 404;
           res.setHeader("Content-Type", "application/json");
@@ -78,7 +86,7 @@ export const registerProjectRoutes: RouteRegistrar = (server, getServices) => {
         res.end(JSON.stringify(project));
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : "Internal server error";
-        res.statusCode = 500;
+        res.statusCode = getBodyParseErrorStatus(err) ?? 500;
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ error: message }));
       }
@@ -92,7 +100,7 @@ export const registerProjectRoutes: RouteRegistrar = (server, getServices) => {
         res.end();
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : "Internal server error";
-        res.statusCode = 500;
+        res.statusCode = getBodyParseErrorStatus(err) ?? 500;
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ error: message }));
       }

@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import fs from "node:fs";
@@ -11,7 +12,18 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export function runMigrations(db: BetterSQLite3Database<Record<string, unknown>>) {
   logger.info("Running database migrations");
-  migrate(db, { migrationsFolder: path.resolve(__dirname, "migrations") });
+  db.run(sql`PRAGMA foreign_keys=OFF`);
+  try {
+    migrate(db, { migrationsFolder: path.resolve(__dirname, "migrations") });
+  } finally {
+    db.run(sql`PRAGMA foreign_keys=ON`);
+  }
+  const fkViolations = db.all(sql`PRAGMA foreign_key_check`) as unknown[];
+  if (fkViolations.length > 0) {
+    throw new Error(
+      `Database migration completed with ${fkViolations.length} foreign key violation(s)`,
+    );
+  }
   logger.info("Migrations applied successfully");
 }
 

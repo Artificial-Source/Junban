@@ -5,6 +5,7 @@ export { isTauri };
 
 const REMOTE_API_URL_KEY = "junban.remoteApiUrl";
 const REMOTE_API_TOKEN_KEY = "junban.remoteApiToken";
+const LOCAL_API_SESSION_PATH = "session-token";
 
 export interface RemoteApiConfig {
   url: string;
@@ -73,6 +74,26 @@ function getApiToken(): string | null {
   const remoteToken = getRemoteApiConfig().token;
   if (remoteToken) return remoteToken;
   return import.meta.env.VITE_API_TOKEN || null;
+}
+
+let runtimeApiSessionPromise: Promise<boolean> | null = null;
+
+async function ensureRuntimeApiSession(forceRefresh = false): Promise<boolean> {
+  if (forceRefresh) runtimeApiSessionPromise = null;
+  runtimeApiSessionPromise ??= (async () => {
+    const res = await fetch(buildApiUrl(LOCAL_API_SESSION_PATH), { credentials: "include" });
+    return res.ok;
+  })();
+
+  return runtimeApiSessionPromise;
+}
+
+function withBearerToken(init: RequestInit | undefined, token: string): RequestInit {
+  const headers = new Headers(init?.headers);
+  if (!headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+  return { ...init, headers };
 }
 
 /**
@@ -160,6 +181,16 @@ function shouldAttachApiToken(input: RequestInfo | URL): boolean {
   }
 }
 
+function needsExplicitCookieCredentials(input: RequestInfo | URL): boolean {
+  try {
+    const origin = getCurrentOrigin();
+    const requestUrl = new URL(getUrlString(input), origin);
+    return requestUrl.origin !== origin;
+  } catch {
+    return false;
+  }
+}
+
 export async function handleResponse<T>(res: Response): Promise<T> {
   if (!res.ok) {
     const error = await createApiError(res);
@@ -191,18 +222,29 @@ async function createApiError(res: Response): Promise<ApiError> {
 }
 
 export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  const token = getApiToken();
   try {
-    if (!token || !shouldAttachApiToken(input)) {
+    if (!shouldAttachApiToken(input)) {
       return await (init ? fetch(input, init) : fetch(input));
     }
 
-    const headers = new Headers(init?.headers);
-    if (!headers.has("Authorization")) {
-      headers.set("Authorization", `Bearer ${token}`);
+    const configuredToken = getApiToken();
+    if (configuredToken) {
+      return await fetch(input, withBearerToken(init, configuredToken));
     }
 
-    return await fetch(input, { ...init, headers });
+    const cookieInit = needsExplicitCookieCredentials(input)
+      ? ({
+          ...init,
+          credentials: init?.credentials ?? "include",
+        } satisfies RequestInit)
+      : init;
+    const firstResponse = await (cookieInit ? fetch(input, cookieInit) : fetch(input));
+    if (firstResponse.status !== 401) return firstResponse;
+
+    const sessionReady = await ensureRuntimeApiSession(true);
+    if (!sessionReady) return firstResponse;
+
+    return await (cookieInit ? fetch(input, cookieInit) : fetch(input));
   } catch (err) {
     recordError("api.fetch", err, { url: getUrlString(input) });
     throw err;

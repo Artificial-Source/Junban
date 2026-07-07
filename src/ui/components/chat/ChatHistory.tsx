@@ -95,7 +95,7 @@ function SessionEntry({
             if (e.key === "Enter") handleConfirmRename();
             if (e.key === "Escape") setEditing(false);
           }}
-          className="flex-1 min-w-0 text-xs bg-transparent text-on-surface focus:outline-none"
+          className="flex-1 min-w-0 text-xs bg-transparent text-on-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface rounded-sm"
           autoFocus
         />
         <button onClick={handleConfirmRename} className="p-0.5 text-success hover:text-success/80">

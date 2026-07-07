@@ -3,7 +3,7 @@ import { CheckCircle2, AlertTriangle, Clock, Tag, ChevronDown, ChevronRight } fr
 
 export const PRIORITY_COLORS: Record<number, string> = {
   1: "bg-error/80 text-white",
-  2: "bg-warning/80 text-white",
+  2: "bg-warning/80 text-on-warning",
   3: "bg-info/80 text-white",
   4: "bg-on-surface-muted/30 text-on-surface-muted",
 };

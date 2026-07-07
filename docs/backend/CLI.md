@@ -216,3 +216,7 @@ junban delete abc12345 --json
 **Key Dependencies:** `ParsedTask` from `src/parser/task-parser.ts`
 
 **Used By:** Currently available but not directly referenced by command handlers (they format inline).
+
+## 9+ remediation notes
+
+- `junban edit --priority` validates priority values before calling core services. Only integers 1 through 4 are accepted; invalid strings such as `urgent` fail with a CLI error instead of producing `NaN` at a lower boundary.

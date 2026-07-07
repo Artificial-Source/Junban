@@ -1,17 +1,18 @@
 import { z } from "zod";
 import { parseTask } from "../parser/task-parser.js";
 
-export interface ImportedTask {
-  title: string;
-  description: string | null;
-  status: "pending" | "completed";
-  priority: number | null;
-  dueDate: string | null;
-  dueTime: boolean;
-  projectName: string | null;
-  tagNames: string[];
-  recurrence: string | null;
-}
+export const ImportedTaskInput = z.object({
+  title: z.string().min(1).max(500),
+  description: z.string().max(10000).nullable(),
+  status: z.enum(["pending", "completed"]),
+  priority: z.number().int().min(1).max(4).nullable(),
+  dueDate: z.string().nullable(),
+  dueTime: z.boolean(),
+  projectName: z.string().max(200).nullable(),
+  tagNames: z.array(z.string().min(1).max(100)).max(100),
+  recurrence: z.string().nullable(),
+});
+export type ImportedTask = z.infer<typeof ImportedTaskInput>;
 
 export interface ImportPreview {
   tasks: ImportedTask[];

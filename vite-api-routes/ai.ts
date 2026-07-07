@@ -1,11 +1,74 @@
 import type { RouteRegistrar } from "./types.js";
-import { parseBody } from "./types.js";
+import { InvalidJsonBodyError, parseBody, RequestBodyTooLargeError } from "./types.js";
 import { DEFAULT_LMSTUDIO_BASE_URL } from "../src/config/defaults.js";
-import { getSecureSetting, setSecureSetting } from "../src/storage/encrypted-settings.js";
+import { getSecureSetting } from "../src/storage/encrypted-settings.js";
 import { isAllowedAIBaseUrl } from "../src/ai/base-url-policy.js";
+import {
+  AiChatInput,
+  AiConfigInput,
+  applyAiConfigUpdate,
+  applyAiMemoryUpdate,
+  AiMemoryUpdateInput,
+  AiModelActionInput,
+  AiSessionTitleInput,
+  getStoredBaseUrl,
+  readAiConfig,
+  validationErrorBody,
+} from "../src/api/ai-contracts.js";
+import { isSafeIdSegment } from "../src/utils/safe-id.js";
+import { ValidationError } from "../src/core/errors.js";
 
 function normalizeAuthType(value: string | undefined): "api-key" | "oauth" | undefined {
   return value === "api-key" || value === "oauth" ? value : undefined;
+}
+
+function sendJson(
+  res: {
+    statusCode: number;
+    setHeader: (name: string, value: string) => void;
+    end: (chunk: string) => void;
+  },
+  status: number,
+  body: unknown,
+): void {
+  res.statusCode = status;
+  res.setHeader("Content-Type", "application/json");
+  res.end(JSON.stringify(body));
+}
+
+function safeIdOr400(
+  id: string,
+  label: string,
+  res: {
+    statusCode: number;
+    setHeader: (name: string, value: string) => void;
+    end: (chunk: string) => void;
+  },
+): boolean {
+  if (isSafeIdSegment(id)) return true;
+  sendJson(res, 400, {
+    error: `${label} must not contain slashes, path traversal, or control characters`,
+  });
+  return false;
+}
+
+function routeErrorStatus(err: unknown, fallback = 500): number {
+  if (err instanceof ValidationError || err instanceof InvalidJsonBodyError) return 400;
+  if (err instanceof RequestBodyTooLargeError) return 413;
+  return fallback;
+}
+
+function sendRouteError(
+  res: {
+    statusCode: number;
+    setHeader: (name: string, value: string) => void;
+    end: (chunk: string) => void;
+  },
+  err: unknown,
+  fallbackMessage: string,
+): void {
+  const message = err instanceof Error ? err.message : fallbackMessage;
+  sendJson(res, routeErrorStatus(err), { error: message });
 }
 
 export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
@@ -38,66 +101,25 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
     const svc = await getServices();
 
     if (req.method === "GET") {
-      const providerSetting = svc.storage.getAppSetting("ai_provider");
-      const modelSetting = svc.storage.getAppSetting("ai_model");
-      const baseUrlSetting = svc.storage.getAppSetting("ai_base_url");
-      const apiKey = await getSecureSetting(svc.storage, "ai_api_key");
-      const authTypeSetting = svc.storage.getAppSetting("ai_auth_type");
-      const oauthToken = await getSecureSetting(svc.storage, "ai_oauth_token");
-      res.setHeader("Content-Type", "application/json");
-      res.end(
-        JSON.stringify({
-          provider: providerSetting?.value ?? null,
-          model: modelSetting?.value ?? null,
-          baseUrl: baseUrlSetting?.value ?? null,
-          hasApiKey: !!apiKey,
-          authType: authTypeSetting?.value ?? undefined,
-          hasOAuthToken: !!oauthToken,
-        }),
-      );
+      sendJson(res, 200, await readAiConfig(svc.storage));
       return;
     }
 
     if (req.method === "PUT") {
-      const body = await parseBody(req);
-      const { provider, apiKey, model, baseUrl, authType, oauthToken } = body as {
-        provider?: string;
-        apiKey?: string;
-        model?: string;
-        baseUrl?: string;
-        authType?: string;
-        oauthToken?: string;
-      };
-      if (provider) svc.storage.setAppSetting("ai_provider", provider);
-      if (apiKey) await setSecureSetting(svc.storage, "ai_api_key", apiKey);
-      if (model !== undefined) {
-        if (model) {
-          svc.storage.setAppSetting("ai_model", model);
-        } else {
-          svc.storage.deleteAppSetting("ai_model");
+      try {
+        const parsed = AiConfigInput.safeParse(await parseBody(req));
+        if (!parsed.success) {
+          sendJson(res, 400, validationErrorBody(parsed.error));
+          return;
         }
+        await applyAiConfigUpdate(svc.storage, parsed.data);
+        // Reset chat session when provider config changes
+        svc.chatManager.clearSession(svc.storage);
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({ ok: true }));
+      } catch (err) {
+        sendRouteError(res, err, "Invalid AI config");
       }
-      if (baseUrl !== undefined) {
-        if (baseUrl) {
-          svc.storage.setAppSetting("ai_base_url", baseUrl);
-        } else {
-          svc.storage.deleteAppSetting("ai_base_url");
-        }
-      }
-      if (authType !== undefined) {
-        if (authType) {
-          svc.storage.setAppSetting("ai_auth_type", authType);
-        } else {
-          svc.storage.deleteAppSetting("ai_auth_type");
-        }
-      }
-      if (oauthToken) {
-        await setSecureSetting(svc.storage, "ai_oauth_token", oauthToken);
-      }
-      // Reset chat session when provider config changes
-      svc.chatManager.clearSession(svc.storage);
-      res.setHeader("Content-Type", "application/json");
-      res.end(JSON.stringify({ ok: true }));
       return;
     }
 
@@ -122,12 +144,12 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
       }
 
       const apiKey = await getSecureSetting(svc.storage, "ai_api_key");
-      const baseUrlSetting = svc.storage.getAppSetting("ai_base_url");
+      const storedBaseUrl = getStoredBaseUrl(svc);
 
       const { fetchAvailableModels } = await import("../src/ai/model-discovery.js");
       const models = await fetchAvailableModels(providerName, {
         apiKey: apiKey ?? undefined,
-        baseUrl: baseUrlOverride || baseUrlSetting?.value,
+        baseUrl: baseUrlOverride || storedBaseUrl,
       });
 
       res.setHeader("Content-Type", "application/json");
@@ -146,27 +168,26 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
     try {
       const providerName = loadMatch[1];
       const svc = await getServices();
-      const body = await parseBody(req);
-      const { model: modelKey, baseUrl: baseUrlOverride } = body as {
-        model: string;
-        baseUrl?: string;
-      };
+      const parsed = AiModelActionInput.safeParse(await parseBody(req));
+      if (!parsed.success) {
+        sendJson(res, 400, validationErrorBody(parsed.error));
+        return;
+      }
+      const { model: modelKey, baseUrl: baseUrlOverride } = parsed.data;
 
       if (baseUrlOverride && !isAllowedAIBaseUrl(baseUrlOverride)) {
-        res.statusCode = 400;
-        res.setHeader("Content-Type", "application/json");
-        res.end(JSON.stringify({ error: "Invalid baseUrl" }));
+        sendJson(res, 400, { error: "Invalid baseUrl" });
         return;
       }
 
-      const baseUrlSetting = svc.storage.getAppSetting("ai_base_url");
+      const storedBaseUrl = getStoredBaseUrl(svc);
       const apiKey = await getSecureSetting(svc.storage, "ai_api_key");
 
       if (providerName === "lmstudio") {
         const { loadLMStudioModel } = await import("../src/ai/model-discovery.js");
         await loadLMStudioModel(
           modelKey,
-          (baseUrlOverride as string) || baseUrlSetting?.value || DEFAULT_LMSTUDIO_BASE_URL,
+          baseUrlOverride || storedBaseUrl || DEFAULT_LMSTUDIO_BASE_URL,
           apiKey ?? undefined,
         );
       }
@@ -175,7 +196,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
       res.end(JSON.stringify({ ok: true }));
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Failed to load model";
-      res.statusCode = 500;
+      res.statusCode = routeErrorStatus(err);
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ error: message }));
     }
@@ -186,16 +207,18 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
     if (req.url !== "/api/ai/chat" || req.method !== "POST") return next();
 
     const svc = await getServices();
-    const body = await parseBody(req);
-    const message = (body as { message: string; voiceCall?: boolean; focusedTaskId?: string })
-      .message;
-    const voiceCall = (body as { voiceCall?: boolean }).voiceCall;
-    const focusedTaskId = (body as { focusedTaskId?: string }).focusedTaskId;
-
-    if (!message) {
-      res.statusCode = 400;
-      res.setHeader("Content-Type", "application/json");
-      res.end(JSON.stringify({ error: "message is required" }));
+    let message: string;
+    let voiceCall: boolean | undefined;
+    let focusedTaskId: string | undefined;
+    try {
+      const parsed = AiChatInput.safeParse(await parseBody(req));
+      if (!parsed.success) {
+        sendJson(res, 400, validationErrorBody(parsed.error));
+        return;
+      }
+      ({ message, voiceCall, focusedTaskId } = parsed.data);
+    } catch (err) {
+      sendRouteError(res, err, "Invalid chat request");
       return;
     }
 
@@ -216,7 +239,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
       const { gatherContext } = await import("../src/ai/chat.js");
       const apiKey = await getSecureSetting(svc.storage, "ai_api_key");
       const modelSetting = svc.storage.getAppSetting("ai_model");
-      const baseUrlSetting = svc.storage.getAppSetting("ai_base_url");
+      const storedBaseUrl = getStoredBaseUrl(svc);
       const authTypeSetting = svc.storage.getAppSetting("ai_auth_type");
       const oauthToken = await getSecureSetting(svc.storage, "ai_oauth_token");
 
@@ -224,8 +247,8 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
         provider: providerSetting.value as string,
         apiKey: apiKey ?? undefined,
         model: modelSetting?.value,
-        baseUrl: baseUrlSetting?.value,
-        authType: authTypeSetting?.value as "api-key" | "oauth" | undefined,
+        baseUrl: storedBaseUrl,
+        authType: normalizeAuthType(authTypeSetting?.value),
         oauthToken: oauthToken ?? undefined,
       };
 
@@ -294,7 +317,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
         if (providerSetting?.value) {
           const apiKey = await getSecureSetting(svc.storage, "ai_api_key");
           const modelSetting = svc.storage.getAppSetting("ai_model");
-          const baseUrlSetting = svc.storage.getAppSetting("ai_base_url");
+          const storedBaseUrl = getStoredBaseUrl(svc);
           const authTypeSetting = svc.storage.getAppSetting("ai_auth_type");
           const oauthToken = await getSecureSetting(svc.storage, "ai_oauth_token");
 
@@ -302,8 +325,8 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
             provider: providerSetting.value as string,
             apiKey: apiKey ?? undefined,
             model: modelSetting?.value,
-            baseUrl: baseUrlSetting?.value,
-            authType: authTypeSetting?.value as "api-key" | "oauth" | undefined,
+            baseUrl: storedBaseUrl,
+            authType: normalizeAuthType(authTypeSetting?.value),
             oauthToken: oauthToken ?? undefined,
           });
 
@@ -379,14 +402,18 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
       try {
         const svc = await getServices();
         const sessionId = decodeURIComponent(titleMatch[1]);
-        const body = await parseBody(req);
-        const title = (body as { title: string }).title;
-        svc.storage.renameChatSession(sessionId, title);
+        if (!safeIdOr400(sessionId, "sessionId", res)) return;
+        const parsed = AiSessionTitleInput.safeParse(await parseBody(req));
+        if (!parsed.success) {
+          sendJson(res, 400, validationErrorBody(parsed.error));
+          return;
+        }
+        svc.storage.renameChatSession(sessionId, parsed.data.title);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ ok: true }));
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : "Internal server error";
-        res.statusCode = 500;
+        res.statusCode = routeErrorStatus(err);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ error: message }));
       }
@@ -404,6 +431,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
           currentSession.extractMemories().catch(() => {});
         }
         const sessionId = decodeURIComponent(switchMatch[1]);
+        if (!safeIdOr400(sessionId, "sessionId", res)) return;
         const providerSetting = svc.storage.getAppSetting("ai_provider");
         if (!providerSetting?.value) {
           res.setHeader("Content-Type", "application/json");
@@ -413,7 +441,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
 
         const apiKey = await getSecureSetting(svc.storage, "ai_api_key");
         const modelSetting = svc.storage.getAppSetting("ai_model");
-        const baseUrlSetting = svc.storage.getAppSetting("ai_base_url");
+        const storedBaseUrl = getStoredBaseUrl(svc);
         const authTypeSetting = svc.storage.getAppSetting("ai_auth_type");
         const oauthToken = await getSecureSetting(svc.storage, "ai_oauth_token");
 
@@ -421,7 +449,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
           provider: providerSetting.value as string,
           apiKey: apiKey ?? undefined,
           model: modelSetting?.value,
-          baseUrl: baseUrlSetting?.value,
+          baseUrl: storedBaseUrl,
           authType: normalizeAuthType(authTypeSetting?.value),
           oauthToken: oauthToken ?? undefined,
         });
@@ -464,7 +492,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
         res.end(JSON.stringify(messages));
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : "Internal server error";
-        res.statusCode = 500;
+        res.statusCode = routeErrorStatus(err);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ error: message }));
       }
@@ -477,13 +505,14 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
       try {
         const svc = await getServices();
         const sessionId = decodeURIComponent(deleteMatch[1]);
+        if (!safeIdOr400(sessionId, "sessionId", res)) return;
         svc.storage.deleteChatSession(sessionId);
         svc.storage.deleteAppSetting(`chat_session_title:${sessionId}`);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ ok: true }));
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : "Internal server error";
-        res.statusCode = 500;
+        res.statusCode = routeErrorStatus(err);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ error: message }));
       }
@@ -496,27 +525,26 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
       try {
         const providerName = decodeURIComponent(unloadMatch[1]);
         const svc = await getServices();
-        const body = await parseBody(req);
-        const { model: modelKey, baseUrl: baseUrlOverride } = body as {
-          model: string;
-          baseUrl?: string;
-        };
+        const parsed = AiModelActionInput.safeParse(await parseBody(req));
+        if (!parsed.success) {
+          sendJson(res, 400, validationErrorBody(parsed.error));
+          return;
+        }
+        const { model: modelKey, baseUrl: baseUrlOverride } = parsed.data;
 
         if (baseUrlOverride && !isAllowedAIBaseUrl(baseUrlOverride)) {
-          res.statusCode = 400;
-          res.setHeader("Content-Type", "application/json");
-          res.end(JSON.stringify({ error: "Invalid baseUrl" }));
+          sendJson(res, 400, { error: "Invalid baseUrl" });
           return;
         }
 
-        const baseUrlSetting = svc.storage.getAppSetting("ai_base_url");
+        const storedBaseUrl = getStoredBaseUrl(svc);
         const apiKey = await getSecureSetting(svc.storage, "ai_api_key");
 
         if (providerName === "lmstudio") {
           const { unloadLMStudioModel } = await import("../src/ai/model-discovery.js");
           await unloadLMStudioModel(
             modelKey,
-            (baseUrlOverride as string) || baseUrlSetting?.value || DEFAULT_LMSTUDIO_BASE_URL,
+            baseUrlOverride || storedBaseUrl || DEFAULT_LMSTUDIO_BASE_URL,
             apiKey ?? undefined,
           );
         }
@@ -525,7 +553,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
         res.end(JSON.stringify({ ok: true }));
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : "Failed to unload model";
-        res.statusCode = 500;
+        res.statusCode = routeErrorStatus(err);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ error: message }));
       }
@@ -555,16 +583,18 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
       try {
         const svc = await getServices();
         const id = decodeURIComponent(updateMatch[1]);
-        const body = await parseBody(req);
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const { content, category } = body as { content: string; category: string };
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        svc.storage.updateAiMemory(id, content, category as any);
+        if (!safeIdOr400(id, "memoryId", res)) return;
+        const parsed = AiMemoryUpdateInput.safeParse(await parseBody(req));
+        if (!parsed.success) {
+          sendJson(res, 400, validationErrorBody(parsed.error));
+          return;
+        }
+        applyAiMemoryUpdate(svc.storage, id, parsed.data);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ ok: true }));
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : "Internal server error";
-        res.statusCode = 500;
+        res.statusCode = routeErrorStatus(err);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ error: message }));
       }
@@ -577,12 +607,13 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
       try {
         const svc = await getServices();
         const id = decodeURIComponent(deleteMatch[1]);
+        if (!safeIdOr400(id, "memoryId", res)) return;
         svc.storage.deleteAiMemory(id);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ ok: true }));
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : "Internal server error";
-        res.statusCode = 500;
+        res.statusCode = routeErrorStatus(err);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ error: message }));
       }

@@ -39,6 +39,29 @@ describe("CommandPalette", () => {
     expect(screen.getByPlaceholderText("Type a command...")).toBeTruthy();
   });
 
+  it("focuses the command input, traps focus, and restores focus on close", () => {
+    const opener = document.createElement("button");
+    opener.textContent = "Open command palette";
+    document.body.appendChild(opener);
+    opener.focus();
+
+    const { rerender } = render(
+      <CommandPalette commands={commands} isOpen={false} onClose={onClose} />,
+    );
+
+    rerender(<CommandPalette commands={commands} isOpen={true} onClose={onClose} />);
+
+    const input = screen.getByPlaceholderText("Type a command...");
+    expect(input.className).toContain("focus-visible:ring-2");
+    expect(document.activeElement).toBe(input);
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(input);
+
+    rerender(<CommandPalette commands={commands} isOpen={false} onClose={onClose} />);
+    expect(document.activeElement).toBe(opener);
+    opener.remove();
+  });
+
   it("shows all commands by default", () => {
     render(<CommandPalette commands={commands} isOpen={true} onClose={onClose} />);
     expect(screen.getByText("Go to Inbox")).toBeTruthy();

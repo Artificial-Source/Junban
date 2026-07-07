@@ -27,6 +27,23 @@ function columnExists(sqlite: Database, tableName: string, columnName: string): 
   return (result[0]?.values ?? []).some((row) => row[1] === columnName);
 }
 
+function indexExists(sqlite: Database, indexName: string): boolean {
+  const result = sqlite.exec("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?", [
+    indexName,
+  ]);
+  return (result[0]?.values.length ?? 0) > 0;
+}
+
+function foreignKeyOnDelete(
+  sqlite: Database,
+  tableName: string,
+  columnName: string,
+): string | undefined {
+  const result = sqlite.exec(`PRAGMA foreign_key_list("${tableName}")`);
+  const row = (result[0]?.values ?? []).find((entry) => entry[3] === columnName);
+  return typeof row?.[6] === "string" ? row[6] : undefined;
+}
+
 function recordedMigrations(sqlite: Database): string[] {
   const result = sqlite.exec("SELECT id FROM __junban_web_migrations ORDER BY id");
   return (result[0]?.values ?? []).map((row) => String(row[0]));
@@ -50,7 +67,14 @@ describe("runWebMigrations", () => {
       expect(columnExists(sqlite, "tasks", "remind_at")).toBe(true);
       expect(columnExists(sqlite, "tasks", "actual_minutes")).toBe(true);
       expect(columnExists(sqlite, "tasks", "dread_level")).toBe(true);
-      expect(recordedMigrations(sqlite)).toHaveLength(10);
+      expect(indexExists(sqlite, "idx_tasks_project_id")).toBe(true);
+      expect(indexExists(sqlite, "idx_chat_messages_session_id")).toBe(true);
+      expect(indexExists(sqlite, "idx_task_tags_tag_id")).toBe(true);
+      expect(indexExists(sqlite, "idx_task_relations_related_task_id")).toBe(true);
+      expect(indexExists(sqlite, "idx_task_templates_project_id")).toBe(true);
+      expect(foreignKeyOnDelete(sqlite, "projects", "parent_id")).toBe("SET NULL");
+      expect(foreignKeyOnDelete(sqlite, "tasks", "section_id")).toBe("SET NULL");
+      expect(recordedMigrations(sqlite)).toHaveLength(11);
     } finally {
       sqlite.close();
     }
@@ -62,7 +86,7 @@ describe("runWebMigrations", () => {
       expect(runWebMigrations(sqlite)).toBe(true);
       expect(runWebMigrations(sqlite)).toBe(false);
 
-      expect(recordedMigrations(sqlite)).toHaveLength(10);
+      expect(recordedMigrations(sqlite)).toHaveLength(11);
     } finally {
       sqlite.close();
     }
@@ -75,7 +99,40 @@ describe("runWebMigrations", () => {
       sqlite.run("DROP TABLE __junban_web_migrations");
 
       expect(runWebMigrations(sqlite)).toBe(true);
-      expect(recordedMigrations(sqlite)).toHaveLength(10);
+      expect(recordedMigrations(sqlite)).toHaveLength(11);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("does not consider 0010 applied when any declared index is missing", () => {
+    const sqlite = createDb();
+    try {
+      runWebMigrations(sqlite);
+      sqlite.run("DROP TABLE __junban_web_migrations");
+      sqlite.run("DROP INDEX idx_tasks_due_date");
+      sqlite.run("DROP INDEX projects_name_unique");
+
+      expect(runWebMigrations(sqlite)).toBe(true);
+      expect(indexExists(sqlite, "idx_tasks_due_date")).toBe(true);
+      expect(indexExists(sqlite, "projects_name_unique")).toBe(true);
+      expect(recordedMigrations(sqlite)).toContain("0010_equal_the_call");
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("rejects databases with foreign-key violations after web migrations", () => {
+    const sqlite = createDb();
+    try {
+      runWebMigrations(sqlite);
+      sqlite.run("PRAGMA foreign_keys = OFF");
+      sqlite.run(
+        "INSERT INTO tasks (id, title, status, project_id, created_at, updated_at) VALUES ('orphan', 'Orphan', 'pending', 'missing-project', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
+      );
+      sqlite.run("PRAGMA foreign_keys = ON");
+
+      expect(() => runWebMigrations(sqlite)).toThrow(/foreign_key_check/);
     } finally {
       sqlite.close();
     }
@@ -92,7 +149,7 @@ describe("runWebMigrations", () => {
       expect(tableExists(sqlite, "app_settings")).toBe(true);
       expect(tableExists(sqlite, "plugin_settings")).toBe(true);
       expect(tableExists(sqlite, "tasks")).toBe(true);
-      expect(recordedMigrations(sqlite)).toHaveLength(10);
+      expect(recordedMigrations(sqlite)).toHaveLength(11);
     } finally {
       sqlite.close();
     }

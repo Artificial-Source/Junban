@@ -10,10 +10,11 @@ import { getConnInfo } from "@hono/node-server/conninfo";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { bootstrap } from "./bootstrap.js";
-import { validateApiExposure } from "./config/api-exposure.js";
+import { isAllowedHostHeader, validateApiExposure } from "./config/api-exposure.js";
 import { loadEnv } from "./config/env.js";
 import { NotFoundError, ValidationError } from "./core/errors.js";
 import { createLogger, setDefaultLogLevel } from "./utils/logger.js";
+import { getDiagnosticsSnapshot, recordDiagnostic } from "./utils/diagnostics.js";
 import { taskRoutes } from "./api/tasks.js";
 import { projectRoutes } from "./api/projects.js";
 import { tagRoutes } from "./api/tags.js";
@@ -24,6 +25,13 @@ import { settingsRoutes } from "./api/settings.js";
 import { statsRoutes } from "./api/stats.js";
 import { pluginRoutes } from "./api/plugins.js";
 import { aiRoutes } from "./api/ai.js";
+import {
+  createLocalApiSessionCookie,
+  createRuntimeApiToken,
+  getPublicAuthMode,
+  hasValidApiToken as hasMatchingApiToken,
+  LOCAL_API_SESSION_PATH,
+} from "./api/local-auth.js";
 import { voiceRoutes } from "./api/voice.js";
 
 const env = loadEnv();
@@ -38,6 +46,7 @@ try {
 
 const API_HOST = env.API_HOST;
 const API_PORT = env.API_PORT;
+const API_RUNTIME_TOKEN = createRuntimeApiToken(env.API_TOKEN);
 const FRONTEND_ROOT = path.resolve(env.FRONTEND_DIST_PATH);
 const DEFAULT_BODY_LIMIT_BYTES = 10 * 1024 * 1024;
 const VOICE_BODY_LIMIT_BYTES = 25 * 1024 * 1024;
@@ -90,17 +99,29 @@ function getAllowedOrigins(): string[] {
   );
 }
 
-function getBearerToken(header: string | undefined): string | undefined {
-  if (!header) return undefined;
-  const [scheme, token] = header.split(" ", 2);
-  return scheme.toLowerCase() === "bearer" && token ? token : undefined;
+function hasValidApiToken(c: Context): boolean {
+  return hasMatchingApiToken(
+    {
+      authorization: c.req.header("Authorization"),
+      "x-junban-token": c.req.header("x-junban-token"),
+      cookie: c.req.header("Cookie"),
+    },
+    API_RUNTIME_TOKEN,
+  );
 }
 
-function hasValidApiToken(c: Context): boolean {
-  if (!env.API_TOKEN) return true;
-  const bearerToken = getBearerToken(c.req.header("Authorization"));
-  const junbanToken = c.req.header("x-junban-token");
-  return bearerToken === env.API_TOKEN || junbanToken === env.API_TOKEN;
+function maybeSetRuntimeSessionCookie(c: Context): void {
+  if (env.API_TOKEN) return;
+  c.header("Set-Cookie", createLocalApiSessionCookie(API_RUNTIME_TOKEN));
+}
+
+function isAuthExemptPath(pathName: string): boolean {
+  return (
+    process.env.NODE_ENV === "test" ||
+    process.env.E2E_MODE === "true" ||
+    pathName === "/api/health" ||
+    pathName === LOCAL_API_SESSION_PATH
+  );
 }
 
 function getClientAddress(c: Context): string {
@@ -138,6 +159,7 @@ function recordAuthFailure(clientAddress: string, pathName: string): void {
   authFailures.set(clientAddress, bucket);
 
   logger.warn(`API authentication failed from ${clientAddress} for ${pathName}`);
+  recordDiagnostic("auth", "API authentication failed", { clientAddress, pathName }, "warn");
 }
 
 function clearAuthFailure(clientAddress: string): void {
@@ -238,6 +260,16 @@ app.use("*", async (c, next) => {
   return limit(c, next);
 });
 
+app.use("/api/*", async (c, next) => {
+  if (!isAllowedHostHeader(c.req.header("Host"), env)) {
+    logger.warn(
+      `Rejected API request with disallowed Host header: ${c.req.header("Host") ?? "<missing>"}`,
+    );
+    return c.json({ error: "Invalid Host header" }, 403);
+  }
+  await next();
+});
+
 // CORS middleware — defaults stay localhost-only; LAN/Tailscale origins are explicit opt-ins.
 const ALLOWED_ORIGINS = getAllowedOrigins();
 app.use(
@@ -249,27 +281,26 @@ app.use(
   }),
 );
 
-if (env.API_TOKEN) {
-  app.use("/api/*", async (c, next) => {
-    if (c.req.method === "OPTIONS" || c.req.path === "/api/health") {
-      await next();
-      return;
-    }
-
-    const clientAddress = getClientAddress(c);
-    if (isAuthRateLimited(clientAddress)) {
-      return c.json({ error: "Too many authentication attempts" }, 429);
-    }
-
-    if (!hasValidApiToken(c)) {
-      recordAuthFailure(clientAddress, c.req.path);
-      return c.json({ error: "Unauthorized" }, 401, { "WWW-Authenticate": "Bearer" });
-    }
-
-    clearAuthFailure(clientAddress);
+app.use("/api/*", async (c, next) => {
+  if (c.req.method === "OPTIONS" || isAuthExemptPath(c.req.path)) {
     await next();
-  });
-}
+    return;
+  }
+
+  const clientAddress = getClientAddress(c);
+  if (isAuthRateLimited(clientAddress)) {
+    return c.json({ error: "Too many authentication attempts" }, 429);
+  }
+
+  if (!hasValidApiToken(c)) {
+    recordAuthFailure(clientAddress, c.req.path);
+    maybeSetRuntimeSessionCookie(c);
+    return c.json({ error: "Unauthorized" }, 401, { "WWW-Authenticate": "Bearer" });
+  }
+
+  clearAuthFailure(clientAddress);
+  await next();
+});
 
 // Global error handler
 app.onError((err, c) => {
@@ -279,6 +310,9 @@ app.onError((err, c) => {
     status = 404;
   } else if (err instanceof ValidationError) {
     status = 400;
+  } else if (err instanceof SyntaxError) {
+    status = 400;
+    message = "Invalid JSON in request body";
   } else if (err instanceof HTTPException) {
     status = err.status;
     message = message || getHttpExceptionMessage(status);
@@ -286,9 +320,19 @@ app.onError((err, c) => {
     status = 400;
   }
   logger.error(`API error: ${message}`);
+  recordDiagnostic("api", message, { path: c.req.path, status }, status >= 500 ? "error" : "warn");
   // Only expose specific error messages for client errors; hide internal details for 500s
   const clientMessage = status >= 500 ? "Internal server error" : message;
   return c.json({ error: clientMessage }, status);
+});
+
+app.get(LOCAL_API_SESSION_PATH, (c) => {
+  maybeSetRuntimeSessionCookie(c);
+  return c.json({
+    authMode: getPublicAuthMode(env.API_TOKEN),
+    token: null,
+    credential: env.API_TOKEN ? "configured-token" : "http-only-cookie",
+  });
 });
 
 // POST /api/test-reset — delete all data (for E2E tests only)
@@ -324,7 +368,7 @@ app.route("/api/ai", aiRoutes(services));
 app.route("/api/voice", voiceRoutes());
 
 // Health check
-app.get("/api/health", (c) => c.json({ ok: true }));
+app.get("/api/health", (c) => c.json({ ok: true, diagnostics: getDiagnosticsSnapshot() }));
 
 if (env.API_SERVE_FRONTEND) {
   logger.info("Serving frontend build", { path: FRONTEND_ROOT });

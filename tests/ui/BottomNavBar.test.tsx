@@ -25,7 +25,7 @@ describe("BottomNavBar", () => {
     expect(screen.getByText("Today")).toBeDefined();
     expect(screen.getByText("Upcoming")).toBeDefined();
     expect(screen.getByText("Menu")).toBeDefined();
-    expect(screen.getByLabelText("AI assistant — hold for voice")).toBeDefined();
+    expect(screen.getByLabelText("AI assistant")).toBeDefined();
   });
 
   it("calls onNavigate when a nav item is clicked", () => {
@@ -79,28 +79,40 @@ describe("BottomNavBar", () => {
   it("tap on center button calls onNavigate with ai-chat", () => {
     const onNavigate = vi.fn();
     render(<BottomNavBar {...defaultProps} onNavigate={onNavigate} />);
-    const aiButton = screen.getByLabelText("AI assistant — hold for voice");
+    const aiButton = screen.getByLabelText("AI assistant");
 
     fireEvent.pointerDown(aiButton);
     // Release before long press threshold
     vi.advanceTimersByTime(100);
     fireEvent.pointerUp(aiButton);
+    fireEvent.click(aiButton);
 
     expect(onNavigate).toHaveBeenCalledWith("ai-chat");
   });
 
-  it("long press on center button calls onOpenVoice", () => {
+  it("long press on center button calls onOpenVoice without navigating", () => {
     const onOpenVoice = vi.fn();
-    const onOpenChat = vi.fn();
-    render(<BottomNavBar {...defaultProps} onOpenVoice={onOpenVoice} onOpenChat={onOpenChat} />);
-    const aiButton = screen.getByLabelText("AI assistant — hold for voice");
+    const onNavigate = vi.fn();
+    render(<BottomNavBar {...defaultProps} onOpenVoice={onOpenVoice} onNavigate={onNavigate} />);
+    const aiButton = screen.getByLabelText("AI assistant");
 
     fireEvent.pointerDown(aiButton);
     vi.advanceTimersByTime(500);
     fireEvent.pointerUp(aiButton);
+    fireEvent.click(aiButton);
 
     expect(onOpenVoice).toHaveBeenCalledTimes(1);
-    // Should NOT also fire onOpenChat
-    expect(onOpenChat).not.toHaveBeenCalled();
+    // Should NOT also navigate to chat after a long press
+    expect(onNavigate).not.toHaveBeenCalled();
+  });
+
+  it("keyboard activation on center button navigates to AI chat", () => {
+    const onNavigate = vi.fn();
+    render(<BottomNavBar {...defaultProps} onNavigate={onNavigate} />);
+    const aiButton = screen.getByLabelText("AI assistant");
+
+    fireEvent.click(aiButton);
+
+    expect(onNavigate).toHaveBeenCalledWith("ai-chat");
   });
 });

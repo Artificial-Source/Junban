@@ -1,5 +1,24 @@
 import type { RouteRegistrar } from "./types.js";
-import { parseBody } from "./types.js";
+import { InvalidJsonBodyError, parseBody, RequestBodyTooLargeError } from "./types.js";
+import {
+  AUDIO_TOO_LARGE_ERROR,
+  hasOversizedAudioContentLength,
+  MAX_AUDIO_SIZE,
+  sanitizeGroqSpeechRequest,
+  sanitizeInworldSpeechRequest,
+} from "../src/api/voice-contracts.js";
+
+type JsonResponder = {
+  statusCode: number;
+  setHeader: (name: string, value: string) => void;
+  end: (chunk?: string) => void;
+};
+
+function sendTooLarge(res: JsonResponder): void {
+  res.statusCode = 413;
+  res.setHeader("Content-Type", "application/json");
+  res.end(JSON.stringify({ error: AUDIO_TOO_LARGE_ERROR }));
+}
 
 export const registerVoiceRoutes: RouteRegistrar = (server, _getServices) => {
   // POST /api/voice/transcribe — proxy to Groq STT
@@ -15,18 +34,27 @@ export const registerVoiceRoutes: RouteRegistrar = (server, _getServices) => {
         return;
       }
 
+      if (hasOversizedAudioContentLength(req.headers["content-length"])) {
+        sendTooLarge(res);
+        return;
+      }
+
       // Collect raw body for multipart forwarding
       const chunks: Buffer[] = [];
       for await (const chunk of req) {
         chunks.push(chunk as Buffer);
       }
       const bodyBuffer = Buffer.concat(chunks);
+      if (bodyBuffer.byteLength > MAX_AUDIO_SIZE) {
+        sendTooLarge(res);
+        return;
+      }
 
       const groqRes = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
         method: "POST",
         headers: {
           Authorization: `Bearer ${apiKey}`,
-          "Content-Type": req.headers["content-type"]!,
+          "Content-Type": req.headers["content-type"] ?? "application/octet-stream",
         },
         body: bodyBuffer,
       });
@@ -55,8 +83,12 @@ export const registerVoiceRoutes: RouteRegistrar = (server, _getServices) => {
         res.end(JSON.stringify({ error: "Missing API key" }));
         return;
       }
+      if (hasOversizedAudioContentLength(req.headers["content-length"])) {
+        sendTooLarge(res);
+        return;
+      }
 
-      const body = await parseBody(req);
+      const sanitizedBody = sanitizeGroqSpeechRequest(await parseBody(req, MAX_AUDIO_SIZE));
 
       const groqRes = await fetch("https://api.groq.com/openai/v1/audio/speech", {
         method: "POST",
@@ -64,7 +96,7 @@ export const registerVoiceRoutes: RouteRegistrar = (server, _getServices) => {
           Authorization: `Bearer ${apiKey}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify(body),
+        body: JSON.stringify(sanitizedBody),
       });
 
       if (!groqRes.ok) {
@@ -80,7 +112,12 @@ export const registerVoiceRoutes: RouteRegistrar = (server, _getServices) => {
       res.end(Buffer.from(audioBuffer));
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Synthesis proxy error";
-      res.statusCode = 500;
+      res.statusCode =
+        err instanceof RequestBodyTooLargeError
+          ? 413
+          : err instanceof InvalidJsonBodyError
+            ? 400
+            : 500;
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ error: message }));
     }
@@ -98,8 +135,12 @@ export const registerVoiceRoutes: RouteRegistrar = (server, _getServices) => {
         res.end(JSON.stringify({ error: "Missing API key" }));
         return;
       }
+      if (hasOversizedAudioContentLength(req.headers["content-length"])) {
+        sendTooLarge(res);
+        return;
+      }
 
-      const body = await parseBody(req);
+      const sanitizedBody = sanitizeInworldSpeechRequest(await parseBody(req, MAX_AUDIO_SIZE));
 
       const inworldRes = await fetch("https://api.inworld.ai/tts/v1/voice:stream", {
         method: "POST",
@@ -107,7 +148,7 @@ export const registerVoiceRoutes: RouteRegistrar = (server, _getServices) => {
           Authorization: `Basic ${apiKey}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify(body),
+        body: JSON.stringify(sanitizedBody),
       });
 
       if (!inworldRes.ok) {
@@ -162,7 +203,12 @@ export const registerVoiceRoutes: RouteRegistrar = (server, _getServices) => {
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Inworld synthesis proxy error";
       if (!res.headersSent) {
-        res.statusCode = 500;
+        res.statusCode =
+          err instanceof RequestBodyTooLargeError
+            ? 413
+            : err instanceof InvalidJsonBodyError
+              ? 400
+              : 500;
         res.setHeader("Content-Type", "application/json");
       }
       res.end(JSON.stringify({ error: message }));

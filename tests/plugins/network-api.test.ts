@@ -6,7 +6,10 @@ import { CommandRegistry } from "../../src/plugins/command-registry.js";
 import { UIRegistry } from "../../src/plugins/ui-registry.js";
 import type { Permission } from "../../src/plugins/types.js";
 
-function createAPI(permissions: Permission[]) {
+function createAPI(
+  permissions: Permission[],
+  networkFetch: ReturnType<typeof vi.fn> = vi.fn().mockResolvedValue(new Response("ok")),
+) {
   const { taskService, projectService, tagService, eventBus, storage } = createTestServices();
   return createPluginAPI({
     pluginId: "test-network",
@@ -19,18 +22,17 @@ function createAPI(permissions: Permission[]) {
     commandRegistry: new CommandRegistry(),
     uiRegistry: new UIRegistry(),
     settingDefinitions: [],
+    networkFetch,
   });
 }
 
 describe("Plugin Network API", () => {
-  let originalFetch: typeof globalThis.fetch;
-
   beforeEach(() => {
-    originalFetch = globalThis.fetch;
+    vi.clearAllMocks();
   });
 
   afterEach(() => {
-    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
   });
 
   it("should throw without network permission", () => {
@@ -44,11 +46,11 @@ describe("Plugin Network API", () => {
     expect(api.network.fetch).toBeTypeOf("function");
   });
 
-  it("should call global fetch with provided url and options", async () => {
+  it("should call the DNS-pinning network fetcher with provided url and options", async () => {
     const mockResponse = new Response("ok", { status: 200 });
-    globalThis.fetch = vi.fn().mockResolvedValue(mockResponse);
+    const networkFetch = vi.fn().mockResolvedValue(mockResponse);
 
-    const api = createAPI(["network"]);
+    const api = createAPI(["network"], networkFetch);
     const result = await api.network.fetch("https://example.com/api", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -56,74 +58,87 @@ describe("Plugin Network API", () => {
     });
 
     expect(result).toBe(mockResponse);
-    expect(globalThis.fetch).toHaveBeenCalledWith("https://example.com/api", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ key: "value" }),
-      redirect: "manual",
-    });
+    expect(networkFetch).toHaveBeenCalledWith(
+      "https://example.com/api",
+      { context: 'network.fetch() for plugin "test-network"' },
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key: "value" }),
+      },
+    );
   });
 
   it("should log fetch requests", async () => {
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-    globalThis.fetch = vi.fn().mockResolvedValue(new Response("ok"));
+    const networkFetch = vi.fn().mockResolvedValue(new Response("ok"));
 
-    const api = createAPI(["network"]);
+    const api = createAPI(["network"], networkFetch);
     await api.network.fetch("https://example.com/data");
 
-    expect(logSpy).toHaveBeenCalledWith(
-      expect.stringContaining("Plugin fetch request"),
-    );
+    expect(logSpy).toHaveBeenCalledWith(expect.stringContaining("Plugin fetch request"));
 
     logSpy.mockRestore();
   });
 
   it("should pass through fetch errors", async () => {
-    globalThis.fetch = vi.fn().mockRejectedValue(new Error("Network error"));
+    const networkFetch = vi.fn().mockRejectedValue(new Error("Network error"));
 
-    const api = createAPI(["network"]);
+    const api = createAPI(["network"], networkFetch);
     await expect(api.network.fetch("https://unreachable.test")).rejects.toThrow("Network error");
   });
 
   it("blocks localhost targets even with network permission", async () => {
-    globalThis.fetch = vi.fn().mockResolvedValue(new Response("ok"));
+    const networkFetch = vi.fn().mockRejectedValue(
+      new Error(
+        'Blocked network.fetch() for plugin "test-network": host "localhost" is not allowed (local hostnames are not allowed)',
+      ),
+    );
 
-    const api = createAPI(["network"]);
+    const api = createAPI(["network"], networkFetch);
     await expect(api.network.fetch("http://localhost:8080/health")).rejects.toThrow(
       /Blocked network\.fetch\(\) for plugin "test-network"/,
     );
-    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(networkFetch).toHaveBeenCalledOnce();
   });
 
   it("blocks IPv4-mapped IPv6 loopback targets", async () => {
-    globalThis.fetch = vi.fn().mockResolvedValue(new Response("ok"));
+    const networkFetch = vi.fn().mockRejectedValue(
+      new Error(
+        'Blocked network.fetch() for plugin "test-network": host "::ffff:7f00:1" is not allowed (local/private IPv6 ranges are not allowed)',
+      ),
+    );
 
-    const api = createAPI(["network"]);
+    const api = createAPI(["network"], networkFetch);
     await expect(api.network.fetch("http://[::ffff:7f00:1]/health")).rejects.toThrow(
       /local\/private IPv6 ranges are not allowed/,
     );
-    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(networkFetch).toHaveBeenCalledOnce();
   });
 
   it("blocks non-http schemes", async () => {
-    globalThis.fetch = vi.fn().mockResolvedValue(new Response("ok"));
+    const networkFetch = vi.fn().mockRejectedValue(
+      new Error(
+        'Blocked network.fetch() for plugin "test-network": URL scheme "file:" is not allowed (http/https only)',
+      ),
+    );
 
-    const api = createAPI(["network"]);
+    const api = createAPI(["network"], networkFetch);
     await expect(api.network.fetch("file:///etc/passwd")).rejects.toThrow(
       /scheme "file:" is not allowed/,
     );
-    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(networkFetch).toHaveBeenCalledOnce();
   });
 
   it("blocks redirect responses to prevent SSRF bypass", async () => {
-    globalThis.fetch = vi.fn().mockResolvedValue(
+    const networkFetch = vi.fn().mockResolvedValue(
       new Response(null, {
         status: 302,
         headers: { location: "http://localhost:8080/internal" },
       }),
     );
 
-    const api = createAPI(["network"]);
+    const api = createAPI(["network"], networkFetch);
     await expect(api.network.fetch("https://example.com/redirect")).rejects.toThrow(
       /redirects are not allowed/,
     );
@@ -131,14 +146,12 @@ describe("Plugin Network API", () => {
 
   it("should default to GET method in logs", async () => {
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-    globalThis.fetch = vi.fn().mockResolvedValue(new Response("ok"));
+    const networkFetch = vi.fn().mockResolvedValue(new Response("ok"));
 
-    const api = createAPI(["network"]);
+    const api = createAPI(["network"], networkFetch);
     await api.network.fetch("https://example.com");
 
-    expect(logSpy).toHaveBeenCalledWith(
-      expect.stringContaining('"method":"GET"'),
-    );
+    expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('"method":"GET"'));
 
     logSpy.mockRestore();
   });

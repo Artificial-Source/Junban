@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import type { Task, UpdateTaskInput, TaskComment, TaskActivity } from "../../core/types.js";
 import * as taskApi from "../api/tasks.js";
 import { SubtaskSection } from "./SubtaskSection.js";
@@ -8,6 +8,7 @@ import { TaskRelations } from "./task-detail/TaskRelations.js";
 import { TaskCommentsActivity } from "./task-detail/TaskCommentsActivity.js";
 import { TaskDetailHeader } from "./task-detail/TaskDetailHeader.js";
 import { TaskDetailDescription } from "./task-detail/TaskDetailDescription.js";
+import { useFocusTrap } from "../hooks/useFocusTrap.js";
 
 interface TaskDetailPanelProps {
   task: Task;
@@ -62,6 +63,8 @@ export function TaskDetailPanel({
 }: TaskDetailPanelProps) {
   const { settings } = useGeneralSettings();
   const [title, setTitle] = useState(task.title);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef, true);
 
   // Comments & activity tab state
   const [activeTab, setActiveTab] = useState<"comments" | "activity">("comments");
@@ -185,6 +188,7 @@ export function TaskDetailPanel({
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
         className="bg-surface shadow-xl border border-border flex flex-col fixed bottom-0 left-0 right-0 h-[85vh] max-h-[calc(100vh-var(--height-bottom-nav))] rounded-t-xl md:relative md:inset-auto md:rounded-lg md:w-full md:max-w-4xl md:h-[85vh] md:max-h-[85vh] md:mx-4 animate-slide-up-fade md:animate-scale-fade-in"
         onClick={(e) => e.stopPropagation()}
       >
@@ -214,7 +218,8 @@ export function TaskDetailPanel({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               onBlur={handleTitleBlur}
-              className="w-full text-xl font-semibold bg-transparent border-none focus:outline-none focus:ring-0 text-on-surface"
+              data-autofocus
+              className="w-full text-xl font-semibold bg-transparent border-none focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface rounded-md text-on-surface"
             />
 
             {/* Description */}

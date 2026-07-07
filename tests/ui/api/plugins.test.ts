@@ -24,6 +24,7 @@ import {
   installPlugin,
   uninstallPlugin,
   togglePlugin,
+  setCommunityPluginsEnabled,
 } from "../../../src/ui/api/plugins.js";
 
 beforeEach(() => {
@@ -289,7 +290,10 @@ describe("approvePluginPermissions", () => {
     expect(mockFetch).toHaveBeenCalledWith("/api/plugins/pomodoro/permissions/approve", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ permissions: ["tasks:read"] }),
+      body: JSON.stringify({
+        permissions: ["tasks:read"],
+        localConfirmation: "trusted-local-plugin",
+      }),
     });
   });
 
@@ -350,6 +354,35 @@ describe("getPluginStore", () => {
 });
 
 // ---------------------------------------------------------------------------
+// setCommunityPluginsEnabled
+// ---------------------------------------------------------------------------
+describe("setCommunityPluginsEnabled", () => {
+  it("POSTs to /api/plugins/community-mode with local confirmation when enabling", async () => {
+    mockFetch.mockResolvedValueOnce({ ok: true });
+
+    await setCommunityPluginsEnabled(true);
+
+    expect(mockFetch).toHaveBeenCalledWith("/api/plugins/community-mode", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: true, localConfirmation: "trusted-local-plugin" }),
+    });
+  });
+
+  it("POSTs to /api/plugins/community-mode without local confirmation when disabling", async () => {
+    mockFetch.mockResolvedValueOnce({ ok: true });
+
+    await setCommunityPluginsEnabled(false);
+
+    expect(mockFetch).toHaveBeenCalledWith("/api/plugins/community-mode", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: false }),
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
 // installPlugin
 // ---------------------------------------------------------------------------
 describe("installPlugin", () => {
@@ -367,6 +400,7 @@ describe("installPlugin", () => {
       body: JSON.stringify({
         pluginId: "calendar",
         downloadUrl: "https://example.com/cal.zip",
+        localConfirmation: "trusted-local-plugin",
       }),
     });
   });
@@ -447,6 +481,8 @@ describe("togglePlugin", () => {
 
     expect(mockFetch).toHaveBeenCalledWith("/api/plugins/pomodoro/toggle", {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ localConfirmation: "trusted-local-plugin" }),
     });
   });
 

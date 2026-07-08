@@ -4,17 +4,18 @@ This is the canonical documentation entry point for Junban contributors and AI a
 
 ## Start Here
 
-| You want to...             | Read this first                                    |
-| -------------------------- | -------------------------------------------------- |
-| Understand the project     | [`../CLAUDE.md`](../CLAUDE.md)                     |
-| Find the right doc quickly | [`../AGENTS.md`](../AGENTS.md)                     |
-| Set up local development   | [`guides/SETUP.md`](guides/SETUP.md)               |
-| Contribute safely          | [`guides/CONTRIBUTING.md`](guides/CONTRIBUTING.md) |
-| Understand architecture    | [`guides/ARCHITECTURE.md`](guides/ARCHITECTURE.md) |
-| Understand performance     | [`guides/PERFORMANCE.md`](guides/PERFORMANCE.md)   |
-| Check roadmap and status   | [`planning/ROADMAP.md`](planning/ROADMAP.md)       |
-| Review security model      | [`guides/SECURITY.md`](guides/SECURITY.md)         |
-| Plan non-trivial changes   | [`../PLANS.md`](../PLANS.md)                       |
+| You want to...              | Read this first                                    |
+| --------------------------- | -------------------------------------------------- |
+| Understand the project      | [`../CLAUDE.md`](../CLAUDE.md)                     |
+| Find the right doc quickly  | [`../AGENTS.md`](../AGENTS.md)                     |
+| Set up local development    | [`guides/SETUP.md`](guides/SETUP.md)               |
+| Contribute safely           | [`guides/CONTRIBUTING.md`](guides/CONTRIBUTING.md) |
+| Understand architecture     | [`guides/ARCHITECTURE.md`](guides/ARCHITECTURE.md) |
+| Review architecture records | [`adr/README.md`](adr/README.md)                   |
+| Understand performance      | [`guides/PERFORMANCE.md`](guides/PERFORMANCE.md)   |
+| Check roadmap and status    | [`planning/ROADMAP.md`](planning/ROADMAP.md)       |
+| Review security model       | [`guides/SECURITY.md`](guides/SECURITY.md)         |
+| Plan non-trivial changes    | [`../PLANS.md`](../PLANS.md)                       |
 
 ## Structure
 
@@ -22,6 +23,7 @@ This is the canonical documentation entry point for Junban contributors and AI a
 docs/
 ├── README.md        Canonical docs index and maintenance policy
 ├── guides/          Setup, contributing, architecture, performance, security, releases
+├── adr/             Architecture decision records for durable architecture posture
 ├── frontend/        UI reference docs for views, components, context, hooks, themes
 ├── backend/         Core, database, parser, AI, voice, MCP, CLI, storage, plugins
 ├── plugins/         Plugin-author onboarding, API docs, and examples
@@ -30,7 +32,13 @@ docs/
 
 ## Audit and Planning Artifacts
 
-The 9+ closure effort also keeps root-level audit inputs (`CODEBASE_AUDIT.md`, `CODEX_GOALS_9_PLUS_MATRIX.md`, `CODEX_9_PLUS_GOAL_INSTRUCTIONS.md`, and `CODEX_9_PLUS_RECHECK_GOAL_INSTRUCTIONS.md`) plus live plans under `goals/`. Treat them as project planning artifacts, not canonical product/user documentation.
+The 9+ closure effort also keeps root-level audit inputs (`CODEBASE_AUDIT.md`, `CODEX_GOALS_9_PLUS_MATRIX.md`, `CODEX_9_PLUS_GOAL_INSTRUCTIONS.md`, and `CODEX_9_PLUS_RECHECK_GOAL_INSTRUCTIONS.md`) plus live plans under `goals/` and `.plans/`. Treat them as historical/planning artifacts, not canonical product/user documentation or current health scores unless they have been revalidated against the code and active plan status.
+
+The root `sources.json` file is the curated community plugin registry seed. Keep it aligned with the plugin registry docs and contribution workflow when registry entries or schema expectations change.
+
+## Architecture Decision Records
+
+Lightweight ADRs live in [`adr/README.md`](adr/README.md). Use them for durable architecture posture and guardrails; keep operational details in the owning subsystem docs.
 
 ## Ownership Map
 
@@ -44,6 +52,7 @@ The 9+ closure effort also keeps root-level audit inputs (`CODEBASE_AUDIT.md`, `
 | `src/ui/themes/**` or design tokens             | `docs/frontend/THEMES.md`                                                       |
 | `src/ui/i18n/**`                                | `docs/frontend/VIEWS.md`, `docs/frontend/COMPONENTS.md`                         |
 | `src/ui/api/**`                                 | `docs/frontend/API_LAYER.md`                                                    |
+| `vite-api-plugin.ts`, `vite-api-routes/**`      | `docs/frontend/API_LAYER.md`                                                    |
 | `src/core/**`                                   | `docs/backend/CORE.md`                                                          |
 | `src/utils/**`, `src/config/**`                 | `docs/backend/UTILS.md`                                                         |
 | `src/db/**`                                     | `docs/backend/DATABASE.md`                                                      |
@@ -54,6 +63,7 @@ The 9+ closure effort also keeps root-level audit inputs (`CODEBASE_AUDIT.md`, `
 | `src/mcp/**`                                    | `docs/backend/MCP.md`                                                           |
 | `src/plugins/**` internals                      | `docs/backend/PLUGINS.md`                                                       |
 | Plugin author API surface                       | `docs/plugins/README.md`, `docs/plugins/API.md`, and `docs/plugins/EXAMPLES.md` |
+| `sources.json` community plugin registry seed   | `docs/backend/PLUGINS.md`, `docs/guides/CONTRIBUTING.md`                        |
 | `src/cli/**`                                    | `docs/backend/CLI.md`                                                           |
 | High-level structure, startup, deployment shape | `guides/ARCHITECTURE.md`, `planning/ROADMAP.md`, `../CLAUDE.md`                 |
 

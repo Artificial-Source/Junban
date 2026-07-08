@@ -1,5 +1,11 @@
 import { test, expect } from "@playwright/test";
-import { setupPage, createTaskViaApi, openTaskDetail, closeTaskDetail } from "./helpers.js";
+import {
+  setupPage,
+  createTaskViaApi,
+  openTaskDetail,
+  closeTaskDetail,
+  e2eTestDateOffset,
+} from "./helpers.js";
 
 const dialog = (page: import("@playwright/test").Page) =>
   page.getByRole("dialog", { name: "Task details" });
@@ -10,8 +16,7 @@ test.describe("Task deadlines", () => {
   });
 
   test("displays the deadline date in the task detail metadata sidebar", async ({ page }) => {
-    const deadline = new Date();
-    deadline.setDate(deadline.getDate() + 7);
+    const deadline = e2eTestDateOffset(7);
     const deadlineISO = deadline.toISOString();
 
     await createTaskViaApi(page, "Submit report", { deadline: deadlineISO });
@@ -35,8 +40,7 @@ test.describe("Task deadlines", () => {
   });
 
   test("shows 'No deadline' after clearing the deadline", async ({ page }) => {
-    const deadline = new Date();
-    deadline.setDate(deadline.getDate() + 5);
+    const deadline = e2eTestDateOffset(5);
 
     await createTaskViaApi(page, "File taxes", {
       deadline: deadline.toISOString(),
@@ -63,8 +67,7 @@ test.describe("Task deadlines", () => {
   });
 
   test("hides the Deadline section when feature_deadlines is disabled", async ({ page }) => {
-    const deadline = new Date();
-    deadline.setDate(deadline.getDate() + 3);
+    const deadline = e2eTestDateOffset(3);
 
     await createTaskViaApi(page, "Review contract", {
       deadline: deadline.toISOString(),

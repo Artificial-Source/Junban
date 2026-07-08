@@ -112,6 +112,8 @@ const migrations: Migration[] = [
   },
 ];
 
+export const webMigrationIds = migrations.map(({ id }) => id);
+
 export function runWebMigrations(sqlite: Database): boolean {
   ensureMigrationJournal(sqlite);
   sqlite.run("PRAGMA foreign_keys=ON");

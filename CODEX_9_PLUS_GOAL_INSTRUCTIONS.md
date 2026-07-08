@@ -1,5 +1,10 @@
 # Junban 9+ Codex Goal Instructions
 
+> **Status (2026-07-07): historical planning artifact.** This root-level Codex goal prompt
+> records a prior 9+ remediation workflow. It is not the canonical source for current
+> contributor workflow or project status; use `AGENTS.md`, `CLAUDE.md`, `docs/README.md`,
+> `PLANS.md`, and active plans under `.plans/` or `goals/` before acting on it.
+
 ## Objective
 
 Raise Junban to a realistic 9+/10 codebase using `CODEX_GOALS_9_PLUS_MATRIX.md` as the controlling roadmap.

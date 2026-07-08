@@ -1,9 +1,14 @@
+import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import initSqlJs, { type Database } from "sql.js";
 import { beforeAll, describe, expect, it } from "vitest";
-import { runWebMigrations } from "../../src/db/migrate-web.js";
+import { runWebMigrations, webMigrationIds } from "../../src/db/migrate-web.js";
 
 let SQL: Awaited<ReturnType<typeof initSqlJs>>;
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const migrationsFolder = path.resolve(__dirname, "../../src/db/migrations");
 
 beforeAll(async () => {
   SQL = await initSqlJs({
@@ -49,7 +54,19 @@ function recordedMigrations(sqlite: Database): string[] {
   return (result[0]?.values ?? []).map((row) => String(row[0]));
 }
 
+function sqlMigrationIds(): string[] {
+  return fs
+    .readdirSync(migrationsFolder)
+    .filter((entry) => entry.endsWith(".sql"))
+    .map((entry) => entry.replace(/\.sql$/, ""))
+    .sort();
+}
+
 describe("runWebMigrations", () => {
+  it("keeps web migration IDs in lockstep with SQL migration files", () => {
+    expect(webMigrationIds).toEqual(sqlMigrationIds());
+  });
+
   it("migrates a fresh sql.js database to the current schema", () => {
     const sqlite = createDb();
     try {
@@ -74,7 +91,7 @@ describe("runWebMigrations", () => {
       expect(indexExists(sqlite, "idx_task_templates_project_id")).toBe(true);
       expect(foreignKeyOnDelete(sqlite, "projects", "parent_id")).toBe("SET NULL");
       expect(foreignKeyOnDelete(sqlite, "tasks", "section_id")).toBe("SET NULL");
-      expect(recordedMigrations(sqlite)).toHaveLength(11);
+      expect(recordedMigrations(sqlite)).toHaveLength(webMigrationIds.length);
     } finally {
       sqlite.close();
     }
@@ -86,7 +103,7 @@ describe("runWebMigrations", () => {
       expect(runWebMigrations(sqlite)).toBe(true);
       expect(runWebMigrations(sqlite)).toBe(false);
 
-      expect(recordedMigrations(sqlite)).toHaveLength(11);
+      expect(recordedMigrations(sqlite)).toHaveLength(webMigrationIds.length);
     } finally {
       sqlite.close();
     }
@@ -99,7 +116,7 @@ describe("runWebMigrations", () => {
       sqlite.run("DROP TABLE __junban_web_migrations");
 
       expect(runWebMigrations(sqlite)).toBe(true);
-      expect(recordedMigrations(sqlite)).toHaveLength(11);
+      expect(recordedMigrations(sqlite)).toHaveLength(webMigrationIds.length);
     } finally {
       sqlite.close();
     }
@@ -149,7 +166,7 @@ describe("runWebMigrations", () => {
       expect(tableExists(sqlite, "app_settings")).toBe(true);
       expect(tableExists(sqlite, "plugin_settings")).toBe(true);
       expect(tableExists(sqlite, "tasks")).toBe(true);
-      expect(recordedMigrations(sqlite)).toHaveLength(11);
+      expect(recordedMigrations(sqlite)).toHaveLength(webMigrationIds.length);
     } finally {
       sqlite.close();
     }

@@ -1,5 +1,11 @@
 # Codex Goals Matrix for a 9+ Junban Codebase
 
+> **Status (2026-07-07): historical planning artifact.** This matrix translated the
+> superseded `CODEBASE_AUDIT.md` baseline into prior Codex remediation goals. Treat it as
+> planning history and a scoring reference, not as current project health; verify live status
+> through the code, tests, `docs/README.md`, `PLANS.md`, and active `.plans/` or `goals/`
+> entries.
+
 ## Purpose
 
 This file turns `CODEBASE_AUDIT.md` into a Codex-ready remediation program. The goal is not to ask a model to “fix everything.” The goal is to split the audit into realistic, reviewable Codex goals that can move every scored area to at least **9 / 10** with evidence.

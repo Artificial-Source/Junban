@@ -1,6 +1,6 @@
 # Frontend API Layer Reference
 
-> Every file in `src/ui/api/` -- the bridge between the UI and backend services.
+> Every file in `src/ui/api/`, plus the Vite inline API siblings that serve `/api` during default dev runs.
 
 ---
 
@@ -12,6 +12,8 @@ The API layer provides a unified interface for the React frontend to interact wi
 2. **Direct-services mode** -- packaged Tauri builds without an external backend call lazy-loaded `bootstrapWeb` services in-process.
 
 The mode is determined by `useDirectServices()` from `helpers.ts`. A stored remote server URL, `VITE_USE_BACKEND=true`, or `VITE_API_URL` always selects fetch mode; packaged Tauri without those settings uses direct services. This dual-path architecture lets the same React code run as a browser app, a server-backed desktop app, a self-hosted LAN/Tailscale client, or a self-contained desktop app.
+
+In default `pnpm dev` mode, Vite handles `/api/*` through `vite-api-plugin.ts`, which registers handlers from `vite-api-routes/`. When `VITE_USE_BACKEND=true`, the plugin is skipped and Vite proxies `/api` to the standalone Hono server instead. Treat `vite-api-routes/` as the development transport counterpart to `src/api/`; contract-sensitive route changes should keep Hono, Vite inline, and direct-services behavior aligned.
 
 ```
 src/ui/api/
@@ -28,6 +30,11 @@ src/ui/api/
   ai.ts          -- Re-export facade for AI API submodules in `src/ui/api/ai/`
   ai/            -- AI providers, config, chat/SSE, sessions, memories, and shared types
   settings.ts    -- App settings, storage info, data export
+```
+
+```text
+vite-api-plugin.ts   -- Vite dev server middleware that mounts inline /api routes
+vite-api-routes/     -- Inline /api route handlers used when VITE_USE_BACKEND is not true
 ```
 
 ---

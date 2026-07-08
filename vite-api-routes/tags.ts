@@ -2,8 +2,25 @@ import type { RouteRegistrar } from "./types.js";
 import { getBodyParseErrorStatus, parseBody } from "./types.js";
 import { CreateTagInput } from "../src/core/types.js";
 
+const INVALID_TAG_ID_ENCODING_MESSAGE = "Invalid URL encoding";
+
 function requestPath(url: string | undefined): string {
   return url?.split("?", 1)[0] ?? "";
+}
+
+function decodeTagId(rawId: string): string | null {
+  try {
+    return decodeURIComponent(rawId);
+  } catch {
+    return null;
+  }
+}
+
+function tagRouteError(err: unknown): { status: number; message: string } {
+  const status = getBodyParseErrorStatus(err) ?? 500;
+  if (status >= 500) return { status, message: "Internal server error" };
+
+  return { status, message: err instanceof Error ? err.message : "Internal server error" };
 }
 
 export const registerTagRoutes: RouteRegistrar = (server, getServices) => {
@@ -22,7 +39,7 @@ export const registerTagRoutes: RouteRegistrar = (server, getServices) => {
       }
 
       if (req.method === "POST") {
-        const parsed = CreateTagInput.safeParse(await parseBody(req));
+        const parsed = CreateTagInput.safeParse(await parseBody(req, { allowEmpty: false }));
         if (!parsed.success) {
           res.statusCode = 400;
           res.setHeader("Content-Type", "application/json");
@@ -38,8 +55,8 @@ export const registerTagRoutes: RouteRegistrar = (server, getServices) => {
 
       next();
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Internal server error";
-      res.statusCode = getBodyParseErrorStatus(err) ?? 500;
+      const { status, message } = tagRouteError(err);
+      res.statusCode = status;
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ error: message }));
     }
@@ -50,14 +67,22 @@ export const registerTagRoutes: RouteRegistrar = (server, getServices) => {
     const match = requestPath(req.url).match(/^\/api\/tags\/([^/]+)$/);
     if (!match || req.method !== "DELETE") return next();
 
+    const id = decodeTagId(match[1]);
+    if (id === null) {
+      res.statusCode = 400;
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({ error: INVALID_TAG_ID_ENCODING_MESSAGE }));
+      return;
+    }
+
     try {
       const svc = await getServices();
-      await svc.tagService.delete(decodeURIComponent(match[1]));
+      await svc.tagService.delete(id);
       res.statusCode = 204;
       res.end();
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Internal server error";
-      res.statusCode = getBodyParseErrorStatus(err) ?? 500;
+      const { status, message } = tagRouteError(err);
+      res.statusCode = status;
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ error: message }));
     }

@@ -22,6 +22,11 @@ export class RequestBodyTooLargeError extends Error {
 
 export const DEFAULT_JSON_BODY_LIMIT_BYTES = 10 * 1024 * 1024;
 
+type ParseBodyOptions = {
+  maxBytes?: number;
+  allowEmpty?: boolean;
+};
+
 export function getBodyParseErrorStatus(err: unknown): 400 | 413 | null {
   if (err instanceof RequestBodyTooLargeError) return 413;
   if (err instanceof InvalidJsonBodyError) return 400;
@@ -30,8 +35,15 @@ export function getBodyParseErrorStatus(err: unknown): 400 | 413 | null {
 
 export function parseBody(
   req: IncomingMessage,
-  maxBytes = DEFAULT_JSON_BODY_LIMIT_BYTES,
+  maxBytesOrOptions: number | ParseBodyOptions = DEFAULT_JSON_BODY_LIMIT_BYTES,
 ): Promise<Record<string, unknown>> {
+  const maxBytes =
+    typeof maxBytesOrOptions === "number"
+      ? maxBytesOrOptions
+      : (maxBytesOrOptions.maxBytes ?? DEFAULT_JSON_BODY_LIMIT_BYTES);
+  const allowEmpty =
+    typeof maxBytesOrOptions === "number" ? true : (maxBytesOrOptions.allowEmpty ?? true);
+
   return new Promise((resolve, reject) => {
     let body = "";
     let bytes = 0;
@@ -48,7 +60,11 @@ export function parseBody(
     });
     req.on("end", () => {
       if (rejected) return;
-      if (!body) return resolve({});
+      if (!body) {
+        if (allowEmpty) return resolve({});
+        reject(new InvalidJsonBodyError());
+        return;
+      }
       try {
         resolve(JSON.parse(body));
       } catch {

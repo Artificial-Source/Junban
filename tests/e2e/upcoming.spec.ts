@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { setupPage, createTaskViaApi, navigateTo, localDateKey } from "./helpers.js";
+import { setupPage, createTaskViaApi, navigateTo, localDateKeyOffset } from "./helpers.js";
 
 test.describe("Upcoming view", () => {
   test.beforeEach(async ({ page }) => {
@@ -7,14 +7,8 @@ test.describe("Upcoming view", () => {
   });
 
   test("tasks grouped by date", async ({ page }) => {
-    const today = new Date();
-    const tomorrow = new Date(today);
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    const dayAfter = new Date(today);
-    dayAfter.setDate(dayAfter.getDate() + 2);
-
-    await createTaskViaApi(page, "Tomorrow task", { dueDate: localDateKey(tomorrow) });
-    await createTaskViaApi(page, "Day after task", { dueDate: localDateKey(dayAfter) });
+    await createTaskViaApi(page, "Tomorrow task", { dueDate: localDateKeyOffset(1) });
+    await createTaskViaApi(page, "Day after task", { dueDate: localDateKeyOffset(2) });
 
     await page.reload();
     await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
@@ -26,11 +20,8 @@ test.describe("Upcoming view", () => {
   });
 
   test("shows overdue tasks", async ({ page }) => {
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
-
     await createTaskViaApi(page, "Overdue upcoming", {
-      dueDate: localDateKey(yesterday),
+      dueDate: localDateKeyOffset(-1),
     });
 
     await page.reload();
@@ -48,12 +39,11 @@ test.describe("Upcoming view", () => {
   });
 
   test("displays task count", async ({ page }) => {
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
+    const tomorrow = localDateKeyOffset(1);
 
-    await createTaskViaApi(page, "Upcoming 1", { dueDate: localDateKey(tomorrow) });
-    await createTaskViaApi(page, "Upcoming 2", { dueDate: localDateKey(tomorrow) });
-    await createTaskViaApi(page, "Upcoming 3", { dueDate: localDateKey(tomorrow) });
+    await createTaskViaApi(page, "Upcoming 1", { dueDate: tomorrow });
+    await createTaskViaApi(page, "Upcoming 2", { dueDate: tomorrow });
+    await createTaskViaApi(page, "Upcoming 3", { dueDate: tomorrow });
 
     await page.reload();
     await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });

@@ -205,16 +205,19 @@ pnpm db:migrate
 pnpm dev
 ```
 
-Useful commands:
+Useful commands (short list; `package.json` is canonical and `docs/guides/SETUP.md` has the annotated list):
 
 ```bash
 pnpm dev
 pnpm dev:full
+pnpm dev:lan
 pnpm server
 pnpm build
 pnpm test
+pnpm test:coverage
 pnpm test:e2e
 pnpm test:e2e:smoke
+pnpm docs:check
 pnpm check
 pnpm check:ci
 pnpm tauri:dev
@@ -256,7 +259,7 @@ Source-run dev commands use an isolated dev profile by default. Packaged desktop
 
 ## Contributing
 
-See `docs/guides/CONTRIBUTING.md`. Run `pnpm check` before opening a PR; use `pnpm check:ci` for release/security-risk changes.
+See `docs/guides/CONTRIBUTING.md`. Open PRs against `developer`. Run `pnpm check` before opening a PR; use `pnpm check:ci` for release/security-risk changes.
 
 ## License
 

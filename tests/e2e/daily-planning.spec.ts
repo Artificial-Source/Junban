@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { setupPage, createTaskViaApi, navigateTo, localDateKey } from "./helpers.js";
+import { setupPage, createTaskViaApi, navigateTo, localDateKeyOffset } from "./helpers.js";
 
 test.describe("Daily Planning Modal", () => {
   test.beforeEach(async ({ page }) => {
@@ -12,11 +12,8 @@ test.describe("Daily Planning Modal", () => {
   });
 
   test("opens modal with overdue step", async ({ page }) => {
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
-
     await createTaskViaApi(page, "Overdue planning task", {
-      dueDate: localDateKey(yesterday),
+      dueDate: localDateKeyOffset(-1),
     });
 
     await page.reload();
@@ -56,11 +53,8 @@ test.describe("Daily Planning Modal", () => {
   });
 
   test("reschedule overdue task", async ({ page }) => {
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
-
     await createTaskViaApi(page, "Rescue this task", {
-      dueDate: localDateKey(yesterday),
+      dueDate: localDateKeyOffset(-1),
     });
 
     await page.reload();

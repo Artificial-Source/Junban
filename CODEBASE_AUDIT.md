@@ -1,5 +1,11 @@
 # Codebase Audit Report
 
+> **Status (2026-07-07): superseded as current-status documentation.** This report is
+> retained as the historical evidence baseline for the 9+ remediation effort. Several
+> findings, scores, and workflow claims may have been fixed or reframed after the audit;
+> verify current behavior against the code, tests, `docs/README.md`, `PLANS.md`, and active
+> plans under `.plans/` or `goals/` before citing this file as current project status.
+
 ## Executive Summary
 
 ASF Junban is a substantial local-first task manager with a well-organized TypeScript/React/Hono/SQLite stack, broad test coverage, strong documentation, and a notably mature release workflow for its current stage. The repository is generally healthy for local desktop or trusted single-user use: linting, formatting, type-checking, docs checks, unit/integration tests, and dependency audits all passed during this audit.

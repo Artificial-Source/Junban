@@ -1,5 +1,10 @@
 # Junban 9+ Recheck Codex Goal Instructions
 
+> **Status (2026-07-07): historical planning artifact.** This root-level Codex recheck
+> prompt records a prior verification workflow. It is not the canonical source for current
+> contributor workflow or project status; use `AGENTS.md`, `CLAUDE.md`, `docs/README.md`,
+> `PLANS.md`, and active plans under `.plans/` or `goals/` before acting on it.
+
 ## Objective
 
 Independently verify whether the current Junban remediation worktree honestly reaches 9+/10 across all audit areas.

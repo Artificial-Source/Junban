@@ -1,5 +1,11 @@
 import { test, expect } from "@playwright/test";
-import { setupPage, createTaskViaApi, navigateTo, localDateKey } from "./helpers.js";
+import {
+  setupPage,
+  createTaskViaApi,
+  navigateTo,
+  localDateKey,
+  localDateKeyOffset,
+} from "./helpers.js";
 
 test.describe("Today view", () => {
   test.beforeEach(async ({ page }) => {
@@ -21,11 +27,8 @@ test.describe("Today view", () => {
   });
 
   test("shows overdue tasks", async ({ page }) => {
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
-
     await createTaskViaApi(page, "Overdue task", {
-      dueDate: localDateKey(yesterday),
+      dueDate: localDateKeyOffset(-1),
     });
 
     await page.reload();

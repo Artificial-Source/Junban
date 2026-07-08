@@ -50,7 +50,7 @@ This guide describes how ASF Junban desktop releases, in-app updates, changelog 
 3. Open a release-prep PR into `developer`, or commit directly to `developer` for maintainer-owned release prep.
 4. Tag the merged `developer` commit as `v<version>`.
 5. Push the tag so GitHub Actions builds installers, updater metadata, and the CLI tarball.
-6. Let the release workflow verify the tagged commit branding metadata and the uploaded draft assets.
+6. Let the release workflow verify the tagged commit with `pnpm check:ci` after installing Playwright Chromium/deps, then verify branding metadata and uploaded draft assets.
 7. Review the draft GitHub release before publishing.
 
 ## Branch Roles
@@ -63,11 +63,15 @@ This guide describes how ASF Junban desktop releases, in-app updates, changelog 
 ## CI/CD Flow
 
 - `CI` runs on pushes to `developer`, on pull requests targeting `developer`, and on manual dispatch.
-- The required quality gate is `Lint, Format, Docs, Typecheck & Unit Tests`, which installs from the lockfile, runs production and full `pnpm audit`, then runs lint, formatting, docs, typecheck, and unit tests.
-- `Build Web App` runs after the quality gate to catch production build breaks before merge and to satisfy the branch-protection `Build Web App` status context.
+- The base quality gate is `Lint, Format, Docs, Typecheck & Unit Tests`, which installs from the lockfile, runs production and full `pnpm audit`, then runs `pnpm check`.
+- CI also runs separate coverage, Playwright smoke E2E, Playwright performance-budget, Rust advisory audit, and web build jobs; Playwright jobs install Chromium with `pnpm exec playwright install --with-deps chromium` first.
+- The Playwright smoke gate is intentionally small (`inbox`, `today`, `closure-smoke`); the full `pnpm test:e2e` suite is reserved for local/pre-release or future nightly coverage. Shared E2E setup freezes browser time to a fixed mid-month date so date-sensitive smoke and full specs use deterministic “today” semantics.
+- `Build Web App` runs after the quality and coverage gates to catch production build breaks before merge and to satisfy the branch-protection `Build Web App` status context.
 - Dependabot tracks pnpm-managed JavaScript packages, GitHub Actions, and Cargo updates on a weekly schedule.
 - `Release` can run from a pushed tag or manual dispatch, but it only proceeds when the tag resolves to a commit already present on `developer`.
-- `Release` repeats the JavaScript dependency audits, verifies package metadata still says `Junban`, builds and smoke-tests `junban-cli.tgz`, and confirms the draft release includes each advertised installer, updater metadata for every supported update platform, and the CLI tarball before publishing. Security closure work also runs the widened `pnpm test:e2e:smoke`, coverage, production/full audits, build, docs check, and Cargo audit when available.
+- `Release` uses the same aggregate JavaScript gate as high-risk local verification: `pnpm check:ci`. That means release verification runs `pnpm check`, coverage, Playwright smoke E2E, production and full JavaScript audits at `--audit-level low`, and the web build before any draft release assets are published.
+- The low-level JavaScript audits are intentionally blocking in CI and release verification. Treat a low-severity advisory as release-blocking until it is fixed, overridden through package-manager policy with maintainer rationale, or explicitly accepted in release notes.
+- After `check:ci`, `Release` verifies package metadata still says `Junban`, builds and smoke-tests `junban-cli.tgz`, and confirms the draft release includes each advertised installer, updater metadata for every supported update platform, and the CLI tarball before publishing.
 - macOS release jobs do not currently require Apple Developer credentials. Re-enable signing/notarization before public distribution beyond local/self use.
 
 ## Current Limits

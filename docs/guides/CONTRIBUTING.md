@@ -9,7 +9,7 @@ Thank you for considering contributing to Junban! This guide covers everything y
 3. Create a branch for your work (see [Branching](#branching) below)
 4. Make your changes
 5. Run `pnpm check` to verify lint, format, docs, typecheck, and tests pass
-6. Submit a pull request
+6. Submit a pull request targeting `developer`
 
 ## What to Contribute
 
@@ -72,11 +72,21 @@ refactor(ui): extract TaskInput into separate component
 
 ### Pull Requests
 
+- **Target branch**: Open PRs against `developer`; releases are tagged from commits already merged there.
 - **Title**: Follow the commit convention (e.g., `feat(core): add recurring tasks`)
 - **Description**: Explain what and why, not just how
 - **Size**: Keep PRs focused. One feature or fix per PR. Large PRs are harder to review.
 - **Tests**: Include tests for new logic. Fix failing tests before submitting.
 - **Docs**: Update the mapped documentation in the same PR when behavior, API surface, workflow, or file organization changes. Use `docs/README.md` as the ownership map.
+
+### Pre-commit Hook Scope
+
+The committed Husky hook at `.husky/pre-commit` runs `pnpm exec lint-staged`. Its scope is intentionally narrow:
+
+- staged `src/**/*.{ts,tsx}` and `tests/**/*.{ts,tsx}` get Prettier plus ESLint fixes
+- staged root `*.{ts,js,json}` files get Prettier fixes
+
+The hook does **not** run docs checks, typechecking, Vitest, Playwright, audits, or builds. Run the verification commands below before opening a PR; do not treat a passing pre-commit hook as CI parity.
 
 ### Documentation Requirements
 
@@ -96,6 +106,7 @@ Use this mapping:
 - `src/ui/shortcuts.ts`, shortcut hooks/settings -> `docs/frontend/SHORTCUTS.md`
 - `src/ui/themes/**` -> `docs/frontend/THEMES.md`
 - `src/ui/api/**` -> `docs/frontend/API_LAYER.md`
+- `vite-api-plugin.ts`, `vite-api-routes/**` -> `docs/frontend/API_LAYER.md`
 - `src/core/**` -> `docs/backend/CORE.md`
 - `src/utils/**`, `src/config/**` -> `docs/backend/UTILS.md`
 - `src/db/**` -> `docs/backend/DATABASE.md`
@@ -106,6 +117,7 @@ Use this mapping:
 - `src/mcp/**` -> `docs/backend/MCP.md`
 - `src/plugins/**` internals -> `docs/backend/PLUGINS.md`
 - plugin author API changes -> `docs/plugins/README.md`, `docs/plugins/API.md`, and `docs/plugins/EXAMPLES.md`
+- `sources.json` community plugin registry seed -> `docs/backend/PLUGINS.md` and this guide's plugin registry section
 - `src/cli/**` -> `docs/backend/CLI.md`
 - architecture, deployment shape, roadmap status -> `docs/guides/ARCHITECTURE.md`, `docs/planning/ROADMAP.md`, and `CLAUDE.md` if contributor workflow changes
 
@@ -164,14 +176,49 @@ pnpm check             # Lint, format check, docs check, typecheck, and Vitest
 pnpm test              # Run all Vitest projects
 pnpm test:watch        # Watch mode
 pnpm test:coverage     # Coverage report and thresholds
-pnpm test:e2e:smoke    # CI Playwright smoke subset (inbox, today, command/search/settings/keyboard)
+pnpm test:e2e:smoke    # CI Playwright smoke subset (inbox, today, closure-smoke)
 pnpm test:e2e          # Full Playwright suite
 pnpm check:ci          # check + coverage + smoke e2e + JS dependency audits + build
 pnpm check:full        # check:ci plus performance e2e
 (cd src-tauri && cargo audit)  # required for Tauri/Rust dependency or release/security-risk changes
 ```
 
+E2E strategy:
+
+- `pnpm test:e2e:smoke` is the PR/release smoke subset and currently runs `inbox`, `today`, and `closure-smoke`.
+- `pnpm test:e2e` runs the full Playwright suite and is the manual/pre-release or future nightly candidate when broader browser coverage is needed.
+- Date-sensitive E2E specs that call `setupPage(page)` freeze browser time to `E2E_TEST_NOW` in `tests/e2e/helpers.ts` (`2025-06-18T10:30:00`, a normal mid-month weekday). Use `localDateKey()`, `localDateKeyOffset(days)`, and `e2eTestDateOffset(days)` for due-date and ISO timestamp test data instead of ambient `new Date()` arithmetic so seeded tasks and the app's browser-side “today” agree. The Node API server clock is not frozen; `completeTaskViaApi()` patches `completedAt` to `E2E_TEST_NOW`, so reuse it or explicitly patch server-generated timestamps when a spec asserts timestamp determinism.
+
 `cargo audit` is intentionally separate from `check:ci`/`check:full` because it requires the Rust toolchain and the `cargo-audit` subcommand, but CI runs the same Rust advisory gate for `src-tauri`.
+
+The JavaScript audit level is intentionally strict: both production and full `pnpm audit --audit-level low` gates are blocking in CI and release verification. If a low-severity advisory cannot be fixed immediately, document the maintainer rationale for any override or release acceptance instead of silently lowering the gate.
+
+For local PR CI parity, use the same pieces as `.github/workflows/ci.yml`:
+
+```bash
+pnpm install --frozen-lockfile
+pnpm audit --prod --audit-level low
+pnpm audit --audit-level low
+pnpm check
+pnpm test:coverage
+pnpm exec playwright install --with-deps chromium
+pnpm test:e2e:smoke
+pnpm test:perf
+pnpm build
+(cd src-tauri && cargo audit)
+```
+
+`pnpm check:ci` is the fast aggregate for most high-risk local checks: it runs `pnpm check`, coverage, smoke E2E, JavaScript audits, and build. Release verification uses this same aggregate after installing Playwright Chromium/deps with `pnpm exec playwright install --with-deps chromium`, so release candidates include both coverage and smoke E2E. Add `pnpm test:perf` and `(cd src-tauri && cargo audit)` when you need full PR-CI parity.
+
+To run a focused test while iterating:
+
+```bash
+pnpm exec vitest run tests/parser/task-parser.test.ts
+pnpm exec vitest run tests/parser/task-parser.test.ts -t "extracts tags"
+pnpm exec vitest run --project ui tests/ui/TaskInput.test.tsx
+pnpm exec playwright test tests/e2e/inbox.spec.ts
+pnpm exec playwright test tests/e2e/today.spec.ts -g "shows overdue tasks"
+```
 
 Tests use [Vitest](https://vitest.dev/). Example:
 

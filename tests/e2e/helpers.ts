@@ -1,6 +1,21 @@
 import { type Page, expect } from "@playwright/test";
 
 /**
+ * Fixed browser/test time for date-sensitive E2E coverage.
+ *
+ * Keep this safely away from month/year boundaries so relative-day checks are
+ * stable while still exercising a normal weekday.
+ */
+export const E2E_TEST_NOW = new Date("2025-06-18T10:30:00");
+
+/** Return a deterministic Date offset from the frozen E2E clock. */
+export function e2eTestDateOffset(days: number, base: Date = E2E_TEST_NOW): Date {
+  const date = new Date(base);
+  date.setDate(date.getDate() + days);
+  return date;
+}
+
+/**
  * Dismiss the onboarding modal by clicking "Skip", then wait for the
  * main UI to be ready.  Also marks onboarding_completed via the API so
  * subsequent navigations within the same browser context won't show it again.
@@ -108,6 +123,7 @@ export async function ensureApiSession(page: Page) {
 
 /** Navigate to a fresh page and dismiss onboarding. */
 export async function setupPage(page: Page) {
+  await page.clock.setFixedTime(E2E_TEST_NOW);
   await page.goto("/");
   await ensureApiSession(page);
   // Reset the database so each test starts with a clean slate
@@ -174,7 +190,21 @@ export async function createTaskViaApi(
 
 /** Complete a task via API. */
 export async function completeTaskViaApi(page: Page, taskId: string) {
-  await page.request.post(`/api/tasks/${taskId}/complete`);
+  const response = await page.request.post(`/api/tasks/${taskId}/complete`);
+  if (!response.ok()) {
+    throw new Error(`completeTaskViaApi failed (${response.status()}): ${await response.text()}`);
+  }
+
+  const update = await page.request.patch(`/api/tasks/${taskId}`, {
+    data: { completedAt: E2E_TEST_NOW.toISOString() },
+  });
+  if (!update.ok()) {
+    throw new Error(
+      `completeTaskViaApi timestamp patch failed (${update.status()}): ${await update.text()}`,
+    );
+  }
+
+  return update.json();
 }
 
 /** Update a task via API. */
@@ -186,12 +216,17 @@ export async function updateTaskViaApi(
   await page.request.patch(`/api/tasks/${taskId}`, { data: changes });
 }
 
-/** Add a "blocks" relation between two tasks via API. */
 /** Get local date key (YYYY-MM-DD) matching the app's toDateKey format. */
-export function localDateKey(d: Date = new Date()): string {
+export function localDateKey(d: Date = E2E_TEST_NOW): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+/** Get a local date key offset from the deterministic E2E clock. */
+export function localDateKeyOffset(days: number): string {
+  return localDateKey(e2eTestDateOffset(days));
+}
+
+/** Add a "blocks" relation between two tasks via API. */
 export async function addRelationViaApi(page: Page, taskId: string, relatedTaskId: string) {
   await page.request.post(`/api/tasks/${taskId}/relations`, {
     data: { relatedTaskId, type: "blocks" },

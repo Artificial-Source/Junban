@@ -1,5 +1,11 @@
 import { test, expect } from "@playwright/test";
-import { setupPage, createTaskViaApi, updateTaskViaApi, navigateTo } from "./helpers.js";
+import {
+  setupPage,
+  createTaskViaApi,
+  updateTaskViaApi,
+  navigateTo,
+  E2E_TEST_NOW,
+} from "./helpers.js";
 
 test.describe("Cancelled tasks view", () => {
   test.beforeEach(async ({ page }) => {
@@ -10,7 +16,7 @@ test.describe("Cancelled tasks view", () => {
     const task = await createTaskViaApi(page, "Abandoned feature");
     await updateTaskViaApi(page, task.id, {
       status: "cancelled",
-      completedAt: new Date().toISOString(),
+      completedAt: E2E_TEST_NOW.toISOString(),
     });
 
     await page.reload();
@@ -29,7 +35,7 @@ test.describe("Cancelled tasks view", () => {
     const task = await createTaskViaApi(page, "Restore me");
     await updateTaskViaApi(page, task.id, {
       status: "cancelled",
-      completedAt: new Date().toISOString(),
+      completedAt: E2E_TEST_NOW.toISOString(),
     });
 
     await page.reload();
@@ -49,7 +55,7 @@ test.describe("Cancelled tasks view", () => {
     const task = await createTaskViaApi(page, "Come back to Inbox");
     await updateTaskViaApi(page, task.id, {
       status: "cancelled",
-      completedAt: new Date().toISOString(),
+      completedAt: E2E_TEST_NOW.toISOString(),
     });
 
     // Verify the task is in Cancelled view

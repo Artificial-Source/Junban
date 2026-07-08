@@ -167,6 +167,8 @@ pnpm cli delete <task-id>
 
 ## Development Commands
 
+`package.json` is the canonical script list. This annotated list mirrors the common development and verification commands used in this repository:
+
 ```bash
 pnpm dev             # Start browser dev server under the isolated dev profile
 pnpm dev:full        # Start standalone API plus Vite frontend on localhost
@@ -175,14 +177,18 @@ pnpm server          # Start standalone API on localhost
 pnpm server:lan      # Start standalone API on LAN interfaces
 pnpm build           # Build for production
 pnpm start           # Preview production build
+pnpm lint            # Run ESLint
+pnpm lint:fix        # Fix lint issues
+pnpm format          # Format source/test/root TS, JS, and JSON files
+pnpm format:check    # Check formatting
+pnpm docs:check      # Validate docs ownership targets and markdown links
+pnpm typecheck       # TypeScript type checking
 pnpm test            # Run tests
 pnpm test:watch      # Run tests in watch mode
 pnpm test:coverage   # Run tests with coverage
 pnpm test:e2e        # Run full end-to-end tests with Playwright
-pnpm test:e2e:smoke  # Run the CI Playwright smoke subset (inbox, today, command/search/settings/keyboard)
-pnpm lint            # Run ESLint
-pnpm lint:fix        # Fix lint issues
-pnpm typecheck       # TypeScript type checking
+pnpm test:e2e:smoke  # Run the CI Playwright smoke subset (inbox, today, closure-smoke)
+pnpm test:perf       # Run Playwright performance-budget checks
 pnpm check           # Run lint + format:check + docs:check + typecheck + test
 pnpm check:ci        # Run pnpm check + coverage + smoke e2e + npm audits + build
 pnpm check:full      # Run check:ci plus the performance e2e suite
@@ -192,7 +198,10 @@ pnpm cli             # Run CLI companion against the dev-profile database
 pnpm mcp             # Start MCP server against the dev-profile database
 pnpm tauri:dev       # Run desktop app in dev mode with isolated dev-profile data
 pnpm tauri:build     # Build desktop app binary (requires Rust)
+pnpm plugin:create   # Scaffold a plugin
 ```
+
+Playwright specs that use the shared E2E setup freeze browser time to a fixed mid-month date through `tests/e2e/helpers.ts`; use the helper date functions there for focused date-sensitive tests instead of ambient wall-clock dates. The API server clock is not frozen, so reuse helpers such as `completeTaskViaApi()` when asserting server-generated timestamps. For PR verification recipes, smoke/full E2E strategy, and single-test commands, see [CONTRIBUTING.md](CONTRIBUTING.md#testing).
 
 ## Using the MCP Server
 

@@ -80,14 +80,10 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
-      - run: pnpm audit --prod --audit-level low
-      - run: pnpm audit --audit-level low
-      - run: pnpm lint
-      - run: pnpm format:check
-      - run: pnpm docs:check
-      - run: pnpm typecheck
-      - run: pnpm test
-      - run: pnpm build
+      - name: Install Playwright Chromium for release smoke tests
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Run release verification gate
+        run: pnpm check:ci
   create-release:
     needs: verify-release
     runs-on: ubuntu-latest

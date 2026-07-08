@@ -236,7 +236,11 @@ Defined in `src/db/schema.ts` using Drizzle ORM. Fourteen tables:
 
 **Path:** `src/db/migrate-web.ts`
 **Purpose:** Runs sql.js migrations in the browser/Tauri path by importing raw SQL strings (via Vite `?raw` imports), recording applied migrations in `__junban_web_migrations`, and applying only missing migrations. Existing current-schema databases without a journal are detected and recorded instead of rerunning DDL only after required tables, columns, and indexes are present; missing expected indexes keep the migration pending. Duplicate table/index/column DDL from a partially applied migration is skipped only when the target object already exists.
-**Key Exports:** `runWebMigrations(sqlite: Database): boolean` -- returns `true` when migrations or journal backfills changed the sql.js database.
+**Key Exports:**
+
+- `runWebMigrations(sqlite: Database): boolean` -- returns `true` when migrations or journal backfills changed the sql.js database.
+- `webMigrationIds: string[]` -- migration IDs derived from the same raw-SQL migration list used by `runWebMigrations()`; tests use this to guard parity with `src/db/migrations/*.sql`.
+
 **Key Dependencies:** Raw SQL migration files
 **Used By:** `src/bootstrap-web.ts`
 
@@ -344,7 +348,9 @@ Migrations are stored as SQL files in `src/db/migrations/`. Two migration approa
 1. **Node.js (desktop/CLI):** `migrate.ts` uses Drizzle's built-in migrator to scan the `migrations/` folder.
 2. **Browser (web/Tauri):** `migrate-web.ts` imports the SQL files as raw strings via Vite, tracks applied IDs in `__junban_web_migrations`, and applies only unapplied migrations against sql.js.
 
-Both approaches apply the same SQL migrations to maintain schema consistency across environments. The web migrator also recognizes legacy current-schema databases and journals those migrations without rerunning already-applied DDL only when expected tables, columns, and indexes exist. If a browser/Tauri database was interrupted mid-migration before its journal row was written, duplicate table/index/column creation is treated as already applied only after verifying the target object exists, then the remaining statements continue. Each web migration is run in a transaction, with migration-declared `PRAGMA foreign_key_check` statements inspected before commit and full integrity/FK health checked before journaling success.
+Both approaches apply the same SQL migrations to maintain schema consistency across environments. When adding a file under `src/db/migrations/*.sql`, also import and list it in `src/db/migrate-web.ts` so the sql.js path remains in lockstep with the Node/Drizzle path. `tests/db/migrate-web.test.ts` compares the sorted SQL migration filenames with the exported `webMigrationIds` derived from the web migrator's migration array, so the targeted migration tests fail if a SQL migration is added without the matching web import/list entry.
+
+The web migrator also recognizes legacy current-schema databases and journals those migrations without rerunning already-applied DDL only when expected tables, columns, and indexes exist. If a browser/Tauri database was interrupted mid-migration before its journal row was written, duplicate table/index/column creation is treated as already applied only after verifying the target object exists, then the remaining statements continue. Each web migration is run in a transaction, with migration-declared `PRAGMA foreign_key_check` statements inspected before commit and full integrity/FK health checked before journaling success.
 
 ---
 

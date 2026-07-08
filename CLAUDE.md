@@ -63,8 +63,11 @@ src/
 tests/                        Unit, UI, integration, e2e coverage
 docs/                         Canonical project documentation
 plugins/                      Example and user plugins
+vite-api-plugin.ts            Vite dev middleware for inline /api routes
+vite-api-routes/              Vite inline API route modules
 src-tauri/                    Tauri shell and Rust config
 scripts/                      Dev/release/docs helper scripts
+sources.json                  Community plugin registry seed
 ```
 
 ## Architecture Overview
@@ -106,6 +109,7 @@ The frontend can run in multiple modes, so always confirm whether a feature is u
 
 - Direct service access in browser/Tauri mode
 - The Hono backend via `src/server.ts`
+- Vite inline API middleware via `vite-api-plugin.ts` and `vite-api-routes/` in default Vite dev mode
 - A code path that must support both
 
 ### AI model
@@ -150,6 +154,8 @@ Important constraint:
 | `src/bootstrap.ts`                                 | Builds the Node service graph                      |
 | `src/bootstrap-web.ts`                             | Builds the browser/Tauri service graph             |
 | `src/server.ts`                                    | Hono API composition and process lifecycle         |
+| `vite-api-plugin.ts`                               | Vite dev middleware for inline `/api` routes       |
+| `vite-api-routes/index.ts`                         | Registers Vite inline API route modules            |
 | `src/db/schema.ts`                                 | Database schema source of truth                    |
 | `src/storage/interface.ts`                         | Shared storage contract                            |
 | `src/core/tasks.ts`                                | Central task logic                                 |
@@ -160,6 +166,7 @@ Important constraint:
 | `src/plugins/api.ts`                               | Plugin-facing API surface                          |
 | `src/plugins/loader.ts`                            | Plugin discovery/loading                           |
 | `src/plugins/sandbox.ts`                           | Plugin isolation                                   |
+| `sources.json`                                     | Community plugin registry seed                     |
 | `src/ui/App.tsx`                                   | App shell and view composition                     |
 | `src/ui/api/direct-services.ts`                    | Frontend direct-service bridge for non-server mode |
 | `src/mcp/server.ts`                                | MCP entry point                                    |
@@ -167,10 +174,14 @@ Important constraint:
 
 ## Development Commands
 
+Common commands are listed below; `package.json` is canonical and `docs/guides/SETUP.md` has annotations.
+
 ```bash
 pnpm dev
 pnpm dev:full
+pnpm dev:lan
 pnpm server
+pnpm server:lan
 pnpm build
 pnpm start
 pnpm lint
@@ -182,6 +193,7 @@ pnpm test
 pnpm test:watch
 pnpm test:coverage
 pnpm test:e2e
+pnpm test:perf
 pnpm test:e2e:smoke
 pnpm db:generate
 pnpm db:migrate

@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { setupPage, createTaskViaApi, navigateTo, localDateKey } from "./helpers.js";
+import { setupPage, createTaskViaApi, navigateTo, localDateKeyOffset } from "./helpers.js";
 
 test.describe("Eisenhower Matrix view", () => {
   test.beforeEach(async ({ page }) => {
@@ -16,12 +16,9 @@ test.describe("Eisenhower Matrix view", () => {
   });
 
   test("high priority overdue task in Q1", async ({ page }) => {
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
-
     await createTaskViaApi(page, "Urgent important task", {
       priority: 1,
-      dueDate: localDateKey(yesterday),
+      dueDate: localDateKeyOffset(-1),
     });
 
     await page.reload();
@@ -35,12 +32,9 @@ test.describe("Eisenhower Matrix view", () => {
   });
 
   test("high priority future task in Q2", async ({ page }) => {
-    const nextWeek = new Date();
-    nextWeek.setDate(nextWeek.getDate() + 7);
-
     await createTaskViaApi(page, "Important not urgent", {
       priority: 2,
-      dueDate: localDateKey(nextWeek),
+      dueDate: localDateKeyOffset(7),
     });
 
     await page.reload();
@@ -54,12 +48,9 @@ test.describe("Eisenhower Matrix view", () => {
   });
 
   test("low priority overdue task in Q3", async ({ page }) => {
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
-
     await createTaskViaApi(page, "Urgent not important", {
       priority: 4,
-      dueDate: localDateKey(yesterday),
+      dueDate: localDateKeyOffset(-1),
     });
 
     await page.reload();

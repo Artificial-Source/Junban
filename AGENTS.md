@@ -17,6 +17,7 @@ Junban is a local-first task manager with:
 
 - A React 19 + Tailwind 4 frontend in `src/ui/`
 - A Hono API server in `src/server.ts` and `src/api/`
+- A Vite inline API dev middleware in `vite-api-plugin.ts` and `vite-api-routes/`
 - Core business logic in `src/core/`
 - SQLite and Markdown storage backends behind `src/storage/interface.ts`
 - AI chat, tool calling, and provider abstractions in `src/ai/`
@@ -35,6 +36,7 @@ Junban is a local-first task manager with:
 | Fix UI behavior                    | `src/ui/`, `docs/frontend/COMPONENTS.md`, `docs/frontend/VIEWS.md`               |
 | Fix shared app state or context    | `src/ui/context/`, `docs/frontend/CONTEXT.md`                                    |
 | Fix frontend data access           | `src/ui/api/`, `docs/frontend/API_LAYER.md`                                      |
+| Work on Vite inline API routes     | `vite-api-plugin.ts`, `vite-api-routes/`, `docs/frontend/API_LAYER.md`           |
 | Fix backend/core behavior          | `src/core/`, `docs/backend/CORE.md`                                              |
 | Change database or persistence     | `src/db/`, `src/storage/`, `docs/backend/DATABASE.md`, `docs/backend/STORAGE.md` |
 | Work on natural-language input     | `src/parser/`, `docs/backend/PARSER.md`                                          |
@@ -60,11 +62,14 @@ src/ai/              AI chat, providers, tools, voice
 src/plugins/         Plugin runtime, loader, sandbox, registries
 src/mcp/             MCP server bridge
 src/cli/             CLI entry and commands
+vite-api-plugin.ts   Vite dev middleware that mounts inline /api routes
+vite-api-routes/     Vite inline API route handlers for dev/browser paths
 src-tauri/           Desktop shell
 tests/               Unit, integration, UI, e2e coverage
 docs/                Canonical documentation
 plugins/             User/example plugins
 scripts/             Release, profile, docs, plugin scaffolding helpers
+sources.json         Community plugin registry seed
 ```
 
 ## Entry Points
@@ -74,6 +79,7 @@ scripts/             Release, profile, docs, plugin scaffolding helpers
 - `src/bootstrap.ts`: Node service wiring
 - `src/bootstrap-web.ts`: web/Tauri browser-side service wiring with sql.js persistence
 - `src/bootstrap-web-ai-runtime.ts`: lazy browser AI runtime wiring
+- `vite-api-plugin.ts`: Vite dev server middleware for inline `/api` routes when `VITE_USE_BACKEND` is not enabled
 - `src/ui/main.tsx`: React entry
 - `src/cli/index.ts`: CLI entry
 - `src/mcp/server.ts`: MCP stdio server entry
@@ -83,7 +89,7 @@ scripts/             Release, profile, docs, plugin scaffolding helpers
 ### App flow
 
 ```text
-React UI -> src/ui/api/ -> Hono routes or direct services -> src/core/ -> src/storage/ -> SQLite or Markdown
+React UI -> src/ui/api/ -> Hono routes, Vite inline routes, or direct services -> src/core/ -> src/storage/ -> SQLite or Markdown
 ```
 
 ### Web/Tauri flow
@@ -112,18 +118,27 @@ External agent -> stdio MCP server -> tool/resource/prompt adapters -> core serv
 
 ## Commands
 
+Common commands are listed below; `package.json` is canonical and `docs/guides/SETUP.md` has annotations.
+
 ```bash
 pnpm dev
 pnpm dev:full
+pnpm dev:lan
 pnpm server
+pnpm server:lan
 pnpm build
 pnpm start
 pnpm lint
+pnpm lint:fix
+pnpm format
 pnpm format:check
 pnpm typecheck
 pnpm test
+pnpm test:watch
+pnpm test:coverage
 pnpm test:e2e
 pnpm test:e2e:smoke
+pnpm test:perf
 pnpm check
 pnpm check:ci
 pnpm check:full
@@ -166,6 +181,7 @@ Minimum ownership map:
 - `src/ui/hooks/**` -> `docs/frontend/HOOKS.md`
 - `src/ui/shortcuts.ts`, shortcut hooks/settings -> `docs/frontend/SHORTCUTS.md`
 - `src/ui/themes/**` -> `docs/frontend/THEMES.md`
+- `vite-api-plugin.ts`, `vite-api-routes/**` -> `docs/frontend/API_LAYER.md`
 - `src/ui/api/**` -> `docs/frontend/API_LAYER.md`
 - `src/core/**` -> `docs/backend/CORE.md`
 - `src/utils/**`, `src/config/**` -> `docs/backend/UTILS.md`
@@ -176,6 +192,7 @@ Minimum ownership map:
 - `src/ai/voice/**` -> `docs/backend/VOICE.md`
 - `src/mcp/**` -> `docs/backend/MCP.md`
 - `src/plugins/**` internals -> `docs/backend/PLUGINS.md`
+- `sources.json` community plugin registry seed -> `docs/backend/PLUGINS.md`, `docs/guides/CONTRIBUTING.md`
 - Plugin author API changes -> `docs/plugins/README.md`, `docs/plugins/API.md`, and `docs/plugins/EXAMPLES.md`
 - `src/cli/**` -> `docs/backend/CLI.md`
 - Cross-cutting architecture/workflow changes -> `docs/guides/ARCHITECTURE.md`, `docs/planning/ROADMAP.md`, `CLAUDE.md`

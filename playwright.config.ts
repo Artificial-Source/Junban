@@ -1,6 +1,11 @@
 import { defineConfig } from "@playwright/test";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
 const E2E_API_TOKEN = process.env.E2E_API_TOKEN ?? "junban-explicit-e2e-token";
+const E2E_DB_PATH =
+  process.env.E2E_DB_PATH ??
+  path.join(tmpdir(), `junban-e2e-${process.getuid?.() ?? process.pid}`, "junban.db");
 
 export default defineConfig({
   globalSetup: "./tests/e2e/global-setup.ts",
@@ -19,7 +24,7 @@ export default defineConfig({
     trace: "on-first-retry",
   },
   webServer: {
-    command: `E2E_MODE=true API_TOKEN=${E2E_API_TOKEN} pnpm dev:full`,
+    command: `E2E_MODE=true API_TOKEN=${E2E_API_TOKEN} DB_PATH=${JSON.stringify(E2E_DB_PATH)} pnpm dev:full`,
     url: "http://localhost:5173",
     reuseExistingServer: false,
     timeout: 60_000,

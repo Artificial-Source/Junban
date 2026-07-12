@@ -16,6 +16,8 @@ This is the canonical documentation entry point for Junban contributors and AI a
 | Run accessibility checks    | [`guides/ACCESSIBILITY.md`](guides/ACCESSIBILITY.md) |
 | Check roadmap and status    | [`planning/ROADMAP.md`](planning/ROADMAP.md)         |
 | Review security model       | [`guides/SECURITY.md`](guides/SECURITY.md)           |
+| Review Rust audit policy    | [`guides/RUST_AUDIT.md`](guides/RUST_AUDIT.md)       |
+| Operate a release           | [`guides/RELEASES.md`](guides/RELEASES.md)           |
 | Plan non-trivial changes    | [`../PLANS.md`](../PLANS.md)                         |
 
 ## Structure

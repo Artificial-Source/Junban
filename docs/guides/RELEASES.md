@@ -1,95 +1,152 @@
 # Releases & Updates
 
-This guide describes how ASF Junban desktop releases, in-app updates, changelog entries, and local data storage work today.
+This guide is the operator and user verification contract for Junban desktop and CLI releases.
 
-## What Ships to Users
+## What Ships
 
-- Desktop installers are published on the GitHub Releases page.
-- The packaged desktop app display name is `Junban`; existing local data remains under the historical `AppData/ASF Junban/junban.db` path.
-- A CLI tarball named `junban-cli.tgz` is published on the same release for terminal-only installs.
-- Tauri update metadata is served from `releases/latest/download/latest.json`.
-- The desktop app checks that metadata from `Settings -> About`.
-- When an update is available, the app can download, install, and relaunch itself on supported install channels.
-- On Linux, in-app updates are intended for the AppImage install path. `.deb` and `.rpm` package-manager installs should be updated manually from GitHub Releases or the package manager and may require admin privileges.
-- Release builds merge `src-tauri/tauri.release.conf.json` to generate updater artifacts; local `pnpm tauri:build` does not require updater signing keys, and private updater keys must never be committed under `src-tauri/keys/`.
-- The release workflow now fails if package metadata still uses pre-Junban branding, if any advertised platform installer, updater metadata, or `junban-cli.tgz` is missing from the draft release, or if `latest.json` lacks a required updater platform entry.
-- Apple Developer signing/notarization is currently disabled for macOS releases; DMGs are intended for local/self use and may show Gatekeeper warnings.
+A release advertises all of the following as one verified set:
 
-## Where User Data Lives
+- Linux AppImage, Debian, and RPM packages
+- macOS Apple Silicon and Intel DMGs
+- Windows MSI and NSIS installers
+- Tauri updater archives, detached Tauri updater signatures, and `latest.json`
+- `junban-cli.tgz`
+- `junban.spdx.json`, an SPDX dependency inventory generated from the pnpm and Cargo lockfiles
+- `SHA256SUMS`, covering every other uploaded asset exactly once
+- GitHub artifact attestations when the repository/plan is eligible
 
-### Desktop App
+The packaged desktop app display name is `Junban`. Tauri update metadata remains at `releases/latest/download/latest.json`; updater signatures and the public key in `src-tauri/tauri.conf.json` remain mandatory regardless of OS code-signing status.
 
-- Primary database path: `AppData/ASF Junban/junban.db`
-- This is the SQLite database used by packaged Tauri installs.
-- The app creates the directory automatically on first run.
+## Publication Is Not Triggered by a Tag Alone
 
-### Development / Server Mode
+The release workflow deliberately separates authority:
 
-- Repo-run dev commands use `JUNBAN_PROFILE=dev` automatically.
-- Default dev database path: `./data/dev/junban.db`
-- Override with `DB_PATH` in `.env`
-- If no profile is set, the fallback daily path remains `./data/junban.db`
+1. A `vX.Y.Z` tag on `developer` runs verification and builds desktop/CLI artifacts in jobs with only `contents: read`.
+2. Build jobs upload short-lived workflow artifacts; they cannot create or publish a GitHub Release.
+3. `Assemble, Inventory, Checksum & Attest` merges artifacts, generates the SPDX SBOM and updater metadata, validates signatures/presence, writes deterministic `SHA256SUMS`, and requests GitHub provenance attestations.
+4. `Stage Verified Draft Release` is the first job with `contents: write`. It creates or updates a **draft**, uploads only the verified set, downloads it again, and verifies it byte-for-byte.
+5. A tag-triggered run stops there. It cannot publish.
+6. A maintainer reviews the draft, manually starts `Release` with `workflow_dispatch` and the existing tag, then approves the `production-release` Environment. Immediately after approval, the workflow downloads and re-verifies the draft before changing `draft` to `false`.
 
-### Markdown Storage Mode
+Do not use `pnpm release:tag` as an assumption of publication. It only creates/pushes the tag; publication requires the separate dispatch and approval.
 
-- Optional alternative backend controlled by `STORAGE_MODE=markdown`
-- Daily default markdown path: `./tasks/`
-- Dev-profile default markdown path: `./tasks/dev/`
-- Switching backends does not migrate data automatically; use export/import when changing modes.
+## Required GitHub Environment Protection
 
-## Changelog Source of Truth
+Before enabling public releases, create **Settings -> Environments -> New environment -> `production-release`** and configure:
 
-- `CHANGELOG.md` is the internal and public source of truth.
-- Entries are versioned using Keep a Changelog sections.
-- GitHub release notes should match the relevant version section from `CHANGELOG.md`.
+- at least one required reviewer who did not produce the release candidate;
+- **Prevent self-review**;
+- deployment branch/tag policy restricted to protected `v*` tags from `developer`;
+- no administrator bypass for release publication (where the repository plan exposes this control).
 
-## Release Flow
+Treat absence of these protections as a release blocker. GitHub can create an unprotected environment from workflow YAML, so repository administrators must configure and periodically audit the protection externally. The additional `workflow_dispatch` condition ensures a pushed tag still cannot publish even if environment protection is accidentally absent.
 
-1. Merge day-to-day work into `developer` until the release candidate is stable.
-2. Update versions with `pnpm release:prepare <version>` and move the relevant items from `Unreleased` into a new version section in `CHANGELOG.md`.
-3. Open a release-prep PR into `developer`, or commit directly to `developer` for maintainer-owned release prep.
-4. Tag the merged `developer` commit as `v<version>`.
-5. Push the tag so GitHub Actions builds installers, updater metadata, and the CLI tarball.
-6. Let the release workflow verify the tagged commit with `pnpm check:ci` after installing Playwright Chromium/deps, then verify branding metadata and uploaded draft assets.
-7. Review the draft GitHub release before publishing.
+## User Verification
 
-## Branch Roles
+Download the assets into one directory and verify checksums:
 
-- `developer` is the default, integration, and release branch.
-- Feature, fix, docs, and dependency work should happen on short-lived branches opened as pull requests into `developer`.
-- The repository does not maintain a separate `main` branch.
-- The release workflow fails if a `v*` tag does not point to a commit in `developer` history.
+```bash
+sha256sum --check SHA256SUMS
+```
 
-## CI/CD Flow
+On macOS, use `shasum -a 256 -c SHA256SUMS` if GNU `sha256sum` is unavailable. `SHA256SUMS` is generated from byte content with C/bytewise filename ordering and the conventional two-space separator.
 
-- `CI` runs on pushes to `developer`, on pull requests targeting `developer`, and on manual dispatch.
-- The base quality gate is `Lint, Format, Docs, Typecheck & Unit Tests`, which installs from the lockfile, runs production and full `pnpm audit`, then runs `pnpm check`.
-- CI also runs separate coverage, Playwright smoke E2E, Playwright performance-budget, Rust advisory audit, and web build jobs; Playwright jobs install Chromium with `pnpm exec playwright install --with-deps chromium` first.
-- The Playwright smoke gate is intentionally small (`inbox`, `today`, `closure-smoke`); the full `pnpm test:e2e` suite is reserved for local/pre-release or future nightly coverage. Shared E2E setup freezes browser time to a fixed mid-month date so date-sensitive smoke and full specs use deterministic “today” semantics.
-- `Build Web App` runs after the quality and coverage gates to catch production build breaks before merge and to satisfy the branch-protection `Build Web App` status context.
-- Dependabot tracks pnpm-managed JavaScript packages, GitHub Actions, and Cargo updates on a weekly schedule.
-- `Release` can run from a pushed tag or manual dispatch, but it only proceeds when the tag resolves to a commit already present on `developer`.
-- `Release` uses the same aggregate JavaScript gate as high-risk local verification: `pnpm check:ci`. That means release verification runs `pnpm check`, coverage, Playwright smoke E2E, production and full JavaScript audits at `--audit-level low`, and the web build before any draft release assets are published.
-- The low-level JavaScript audits are intentionally blocking in CI and release verification. Treat a low-severity advisory as release-blocking until it is fixed, overridden through package-manager policy with maintainer rationale, or explicitly accepted in release notes.
-- After `check:ci`, `Release` verifies package metadata still says `Junban`, builds and smoke-tests `junban-cli.tgz`, and confirms the draft release includes each advertised installer, updater metadata for every supported update platform, and the CLI tarball before publishing.
-- macOS release jobs do not currently require Apple Developer credentials. Re-enable signing/notarization before public distribution beyond local/self use.
+Verify GitHub provenance for an executable/package (replace the path as needed):
 
-## Current Limits
+```bash
+gh attestation verify Junban_*.AppImage \
+  --repo Artificial-Source/Junban \
+  --signer-workflow Artificial-Source/Junban/.github/workflows/release.yml
+```
 
-- Update checks are desktop-only.
-- Release notes shown in-app depend on the updater metadata / release body.
-- We do not yet publish checksums or detached verification steps in the README.
-- Linux package-manager based installs are not yet supported as an in-app update channel; use the AppImage path for in-app updates.
+Repeat for the CLI tarball or platform installer being consumed. An attestation links bytes to a GitHub workflow and commit; it is not a claim that the software is vulnerability-free. The workflow is configured with `id-token: write` and `attestations: write` only in the assembly job and uses a commit-pinned attestation action.
 
-## Alpha Checklist
+GitHub artifact attestations are available for public repositories and for private/internal repositories only on eligible GitHub plans/configurations. The checked-in workflow configures the feature but is **not proof that an attestation exists** until a real release run succeeds and `gh attestation verify` passes. If the repository is private, confirm the organization plan permits attestations and enables Actions/OIDC before activation. The assembly job fails, rather than silently claiming provenance, when GitHub will not issue the attestation.
 
-- Confirm desktop install works on each target OS.
-- Create, edit, complete, delete, and export real tasks using the packaged app.
-- Verify data still exists after restart.
-- Test one release-to-release in-app update on a real install.
-- Review `CHANGELOG.md` before every tagged release.
+Inspect `junban.spdx.json` with any SPDX 2.x consumer. The release gate requires both npm and Cargo package URLs so the web/CLI and Rust desktop dependency surfaces cannot silently disappear from the inventory.
 
-## 9+ remediation notes
+## OS Code-Signing Status and Activation
 
-- Normal CI now includes lint, format, docs, typecheck, Vitest, coverage thresholds, Playwright smoke tests, npm audits, and a Rust advisory audit for `src-tauri`.
-- Release integrity work should continue to publish checksums/SBOM/provenance for desktop and CLI artifacts. Until detached signatures and publisher provenance are in place, release notes must not overstate artifact authenticity beyond the workflow's generated checks.
+Tauri updater signing is separate from Authenticode and Apple Developer ID. `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` are always required for release builds. Updater archives without matching `.sig` files and complete `latest.json` entries cannot be staged.
+
+Until the activation flags below are set, release notes explicitly label Windows and macOS channels **UNSIGNED**. Users should expect SmartScreen or Gatekeeper warnings. Never describe those channels as signed merely because updater signatures, checksums, or attestations exist.
+
+### Windows Authenticode
+
+Create these GitHub Actions secrets:
+
+- `WINDOWS_CERTIFICATE`: base64-encoded PFX bytes
+- `WINDOWS_CERTIFICATE_PASSWORD`: PFX export password
+- `WINDOWS_CERTIFICATE_THUMBPRINT`: expected certificate thumbprint without ambiguity
+- `WINDOWS_TIMESTAMP_URL`: CA-provided RFC 3161/Authenticode timestamp URL
+
+Then set repository variable `WINDOWS_SIGNING_ENABLED=true`. The workflow imports the PFX into `Cert:\CurrentUser\My`, generates the ephemeral Tauri config values `certificateThumbprint`, `digestAlgorithm: sha256`, and `timestampUrl`, and verifies every MSI/EXE with PowerShell `Get-AuthenticodeSignature`. It checks both `Status == Valid` and signer thumbprint before upload.
+
+Activation test path:
+
+1. Run a non-public release candidate from an existing test tag.
+2. Confirm logs contain successful Tauri/SignTool signing.
+3. Confirm the workflow Authenticode verification step passes for MSI and NSIS EXE.
+4. On a clean Windows VM, run `Get-AuthenticodeSignature <installer>` and inspect the certificate chain/timestamp.
+5. Only then approve the draft.
+
+### Apple Developer ID and Notarization
+
+Create these GitHub Actions secrets:
+
+- `APPLE_CERTIFICATE`: base64-encoded Developer ID Application `.p12`
+- `APPLE_CERTIFICATE_PASSWORD`: `.p12` export password
+- `APPLE_SIGNING_IDENTITY`: exact `Developer ID Application: ...` identity
+- `APPLE_API_ISSUER`: App Store Connect API issuer UUID
+- `APPLE_API_KEY`: App Store Connect API key ID
+- `APPLE_API_PRIVATE_KEY`: full downloaded `AuthKey_<KEY>.p8` content
+
+Then set repository variable `APPLE_SIGNING_ENABLED=true`. The workflow writes the API key to a mode-0600 temporary path exposed as `APPLE_API_KEY_PATH`; Tauri imports the certificate, signs, submits for notarization, and staples. Before upload, each DMG must pass:
+
+```bash
+codesign --verify --strict --verbose=2 <artifact.dmg>
+spctl --assess --type open --context context:primary-signature --verbose=2 <artifact.dmg>
+xcrun stapler validate <artifact.dmg>
+```
+
+Activation test path:
+
+1. Confirm the certificate is a **Developer ID Application** certificate for distribution outside the App Store.
+2. Run both architecture builds with a non-public release candidate.
+3. Confirm Tauri notarization and stapling complete and all three checks above pass.
+4. Open each DMG on a clean Intel/Apple Silicon Mac and confirm Gatekeeper acceptance.
+5. Only then approve the draft.
+
+Secrets are available only to desktop builder jobs. Draft staging/publication jobs do not receive signing credentials.
+
+## Release Preparation
+
+1. Merge release work into `developer`.
+2. Run `pnpm release:prepare <version>` and update `CHANGELOG.md`.
+3. Run `pnpm check:ci`, `pnpm rust:audit`, and `cargo check --locked` in `src-tauri` where platform dependencies are available.
+4. Merge the release-prep commit to `developer`.
+5. Create and push the annotated `v<version>` tag.
+6. Inspect the tag-triggered workflow and draft. Verify `SHA256SUMS`, SBOM contents, updater signatures, signing labels, and attestations.
+7. Manually dispatch `Release` for the same tag.
+8. Approve `production-release` only after independent review.
+
+The workflow rejects tags not in `developer` history, malformed tags, and tags whose version differs from `package.json`.
+
+## CI and Supply-Chain Gates
+
+- Every third-party workflow action is pinned to a reviewed 40-character commit SHA with a human-readable release comment. `pnpm workflow:check` fails mutable refs or non-exact Node/Rust/Syft/cargo-audit tool versions.
+- Dependabot continues to propose GitHub Action updates, but maintainers must review the referenced release and replace both SHA and comment.
+- JavaScript production and full audits at `--audit-level low` remain blocking.
+- Rust uses `cargo-audit 0.22.2` and `src-tauri/audit-allowlist.json`. Vulnerabilities always block. Each informational warning must match advisory, crate, version, and category and include dependency path, impact, reachability, checked versions, upgrade trigger, owner, review date, and expiry. New/stale/expired warnings fail.
+- `scripts/release-assets.mjs` rejects missing/duplicate/stale-branded assets, missing updater signatures/platforms, incomplete SPDX inventories, malformed checksum manifests, and post-checksum changes.
+
+## Data Locations
+
+Packaged desktop installs use `AppData/ASF Junban/junban.db` (the historical path is retained for compatibility). Repo development defaults to `./data/dev/junban.db`; Markdown mode defaults to `./tasks/dev/` under the dev profile. Switching storage backends does not migrate data automatically.
+
+## Platform Notes
+
+- In-app updates are desktop-only.
+- Linux in-app updates target AppImage. Debian/RPM installs should be updated manually through their package path.
+- Release notes shown in-app come from `latest.json`/the release body.
+- Real-device install and release-to-release updater tests remain required before broad distribution.

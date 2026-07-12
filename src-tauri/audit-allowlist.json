@@ -1,0 +1,207 @@
+{
+  "schemaVersion": 1,
+  "owner": "Junban release maintainers",
+  "checkedAt": "2026-07-12",
+  "nextReview": "2026-08-12",
+  "expiresAt": "2026-10-12",
+  "advisoryDatabaseCommit": "6e3286f4efa8c142fb33e5ea4342c8db6693cf34",
+  "cargoAuditVersion": "0.22.2",
+  "upgradePolicy": "Actual vulnerabilities always fail. Informational warnings are accepted only by exact advisory/package/version entries below; new, changed, stale, overdue, or expired entries fail.",
+  "directDependencyReview": {
+    "tauri": "upgraded 2.11.2 -> 2.11.5",
+    "tauriBuild": "upgraded 2.6.2 -> 2.6.3",
+    "tauriPluginFs": "2.5.1 (latest checked)",
+    "tauriPluginUpdater": "2.10.1 (latest checked)",
+    "tauriPluginGlobalShortcut": "2.3.2 (latest checked)",
+    "anyhow": "transitive 1.0.102 -> patched 1.0.103; RUSTSEC-2026-0190 removed"
+  },
+  "warnings": [
+    {
+      "advisory": "RUSTSEC-2024-0370",
+      "package": "proc-macro-error",
+      "version": "1.0.4",
+      "kind": "unmaintained",
+      "dependencyPath": "asf-junban -> tauri 2.11.5 -> gtk/glib 0.18.5 -> glib-macros 0.18.5 -> proc-macro-error 1.0.4",
+      "impact": "Unmaintained compile-time procedural macro dependency; not linked as callable application runtime behavior.",
+      "reachability": "Build-time on Linux desktop through the upstream GTK3 macro stack; no direct Junban use.",
+      "checkedVersions": "tauri 2.11.5, glib 0.18.5, glib-macros 0.18.5, proc-macro-error 1.0.4; upstream GTK3 line remains pinned.",
+      "upgradeTrigger": "Remove when Tauri/wry adopts a glib line whose macros no longer use proc-macro-error; review every Tauri patch update."
+    },
+    {
+      "advisory": "RUSTSEC-2024-0411",
+      "package": "gdkwayland-sys",
+      "version": "0.18.2",
+      "kind": "unmaintained",
+      "dependencyPath": "asf-junban -> tauri 2.11.5 -> Linux WebKit/tray stack -> gtk 0.18.2 -> gdkwayland-sys 0.18.2",
+      "impact": "Maintenance warning in the Linux desktop GUI dependency stack; it does not affect CLI or web-only distributions.",
+      "reachability": "Reachable only in Linux desktop builds/runtime through Tauri WebKit, tray, menu, or window integration; Junban does not call this crate directly.",
+      "checkedVersions": "tauri 2.11.5, tauri-runtime-wry 2.11.4, wry 0.55.1, gtk 0.18.2; no maintained GTK3 release or patched advisory version exists.",
+      "upgradeTrigger": "Remove when Tauri/wry migrates away from GTK3 or ships a supported dependency path; review every Tauri patch update."
+    },
+    {
+      "advisory": "RUSTSEC-2024-0412",
+      "package": "gdk",
+      "version": "0.18.2",
+      "kind": "unmaintained",
+      "dependencyPath": "asf-junban -> tauri 2.11.5 -> Linux WebKit/tray stack -> gtk 0.18.2 -> gdk 0.18.2",
+      "impact": "Maintenance warning in the Linux desktop GUI dependency stack; it does not affect CLI or web-only distributions.",
+      "reachability": "Reachable only in Linux desktop builds/runtime through Tauri WebKit, tray, menu, or window integration; Junban does not call this crate directly.",
+      "checkedVersions": "tauri 2.11.5, tauri-runtime-wry 2.11.4, wry 0.55.1, gtk 0.18.2; no maintained GTK3 release or patched advisory version exists.",
+      "upgradeTrigger": "Remove when Tauri/wry migrates away from GTK3 or ships a supported dependency path; review every Tauri patch update."
+    },
+    {
+      "advisory": "RUSTSEC-2024-0413",
+      "package": "atk",
+      "version": "0.18.2",
+      "kind": "unmaintained",
+      "dependencyPath": "asf-junban -> tauri 2.11.5 -> Linux WebKit/tray stack -> gtk 0.18.2 -> atk 0.18.2",
+      "impact": "Maintenance warning in the Linux desktop GUI dependency stack; it does not affect CLI or web-only distributions.",
+      "reachability": "Reachable only in Linux desktop builds/runtime through Tauri WebKit, tray, menu, or window integration; Junban does not call this crate directly.",
+      "checkedVersions": "tauri 2.11.5, tauri-runtime-wry 2.11.4, wry 0.55.1, gtk 0.18.2; no maintained GTK3 release or patched advisory version exists.",
+      "upgradeTrigger": "Remove when Tauri/wry migrates away from GTK3 or ships a supported dependency path; review every Tauri patch update."
+    },
+    {
+      "advisory": "RUSTSEC-2024-0414",
+      "package": "gdkx11-sys",
+      "version": "0.18.2",
+      "kind": "unmaintained",
+      "dependencyPath": "asf-junban -> tauri 2.11.5 -> Linux WebKit/tray stack -> gtk 0.18.2 -> gdkx11-sys 0.18.2",
+      "impact": "Maintenance warning in the Linux desktop GUI dependency stack; it does not affect CLI or web-only distributions.",
+      "reachability": "Reachable only in Linux desktop builds/runtime through Tauri WebKit, tray, menu, or window integration; Junban does not call this crate directly.",
+      "checkedVersions": "tauri 2.11.5, tauri-runtime-wry 2.11.4, wry 0.55.1, gtk 0.18.2; no maintained GTK3 release or patched advisory version exists.",
+      "upgradeTrigger": "Remove when Tauri/wry migrates away from GTK3 or ships a supported dependency path; review every Tauri patch update."
+    },
+    {
+      "advisory": "RUSTSEC-2024-0415",
+      "package": "gtk",
+      "version": "0.18.2",
+      "kind": "unmaintained",
+      "dependencyPath": "asf-junban -> tauri 2.11.5 -> Linux WebKit/tray stack -> gtk 0.18.2 -> gtk 0.18.2",
+      "impact": "Maintenance warning in the Linux desktop GUI dependency stack; it does not affect CLI or web-only distributions.",
+      "reachability": "Reachable only in Linux desktop builds/runtime through Tauri WebKit, tray, menu, or window integration; Junban does not call this crate directly.",
+      "checkedVersions": "tauri 2.11.5, tauri-runtime-wry 2.11.4, wry 0.55.1, gtk 0.18.2; no maintained GTK3 release or patched advisory version exists.",
+      "upgradeTrigger": "Remove when Tauri/wry migrates away from GTK3 or ships a supported dependency path; review every Tauri patch update."
+    },
+    {
+      "advisory": "RUSTSEC-2024-0416",
+      "package": "atk-sys",
+      "version": "0.18.2",
+      "kind": "unmaintained",
+      "dependencyPath": "asf-junban -> tauri 2.11.5 -> Linux WebKit/tray stack -> gtk 0.18.2 -> atk-sys 0.18.2",
+      "impact": "Maintenance warning in the Linux desktop GUI dependency stack; it does not affect CLI or web-only distributions.",
+      "reachability": "Reachable only in Linux desktop builds/runtime through Tauri WebKit, tray, menu, or window integration; Junban does not call this crate directly.",
+      "checkedVersions": "tauri 2.11.5, tauri-runtime-wry 2.11.4, wry 0.55.1, gtk 0.18.2; no maintained GTK3 release or patched advisory version exists.",
+      "upgradeTrigger": "Remove when Tauri/wry migrates away from GTK3 or ships a supported dependency path; review every Tauri patch update."
+    },
+    {
+      "advisory": "RUSTSEC-2024-0417",
+      "package": "gdkx11",
+      "version": "0.18.2",
+      "kind": "unmaintained",
+      "dependencyPath": "asf-junban -> tauri 2.11.5 -> Linux WebKit/tray stack -> gtk 0.18.2 -> gdkx11 0.18.2",
+      "impact": "Maintenance warning in the Linux desktop GUI dependency stack; it does not affect CLI or web-only distributions.",
+      "reachability": "Reachable only in Linux desktop builds/runtime through Tauri WebKit, tray, menu, or window integration; Junban does not call this crate directly.",
+      "checkedVersions": "tauri 2.11.5, tauri-runtime-wry 2.11.4, wry 0.55.1, gtk 0.18.2; no maintained GTK3 release or patched advisory version exists.",
+      "upgradeTrigger": "Remove when Tauri/wry migrates away from GTK3 or ships a supported dependency path; review every Tauri patch update."
+    },
+    {
+      "advisory": "RUSTSEC-2024-0418",
+      "package": "gdk-sys",
+      "version": "0.18.2",
+      "kind": "unmaintained",
+      "dependencyPath": "asf-junban -> tauri 2.11.5 -> Linux WebKit/tray stack -> gtk 0.18.2 -> gdk-sys 0.18.2",
+      "impact": "Maintenance warning in the Linux desktop GUI dependency stack; it does not affect CLI or web-only distributions.",
+      "reachability": "Reachable only in Linux desktop builds/runtime through Tauri WebKit, tray, menu, or window integration; Junban does not call this crate directly.",
+      "checkedVersions": "tauri 2.11.5, tauri-runtime-wry 2.11.4, wry 0.55.1, gtk 0.18.2; no maintained GTK3 release or patched advisory version exists.",
+      "upgradeTrigger": "Remove when Tauri/wry migrates away from GTK3 or ships a supported dependency path; review every Tauri patch update."
+    },
+    {
+      "advisory": "RUSTSEC-2024-0419",
+      "package": "gtk3-macros",
+      "version": "0.18.2",
+      "kind": "unmaintained",
+      "dependencyPath": "asf-junban -> tauri 2.11.5 -> Linux WebKit/tray stack -> gtk 0.18.2 -> gtk3-macros 0.18.2",
+      "impact": "Maintenance warning in the Linux desktop GUI dependency stack; it does not affect CLI or web-only distributions.",
+      "reachability": "Reachable only in Linux desktop builds/runtime through Tauri WebKit, tray, menu, or window integration; Junban does not call this crate directly.",
+      "checkedVersions": "tauri 2.11.5, tauri-runtime-wry 2.11.4, wry 0.55.1, gtk 0.18.2; no maintained GTK3 release or patched advisory version exists.",
+      "upgradeTrigger": "Remove when Tauri/wry migrates away from GTK3 or ships a supported dependency path; review every Tauri patch update."
+    },
+    {
+      "advisory": "RUSTSEC-2024-0420",
+      "package": "gtk-sys",
+      "version": "0.18.2",
+      "kind": "unmaintained",
+      "dependencyPath": "asf-junban -> tauri 2.11.5 -> Linux WebKit/tray stack -> gtk 0.18.2 -> gtk-sys 0.18.2",
+      "impact": "Maintenance warning in the Linux desktop GUI dependency stack; it does not affect CLI or web-only distributions.",
+      "reachability": "Reachable only in Linux desktop builds/runtime through Tauri WebKit, tray, menu, or window integration; Junban does not call this crate directly.",
+      "checkedVersions": "tauri 2.11.5, tauri-runtime-wry 2.11.4, wry 0.55.1, gtk 0.18.2; no maintained GTK3 release or patched advisory version exists.",
+      "upgradeTrigger": "Remove when Tauri/wry migrates away from GTK3 or ships a supported dependency path; review every Tauri patch update."
+    },
+    {
+      "advisory": "RUSTSEC-2024-0429",
+      "package": "glib",
+      "version": "0.18.5",
+      "kind": "unsound",
+      "dependencyPath": "asf-junban -> tauri 2.11.5 -> Linux WebKit/tray stack -> gtk 0.18.2 -> glib 0.18.5",
+      "impact": "RUSTSEC-2024-0429 can cause undefined behavior/crashes when VariantStrIter iterator methods are used.",
+      "reachability": "Linux desktop only. Junban has no direct glib or VariantStrIter calls; transitive framework use cannot be proven absent, so Linux desktop remains affected-but-not-known-reachable.",
+      "checkedVersions": "tauri 2.11.5 still resolves glib 0.18.5; advisory is patched in glib >=0.20.0, which is incompatible with the current upstream GTK3 stack.",
+      "upgradeTrigger": "Release-block and remove this exception as soon as Tauri/wry supports glib >=0.20 or a backport; re-check every Tauri release."
+    },
+    {
+      "advisory": "RUSTSEC-2025-0075",
+      "package": "unic-char-range",
+      "version": "0.9.0",
+      "kind": "unmaintained",
+      "dependencyPath": "asf-junban -> tauri/tauri-build -> tauri-utils 2.9.3 -> urlpattern 0.3.0 -> unic-ucd-ident 0.9.0 -> unic-char-range 0.9.0",
+      "impact": "Unmaintained Unicode table/parser dependency used while compiling and matching Tauri URL patterns; no known vulnerability is reported.",
+      "reachability": "Transitively reachable in desktop configuration and URL-pattern handling; Junban does not call rust-unic APIs directly.",
+      "checkedVersions": "tauri 2.11.5, tauri-build 2.6.3, tauri-utils 2.9.3, urlpattern 0.3.0, rust-unic 0.9.0; no patched rust-unic version exists.",
+      "upgradeTrigger": "Remove when tauri-utils/urlpattern replaces rust-unic (for example with unicode-ident/ICU); review every Tauri patch update."
+    },
+    {
+      "advisory": "RUSTSEC-2025-0080",
+      "package": "unic-common",
+      "version": "0.9.0",
+      "kind": "unmaintained",
+      "dependencyPath": "asf-junban -> tauri/tauri-build -> tauri-utils 2.9.3 -> urlpattern 0.3.0 -> unic-ucd-ident 0.9.0 -> unic-common 0.9.0",
+      "impact": "Unmaintained Unicode table/parser dependency used while compiling and matching Tauri URL patterns; no known vulnerability is reported.",
+      "reachability": "Transitively reachable in desktop configuration and URL-pattern handling; Junban does not call rust-unic APIs directly.",
+      "checkedVersions": "tauri 2.11.5, tauri-build 2.6.3, tauri-utils 2.9.3, urlpattern 0.3.0, rust-unic 0.9.0; no patched rust-unic version exists.",
+      "upgradeTrigger": "Remove when tauri-utils/urlpattern replaces rust-unic (for example with unicode-ident/ICU); review every Tauri patch update."
+    },
+    {
+      "advisory": "RUSTSEC-2025-0081",
+      "package": "unic-char-property",
+      "version": "0.9.0",
+      "kind": "unmaintained",
+      "dependencyPath": "asf-junban -> tauri/tauri-build -> tauri-utils 2.9.3 -> urlpattern 0.3.0 -> unic-ucd-ident 0.9.0 -> unic-char-property 0.9.0",
+      "impact": "Unmaintained Unicode table/parser dependency used while compiling and matching Tauri URL patterns; no known vulnerability is reported.",
+      "reachability": "Transitively reachable in desktop configuration and URL-pattern handling; Junban does not call rust-unic APIs directly.",
+      "checkedVersions": "tauri 2.11.5, tauri-build 2.6.3, tauri-utils 2.9.3, urlpattern 0.3.0, rust-unic 0.9.0; no patched rust-unic version exists.",
+      "upgradeTrigger": "Remove when tauri-utils/urlpattern replaces rust-unic (for example with unicode-ident/ICU); review every Tauri patch update."
+    },
+    {
+      "advisory": "RUSTSEC-2025-0098",
+      "package": "unic-ucd-version",
+      "version": "0.9.0",
+      "kind": "unmaintained",
+      "dependencyPath": "asf-junban -> tauri/tauri-build -> tauri-utils 2.9.3 -> urlpattern 0.3.0 -> unic-ucd-ident 0.9.0 -> unic-ucd-version 0.9.0",
+      "impact": "Unmaintained Unicode table/parser dependency used while compiling and matching Tauri URL patterns; no known vulnerability is reported.",
+      "reachability": "Transitively reachable in desktop configuration and URL-pattern handling; Junban does not call rust-unic APIs directly.",
+      "checkedVersions": "tauri 2.11.5, tauri-build 2.6.3, tauri-utils 2.9.3, urlpattern 0.3.0, rust-unic 0.9.0; no patched rust-unic version exists.",
+      "upgradeTrigger": "Remove when tauri-utils/urlpattern replaces rust-unic (for example with unicode-ident/ICU); review every Tauri patch update."
+    },
+    {
+      "advisory": "RUSTSEC-2025-0100",
+      "package": "unic-ucd-ident",
+      "version": "0.9.0",
+      "kind": "unmaintained",
+      "dependencyPath": "asf-junban -> tauri/tauri-build -> tauri-utils 2.9.3 -> urlpattern 0.3.0 -> unic-ucd-ident 0.9.0 -> unic-ucd-ident 0.9.0",
+      "impact": "Unmaintained Unicode table/parser dependency used while compiling and matching Tauri URL patterns; no known vulnerability is reported.",
+      "reachability": "Transitively reachable in desktop configuration and URL-pattern handling; Junban does not call rust-unic APIs directly.",
+      "checkedVersions": "tauri 2.11.5, tauri-build 2.6.3, tauri-utils 2.9.3, urlpattern 0.3.0, rust-unic 0.9.0; no patched rust-unic version exists.",
+      "upgradeTrigger": "Remove when tauri-utils/urlpattern replaces rust-unic (for example with unicode-ident/ICU); review every Tauri patch update."
+    }
+  ]
+}

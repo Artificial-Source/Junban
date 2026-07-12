@@ -7,57 +7,69 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to publish, for example v1.0.0"
+        description: "Existing vX.Y.Z tag to stage for approval"
         required: true
         type: string
 
+permissions: {}
+
 concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: true
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
   verify-release:
     name: Verify Release Candidate
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     permissions:
       contents: read
     outputs:
-      tag_name: ${{ steps.tag.outputs.tag_name }}
-      tag_sha: ${{ steps.commit.outputs.tag_sha }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+      tag_sha: ${{ steps.release.outputs.tag_sha }}
+      version: ${{ steps.release.outputs.version }}
+      pub_date: ${{ steps.release.outputs.pub_date }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
+          persist-credentials: false
           fetch-depth: 0
 
-      - name: Resolve release tag
-        id: tag
+      - name: Resolve and validate release tag
+        id: release
+        env:
+          DISPATCH_TAG: ${{ inputs.tag }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG_NAME='${{ inputs.tag }}'
-            git fetch --tags origin "$TAG_NAME"
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG_NAME="$DISPATCH_TAG"
           else
-            TAG_NAME='${{ github.ref_name }}'
+            TAG_NAME="$GITHUB_REF_NAME"
           fi
-
-          if ! git rev-parse "$TAG_NAME" >/dev/null 2>&1; then
-            echo "Tag $TAG_NAME was not found" >&2
+          if ! [[ "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Release tag must have the form vX.Y.Z" >&2
             exit 1
           fi
-
+          TAG_SHA=$(git rev-list -n 1 "$TAG_NAME")
+          if ! git merge-base --is-ancestor "$TAG_SHA" origin/developer; then
+            echo "Release tags must point to a commit already on origin/developer" >&2
+            exit 1
+          fi
+          VERSION="${TAG_NAME#v}"
+          PACKAGE_VERSION=$(git show "$TAG_SHA:package.json" | node -e 'let input=""; process.stdin.on("data", chunk => input += chunk).on("end", () => console.log(JSON.parse(input).version))')
+          if [ "$VERSION" != "$PACKAGE_VERSION" ]; then
+            echo "Tag $TAG_NAME does not match package version $PACKAGE_VERSION" >&2
+            exit 1
+          fi
           echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
-
-      - name: Check out release tag
-        run: git checkout '${{ steps.tag.outputs.tag_name }}'
-
-      - name: Ensure tag commit is on developer
-        id: commit
-        run: |
-          TAG_SHA=$(git rev-list -n 1 '${{ steps.tag.outputs.tag_name }}')
           echo "tag_sha=$TAG_SHA" >> "$GITHUB_OUTPUT"
-          if ! git branch -r --contains "$TAG_SHA" | grep -q 'origin/developer$'; then
-            echo "Release tags must point to a commit that is already on origin/developer" >&2
-            exit 1
-          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "pub_date=$(git show -s --format=%cI "$TAG_SHA")" >> "$GITHUB_OUTPUT"
+
+      - name: Check out immutable tagged commit
+        env:
+          TAG_SHA: ${{ steps.release.outputs.tag_sha }}
+        run: git checkout --detach "$TAG_SHA"
 
       - name: Verify release branding metadata
         run: |
@@ -67,113 +79,65 @@ jobs:
           grep -q '"productName": "Junban"' src-tauri/tauri.conf.json
           grep -q '"identifier": "com.asf.junban"' src-tauri/tauri.conf.json
           grep -q 'Artificial-Source/Junban/releases/latest/download/latest.json' src-tauri/tauri.conf.json
-
           if grep -nE 'asf-saydo|asf_saydo_lib|ASF Saydo|com\.asf\.saydo|ASF-GROUP/Saydo' package.json src-tauri/Cargo.toml src-tauri/tauri.conf.json; then
-            echo "Stale pre-Junban branding is still present in release metadata" >&2
+            echo "Stale pre-Junban branding remains in release metadata" >&2
             exit 1
           fi
 
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@008330803749db0355799c700092d9a85fd074e9 # v6.0.9
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: 22
-          cache: pnpm
-
+          node-version: 22.22.2
+          package-manager-cache: false
       - run: pnpm install --frozen-lockfile
       - name: Install Playwright Chromium for release smoke tests
         run: pnpm exec playwright install --with-deps chromium
       - name: Run release verification gate
         run: pnpm check:ci
-  create-release:
-    needs: verify-release
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    outputs:
-      release_id: ${{ steps.create.outputs.result }}
-    steps:
-      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # action commit reviewed 2026-07-12
         with:
-          fetch-depth: 0
-          ref: ${{ needs.verify-release.outputs.tag_sha }}
-
-      - name: Generate changelog
-        id: changelog
+          toolchain: 1.93.0
+      - name: Enforce Rust vulnerability and warning policy
         run: |
-          VERSION="${{ needs.verify-release.outputs.tag_name }}"
-          VERSION="${VERSION#v}"
-          COMMITS=$(awk -v version="$VERSION" '
-            $0 ~ "^## \\[" version "\\]" { in_section=1; next }
-            in_section && /^## \[/ { exit }
-            in_section { print }
-          ' CHANGELOG.md)
+          cargo install cargo-audit --version 0.22.2 --locked
+          node scripts/check-rust-audit.mjs
 
-          if [ -z "$COMMITS" ]; then
-            PREV_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
-            if [ -z "$PREV_TAG" ]; then
-              COMMITS=$(git log --pretty=format:"- %s (%h)")
-            else
-              COMMITS=$(git log --pretty=format:"- %s (%h)" "$PREV_TAG"..HEAD)
-            fi
-          fi
-
-          DELIMITER="release-body-$(uuidgen 2>/dev/null || date +%s%N)"
-          echo "body<<$DELIMITER" >> "$GITHUB_OUTPUT"
-          echo "$COMMITS" >> "$GITHUB_OUTPUT"
-          echo "$DELIMITER" >> "$GITHUB_OUTPUT"
-
-      - name: Create draft release
-        id: create
-        uses: actions/github-script@v7
-        env:
-          RELEASE_BODY: ${{ steps.changelog.outputs.body }}
-        with:
-          script: |
-            const tagName = '${{ needs.verify-release.outputs.tag_name }}';
-            const body = process.env.RELEASE_BODY ?? '';
-            const { data } = await github.rest.repos.createRelease({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              tag_name: tagName,
-              name: `ASF Junban ${tagName}`,
-              body,
-              draft: true,
-              prerelease: false,
-            });
-            return data.id;
-
-  build:
-    needs: [verify-release, create-release]
+  build-desktop:
+    name: Build Desktop (${{ matrix.artifact }})
+    needs: verify-release
+    runs-on: ${{ matrix.platform }}
     permissions:
-      contents: write
+      contents: read
     strategy:
       fail-fast: false
       matrix:
         include:
           - platform: ubuntu-22.04
-            args: "--config src-tauri/tauri.release.conf.json"
-          - platform: macos-latest
-            args: "--config src-tauri/tauri.release.conf.json --target aarch64-apple-darwin"
-          - platform: macos-latest
-            args: "--config src-tauri/tauri.release.conf.json --target x86_64-apple-darwin"
-          - platform: windows-latest
-            args: "--config src-tauri/tauri.release.conf.json"
-
-    runs-on: ${{ matrix.platform }}
+            artifact: linux-x86_64
+            args: "--config src-tauri/tauri.release.conf.json --config src-tauri/tauri.ci-signing.conf.json"
+          - platform: macos-15
+            artifact: macos-aarch64
+            args: "--config src-tauri/tauri.release.conf.json --config src-tauri/tauri.ci-signing.conf.json --target aarch64-apple-darwin"
+          - platform: macos-15
+            artifact: macos-x86_64
+            args: "--config src-tauri/tauri.release.conf.json --config src-tauri/tauri.ci-signing.conf.json --target x86_64-apple-darwin"
+          - platform: windows-2025
+            artifact: windows-x86_64
+            args: "--config src-tauri/tauri.release.conf.json --config src-tauri/tauri.ci-signing.conf.json"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
+          persist-credentials: false
           ref: ${{ needs.verify-release.outputs.tag_sha }}
-
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: 22
-
-      - uses: pnpm/action-setup@v4
-
-      - uses: dtolnay/rust-toolchain@stable
+          node-version: 22.22.2
+          package-manager-cache: false
+      - uses: pnpm/action-setup@008330803749db0355799c700092d9a85fd074e9 # v6.0.9
+      - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # action commit reviewed 2026-07-12
         with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          toolchain: 1.93.0
+          targets: ${{ startsWith(matrix.artifact, 'macos-') && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - name: Install system dependencies (Ubuntu)
         if: matrix.platform == 'ubuntu-22.04'
@@ -181,178 +145,322 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
 
-      - name: Report macOS signing mode
-        if: matrix.platform == 'macos-latest'
+      - name: Import Windows Authenticode certificate
+        if: matrix.platform == 'windows-2025' && vars.WINDOWS_SIGNING_ENABLED == 'true'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          WINDOWS_CERTIFICATE_THUMBPRINT: ${{ secrets.WINDOWS_CERTIFICATE_THUMBPRINT }}
         run: |
-          echo "Apple Developer signing/notarization is disabled for this release workflow."
-          echo "macOS artifacts are intended for local/self use and may show Gatekeeper warnings."
+          if (-not $env:WINDOWS_CERTIFICATE -or -not $env:WINDOWS_CERTIFICATE_PASSWORD -or -not $env:WINDOWS_CERTIFICATE_THUMBPRINT) { throw "Windows signing secrets are incomplete" }
+          $certificatePath = Join-Path $env:RUNNER_TEMP "junban-certificate.pfx"
+          [IO.File]::WriteAllBytes($certificatePath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          $password = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+          $certificate = Import-PfxCertificate -FilePath $certificatePath -CertStoreLocation Cert:\CurrentUser\My -Password $password
+          if ($certificate.Thumbprint -ne $env:WINDOWS_CERTIFICATE_THUMBPRINT.Replace(" ", "")) { throw "Imported certificate thumbprint does not match WINDOWS_CERTIFICATE_THUMBPRINT" }
+
+      - name: Prepare Apple signing and notarization credentials
+        if: startsWith(matrix.artifact, 'macos-') && vars.APPLE_SIGNING_ENABLED == 'true'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE_SECRET: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD_SECRET: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY_SECRET: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER_SECRET: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_SECRET: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          for value in APPLE_CERTIFICATE_SECRET APPLE_CERTIFICATE_PASSWORD_SECRET APPLE_SIGNING_IDENTITY_SECRET APPLE_API_ISSUER_SECRET APPLE_API_KEY_SECRET APPLE_API_PRIVATE_KEY; do
+            test -n "${!value}"
+          done
+          KEY_PATH="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_SECRET}.p8"
+          printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$KEY_PATH"
+          chmod 600 "$KEY_PATH"
+          {
+            echo "APPLE_CERTIFICATE=$APPLE_CERTIFICATE_SECRET"
+            echo "APPLE_CERTIFICATE_PASSWORD=$APPLE_CERTIFICATE_PASSWORD_SECRET"
+            echo "APPLE_SIGNING_IDENTITY=$APPLE_SIGNING_IDENTITY_SECRET"
+            echo "APPLE_API_ISSUER=$APPLE_API_ISSUER_SECRET"
+            echo "APPLE_API_KEY=$APPLE_API_KEY_SECRET"
+            echo "APPLE_API_KEY_PATH=$KEY_PATH"
+          } >> "$GITHUB_ENV"
+
+      - name: Prepare CI signing configuration
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          WINDOWS_SIGNING_ENABLED: ${{ vars.WINDOWS_SIGNING_ENABLED }}
+          WINDOWS_CERTIFICATE_THUMBPRINT: ${{ secrets.WINDOWS_CERTIFICATE_THUMBPRINT }}
+          WINDOWS_TIMESTAMP_URL: ${{ secrets.WINDOWS_TIMESTAMP_URL }}
+        run: |
+          node <<'NODE'
+          const fs = require("node:fs");
+          const config = { bundle: { windows: {} } };
+          if (process.env.PLATFORM === "windows-2025" && process.env.WINDOWS_SIGNING_ENABLED === "true") {
+            if (!process.env.WINDOWS_CERTIFICATE_THUMBPRINT || !process.env.WINDOWS_TIMESTAMP_URL) throw new Error("Windows signing configuration is incomplete");
+            config.bundle.windows = {
+              certificateThumbprint: process.env.WINDOWS_CERTIFICATE_THUMBPRINT.replaceAll(" ", ""),
+              digestAlgorithm: "sha256",
+              timestampUrl: process.env.WINDOWS_TIMESTAMP_URL,
+            };
+          }
+          fs.writeFileSync("src-tauri/tauri.ci-signing.conf.json", JSON.stringify(config));
+          NODE
 
       - run: pnpm install --frozen-lockfile
 
-      - uses: tauri-apps/tauri-action@v0.5
+      - name: Build desktop and updater artifacts without publication authority
+        uses: tauri-apps/tauri-action@2d793bf2c8c505b9b76211601b09aab48922225d # v1.0.0
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          releaseId: ${{ needs.create-release.outputs.release_id }}
           args: ${{ matrix.args }}
+          uploadUpdaterJson: false
 
-  build-cli-package:
+      - name: Collect advertised desktop and updater files
+        run: node scripts/release-assets.mjs collect --input src-tauri/target --output release-output
+
+      - name: Verify Windows Authenticode signatures
+        if: matrix.platform == 'windows-2025' && vars.WINDOWS_SIGNING_ENABLED == 'true'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE_THUMBPRINT: ${{ secrets.WINDOWS_CERTIFICATE_THUMBPRINT }}
+        run: |
+          $files = Get-ChildItem release-output -File | Where-Object { $_.Extension -in ".exe", ".msi" }
+          if (-not $files) { throw "No Windows installers found for Authenticode verification" }
+          foreach ($file in $files) {
+            $signature = Get-AuthenticodeSignature $file.FullName
+            if ($signature.Status -ne "Valid") { throw "$($file.Name) Authenticode status is $($signature.Status)" }
+            if ($signature.SignerCertificate.Thumbprint -ne $env:WINDOWS_CERTIFICATE_THUMBPRINT.Replace(" ", "")) { throw "$($file.Name) signer thumbprint mismatch" }
+          }
+
+      - name: Verify Apple Developer ID and notarization
+        if: startsWith(matrix.artifact, 'macos-') && vars.APPLE_SIGNING_ENABLED == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          dmgs=(release-output/*.dmg)
+          test "${#dmgs[@]}" -gt 0
+          for dmg in "${dmgs[@]}"; do
+            codesign --verify --strict --verbose=2 "$dmg"
+            spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+            xcrun stapler validate "$dmg"
+          done
+
+      - name: Label unsigned platform channels
+        if: (matrix.platform == 'windows-2025' && vars.WINDOWS_SIGNING_ENABLED != 'true') || (startsWith(matrix.artifact, 'macos-') && vars.APPLE_SIGNING_ENABLED != 'true')
+        run: echo "::warning::${{ matrix.artifact }} is not OS code-signed/notarized; release notes will label this channel UNSIGNED. Tauri updater signatures remain mandatory."
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: desktop-${{ matrix.artifact }}
+          path: release-output/*
+          if-no-files-found: error
+          retention-days: 7
+
+  build-cli:
     name: Build CLI Package
-    needs: [verify-release, create-release]
-    runs-on: ubuntu-latest
+    needs: verify-release
+    runs-on: ubuntu-22.04
     permissions:
-      contents: write
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
+          persist-credentials: false
           ref: ${{ needs.verify-release.outputs.tag_sha }}
-
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@008330803749db0355799c700092d9a85fd074e9 # v6.0.9
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: 22
-          cache: pnpm
-
+          node-version: 22.22.2
+          package-manager-cache: false
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:cli
       - run: node dist-node/cli/index.js --help
-
       - name: Pack and smoke-test CLI tarball
+        # zizmor: ignore[adhoc-packages] -- installs the just-built local tarball, never a registry package.
         run: |
+          set -euo pipefail
+          mkdir release-output
           npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
           PACKAGE_TGZ=$(find "$RUNNER_TEMP" -maxdepth 1 -name 'asf-junban-*.tgz' -print -quit)
-          if [ -z "$PACKAGE_TGZ" ]; then
-            echo "npm pack did not produce an asf-junban tarball" >&2
-            exit 1
-          fi
-
-          cp "$PACKAGE_TGZ" "$RUNNER_TEMP/junban-cli.tgz"
-          npm install --global --prefix "$RUNNER_TEMP/junban-cli-smoke" "$RUNNER_TEMP/junban-cli.tgz"
-
+          test -n "$PACKAGE_TGZ"
+          cp "$PACKAGE_TGZ" release-output/junban-cli.tgz
+          npm install --global --prefix "$RUNNER_TEMP/junban-cli-smoke" release-output/junban-cli.tgz
           PATH="$RUNNER_TEMP/junban-cli-smoke/bin:$PATH" junban --help
           DB_PATH="$RUNNER_TEMP/junban-cli-smoke.db" STORAGE_MODE=sqlite PATH="$RUNNER_TEMP/junban-cli-smoke/bin:$PATH" junban list --json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cli-package
+          path: release-output/junban-cli.tgz
+          if-no-files-found: error
+          retention-days: 7
 
-      - name: Upload CLI tarball
+  assemble-release:
+    name: Assemble, Inventory, Checksum & Attest
+    needs: [verify-release, build-desktop, build-cli]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          ref: ${{ needs.verify-release.outputs.tag_sha }}
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: desktop-*
+          path: release-input
+          merge-multiple: true
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: cli-package
+          path: release-input
+      - name: Generate SPDX dependency inventory for web, CLI, and desktop lockfiles
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
+        with:
+          path: .
+          format: spdx-json
+          output-file: release-input/junban.spdx.json
+          syft-version: v1.46.0
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Extract deterministic release notes
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload '${{ needs.verify-release.outputs.tag_name }}' "$RUNNER_TEMP/junban-cli.tgz" --clobber
+          VERSION: ${{ needs.verify-release.outputs.version }}
+        run: |
+          awk -v version="$VERSION" '
+            $0 ~ "^## \\[" version "\\]" { in_section=1; next }
+            in_section && /^## \[/ { exit }
+            in_section { print }
+          ' CHANGELOG.md > release-notes.md
+          if [ ! -s release-notes.md ]; then
+            git log -20 --pretty=format:'- %s (%h)' > release-notes.md
+          fi
+      - name: Generate updater metadata and deterministic checksums
+        env:
+          TAG_NAME: ${{ needs.verify-release.outputs.tag_name }}
+          VERSION: ${{ needs.verify-release.outputs.version }}
+          PUB_DATE: ${{ needs.verify-release.outputs.pub_date }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          node scripts/release-assets.mjs stage \
+            --input release-input \
+            --output release-assets \
+            --repository "$REPOSITORY" \
+            --tag "$TAG_NAME" \
+            --version "$VERSION" \
+            --pub-date "$PUB_DATE" \
+            --notes-file release-notes.md
+      - name: Generate GitHub build provenance attestations
+        uses: actions/attest-build-provenance@0f67c3f4856b2e3261c31976d6725780e5e4c373 # v4.1.1
+        with:
+          subject-path: release-assets/*
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-candidate-${{ needs.verify-release.outputs.tag_name }}
+          path: |
+            release-assets
+            release-notes.md
+          if-no-files-found: error
+          retention-days: 7
 
-  verify-release-assets:
-    name: Verify Draft Release Assets
-    needs: [verify-release, create-release, build, build-cli-package]
-    runs-on: ubuntu-latest
+  stage-draft:
+    name: Stage Verified Draft Release
+    needs: [verify-release, assemble-release]
+    runs-on: ubuntu-22.04
     permissions:
       contents: write
+    outputs:
+      release_id: ${{ steps.release.outputs.result }}
     steps:
-      - name: Validate uploaded assets and updater metadata
-        uses: actions/github-script@v7
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          ref: ${{ needs.verify-release.outputs.tag_sha }}
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: release-candidate-${{ needs.verify-release.outputs.tag_name }}
+          path: candidate
+      - run: node scripts/release-assets.mjs verify --directory candidate/release-assets
+      - name: Create or update draft release only
+        id: release
+        uses: actions/github-script@d746ffe35508b1917358783b479e04febd2b8f71 # v9.0.0
+        env:
+          TAG_NAME: ${{ needs.verify-release.outputs.tag_name }}
+          APPLE_SIGNING_ENABLED: ${{ vars.APPLE_SIGNING_ENABLED }}
+          WINDOWS_SIGNING_ENABLED: ${{ vars.WINDOWS_SIGNING_ENABLED }}
         with:
           script: |
-            const { data } = await github.rest.repos.getRelease({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              release_id: ${{ needs.create-release.outputs.release_id }},
-            });
-
-            const assetNames = data.assets.map((asset) => asset.name);
-
-            core.info(`Draft release assets: ${assetNames.join(", ")}`);
-
-            const staleAsset = assetNames.find((name) => /saydo|docket/i.test(name));
-            if (staleAsset) {
-              core.setFailed(`Draft release still contains stale branding: ${staleAsset}`);
-              return;
+            const fs = require('node:fs');
+            const tag = process.env.TAG_NAME;
+            const baseNotes = fs.readFileSync('candidate/release-notes.md', 'utf8').trim();
+            const apple = process.env.APPLE_SIGNING_ENABLED === 'true'
+              ? 'Apple Developer ID signed, notarized, and workflow-verified.'
+              : '**UNSIGNED macOS channel:** Developer ID/notarization is not activated; Gatekeeper warnings are expected.';
+            const windows = process.env.WINDOWS_SIGNING_ENABLED === 'true'
+              ? 'Windows Authenticode signed and workflow-verified.'
+              : '**UNSIGNED Windows channel:** Authenticode is not activated; SmartScreen warnings are expected.';
+            const body = `${baseNotes}\n\n## Artifact trust\n\n- Tauri updater signatures: required and verified before staging.\n- ${apple}\n- ${windows}\n- Verify SHA-256 with \`SHA256SUMS\`; verify provenance with \`gh attestation verify\` as documented.`;
+            let release;
+            try {
+              release = (await github.rest.repos.getReleaseByTag({ ...context.repo, tag })).data;
+              if (!release.draft) throw new Error(`Refusing to modify already-published release ${tag}`);
+              release = (await github.rest.repos.updateRelease({ ...context.repo, release_id: release.id, name: `ASF Junban ${tag}`, body, draft: true })).data;
+            } catch (error) {
+              if (error.status !== 404) throw error;
+              release = (await github.rest.repos.createRelease({ ...context.repo, tag_name: tag, name: `ASF Junban ${tag}`, body, draft: true, prerelease: false })).data;
             }
-
-            const requiredAssets = [
-              ["latest.json updater metadata", (name) => name === "latest.json"],
-              ["junban-cli.tgz", (name) => name === "junban-cli.tgz"],
-              ["Linux AppImage", (name) => /\.AppImage$/i.test(name)],
-              ["Linux Debian package", (name) => /_amd64\.deb$/i.test(name)],
-              ["Linux RPM package", (name) => /\.rpm$/i.test(name)],
-              ["macOS Apple Silicon DMG", (name) => /_aarch64\.dmg$/i.test(name)],
-              ["macOS Intel DMG", (name) => /_x64\.dmg$/i.test(name)],
-              ["macOS Apple Silicon updater archive", (name) => /_aarch64\.app\.tar\.gz$/i.test(name)],
-              ["macOS Intel updater archive", (name) => /_x64\.app\.tar\.gz$/i.test(name)],
-              ["Windows MSI", (name) => /_x64.*\.msi$/i.test(name)],
-              ["Windows NSIS installer", (name) => /_x64-setup\.exe$/i.test(name)],
-            ];
-
-            const missingAssets = requiredAssets
-              .filter(([, matches]) => !assetNames.some(matches))
-              .map(([label]) => label);
-
-            if (missingAssets.length > 0) {
-              core.setFailed(`Draft release is missing required assets: ${missingAssets.join(", ")}`);
-              return;
-            }
-
-            const latestAsset = data.assets.find((asset) => asset.name === "latest.json");
-            if (!latestAsset) {
-              core.setFailed("Draft release is missing latest.json updater metadata");
-              return;
-            }
-
-            const latestResponse = await github.rest.repos.getReleaseAsset({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              asset_id: latestAsset.id,
-              headers: {
-                accept: "application/octet-stream",
-              },
-            });
-
-            const latestData = latestResponse.data;
-            const latestJson =
-              typeof latestData === "string"
-                ? JSON.parse(latestData)
-                : latestData instanceof ArrayBuffer
-                  ? JSON.parse(Buffer.from(latestData).toString("utf8"))
-                  : ArrayBuffer.isView(latestData)
-                    ? JSON.parse(Buffer.from(latestData).toString("utf8"))
-                    : latestData;
-            const platforms = latestJson.platforms ?? {};
-            const requiredUpdaterPlatforms = [
-              "darwin-aarch64",
-              "darwin-aarch64-app",
-              "darwin-x86_64",
-              "darwin-x86_64-app",
-              "linux-x86_64",
-              "linux-x86_64-appimage",
-              "linux-x86_64-deb",
-              "linux-x86_64-rpm",
-              "windows-x86_64",
-              "windows-x86_64-msi",
-              "windows-x86_64-nsis",
-            ];
-
-            const missingUpdaterPlatforms = requiredUpdaterPlatforms.filter((platform) => {
-              const entry = platforms[platform];
-              return !entry?.url || !entry?.signature;
-            });
-
-            if (missingUpdaterPlatforms.length > 0) {
-              core.setFailed(
-                `latest.json is missing required updater platform entries: ${missingUpdaterPlatforms.join(", ")}`,
-              );
-              return;
-            }
+            return release.id;
+      - name: Upload only the locally verified release set
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ needs.verify-release.outputs.tag_name }}
+        run: gh release upload "$TAG_NAME" candidate/release-assets/* --clobber
+      - name: Re-download and verify staged draft assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ needs.verify-release.outputs.tag_name }}
+        run: |
+          mkdir remote-assets
+          gh release download "$TAG_NAME" --dir remote-assets
+          node scripts/release-assets.mjs verify --directory remote-assets
 
   publish:
-    needs: [verify-release, create-release, build, build-cli-package, verify-release-assets]
-    runs-on: ubuntu-latest
+    name: Approve & Publish Release
+    if: github.event_name == 'workflow_dispatch'
+    needs: [verify-release, assemble-release, stage-draft]
+    runs-on: ubuntu-22.04
+    environment:
+      name: production-release
+      url: https://github.com/${{ github.repository }}/releases/tag/${{ needs.verify-release.outputs.tag_name }}
     permissions:
       contents: write
     steps:
-      - name: Publish release
-        uses: actions/github-script@v7
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          ref: ${{ needs.verify-release.outputs.tag_sha }}
+      - name: Re-verify the approved draft immediately before publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ needs.verify-release.outputs.tag_name }}
+        run: |
+          mkdir approved-assets
+          gh release download "$TAG_NAME" --dir approved-assets
+          node scripts/release-assets.mjs verify --directory approved-assets
+      - uses: actions/github-script@d746ffe35508b1917358783b479e04febd2b8f71 # v9.0.0
+        env:
+          RELEASE_ID: ${{ needs.stage-draft.outputs.release_id }}
         with:
           script: |
-            await github.rest.repos.updateRelease({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              release_id: ${{ needs.create-release.outputs.release_id }},
-              draft: false,
-            });
+            const releaseId = Number(process.env.RELEASE_ID);
+            const { data } = await github.rest.repos.getRelease({ ...context.repo, release_id: releaseId });
+            if (!data.draft) throw new Error('Release is no longer a draft; refusing automatic publication');
+            await github.rest.repos.updateRelease({ ...context.repo, release_id: releaseId, draft: false });

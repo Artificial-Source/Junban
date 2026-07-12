@@ -90,6 +90,98 @@ function assertEffectiveUserOwner(targetPath, stats) {
 }
 
 /**
+ * Validate every existing ancestor through a no-follow directory descriptor.
+ * POSIX O_NOFOLLOW protects only the final component, so sensitive pathname
+ * operations must reject an ancestor symlink separately. Non-sticky directories
+ * writable by group/other are also rejected: another account could replace a
+ * later component between validation and use. Sticky system scratch roots such
+ * as /tmp remain supported.
+ *
+ * @param {string} targetPath
+ * @param {{ requireTrustedParents?: boolean, allowWritableAncestors?: Set<string> }} [options]
+ * @returns {string}
+ */
+export function assertTrustedPathSync(targetPath, options = {}) {
+  const resolvedPath = resolved(targetPath);
+  const requireTrustedParents = options.requireTrustedParents ?? true;
+  const parentPath = path.dirname(resolvedPath);
+  const parsed = path.parse(parentPath);
+  const ancestors = [parsed.root];
+  let currentPath = parsed.root;
+  const relativeParent = parentPath.slice(parsed.root.length);
+  if (relativeParent) {
+    for (const component of relativeParent.split(path.sep).filter(Boolean)) {
+      currentPath = path.join(currentPath, component);
+      ancestors.push(currentPath);
+    }
+  }
+
+  /** @type {{ path: string, descriptor: number, stats: fs.Stats }[]} */
+  const openedAncestors = [];
+  try {
+    for (const ancestorPath of ancestors) {
+      const pathStats = lstatIfPresent(ancestorPath);
+      if (!pathStats) break;
+      if (pathStats.isSymbolicLink() || !pathStats.isDirectory()) {
+        throw new PrivacyError(
+          `Refusing sensitive path "${resolvedPath}" because ancestor "${ancestorPath}" is not a real directory.`,
+        );
+      }
+
+      if (!IS_POSIX) continue;
+      let descriptor;
+      try {
+        descriptor = fs.openSync(ancestorPath, fs.constants.O_RDONLY | DIRECTORY_ONLY | NO_FOLLOW);
+        const openedStats = fs.fstatSync(descriptor);
+        if (
+          !openedStats.isDirectory() ||
+          openedStats.dev !== pathStats.dev ||
+          openedStats.ino !== pathStats.ino
+        ) {
+          throw new PrivacyError(
+            `Refusing sensitive path "${resolvedPath}" because ancestor "${ancestorPath}" changed while opening.`,
+          );
+        }
+        const writableByOthers = (openedStats.mode & 0o022) !== 0;
+        const sticky = (openedStats.mode & 0o1000) !== 0;
+        const managedAncestor = options.allowWritableAncestors?.has(ancestorPath) ?? false;
+        if (requireTrustedParents && writableByOthers && !sticky && !managedAncestor) {
+          throw new PrivacyError(
+            `Refusing sensitive path "${resolvedPath}" because ancestor "${ancestorPath}" is group/other-writable without the sticky bit.`,
+          );
+        }
+        openedAncestors.push({ path: ancestorPath, descriptor, stats: openedStats });
+        descriptor = undefined;
+      } finally {
+        if (descriptor !== undefined) fs.closeSync(descriptor);
+      }
+    }
+
+    // Keep every component open until the complete walk is known-good, then
+    // verify that each pathname still resolves to the opened directory.
+    for (const ancestor of openedAncestors) {
+      const current = fs.lstatSync(ancestor.path);
+      if (
+        current.isSymbolicLink() ||
+        !current.isDirectory() ||
+        current.dev !== ancestor.stats.dev ||
+        current.ino !== ancestor.stats.ino
+      ) {
+        throw new PrivacyError(
+          `Refusing sensitive path "${resolvedPath}" because ancestor "${ancestor.path}" changed during validation.`,
+        );
+      }
+    }
+  } catch (error) {
+    if (error instanceof PrivacyError) throw error;
+    throw privacyFailure(resolvedPath, "validate trusted ancestors", error, true);
+  } finally {
+    for (const ancestor of openedAncestors) fs.closeSync(ancestor.descriptor);
+  }
+  return resolvedPath;
+}
+
+/**
  * @typedef {{ path: string, type: "file" | "directory", allowMissing?: boolean, mode?: number }} PrivatePathSpec
  * @typedef {{ targetPath: string, descriptor: number, stats: fs.Stats, mode: number }} OpenedPrivatePath
  */
@@ -97,10 +189,15 @@ function assertEffectiveUserOwner(targetPath, stats) {
 /**
  * @param {PrivatePathSpec} spec
  * @param {boolean} enforceMode
+ * @param {Set<string>} managedDirectories
  * @returns {OpenedPrivatePath | null}
  */
-function openPrivatePath(spec, enforceMode) {
+function openPrivatePath(spec, enforceMode, managedDirectories) {
   const targetPath = resolved(spec.path);
+  assertTrustedPathSync(targetPath, {
+    requireTrustedParents: enforceMode,
+    allowWritableAncestors: managedDirectories,
+  });
   const pathStats = lstatIfPresent(targetPath);
   if (!pathStats) {
     if (spec.allowMissing) return null;
@@ -157,6 +254,7 @@ export function repairPrivatePathsSync(specs, options = {}) {
     const seen = new Map();
     for (const spec of specs) {
       const targetPath = resolved(spec.path);
+      assertTrustedPathSync(targetPath, { requireTrustedParents: false });
       const prior = seen.get(targetPath);
       if (prior) {
         if (prior.type !== spec.type) {
@@ -178,6 +276,9 @@ export function repairPrivatePathsSync(specs, options = {}) {
   /** @type {OpenedPrivatePath[]} */
   const opened = [];
   const seen = new Map();
+  const managedDirectories = new Set(
+    specs.filter((spec) => spec.type === "directory").map((spec) => resolved(spec.path)),
+  );
 
   try {
     for (const spec of specs) {
@@ -190,7 +291,7 @@ export function repairPrivatePathsSync(specs, options = {}) {
         continue;
       }
       seen.set(targetPath, spec);
-      const handle = openPrivatePath(spec, enforceMode);
+      const handle = openPrivatePath(spec, enforceMode, managedDirectories);
       if (handle) opened.push(handle);
     }
   } catch (error) {
@@ -261,6 +362,7 @@ export function repairPrivatePathsSync(specs, options = {}) {
 export function ensurePrivateDirectorySync(directoryPath, options = {}) {
   const targetPath = resolved(directoryPath);
   const enforceMode = options.enforceMode ?? true;
+  assertTrustedPathSync(targetPath, { requireTrustedParents: enforceMode });
   let stats = lstatIfPresent(targetPath);
   const existed = stats !== null;
 
@@ -276,6 +378,7 @@ export function ensurePrivateDirectorySync(directoryPath, options = {}) {
     }
   }
 
+  assertTrustedPathSync(targetPath, { requireTrustedParents: enforceMode });
   assertSafeType(targetPath, stats, "directory");
   try {
     repairPrivatePathsSync([{ path: targetPath, type: "directory" }], { enforceMode });
@@ -317,6 +420,7 @@ export function repairPrivateFileSync(filePath, options = {}) {
 export function ensurePrivateFileSync(filePath, options = {}) {
   const targetPath = resolved(filePath);
   const enforceMode = options.enforceMode ?? true;
+  assertTrustedPathSync(targetPath, { requireTrustedParents: enforceMode });
   const parentPath = path.dirname(targetPath);
   const parentStats = lstatIfPresent(parentPath);
   if (!parentStats) ensurePrivateDirectorySync(parentPath, { enforceMode });
@@ -327,12 +431,14 @@ export function ensurePrivateFileSync(filePath, options = {}) {
 
   let descriptor;
   try {
+    assertTrustedPathSync(targetPath, { requireTrustedParents: enforceMode });
     descriptor = fs.openSync(
       targetPath,
       fs.constants.O_RDWR | fs.constants.O_CREAT | NO_FOLLOW,
       enforceMode ? PRIVATE_FILE_MODE : 0o666,
     );
     const openedStats = fs.fstatSync(descriptor);
+    assertTrustedPathSync(targetPath, { requireTrustedParents: enforceMode });
     if (!openedStats.isFile()) {
       throw new PrivacyError(`Refusing sensitive path "${targetPath}": expected a file.`);
     }
@@ -375,8 +481,16 @@ export function writePrivateFileSync(filePath, data, options = {}) {
   let openedStats;
   let failure;
   try {
+    assertTrustedPathSync(targetPath, { requireTrustedParents: enforceMode });
+    const pathStats = fs.lstatSync(targetPath);
     descriptor = fs.openSync(targetPath, fs.constants.O_WRONLY | NO_FOLLOW);
     openedStats = fs.fstatSync(descriptor);
+    assertTrustedPathSync(targetPath, { requireTrustedParents: enforceMode });
+    if (openedStats.dev !== pathStats.dev || openedStats.ino !== pathStats.ino) {
+      throw new PrivacyError(
+        `Refusing sensitive path "${targetPath}" because it changed while opening.`,
+      );
+    }
     if (!openedStats.isFile()) {
       throw new PrivacyError(`Refusing sensitive path "${targetPath}": expected a file.`);
     }
@@ -405,6 +519,7 @@ export function writePrivateFileSync(filePath, data, options = {}) {
         currentStats.dev === openedStats.dev &&
         currentStats.ino === openedStats.ino
       ) {
+        assertTrustedPathSync(targetPath, { requireTrustedParents: enforceMode });
         fs.unlinkSync(targetPath);
       }
     } catch {
@@ -427,7 +542,16 @@ export function readPrivateFileSync(filePath, encoding) {
   repairPrivateFileSync(targetPath);
   let descriptor;
   try {
+    assertTrustedPathSync(targetPath);
+    const pathStats = fs.lstatSync(targetPath);
     descriptor = fs.openSync(targetPath, fs.constants.O_RDONLY | NO_FOLLOW);
+    const openedStats = fs.fstatSync(descriptor);
+    assertTrustedPathSync(targetPath);
+    if (openedStats.dev !== pathStats.dev || openedStats.ino !== pathStats.ino) {
+      throw new PrivacyError(
+        `Refusing sensitive path "${targetPath}" because it changed while opening.`,
+      );
+    }
     return encoding ? fs.readFileSync(descriptor, encoding) : fs.readFileSync(descriptor);
   } catch (error) {
     throw privacyFailure(targetPath, "read file", error, true);

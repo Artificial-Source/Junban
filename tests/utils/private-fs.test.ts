@@ -138,6 +138,54 @@ describe("private filesystem helper", () => {
   });
 
   it.skipIf(process.platform === "win32")(
+    "rejects intermediate symlinks before creating or writing through them",
+    () => {
+      const root = makeTempDir();
+      const external = path.join(root, "external");
+      const linkedParent = path.join(root, "linked-parent");
+      fs.mkdirSync(external, { mode: 0o700 });
+      fs.symlinkSync(external, linkedParent, "dir");
+
+      expect(() =>
+        writePrivateFileSync(path.join(linkedParent, "nested", "secret.txt"), "secret"),
+      ).toThrow(/ancestor|real directory/i);
+      expect(fs.existsSync(path.join(external, "nested", "secret.txt"))).toBe(false);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "rejects non-sticky group/other-writable ancestors",
+    () => {
+      const root = makeTempDir();
+      const writableAncestor = path.join(root, "writable");
+      const privateChild = path.join(writableAncestor, "private-child");
+      fs.mkdirSync(privateChild, { recursive: true, mode: 0o700 });
+      fs.chmodSync(writableAncestor, 0o777);
+
+      expect(() => writePrivateFileSync(path.join(privateChild, "secret.txt"), "secret")).toThrow(
+        /group\/other-writable.*sticky/i,
+      );
+      expect(fs.existsSync(path.join(privateChild, "secret.txt"))).toBe(false);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "allows a private child beneath a legitimate sticky temporary parent",
+    () => {
+      const root = makeTempDir();
+      const privateChild = path.join(root, "private-child");
+      fs.mkdirSync(privateChild, { mode: 0o700 });
+      fs.chmodSync(root, 0o1777);
+
+      const file = path.join(privateChild, "secret.txt");
+      writePrivateFileSync(file, "secret");
+      expect(fs.readFileSync(file, "utf-8")).toBe("secret");
+      expect(mode(privateChild)).toBe(0o700);
+      expect(mode(file)).toBe(0o600);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
     "rejects symlinks without changing their external targets",
     () => {
       const root = makeTempDir();

@@ -205,6 +205,78 @@ describe("MarkdownBackend", () => {
     );
 
     it.skipIf(process.platform === "win32")(
+      "rejects an intermediate symlink before creating a private Markdown root",
+      () => {
+        const parent = path.dirname(tmpDir);
+        const external = path.join(parent, `${path.basename(tmpDir)}-external-root`);
+        const linkedParent = path.join(parent, `${path.basename(tmpDir)}-linked-parent`);
+        fs.mkdirSync(external, { mode: 0o700 });
+        fs.symlinkSync(external, linkedParent, "dir");
+        try {
+          expect(() => new MarkdownBackend(path.join(linkedParent, "vault")).initialize()).toThrow(
+            /ancestor|real directory/i,
+          );
+          expect(fs.existsSync(path.join(external, "vault"))).toBe(false);
+        } finally {
+          fs.rmSync(linkedParent, { force: true });
+          fs.rmSync(external, { recursive: true, force: true });
+        }
+      },
+    );
+
+    it.skipIf(process.platform === "win32")(
+      "rejects a private Markdown root below a non-sticky writable ancestor",
+      () => {
+        const writable = path.join(tmpDir, "writable-parent");
+        const privateChild = path.join(writable, "private-child");
+        fs.mkdirSync(privateChild, { recursive: true, mode: 0o700 });
+        fs.chmodSync(writable, 0o777);
+
+        expect(() => new MarkdownBackend(path.join(privateChild, "vault")).initialize()).toThrow(
+          /group\/other-writable.*sticky/i,
+        );
+        expect(fs.existsSync(path.join(privateChild, "vault"))).toBe(false);
+      },
+    );
+
+    it.skipIf(process.platform === "win32")(
+      "rejects a symlinked private recovery-state ancestor",
+      () => {
+        const parent = path.dirname(tmpDir);
+        const external = path.join(parent, `${path.basename(tmpDir)}-external-state`);
+        const stateLink = path.join(parent, `${path.basename(tmpDir)}-state-link`);
+        fs.mkdirSync(external, { mode: 0o700 });
+        fs.symlinkSync(external, stateLink, "dir");
+        vi.stubEnv("XDG_STATE_HOME", path.join(stateLink, "state"));
+        try {
+          expect(() => new MarkdownBackend(tmpDir).initialize()).toThrow(
+            /ancestor|real directory/i,
+          );
+          expect(fs.existsSync(path.join(external, "state", "junban"))).toBe(false);
+        } finally {
+          fs.rmSync(stateLink, { force: true });
+          fs.rmSync(external, { recursive: true, force: true });
+        }
+      },
+    );
+
+    it.skipIf(process.platform === "win32")(
+      "rejects non-sticky writable recovery-state ancestry",
+      () => {
+        const writable = path.join(tmpDir, "writable-state-parent");
+        const stateHome = path.join(writable, "private-state-home");
+        fs.mkdirSync(stateHome, { recursive: true, mode: 0o700 });
+        fs.chmodSync(writable, 0o777);
+        vi.stubEnv("XDG_STATE_HOME", stateHome);
+
+        expect(() => new MarkdownBackend(tmpDir).initialize()).toThrow(
+          /group\/other-writable.*sticky/i,
+        );
+        expect(fs.existsSync(path.join(stateHome, "junban"))).toBe(false);
+      },
+    );
+
+    it.skipIf(process.platform === "win32")(
       "rejects symlinked owned files without chmoding the target",
       () => {
         const externalPath = path.join(path.dirname(tmpDir), `${path.basename(tmpDir)}-external`);
@@ -1362,30 +1434,101 @@ describe("MarkdownBackend", () => {
     });
 
     it.skipIf(process.platform === "win32")(
-      "preserves shared vault root mode and ownership during in-process rollback",
+      "preserves nested shared POSIX metadata and verbatim symlinks during rollback",
       () => {
         const sharedPath = path.join(tmpDir, "shared-mode-vault");
         const shared = new MarkdownBackend(sharedPath, false);
         shared.initialize();
         shared.insertTask(makeTask({ id: "shared-existing", title: "Existing shared task" }));
-        fs.chmodSync(sharedPath, 0o775);
-        const before = fs.statSync(sharedPath);
+
+        const inboxPath = path.join(sharedPath, "inbox");
+        const taskPath = path.join(
+          inboxPath,
+          fs.readdirSync(inboxPath).find((name) => name.endsWith(".md"))!,
+        );
+        const nestedPath = path.join(sharedPath, "nested-shared");
+        const nestedFile = path.join(nestedPath, "group-data.txt");
+        const linkPath = path.join(nestedPath, "portable-link");
+        fs.mkdirSync(nestedPath, { mode: 0o750 });
+        fs.writeFileSync(nestedFile, "shared", { mode: 0o640 });
+        fs.symlinkSync("../inbox", linkPath, "dir");
+        fs.chmodSync(sharedPath, 0o2775);
+        fs.chmodSync(inboxPath, 0o2770);
+        fs.chmodSync(taskPath, 0o660);
+        fs.chmodSync(nestedPath, 0o2750);
+        fs.chmodSync(nestedFile, 0o2640);
+
+        const tracked = [sharedPath, inboxPath, taskPath, nestedPath, nestedFile, linkPath];
+        const before = new Map(
+          tracked.map((targetPath) => {
+            const stats = fs.lstatSync(targetPath);
+            return [
+              targetPath,
+              {
+                mode: stats.mode & 0o7777,
+                uid: stats.uid,
+                gid: stats.gid,
+                linkTarget: stats.isSymbolicLink() ? fs.readlinkSync(targetPath) : undefined,
+              },
+            ];
+          }),
+        );
 
         expect(() =>
           shared.runInTransaction(() => {
             shared.insertTask(makeTask({ id: "shared-transient", title: "Transient shared task" }));
+            fs.chmodSync(nestedPath, 0o777);
+            fs.chmodSync(nestedFile, 0o666);
             throw new Error("shared mode rollback");
           }),
         ).toThrow(/shared mode rollback/);
 
-        const after = fs.statSync(sharedPath);
-        expect(after.mode & 0o7777).toBe(before.mode & 0o7777);
-        expect(after.uid).toBe(before.uid);
-        expect(after.gid).toBe(before.gid);
+        for (const targetPath of tracked) {
+          const after = fs.lstatSync(targetPath);
+          expect({
+            mode: after.mode & 0o7777,
+            uid: after.uid,
+            gid: after.gid,
+            linkTarget: after.isSymbolicLink() ? fs.readlinkSync(targetPath) : undefined,
+          }).toEqual(before.get(targetPath));
+        }
         expect(shared.getTask("shared-existing")).toHaveLength(1);
         expect(shared.getTask("shared-transient")).toHaveLength(0);
       },
     );
+
+    it.skipIf(
+      process.platform === "win32" ||
+        typeof process.geteuid !== "function" ||
+        process.geteuid() !== 0,
+    )("preserves a nested non-default group during shared rollback", () => {
+      const sharedPath = path.join(tmpDir, "shared-group-vault");
+      const shared = new MarkdownBackend(sharedPath, false);
+      shared.initialize();
+      shared.insertTask(makeTask({ id: "shared-existing", title: "Existing shared task" }));
+      const nestedPath = path.join(sharedPath, "group-owned");
+      const nestedFile = path.join(nestedPath, "data.txt");
+      fs.mkdirSync(nestedPath);
+      fs.writeFileSync(nestedFile, "group data");
+      const alternateGid = process.getegid!() === 1 ? 2 : 1;
+      fs.chownSync(nestedPath, process.geteuid!(), alternateGid);
+      fs.chownSync(nestedFile, process.geteuid!(), alternateGid);
+      fs.chmodSync(nestedPath, 0o2770);
+      fs.chmodSync(nestedFile, 0o660);
+
+      expect(() =>
+        shared.runInTransaction(() => {
+          fs.chownSync(nestedPath, process.geteuid!(), process.getegid!());
+          fs.chownSync(nestedFile, process.geteuid!(), process.getegid!());
+          throw new Error("restore group");
+        }),
+      ).toThrow(/restore group/);
+
+      expect(fs.statSync(nestedPath).gid).toBe(alternateGid);
+      expect(fs.statSync(nestedPath).mode & 0o7777).toBe(0o2770);
+      expect(fs.statSync(nestedFile).gid).toBe(alternateGid);
+      expect(fs.statSync(nestedFile).mode & 0o7777).toBe(0o660);
+    });
 
     it.skipIf(process.platform === "win32" || typeof process.geteuid !== "function")(
       "fails a shared transaction before mutation when root ownership cannot be preserved",

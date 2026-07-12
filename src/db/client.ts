@@ -4,7 +4,9 @@ import { drizzle, type BetterSQLite3Database } from "drizzle-orm/better-sqlite3"
 import * as schema from "./schema.js";
 import { createLogger } from "../utils/logger.js";
 import {
+  assertTrustedPathSync,
   preparePrivateSqlitePathSync,
+  repairPrivateFileSync,
   repairPrivateSqliteSidecarsSync,
 } from "../utils/private-fs.js";
 
@@ -53,6 +55,12 @@ export function getDb(dbPath: string): BetterSQLite3Database<typeof schema> {
   preparePrivateSqlitePathSync(dbKey);
   const nextSqlite = new Database(dbKey);
   try {
+    if (dbKey !== ":memory:") {
+      // better-sqlite3 opens by pathname. Recheck immediately after open so an
+      // ancestor swap cannot silently bypass the preflight.
+      assertTrustedPathSync(dbKey);
+      repairPrivateFileSync(dbKey);
+    }
     nextSqlite.pragma("journal_mode = WAL");
     nextSqlite.pragma("foreign_keys = ON");
     repairPrivateSqliteSidecarsSync(dbKey);

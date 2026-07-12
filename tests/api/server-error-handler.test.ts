@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.hoisted(() => {
   process.env.API_TOKEN = "vitest-server-token";
+  // Avoid coupling this transport test to the checkout directory's POSIX mode.
+  process.env.DB_PATH = ":memory:";
   process.env.API_ALLOWED_HOSTS = "proxy.example";
   process.env.API_ALLOWED_ORIGINS = "https://app.example";
 });

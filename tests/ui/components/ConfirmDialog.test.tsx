@@ -23,8 +23,9 @@ describe("ConfirmDialog", () => {
       />,
     );
 
-    const dialog = screen.getByRole("dialog");
+    const dialog = screen.getByRole("dialog", { name: "Are you sure?" });
     expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(dialog).toHaveAttribute("aria-labelledby", "confirm-dialog-title");
     const cancel = screen.getByRole("button", { name: "Cancel" });
     const confirm = screen.getByRole("button", { name: "Delete" });
     expect(document.activeElement).toBe(confirm);

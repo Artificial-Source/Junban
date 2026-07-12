@@ -140,6 +140,7 @@ pnpm test
 pnpm test:watch
 pnpm test:coverage
 pnpm test:e2e
+pnpm test:e2e:accessibility
 pnpm test:e2e:smoke
 pnpm test:perf
 pnpm check

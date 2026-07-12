@@ -82,7 +82,19 @@ function makeProps(overrides: Record<string, unknown> = {}) {
   } as any;
 }
 
-describe("AppLayout route focus", () => {
+describe("AppLayout accessibility semantics", () => {
+  it("links the skip navigation control to the single focusable main landmark", () => {
+    render(<AppLayout {...makeProps()} />);
+
+    expect(screen.getByRole("link", { name: "Skip to main content" })).toHaveAttribute(
+      "href",
+      "#main-content",
+    );
+    expect(screen.getAllByRole("main")).toHaveLength(1);
+    expect(screen.getByRole("main")).toHaveAttribute("id", "main-content");
+    expect(screen.getByRole("main")).toHaveAttribute("tabindex", "-1");
+  });
+
   it("moves focus to main content when the route changes", () => {
     const { rerender } = render(<AppLayout {...makeProps()} />);
     const main = screen.getByRole("main");

@@ -239,7 +239,7 @@ Month navigation clamps to the last valid day in the target month when moving fr
 
 It is responsible for:
 
-- desktop modal layout
+- desktop modal layout (the stable `settings-surface` test hook scopes automated accessibility evidence)
 - mobile drill-down layout
 - tab switching
 - lazy tab loading
@@ -259,7 +259,7 @@ Current tab areas include:
 - data
 - about
 
-When changing settings UX, update this doc and `docs/frontend/CONTEXT.md` if the provider wiring or feature-scoped mounting model changes.
+When changing settings UX, update this doc and `docs/frontend/CONTEXT.md` if the provider wiring or feature-scoped mounting model changes. The current automated gate and temporary A11Y-001 Settings exceptions are documented in [`../guides/ACCESSIBILITY.md`](../guides/ACCESSIBILITY.md); dialog/focus semantics and control remediation remain Milestone 5 work.
 
 ## Routing And Composition Notes
 

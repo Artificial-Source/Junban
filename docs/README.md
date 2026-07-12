@@ -4,25 +4,26 @@ This is the canonical documentation entry point for Junban contributors and AI a
 
 ## Start Here
 
-| You want to...              | Read this first                                    |
-| --------------------------- | -------------------------------------------------- |
-| Understand the project      | [`../CLAUDE.md`](../CLAUDE.md)                     |
-| Find the right doc quickly  | [`../AGENTS.md`](../AGENTS.md)                     |
-| Set up local development    | [`guides/SETUP.md`](guides/SETUP.md)               |
-| Contribute safely           | [`guides/CONTRIBUTING.md`](guides/CONTRIBUTING.md) |
-| Understand architecture     | [`guides/ARCHITECTURE.md`](guides/ARCHITECTURE.md) |
-| Review architecture records | [`adr/README.md`](adr/README.md)                   |
-| Understand performance      | [`guides/PERFORMANCE.md`](guides/PERFORMANCE.md)   |
-| Check roadmap and status    | [`planning/ROADMAP.md`](planning/ROADMAP.md)       |
-| Review security model       | [`guides/SECURITY.md`](guides/SECURITY.md)         |
-| Plan non-trivial changes    | [`../PLANS.md`](../PLANS.md)                       |
+| You want to...              | Read this first                                      |
+| --------------------------- | ---------------------------------------------------- |
+| Understand the project      | [`../CLAUDE.md`](../CLAUDE.md)                       |
+| Find the right doc quickly  | [`../AGENTS.md`](../AGENTS.md)                       |
+| Set up local development    | [`guides/SETUP.md`](guides/SETUP.md)                 |
+| Contribute safely           | [`guides/CONTRIBUTING.md`](guides/CONTRIBUTING.md)   |
+| Understand architecture     | [`guides/ARCHITECTURE.md`](guides/ARCHITECTURE.md)   |
+| Review architecture records | [`adr/README.md`](adr/README.md)                     |
+| Understand performance      | [`guides/PERFORMANCE.md`](guides/PERFORMANCE.md)     |
+| Run accessibility checks    | [`guides/ACCESSIBILITY.md`](guides/ACCESSIBILITY.md) |
+| Check roadmap and status    | [`planning/ROADMAP.md`](planning/ROADMAP.md)         |
+| Review security model       | [`guides/SECURITY.md`](guides/SECURITY.md)           |
+| Plan non-trivial changes    | [`../PLANS.md`](../PLANS.md)                         |
 
 ## Structure
 
 ```text
 docs/
 ├── README.md        Canonical docs index and maintenance policy
-├── guides/          Setup, contributing, architecture, performance, security, releases
+├── guides/          Setup, contributing, architecture, accessibility, performance, security, releases
 ├── adr/             Architecture decision records for durable architecture posture
 ├── frontend/        UI reference docs for views, components, context, hooks, themes
 ├── backend/         Core, database, parser, AI, voice, MCP, CLI, storage, plugins
@@ -65,6 +66,7 @@ Lightweight ADRs live in [`adr/README.md`](adr/README.md). Use them for durable 
 | Plugin author API surface                       | `docs/plugins/README.md`, `docs/plugins/API.md`, and `docs/plugins/EXAMPLES.md` |
 | `sources.json` community plugin registry seed   | `docs/backend/PLUGINS.md`, `docs/guides/CONTRIBUTING.md`                        |
 | `src/cli/**`                                    | `docs/backend/CLI.md`                                                           |
+| Accessibility tests or gate configuration       | `guides/ACCESSIBILITY.md`, `guides/CONTRIBUTING.md`                             |
 | High-level structure, startup, deployment shape | `guides/ARCHITECTURE.md`, `planning/ROADMAP.md`, `../CLAUDE.md`                 |
 
 ## Documentation Maintenance Policy

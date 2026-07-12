@@ -63,8 +63,8 @@ The defaults work for local storage and packaged desktop use. Source-run HTTP de
 - `API_ALLOWED_ORIGINS` — comma-separated browser origins allowed to call the API directly
 - `API_ALLOWED_HOSTS` — comma-separated Host header names allowed for LAN/Tailnet/reverse-proxy access
 - `PLUGIN_DIR` — community plugin install/discovery directory
-- `PLUGIN_REGISTRY_URL` — optional local registry JSON path or HTTP(S) registry URL (defaults to `sources.json`)
-- `PLUGIN_MAX_SIZE_MB` — maximum downloaded/compressed plugin archive size
+- `PLUGIN_REGISTRY_URL` — optional local registry JSON path or public HTTPS registry URL (defaults to `sources.json`)
+- `PLUGIN_MAX_SIZE_MB` — maximum downloaded/compressed plugin archive size in MiB (default: `10`)
 
 Repository `pnpm` Node/backend commands load the root `.env` through Node's built-in loader; values already exported by the invoking shell take precedence. Vite uses its normal mode-aware environment loading and passes the same validated backend values to its inline API/bootstrap. Only `VITE_*` values are exposed to renderer code, and `API_TOKEN` remains server-side. The installed `junban` CLI intentionally does not search for a repository `.env`; configure its process environment in your shell, service manager, or launcher.
 

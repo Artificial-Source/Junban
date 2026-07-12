@@ -234,7 +234,7 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 | `NLP_LOCALE` | string | `"en"` | NLP locale |
 | `PLUGIN_DIR` | string | `./plugins/` | Plugin directory path (must be non-empty; null bytes rejected) |
 | `PLUGIN_SANDBOX` | boolean | `true` | Reserved compatibility flag; community plugins currently always use the restricted runtime |
-| `PLUGIN_REGISTRY_URL` | string | optional | Local registry JSON path or HTTP(S) registry URL; defaults to `sources.json` |
+| `PLUGIN_REGISTRY_URL` | string | optional | Local registry JSON path or public HTTPS registry URL; defaults to `sources.json` |
 | `PLUGIN_MAX_SIZE_MB` | number | `10` | Maximum downloaded/compressed plugin archive size in MB (positive, up to 1024) |
 | `CLI_OUTPUT_FORMAT` | `"text" \| "json"` | `"text"` | Default CLI output format |
 

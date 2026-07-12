@@ -6,6 +6,7 @@ import path from "node:path";
 import * as tar from "tar";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PluginInstaller } from "../../src/plugins/installer.js";
+import { PLUGIN_INSTALL_FAILURE_CODES } from "../../src/plugins/install-result.js";
 
 const VALID_DIGEST = "a".repeat(64);
 
@@ -136,11 +137,7 @@ describe("PluginInstaller", () => {
     );
   }
 
-  async function installArchive(
-    pluginId: string,
-    archive: Buffer,
-    selectedInstaller = installer,
-  ) {
+  async function installArchive(pluginId: string, archive: Buffer, selectedInstaller = installer) {
     mockArchiveDownload(archive);
     return selectedInstaller.install(
       pluginId,
@@ -160,6 +157,7 @@ describe("PluginInstaller", () => {
       expect(result).toEqual({
         success: false,
         error: "SHA-256 digest must be exactly 64 hexadecimal characters",
+        code: PLUGIN_INSTALL_FAILURE_CODES.INVALID_REQUEST,
       });
       expect(downloadFetch).not.toHaveBeenCalled();
       expect(fs.existsSync(path.join(pluginDir, "test-plugin"))).toBe(false);
@@ -177,6 +175,7 @@ describe("PluginInstaller", () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toContain("SHA-256 digest mismatch");
+      expect(result).toMatchObject({ code: PLUGIN_INSTALL_FAILURE_CODES.DIGEST_MISMATCH });
       expect(fs.existsSync(path.join(pluginDir, "test-plugin"))).toBe(false);
     });
 
@@ -214,6 +213,7 @@ describe("PluginInstaller", () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toContain("too large");
+      expect(result).toMatchObject({ code: PLUGIN_INSTALL_FAILURE_CODES.ARCHIVE_TOO_LARGE });
       expect(fs.existsSync(path.join(pluginDir, "test-plugin"))).toBe(false);
     });
 
@@ -267,12 +267,34 @@ describe("PluginInstaller", () => {
         VALID_DIGEST,
       );
 
-      expect(result.success).toBe(false);
-      expect(result.error).toContain("redirects are not allowed");
+      expect(result).toMatchObject({
+        success: false,
+        code: PLUGIN_INSTALL_FAILURE_CODES.DOWNLOAD_FAILED,
+        error: expect.stringContaining("redirects are not allowed"),
+      });
       expect(downloadFetch).toHaveBeenCalledWith("https://example.com/plugin.tar.gz", {
         context: "plugin install download",
         requireHttps: true,
       });
+    });
+
+    it("classifies network failures without exposing the upstream error", async () => {
+      downloadFetch.mockRejectedValue(
+        new Error("request failed for https://user:pass@example.com/file?token=secret"),
+      );
+
+      const result = await installer.install(
+        "test-plugin",
+        "https://example.com/plugin.tar.gz",
+        VALID_DIGEST,
+      );
+
+      expect(result).toEqual({
+        success: false,
+        code: PLUGIN_INSTALL_FAILURE_CODES.DOWNLOAD_FAILED,
+        error: "Plugin download failed due to a network error",
+      });
+      expect(JSON.stringify(result)).not.toContain("secret");
     });
   });
 
@@ -405,6 +427,23 @@ describe("PluginInstaller", () => {
   });
 
   describe("install result filesystem contract", () => {
+    it("classifies an existing plugin as a filesystem conflict", async () => {
+      fs.mkdirSync(path.join(pluginDir, "test-plugin"));
+
+      const result = await installer.install(
+        "test-plugin",
+        "https://example.com/plugin.tar.gz",
+        VALID_DIGEST,
+      );
+
+      expect(result).toEqual({
+        success: false,
+        error: 'Plugin "test-plugin" is already installed',
+        code: PLUGIN_INSTALL_FAILURE_CODES.CONFLICT,
+      });
+      expect(downloadFetch).not.toHaveBeenCalled();
+    });
+
     it("returns a failure when the plugin root is a non-directory", async () => {
       const rootFile = path.join(tempDir, "plugin-root-file");
       fs.writeFileSync(rootFile, "not a directory");
@@ -416,8 +455,11 @@ describe("PluginInstaller", () => {
         VALID_DIGEST,
       );
 
-      expect(result.success).toBe(false);
-      expect(result.error).toContain("Install failed");
+      expect(result).toMatchObject({
+        success: false,
+        code: PLUGIN_INSTALL_FAILURE_CODES.FILESYSTEM_FAILED,
+        error: "Plugin installation failed: filesystem operation failed",
+      });
       expect(downloadFetch).not.toHaveBeenCalled();
     });
 
@@ -434,7 +476,11 @@ describe("PluginInstaller", () => {
           VALID_DIGEST,
         );
 
-        expect(result).toEqual({ success: false, error: "Install failed: permission denied" });
+        expect(result).toEqual({
+          success: false,
+          error: "Plugin installation failed: plugin directory is not writable",
+          code: PLUGIN_INSTALL_FAILURE_CODES.PERMISSION_DENIED,
+        });
         expect(downloadFetch).not.toHaveBeenCalled();
       } finally {
         mkdtempSpy.mockRestore();

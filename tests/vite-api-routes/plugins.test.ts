@@ -6,6 +6,7 @@ import {
   PluginRegistry,
   PluginRegistryError,
 } from "../../src/plugins/registry.js";
+import { PLUGIN_INSTALL_FAILURE_CODES } from "../../src/plugins/install-result.js";
 
 const { installerConstructorMock, installMock, uninstallMock } = vi.hoisted(() => ({
   installerConstructorMock: vi.fn(),
@@ -147,6 +148,24 @@ describe("vite plugin routes", () => {
     }
   });
 
+  it("returns a sanitized typed 503 for an unsafe remote registry", async () => {
+    const { request } = createHarness({
+      pluginConfig: {
+        directory: "/custom/plugins",
+        registrySource: "http://user:pass@example.com/custom.json?token=secret",
+        maxArchiveBytes: 3 * 1024 * 1024,
+      },
+    });
+
+    const response = await request("GET", "/api/plugins/store");
+
+    expect(response.status).toBe(503);
+    expect(response.json).toEqual({
+      error: "Plugin registry request failed",
+      code: PLUGIN_REGISTRY_ERROR_CODE,
+    });
+  });
+
   it("maps invalid registry failures to the typed store error contract", async () => {
     const loadSpy = vi
       .spyOn(PluginRegistry.prototype, "loadLocal")
@@ -213,12 +232,17 @@ describe("vite plugin routes", () => {
     expect(response.json).toMatchObject({
       success: false,
       error: expect.stringContaining("SHA-256"),
+      code: PLUGIN_INSTALL_FAILURE_CODES.INVALID_REQUEST,
     });
     expect(installMock).not.toHaveBeenCalled();
   });
 
-  it("passes a normalized digest to the plugin installer", async () => {
-    installMock.mockResolvedValue({ success: false, error: "fixture stop" });
+  it("passes a normalized digest and maps typed installer failures", async () => {
+    installMock.mockResolvedValue({
+      success: false,
+      error: "Plugin archive SHA-256 digest mismatch",
+      code: PLUGIN_INSTALL_FAILURE_CODES.DIGEST_MISMATCH,
+    });
     const { request } = createHarness();
 
     const response = await request("POST", "/api/plugins/install", {
@@ -228,7 +252,12 @@ describe("vite plugin routes", () => {
       localConfirmation: "trusted-local-plugin",
     });
 
-    expect(response.status).toBe(200);
+    expect(response.status).toBe(422);
+    expect(response.json).toEqual({
+      success: false,
+      error: "Plugin archive SHA-256 digest mismatch",
+      code: PLUGIN_INSTALL_FAILURE_CODES.DIGEST_MISMATCH,
+    });
     expect(installerConstructorMock).toHaveBeenCalledWith("/custom/plugins", undefined, {
       maxCompressedBytes: 3 * 1024 * 1024,
     });

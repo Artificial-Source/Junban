@@ -8,6 +8,11 @@ import {
 import { validateOutboundNetworkUrl } from "../plugins/network-policy.js";
 import { normalizeSha256Digest } from "../plugins/package-integrity.js";
 import {
+  PLUGIN_INSTALL_FAILURE_CODES,
+  pluginInstallFailure,
+  pluginInstallFailureStatus,
+} from "../plugins/install-result.js";
+import {
   areCommunityPluginsEnabled,
   COMMUNITY_PLUGINS_DISABLED_ERROR,
   hasSettingsPermission,
@@ -168,8 +173,11 @@ export function pluginRoutes(services: AppServices): Hono {
         requireHttps: true,
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Invalid plugin package metadata";
-      return c.json({ success: false, error: message }, 400);
+      const failure = pluginInstallFailure(
+        PLUGIN_INSTALL_FAILURE_CODES.INVALID_REQUEST,
+        err instanceof Error ? err.message : "Invalid plugin package metadata",
+      );
+      return c.json(failure, pluginInstallFailureStatus(failure));
     }
 
     const { PluginInstaller } = await import("../plugins/installer.js");
@@ -178,24 +186,24 @@ export function pluginRoutes(services: AppServices): Hono {
     });
 
     const result = await installer.install(pluginId, downloadUrl, normalizedSha256);
-    if (result.success) {
-      const discovered = await services.pluginLoader.discoverOne(pluginId);
-      if (!discovered) {
-        await installer.uninstall(pluginId);
-        return c.json(
-          {
-            success: false,
-            error: `Plugin "${pluginId}" was installed but rejected during discovery (duplicate or invalid plugin ID)`,
-          },
-          409,
-        );
-      }
+    if (!result.success) {
+      return c.json(result, pluginInstallFailureStatus(result));
+    }
 
-      try {
-        await services.pluginLoader.load(pluginId);
-      } catch {
-        // Plugin may need permission approval
-      }
+    const discovered = await services.pluginLoader.discoverOne(pluginId);
+    if (!discovered) {
+      await installer.uninstall(pluginId);
+      const failure = pluginInstallFailure(
+        PLUGIN_INSTALL_FAILURE_CODES.CONFLICT,
+        `Plugin "${pluginId}" was installed but rejected during discovery (duplicate or invalid plugin ID)`,
+      );
+      return c.json(failure, pluginInstallFailureStatus(failure));
+    }
+
+    try {
+      await services.pluginLoader.load(pluginId);
+    } catch {
+      // Plugin may need permission approval
     }
     return c.json(result);
   });

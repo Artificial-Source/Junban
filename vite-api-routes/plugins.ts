@@ -5,6 +5,11 @@ import { ValidationError } from "../src/core/errors.js";
 import { validateOutboundNetworkUrl } from "../src/plugins/network-policy.js";
 import { normalizeSha256Digest } from "../src/plugins/package-integrity.js";
 import {
+  PLUGIN_INSTALL_FAILURE_CODES,
+  pluginInstallFailure,
+  pluginInstallFailureStatus,
+} from "../src/plugins/install-result.js";
+import {
   PluginRegistry,
   PLUGIN_REGISTRY_ERROR_STATUS,
   toPluginRegistryErrorResponse,
@@ -491,10 +496,13 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
           requireHttps: true,
         });
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Invalid plugin package metadata";
-        res.statusCode = 400;
+        const failure = pluginInstallFailure(
+          PLUGIN_INSTALL_FAILURE_CODES.INVALID_REQUEST,
+          err instanceof Error ? err.message : "Invalid plugin package metadata",
+        );
+        res.statusCode = pluginInstallFailureStatus(failure);
         res.setHeader("Content-Type", "application/json");
-        res.end(JSON.stringify({ success: false, error: message }));
+        res.end(JSON.stringify(failure));
         return;
       }
 
@@ -504,26 +512,30 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
       });
 
       const result = await installer.install(pluginId, downloadUrl, normalizedSha256);
-      if (result.success) {
-        const discovered = await svc.pluginLoader.discoverOne(pluginId);
-        if (!discovered) {
-          await installer.uninstall(pluginId);
-          res.statusCode = 409;
-          res.setHeader("Content-Type", "application/json");
-          res.end(
-            JSON.stringify({
-              success: false,
-              error: `Plugin "${pluginId}" was installed but rejected during discovery (duplicate or invalid plugin ID)`,
-            }),
-          );
-          return;
-        }
+      if (!result.success) {
+        res.statusCode = pluginInstallFailureStatus(result);
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify(result));
+        return;
+      }
 
-        try {
-          await svc.pluginLoader.load(pluginId);
-        } catch {
-          // Plugin may need permission approval — that's fine
-        }
+      const discovered = await svc.pluginLoader.discoverOne(pluginId);
+      if (!discovered) {
+        await installer.uninstall(pluginId);
+        const failure = pluginInstallFailure(
+          PLUGIN_INSTALL_FAILURE_CODES.CONFLICT,
+          `Plugin "${pluginId}" was installed but rejected during discovery (duplicate or invalid plugin ID)`,
+        );
+        res.statusCode = pluginInstallFailureStatus(failure);
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify(failure));
+        return;
+      }
+
+      try {
+        await svc.pluginLoader.load(pluginId);
+      } catch {
+        // Plugin may need permission approval — that's fine
       }
 
       res.setHeader("Content-Type", "application/json");

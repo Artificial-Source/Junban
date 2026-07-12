@@ -1,0 +1,55 @@
+export const PLUGIN_INSTALL_FAILURE_CODES = {
+  INVALID_REQUEST: "PLUGIN_INSTALL_INVALID_REQUEST",
+  DIGEST_MISMATCH: "PLUGIN_INSTALL_DIGEST_MISMATCH",
+  DOWNLOAD_FAILED: "PLUGIN_INSTALL_DOWNLOAD_FAILED",
+  ARCHIVE_TOO_LARGE: "PLUGIN_INSTALL_ARCHIVE_TOO_LARGE",
+  ARCHIVE_INVALID: "PLUGIN_INSTALL_ARCHIVE_INVALID",
+  MANIFEST_INVALID: "PLUGIN_INSTALL_MANIFEST_INVALID",
+  INCOMPATIBLE: "PLUGIN_INSTALL_INCOMPATIBLE",
+  CONFLICT: "PLUGIN_INSTALL_CONFLICT",
+  PERMISSION_DENIED: "PLUGIN_INSTALL_PERMISSION_DENIED",
+  FILESYSTEM_FAILED: "PLUGIN_INSTALL_FILESYSTEM_FAILED",
+} as const;
+
+export type PluginInstallFailureCode =
+  (typeof PLUGIN_INSTALL_FAILURE_CODES)[keyof typeof PLUGIN_INSTALL_FAILURE_CODES];
+
+export interface PluginInstallFailure {
+  success: false;
+  error: string;
+  code: PluginInstallFailureCode;
+}
+
+export interface PluginInstallSuccess {
+  success: true;
+}
+
+export type PluginInstallResult = PluginInstallSuccess | PluginInstallFailure;
+
+export type PluginInstallFailureStatus = 400 | 409 | 413 | 422 | 500 | 502;
+
+const FAILURE_STATUS: Record<PluginInstallFailureCode, PluginInstallFailureStatus> = {
+  [PLUGIN_INSTALL_FAILURE_CODES.INVALID_REQUEST]: 400,
+  [PLUGIN_INSTALL_FAILURE_CODES.DIGEST_MISMATCH]: 422,
+  [PLUGIN_INSTALL_FAILURE_CODES.DOWNLOAD_FAILED]: 502,
+  [PLUGIN_INSTALL_FAILURE_CODES.ARCHIVE_TOO_LARGE]: 413,
+  [PLUGIN_INSTALL_FAILURE_CODES.ARCHIVE_INVALID]: 422,
+  [PLUGIN_INSTALL_FAILURE_CODES.MANIFEST_INVALID]: 422,
+  [PLUGIN_INSTALL_FAILURE_CODES.INCOMPATIBLE]: 422,
+  [PLUGIN_INSTALL_FAILURE_CODES.CONFLICT]: 409,
+  [PLUGIN_INSTALL_FAILURE_CODES.PERMISSION_DENIED]: 500,
+  [PLUGIN_INSTALL_FAILURE_CODES.FILESYSTEM_FAILED]: 500,
+};
+
+export function pluginInstallFailure(
+  code: PluginInstallFailureCode,
+  error: string,
+): PluginInstallFailure {
+  return { success: false, error, code };
+}
+
+export function pluginInstallFailureStatus(
+  failure: PluginInstallFailure,
+): PluginInstallFailureStatus {
+  return FAILURE_STATUS[failure.code];
+}

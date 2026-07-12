@@ -148,7 +148,21 @@ For community plugins, the effective permissions are the intersection of:
 
 If a plugin has never been approved and requests permissions, it stays pending instead of loading.
 
-Approval and activation are transactional from the caller's perspective. `approveAndLoad()` restores the exact prior permission value (including no approval) if module loading or `onLoad()` fails, then rethrows the original activation error.
+Approval and activation are transactional from the caller's perspective. `approveAndLoad()` restores the exact prior permission value (including no approval) if module loading or `onLoad()` fails, then rethrows the original activation error. Changing an active plugin's approval unloads and reloads it so the running API always matches the authoritative permission generation.
+
+### Lifecycle transition model
+
+Native/community loading and browser built-in loading use the same per-plugin transition rules:
+
+- Observable states are `inactive`, `loading`, `active`, `unloading`, `failed`, `removed`, and `disposed`.
+- Identical contiguous retries (for example, two concurrent approvals with the same permission list) join one promise and receive the same result or error.
+- Different requests execute in arrival order. An intervening request is an ordering boundary, so `load -> unload -> load` performs a new final activation rather than joining the first load.
+- A revoke, unload, permission change, uninstall, or runtime disposal immediately invalidates the prior activation API. A late `onLoad()`/`onUnload()` continuation cannot register commands, UI, event listeners, AI providers, or tools.
+- `onLoad()` failures reject the load/approval and leave the state `failed`; host registrations and runtime resources are cleaned once. `onUnload()` failures are logged, but unload still performs host cleanup and resolves in `inactive`.
+- Uninstall is loader-owned: trust revocation, unload, filesystem removal, and the removal tombstone are one serialized transition. A filesystem failure leaves the plugin installed but inactive and revoked.
+- Runtime disposal invalidates all activation APIs, serializes unload behind work already accepted, performs cleanup once, and rejects later lifecycle requests.
+
+Permission decision generations remain independent from runtime generations. The latest accepted permission request controls rollback, so an older failed activation cannot restore trust over a newer revoke, approval, uninstall, or same-ID reinstall.
 
 ## Lifecycle Base Class
 

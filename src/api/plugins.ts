@@ -329,19 +329,14 @@ export function pluginRoutes(services: AppServices): Hono {
       return c.json({ success: false, error: "Cannot uninstall built-in extensions" }, 400);
     }
 
-    // Revoke trust before touching the filesystem. This advances the loader's
-    // permission transition generation, which must survive plugin removal.
-    await services.pluginLoader.revokePermissions(pluginId);
-
     const { PluginInstaller } = await import("../plugins/installer.js");
     const installer = new PluginInstaller(services.pluginConfig.directory, undefined, {
       maxCompressedBytes: services.pluginConfig.maxArchiveBytes,
     });
 
-    const result = await installer.uninstall(pluginId);
-    if (result.success) {
-      services.pluginLoader.remove(pluginId);
-    }
+    const result = await services.pluginLoader.uninstall(pluginId, () =>
+      installer.uninstall(pluginId),
+    );
     return c.json(result);
   });
 

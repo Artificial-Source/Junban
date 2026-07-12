@@ -298,23 +298,24 @@ export default class RollbackPlugin {
     ]);
   });
 
-  it("does not restore stale permissions after uninstall", async () => {
+  it("does not restore stale permissions after revoke and removal", async () => {
     const pluginId = "concurrent-uninstall-plugin";
     const { loader, testServices } = createLoaderWithServices(makeTmpPluginDir());
     const pendingLoad = deferred<void>();
     const loadError = new Error("older activation failed");
-    vi.spyOn(loader, "load").mockReturnValueOnce(pendingLoad.promise);
+    vi.spyOn(loader as any, "loadWithDependencyResolution").mockReturnValueOnce(
+      pendingLoad.promise,
+    );
     testServices.storage.setPluginPermissions(pluginId, ["task:read"]);
 
     const olderApproval = loader.approveAndLoad(pluginId, ["commands"]);
-    expect(testServices.storage.getPluginPermissions(pluginId)).toEqual(["commands"]);
-
-    await loader.revokePermissions(pluginId);
-    loader.remove(pluginId);
-    expect(testServices.storage.getPluginPermissions(pluginId)).toBeNull();
-
+    await Promise.resolve();
+    const revoke = loader.revokePermissions(pluginId);
     pendingLoad.reject(loadError);
+
     await expect(olderApproval).rejects.toBe(loadError);
+    await revoke;
+    loader.remove(pluginId);
     expect(testServices.storage.getPluginPermissions(pluginId)).toBeNull();
   });
 
@@ -337,24 +338,47 @@ export default class ConcurrentUninstallPlugin {
     const originalPlugin = await loader.discoverOne(pluginId);
     const pendingLoad = deferred<void>();
     const loadError = new Error("older activation failed");
-    vi.spyOn(loader, "load")
+    vi.spyOn(loader as any, "loadWithDependencyResolution")
       .mockReturnValueOnce(pendingLoad.promise)
       .mockResolvedValueOnce(undefined);
     testServices.storage.setPluginPermissions(pluginId, ["task:read"]);
 
     const olderApproval = loader.approveAndLoad(pluginId, ["commands"]);
-    expect(testServices.storage.getPluginPermissions(pluginId)).toEqual(["commands"]);
+    await Promise.resolve();
+    const uninstall = loader.uninstall(pluginId, async () => ({ success: true }));
+    pendingLoad.reject(loadError);
 
-    await loader.revokePermissions(pluginId);
-    loader.remove(pluginId);
+    await expect(olderApproval).rejects.toBe(loadError);
+    await uninstall;
     const reinstalledPlugin = await loader.discoverOne(pluginId);
     expect(reinstalledPlugin).not.toBe(originalPlugin);
     expect(testServices.storage.getPluginPermissions(pluginId)).toBeNull();
 
     await loader.approveAndLoad(pluginId, ["settings"]);
-    pendingLoad.reject(loadError);
-    await expect(olderApproval).rejects.toBe(loadError);
     expect(testServices.storage.getPluginPermissions(pluginId)).toEqual(["settings"]);
+  });
+
+  it("preserves the original approval when serialized permission changes both fail", async () => {
+    const pluginId = "concurrent-rollback-plugin";
+    const { loader, testServices } = createLoaderWithServices(makeTmpPluginDir());
+    const firstLoad = deferred<void>();
+    const firstError = new Error("first activation failed");
+    const secondError = new Error("second activation failed");
+    vi.spyOn(loader as any, "loadWithDependencyResolution")
+      .mockReturnValueOnce(firstLoad.promise)
+      .mockRejectedValueOnce(secondError);
+    testServices.storage.setPluginPermissions(pluginId, ["task:read"]);
+
+    const firstApproval = loader.approveAndLoad(pluginId, ["commands"]);
+    await Promise.resolve();
+    const secondApproval = loader.approveAndLoad(pluginId, ["settings"]);
+    firstLoad.reject(firstError);
+
+    await expect(firstApproval).rejects.toBe(firstError);
+    await expect(secondApproval).rejects.toBe(secondError);
+    expect(testServices.storage.getPluginPermissions(pluginId)).toEqual([
+      "task:read",
+    ]);
   });
 
   it("does not restore stale permissions over a newer changed approval", async () => {
@@ -362,16 +386,17 @@ export default class ConcurrentUninstallPlugin {
     const { loader, testServices } = createLoaderWithServices(makeTmpPluginDir());
     const pendingLoad = deferred<void>();
     const loadError = new Error("older activation failed");
-    vi.spyOn(loader, "load")
+    vi.spyOn(loader as any, "loadWithDependencyResolution")
       .mockReturnValueOnce(pendingLoad.promise)
       .mockResolvedValueOnce(undefined);
 
     const olderApproval = loader.approveAndLoad(pluginId, ["task:read"]);
-    await loader.approveAndLoad(pluginId, ["commands"]);
-    expect(testServices.storage.getPluginPermissions(pluginId)).toEqual(["commands"]);
-
+    await Promise.resolve();
+    const newerApproval = loader.approveAndLoad(pluginId, ["commands"]);
     pendingLoad.reject(loadError);
+
     await expect(olderApproval).rejects.toBe(loadError);
+    await newerApproval;
     expect(testServices.storage.getPluginPermissions(pluginId)).toEqual(["commands"]);
   });
 

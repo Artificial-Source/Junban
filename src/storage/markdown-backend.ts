@@ -1,7 +1,4 @@
-import fs from "node:fs";
-import path from "node:path";
 import { StorageError } from "../core/errors.js";
-import { recordDiagnostic } from "../utils/diagnostics.js";
 import { createLogger } from "../utils/logger.js";
 import type { MarkdownIndexes } from "./markdown/types.js";
 import type {
@@ -27,7 +24,13 @@ import type {
 import * as taskOps from "./markdown/task-ops.js";
 import * as projectOps from "./markdown/project-ops.js";
 import * as metadataOps from "./markdown/metadata-ops.js";
-import { prepareMarkdownStorage, writeMarkdownFile } from "./markdown/private-persistence.js";
+import { prepareMarkdownStorage } from "./markdown/private-persistence.js";
+import {
+  beginMarkdownTransaction,
+  commitMarkdownTransaction,
+  recoverMarkdownTransactions,
+  rollbackMarkdownTransaction,
+} from "./markdown/recovery.js";
 import {
   loadTags,
   loadProjects,
@@ -45,155 +48,6 @@ import {
 } from "./markdown/persistence.js";
 
 const logger = createLogger("storage-md");
-
-type RollbackArtifact = {
-  filePath: string;
-  name: string;
-  mtimeMs: number;
-};
-
-function cleanupRollbackArtifacts(artifacts: RollbackArtifact[], skipPath?: string): void {
-  for (const artifact of artifacts) {
-    if (artifact.filePath === skipPath) continue;
-    fs.rmSync(artifact.filePath, { recursive: true, force: true });
-  }
-}
-
-function recoverArtifact(
-  basePath: string,
-  artifacts: RollbackArtifact[],
-  candidate: RollbackArtifact,
-  description: string,
-): void {
-  logger.warn(`Recovering markdown storage from ${description}`, {
-    basePath,
-    artifact: candidate.filePath,
-    replacedLivePath: fs.existsSync(basePath),
-  });
-  recordDiagnostic("storage", `Recovering markdown storage from ${description}`, {
-    basePath,
-    artifact: candidate.filePath,
-    replacedLivePath: fs.existsSync(basePath),
-  });
-
-  const failedPath = `${basePath}.failed-recovery-${process.pid}-${Date.now()}`;
-  if (fs.existsSync(basePath)) {
-    fs.renameSync(basePath, failedPath);
-  }
-  fs.renameSync(candidate.filePath, basePath);
-
-  cleanupRollbackArtifacts(artifacts, candidate.filePath);
-  fs.rmSync(failedPath, { recursive: true, force: true });
-}
-
-function readTransactionMarker(markerPath: string): { hadBasePath?: boolean } | undefined {
-  try {
-    return JSON.parse(fs.readFileSync(markerPath, "utf-8")) as { hadBasePath?: boolean };
-  } catch {
-    return undefined;
-  }
-}
-
-function recoverRollbackArtifacts(basePath: string): void {
-  try {
-    const baseStats = fs.lstatSync(basePath);
-    if (baseStats.isSymbolicLink()) {
-      throw new StorageError(`refuse symbolic-link markdown storage root ${basePath}`);
-    }
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-  }
-
-  const parent = path.dirname(basePath);
-  const baseName = path.basename(basePath);
-  let parentStats: fs.Stats;
-  try {
-    parentStats = fs.lstatSync(parent);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
-    throw err;
-  }
-  if (parentStats.isSymbolicLink()) {
-    throw new StorageError(`refuse symbolic-link markdown storage parent ${parent}`);
-  }
-  if (!parentStats.isDirectory()) return;
-
-  const restorePrefix = `${baseName}.restore-`;
-  const rollbackPrefix = `${baseName}.rollback-`;
-  const failedPrefix = `${baseName}.failed-`;
-  const transactionPrefix = `${baseName}.transaction-`;
-
-  const artifacts = fs
-    .readdirSync(parent)
-    .filter(
-      (name) =>
-        name.startsWith(restorePrefix) ||
-        name.startsWith(rollbackPrefix) ||
-        name.startsWith(failedPrefix) ||
-        name.startsWith(transactionPrefix),
-    )
-    .map((name) => {
-      const filePath = path.join(parent, name);
-      const stats = fs.lstatSync(filePath);
-      if (stats.isSymbolicLink()) {
-        throw new StorageError(`refuse symbolic-link markdown recovery artifact ${filePath}`);
-      }
-      return { filePath, name, mtimeMs: stats.mtimeMs };
-    })
-    .sort((a, b) => b.mtimeMs - a.mtimeMs);
-
-  const transactionMarker = artifacts.find((artifact) =>
-    artifact.name.startsWith(transactionPrefix),
-  );
-  if (transactionMarker) {
-    const suffix = transactionMarker.name.slice(transactionPrefix.length);
-    const rollbackPath = path.join(parent, `${rollbackPrefix}${suffix}`);
-    const rollbackCandidate = artifacts.find((artifact) => artifact.filePath === rollbackPath);
-
-    if (rollbackCandidate) {
-      recoverArtifact(basePath, artifacts, rollbackCandidate, "in-progress transaction rollback");
-      return;
-    }
-
-    const marker = readTransactionMarker(transactionMarker.filePath);
-    if (marker?.hadBasePath !== false) {
-      logger.warn("Ignoring interrupted markdown transaction without rollback backup", {
-        basePath,
-        marker: transactionMarker.filePath,
-      });
-      recordDiagnostic(
-        "storage",
-        "Ignoring interrupted markdown transaction without rollback backup",
-        {
-          basePath,
-          marker: transactionMarker.filePath,
-        },
-      );
-      cleanupRollbackArtifacts(artifacts);
-      return;
-    }
-
-    logger.warn("Cleaning partial markdown storage from interrupted transaction", {
-      basePath,
-      marker: transactionMarker.filePath,
-    });
-    recordDiagnostic("storage", "Cleaning partial markdown storage from interrupted transaction", {
-      basePath,
-      marker: transactionMarker.filePath,
-    });
-    fs.rmSync(basePath, { recursive: true, force: true });
-    cleanupRollbackArtifacts(artifacts);
-    return;
-  }
-
-  const restoreCandidate = artifacts.find((artifact) => artifact.name.startsWith(restorePrefix));
-  if (restoreCandidate) {
-    recoverArtifact(basePath, artifacts, restoreCandidate, "restore artifact");
-    return;
-  }
-
-  cleanupRollbackArtifacts(artifacts);
-}
 
 /**
  * Markdown storage backend — stores tasks as .md files with YAML frontmatter.
@@ -227,7 +81,7 @@ export class MarkdownBackend implements IStorage {
   /** Scan directory tree, parse all files, build in-memory indexes. */
   initialize(): void {
     logger.info("Initializing markdown backend", { basePath: this.idx.basePath });
-    recoverRollbackArtifacts(this.idx.basePath);
+    recoverMarkdownTransactions(this.idx.basePath, this.idx.privateFiles);
     try {
       prepareMarkdownStorage(this.idx);
     } catch (err) {
@@ -570,47 +424,15 @@ export class MarkdownBackend implements IStorage {
 
   runInTransaction<T>(operation: () => T): T {
     const snapshot = structuredClone(this.idx) as MarkdownIndexes;
-    const basePath = this.idx.basePath;
-    const suffix = `${process.pid}-${Date.now()}`;
-    const backupPath = `${basePath}.rollback-${suffix}`;
-    const restorePath = `${basePath}.restore-${suffix}`;
-    const failedPath = `${basePath}.failed-${suffix}`;
-    const transactionMarkerPath = `${basePath}.transaction-${suffix}`;
-    const hadBasePath = fs.existsSync(basePath);
-
-    if (hadBasePath) {
-      fs.cpSync(basePath, backupPath, { recursive: true });
-    }
-    writeMarkdownFile(this.idx, transactionMarkerPath, JSON.stringify({ hadBasePath }));
+    const transaction = beginMarkdownTransaction(this.idx.basePath, this.idx.privateFiles);
 
     try {
       const result = operation();
-      fs.rmSync(transactionMarkerPath, { force: true });
-      if (hadBasePath) fs.rmSync(backupPath, { recursive: true, force: true });
+      commitMarkdownTransaction(transaction);
       return result;
     } catch (err) {
       this.idx = snapshot;
-      let restored = false;
-      try {
-        if (hadBasePath) {
-          // Prepare the full restore tree before moving the live tree aside; this
-          // avoids the previous delete-then-copy data-loss window.
-          fs.cpSync(backupPath, restorePath, { recursive: true });
-          if (fs.existsSync(basePath)) fs.renameSync(basePath, failedPath);
-          fs.renameSync(restorePath, basePath);
-          restored = true;
-        } else {
-          fs.rmSync(basePath, { recursive: true, force: true });
-          restored = true;
-        }
-      } finally {
-        if (restored) {
-          fs.rmSync(transactionMarkerPath, { force: true });
-          if (hadBasePath) fs.rmSync(backupPath, { recursive: true, force: true });
-          fs.rmSync(failedPath, { recursive: true, force: true });
-          fs.rmSync(restorePath, { recursive: true, force: true });
-        }
-      }
+      rollbackMarkdownTransaction(transaction, this.idx.privateFiles);
       throw err;
     }
   }

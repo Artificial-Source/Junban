@@ -84,7 +84,7 @@ An install request also requires `sha256`, exactly 64 hexadecimal characters for
 }
 ```
 
-Registry `sources.json` entries use the same `sha256` field whenever `downloadUrl` is present. Calculate it after producing/uploading the final archive and use an immutable versioned URL. The digest deliberately remains external to `manifest.json`: a value bundled inside the bytes being verified cannot be a pre-extraction trust anchor. Digest verification is not publisher authentication or a package signature.
+Registry `sources.json` now uses schema v2: its top-level `version` must be `2`, and every entry with `downloadUrl` must carry the same `sha256` field. Schema-v1 documents are rejected rather than treated as installable metadata. Calculate the digest after producing/uploading the final archive and use an immutable versioned URL. The digest deliberately remains external to `manifest.json`: a value bundled inside the bytes being verified cannot be a pre-extraction trust anchor. Digest verification is not publisher authentication or a package signature.
 
 ### Entry File
 

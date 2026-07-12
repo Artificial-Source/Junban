@@ -12,7 +12,6 @@ import path from "node:path";
 import { bootstrap } from "./bootstrap.js";
 import {
   isAllowedHostHeader,
-  isLocalDevSessionRequest,
   isLoopbackAddress,
   isLoopbackHost,
   validateApiExposure,
@@ -31,13 +30,7 @@ import { settingsRoutes } from "./api/settings.js";
 import { statsRoutes } from "./api/stats.js";
 import { pluginRoutes } from "./api/plugins.js";
 import { aiRoutes } from "./api/ai.js";
-import {
-  createLocalApiSessionCookie,
-  createRuntimeApiToken,
-  getPublicAuthMode,
-  hasValidApiToken as hasMatchingApiToken,
-  LOCAL_API_SESSION_PATH,
-} from "./api/local-auth.js";
+import { hasValidApiToken as hasMatchingApiToken } from "./api/local-auth.js";
 import { voiceRoutes } from "./api/voice.js";
 import { isTestResetAllowed, testResetRoutes } from "./api/test-reset.js";
 
@@ -53,7 +46,7 @@ try {
 
 const API_HOST = env.API_HOST;
 const API_PORT = env.API_PORT;
-const API_RUNTIME_TOKEN = createRuntimeApiToken(env.API_TOKEN, env.API_LOCAL_DEV_SESSION);
+const API_TOKEN = env.API_TOKEN;
 const FRONTEND_ROOT = path.resolve(env.FRONTEND_DIST_PATH);
 const DEFAULT_BODY_LIMIT_BYTES = 10 * 1024 * 1024;
 const VOICE_BODY_LIMIT_BYTES = 25 * 1024 * 1024;
@@ -111,30 +104,13 @@ function hasValidApiToken(c: Context): boolean {
     {
       authorization: c.req.header("Authorization"),
       "x-junban-token": c.req.header("x-junban-token"),
-      cookie: c.req.header("Cookie"),
     },
-    API_RUNTIME_TOKEN,
+    API_TOKEN,
   );
 }
 
-function canBootstrapRuntimeSession(c: Context): boolean {
-  if (!env.API_LOCAL_DEV_SESSION || env.API_TOKEN || !API_RUNTIME_TOKEN) return false;
-  return isLocalDevSessionRequest({
-    remoteAddress: getRequestRemoteAddress(c),
-    host: c.req.header("Host"),
-    origin: c.req.header("Origin"),
-    headers: c.req.raw.headers,
-  });
-}
-
-function setRuntimeSessionCookie(c: Context): boolean {
-  if (!canBootstrapRuntimeSession(c) || !API_RUNTIME_TOKEN) return false;
-  c.header("Set-Cookie", createLocalApiSessionCookie(API_RUNTIME_TOKEN));
-  return true;
-}
-
 function isAuthExemptPath(pathName: string): boolean {
-  return pathName === "/api/health" || pathName === LOCAL_API_SESSION_PATH;
+  return pathName === "/api/health";
 }
 
 function getRequestRemoteAddress(c: Context): string | undefined {
@@ -352,25 +328,6 @@ app.onError((err, c) => {
   // Only expose specific error messages for client errors; hide internal details for 500s
   const clientMessage = status >= 500 ? "Internal server error" : message;
   return c.json({ error: clientMessage }, status);
-});
-
-app.get(LOCAL_API_SESSION_PATH, (c) => {
-  if (!env.API_TOKEN && !setRuntimeSessionCookie(c)) {
-    return c.json(
-      {
-        error: env.API_LOCAL_DEV_SESSION
-          ? "Local development session bootstrap requires a direct loopback request"
-          : "Local development session bootstrap is disabled",
-      },
-      403,
-    );
-  }
-
-  return c.json({
-    authMode: getPublicAuthMode(env.API_TOKEN, env.API_LOCAL_DEV_SESSION),
-    token: null,
-    credential: env.API_TOKEN ? "configured-token" : "http-only-cookie",
-  });
 });
 
 // POST /api/test-reset — restore canonical state for E2E tests only.

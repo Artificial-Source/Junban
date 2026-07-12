@@ -1,14 +1,10 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ViteDevServer } from "vite";
-import { isAllowedHostHeader, isLoopbackAddress } from "../src/config/api-exposure.js";
+import { isAllowedHostHeader } from "../src/config/api-exposure.js";
 import type { Env } from "../src/config/env.js";
-import {
-  createLocalApiSessionCookie,
-  createRuntimeApiToken,
-  getPublicAuthMode,
-  hasValidApiToken,
-  LOCAL_API_SESSION_PATH,
-} from "../src/api/local-auth.js";
+import { hasValidApiToken } from "../src/api/local-auth.js";
+
+const REMOVED_LOCAL_SESSION_PATH = "/api/session-token";
 
 function sendJson(
   res: ServerResponse,
@@ -37,16 +33,10 @@ function isApiPath(pathname: string): boolean {
   return pathname === "/api" || pathname.startsWith("/api/");
 }
 
-function isAuthExemptPath(pathname: string): boolean {
-  return pathname === "/api/health" || pathname === LOCAL_API_SESSION_PATH;
-}
-
 export function registerApiSecurityMiddleware(
   server: ViteDevServer,
   env: Pick<Env, "API_HOST" | "API_ALLOWED_HOSTS" | "API_ALLOWED_ORIGINS" | "API_TOKEN">,
 ): void {
-  const runtimeToken = createRuntimeApiToken(env.API_TOKEN);
-
   server.middlewares.use((req, res, next) => {
     const pathname = getPathname(req);
     if (!isApiPath(pathname)) return next();
@@ -57,34 +47,16 @@ export function registerApiSecurityMiddleware(
       return;
     }
 
-    if (!env.API_TOKEN && !isLoopbackAddress(req.socket?.remoteAddress)) {
-      sendJson(res, 403, { error: "API_TOKEN is required for non-loopback dev API access" });
+    if (req.method === "OPTIONS" || pathname === "/api/health") return next();
+
+    if (!hasValidApiToken(req.headers, env.API_TOKEN)) {
+      sendJson(res, 401, { error: "Unauthorized" }, { "WWW-Authenticate": "Bearer" });
       return;
     }
 
-    if (pathname === LOCAL_API_SESSION_PATH && req.method === "GET") {
-      sendJson(
-        res,
-        200,
-        {
-          authMode: getPublicAuthMode(env.API_TOKEN),
-          token: null,
-          credential: env.API_TOKEN ? "configured-token" : "http-only-cookie",
-        },
-        env.API_TOKEN ? {} : { "Set-Cookie": createLocalApiSessionCookie(runtimeToken) },
-      );
-      return;
-    }
-
-    if (req.method === "OPTIONS" || isAuthExemptPath(pathname)) return next();
-
-    if (!hasValidApiToken(req.headers, runtimeToken)) {
-      sendJson(
-        res,
-        401,
-        { error: "Unauthorized" },
-        env.API_TOKEN ? {} : { "Set-Cookie": createLocalApiSessionCookie(runtimeToken) },
-      );
+    // Keep the removed bootstrap path from falling through to Vite's HTML fallback.
+    if (pathname === REMOVED_LOCAL_SESSION_PATH) {
+      sendJson(res, 404, { error: "Not found" });
       return;
     }
 

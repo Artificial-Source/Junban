@@ -34,7 +34,8 @@
   },
   "scripts": {
     "dev": "node scripts/run-with-profile.mjs dev vite",
-    "dev:full": "concurrently --kill-others \"node scripts/run-with-profile.mjs dev API_LOCAL_DEV_SESSION=true node --import tsx src/server.ts\" \"node scripts/run-with-profile.mjs dev VITE_USE_BACKEND=true vite\"",
+    "dev:full": "concurrently --kill-others \"node scripts/run-with-profile.mjs dev node --import tsx src/server.ts\" \"node scripts/run-with-profile.mjs dev VITE_USE_BACKEND=true vite\"",
+    "dev:tauri": "node scripts/run-with-profile.mjs dev VITE_TAURI_DEV=true pnpm dev:full",
     "dev:lan": "concurrently --kill-others \"node scripts/run-with-profile.mjs dev API_HOST=0.0.0.0 node --import tsx src/server.ts\" \"node scripts/run-with-profile.mjs dev VITE_USE_BACKEND=true vite --host 0.0.0.0\"",
     "server": "node scripts/run-with-profile.mjs dev node --import tsx src/server.ts",
     "server:lan": "node scripts/run-with-profile.mjs dev API_HOST=0.0.0.0 node --import tsx src/server.ts",
@@ -65,7 +66,7 @@
     "check": "pnpm lint && pnpm format:check && pnpm docs:check && pnpm workflow:check && pnpm typecheck && pnpm test",
     "check:ci": "pnpm check && pnpm test:coverage && pnpm test:e2e:smoke && pnpm audit --prod --audit-level low && pnpm audit --audit-level low && pnpm build",
     "check:full": "pnpm check:ci && pnpm test:perf",
-    "tauri:dev": "node scripts/run-with-profile.mjs dev tauri dev",
+    "tauri:dev": "node scripts/run-with-profile.mjs dev tauri dev --config src-tauri/tauri.dev.conf.json",
     "tauri:build": "tauri build",
     "release:prepare": "tsx scripts/prepare-release.ts",
     "release:tag": "git tag -a v$(node -p \"require('./package.json').version\") -m \"v$(node -p \"require('./package.json').version\")\" && git push origin v$(node -p \"require('./package.json').version\")",

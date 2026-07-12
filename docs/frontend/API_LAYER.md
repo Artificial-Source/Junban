@@ -9,9 +9,9 @@
 The API layer provides a unified interface for the React frontend to interact with backend services. Calls run through one of two paths:
 
 1. **Fetch mode** (browser/source-run default) -- makes HTTP `fetch` calls to `/api/*`, a per-device remote server URL, `VITE_API_URL`, the Hono server, or Vite's inline API plugin/proxy depending on the runtime.
-2. **Direct-services mode** -- packaged Tauri builds always call lazy-loaded `bootstrapWeb` services in-process.
+2. **Direct-services mode** -- production packaged Tauri builds always call lazy-loaded `bootstrapWeb` services in-process.
 
-The mode is determined by `useDirectServices()` from `helpers.ts`. Browser/source-run builds can select fetch mode through a stored remote server URL, `VITE_USE_BACKEND=true`, or `VITE_API_URL`. Packaged Tauri intentionally ignores those renderer settings and stays on direct services, keeping arbitrary Remote Server clients browser/source-run-only instead of weakening desktop CSP or granting broad native network access.
+The mode is determined by `useDirectServices()` from `helpers.ts`. Browser/source-run builds can select fetch mode through a stored remote server URL, `VITE_USE_BACKEND=true`, or `VITE_API_URL`. Production packaged Tauri intentionally ignores those renderer settings and stays on direct services, keeping its CSP narrow. `pnpm tauri:dev` is a source-development exception: it sets `VITE_TAURI_DEV=true`, preserves `VITE_USE_BACKEND=true`, and uses the isolated dev Hono profile rather than installed AppData.
 
 In default `pnpm dev` mode, Vite handles `/api/*` through `vite-api-plugin.ts`, which registers handlers from `vite-api-routes/`. When `VITE_USE_BACKEND=true`, the plugin is skipped and Vite proxies `/api` to the standalone Hono server instead. Treat `vite-api-routes/` as the development transport counterpart to `src/api/`; contract-sensitive route changes should keep Hono, Vite inline, and direct-services behavior aligned.
 
@@ -61,15 +61,15 @@ vite-api-routes/     -- Inline /api route handlers used when VITE_USE_BACKEND is
   - `normalizeApiBase(value): string` -- trims and normalizes server URLs, adding `/api` only for root server URLs
   - `getRemoteApiConfig(): RemoteApiConfig` -- reads the per-device remote API URL/token
   - `setRemoteApiConfig(config): void` -- writes or clears the per-device remote API URL/token
-  - `useDirectServices(): boolean` -- selects lazy in-process services for packaged Tauri without an external backend
-  - `BASE: string` -- base URL for REST API (stored remote API URL, `VITE_API_URL`, Tauri sidecar URL, or `"/api"`)
+  - `useDirectServices(): boolean` -- selects lazy in-process services for production packaged Tauri; Tauri dev stays on the HTTP backend
+  - `BASE: string` -- base URL for REST API (stored remote API URL, `VITE_API_URL`, or `"/api"`)
   - `buildApiUrl(path, params?)` -- builds an API URL with optional query params
   - `handleResponse<T>(res: Response): Promise<T>` -- parses JSON response, throws `ApiError` on HTTP error
   - `handleVoidResponse(res: Response): Promise<void>` -- checks for HTTP error without parsing a success body and throws `ApiError` on failure
   - `apiFetch(input, init?)` -- wraps `fetch` and attaches the configured bearer token only for requests under `BASE`
   - `testRemoteApiConnection(url, token): Promise<void>` -- validates a remote server by calling `/settings/storage` with the configured token
 
-- **Notes:** Fetch-mode API modules should call `apiFetch()` instead of raw `fetch()` so `API_TOKEN`-protected Remote Server hosts work consistently. `apiFetch()`, `handleResponse()`, and `handleVoidResponse()` record fetch/network and HTTP failures to the saved diagnostics log before rethrowing. Logged request/response URLs use the shared sanitizer and omit userinfo, query, and fragment values. `handleResponse()` and `handleVoidResponse()` preserve HTTP status, structured validation `details`, and headers such as `Retry-After` through `ApiError`. Runtime remote server settings are per browser/device and require a reload because `BASE` is computed when the API modules load. `pnpm share:client` may write `VITE_API_URL` for source-run clients, but tokens stay in Settings > Data/localStorage; `VITE_API_TOKEN` must not be used for Remote Server mode because it is embedded in bundles.
+- **Notes:** Fetch-mode API modules should call `apiFetch()` instead of raw `fetch()` so `API_TOKEN`-protected hosts work consistently. `apiFetch()`, `handleResponse()`, and `handleVoidResponse()` record fetch/network and HTTP failures to the saved diagnostics log before rethrowing. Logged request/response URLs use the shared sanitizer and omit userinfo, query, and fragment values. `handleResponse()` and `handleVoidResponse()` preserve HTTP status, structured validation `details`, and headers such as `Retry-After` through `ApiError`. Runtime server settings are per browser/device and require a reload because `BASE` is computed when the API modules load. `pnpm share:client` may write `VITE_API_URL` for source-run clients, but tokens stay in Settings > Data/localStorage; client-side `VITE_API_TOKEN` support has been removed.
 
 ---
 
@@ -465,6 +465,6 @@ interface ModelDiscoveryInfo {
 
 ## 9+ remediation notes
 
-- `apiFetch()` attaches configured remote/API tokens when available. In Vite inline development, and in standalone `dev:full` where repository scripts explicitly enable `API_LOCAL_DEV_SESSION`, local loopback auth is bootstrapped by calling `/api/session-token` with credentials included after a 401. Normal standalone operation without `API_TOKEN` keeps that bootstrap disabled. The enabled session endpoint sets an HttpOnly SameSite cookie and returns only metadata, never the generated bearer token body.
+- `apiFetch()` attaches only an operator-entered remote/API token. It does not retry 401 responses through `/api/session-token`, accept a runtime cookie, or read `VITE_API_TOKEN`; the removed network bootstrap cannot authorize mutations through Hono, Vite inline middleware, or a reverse proxy.
 - Community-plugin mode is toggled through `POST /api/plugins/community-mode`, not the generic settings API. Plugin install, community-plugin enablement, and permission-approval requests include `localConfirmation: "trusted-local-plugin"` as a user-acknowledgement workflow marker; it is not a security boundary beyond local API authentication.
 - Direct-services AI configuration validates provider, model, auth type, tokens, and base URLs before mutating encrypted settings so invalid payloads cannot partially clear or rewrite existing secrets.

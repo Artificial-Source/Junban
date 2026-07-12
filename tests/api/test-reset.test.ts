@@ -79,8 +79,11 @@ describe("test reset contract", () => {
     vi.stubEnv("E2E_MODE", "false");
     expect(isTestResetAllowed()).toBe(false);
 
-    vi.stubEnv("E2E_MODE", "true");
+    vi.stubEnv("E2E_MODE", " TrUe ");
     expect(isTestResetAllowed()).toBe(true);
+
+    vi.stubEnv("E2E_MODE", "yes");
+    expect(() => isTestResetAllowed()).toThrow(/E2E_MODE/);
   });
 
   it("rejects non-loopback Hono requests before resetting state", async () => {

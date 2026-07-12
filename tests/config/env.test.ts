@@ -22,8 +22,7 @@ describe("loadEnv", () => {
     expect(env.JUNBAN_MARKDOWN_PRIVATE).toBe(true);
     expect(env.LOG_LEVEL).toBe("info");
     expect(env.PORT).toBe(5173);
-    expect(env.API_LOCAL_DEV_SESSION).toBe(false);
-    expect(env.API_ALLOW_UNAUTHENTICATED_LAN).toBe(false);
+    expect(env.API_SERVE_FRONTEND).toBe(false);
     expect(env.DEFAULT_THEME).toBe("light");
     expect(env.NLP_LOCALE).toBe("en");
     expect(env.PLUGIN_DIR).toBe("./plugins/");
@@ -78,10 +77,24 @@ describe("loadEnv", () => {
     expect(loadEnv().STORAGE_MODE).toBe("markdown");
   });
 
-  it("allows an explicit shared-vault Markdown permissions override", () => {
-    process.env.JUNBAN_MARKDOWN_PRIVATE = "false";
-    expect(loadEnv().JUNBAN_MARKDOWN_PRIVATE).toBe(false);
+  it("trim/case-normalizes documented boolean values", () => {
+    process.env.JUNBAN_MARKDOWN_PRIVATE = " FALSE ";
+    process.env.API_SERVE_FRONTEND = " TrUe ";
+    process.env.PLUGIN_SANDBOX = " false ";
+
+    const env = loadEnv();
+    expect(env.JUNBAN_MARKDOWN_PRIVATE).toBe(false);
+    expect(env.API_SERVE_FRONTEND).toBe(true);
+    expect(env.PLUGIN_SANDBOX).toBe(false);
   });
+
+  it.each(["1", "0", "yes", "no", "enabled", "", "not-a-boolean"])(
+    "rejects undocumented security boolean value %j",
+    (value) => {
+      process.env.API_SERVE_FRONTEND = value;
+      expect(() => loadEnv()).toThrow(/API_SERVE_FRONTEND/);
+    },
+  );
 
   it("rejects empty MARKDOWN_PATH", () => {
     process.env.MARKDOWN_PATH = "";
@@ -113,22 +126,6 @@ describe("loadEnv", () => {
     expect(loadEnv().PORT).toBe(3000);
   });
 
-  it("coerces API_LOCAL_DEV_SESSION to boolean", () => {
-    process.env.API_LOCAL_DEV_SESSION = "true";
-    expect(loadEnv().API_LOCAL_DEV_SESSION).toBe(true);
-
-    process.env.API_LOCAL_DEV_SESSION = "0";
-    expect(loadEnv().API_LOCAL_DEV_SESSION).toBe(false);
-  });
-
-  it("coerces API_ALLOW_UNAUTHENTICATED_LAN to boolean", () => {
-    process.env.API_ALLOW_UNAUTHENTICATED_LAN = "true";
-    expect(loadEnv().API_ALLOW_UNAUTHENTICATED_LAN).toBe(true);
-
-    process.env.API_ALLOW_UNAUTHENTICATED_LAN = "0";
-    expect(loadEnv().API_ALLOW_UNAUTHENTICATED_LAN).toBe(false);
-  });
-
   it("reads DEFAULT_THEME", () => {
     process.env.DEFAULT_THEME = "dark";
     expect(loadEnv().DEFAULT_THEME).toBe("dark");
@@ -139,9 +136,13 @@ describe("loadEnv", () => {
     expect(() => loadEnv()).toThrow();
   });
 
-  it("coerces PLUGIN_SANDBOX to boolean", () => {
-    process.env.PLUGIN_SANDBOX = "false";
-    expect(loadEnv().PLUGIN_SANDBOX).toBe(false);
+  it("rejects malformed private-storage and plugin-runtime booleans", () => {
+    process.env.JUNBAN_MARKDOWN_PRIVATE = "off";
+    expect(() => loadEnv()).toThrow(/JUNBAN_MARKDOWN_PRIVATE/);
+
+    delete process.env.JUNBAN_MARKDOWN_PRIVATE;
+    process.env.PLUGIN_SANDBOX = "truthy";
+    expect(() => loadEnv()).toThrow(/PLUGIN_SANDBOX/);
   });
 
   it("reads optional PLUGIN_REGISTRY_URL", () => {

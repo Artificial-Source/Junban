@@ -1,12 +1,15 @@
 import { Hono, type Context } from "hono";
 import type { AppServices } from "../bootstrap.js";
+import { parseBooleanEnv } from "../config/env.js";
 import { WRITABLE_SETTING_KEYS } from "../core/settings-policy.js";
 
 const PLUGIN_PERMISSION_PREFIX = "plugin_permissions:";
 const E2E_DEDICATED_SETTING_KEYS = new Set(["community_plugins_enabled"]);
 
 export function isTestResetAllowed(): boolean {
-  return process.env.NODE_ENV === "test" || process.env.E2E_MODE === "true";
+  return (
+    process.env.NODE_ENV === "test" || parseBooleanEnv(process.env.E2E_MODE, "E2E_MODE", false)
+  );
 }
 
 /**

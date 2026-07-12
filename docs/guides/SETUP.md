@@ -50,7 +50,7 @@ This repository is pnpm-first. Use `pnpm`, `pnpm exec`, and `pnpm dlx` for local
 cp .env.example .env
 ```
 
-The defaults work out of the box. Edit `.env` if you want to change:
+The defaults work for local storage and packaged desktop use. Source-run HTTP development additionally needs an explicit `API_TOKEN` as described below. Edit `.env` if you want to change:
 
 - `JUNBAN_PROFILE` — storage profile (`daily` by default; repo dev commands use `dev` automatically)
 - `DB_PATH` — where the SQLite database is stored (default: `./data/junban.db`)
@@ -58,8 +58,7 @@ The defaults work out of the box. Edit `.env` if you want to change:
 - `JUNBAN_MARKDOWN_PRIVATE` — keep the default `true` for private Markdown files; set `false` only when an intentionally shared vault has an external umask/ACL policy
 - `LOG_LEVEL` — `debug`, `info`, `warn`, `error`
 - `API_HOST` / `API_PORT` — standalone API bind address and port for server-backed use
-- `API_TOKEN` — bearer token for standalone/self-hosted API access; without it, standalone operation cannot access protected routes unless the repository's explicit local-development session mode is active
-- `API_LOCAL_DEV_SESSION` — development-only standalone cookie bootstrap; leave unset because `pnpm dev:full` and E2E scripts opt in explicitly
+- `API_TOKEN` — explicit bearer token required for protected standalone and Vite-inline API access; Junban never derives or issues one from a network request
 - `JUNBAN_SECRET_KEY` / `JUNBAN_SECRET_KEY_FILE` — optional protected key material for `enc:v2` AI credential encryption
 - `API_ALLOWED_ORIGINS` — comma-separated browser origins allowed to call the API directly
 - `API_ALLOWED_HOSTS` — comma-separated Host header names allowed for LAN/Tailnet/reverse-proxy access
@@ -68,7 +67,10 @@ Repo-run development commands automatically use the `dev` profile, which keeps l
 
 - `pnpm dev:full`, `pnpm server`, `pnpm db:migrate`, `pnpm cli`, `pnpm mcp`, and `pnpm tauri:dev` use `./data/dev/junban.db`
 - `STORAGE_MODE=markdown` in those same commands uses `./tasks/dev/`
-- Packaged desktop builds still store data in Tauri AppData
+- Production packaged desktop builds still store data in Tauri AppData
+- `pnpm tauri:dev` deliberately uses the dev Hono backend/profile rather than installed AppData
+
+Boolean environment variables accept only `true` or `false` after trimming and case normalization. Values such as `1`, `0`, `yes`, and empty strings are rejected so malformed security configuration fails closed.
 
 ### 4. Set Up the Database
 
@@ -80,11 +82,14 @@ This privately creates the SQLite directory/database and runs all migrations for
 
 ### 5. Run the Dev Server
 
+Protected development APIs also require an operator-chosen token. Generate one in your shell, keep that shell open, and start Vite:
+
 ```bash
+export API_TOKEN="$(node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('hex'))")"
 pnpm dev
 ```
 
-The app is now running at `http://localhost:5173` with hot module replacement (HMR).
+The app is now running at `http://localhost:5173` with hot module replacement (HMR). Open **Settings > Data > Server Connection**, choose **Remote server**, enter `http://localhost:5173` and the value of `API_TOKEN`, save, and reload. The same operator-entry step applies to `pnpm dev:full` and `pnpm tauri:dev`; those commands use the standalone Hono backend. `API_TOKEN` is a server-process variable and is not embedded in Vite client assets.
 
 ### 6. Remote Server Mode For Trusted Devices
 
@@ -98,7 +103,7 @@ pnpm build
 pnpm share:host:start
 ```
 
-`pnpm share:host` writes `.env.remote-server.local`, which is ignored by git, generates or reuses a long `API_TOKEN`, sets `API_HOST=0.0.0.0`, configures `API_ALLOWED_HOSTS`, and defaults to `API_SERVE_FRONTEND=true` so the API and built frontend can share one port. The helper creates or repairs this generated config as `0600` on POSIX and refuses a symlink target. It refuses frontend-serving setup when `VITE_API_TOKEN` is present in the shell or repo env files; remove that build-time token before `pnpm build`, then rebuild so no full-admin token is embedded in static assets. Use `--profile dev` for development data instead of the default `daily` profile, `--origin <origin>` when a separate browser frontend origin must call the API, `--no-serve-frontend` for API-only hosting, and `--reset-token` to rotate the shared token.
+`pnpm share:host` writes `.env.remote-server.local`, which is ignored by git, generates or reuses a long `API_TOKEN`, sets `API_HOST=0.0.0.0`, configures `API_ALLOWED_HOSTS`, and defaults to `API_SERVE_FRONTEND=true` so the API and built frontend can share one port. The helper creates or repairs this generated config as `0600` on POSIX and refuses a symlink target. It rejects legacy `VITE_API_TOKEN` configuration; remove that old build-time variable and rebuild so no previously embedded full-admin token remains in static assets. Use `--profile dev` for development data instead of the default `daily` profile, `--origin <origin>` when a separate browser frontend origin must call the API, `--no-serve-frontend` for API-only hosting, and `--reset-token` to rotate the shared token.
 
 Source-run client setup on another development machine:
 
@@ -107,7 +112,7 @@ pnpm share:client -- --url http://<tailnet-name-or-lan-ip>:4822
 pnpm dev
 ```
 
-`pnpm share:client` writes only `VITE_API_URL` and `VITE_USE_BACKEND=true` to `.env.local`. It does not write `VITE_API_TOKEN`. After the source-run browser app loads, open Settings > Data > Server Connection and paste the access token printed by the host script. Arbitrary Remote Server client configuration is browser/source-run-only; packaged Tauri builds intentionally stay local-only rather than granting broad renderer network access.
+`pnpm share:client` writes only `VITE_API_URL` and `VITE_USE_BACKEND=true` to `.env.local`. It never writes a token. After the source-run browser app loads, open Settings > Data > Server Connection and paste the access token printed by the host script. Production packaged Tauri releases intentionally hide and ignore Remote Server configuration so their CSP stays narrow. `pnpm tauri:dev` is a source-development workflow: it preserves `VITE_USE_BACKEND=true`, uses `./data/dev/junban.db`, and permits operator-entered server credentials instead of opening installed AppData.
 
 For one-port hosting, open `http://<tailnet-name-or-lan-ip>:4822`. For Tailscale, use the host's Tailnet IP or MagicDNS name. For a separate frontend origin, set `API_ALLOWED_ORIGINS` to that exact origin, for example `http://192.168.1.20:5173` or `http://junban.tailnet.ts.net:5173`. If clients reach the API with a LAN IP, MagicDNS name, or reverse-proxy hostname, that host must appear in `API_ALLOWED_HOSTS` so Host validation can distinguish expected private access from DNS-rebinding attempts.
 
@@ -117,9 +122,8 @@ Security model:
 
 - Prefer Tailscale, WireGuard, or private HTTPS. Plain HTTP on a LAN exposes task data and the bearer token to that network.
 - Treat the shared `API_TOKEN` as full administrator access, including plugin/admin API actions. Anyone with the token can read and modify Junban data.
-- Do not set `VITE_API_TOKEN` for Remote Server mode. Vite embeds it in frontend bundles, and static assets served by `API_SERVE_FRONTEND=true` are not authenticated. If it was ever set, remove it and run `pnpm build` again before serving the frontend.
-- `API_LOCAL_DEV_SESSION` is not a reverse-proxy authentication mode. It only works with the `dev` profile on a loopback bind and issues a cookie only to direct loopback requests with a loopback Host/origin and no `Forwarded`, `X-Forwarded-*`, or `X-Real-IP` headers.
-- `API_ALLOW_UNAUTHENTICATED_LAN=true` is retained only as a legacy environment knob and does not bypass authentication.
+- `VITE_API_TOKEN` is no longer a supported client configuration. If it was ever set, remove it and run `pnpm build` again before serving the frontend.
+- `/api/session-token`, `API_LOCAL_DEV_SESSION`, and `API_ALLOW_UNAUTHENTICATED_LAN` were removed. Socket addresses, Host/origin values, and forwarding headers never establish local-user identity or mint credentials.
 - Do not expose `API_HOST=0.0.0.0` to the public internet without HTTPS, an `API_TOKEN`, and a reverse proxy or firewall policy.
 
 ### 7. Create Your First Task
@@ -166,10 +170,10 @@ pnpm cli delete <task-id>
 `package.json` is the canonical script list. This annotated list mirrors the common development and verification commands used in this repository:
 
 ```bash
-pnpm dev             # Start browser dev server under the isolated dev profile
-pnpm dev:full        # Start API + Vite on localhost with explicit dev-session bootstrap
+pnpm dev             # Start token-protected inline API + Vite under the dev profile
+pnpm dev:full        # Start token-protected Hono API + Vite on localhost
 pnpm dev:lan         # Start standalone API plus Vite frontend on LAN interfaces
-pnpm server          # Start standalone API on localhost (set API_TOKEN for protected routes)
+pnpm server          # Start standalone API on localhost (API_TOKEN protects routes)
 pnpm server:lan      # Start standalone API on LAN interfaces
 pnpm share:host      # Write Remote Server host env with API_TOKEN and allowed hosts
 pnpm share:host:start  # Start the configured one-port Remote Server host

@@ -6,16 +6,27 @@ export { isTauri };
 
 const REMOTE_API_URL_KEY = "junban.remoteApiUrl";
 const REMOTE_API_TOKEN_KEY = "junban.remoteApiToken";
-const LOCAL_API_SESSION_PATH = "session-token";
 
 export interface RemoteApiConfig {
   url: string;
   token: string;
 }
 
-/** Packaged Tauri intentionally remains local-only; Remote Server is source/browser-only. */
+function getClientBoolean(value: string | undefined, name: string): boolean {
+  if (value === undefined) return false;
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "true") return true;
+  if (normalized === "false") return false;
+  throw new Error(`${name} must be either "true" or "false".`);
+}
+
+function isPackagedTauriRuntime(): boolean {
+  return isTauri() && !getClientBoolean(import.meta.env?.VITE_TAURI_DEV, "VITE_TAURI_DEV");
+}
+
+/** Production packaged Tauri remains local-only; source/browser/Tauri dev can use HTTP. */
 export function supportsRemoteApiConfiguration(): boolean {
-  return !isTauri();
+  return !isPackagedTauriRuntime();
 }
 
 function getLocalStorage(): Storage | null {
@@ -86,20 +97,7 @@ function getApiToken(): string | null {
   if (!supportsRemoteApiConfiguration()) return null;
 
   const remoteToken = getRemoteApiConfig().token;
-  if (remoteToken) return remoteToken;
-  return import.meta.env?.VITE_API_TOKEN || null;
-}
-
-let runtimeApiSessionPromise: Promise<boolean> | null = null;
-
-async function ensureRuntimeApiSession(forceRefresh = false): Promise<boolean> {
-  if (forceRefresh) runtimeApiSessionPromise = null;
-  runtimeApiSessionPromise ??= (async () => {
-    const res = await fetch(buildApiUrl(LOCAL_API_SESSION_PATH), { credentials: "include" });
-    return res.ok;
-  })();
-
-  return runtimeApiSessionPromise;
+  return remoteToken || null;
 }
 
 function withBearerToken(init: RequestInit | undefined, token: string): RequestInit {
@@ -112,19 +110,17 @@ function withBearerToken(init: RequestInit | undefined, token: string): RequestI
 
 /**
  * Whether the frontend should use direct in-process service calls (WASM SQLite).
- * Returns true in packaged Tauri mode when no backend server is configured.
- *
- * When `VITE_USE_BACKEND=true` (set automatically by `pnpm dev:full` and Tauri
- * dev mode), or when `VITE_API_URL` is set, API calls go through fetch to the
- * backend server instead.
+ * Production packaged Tauri always uses direct services. Source/browser and
+ * Tauri development use fetch mode; `VITE_USE_BACKEND=true` selects the Hono
+ * server instead of Vite's inline API middleware.
  */
 export function useDirectServices(): boolean {
-  // Packaged builds are intentionally local-only and never honor arbitrary
-  // renderer-configured network endpoints.
-  if (isTauri()) return true;
+  // Production packaged builds are intentionally local-only and never honor
+  // renderer-configured network endpoints. Tauri dev follows normal fetch mode.
+  if (isPackagedTauriRuntime()) return true;
   // If explicitly told to use the backend server, never use direct services
   if (getConfiguredApiBase()) return false;
-  if (import.meta.env?.VITE_USE_BACKEND === "true") return false;
+  if (getClientBoolean(import.meta.env?.VITE_USE_BACKEND, "VITE_USE_BACKEND")) return false;
   // In plain browser dev (pnpm dev), use Vite's inline apiPlugin (fetch to /api)
   return false;
 }
@@ -137,7 +133,7 @@ export function useDirectServices(): boolean {
  * - Otherwise: `/api` (relative, handled by Vite proxy or inline apiPlugin)
  */
 export const BASE: string = (() => {
-  if (isTauri()) return "/api";
+  if (isPackagedTauriRuntime()) return "/api";
   const configuredBase = getConfiguredApiBase();
   if (configuredBase) return configuredBase;
   return "/api";
@@ -196,16 +192,6 @@ function shouldAttachApiToken(input: RequestInfo | URL): boolean {
   }
 }
 
-function needsExplicitCookieCredentials(input: RequestInfo | URL): boolean {
-  try {
-    const origin = getCurrentOrigin();
-    const requestUrl = new URL(getUrlString(input), origin);
-    return requestUrl.origin !== origin;
-  } catch {
-    return false;
-  }
-}
-
 export async function handleResponse<T>(res: Response): Promise<T> {
   if (!res.ok) {
     const error = await createApiError(res);
@@ -249,23 +235,8 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     }
 
     const configuredToken = getApiToken();
-    if (configuredToken) {
-      return await fetch(input, withBearerToken(init, configuredToken));
-    }
-
-    const cookieInit = needsExplicitCookieCredentials(input)
-      ? ({
-          ...init,
-          credentials: init?.credentials ?? "include",
-        } satisfies RequestInit)
-      : init;
-    const firstResponse = await (cookieInit ? fetch(input, cookieInit) : fetch(input));
-    if (firstResponse.status !== 401) return firstResponse;
-
-    const sessionReady = await ensureRuntimeApiSession(true);
-    if (!sessionReady) return firstResponse;
-
-    return await (cookieInit ? fetch(input, cookieInit) : fetch(input));
+    const requestInit = configuredToken ? withBearerToken(init, configuredToken) : init;
+    return await (requestInit ? fetch(input, requestInit) : fetch(input));
   } catch (err) {
     recordError("api.fetch", err, { url: sanitizeUrlForLogging(getUrlString(input)) });
     throw err;

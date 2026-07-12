@@ -25,7 +25,7 @@ This section is the fastest way for developers and AI agents to understand how t
 - `settings` is for user-facing configuration. `storage` is for plugin-owned state.
 - Commands, views, panels, and status-bar items are removed automatically on unload.
 - Community plugins run in a restricted runtime and must be self-contained JavaScript modules.
-- Distributed packages use an external registry/API SHA-256 value; Junban verifies it before bounded extraction.
+- Distributed packages use registry schema v2 and an external registry/API SHA-256 value; Junban verifies it before bounded extraction. Pre-v2 registries are not installable.
 
 ## Built-in Vs Community Plugins
 

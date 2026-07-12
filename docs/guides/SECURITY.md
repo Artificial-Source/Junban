@@ -40,7 +40,7 @@ Junban is a local-first application. By default, no data leaves the user's machi
 | SQLite database          | SQL injection                         | Drizzle ORM parameterized queries                                                                                                       |
 | CLI arguments            | Command injection                     | Commander.js argument parsing, no shell exec                                                                                            |
 | MCP stdio server         | Local process reads/writes all data   | Local-only stdio transport; treat MCP clients as fully trusted                                                                          |
-| Self-hosted API/frontend | Unauthorized task access over network | Localhost default, HttpOnly per-run loopback cookie token, required bearer token for non-loopback binds, Host validation, explicit CORS |
+| Self-hosted API/frontend | Unauthorized task access over network | Explicit bearer token for all protected routes, Host validation, explicit CORS; no network-derived credential bootstrap |
 | Sync (future)            | MITM, data tampering                  | TLS required, integrity checks                                                                                                          |
 | Tauri desktop shell      | Overbroad filesystem/network reach    | App-owned data FS capability scope, no committed private updater key, explicit CSP connect-src allowlist                                |
 
@@ -190,23 +190,22 @@ When sync plugins are available, they must:
 
 ## Remote Server Exposure
 
-The standalone Hono server is local-only by default, but a loopback bind alone does not grant API access. Without `API_TOKEN`, normal standalone and reverse-proxy operation neither issues a credential nor permits protected API use. Repository `pnpm dev:full`/E2E scripts explicitly enable `API_LOCAL_DEV_SESSION=true` under the `dev` storage profile; only then can `/api/session-token` set a generated per-run credential as an HttpOnly SameSite cookie. Bootstrap additionally requires a direct loopback client, loopback Host, loopback or absent Origin, and no proxy forwarding headers. Binding `API_HOST=0.0.0.0` still requires `API_TOKEN`. `API_ALLOW_UNAUTHENTICATED_LAN` is retained only as a legacy knob and no longer disables authentication.
+The standalone Hono server is local-only by default, but a loopback bind alone does not grant API access or establish local-user identity. Every protected standalone and Vite-inline route requires an explicit `API_TOKEN`; when it is omitted, protected reads and mutations fail closed. `/api/session-token`, its runtime cookie, `API_LOCAL_DEV_SESSION`, and `API_ALLOW_UNAUTHENTICATED_LAN` have been removed. Socket addresses, Host/origin values, and `Forwarded`/`X-Forwarded-*` headers are never credential sources, including behind a local reverse proxy. Binding `API_HOST=0.0.0.0` additionally refuses startup without `API_TOKEN`.
 
 Remote Server mode means one trusted host owns the backend and storage, while trusted client devices control it over a private network, Tailnet/WireGuard, or HTTPS. It is centralized single-owner remote access, not offline sync, peer-to-peer replication, multi-user collaboration, or per-user authorization.
 
 Recommended controls:
 
-- Use `API_TOKEN` for any LAN, Tailnet, reverse-proxy, or public access path. This is required by default for non-loopback binds.
-- Do not rely on `/api/session-token` for remote clients; it is disabled by default and becomes a credential bootstrap endpoint only in explicit local source-run development mode. Allowed external Host/CORS entries do not make a request eligible, and `Forwarded`, `X-Forwarded-*`, or `X-Real-IP` headers cause rejection.
+- Use `API_TOKEN` for every protected standalone or Vite-inline API path, including loopback development. Non-loopback binds also refuse startup without it.
+- Enter the token at runtime in Settings > Data. Do not put administrator credentials in client build variables or static assets.
 - Do not rely on `NODE_ENV=test` or `E2E_MODE=true` as an auth bypass. Test and E2E API routes still require the normal API credential; `/api/test-reset` is only registered in test/E2E mode and is additionally restricted to loopback clients.
 - Keep `API_ALLOWED_ORIGINS` narrow when browsers call the API directly from a separate frontend origin.
 - Set `API_ALLOWED_HOSTS` for LAN IPs, Tailnet/MagicDNS names, or reverse-proxy hostnames that should pass Host-header validation.
 - Prefer Tailscale, WireGuard, or a private LAN over raw public exposure.
 - Use HTTPS at the reverse proxy for any non-private network.
-- Do not use `VITE_API_TOKEN` for Remote Server mode. It is embedded in the frontend bundle, and static frontend assets are unauthenticated. Remove any old `VITE_API_TOKEN` from shell/repo env files and rebuild before serving a Remote Server frontend.
-- Treat remote-server tokens saved from Settings > Data in browser/source-run clients as browser-local secrets stored in plaintext `localStorage`. Packaged Tauri builds intentionally hide and ignore arbitrary Remote Server settings so their static CSP can remain narrow.
+- `VITE_API_TOKEN` is unsupported. Remove it from shell/repo env files and rebuild any frontend that previously embedded it.
+- Treat remote-server tokens saved from Settings > Data in browser/source-run clients as browser-local secrets stored in plaintext `localStorage`. Production packaged Tauri builds intentionally hide and ignore arbitrary Remote Server settings so their static CSP remains narrow; `tauri dev` uses the source dev backend/profile instead.
 - Treat every shared token holder as a full administrator, including plugin install, approval, settings, and data mutation paths.
-- Do not rely on `API_ALLOW_UNAUTHENTICATED_LAN=true`; it does not bypass the token requirement.
 - Use a long random token. The server logs failed token checks and applies a basic in-memory failure limit, but this is not a replacement for a firewall or reverse-proxy controls.
 - `/api/health` is intentionally unauthenticated for liveness checks, but it returns only `{ ok: true }`; diagnostics remain in authenticated app/support surfaces.
 
@@ -224,7 +223,7 @@ A draft Release and its checksum manifest are mutable by collaborators and are t
 
 ### Community plugin packages
 
-Community plugins remain disabled by default and are trusted local code when enabled. Installable registry entries and direct install requests must provide an external SHA-256 digest. Junban hashes downloaded bytes within the compressed-size limit and compares before any extraction. It preflights archive headers, rejects links/devices/unsupported or unsafe paths, bounds entry count/depth/per-entry/expanded size, and only publishes a validated stage with an atomic rename.
+Community plugins remain disabled by default and are trusted local code when enabled. Registry schema v2 (`sources.json` with `"version": 2`) requires every installable entry with `downloadUrl` to include the final archive's external 64-hex-character `sha256`; direct install requests require the same digest. Schema-v1/install metadata without SHA-256 is no longer installable. Junban hashes downloaded bytes within the compressed-size limit and compares before any extraction. It preflights archive headers, rejects links/devices/unsupported or unsafe paths, bounds entry count/depth/per-entry/expanded size, and only publishes a validated stage with an atomic rename.
 
 This integrity check is not a signature: anyone who can replace both package and digest can still substitute code. Junban does not yet establish publisher identity, signed provenance, key revocation, transparency-log inclusion, or independent package review.
 

@@ -25,22 +25,32 @@ const optionalSecretSchema = z
   .optional()
   .transform((value) => (value ? value : undefined));
 
-const booleanStringSchema = z
-  .string()
-  .default("false")
-  .transform((value) => value !== "false" && value !== "0" && value !== "");
+export function parseBooleanEnv(
+  value: string | undefined,
+  name: string,
+  defaultValue: boolean,
+): boolean {
+  if (value === undefined) return defaultValue;
 
-const privateByDefaultBooleanStringSchema = z
-  .string()
-  .default("true")
-  .transform((value) => value !== "false" && value !== "0" && value !== "");
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "true") return true;
+  if (normalized === "false") return false;
+  throw new Error(`${name} must be either "true" or "false".`);
+}
+
+function booleanStringSchema(name: string, defaultValue: boolean) {
+  return z
+    .string()
+    .optional()
+    .transform((value) => parseBooleanEnv(value, name, defaultValue));
+}
 
 const envSchema = z.object({
   JUNBAN_PROFILE: profileSchema.default("daily"),
   DB_PATH: pathSchema,
   STORAGE_MODE: z.enum(["sqlite", "markdown"]).default("sqlite"),
   MARKDOWN_PATH: pathSchema,
-  JUNBAN_MARKDOWN_PRIVATE: privateByDefaultBooleanStringSchema,
+  JUNBAN_MARKDOWN_PRIVATE: booleanStringSchema("JUNBAN_MARKDOWN_PRIVATE", true),
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
   PORT: z.coerce.number().default(5173),
   API_HOST: z.string().trim().min(1).default("127.0.0.1"),
@@ -48,17 +58,12 @@ const envSchema = z.object({
   API_ALLOWED_ORIGINS: z.string().default(""),
   API_ALLOWED_HOSTS: z.string().default(""),
   API_TOKEN: optionalSecretSchema,
-  API_LOCAL_DEV_SESSION: booleanStringSchema,
-  API_ALLOW_UNAUTHENTICATED_LAN: booleanStringSchema,
-  API_SERVE_FRONTEND: booleanStringSchema,
+  API_SERVE_FRONTEND: booleanStringSchema("API_SERVE_FRONTEND", false),
   FRONTEND_DIST_PATH: pathSchema.default("./dist"),
   DEFAULT_THEME: z.enum(["light", "dark"]).default("light"),
   NLP_LOCALE: z.string().default("en"),
   PLUGIN_DIR: pathSchema.default("./plugins/"),
-  PLUGIN_SANDBOX: z
-    .string()
-    .default("true")
-    .transform((v) => v !== "false" && v !== "0"),
+  PLUGIN_SANDBOX: booleanStringSchema("PLUGIN_SANDBOX", true),
   PLUGIN_REGISTRY_URL: z.string().optional(),
   PLUGIN_MAX_SIZE_MB: z.coerce.number().default(10),
   CLI_OUTPUT_FORMAT: z.enum(["text", "json"]).default("text"),

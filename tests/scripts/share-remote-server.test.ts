@@ -208,6 +208,8 @@ describe("Remote Server helper", () => {
     expect(content).toContain("VITE_USE_BACKEND=true");
     expect(content).not.toMatch(/^VITE_API_TOKEN=/m);
     expect(content).not.toMatch(/^export\s+VITE_API_TOKEN=/m);
+    expect(result.stdout).toContain("managed by VITE_API_URL and shown read-only");
+    expect(result.stdout).toMatch(/return to local data.*remove VITE_API_URL.*\.env\.local/i);
   });
 
   it("preserves explicit HTTP port 80 instead of replacing it with the API port", () => {

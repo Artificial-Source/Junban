@@ -225,7 +225,7 @@ Common environment knobs:
 - `LOG_LEVEL`
 - `VITE_USE_BACKEND=true` when the frontend should call the standalone Hono server in development
 
-Source-run dev commands use `scripts/run-with-profile.mjs` to isolate dev data via a profile-specific path. `pnpm tauri:dev` also stays on that Hono dev profile; only production packaged Tauri uses direct services/AppData. Source clients enter `API_TOKEN` at runtime under Settings > Data; never add a client build-time token. Do not assume source runs and packaged desktop installs use the same storage location.
+Source-run dev commands use `scripts/run-with-profile.mjs` to isolate dev data via a profile-specific path. Node commands load root `.env` below true shell values; Vite children retain native shell > local/mode env files > root `.env` precedence, and coordinated backend/Vite dev graphs resolve the same development env stack. `pnpm tauri:dev` also stays on that Hono dev profile; only production packaged Tauri uses direct services/AppData. Source clients enter `API_TOKEN` at runtime under Settings > Data; never add a client build-time token. A `VITE_API_URL` client is environment-managed/read-only in Settings and returns local only after removing the env setting and restarting Vite. Do not assume source runs and packaged desktop installs use the same storage location.
 
 ## Code Conventions
 

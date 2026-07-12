@@ -501,7 +501,10 @@ function runClient(options) {
   console.log("  1. Start the client frontend with `pnpm dev` or reload the app.");
   console.log("  2. Open Settings > Data > Server Connection.");
   console.log(
-    "  3. Paste the host access token there; it is stored per browser/device in localStorage.",
+    "  3. Confirm the URL managed by VITE_API_URL and shown read-only, then paste the host access token; the token is stored per browser/device in localStorage.",
+  );
+  console.log(
+    "  4. To return to local data, remove VITE_API_URL and VITE_USE_BACKEND from .env.local, restart Vite, and reload Junban.",
   );
   printRemoteServerWarnings();
 }

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 const tauriMock = vi.hoisted(() => ({ isTauri: false }));
 
@@ -117,6 +118,35 @@ describe("DataTab", () => {
     expect(screen.queryByLabelText("Server URL")).toBeNull();
     expect(screen.getByLabelText("Local development API token")).toBeDefined();
     expect(screen.getByText(/pinned to the repository's local Hono backend/)).toBeDefined();
+  });
+
+  it("shows an environment-managed remote URL as the effective read-only connection", async () => {
+    vi.stubEnv("VITE_API_URL", "https://remote.example.com/");
+    localStorage.setItem("junban.remoteApiUrl", "https://stale.example.com/api");
+
+    render(<DataTab />);
+
+    const serverUrl = screen.getByLabelText("Server URL (managed by VITE_API_URL)");
+    expect(serverUrl).toHaveValue("https://remote.example.com/api");
+    expect(serverUrl).toHaveAttribute("readonly");
+    expect(screen.getByText("Environment-managed remote server")).toBeDefined();
+    expect(screen.queryByText("Local only")).toBeNull();
+    expect(screen.getByText(/remove VITE_API_URL.*\.env\.local.*restart Vite/i)).toBeDefined();
+    await screen.findByText("SQLite");
+  });
+
+  it("stores only the runtime token for an environment-managed remote URL", async () => {
+    const user = userEvent.setup();
+    vi.stubEnv("VITE_API_URL", "https://remote.example.com/api");
+
+    render(<DataTab />);
+
+    await user.type(screen.getByLabelText("Access token"), "runtime-secret");
+    await user.click(screen.getByRole("button", { name: "Save Token" }));
+
+    expect(localStorage.getItem("junban.remoteApiToken")).toBe("runtime-secret");
+    expect(localStorage.getItem("junban.remoteApiUrl")).toBeNull();
+    await screen.findByText("SQLite");
   });
 
   it("renders import section", async () => {

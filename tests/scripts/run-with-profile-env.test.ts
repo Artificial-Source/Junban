@@ -58,4 +58,106 @@ describe("repository command .env loading", () => {
       VITE_USE_BACKEND: "true",
     });
   });
+
+  it("loads the Vite env stack for a coordinated backend with shell precedence", () => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "junban-coordinated-backend-env-"));
+    tempDirs.push(cwd);
+    fs.writeFileSync(path.join(cwd, ".env"), "API_PORT=4101\nAPI_TOKEN=root-secret\n");
+    fs.writeFileSync(path.join(cwd, ".env.local"), "API_PORT=4102\nAPI_TOKEN=local-secret\n");
+    fs.writeFileSync(path.join(cwd, ".env.development.local"), "API_PORT=4103\n");
+
+    const launcher = path.resolve("scripts/run-with-profile.mjs");
+    const shellEnv = { ...process.env, API_TOKEN: "shell-secret" };
+    delete shellEnv.API_PORT;
+    const result = spawnSync(
+      process.execPath,
+      [
+        launcher,
+        "dev",
+        "--vite-env",
+        "development",
+        process.execPath,
+        "-e",
+        "process.stdout.write(JSON.stringify({API_PORT:process.env.API_PORT,API_TOKEN:process.env.API_TOKEN,JUNBAN_PROFILE:process.env.JUNBAN_PROFILE}))",
+      ],
+      {
+        cwd,
+        encoding: "utf8",
+        env: shellEnv,
+      },
+    );
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      API_PORT: "4103",
+      API_TOKEN: "shell-secret",
+      JUNBAN_PROFILE: "dev",
+    });
+  });
+
+  it("does not promote root .env values into a Vite child process", () => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "junban-vite-command-env-"));
+    tempDirs.push(cwd);
+    fs.writeFileSync(
+      path.join(cwd, ".env"),
+      "API_PORT=4101\nVITE_API_URL=https://root.example/api\n",
+    );
+
+    const fakeVite = path.join(cwd, process.platform === "win32" ? "vite.cmd" : "vite");
+    if (process.platform === "win32") {
+      fs.writeFileSync(
+        fakeVite,
+        `@"${process.execPath}" -e "process.stdout.write(JSON.stringify({API_PORT:process.env.API_PORT,VITE_API_URL:process.env.VITE_API_URL,JUNBAN_PROFILE:process.env.JUNBAN_PROFILE}))"`,
+      );
+    } else {
+      fs.writeFileSync(
+        fakeVite,
+        `#!${process.execPath}\nprocess.stdout.write(JSON.stringify({API_PORT:process.env.API_PORT,VITE_API_URL:process.env.VITE_API_URL,JUNBAN_PROFILE:process.env.JUNBAN_PROFILE}));\n`,
+        { mode: 0o755 },
+      );
+    }
+
+    const launcher = path.resolve("scripts/run-with-profile.mjs");
+    const childEnv = { ...process.env };
+    delete childEnv.API_PORT;
+    delete childEnv.VITE_API_URL;
+    const result = spawnSync(process.execPath, [launcher, "dev", fakeVite], {
+      cwd,
+      encoding: "utf8",
+      env: childEnv,
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({ JUNBAN_PROFILE: "dev" });
+  });
+
+  it("preserves true shell values for Vite children", () => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "junban-vite-shell-env-"));
+    tempDirs.push(cwd);
+    fs.writeFileSync(path.join(cwd, ".env"), "VITE_API_URL=https://root.example/api\n");
+
+    const fakeVite = path.join(cwd, process.platform === "win32" ? "vite.cmd" : "vite");
+    if (process.platform === "win32") {
+      fs.writeFileSync(
+        fakeVite,
+        `@"${process.execPath}" -e "process.stdout.write(process.env.VITE_API_URL)"`,
+      );
+    } else {
+      fs.writeFileSync(
+        fakeVite,
+        `#!${process.execPath}\nprocess.stdout.write(process.env.VITE_API_URL);\n`,
+        { mode: 0o755 },
+      );
+    }
+
+    const launcher = path.resolve("scripts/run-with-profile.mjs");
+    const result = spawnSync(process.execPath, [launcher, "dev", fakeVite], {
+      cwd,
+      encoding: "utf8",
+      env: { ...process.env, VITE_API_URL: "https://shell.example/api" },
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe("https://shell.example/api");
+  });
 });

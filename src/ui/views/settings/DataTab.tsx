@@ -3,6 +3,7 @@ import { ChevronDown, ChevronUp } from "lucide-react";
 import { useTaskContext } from "../../context/TaskContext.js";
 import { api } from "../../api/index.js";
 import {
+  getEffectiveRemoteApiConfig,
   getRemoteApiConfig,
   normalizeApiBase,
   setRemoteApiConfig,
@@ -165,8 +166,11 @@ function LocalDevBackendSection() {
 }
 
 function ConfigurableRemoteServerSection() {
-  const initialConfig = getRemoteApiConfig();
-  const [mode, setMode] = useState<ServerMode>(initialConfig.url ? "remote" : "local");
+  const initialConfig = getEffectiveRemoteApiConfig();
+  const environmentManaged = initialConfig.urlSource === "environment";
+  const [mode, setMode] = useState<ServerMode>(
+    initialConfig.urlSource === "local" ? "local" : "remote",
+  );
   const [serverUrl, setServerUrl] = useState(initialConfig.url);
   const [accessToken, setAccessToken] = useState(initialConfig.token);
   const [testing, setTesting] = useState(false);
@@ -198,6 +202,13 @@ function ConfigurableRemoteServerSection() {
 
   const handleSave = () => {
     setSaveStatus(null);
+
+    if (environmentManaged) {
+      setRemoteApiConfig({ url: "", token: accessToken });
+      setAccessToken(accessToken.trim());
+      setSaveStatus({ type: "success", text: "Token saved. Reload Junban to use it." });
+      return;
+    }
 
     if (mode === "remote") {
       const normalizedUrl = normalizeApiBase(serverUrl);
@@ -232,14 +243,20 @@ function ConfigurableRemoteServerSection() {
           your LAN, Tailnet, or private HTTPS endpoint.
         </p>
 
-        <SegmentedControl
-          options={[
-            { value: "local" as const, label: "Local only" },
-            { value: "remote" as const, label: "Remote server" },
-          ]}
-          value={mode}
-          onChange={handleModeChange}
-        />
+        {environmentManaged ? (
+          <div className="inline-flex rounded-lg border border-accent/30 bg-accent/10 px-3 py-1.5 text-sm font-medium text-accent">
+            Environment-managed remote server
+          </div>
+        ) : (
+          <SegmentedControl
+            options={[
+              { value: "local" as const, label: "Local only" },
+              { value: "remote" as const, label: "Remote server" },
+            ]}
+            value={mode}
+            onChange={handleModeChange}
+          />
+        )}
 
         {mode === "remote" ? (
           <div className="space-y-3 rounded-lg border border-border bg-surface-secondary p-4">
@@ -264,22 +281,36 @@ function ConfigurableRemoteServerSection() {
 
             <label className="block">
               <span className="block text-sm font-medium text-on-surface-secondary mb-1">
-                Server URL
+                {environmentManaged ? "Server URL (managed by VITE_API_URL)" : "Server URL"}
               </span>
               <input
                 type="url"
+                aria-label={
+                  environmentManaged ? "Server URL (managed by VITE_API_URL)" : "Server URL"
+                }
                 value={serverUrl}
+                readOnly={environmentManaged}
                 onChange={(e) => {
                   setServerUrl(e.target.value);
                   setConnectionStatus(null);
                   setSaveStatus(null);
                 }}
                 placeholder="http://192.168.1.20:4822 or http://junban.tailnet.ts.net:4822"
-                className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface"
+                className={`w-full px-3 py-2 text-sm border border-border rounded-lg text-on-surface ${
+                  environmentManaged ? "bg-surface-tertiary cursor-not-allowed" : "bg-surface"
+                }`}
               />
-              <span className="block mt-1 text-xs text-on-surface-muted">
-                `/api` is added automatically if you enter the server root.
-              </span>
+              {environmentManaged ? (
+                <span className="block mt-1 text-xs text-on-surface-muted">
+                  This source/client URL is fixed by Vite configuration. To return to local data,
+                  remove VITE_API_URL and VITE_USE_BACKEND from `.env.local` (or the shell), restart
+                  Vite, then reload Junban.
+                </span>
+              ) : (
+                <span className="block mt-1 text-xs text-on-surface-muted">
+                  `/api` is added automatically if you enter the server root.
+                </span>
+              )}
             </label>
 
             <label className="block">
@@ -288,6 +319,7 @@ function ConfigurableRemoteServerSection() {
               </span>
               <input
                 type="password"
+                aria-label="Access token"
                 value={accessToken}
                 onChange={(e) => {
                   setAccessToken(e.target.value);
@@ -340,7 +372,7 @@ function ConfigurableRemoteServerSection() {
             onClick={handleSave}
             className="px-4 py-2 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover"
           >
-            Save Connection
+            {environmentManaged ? "Save Token" : "Save Connection"}
           </button>
           {saveStatus?.type === "success" && (
             <button

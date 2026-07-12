@@ -11,7 +11,7 @@ The API layer provides a unified interface for the React frontend to interact wi
 1. **Fetch mode** (browser/source-run default) -- makes HTTP `fetch` calls to `/api/*`, a per-device remote server URL, `VITE_API_URL`, the Hono server, or Vite's inline API plugin/proxy depending on the runtime.
 2. **Direct-services mode** -- production packaged Tauri builds always call lazy-loaded `bootstrapWeb` services in-process.
 
-The mode is determined by `useDirectServices()` from `helpers.ts`. Browser/source-run builds can select fetch mode through a stored remote server URL, `VITE_USE_BACKEND=true`, or `VITE_API_URL`. Every Tauri runtime hides and ignores arbitrary renderer-configured Remote Server endpoints. Production packaged Tauri stays on direct services, keeping its CSP narrow. `pnpm tauri:dev` sets `VITE_TAURI_DEV=true`, preserves `VITE_USE_BACKEND=true`, and is pinned to Vite's local proxy plus the isolated dev Hono profile rather than installed AppData. The desktop settings UI exposes only a token field for that fixed local backend; `API_TOKEN` is not bundled into renderer code.
+The mode is determined by `useDirectServices()` from `helpers.ts`. Browser/source-run builds can select fetch mode through `VITE_API_URL`, a stored remote server URL, or `VITE_USE_BACKEND=true`, in that precedence order. An effective `VITE_API_URL` is environment-managed: Settings shows it as the active read-only Remote Server URL and does not offer a false local selection. Returning local requires removing the env value and restarting Vite. Every Tauri runtime hides and ignores arbitrary renderer-configured Remote Server endpoints. Production packaged Tauri stays on direct services, keeping its CSP narrow. `pnpm tauri:dev` sets `VITE_TAURI_DEV=true`, preserves `VITE_USE_BACKEND=true`, and is pinned to Vite's local proxy plus the isolated dev Hono profile rather than installed AppData. The desktop settings UI exposes only a token field for that fixed local backend; `API_TOKEN` is not bundled into renderer code.
 
 In default `pnpm dev` mode, Vite handles `/api/*` through `vite-api-plugin.ts`, which registers handlers from `vite-api-routes/`. When `VITE_USE_BACKEND=true`, the plugin is skipped and Vite proxies `/api` to the standalone Hono server instead. Treat `vite-api-routes/` as the development transport counterpart to `src/api/`; contract-sensitive route changes should keep Hono, Vite inline, and direct-services behavior aligned.
 
@@ -58,18 +58,20 @@ vite-api-routes/     -- Inline /api route handlers used when VITE_USE_BACKEND is
   - `isTauri` -- re-exported from `utils/tauri.js`
   - `ApiError` -- error class thrown by fetch helpers with `status`, optional typed response `code`, `details`, and response `headers`
   - `RemoteApiConfig` -- `{ url, token }` shape persisted per device in `localStorage`
+  - `EffectiveRemoteApiConfig` -- effective URL/token plus an `environment`, `stored`, or `local` URL source
   - `normalizeApiBase(value): string` -- trims and normalizes server URLs, adding `/api` only for root server URLs
   - `getRemoteApiConfig(): RemoteApiConfig` -- reads the per-device remote API URL/token
+  - `getEffectiveRemoteApiConfig(): EffectiveRemoteApiConfig` -- reports the request URL and its controlling source, with `VITE_API_URL` authoritative over stale persisted URLs
   - `setRemoteApiConfig(config): void` -- writes or clears the per-device remote API URL/token in browser/source runtimes; Tauri dev accepts only the token for its fixed local backend, while packaged Tauri ignores it
   - `useDirectServices(): boolean` -- selects lazy in-process services for production packaged Tauri; Tauri dev stays on the HTTP backend
-  - `BASE: string` -- base URL for REST API (stored remote API URL, `VITE_API_URL`, or `"/api"`)
+  - `BASE: string` -- base URL for REST API (`VITE_API_URL`, stored remote API URL, or `"/api"`)
   - `buildApiUrl(path, params?)` -- builds an API URL with optional query params
   - `handleResponse<T>(res: Response): Promise<T>` -- parses JSON response, throws `ApiError` on HTTP error
   - `handleVoidResponse(res: Response): Promise<void>` -- checks for HTTP error without parsing a success body and throws `ApiError` on failure
   - `apiFetch(input, init?)` -- wraps `fetch` and attaches the configured bearer token only for requests under `BASE`
   - `testRemoteApiConnection(url, token): Promise<void>` -- validates a remote server by calling `/settings/storage` with the configured token
 
-- **Notes:** Fetch-mode API modules should call `apiFetch()` instead of raw `fetch()` so `API_TOKEN`-protected hosts work consistently. `apiFetch()`, `handleResponse()`, and `handleVoidResponse()` record fetch/network and HTTP failures to the saved diagnostics log before rethrowing. Logged request/response URLs use the shared sanitizer and omit userinfo, query, and fragment values. `handleResponse()` and `handleVoidResponse()` preserve HTTP status, typed string `code`, structured validation `details`, and headers such as `Retry-After` through `ApiError`. Runtime server settings are per browser/device and require a reload because `BASE` is computed when the API modules load. `pnpm share:client` may write `VITE_API_URL` for source-run clients, but tokens stay in Settings > Data/localStorage; client-side `VITE_API_TOKEN` support has been removed.
+- **Notes:** Fetch-mode API modules should call `apiFetch()` instead of raw `fetch()` so `API_TOKEN`-protected hosts work consistently. `apiFetch()`, `handleResponse()`, and `handleVoidResponse()` record fetch/network and HTTP failures to the saved diagnostics log before rethrowing. Logged request/response URLs use the shared sanitizer and omit userinfo, query, and fragment values. `handleResponse()` and `handleVoidResponse()` preserve HTTP status, typed string `code`, structured validation `details`, and headers such as `Retry-After` through `ApiError`. Runtime server settings are per browser/device and require a reload because `BASE` is computed when the API modules load. `pnpm share:client` writes an environment-managed `VITE_API_URL` for source-run clients; Settings displays it read-only, while the token stays exclusively in runtime localStorage. Client-side `VITE_API_TOKEN` support has been removed.
 
 ---
 

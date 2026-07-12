@@ -34,9 +34,9 @@
   },
   "scripts": {
     "dev": "node scripts/run-with-profile.mjs dev vite",
-    "dev:full": "concurrently --kill-others \"node scripts/run-with-profile.mjs dev node --import tsx src/server.ts\" \"node scripts/run-with-profile.mjs dev VITE_USE_BACKEND=true vite\"",
-    "dev:tauri": "node scripts/run-with-profile.mjs dev API_HOST=127.0.0.1 VITE_TAURI_DEV=true pnpm dev:full",
-    "dev:lan": "concurrently --kill-others \"node scripts/run-with-profile.mjs dev API_HOST=0.0.0.0 node --import tsx src/server.ts\" \"node scripts/run-with-profile.mjs dev VITE_USE_BACKEND=true vite --host 0.0.0.0\"",
+    "dev:full": "concurrently --kill-others \"node scripts/run-with-profile.mjs dev --vite-env development node --import tsx src/server.ts\" \"node scripts/run-with-profile.mjs dev VITE_USE_BACKEND=true vite\"",
+    "dev:tauri": "concurrently --kill-others \"node scripts/run-with-profile.mjs dev --vite-env development API_HOST=127.0.0.1 node --import tsx src/server.ts\" \"node scripts/run-with-profile.mjs dev API_HOST=127.0.0.1 VITE_USE_BACKEND=true VITE_TAURI_DEV=true vite\"",
+    "dev:lan": "concurrently --kill-others \"node scripts/run-with-profile.mjs dev --vite-env development API_HOST=0.0.0.0 node --import tsx src/server.ts\" \"node scripts/run-with-profile.mjs dev API_HOST=0.0.0.0 VITE_USE_BACKEND=true vite --host 0.0.0.0\"",
     "server": "node scripts/run-with-profile.mjs dev node --import tsx src/server.ts",
     "server:lan": "node scripts/run-with-profile.mjs dev API_HOST=0.0.0.0 node --import tsx src/server.ts",
     "share:host": "node scripts/share-remote-server.mjs host",

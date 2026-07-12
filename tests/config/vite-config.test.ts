@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import viteConfig from "../../vite.config.js";
 
@@ -8,11 +11,74 @@ const resolveConfig = viteConfig as (context: {
   isPreview: boolean;
 }) => Record<string, any>;
 
+const originalCwd = process.cwd();
+const tempDirs: string[] = [];
+
+function useEnvDirectory(files: Record<string, string>): void {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "junban-vite-env-"));
+  tempDirs.push(cwd);
+  for (const [name, content] of Object.entries(files)) {
+    fs.writeFileSync(path.join(cwd, name), content);
+  }
+  process.chdir(cwd);
+}
+
 afterEach(() => {
+  process.chdir(originalCwd);
+  for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
   vi.unstubAllEnvs();
 });
 
 describe("Vite backend configuration", () => {
+  it("loads root .env backend values", () => {
+    useEnvDirectory({ ".env": "API_HOST=127.0.0.3\nAPI_PORT=4101\nVITE_USE_BACKEND=true\n" });
+
+    const config = resolveConfig({
+      command: "serve",
+      mode: "development",
+      isSsrBuild: false,
+      isPreview: false,
+    });
+
+    expect(config.server.proxy["/api"].target).toBe("http://127.0.0.3:4101");
+  });
+
+  it("applies Vite local and mode-specific precedence over root .env", () => {
+    useEnvDirectory({
+      ".env": "API_PORT=4101\nVITE_USE_BACKEND=true\n",
+      ".env.local": "API_PORT=4102\n",
+      ".env.development": "API_PORT=4103\n",
+      ".env.development.local": "API_PORT=4104\n",
+    });
+
+    const config = resolveConfig({
+      command: "serve",
+      mode: "development",
+      isSsrBuild: false,
+      isPreview: false,
+    });
+
+    expect(config.server.proxy["/api"].target).toBe("http://127.0.0.1:4104");
+  });
+
+  it("keeps true shell env above Vite env files", () => {
+    useEnvDirectory({
+      ".env": "API_PORT=4101\nVITE_USE_BACKEND=true\n",
+      ".env.local": "API_PORT=4102\n",
+      ".env.development.local": "API_PORT=4104\n",
+    });
+    vi.stubEnv("API_PORT", "4105");
+
+    const config = resolveConfig({
+      command: "serve",
+      mode: "development",
+      isSsrBuild: false,
+      isPreview: false,
+    });
+
+    expect(config.server.proxy["/api"].target).toBe("http://127.0.0.1:4105");
+  });
+
   it("uses validated backend env without copying API_TOKEN into proxy/client config", () => {
     vi.stubEnv("VITE_USE_BACKEND", "true");
     vi.stubEnv("VITE_TAURI_DEV", "true");

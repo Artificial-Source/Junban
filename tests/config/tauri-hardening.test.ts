@@ -65,7 +65,9 @@ describe("Tauri hardening configuration", () => {
     expect(config.build.beforeDevCommand).toBe("pnpm dev:tauri");
     expect(packageJson.scripts["dev:tauri"]).toContain("API_HOST=127.0.0.1");
     expect(packageJson.scripts["dev:tauri"]).toContain("VITE_TAURI_DEV=true");
+    expect(packageJson.scripts["dev:full"]).toContain("--vite-env development");
     expect(packageJson.scripts["dev:full"]).toContain("VITE_USE_BACKEND=true");
+    expect(packageJson.scripts["dev:full"]).not.toContain("API_TOKEN");
     expect(packageJson.scripts["dev:full"]).not.toContain("API_LOCAL_DEV_SESSION");
     expect(devConfig.app.security.csp).toContain("http://localhost:5173");
     expect(devConfig.app.security.csp).toContain("ws://localhost:5173");

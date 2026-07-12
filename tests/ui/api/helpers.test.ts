@@ -8,6 +8,7 @@ import {
   ApiError,
   apiFetch,
   buildApiUrl,
+  getEffectiveRemoteApiConfig,
   handleResponse,
   handleVoidResponse,
   normalizeApiBase,
@@ -15,6 +16,7 @@ import {
 
 afterEach(() => {
   localStorage.clear();
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
 
@@ -58,6 +60,31 @@ describe("normalizeApiBase", () => {
 
   it("returns trimmed invalid URLs unchanged", () => {
     expect(normalizeApiBase("  not a url  ")).toBe("not a url");
+  });
+});
+
+describe("effective remote API configuration", () => {
+  it("reports an environment URL as authoritative over a persisted URL", () => {
+    vi.stubEnv("VITE_API_URL", "https://managed.example.com/");
+    localStorage.setItem("junban.remoteApiUrl", "https://stored.example.com/api");
+    localStorage.setItem("junban.remoteApiToken", "runtime-token");
+
+    expect(getEffectiveRemoteApiConfig()).toEqual({
+      url: "https://managed.example.com/api",
+      token: "runtime-token",
+      urlSource: "environment",
+    });
+  });
+
+  it("reports persisted and local URL sources honestly", () => {
+    localStorage.setItem("junban.remoteApiUrl", "https://stored.example.com/api");
+    expect(getEffectiveRemoteApiConfig()).toMatchObject({
+      url: "https://stored.example.com/api",
+      urlSource: "stored",
+    });
+
+    localStorage.removeItem("junban.remoteApiUrl");
+    expect(getEffectiveRemoteApiConfig()).toMatchObject({ url: "", urlSource: "local" });
   });
 });
 

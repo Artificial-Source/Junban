@@ -12,6 +12,10 @@ export interface RemoteApiConfig {
   token: string;
 }
 
+export interface EffectiveRemoteApiConfig extends RemoteApiConfig {
+  urlSource: "environment" | "stored" | "local";
+}
+
 function getClientBoolean(value: string | undefined, name: string): boolean {
   if (value === undefined) return false;
   const normalized = value.trim().toLowerCase();
@@ -74,6 +78,23 @@ export function getRemoteApiConfig(): RemoteApiConfig {
   };
 }
 
+/** The connection requests actually use, including build-time client management. */
+export function getEffectiveRemoteApiConfig(): EffectiveRemoteApiConfig {
+  const config = getRemoteApiConfig();
+  if (!supportsRemoteApiConfiguration()) {
+    return { ...config, urlSource: "local" };
+  }
+
+  const environmentUrl = normalizeApiBase(import.meta.env?.VITE_API_URL ?? "");
+  if (environmentUrl) {
+    return { url: environmentUrl, token: config.token, urlSource: "environment" };
+  }
+  if (config.url) {
+    return { ...config, urlSource: "stored" };
+  }
+  return { ...config, urlSource: "local" };
+}
+
 export function setRemoteApiConfig(config: RemoteApiConfig): void {
   const storage = getLocalStorage();
   if (!storage) return;
@@ -106,10 +127,7 @@ export function setRemoteApiConfig(config: RemoteApiConfig): void {
 function getConfiguredApiBase(): string | null {
   if (!supportsRemoteApiConfiguration()) return null;
 
-  const remoteUrl = getRemoteApiConfig().url;
-  if (remoteUrl) return remoteUrl;
-  if (import.meta.env?.VITE_API_URL) return normalizeApiBase(import.meta.env.VITE_API_URL);
-  return null;
+  return getEffectiveRemoteApiConfig().url || null;
 }
 
 function getApiToken(): string | null {

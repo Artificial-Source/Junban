@@ -5,7 +5,7 @@
  * filesystem plugins written as .mjs ESM modules.
  */
 
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -56,6 +56,16 @@ function makeManifest(
     permissions: ["task:read", "task:write", "commands", "settings"],
     ...overrides,
   };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
 }
 
 function createLoaderWithServices(pluginDir: string): {
@@ -286,6 +296,42 @@ export default class RollbackPlugin {
     expect(testServices.storage.getPluginPermissions(pluginId)).toEqual([
       "task:read",
     ]);
+  });
+
+  it("does not restore stale permissions when a newer revoke lands", async () => {
+    const pluginId = "concurrent-revoke-plugin";
+    const { loader, testServices } = createLoaderWithServices(makeTmpPluginDir());
+    const pendingLoad = deferred<void>();
+    const loadError = new Error("older activation failed");
+    vi.spyOn(loader, "load").mockReturnValueOnce(pendingLoad.promise);
+
+    const olderApproval = loader.approveAndLoad(pluginId, ["task:read"]);
+    expect(testServices.storage.getPluginPermissions(pluginId)).toEqual(["task:read"]);
+
+    await loader.revokePermissions(pluginId);
+    expect(testServices.storage.getPluginPermissions(pluginId)).toBeNull();
+
+    pendingLoad.reject(loadError);
+    await expect(olderApproval).rejects.toBe(loadError);
+    expect(testServices.storage.getPluginPermissions(pluginId)).toBeNull();
+  });
+
+  it("does not restore stale permissions over a newer changed approval", async () => {
+    const pluginId = "concurrent-change-plugin";
+    const { loader, testServices } = createLoaderWithServices(makeTmpPluginDir());
+    const pendingLoad = deferred<void>();
+    const loadError = new Error("older activation failed");
+    vi.spyOn(loader, "load")
+      .mockReturnValueOnce(pendingLoad.promise)
+      .mockResolvedValueOnce(undefined);
+
+    const olderApproval = loader.approveAndLoad(pluginId, ["task:read"]);
+    await loader.approveAndLoad(pluginId, ["commands"]);
+    expect(testServices.storage.getPluginPermissions(pluginId)).toEqual(["commands"]);
+
+    pendingLoad.reject(loadError);
+    await expect(olderApproval).rejects.toBe(loadError);
+    expect(testServices.storage.getPluginPermissions(pluginId)).toEqual(["commands"]);
   });
 
   // ── 3. Plugin that times out ────────────────────────────────────────────

@@ -343,6 +343,16 @@ describe("Plugin System Integration", () => {
       // Verify they actually work
       const tasks = await api.tasks.list();
       expect(tasks).toEqual([]);
+
+      const createTask = vi.spyOn(taskService, "create");
+      const created = await api.tasks.create({ title: "Defaulted plugin task" });
+      expect(createTask).toHaveBeenCalledWith({
+        title: "Defaulted plugin task",
+        dueTime: false,
+        tags: [],
+      });
+      expect(created).toMatchObject({ dueTime: false, tags: [] });
+
       const projects = await api.projects.list();
       expect(projects).toEqual([]);
       const tags = await api.tags.list();

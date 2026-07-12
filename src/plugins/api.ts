@@ -82,7 +82,10 @@ function validationFailureMessage(error: z.ZodError): string {
   return `Validation failed: ${path}${first?.message ?? "invalid plugin API payload"}`;
 }
 
-function parsePluginInput<T>(schema: z.ZodType<T>, input: unknown): T {
+function parsePluginInput<TSchema extends z.ZodTypeAny>(
+  schema: TSchema,
+  input: unknown,
+): z.output<TSchema> {
   const parsed = schema.safeParse(input);
   if (!parsed.success) throw new Error(validationFailureMessage(parsed.error));
   return parsed.data;

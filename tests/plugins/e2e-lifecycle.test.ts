@@ -298,22 +298,63 @@ export default class RollbackPlugin {
     ]);
   });
 
-  it("does not restore stale permissions when a newer revoke lands", async () => {
-    const pluginId = "concurrent-revoke-plugin";
+  it("does not restore stale permissions after uninstall", async () => {
+    const pluginId = "concurrent-uninstall-plugin";
     const { loader, testServices } = createLoaderWithServices(makeTmpPluginDir());
     const pendingLoad = deferred<void>();
     const loadError = new Error("older activation failed");
     vi.spyOn(loader, "load").mockReturnValueOnce(pendingLoad.promise);
+    testServices.storage.setPluginPermissions(pluginId, ["task:read"]);
 
-    const olderApproval = loader.approveAndLoad(pluginId, ["task:read"]);
-    expect(testServices.storage.getPluginPermissions(pluginId)).toEqual(["task:read"]);
+    const olderApproval = loader.approveAndLoad(pluginId, ["commands"]);
+    expect(testServices.storage.getPluginPermissions(pluginId)).toEqual(["commands"]);
 
     await loader.revokePermissions(pluginId);
+    loader.remove(pluginId);
     expect(testServices.storage.getPluginPermissions(pluginId)).toBeNull();
 
     pendingLoad.reject(loadError);
     await expect(olderApproval).rejects.toBe(loadError);
     expect(testServices.storage.getPluginPermissions(pluginId)).toBeNull();
+  });
+
+  it("retains the uninstall transition tombstone across same-ID reinstall", async () => {
+    const pluginDir = makeTmpPluginDir();
+    const pluginId = "concurrent-uninstall-plugin";
+    writePlugin(
+      pluginDir,
+      pluginId,
+      makeManifest(pluginId),
+      `
+export default class ConcurrentUninstallPlugin {
+  async onLoad() {}
+  async onUnload() {}
+}
+`,
+    );
+
+    const { loader, testServices } = createLoaderWithServices(pluginDir);
+    const originalPlugin = await loader.discoverOne(pluginId);
+    const pendingLoad = deferred<void>();
+    const loadError = new Error("older activation failed");
+    vi.spyOn(loader, "load")
+      .mockReturnValueOnce(pendingLoad.promise)
+      .mockResolvedValueOnce(undefined);
+    testServices.storage.setPluginPermissions(pluginId, ["task:read"]);
+
+    const olderApproval = loader.approveAndLoad(pluginId, ["commands"]);
+    expect(testServices.storage.getPluginPermissions(pluginId)).toEqual(["commands"]);
+
+    await loader.revokePermissions(pluginId);
+    loader.remove(pluginId);
+    const reinstalledPlugin = await loader.discoverOne(pluginId);
+    expect(reinstalledPlugin).not.toBe(originalPlugin);
+    expect(testServices.storage.getPluginPermissions(pluginId)).toBeNull();
+
+    await loader.approveAndLoad(pluginId, ["settings"]);
+    pendingLoad.reject(loadError);
+    await expect(olderApproval).rejects.toBe(loadError);
+    expect(testServices.storage.getPluginPermissions(pluginId)).toEqual(["settings"]);
   });
 
   it("does not restore stale permissions over a newer changed approval", async () => {

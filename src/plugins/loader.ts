@@ -929,7 +929,11 @@ export class PluginLoader {
     this.pluginListeners.delete(pluginId);
   }
 
-  /** Remove a plugin from the internal map (after uninstall). */
+  /**
+   * Remove a plugin from the internal map after uninstall.
+   * Permission transition generations are intentionally retained as tombstones
+   * so an older approval cannot restore trust after a same-ID reinstall.
+   */
   remove(pluginId: string): void {
     const loaded = this.plugins.get(pluginId);
     if (loaded?.builtin) {

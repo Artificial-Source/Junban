@@ -1,6 +1,20 @@
 import { Readable } from "node:stream";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { registerPluginRoutes } from "../../vite-api-routes/plugins.js";
+
+const { uninstallMock } = vi.hoisted(() => ({
+  uninstallMock: vi.fn(),
+}));
+
+vi.mock("../../src/plugins/installer.js", () => ({
+  PluginInstaller: class {
+    uninstall = uninstallMock;
+  },
+}));
+
+beforeEach(() => {
+  uninstallMock.mockReset();
+});
 
 type Handler = (
   req: Record<string, unknown>,
@@ -113,6 +127,58 @@ describe("vite plugin routes", () => {
     expect(response.status).toBe(413);
     expect(response.json).toMatchObject({ error: expect.stringContaining("too large") });
     expect(storage.setAppSetting).not.toHaveBeenCalled();
+  });
+
+  it("revokes trust before removing an uninstalled community plugin", async () => {
+    uninstallMock.mockResolvedValue({ success: true });
+    const pluginLoader = {
+      setModuleLoader: vi.fn(),
+      loadAll: vi.fn().mockResolvedValue(undefined),
+      getAll: vi.fn(() => []),
+      get: vi.fn(() => ({
+        enabled: false,
+        builtin: false,
+        manifest: { id: "community-plugin", permissions: ["task:read"] },
+      })),
+      revokePermissions: vi.fn().mockResolvedValue(undefined),
+      remove: vi.fn(),
+    };
+    const { request } = createHarness({ pluginLoader });
+
+    const response = await request("POST", "/api/plugins/community-plugin/uninstall");
+
+    expect(response.status).toBe(200);
+    expect(response.json).toEqual({ success: true });
+    expect(pluginLoader.revokePermissions).toHaveBeenCalledWith("community-plugin");
+    expect(uninstallMock).toHaveBeenCalledWith("community-plugin");
+    expect(pluginLoader.remove).toHaveBeenCalledWith("community-plugin");
+    expect(pluginLoader.revokePermissions.mock.invocationCallOrder[0]).toBeLessThan(
+      uninstallMock.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("keeps trust revoked when filesystem uninstall fails", async () => {
+    uninstallMock.mockResolvedValue({ success: false, error: "filesystem failure" });
+    const pluginLoader = {
+      setModuleLoader: vi.fn(),
+      loadAll: vi.fn().mockResolvedValue(undefined),
+      getAll: vi.fn(() => []),
+      get: vi.fn(() => ({
+        enabled: false,
+        builtin: false,
+        manifest: { id: "community-plugin", permissions: ["task:read"] },
+      })),
+      revokePermissions: vi.fn().mockResolvedValue(undefined),
+      remove: vi.fn(),
+    };
+    const { request } = createHarness({ pluginLoader });
+
+    const response = await request("POST", "/api/plugins/community-plugin/uninstall");
+
+    expect(response.status).toBe(200);
+    expect(response.json).toEqual({ success: false, error: "filesystem failure" });
+    expect(pluginLoader.revokePermissions).toHaveBeenCalledWith("community-plugin");
+    expect(pluginLoader.remove).not.toHaveBeenCalled();
   });
 
   it("deactivates through the guarded permission transition", async () => {

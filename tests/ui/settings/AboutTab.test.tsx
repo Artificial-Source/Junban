@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { afterEach, describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { clearDiagnosticsForTests, recordDiagnostic } from "../../../src/utils/diagnostics.js";
 import { clearErrorLog, getErrorLogEntries } from "../../../src/ui/errors/error-log.js";
@@ -58,6 +58,10 @@ describe("AboutTab", () => {
     mockGetStorageInfo.mockResolvedValue({ mode: "sqlite" });
     mockExportAllData.mockResolvedValue({ tasks: [1, 2, 3] });
     mockListPlugins.mockResolvedValue([1, 2]);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it("renders app name and version", async () => {
@@ -121,6 +125,7 @@ describe("AboutTab", () => {
 
   it("shows and records updater install failures", async () => {
     tauriMock.isTauri = true;
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue("Macintosh");
     const downloadAndInstall = vi.fn().mockRejectedValue(new Error("Read-only file system"));
     updaterMock.check.mockResolvedValue({
       version: "1.0.18",
@@ -140,6 +145,26 @@ describe("AboutTab", () => {
       source: "updater.install",
       message: "Read-only file system",
     });
+  });
+
+  it("explains matching-package Linux updates and privilege requirements", async () => {
+    tauriMock.isTauri = true;
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue("Linux");
+    const downloadAndInstall = vi.fn().mockRejectedValue(new Error("authentication failed"));
+    updaterMock.check.mockResolvedValue({
+      version: "1.0.18",
+      body: null,
+      downloadAndInstall,
+    });
+
+    await renderAboutTab();
+    expect(screen.getByText(/same Linux package type you installed/)).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Check for Updates" }));
+    await screen.findByText("Update available: v1.0.18");
+    fireEvent.click(screen.getByRole("button", { name: "Install and Restart" }));
+
+    await screen.findByText(/Debian and RPM updates require an administrator prompt/);
+    expect(screen.queryByText(/intended for the AppImage install/)).toBeNull();
   });
 
   it("renders footer with ASF mention", async () => {

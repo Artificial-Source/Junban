@@ -86,6 +86,22 @@ for (const [fragment, minimum, message] of [
   ],
   ["release-assets.mjs compare", 2, "staging and publication must compare exact candidate bytes"],
   ["gh attestation verify", 1, "publication must verify candidate provenance"],
+  [
+    "github.rest.git.getRef",
+    2,
+    "draft mutation and publication must re-resolve the release tag from GitHub",
+  ],
+  ["github.rest.git.getTag", 2, "draft mutation and publication must peel annotated release tags"],
+  [
+    "EXPECTED_TAG_SHA: ${{ needs.verify-release.outputs.tag_sha }}",
+    2,
+    "draft mutation and publication must bind the current tag to the verified commit",
+  ],
+  [
+    "if (resolvedTagSha !== expectedTagSha)",
+    2,
+    "draft mutation and publication must fail when the release tag moves",
+  ],
 ]) {
   const count = releaseWorkflow.split(fragment).length - 1;
   if (count < minimum) failures.push(`release.yml: ${message}`);

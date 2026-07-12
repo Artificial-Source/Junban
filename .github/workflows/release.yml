@@ -50,7 +50,10 @@ jobs:
             echo "Release tag must have the form vX.Y.Z" >&2
             exit 1
           fi
-          TAG_SHA=$(git rev-list -n 1 "$TAG_NAME")
+          if ! TAG_SHA=$(git rev-parse --verify "refs/tags/$TAG_NAME^{commit}"); then
+            echo "Release tag refs/tags/$TAG_NAME is missing or does not peel to a commit" >&2
+            exit 1
+          fi
           if ! git merge-base --is-ancestor "$TAG_SHA" origin/developer; then
             echo "Release tags must point to a commit already on origin/developer" >&2
             exit 1
@@ -418,6 +421,7 @@ jobs:
         uses: actions/github-script@d746ffe35508b1917358783b479e04febd2b8f71 # v9.0.0
         env:
           TAG_NAME: ${{ needs.verify-release.outputs.tag_name }}
+          EXPECTED_TAG_SHA: ${{ needs.verify-release.outputs.tag_sha }}
           APPLE_SIGNING_ENABLED: ${{ vars.APPLE_SIGNING_ENABLED }}
           WINDOWS_SIGNING_ENABLED: ${{ vars.WINDOWS_SIGNING_ENABLED }}
         with:
@@ -432,13 +436,48 @@ jobs:
               ? 'Windows Authenticode signed and workflow-verified.'
               : '**UNSIGNED Windows channel:** Authenticode is not activated; SmartScreen warnings are expected.';
             const body = `${baseNotes}\n\n## Artifact trust\n\n- Tauri updater signatures: required and verified before staging.\n- ${apple}\n- ${windows}\n- Verify SHA-256 with \`SHA256SUMS\`; verify provenance with \`gh attestation verify\` as documented.`;
-            let release;
+            const expectedTagSha = process.env.EXPECTED_TAG_SHA;
+            if (!/^[0-9a-f]{40}$/.test(expectedTagSha)) throw new Error('Verified tag SHA is invalid');
+            async function resolveTagCommit(tagName) {
+              const fullRef = `refs/tags/${tagName}`;
+              let object;
+              try {
+                const response = await github.rest.git.getRef({
+                  ...context.repo,
+                  ref: fullRef.slice('refs/'.length),
+                });
+                object = response.data.object;
+              } catch (error) {
+                if (error.status === 404) throw new Error(`Verified release tag ${fullRef} is missing`);
+                throw error;
+              }
+              const seen = new Set();
+              while (object.type === 'tag') {
+                if (seen.has(object.sha)) throw new Error(`Annotated tag cycle while peeling ${fullRef}`);
+                seen.add(object.sha);
+                object = (await github.rest.git.getTag({
+                  ...context.repo,
+                  tag_sha: object.sha,
+                })).data.object;
+              }
+              if (object.type !== 'commit') throw new Error(`${fullRef} does not peel to a commit`);
+              return object.sha;
+            }
+            let release = null;
             try {
               release = (await github.rest.repos.getReleaseByTag({ ...context.repo, tag })).data;
               if (!release.draft) throw new Error(`Refusing to modify already-published release ${tag}`);
-              release = (await github.rest.repos.updateRelease({ ...context.repo, release_id: release.id, name: `ASF Junban ${tag}`, body, draft: true })).data;
             } catch (error) {
               if (error.status !== 404) throw error;
+            }
+            // Resolve the exact GitHub tag ref after approval and immediately before draft mutation.
+            const resolvedTagSha = await resolveTagCommit(tag);
+            if (resolvedTagSha !== expectedTagSha) {
+              throw new Error(`refs/tags/${tag} moved: expected ${expectedTagSha}, found ${resolvedTagSha}`);
+            }
+            if (release) {
+              release = (await github.rest.repos.updateRelease({ ...context.repo, release_id: release.id, name: `ASF Junban ${tag}`, body, draft: true })).data;
+            } else {
               release = (await github.rest.repos.createRelease({ ...context.repo, tag_name: tag, name: `ASF Junban ${tag}`, body, draft: true, prerelease: false })).data;
             }
             for (const asset of await github.paginate(github.rest.repos.listReleaseAssets, { ...context.repo, release_id: release.id, per_page: 100 })) {
@@ -507,9 +546,45 @@ jobs:
       - uses: actions/github-script@d746ffe35508b1917358783b479e04febd2b8f71 # v9.0.0
         env:
           RELEASE_ID: ${{ needs.stage-draft.outputs.release_id }}
+          TAG_NAME: ${{ needs.verify-release.outputs.tag_name }}
+          EXPECTED_TAG_SHA: ${{ needs.verify-release.outputs.tag_sha }}
         with:
           script: |
             const releaseId = Number(process.env.RELEASE_ID);
+            const tag = process.env.TAG_NAME;
+            const expectedTagSha = process.env.EXPECTED_TAG_SHA;
+            if (!/^[0-9a-f]{40}$/.test(expectedTagSha)) throw new Error('Verified tag SHA is invalid');
+            async function resolveTagCommit(tagName) {
+              const fullRef = `refs/tags/${tagName}`;
+              let object;
+              try {
+                const response = await github.rest.git.getRef({
+                  ...context.repo,
+                  ref: fullRef.slice('refs/'.length),
+                });
+                object = response.data.object;
+              } catch (error) {
+                if (error.status === 404) throw new Error(`Verified release tag ${fullRef} is missing`);
+                throw error;
+              }
+              const seen = new Set();
+              while (object.type === 'tag') {
+                if (seen.has(object.sha)) throw new Error(`Annotated tag cycle while peeling ${fullRef}`);
+                seen.add(object.sha);
+                object = (await github.rest.git.getTag({
+                  ...context.repo,
+                  tag_sha: object.sha,
+                })).data.object;
+              }
+              if (object.type !== 'commit') throw new Error(`${fullRef} does not peel to a commit`);
+              return object.sha;
+            }
             const { data } = await github.rest.repos.getRelease({ ...context.repo, release_id: releaseId });
             if (!data.draft) throw new Error('Release is no longer a draft; refusing automatic publication');
+            if (data.tag_name !== tag) throw new Error(`Approved release tag is ${data.tag_name}, expected ${tag}`);
+            // Resolve the exact GitHub tag ref immediately before changing the draft to published.
+            const resolvedTagSha = await resolveTagCommit(tag);
+            if (resolvedTagSha !== expectedTagSha) {
+              throw new Error(`refs/tags/${tag} moved: expected ${expectedTagSha}, found ${resolvedTagSha}`);
+            }
             await github.rest.repos.updateRelease({ ...context.repo, release_id: releaseId, draft: false });

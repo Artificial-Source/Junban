@@ -15,7 +15,9 @@ A release advertises all of the following as one verified set:
 - `SHA256SUMS`, covering every other uploaded asset exactly once
 - GitHub artifact attestations when the repository/plan is eligible
 
-The packaged desktop app display name is `Junban`. With Tauri v2 `createUpdaterArtifacts: true`, Linux AppImage/DEB/RPM and Windows MSI/NSIS updater payloads are the installers themselves with adjacent `.sig` files. Only macOS creates `Junban.app.tar.gz` plus `.sig`; collection architecture-labels those two otherwise-colliding archives. The legacy `.AppImage.tar.gz`, `.deb.tar.gz`, `.rpm.tar.gz`, `.msi.zip`, and `.nsis.zip` forms are not accepted. Static `latest.json` contains only the real runtime targets `linux-x86_64`, `windows-x86_64`, `darwin-aarch64`, and `darwin-x86_64`; Linux advertises AppImage and Windows advertises MSI while every shipped updater-capable installer still requires its own signature.
+The packaged desktop app display name is `Junban`. With Tauri v2 `createUpdaterArtifacts: true`, Linux AppImage/DEB/RPM and Windows MSI/NSIS updater payloads are the installers themselves with adjacent `.sig` files. Only macOS creates `Junban.app.tar.gz` plus `.sig`; collection architecture-labels those two otherwise-colliding archives. The legacy `.AppImage.tar.gz`, `.deb.tar.gz`, `.rpm.tar.gz`, `.msi.zip`, and `.nsis.zip` forms are not accepted.
+
+Tauri 2.11.5 detects the installed bundle and searches `{os}-{arch}-{bundle_type}` before `{os}-{arch}`. Therefore static `latest.json` binds `linux-x86_64-appimage`, `linux-x86_64-deb`, `linux-x86_64-rpm`, `windows-x86_64-msi`, and `windows-x86_64-nsis` to their matching signed installers. macOS reports bundle type `app`, so `darwin-aarch64-app` and `darwin-x86_64-app` bind to their architecture-specific `.app.tar.gz` payloads. The corresponding macOS base keys are the only safe base fallbacks because they resolve to that same payload; ambiguous Linux and Windows base keys are deliberately absent.
 
 Tauri update metadata remains at `releases/latest/download/latest.json`; updater signatures and the public key in `src-tauri/tauri.conf.json` remain mandatory regardless of OS code-signing status.
 
@@ -28,7 +30,7 @@ The release workflow deliberately separates authority:
 3. `Assemble, Inventory, Checksum & Attest` merges artifacts, generates the SPDX SBOM and updater metadata, validates signatures/presence, writes deterministic `SHA256SUMS`, requests GitHub provenance attestations, and uploads one immutable Actions artifact. Its numeric artifact ID and digest are passed to later jobs.
 4. `Approve & Stage Verified Draft Release` waits for independent approval of the secretless `release-staging` Environment and is the first job with `contents: write`. It downloads that exact artifact ID with digest mismatch configured to fail, creates or updates a **draft**, removes old draft assets, uploads only the candidate set, downloads it again, and compares every filename and file byte to the immutable candidate.
 5. A tag-triggered run stops there. It cannot publish. Signing approval authorizes candidate construction only; staging has its own manual approval and neither approval authorizes publication.
-6. A maintainer reviews the draft, manually starts `Release` with `workflow_dispatch` and the existing tag, approves `release-signing` and `release-staging` for that fresh run, and finally approves `production-release`. Immediately before publication, the workflow downloads the same-run candidate by artifact ID, verifies candidate and draft checksums/signatures, compares every byte, and verifies GitHub provenance for every candidate asset before changing `draft` to `false`.
+6. A maintainer reviews the draft, manually starts `Release` with `workflow_dispatch` and the existing tag, approves `release-signing` and `release-staging` for that fresh run, and finally approves `production-release`. The draft job re-resolves and peels the GitHub tag immediately before any draft mutation. Immediately before publication, the workflow downloads the same-run candidate by artifact ID, verifies candidate and draft checksums/signatures, compares every byte, verifies GitHub provenance for every candidate asset, and re-resolves the tag again before changing `draft` to `false`.
 
 A collaborator who can edit a draft can replace a binary and `SHA256SUMS` together, so mutable checksum self-consistency is not the publication trust boundary. The immutable same-run Actions artifact, exact byte comparison, provenance verification, manual dispatch, and protected publication approval are all required.
 
@@ -64,6 +66,17 @@ All four desktop matrix jobs reference this Environment, including Linux because
 4. Do not store signing credentials in this Environment. The publication job receives only short-lived `contents: write` and `attestations: read` permissions.
 
 Treat any Environment's missing or weakened protection as a release blocker and periodically audit the settings externally. The additional `workflow_dispatch` condition ensures a pushed tag still cannot publish even if `production-release` protection is accidentally absent.
+
+## Mandatory `v*` Tag Protection
+
+Create an active repository ruleset targeting tags matching `v*` before any release:
+
+1. Under **Settings -> Rules -> Rulesets**, create a tag ruleset whose include pattern is `refs/tags/v*` (or the UI's equivalent `v*` tag pattern).
+2. Enable rules that **restrict tag updates** and **restrict tag deletions**. Release tags are immutable; moving or deleting one is never a normal release operation.
+3. Limit tag creation to the maintainer/release role. Do not grant routine bypass for update or deletion, and audit any emergency bypass separately.
+4. Verify the ruleset is active, then test with a non-release tag pattern before creating the first public release.
+
+The workflow independently resolves and peels `refs/tags/<tag>` from GitHub immediately before draft mutation and again immediately before publication. A missing tag, a non-commit tag target, or any peeled commit that differs from the initially verified `tag_sha` fails closed. Ruleset protection is still mandatory because workflow checks do not constrain other credentials or interfaces that can mutate refs.
 
 ## User Verification
 
@@ -162,15 +175,31 @@ The workflow rejects tags not in `developer` history, malformed tags, and tags w
 - Dependabot continues to propose GitHub Action updates, but maintainers must review the referenced release and replace both SHA and comment.
 - JavaScript production and full audits at `--audit-level low` remain blocking.
 - Rust uses `cargo-audit 0.22.2` and `src-tauri/audit-allowlist.json`. Vulnerabilities always block. Each informational warning must match advisory, crate, version, and category and include dependency path, impact, reachability, checked versions, upgrade trigger, owner, review date, and expiry. New/stale/expired warnings fail.
-- `scripts/release-assets.mjs` collects only exact Junban filenames from Tauri's platform bundle directories, rejects legacy updater formats and missing/empty/mismatched signatures, permits only the four real static updater targets, rejects unexpected release assets, validates SPDX/checksum coverage, and can compare the complete draft byte set to the immutable candidate.
+- `scripts/release-assets.mjs` collects only exact Junban filenames from Tauri's platform bundle directories, rejects legacy updater formats and missing/empty/mismatched signatures, permits only the installer-specific targets and safe macOS base fallbacks listed above, verifies every target-to-payload binding, rejects unexpected release assets, validates SPDX/checksum coverage, and can compare the complete draft byte set to the immutable candidate.
 
 ## Data Locations
 
 Packaged desktop installs use `AppData/ASF Junban/junban.db` (the historical path is retained for compatibility). Repo development defaults to `./data/dev/junban.db`; Markdown mode defaults to `./tasks/dev/` under the dev profile. Switching storage backends does not migrate data automatically.
 
+## Manual Platform Matrix
+
+Before broad distribution, install the previous release on clean real or virtual machines, publish only a private/test draft fixture with the same asset layout, and verify each row upgrades to the candidate. Confirm the downloaded filename in updater/server logs, signature verification, installed version, relaunch, and retained user data.
+
+| Host / installed package                   | Required updater target selected first | Matching payload                      | Manual checks                                                                                         |
+| ------------------------------------------ | -------------------------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Linux x86_64 AppImage                      | `linux-x86_64-appimage`                | `Junban_<version>_amd64.AppImage`     | Run from a writable AppImage, update, relaunch, and verify the old file was replaced.                 |
+| Linux x86_64 Debian                        | `linux-x86_64-deb`                     | `Junban_<version>_amd64.deb`          | Install the prior `.deb`, approve the administrator prompt, and verify the package-manager version.   |
+| Linux x86_64 RPM                           | `linux-x86_64-rpm`                     | `Junban-<version>-1.x86_64.rpm`       | Install the prior `.rpm`, approve the administrator prompt, and verify the package-manager version.   |
+| Windows x86_64 MSI                         | `windows-x86_64-msi`                   | `Junban_<version>_x64_en-US.msi`      | Install the prior MSI, update/relaunch, and verify Windows Installer registration and signing status. |
+| Windows x86_64 NSIS                        | `windows-x86_64-nsis`                  | `Junban_<version>_x64-setup.exe`      | Install the prior NSIS EXE, update/relaunch, and verify the NSIS install location and signing status. |
+| macOS Apple Silicon app installed from DMG | `darwin-aarch64-app`                   | `Junban_<version>_aarch64.app.tar.gz` | Move the app to Applications, update/relaunch, and verify signing/notarization when enabled.          |
+| macOS Intel app installed from DMG         | `darwin-x86_64-app`                    | `Junban_<version>_x64.app.tar.gz`     | Move the app to Applications, update/relaunch, and verify signing/notarization when enabled.          |
+
+Also test the two macOS base keys against the same architecture-specific payload as compatibility fallbacks. Do not add base fallbacks for Linux or Windows and do not list architectures or package formats that the workflow does not build.
+
 ## Platform Notes
 
-- In-app updates are desktop-only.
-- Linux in-app updates target AppImage. Debian/RPM installs should be updated manually through their package path.
+- In-app updates are desktop-only and select the updater payload matching the installed package type.
+- Debian and RPM updates invoke the matching system package installer and may require administrator approval. If the privilege UI is unavailable, users can install the matching release package manually.
 - Release notes shown in-app come from `latest.json`/the release body.
-- Real-device install and release-to-release updater tests remain required before broad distribution.
+- Real-device install and release-to-release updater tests in the matrix above remain required before broad distribution.

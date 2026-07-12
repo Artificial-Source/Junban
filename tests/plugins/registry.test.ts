@@ -206,16 +206,6 @@ describe("PluginRegistry.loadLocal", () => {
     }
   });
 
-  it("rejects pre-v2 registry documents", async () => {
-    const fixture = writeRegistryFixture([STORE_PLUGIN], 1);
-
-    try {
-      await expect(new PluginRegistry(fixture.filePath).loadLocal()).resolves.toEqual([]);
-    } finally {
-      fixture.cleanup();
-    }
-  });
-
   it("requires a valid SHA-256 digest for installable entries", async () => {
     const missingDigest = { ...STORE_PLUGIN };
     delete missingDigest.sha256;

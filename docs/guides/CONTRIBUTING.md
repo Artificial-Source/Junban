@@ -174,6 +174,7 @@ All PRs require at least one review. Reviewers will check:
 ```bash
 pnpm check             # Lint, format check, docs check, typecheck, and Vitest
 pnpm test              # Run all Vitest projects
+pnpm test:packaged-runtime  # Packaged Tauri direct-services/sql.js persistence proof
 pnpm test:watch        # Watch mode
 pnpm test:coverage     # Coverage report and thresholds
 pnpm test:e2e:smoke    # CI Playwright smoke subset (inbox, today, closure-smoke)
@@ -187,6 +188,7 @@ E2E strategy:
 
 - `pnpm test:e2e:smoke` is the PR/release smoke subset and currently runs `inbox`, `today`, and `closure-smoke`.
 - `pnpm test:e2e` runs the full Playwright suite and is the manual/pre-release or future nightly candidate when broader browser coverage is needed.
+- Playwright runs against the server-backed `dev:full` graph. Use `pnpm test:packaged-runtime` when a change affects the packaged Tauri direct-service/sql.js bootstrap or persistence boundary; its AppData filesystem is an in-memory mock and its explicit flush/dispose/recreate sequence complements, rather than duplicates, database recovery tests.
 - Date-sensitive E2E specs that call `setupPage(page)` freeze browser time to `E2E_TEST_NOW` in `tests/e2e/helpers.ts` (`2025-06-18T10:30:00`, a normal mid-month weekday). Use `localDateKey()`, `localDateKeyOffset(days)`, and `e2eTestDateOffset(days)` for due-date and ISO timestamp test data instead of ambient `new Date()` arithmetic so seeded tasks and the app's browser-side “today” agree. The Node API server clock is not frozen; `completeTaskViaApi()` patches `completedAt` to `E2E_TEST_NOW`, so reuse it or explicitly patch server-generated timestamps when a spec asserts timestamp determinism.
 
 `cargo audit` is intentionally separate from `check:ci`/`check:full` because it requires the Rust toolchain and the `cargo-audit` subcommand, but CI runs the same Rust advisory gate for `src-tauri`.
@@ -216,6 +218,7 @@ To run a focused test while iterating:
 pnpm exec vitest run tests/parser/task-parser.test.ts
 pnpm exec vitest run tests/parser/task-parser.test.ts -t "extracts tags"
 pnpm exec vitest run --project ui tests/ui/TaskInput.test.tsx
+pnpm test:packaged-runtime
 pnpm exec playwright test tests/e2e/inbox.spec.ts
 pnpm exec playwright test tests/e2e/today.spec.ts -g "shows overdue tasks"
 ```

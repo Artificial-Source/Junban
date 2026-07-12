@@ -110,7 +110,7 @@ Key design decisions:
 | `"sqlite"` (default) | SQLiteBackend   | Faster queries, structured data        |
 | `"markdown"`         | MarkdownBackend | Human-readable, git-friendly, portable |
 
-`src/bootstrap-web.ts` always uses SQLite (no filesystem access in browser via sql.js WASM).
+`src/bootstrap-web.ts` always uses SQLite (no filesystem access in browser via sql.js WASM). The packaged-runtime Vitest characterization boots this same `SQLiteBackend` graph, writes only to a per-test in-memory Tauri AppData mock, then flushes and reloads the exported sql.js image. It does not use the Node `better-sqlite3` or Markdown backends.
 
 ## Related
 

@@ -205,6 +205,8 @@ Defined in `src/db/schema.ts` using Drizzle ORM. Fourteen tables:
 **Key Dependencies:** `sql.js`, `drizzle-orm/sql-js`
 **Used By:** `src/bootstrap-web.ts`
 
+The packaged-runtime characterization uses this sql.js/Drizzle database path. Vitest supplies only a Node-compatible location for the installed WASM asset; it does not substitute Hono or better-sqlite3.
+
 ---
 
 ### `queries.ts`
@@ -257,6 +259,8 @@ Defined in `src/db/schema.ts` using Drizzle ORM. Fourteen tables:
 
 **Key Dependencies:** `@tauri-apps/plugin-fs`
 **Used By:** `src/bootstrap-web.ts`
+
+`WebAppServices.flush()` provides an awaitable explicit export boundary for lifecycle characterization, while the existing debounced `save()` remains the normal mutation path. `dispose()` deliberately does not add new persistence ownership or desktop quit behavior. `tests/ui/api/packaged-runtime.persistence.test.ts` uses disposable mocked AppData to prove export/reload; corruption and tmp/backup promotion stay in `tests/db/persistence.test.ts`.
 
 ---
 

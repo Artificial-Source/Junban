@@ -58,17 +58,36 @@ export interface WebAppServices {
   toggleBuiltinPlugin: (pluginId: string) => Promise<void>;
   getAIRuntime: () => Promise<WebAIRuntime>;
   save: () => void;
+  /** Immediately persist the current sql.js image. Intended for explicit lifecycle boundaries. */
+  flush: () => Promise<void>;
+  /** Release browser listeners, plugin instances, and the sql.js database without persisting. */
+  dispose: () => Promise<void>;
 }
 
 let webServices: WebAppServices | null = null;
 let webServicesPending: Promise<WebAppServices> | null = null;
 
-function debounce<T extends (...args: unknown[]) => void>(fn: T, ms: number): T {
-  let timer: ReturnType<typeof setTimeout>;
-  return ((...args: unknown[]) => {
-    clearTimeout(timer);
-    timer = setTimeout(() => fn(...args), ms);
-  }) as unknown as T;
+function createDebouncedAction(
+  fn: () => void,
+  ms: number,
+): {
+  schedule: () => void;
+  cancel: () => void;
+} {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return {
+    schedule: () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = undefined;
+        fn();
+      }, ms);
+    },
+    cancel: () => {
+      if (timer) clearTimeout(timer);
+      timer = undefined;
+    },
+  };
 }
 
 async function createWebServices(): Promise<WebAppServices> {
@@ -376,12 +395,21 @@ async function createWebServices(): Promise<WebAppServices> {
       return aiRuntimePending;
     };
 
+    const persistDb = async (): Promise<void> => {
+      await saveDbFile(sqlite.export());
+    };
+
     // Auto-save DB to Tauri FS after mutations (debounced)
-    const save = debounce(() => {
-      saveDbFile(sqlite.export()).catch((err) =>
+    const debouncedSave = createDebouncedAction(() => {
+      void persistDb().catch((err: unknown) =>
         logger.error("Failed to save DB", { error: String(err) }),
       );
     }, 500);
+    const save = debouncedSave.schedule;
+    const flush = async (): Promise<void> => {
+      debouncedSave.cancel();
+      await persistDb();
+    };
 
     eventBus.on("task:create", save);
     eventBus.on("task:complete", save);
@@ -395,24 +423,40 @@ async function createWebServices(): Promise<WebAppServices> {
 
     await Promise.all(builtinPlugins.map((builtinPlugin) => loadBuiltinPlugin(builtinPlugin.id)));
 
-    const flushDbToDisk = () => {
-      const bytes = sqlite.export();
-      return saveDbFile(bytes).catch((err: unknown) => {
-        console.error("[bootstrap-web] Failed to persist DB to OPFS:", err);
+    const flushForBrowserLifecycle = (): void => {
+      void flush().catch((err: unknown) => {
+        logger.error("Failed to persist DB during browser lifecycle event", {
+          error: String(err),
+        });
       });
     };
 
-    const handleVisibilityChange = () => {
+    const handleVisibilityChange = (): void => {
       if (document.visibilityState === "hidden") {
-        void flushDbToDisk();
+        flushForBrowserLifecycle();
       }
+    };
+    const handleBeforeUnload = (): void => {
+      flushForBrowserLifecycle();
     };
 
     // Flush DB to disk on window close
-    window.addEventListener("beforeunload", () => {
-      void flushDbToDisk();
-    });
+    window.addEventListener("beforeunload", handleBeforeUnload);
     document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    let disposed = false;
+    const dispose = async (): Promise<void> => {
+      if (disposed) return;
+      disposed = true;
+      debouncedSave.cancel();
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+
+      for (const pluginId of [...pluginInstances.keys()]) {
+        await unloadBuiltinPlugin(pluginId);
+      }
+      sqlite.close();
+    };
 
     return {
       taskService,
@@ -432,6 +476,8 @@ async function createWebServices(): Promise<WebAppServices> {
       toggleBuiltinPlugin,
       getAIRuntime,
       save,
+      flush,
+      dispose,
     };
   });
 }
@@ -451,4 +497,16 @@ export async function bootstrapWeb(): Promise<WebAppServices> {
   })();
 
   return webServicesPending;
+}
+
+/**
+ * Tear down the cached browser/Tauri service graph so integration tests can
+ * recreate the same packaged runtime against a newly loaded database image.
+ * Call `WebAppServices.flush()` first when current mutations must be persisted.
+ */
+export async function disposeWeb(): Promise<void> {
+  const current = webServices ?? (webServicesPending ? await webServicesPending : null);
+  webServices = null;
+  webServicesPending = null;
+  await current?.dispose();
 }

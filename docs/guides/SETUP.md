@@ -211,6 +211,8 @@ pnpm tauri:build     # Build desktop app binary (requires Rust)
 pnpm plugin:create   # Scaffold a plugin
 ```
 
+The standalone `server` commands run the executable `src/server.ts`; reusable tests and integrations should import `createServerApplication()` or `createServerApp()` from `src/server-app.ts` instead. Importing the factory never opens a port, installs signal/fatal handlers, or exits the process. On `SIGINT` or `SIGTERM`, the executable stops accepting requests, waits for the HTTP server to close, then awaits plugin/application disposal before exiting. A five-second fail-safe still terminates a stalled shutdown with a failure status, so investigate plugin unload errors reported by the structured server log.
+
 Vite dependency pre-bundling intentionally overrides only the incompatible edge of Vite 6's default target set: `safari14` becomes `safari14.1`, while `chrome87`, `edge88`, `es2020`, and `firefox78` remain unchanged. With the pinned esbuild 0.28, removing the override reproducibly stops `pnpm dev:full` before startup with `Transforming destructuring ... (safari14) is not supported yet`; direct esbuild probes and a clean Vite cache show Safari 14 fails while Safari 14.1 starts successfully. Do not broaden this back to `esnext`.
 
 Install Chromium once with `pnpm exec playwright install chromium` before running browser tests locally. The accessibility gate is documented in [ACCESSIBILITY.md](ACCESSIBILITY.md), including its node-level A11Y-001 exceptions and full axe evidence.

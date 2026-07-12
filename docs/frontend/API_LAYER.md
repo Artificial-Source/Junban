@@ -11,9 +11,11 @@ The API layer provides a unified interface for the React frontend to interact wi
 1. **Fetch mode** (browser/source-run default) -- makes HTTP `fetch` calls to `/api/*`, a per-device remote server URL, `VITE_API_URL`, the Hono server, or Vite's inline API plugin/proxy depending on the runtime.
 2. **Direct-services mode** -- production packaged Tauri builds always call lazy-loaded `bootstrapWeb` services in-process.
 
+The standalone fetch transport is composed by `createServerApplication()` in `src/server-app.ts` from injected environment and Node services. That factory owns the production Hono middleware and route contracts but no socket or process lifecycle; `src/server.ts` is the thin executable that bootstraps, listens, handles signals/fatal errors, and awaits application disposal. Server contract tests therefore create the same application repeatedly in-process without importing executable side effects.
+
 The mode is determined by `useDirectServices()` from `helpers.ts`. Browser/source-run builds can select fetch mode through `VITE_API_URL`, a stored remote server URL, or `VITE_USE_BACKEND=true`, in that precedence order. An effective `VITE_API_URL` is environment-managed: Settings shows it as the active read-only Remote Server URL and does not offer a false local selection. Returning local requires removing the env value and restarting Vite. Every Tauri runtime hides and ignores arbitrary renderer-configured Remote Server endpoints. Production packaged Tauri stays on direct services, keeping its CSP narrow. `pnpm tauri:dev` sets `VITE_TAURI_DEV=true`, preserves `VITE_USE_BACKEND=true`, and is pinned to Vite's local proxy plus the isolated dev Hono profile rather than installed AppData. The desktop settings UI exposes only a token field for that fixed local backend; `API_TOKEN` is not bundled into renderer code.
 
-In default `pnpm dev` mode, Vite handles `/api/*` through `vite-api-plugin.ts`, which registers handlers from `vite-api-routes/`. When `VITE_USE_BACKEND=true`, the plugin is skipped and Vite proxies `/api` to the standalone Hono server instead. Treat `vite-api-routes/` as the development transport counterpart to `src/api/`; contract-sensitive route changes should keep Hono, Vite inline, and direct-services behavior aligned.
+In default `pnpm dev` mode, Vite handles `/api/*` through `vite-api-plugin.ts`, which registers handlers from `vite-api-routes/`. When `VITE_USE_BACKEND=true`, the plugin is skipped and Vite proxies `/api` to the standalone Hono server instead. Treat `vite-api-routes/` as the development transport counterpart to `src/api/`; contract-sensitive route changes should keep Hono, Vite inline, and direct-services behavior aligned. Standalone Hono changes belong in `src/server-app.ts`; `src/server.ts` should remain limited to executable lifecycle.
 
 ```
 src/ui/api/
@@ -33,6 +35,8 @@ src/ui/api/
 ```
 
 ```text
+src/server-app.ts    -- Standalone Hono middleware/route/static composition factory
+src/server.ts        -- Standalone executable listen and process lifecycle
 vite-api-plugin.ts   -- Vite dev server middleware that mounts inline /api routes
 vite-api-routes/     -- Inline /api route handlers used when VITE_USE_BACKEND is not true
 ```

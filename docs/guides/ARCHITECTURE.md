@@ -16,7 +16,8 @@ The architecture is organized around a few stable ideas:
 ```text
 src/
   main.ts                     Node bootstrap entry
-  server.ts                   Hono API entry
+  server.ts                   Hono executable/process lifecycle
+  server-app.ts               Testable Hono application composition
   bootstrap.ts                Node service graph
   bootstrap-web.ts            Browser/Tauri service graph
   bootstrap-web-ai-runtime.ts Lazy browser AI runtime
@@ -46,7 +47,7 @@ Used by:
 - `src/cli/index.ts`
 - `src/mcp/server.ts`
 
-Node mode builds services through `src/bootstrap.ts`.
+Node mode builds services through `src/bootstrap.ts`. The standalone HTTP runtime then passes its parsed environment and service graph into `src/server-app.ts`; importing that application module does not listen, install process handlers, or exit.
 
 This path can use either:
 
@@ -171,23 +172,27 @@ State is intentionally split across hooks and contexts instead of using a global
 
 ## API Layer
 
-The standalone backend is `src/server.ts`, built on Hono.
+The standalone backend is built on Hono with an explicit application/process boundary:
 
-Route modules live in `src/api/`.
+- `src/server-app.ts` is the testable composition root. `createServerApplication()` receives parsed `Env` and `AppServices`, creates isolated middleware state, mounts `src/api/` routes, serves optional frontend assets, and exposes idempotent async disposal. `createServerApp()` is the fetch-app convenience factory.
+- `src/server.ts` is the executable only. It loads and validates environment configuration before bootstrap, loads plugins, listens, owns stdout/startup diagnostics and process handlers, and closes the listener before awaiting application disposal during graceful shutdown.
 
-The server is responsible for:
+The application composition is responsible for:
 
-- Wiring request handling to core services
-- CORS and security headers
-- request body limits
-- route-specific transport concerns
-- mapping domain errors to HTTP responses
+- Wiring request handling to injected core services
+- explicit-token authentication, Host validation, CORS, and security headers
+- default and voice request body limits plus per-application authentication-failure rate limits
+- the minimal public health response and guarded test reset route
+- route-specific validation and mapping domain errors to HTTP envelopes
+- static frontend asset and SPA fallback behavior when enabled
+
+Keeping executable lifecycle out of the factory allows Vitest to construct multiple complete Hono applications without opening sockets or leaking signal/fatal handlers. Middleware order and Milestone 2 auth/security contracts are shared with production because tests exercise the same factory.
 
 The API layer should remain thin. Domain logic belongs in `src/core/`. The Vite inline API middleware used by development/browser paths keeps the same request body limits and shared route contract helpers as the Hono server for contract-sensitive routes, including AI config updates, voice proxy sanitization, and the first-party timeblocking RPC bridge.
 
 ### Remote Server mode
 
-`src/server.ts` can run as a local-only API, a LAN/Tailscale API, or a one-port Remote Server. Remote Server mode is centralized single-owner remote access: one host owns the backend/storage, and client devices send API requests to that host. It is not offline sync or multi-user collaboration.
+The `src/server.ts` executable can run as a local-only API, a LAN/Tailscale API, or a one-port Remote Server. Remote Server mode is centralized single-owner remote access: one host owns the backend/storage, and client devices send API requests to that host. It is not offline sync or multi-user collaboration.
 
 Key controls:
 

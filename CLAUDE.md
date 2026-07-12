@@ -42,7 +42,8 @@ The product goal is consistent across the codebase:
 ```text
 src/
   main.ts                     Node bootstrap entry
-  server.ts                   Hono API server entry
+  server.ts                   Hono executable/process lifecycle
+  server-app.ts               Testable Hono application composition
   bootstrap.ts                Node service graph
   bootstrap-web.ts            Browser/Tauri service graph
   bootstrap-web-ai-runtime.ts Lazy AI runtime for browser/Tauri
@@ -108,7 +109,7 @@ The frontend lives in `src/ui/` and is split into:
 The frontend can run in multiple modes, so always confirm whether a feature is using:
 
 - Direct service access in browser/Tauri mode
-- The Hono backend via `src/server.ts`
+- The Hono backend composed in `src/server-app.ts` and executed by `src/server.ts`
 - Vite inline API middleware via `vite-api-plugin.ts` and `vite-api-routes/` in default Vite dev mode
 - A code path that must support both
 
@@ -153,7 +154,8 @@ Important constraint:
 | -------------------------------------------------- | -------------------------------------------------- |
 | `src/bootstrap.ts`                                 | Builds the Node service graph                      |
 | `src/bootstrap-web.ts`                             | Builds the browser/Tauri service graph             |
-| `src/server.ts`                                    | Hono API composition and process lifecycle         |
+| `src/server-app.ts`                                | Hono API composition without process side effects  |
+| `src/server.ts`                                    | Standalone listen and process lifecycle            |
 | `vite-api-plugin.ts`                               | Vite dev middleware for inline `/api` routes       |
 | `vite-api-routes/index.ts`                         | Registers Vite inline API route modules            |
 | `src/db/schema.ts`                                 | Database schema source of truth                    |

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.hoisted(() => {
   process.env.API_TOKEN = "vitest-server-token";
@@ -8,12 +8,25 @@ vi.hoisted(() => {
   process.env.API_ALLOWED_ORIGINS = "https://app.example";
 });
 
-import { app } from "../../src/server.js";
+import { bootstrap } from "../../src/bootstrap.js";
+import { loadEnv } from "../../src/config/env.js";
+import { resetDbConnectionForTests } from "../../src/db/client.js";
+import { createServerApplication } from "../../src/server-app.js";
 import { clearDiagnosticsForTests, recordDiagnostic } from "../../src/utils/diagnostics.js";
+
+const env = loadEnv();
+const application = createServerApplication({ env, services: bootstrap(env) });
+const { app } = application;
 
 describe("server error handler", () => {
   beforeEach(() => {
     clearDiagnosticsForTests();
+  });
+
+  afterAll(async () => {
+    await application.dispose();
+    clearDiagnosticsForTests();
+    resetDbConnectionForTests();
   });
 
   it("maps malformed JSON request bodies to 400", async () => {

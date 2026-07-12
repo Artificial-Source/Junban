@@ -219,18 +219,27 @@ describe("release asset staging", () => {
     );
 
     const latest = JSON.parse(fs.readFileSync(path.join(outputA, "latest.json"), "utf8"));
-    expect(Object.keys(latest.platforms).sort()).toEqual([
-      "darwin-aarch64",
-      "darwin-x86_64",
-      "linux-x86_64",
-      "windows-x86_64",
-    ]);
-    expect(latest.platforms["linux-x86_64"].url).toContain(".AppImage");
-    expect(latest.platforms["windows-x86_64"].url).toContain(".msi");
-    expect(latest.platforms["windows-x86_64"].url).not.toContain(".zip");
-    expect(latest.platforms["windows-x86_64"].signature).toBe(
-      fs.readFileSync(path.join(outputA, `Junban_${VERSION}_x64_en-US.msi.sig`), "utf8").trim(),
-    );
+    const expectedTargetAssets: Record<string, string> = {
+      "darwin-aarch64": `Junban_${VERSION}_aarch64.app.tar.gz`,
+      "darwin-aarch64-app": `Junban_${VERSION}_aarch64.app.tar.gz`,
+      "darwin-x86_64": `Junban_${VERSION}_x64.app.tar.gz`,
+      "darwin-x86_64-app": `Junban_${VERSION}_x64.app.tar.gz`,
+      "linux-x86_64-appimage": `Junban_${VERSION}_amd64.AppImage`,
+      "linux-x86_64-deb": `Junban_${VERSION}_amd64.deb`,
+      "linux-x86_64-rpm": `Junban-${VERSION}-1.x86_64.rpm`,
+      "windows-x86_64-msi": `Junban_${VERSION}_x64_en-US.msi`,
+      "windows-x86_64-nsis": `Junban_${VERSION}_x64-setup.exe`,
+    };
+    expect(Object.keys(latest.platforms).sort()).toEqual(Object.keys(expectedTargetAssets).sort());
+    expect(latest.platforms).not.toHaveProperty("linux-x86_64");
+    expect(latest.platforms).not.toHaveProperty("windows-x86_64");
+    for (const [target, assetName] of Object.entries(expectedTargetAssets)) {
+      const entry = latest.platforms[target];
+      expect(decodeURIComponent(new URL(entry.url).pathname.split("/").at(-1))).toBe(assetName);
+      expect(entry.signature).toBe(
+        fs.readFileSync(path.join(outputA, `${assetName}.sig`), "utf8").trim(),
+      );
+    }
     expect(run(["verify", "--directory", outputA]).status).toBe(0);
   });
 
@@ -246,7 +255,31 @@ describe("release asset staging", () => {
 
     const result = stage(input, output, notes);
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain("Updater metadata is missing platforms: windows-x86_64");
+    expect(result.stderr).toContain(
+      `Updater target windows-x86_64-msi has no signature: Junban_${VERSION}_x64_en-US.msi.sig`,
+    );
+  });
+
+  it("rejects updater targets rebound to a different signed installer", () => {
+    const root = temporaryDirectory();
+    const input = path.join(root, "input");
+    const output = path.join(root, "output");
+    const notes = path.join(root, "notes.md");
+    writeStageFixture(input);
+    fs.writeFileSync(notes, "Release notes\n");
+    expect(stage(input, output, notes).status).toBe(0);
+
+    const latestFile = path.join(output, "latest.json");
+    const latest = JSON.parse(fs.readFileSync(latestFile, "utf8"));
+    latest.platforms["windows-x86_64-nsis"] = latest.platforms["windows-x86_64-msi"];
+    fs.writeFileSync(latestFile, `${JSON.stringify(latest, null, 2)}\n`);
+    rewriteChecksum(output, "latest.json");
+
+    const result = run(["verify", "--directory", output]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      `latest.json target windows-x86_64-nsis must reference Junban_${VERSION}_x64-setup.exe`,
+    );
   });
 
   it("rejects an artifact changed after checksums were generated", () => {

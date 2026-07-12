@@ -5,12 +5,45 @@ import path from "node:path";
 
 const PRODUCT_NAME = "Junban";
 const RELEASE_REPOSITORY = "Artificial-Source/Junban";
-const STATIC_UPDATER_PLATFORMS = [
-  "darwin-aarch64",
-  "darwin-x86_64",
-  "linux-x86_64",
-  "windows-x86_64",
+const UPDATER_TARGETS = [
+  {
+    key: "darwin-aarch64",
+    artifact: (version) => `${PRODUCT_NAME}_${version}_aarch64.app.tar.gz`,
+  },
+  {
+    key: "darwin-aarch64-app",
+    artifact: (version) => `${PRODUCT_NAME}_${version}_aarch64.app.tar.gz`,
+  },
+  {
+    key: "darwin-x86_64",
+    artifact: (version) => `${PRODUCT_NAME}_${version}_x64.app.tar.gz`,
+  },
+  {
+    key: "darwin-x86_64-app",
+    artifact: (version) => `${PRODUCT_NAME}_${version}_x64.app.tar.gz`,
+  },
+  {
+    key: "linux-x86_64-appimage",
+    artifact: (version) => `${PRODUCT_NAME}_${version}_amd64.AppImage`,
+  },
+  {
+    key: "linux-x86_64-deb",
+    artifact: (version) => `${PRODUCT_NAME}_${version}_amd64.deb`,
+  },
+  {
+    key: "linux-x86_64-rpm",
+    artifact: (version) => `${PRODUCT_NAME}-${version}-1.x86_64.rpm`,
+  },
+  {
+    key: "windows-x86_64-msi",
+    artifact: (version) => `${PRODUCT_NAME}_${version}_x64_en-US.msi`,
+  },
+  {
+    key: "windows-x86_64-nsis",
+    artifact: (version) => `${PRODUCT_NAME}_${version}_x64-setup.exe`,
+  },
 ];
+const STATIC_UPDATER_PLATFORMS = UPDATER_TARGETS.map(({ key }) => key);
 
 function fail(message) {
   throw new Error(message);
@@ -165,20 +198,6 @@ function isStagedInput(name) {
   );
 }
 
-function updaterCoordinates(signatureName) {
-  const matchers = [
-    [/^Junban_(\d+\.\d+\.\d+)_aarch64\.app\.tar\.gz\.sig$/, "darwin-aarch64"],
-    [/^Junban_(\d+\.\d+\.\d+)_x64\.app\.tar\.gz\.sig$/, "darwin-x86_64"],
-    [/^Junban_(\d+\.\d+\.\d+)_amd64\.AppImage\.sig$/, "linux-x86_64"],
-    [/^Junban_(\d+\.\d+\.\d+)_x64_en-US\.msi\.sig$/, "windows-x86_64"],
-  ];
-  for (const [pattern, platform] of matchers) {
-    const match = signatureName.match(pattern);
-    if (match) return { platform, version: match[1] };
-  }
-  return null;
-}
-
 function validateSbom(file) {
   let sbom;
   try {
@@ -204,26 +223,24 @@ function generateUpdaterJson(directory, { repository, tag, version, notes, pubDa
   if (repository !== RELEASE_REPOSITORY) fail(`Release repository must be ${RELEASE_REPOSITORY}`);
   if (tag !== `v${version}`) fail(`Release tag must be v${version}`);
   const names = fs.readdirSync(directory).sort();
-  const entries = new Map();
-  for (const signatureName of names.filter((name) => name.endsWith(".sig"))) {
-    const coordinates = updaterCoordinates(signatureName);
-    if (!coordinates) continue;
-    if (coordinates.version !== version)
-      fail(`Updater signature version mismatch: ${signatureName}`);
-    const artifactName = signatureName.slice(0, -4);
-    if (!names.includes(artifactName)) fail(`Updater signature has no artifact: ${signatureName}`);
-    const signature = fs.readFileSync(path.join(directory, signatureName), "utf8").trim();
-    if (!signature) fail(`Updater signature is empty: ${signatureName}`);
-    entries.set(coordinates.platform, {
-      signature,
-      url: `https://github.com/${repository}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(artifactName)}`,
-    });
-  }
-
-  const missing = STATIC_UPDATER_PLATFORMS.filter((key) => !entries.has(key));
-  if (missing.length > 0) fail(`Updater metadata is missing platforms: ${missing.join(", ")}`);
   const platforms = Object.fromEntries(
-    STATIC_UPDATER_PLATFORMS.map((key) => [key, entries.get(key)]),
+    UPDATER_TARGETS.map(({ key, artifact }) => {
+      const artifactName = artifact(version);
+      const signatureName = `${artifactName}.sig`;
+      if (!names.includes(artifactName))
+        fail(`Updater target ${key} has no artifact: ${artifactName}`);
+      if (!names.includes(signatureName))
+        fail(`Updater target ${key} has no signature: ${signatureName}`);
+      const signature = fs.readFileSync(path.join(directory, signatureName), "utf8").trim();
+      if (!signature) fail(`Updater signature is empty: ${signatureName}`);
+      return [
+        key,
+        {
+          signature,
+          url: `https://github.com/${repository}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(artifactName)}`,
+        },
+      ];
+    }),
   );
   const latest = { version, notes, pub_date: pubDate, platforms };
   fs.writeFileSync(path.join(directory, "latest.json"), `${JSON.stringify(latest, null, 2)}\n`);
@@ -267,7 +284,8 @@ function validateUpdaterMetadata(directory, names, latest) {
   if (latest.pub_date && Number.isNaN(Date.parse(latest.pub_date)))
     fail("latest.json pub_date must be an RFC 3339 date");
 
-  for (const platform of STATIC_UPDATER_PLATFORMS) {
+  for (const target of UPDATER_TARGETS) {
+    const platform = target.key;
     const entry = latest.platforms[platform];
     if (typeof entry?.url !== "string" || typeof entry?.signature !== "string")
       fail(`latest.json is missing platform data: ${platform}`);
@@ -283,6 +301,9 @@ function validateUpdaterMetadata(directory, names, latest) {
     const assetName = decodeURIComponent(url.pathname.slice(expectedPrefix.length));
     if (!assetName || assetName.includes("/") || !names.includes(assetName))
       fail(`latest.json references missing asset: ${assetName || entry.url}`);
+    const expectedAssetName = target.artifact(latest.version);
+    if (assetName !== expectedAssetName)
+      fail(`latest.json target ${platform} must reference ${expectedAssetName}`);
     const signatureName = `${assetName}.sig`;
     if (!names.includes(signatureName))
       fail(`latest.json updater has no signature file: ${assetName}`);

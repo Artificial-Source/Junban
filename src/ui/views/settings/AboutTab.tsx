@@ -309,7 +309,9 @@ export function AboutTab() {
     }
   };
 
-  const isLinuxDesktop = (systemInfo?.os ?? detectOS()) === "Linux";
+  const desktopOS = systemInfo?.os ?? detectOS();
+  const isLinuxDesktop = desktopOS === "Linux";
+  const isMacDesktop = desktopOS === "macOS";
 
   return (
     <section className="space-y-8">
@@ -368,24 +370,27 @@ export function AboutTab() {
             {updateStatus === "up-to-date" && (
               <p className="mt-2 text-sm text-on-surface-muted">You're up to date!</p>
             )}
+            {isLinuxDesktop && (
+              <p className="mt-2 text-xs text-on-surface-muted">
+                In-app updates use the same Linux package type you installed: AppImage, .deb, or
+                .rpm. Debian and RPM updates may request administrator approval.
+              </p>
+            )}
             {updateError && (
               <div className="mt-2 rounded-lg border border-error/30 bg-error/5 p-3 text-sm text-error">
                 <p>{updateError}</p>
-                {updateError.startsWith("Update install failed") && (
-                  <>
-                    <p className="mt-2 text-xs text-on-surface-muted">
-                      If Junban is running from a mounted DMG, quit it, drag Junban.app into
-                      Applications, launch that installed copy, then try the updater again.
-                    </p>
-                    {isLinuxDesktop && (
-                      <p className="mt-2 text-xs text-on-surface-muted">
-                        On Linux, in-app updates are intended for the AppImage install. If you
-                        installed Junban from a .deb or .rpm package, update manually from the
-                        GitHub release or your package manager; replacing package-managed installs
-                        may require an admin password.
-                      </p>
-                    )}
-                  </>
+                {updateError.startsWith("Update install failed") && isMacDesktop && (
+                  <p className="mt-2 text-xs text-on-surface-muted">
+                    If Junban is running from a mounted DMG, quit it, drag Junban.app into
+                    Applications, launch that installed copy, then try the updater again.
+                  </p>
+                )}
+                {updateError.startsWith("Update install failed") && isLinuxDesktop && (
+                  <p className="mt-2 text-xs text-on-surface-muted">
+                    AppImage updates require write access to the current AppImage. Debian and RPM
+                    updates require an administrator prompt; if one is unavailable, install the
+                    matching package from the GitHub release manually.
+                  </p>
                 )}
               </div>
             )}

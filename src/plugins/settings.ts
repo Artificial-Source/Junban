@@ -105,6 +105,12 @@ export class PluginSettingsManager {
     return settings;
   }
 
+  /** Clear persisted and cached values for the authenticated test-reset path. */
+  reset(pluginId: string): void {
+    this.cache.set(pluginId, {});
+    this.persist(pluginId);
+  }
+
   private persist(pluginId: string): void {
     const stored = this.cache.get(pluginId) ?? {};
     this.queries.savePluginSettings(pluginId, JSON.stringify(stored));

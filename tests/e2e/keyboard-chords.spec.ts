@@ -1,10 +1,23 @@
 import { test, expect } from "@playwright/test";
-import { setupPage } from "./helpers.js";
+import {
+  setupPage,
+  setAppSettingViaApi,
+  activateBuiltinPlugin,
+  revokeBuiltinPlugin,
+} from "./helpers.js";
 
 test.describe("Keyboard chord navigation", () => {
   test.beforeEach(async ({ page }) => {
     await setupPage(page);
+    await setAppSettingViaApi(page, "feature_chords", "true");
+    await page.reload();
+    await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
     await page.waitForTimeout(250);
+  });
+
+  test.afterEach(async ({ page }) => {
+    await revokeBuiltinPlugin(page, "stats");
+    await setAppSettingViaApi(page, "feature_chords", "false");
   });
 
   test("g then t navigates to Today view", async ({ page }) => {
@@ -40,6 +53,12 @@ test.describe("Keyboard chord navigation", () => {
   });
 
   test("g then s navigates to Stats view", async ({ page }) => {
+    await activateBuiltinPlugin(page, "stats");
+    await page.reload();
+    await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole("button", { name: "Stats", exact: true })).toBeVisible();
+    await page.waitForTimeout(250);
+
     await page.keyboard.press("g");
     await page.keyboard.press("s");
 
@@ -92,9 +111,7 @@ test.describe("Keyboard chord navigation", () => {
 
   test("disabling feature_chords prevents chord navigation", async ({ page }) => {
     // Disable chords via the settings API
-    await page.request.put("/api/settings/feature_chords", {
-      data: { value: "false" },
-    });
+    await setAppSettingViaApi(page, "feature_chords", "false");
 
     // Reload the page to pick up the setting (page will start at Inbox)
     await page.reload();
@@ -114,10 +131,5 @@ test.describe("Keyboard chord navigation", () => {
 
     // Should still be on Today since chords are disabled
     await expect(page.getByRole("heading", { name: "Today", level: 1 })).toBeVisible();
-
-    // Re-enable chords for cleanup
-    await page.request.put("/api/settings/feature_chords", {
-      data: { value: "true" },
-    });
   });
 });

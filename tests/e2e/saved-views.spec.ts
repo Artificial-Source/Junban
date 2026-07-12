@@ -1,9 +1,16 @@
 import { test, expect } from "@playwright/test";
-import { setupPage, createTaskViaApi, navigateTo } from "./helpers.js";
+import { setupPage, createTaskViaApi, navigateTo, setAppSettingViaApi } from "./helpers.js";
 
 test.describe("Saved views / filters", () => {
   test.beforeEach(async ({ page }) => {
     await setupPage(page);
+    await setAppSettingViaApi(page, "feature_filters_labels", "true");
+    await page.reload();
+    await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
+  });
+
+  test.afterEach(async ({ page }) => {
+    await setAppSettingViaApi(page, "feature_filters_labels", "false");
   });
 
   test("create a saved filter", async ({ page }) => {

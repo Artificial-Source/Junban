@@ -1,9 +1,16 @@
 import { test, expect } from "@playwright/test";
-import { setupPage, createTaskViaApi } from "./helpers";
+import { setupPage, createTaskViaApi, activateBuiltinPlugin, revokeBuiltinPlugin } from "./helpers";
 
 test.describe("Dopamine Menu (Quick Wins)", () => {
   test.beforeEach(async ({ page }) => {
     await setupPage(page);
+    await activateBuiltinPlugin(page, "dopamine-menu");
+    await page.reload();
+    await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
+  });
+
+  test.afterEach(async ({ page }) => {
+    await revokeBuiltinPlugin(page, "dopamine-menu");
   });
 
   test("navigates to Quick Wins via sidebar", async ({ page }) => {

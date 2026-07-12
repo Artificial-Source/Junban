@@ -1,9 +1,23 @@
 import { test, expect } from "@playwright/test";
-import { setupPage, createTaskViaApi, navigateTo, localDateKeyOffset } from "./helpers.js";
+import {
+  setupPage,
+  createTaskViaApi,
+  navigateTo,
+  localDateKeyOffset,
+  activateBuiltinPlugin,
+  revokeBuiltinPlugin,
+} from "./helpers.js";
 
 test.describe("Eisenhower Matrix view", () => {
   test.beforeEach(async ({ page }) => {
     await setupPage(page);
+    await activateBuiltinPlugin(page, "matrix");
+    await page.reload();
+    await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
+  });
+
+  test.afterEach(async ({ page }) => {
+    await revokeBuiltinPlugin(page, "matrix");
   });
 
   test("renders 4 quadrants", async ({ page }) => {
@@ -63,24 +77,13 @@ test.describe("Eisenhower Matrix view", () => {
     await expect(q3.getByText("Urgent not important")).toBeVisible({ timeout: 5000 });
   });
 
-  test("feature flag hides nav item", async ({ page }) => {
-    // Verify the Matrix button exists in the sidebar
+  test("disabling the extension hides its nav item", async ({ page }) => {
     await expect(page.getByRole("button", { name: "Matrix", exact: true })).toBeVisible();
 
-    // Disable the feature via API
-    await page.request.put("/api/settings/feature_matrix", {
-      data: { value: "false" },
-    });
-
+    await revokeBuiltinPlugin(page, "matrix");
     await page.reload();
     await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
 
-    // The Matrix nav item should be hidden
     await expect(page.getByRole("button", { name: "Matrix", exact: true })).not.toBeVisible();
-
-    // Re-enable for cleanup
-    await page.request.put("/api/settings/feature_matrix", {
-      data: { value: "true" },
-    });
   });
 });

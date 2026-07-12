@@ -5,11 +5,18 @@ import {
   completeTaskViaApi,
   openTaskDetail,
   updateTaskViaApi,
+  activateBuiltinPlugin,
+  revokeBuiltinPlugin,
+  navigateTo,
 } from "./helpers.js";
 
 test.describe("Actual Time Tracking (V2-14)", () => {
   test.beforeEach(async ({ page }) => {
     await setupPage(page);
+  });
+
+  test.afterEach(async ({ page }) => {
+    await revokeBuiltinPlugin(page, "stats");
   });
 
   test("completed task shows actual time input", async ({ page }) => {
@@ -50,6 +57,8 @@ test.describe("Actual Time Tracking (V2-14)", () => {
   });
 
   test("stats shows estimation accuracy", async ({ page }) => {
+    await activateBuiltinPlugin(page, "stats");
+
     // Create tasks with estimates, complete them, set actual minutes via API
     const task1 = await createTaskViaApi(page, "Accuracy Task 1", {
       estimatedMinutes: 30,
@@ -67,7 +76,7 @@ test.describe("Actual Time Tracking (V2-14)", () => {
     await page.reload();
 
     // Navigate to Stats
-    await page.getByRole("button", { name: "Stats", exact: true }).click();
+    await navigateTo(page, "Stats");
 
     // Assert accuracy section is visible
     await expect(page.getByText("Estimation Accuracy")).toBeVisible({ timeout: 5000 });

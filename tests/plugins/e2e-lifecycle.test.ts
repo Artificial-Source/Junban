@@ -231,17 +231,19 @@ export default class GoodPlugin {
 
     await loader.discover();
 
-    // Approve and load the throwing plugin — should fail
-    testServices.storage.setPluginPermissions(throwId, [
-      "task:read",
-      "task:write",
-      "commands",
-      "settings",
-    ]);
-    await expect(loader.load(throwId)).rejects.toThrow("Boom in onLoad!");
+    // Approve and load the throwing plugin — should fail without leaving approval behind.
+    await expect(
+      loader.approveAndLoad(throwId, [
+        "task:read",
+        "task:write",
+        "commands",
+        "settings",
+      ]),
+    ).rejects.toThrow("Boom in onLoad!");
 
     const throwPlugin = loader.get(throwId);
     expect(throwPlugin!.enabled).toBe(false);
+    expect(testServices.storage.getPluginPermissions(throwId)).toBeNull();
 
     // The good plugin should still load fine
     await loader.approveAndLoad(goodId, [
@@ -253,6 +255,37 @@ export default class GoodPlugin {
 
     const goodPlugin = loader.get(goodId);
     expect(goodPlugin!.enabled).toBe(true);
+  });
+
+  it("restores an existing approval when activation fails", async () => {
+    const pluginDir = makeTmpPluginDir();
+    const pluginId = "rollback-plugin";
+
+    writePlugin(
+      pluginDir,
+      pluginId,
+      makeManifest(pluginId),
+      `
+export default class RollbackPlugin {
+  async onLoad() {
+    throw new Error("activation failed");
+  }
+  async onUnload() {}
+}
+`,
+    );
+
+    const { loader, testServices } = createLoaderWithServices(pluginDir);
+    await loader.discover();
+    testServices.storage.setPluginPermissions(pluginId, ["task:read"]);
+
+    await expect(
+      loader.approveAndLoad(pluginId, ["task:read", "commands"]),
+    ).rejects.toThrow("activation failed");
+
+    expect(testServices.storage.getPluginPermissions(pluginId)).toEqual([
+      "task:read",
+    ]);
   });
 
   // ── 3. Plugin that times out ────────────────────────────────────────────

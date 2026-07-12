@@ -73,7 +73,7 @@ The work is accepted only when all of the following are true:
 ## Surprises & Discoveries
 
 - A stale native dependency initially made hundreds of tests fail even though source was healthy. Clean-install and ABI diagnostics need explicit coverage.
-- The smoke suite passes while the full E2E suite has 49 deterministic failures, so current CI gives an incomplete release signal. Focused reproduction divided them into 22 stale optional-plugin tests, 20 stale Settings tests, and 7 Timeblocking failures caused by broken native built-in staging; incomplete test reset also leaks settings/plugin/filter state.
+- The initial smoke suite passed while full E2E had 49 deterministic failures. Focused reproduction divided them into 22 stale optional-plugin tests, 20 stale Settings tests, and 7 Timeblocking failures caused by broken native built-in staging; incomplete test reset also leaked settings/plugin/filter state. Milestone 1A repaired those causes, and the integrated full suite now passes 197/197 with retries disabled.
 - Browser interactions are already fast; distribution weight, direct-mode durability, and native background behavior are higher-value performance work than speculative render rewrites.
 - The release workflow is broad and cross-platform, but automatic publication, mutable action tags, and absent checksums/provenance weaken its trust story.
 - Existing documentation is mature but some “9+” historical claims are not supported by current native notification and full-suite evidence.
@@ -165,6 +165,8 @@ Completed evidence: repository-owner authorization; baseline commit `5f971c3`; `
 - Add automated accessibility tooling for critical views, keeping component/keyboard tests as the primary regression layer.
 
 Exit: `pnpm check`, full Playwright, and the direct-mode characterization suite provide a trustworthy baseline.
+
+Milestone 1A evidence: shared authenticated/loopback-only E2E reset parity; native built-in staging and failed-approval rollback tests; 82/82 focused Playwright tests; project-navigation flake repeated 5/5; full Playwright 197/197 with retries disabled; smoke 15/15; and `pnpm check` with 265 files/2,976 tests. Direct-mode and accessibility characterization remain before Milestone 1 is complete.
 
 ### Milestone 2 — Security, privacy, and release trust
 

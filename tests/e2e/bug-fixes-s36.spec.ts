@@ -280,12 +280,15 @@ test.describe("Right-click context menu on tasks", () => {
     await page.reload();
     await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
 
-    // Project sidebar button includes task count ("Work 1"), so use text match
-    await page
-      .locator("button", { hasText: "Work" })
-      .filter({ has: page.locator("text=Work") })
-      .first()
-      .click();
+    // The accessible name includes the task count ("Work 1"). Retry the
+    // navigation assertion across startup refreshes instead of clicking an
+    // ambiguous text-matched button once.
+    const projectButton = page.getByRole("button", { name: /^Work(?:\s|$)/ }).first();
+    await expect(projectButton).toBeVisible();
+    await expect(async () => {
+      await projectButton.click();
+      await expect(projectButton).toHaveAttribute("aria-current", "page", { timeout: 1000 });
+    }).toPass({ timeout: 10000 });
     await expect(page.getByRole("heading", { name: "Work", exact: true, level: 1 })).toBeVisible();
 
     const taskItem = page.getByText("Project context task").first();

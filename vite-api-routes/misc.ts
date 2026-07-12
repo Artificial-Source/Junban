@@ -2,10 +2,9 @@ import type { RouteRegistrar } from "./types.js";
 import { getBodyParseErrorStatus, parseBody } from "./types.js";
 import { isLoopbackAddress } from "../src/config/api-exposure.js";
 import { importTasksWithRollback } from "../src/core/import-execution.js";
+import { isTestResetAllowed, resetE2EState } from "../src/api/test-reset.js";
 
-export function isTestResetAllowed(): boolean {
-  return process.env.NODE_ENV === "test" || process.env.E2E_MODE === "true";
-}
+export { isTestResetAllowed };
 
 export const registerMiscRoutes: RouteRegistrar = (server, getServices) => {
   // GET /api/health — public liveness only; diagnostics stay behind authenticated UI/API paths.
@@ -31,25 +30,8 @@ export const registerMiscRoutes: RouteRegistrar = (server, getServices) => {
       return;
     }
     try {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const svc = await getServices();
-      // Delete all tasks (cascades to comments, activity, task_tags)
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const tasks = await svc.taskService.list();
-      if (tasks.length > 0) {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        await svc.taskService.deleteMany(tasks.map((t: any) => t.id));
-      }
-      // Delete all projects (cascades to sections)
-      const projects = await svc.projectService.list();
-      for (const p of projects) {
-        await svc.projectService.delete(p.id);
-      }
-      // Delete all tags
-      const tags = await svc.tagService.list();
-      for (const t of tags) {
-        await svc.tagService.delete(t.id);
-      }
+      const services = await getServices();
+      await resetE2EState(services);
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ ok: true }));
     } catch (err: unknown) {

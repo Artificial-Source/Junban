@@ -1,4 +1,4 @@
-import { type Page, expect } from "@playwright/test";
+import { type APIResponse, type Page, expect } from "@playwright/test";
 
 /**
  * Fixed browser/test time for date-sensitive E2E coverage.
@@ -22,9 +22,7 @@ export function e2eTestDateOffset(days: number, base: Date = E2E_TEST_NOW): Date
  */
 export async function dismissOnboarding(page: Page) {
   // Mark completed via API so it doesn't reappear on page refreshes
-  await page.request.put("/api/settings/onboarding_completed", {
-    data: { value: "true" },
-  });
+  await setAppSettingViaApi(page, "onboarding_completed", "true");
 
   // If the modal is already visible, click Skip
   const skip = page.getByRole("button", { name: "Skip" });
@@ -90,29 +88,46 @@ export async function closeTaskDetail(page: Page) {
   await page.getByRole("dialog", { name: "Task details" }).getByLabel("Close").click();
 }
 
-/** Reset all feature flags to their default enabled state. */
-export async function resetFeatureFlags(page: Page) {
-  const flags = [
-    "feature_comments",
-    "feature_duration",
-    "feature_deadlines",
-    "feature_sections",
-    "feature_kanban",
-    "feature_chords",
-    "feature_someday",
-    "feature_cancelled",
-    "feature_stats",
-    "feature_matrix",
-    "feature_calendar",
-    "feature_filters_labels",
-    "feature_completed",
-    "feature_dopamine_menu",
-    "eat_the_frog_enabled",
-    "nudge_enabled",
-  ];
-  await Promise.all(
-    flags.map((flag) => page.request.put(`/api/settings/${flag}`, { data: { value: "true" } })),
+async function expectApiSuccess(response: APIResponse, action: string): Promise<void> {
+  if (!response.ok()) {
+    throw new Error(`${action} failed (${response.status()}): ${await response.text()}`);
+  }
+}
+
+/** Set an app setting through the supported API and assert the response. */
+export async function setAppSettingViaApi(page: Page, key: string, value: string) {
+  const response = await page.request.put(`/api/settings/${encodeURIComponent(key)}`, {
+    data: { value },
+  });
+  await expectApiSuccess(response, `setAppSettingViaApi(${key})`);
+}
+
+/** Activate an opt-in built-in through the supported permission approval API. */
+export async function activateBuiltinPlugin(page: Page, pluginId: string) {
+  const listResponse = await page.request.get("/api/plugins");
+  await expectApiSuccess(listResponse, "list plugins");
+  const plugins = (await listResponse.json()) as Array<{
+    id: string;
+    builtin: boolean;
+    permissions: string[];
+  }>;
+  const plugin = plugins.find((candidate) => candidate.id === pluginId);
+  expect(plugin, `Built-in plugin ${pluginId} should be discovered`).toBeDefined();
+  expect(plugin?.builtin).toBe(true);
+
+  const response = await page.request.post(
+    `/api/plugins/${encodeURIComponent(pluginId)}/permissions/approve`,
+    { data: { permissions: plugin?.permissions ?? [] } },
   );
+  await expectApiSuccess(response, `activate built-in plugin ${pluginId}`);
+}
+
+/** Disable an opt-in built-in and remove its stored approval. */
+export async function revokeBuiltinPlugin(page: Page, pluginId: string) {
+  const response = await page.request.post(
+    `/api/plugins/${encodeURIComponent(pluginId)}/permissions/revoke`,
+  );
+  await expectApiSuccess(response, `revoke built-in plugin ${pluginId}`);
 }
 
 /** Bootstrap the local runtime API session used by page.request helpers. */
@@ -124,13 +139,13 @@ export async function ensureApiSession(page: Page) {
 /** Navigate to a fresh page and dismiss onboarding. */
 export async function setupPage(page: Page) {
   await page.clock.setFixedTime(E2E_TEST_NOW);
-  await page.goto("/");
+  // page.request shares cookies with the browser context, so bootstrap auth and
+  // reset state before the app makes its first authenticated API requests.
   await ensureApiSession(page);
-  // Reset the database so each test starts with a clean slate
   const reset = await page.request.post("/api/test-reset");
-  expect(reset.ok()).toBe(true);
-  await resetFeatureFlags(page);
-  await page.reload();
+  await expectApiSuccess(reset, "reset E2E state");
+  await setAppSettingViaApi(page, "onboarding_completed", "true");
+  await page.goto("/");
   await dismissOnboarding(page);
   // Wait for the main content to render
   await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });

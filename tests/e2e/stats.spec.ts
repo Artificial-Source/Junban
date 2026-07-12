@@ -1,9 +1,23 @@
 import { test, expect } from "@playwright/test";
-import { setupPage, createTaskViaApi, completeTaskViaApi, navigateTo } from "./helpers.js";
+import {
+  setupPage,
+  createTaskViaApi,
+  completeTaskViaApi,
+  navigateTo,
+  activateBuiltinPlugin,
+  revokeBuiltinPlugin,
+} from "./helpers.js";
 
 test.describe("Productivity stats view", () => {
   test.beforeEach(async ({ page }) => {
     await setupPage(page);
+    await activateBuiltinPlugin(page, "stats");
+    await page.reload();
+    await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
+  });
+
+  test.afterEach(async ({ page }) => {
+    await revokeBuiltinPlugin(page, "stats");
   });
 
   test("Stats view renders with the Productivity heading", async ({ page }) => {
@@ -53,24 +67,13 @@ test.describe("Productivity stats view", () => {
     await expect(mainContent.getByText(/tasks? completed/).first()).toBeVisible();
   });
 
-  test("Stats nav item disappears when feature_stats is disabled", async ({ page }) => {
-    // Verify the Stats button exists in the sidebar
+  test("Stats nav item disappears when the extension is disabled", async ({ page }) => {
     await expect(page.getByRole("button", { name: "Stats", exact: true })).toBeVisible();
 
-    // Disable the feature via API
-    await page.request.put("/api/settings/feature_stats", {
-      data: { value: "false" },
-    });
-
+    await revokeBuiltinPlugin(page, "stats");
     await page.reload();
     await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
 
-    // The Stats nav item should no longer be in the sidebar
     await expect(page.getByRole("button", { name: "Stats", exact: true })).not.toBeVisible();
-
-    // Re-enable for cleanup
-    await page.request.put("/api/settings/feature_stats", {
-      data: { value: "true" },
-    });
   });
 });

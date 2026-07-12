@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { setupPage, openSettings, closeSettings } from "./helpers.js";
+import { setupPage, openSettings, closeSettings, setAppSettingViaApi } from "./helpers.js";
 
 // Helper: scope to the settings dialog content area
 const settingsContent = (page: import("@playwright/test").Page) =>
@@ -59,13 +59,13 @@ test.describe("Settings modal", () => {
 
 // ── General tab ─────────────────────────────────────────────────────────
 
-test.describe("General settings tab", () => {
+test.describe("Essentials settings tab", () => {
   test.beforeEach(async ({ page }) => {
     await setupPage(page);
   });
 
   test("displays Date & Time section with controls", async ({ page }) => {
-    await openSettings(page, "General");
+    await openSettings(page, "Essentials");
     const content = settingsContent(page);
     await expect(content.getByText("Date & Time")).toBeVisible();
     await expect(content.getByText("Week starts on")).toBeVisible();
@@ -75,7 +75,7 @@ test.describe("General settings tab", () => {
   });
 
   test("can change week start day", async ({ page }) => {
-    await openSettings(page, "General");
+    await openSettings(page, "Essentials");
 
     const content = settingsContent(page);
     const weekStartRow = content.getByText("Week starts on").locator("..").locator("..");
@@ -85,7 +85,7 @@ test.describe("General settings tab", () => {
   });
 
   test("can change date format", async ({ page }) => {
-    await openSettings(page, "General");
+    await openSettings(page, "Essentials");
 
     const content = settingsContent(page);
     const dateFormatRow = content.getByText("Date format").locator("..").locator("..");
@@ -95,7 +95,7 @@ test.describe("General settings tab", () => {
   });
 
   test("can toggle time format between 12h and 24h", async ({ page }) => {
-    await openSettings(page, "General");
+    await openSettings(page, "Essentials");
 
     const content = settingsContent(page);
     await content.getByRole("button", { name: "24-hour" }).click();
@@ -103,7 +103,7 @@ test.describe("General settings tab", () => {
   });
 
   test("displays Task Behavior section", async ({ page }) => {
-    await openSettings(page, "General");
+    await openSettings(page, "Essentials");
     const content = settingsContent(page);
     await expect(content.getByText("Task Behavior")).toBeVisible();
     await expect(content.getByText("Default priority")).toBeVisible();
@@ -112,7 +112,7 @@ test.describe("General settings tab", () => {
   });
 
   test("can change default priority", async ({ page }) => {
-    await openSettings(page, "General");
+    await openSettings(page, "Essentials");
 
     const content = settingsContent(page);
     const priorityRow = content.getByText("Default priority").locator("..").locator("..");
@@ -122,7 +122,7 @@ test.describe("General settings tab", () => {
   });
 
   test("can change start screen", async ({ page }) => {
-    await openSettings(page, "General");
+    await openSettings(page, "Essentials");
 
     const content = settingsContent(page);
     const startRow = content.getByText("Start screen").locator("..").locator("..");
@@ -133,16 +133,24 @@ test.describe("General settings tab", () => {
     // Reset to inbox
     await startSelect.selectOption("inbox");
   });
+});
+
+// ── Advanced tab: sound and notifications ──────────────────────────────
+
+test.describe("Advanced sound and notification settings", () => {
+  test.beforeEach(async ({ page }) => {
+    await setupPage(page);
+  });
 
   test("displays Sound Effects section heading", async ({ page }) => {
-    await openSettings(page, "General");
+    await openSettings(page, "Advanced");
     const content = settingsContent(page);
     await expect(content.getByRole("heading", { name: "Sound Effects" })).toBeVisible();
     await expect(content.getByText("Enable sound effects")).toBeVisible();
   });
 
   test("displays individual sound toggles", async ({ page }) => {
-    await openSettings(page, "General");
+    await openSettings(page, "Advanced");
     const content = settingsContent(page);
     await expect(content.getByText("Task completed", { exact: true })).toBeVisible();
     await expect(content.getByText("Task created", { exact: true })).toBeVisible();
@@ -152,7 +160,7 @@ test.describe("General settings tab", () => {
   });
 
   test("sound preview buttons are present", async ({ page }) => {
-    await openSettings(page, "General");
+    await openSettings(page, "Advanced");
 
     const content = settingsContent(page);
     const previewButtons = content.getByRole("button", { name: "Preview" });
@@ -160,7 +168,7 @@ test.describe("General settings tab", () => {
   });
 
   test("displays Notifications section", async ({ page }) => {
-    await openSettings(page, "General");
+    await openSettings(page, "Advanced");
     const content = settingsContent(page);
     await expect(content.getByRole("heading", { name: "Notifications" })).toBeVisible();
     await expect(content.getByText("Browser notifications", { exact: true })).toBeVisible();
@@ -278,23 +286,16 @@ test.describe("Appearance settings tab", () => {
 
 // ── Features tab ────────────────────────────────────────────────────────
 
-test.describe("Features settings tab", () => {
+test.describe("Advanced settings tab", () => {
   test.beforeEach(async ({ page }) => {
     await setupPage(page);
   });
 
-  test("displays all feature toggles", async ({ page }) => {
-    await openSettings(page, "Features");
+  test("displays all nine non-plugin feature toggles", async ({ page }) => {
+    await openSettings(page, "Advanced");
 
     const features = [
-      "Calendar",
-      "Completed tasks",
-      "Cancelled tasks",
-      "Someday / Maybe",
-      "Eisenhower Matrix",
-      "Productivity stats",
       "Filters & Labels",
-      "Quick Wins",
       "Project sections",
       "Kanban / Board view",
       "Time estimates",
@@ -307,67 +308,73 @@ test.describe("Features settings tab", () => {
 
     const content = settingsContent(page);
     for (const feature of features) {
-      await expect(content.getByText(feature, { exact: true })).toBeVisible();
+      await expect(content.getByText(feature, { exact: true }).last()).toBeVisible();
     }
   });
 
-  test("feature toggles are all enabled by default (accent-colored)", async ({ page }) => {
-    await openSettings(page, "Features");
-
-    // The Toggle component renders a <button> with bg-accent class when enabled
-    // Count the toggle buttons within the features section (each SettingRow has one toggle)
+  test("feature toggles reflect current product defaults", async ({ page }) => {
+    await openSettings(page, "Advanced");
     const content = settingsContent(page);
-    // Each feature has a toggle button that's a small rounded-full button
-    const toggleButtons = content.locator("button.inline-flex.h-5.w-9.rounded-full.bg-accent");
-    await expect(toggleButtons).toHaveCount(16);
+    const featureToggle = (label: string) =>
+      content.locator(
+        `xpath=.//p[normalize-space()='${label}']/ancestor::div[contains(@class,'flex items-center justify-between')][1]//button`,
+      );
+
+    for (const enabled of [
+      "Project sections",
+      "Kanban / Board view",
+      "Time estimates",
+      "Deadlines",
+      "Comments & activity",
+    ]) {
+      await expect(featureToggle(enabled)).toHaveClass(/bg-accent/);
+    }
+    for (const disabled of [
+      "Filters & Labels",
+      "Keyboard chords",
+      "Eat the Frog",
+      "Smart Nudges",
+    ]) {
+      await expect(featureToggle(disabled)).not.toHaveClass(/bg-accent/);
+    }
   });
 
-  test("toggling a feature off changes its visual state", async ({ page }) => {
-    await openSettings(page, "Features");
+  test("toggling a feature changes its visual state", async ({ page }) => {
+    await openSettings(page, "Advanced");
 
     const content = settingsContent(page);
-    // Find the toggle in the "Productivity stats" row
-    const statsToggle = content.locator(
-      "xpath=.//p[normalize-space()='Productivity stats']/ancestor::div[contains(@class,'flex items-center justify-between')][1]//button",
+    const chordsToggle = content.locator(
+      "xpath=.//p[normalize-space()='Keyboard chords']/ancestor::div[contains(@class,'flex items-center justify-between')][1]//button",
     );
-    await expect(statsToggle).toHaveClass(/bg-accent/);
+    await expect(chordsToggle).not.toHaveClass(/bg-accent/);
 
-    await statsToggle.click();
-
-    // After clicking, it should no longer have bg-accent
-    await expect(statsToggle).not.toHaveClass(/bg-accent/);
-
-    // Toggle it back on
-    await statsToggle.click();
-    await expect(statsToggle).toHaveClass(/bg-accent/);
+    await chordsToggle.click();
+    await expect(chordsToggle).toHaveClass(/bg-accent/);
   });
 
-  test("disabling a feature hides its sidebar nav item", async ({ page }) => {
-    // Verify Stats nav exists
-    await expect(page.getByRole("button", { name: "Stats", exact: true })).toBeVisible();
-
-    // Disable stats via API
-    await page.request.put("/api/settings/feature_stats", { data: { value: "false" } });
+  test("advanced feature changes persist across reloads", async ({ page }) => {
+    await setAppSettingViaApi(page, "feature_chords", "true");
     await page.reload();
     await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
 
-    // Stats nav should be gone
-    await expect(page.getByRole("button", { name: "Stats", exact: true })).not.toBeVisible();
-
-    // Re-enable
-    await page.request.put("/api/settings/feature_stats", { data: { value: "true" } });
+    await openSettings(page, "Advanced");
+    const content = settingsContent(page);
+    const chordsToggle = content.locator(
+      "xpath=.//p[normalize-space()='Keyboard chords']/ancestor::div[contains(@class,'flex items-center justify-between')][1]//button",
+    );
+    await expect(chordsToggle).toHaveClass(/bg-accent/);
   });
 });
 
 // ── AI Assistant tab ────────────────────────────────────────────────────
 
-test.describe("AI Assistant settings tab", () => {
+test.describe("AI settings tab", () => {
   test.beforeEach(async ({ page }) => {
     await setupPage(page);
   });
 
   test("displays AI provider configuration", async ({ page }) => {
-    await openSettings(page, "AI Assistant");
+    await openSettings(page, "AI");
     const content = settingsContent(page);
     await expect(content.getByText("Provider").first()).toBeVisible({ timeout: 5000 });
   });
@@ -390,15 +397,15 @@ test.describe("Voice settings tab", () => {
 
 // ── Plugins tab ─────────────────────────────────────────────────────────
 
-test.describe("Plugins settings tab", () => {
+test.describe("Extensions settings tab", () => {
   test.beforeEach(async ({ page }) => {
     await setupPage(page);
   });
 
   test("displays plugins management UI", async ({ page }) => {
-    await openSettings(page, "Plugins");
+    await openSettings(page, "Extensions");
     const content = settingsContent(page);
-    await expect(content.getByText("Plugins").first()).toBeVisible({ timeout: 5000 });
+    await expect(content.getByText("Built-in Extensions").first()).toBeVisible({ timeout: 5000 });
   });
 });
 
@@ -469,37 +476,34 @@ test.describe("Settings persistence", () => {
 
   test("general settings persist across page reloads", async ({ page }) => {
     // Set time format to 24h via API
-    await page.request.put("/api/settings/time_format", { data: { value: "24h" } });
+    await setAppSettingViaApi(page, "time_format", "24h");
 
     await page.reload();
     await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
 
     // Verify the setting persisted
-    await openSettings(page, "General");
+    await openSettings(page, "Essentials");
     const content = settingsContent(page);
     await expect(content.getByText("e.g. 14:30")).toBeVisible();
-
-    // Reset
-    await page.request.put("/api/settings/time_format", { data: { value: "12h" } });
   });
 
-  test("feature flag changes persist across reloads", async ({ page }) => {
-    // Disable someday via API
-    await page.request.put("/api/settings/feature_someday", { data: { value: "false" } });
+  test("advanced setting changes persist across reloads", async ({ page }) => {
+    await setAppSettingViaApi(page, "feature_chords", "true");
 
     await page.reload();
     await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
 
-    // Someday should be gone from sidebar
-    await expect(page.getByRole("button", { name: "Someday", exact: true })).not.toBeVisible();
-
-    // Re-enable
-    await page.request.put("/api/settings/feature_someday", { data: { value: "true" } });
+    await openSettings(page, "Advanced");
+    const content = settingsContent(page);
+    const chordsToggle = content.locator(
+      "xpath=.//p[normalize-space()='Keyboard chords']/ancestor::div[contains(@class,'flex items-center justify-between')][1]//button",
+    );
+    await expect(chordsToggle).toHaveClass(/bg-accent/);
   });
 
-  test("start view setting is applied in the General tab", async ({ page }) => {
+  test("start view setting is applied in the Essentials tab", async ({ page }) => {
     // Verify we can change the start screen setting and it persists
-    await openSettings(page, "General");
+    await openSettings(page, "Essentials");
     const content = settingsContent(page);
     const startRow = content.getByText("Start screen").locator("..").locator("..");
     const startSelect = startRow.locator("select");
@@ -510,31 +514,24 @@ test.describe("Settings persistence", () => {
 
     // Close settings, reopen, verify it persisted
     await closeSettings(page);
-    await openSettings(page, "General");
+    await openSettings(page, "Essentials");
     const content2 = settingsContent(page);
     const startRow2 = content2.getByText("Start screen").locator("..").locator("..");
     await expect(startRow2.locator("select")).toHaveValue("today");
-
-    // Reset
-    await startRow2.locator("select").selectOption("inbox");
   });
 
   test("default calendar mode persists", async ({ page }) => {
-    // Set calendar default to "week"
-    await page.request.put("/api/settings/calendar_default_mode", { data: { value: "week" } });
+    await setAppSettingViaApi(page, "calendar_default_mode", "month");
 
     await page.reload();
     await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
 
     // Verify via settings UI
-    await openSettings(page, "General");
+    await openSettings(page, "Essentials");
     const content = settingsContent(page);
     const calRow = content.getByText("Default calendar view").locator("..").locator("..");
     // The selected button has bg-accent class
-    const weekBtn = calRow.getByRole("button", { name: "Week" });
-    await expect(weekBtn).toHaveClass(/bg-accent/);
-
-    // Reset
-    await page.request.put("/api/settings/calendar_default_mode", { data: { value: "month" } });
+    const monthBtn = calRow.getByRole("button", { name: "Month" });
+    await expect(monthBtn).toHaveClass(/bg-accent/);
   });
 });

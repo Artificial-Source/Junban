@@ -1,9 +1,16 @@
 import { test, expect } from "@playwright/test";
-import { createTaskViaApi, setupPage } from "./helpers.js";
+import { createTaskViaApi, setupPage, setAppSettingViaApi } from "./helpers.js";
 
 test.describe("9+ closure smoke", () => {
   test.beforeEach(async ({ page }) => {
     await setupPage(page);
+    await setAppSettingViaApi(page, "feature_chords", "true");
+    await page.reload();
+    await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
+  });
+
+  test.afterEach(async ({ page }) => {
+    await setAppSettingViaApi(page, "feature_chords", "false");
   });
 
   test("covers command palette, search, and keyboard navigation", async ({ page }) => {

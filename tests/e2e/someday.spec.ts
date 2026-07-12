@@ -1,9 +1,22 @@
 import { test, expect } from "@playwright/test";
-import { setupPage, createTaskViaApi, navigateTo } from "./helpers.js";
+import {
+  setupPage,
+  createTaskViaApi,
+  navigateTo,
+  activateBuiltinPlugin,
+  revokeBuiltinPlugin,
+} from "./helpers.js";
 
 test.describe("Someday / Maybe view", () => {
   test.beforeEach(async ({ page }) => {
     await setupPage(page);
+    await activateBuiltinPlugin(page, "someday");
+    await page.reload();
+    await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
+  });
+
+  test.afterEach(async ({ page }) => {
+    await revokeBuiltinPlugin(page, "someday");
   });
 
   test("someday task appears in the Someday view", async ({ page }) => {
@@ -58,24 +71,13 @@ test.describe("Someday / Maybe view", () => {
     await expect(page.getByText("Start a garden").first()).toBeVisible();
   });
 
-  test("Someday nav item disappears when feature_someday is disabled", async ({ page }) => {
-    // Verify the Someday button exists in the sidebar
-    await expect(page.getByRole("button", { name: "Someday", exact: true })).toBeVisible();
+  test("Someday nav item disappears when the extension is disabled", async ({ page }) => {
+    await expect(page.getByRole("button", { name: /^Someday/ })).toBeVisible();
 
-    // Disable the feature via API
-    await page.request.put("/api/settings/feature_someday", {
-      data: { value: "false" },
-    });
-
+    await revokeBuiltinPlugin(page, "someday");
     await page.reload();
     await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
 
-    // The Someday nav item should no longer be in the sidebar
-    await expect(page.getByRole("button", { name: "Someday", exact: true })).not.toBeVisible();
-
-    // Re-enable for cleanup
-    await page.request.put("/api/settings/feature_someday", {
-      data: { value: "true" },
-    });
+    await expect(page.getByRole("button", { name: /^Someday/ })).not.toBeVisible();
   });
 });

@@ -9,6 +9,32 @@ type Handler = (
   next: (err?: unknown) => void,
 ) => unknown;
 
+function createResetServices() {
+  return {
+    taskService: { list: vi.fn().mockResolvedValue([]), deleteMany: vi.fn() },
+    projectService: { list: vi.fn().mockResolvedValue([]), delete: vi.fn() },
+    tagService: { list: vi.fn().mockResolvedValue([]), delete: vi.fn() },
+    pluginLoader: {
+      unloadAll: vi.fn().mockResolvedValue(undefined),
+      discoverBuiltin: vi.fn().mockResolvedValue([]),
+      discover: vi.fn().mockResolvedValue([]),
+      getAll: vi.fn().mockReturnValue([{ manifest: { id: "stats" } }]),
+    },
+    settingsManager: { reset: vi.fn() },
+    storage: {
+      listAllAppSettings: vi.fn().mockReturnValue([
+        { key: "saved_filters", value: "[]", updatedAt: "now" },
+        {
+          key: "plugin_permissions:stats",
+          value: '["ui:view"]',
+          updatedAt: "now",
+        },
+      ]),
+      deleteAppSetting: vi.fn(),
+    },
+  };
+}
+
 function createHarness(services: unknown) {
   const handlers: Handler[] = [];
   const server = {
@@ -83,11 +109,7 @@ describe("vite misc routes", () => {
   it("does not expose /api/test-reset outside test or E2E mode", async () => {
     vi.stubEnv("NODE_ENV", "development");
     vi.stubEnv("E2E_MODE", "false");
-    const services = {
-      taskService: { list: vi.fn(), deleteMany: vi.fn() },
-      projectService: { list: vi.fn(), delete: vi.fn() },
-      tagService: { list: vi.fn(), delete: vi.fn() },
-    };
+    const services = createResetServices();
     const request = createHarness(services);
 
     const response = await request("POST", "/api/test-reset");
@@ -157,11 +179,7 @@ describe("vite misc routes", () => {
   it("allows /api/test-reset for loopback clients in E2E mode", async () => {
     vi.stubEnv("NODE_ENV", "development");
     vi.stubEnv("E2E_MODE", "true");
-    const services = {
-      taskService: { list: vi.fn().mockResolvedValue([]), deleteMany: vi.fn() },
-      projectService: { list: vi.fn().mockResolvedValue([]), delete: vi.fn() },
-      tagService: { list: vi.fn().mockResolvedValue([]), delete: vi.fn() },
-    };
+    const services = createResetServices();
     const request = createHarness(services);
 
     const response = await request("POST", "/api/test-reset");
@@ -169,16 +187,15 @@ describe("vite misc routes", () => {
     expect(response.status).toBe(200);
     expect(response.json).toEqual({ ok: true });
     expect(services.taskService.list).toHaveBeenCalled();
+    expect(services.storage.deleteAppSetting).toHaveBeenCalledWith("saved_filters");
+    expect(services.storage.deleteAppSetting).toHaveBeenCalledWith("plugin_permissions:stats");
+    expect(services.settingsManager.reset).toHaveBeenCalledWith("stats");
   });
 
   it("rejects /api/test-reset from non-loopback clients in E2E mode", async () => {
     vi.stubEnv("NODE_ENV", "development");
     vi.stubEnv("E2E_MODE", "true");
-    const services = {
-      taskService: { list: vi.fn().mockResolvedValue([]), deleteMany: vi.fn() },
-      projectService: { list: vi.fn().mockResolvedValue([]), delete: vi.fn() },
-      tagService: { list: vi.fn().mockResolvedValue([]), delete: vi.fn() },
-    };
+    const services = createResetServices();
     const request = createHarness(services);
 
     const response = await request("POST", "/api/test-reset", undefined, "192.168.1.10");

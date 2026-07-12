@@ -196,5 +196,8 @@ export default defineConfig(({ command }) => ({
   },
   optimizeDeps: {
     exclude: ["sql.js", "@mintplex-labs/piper-tts-web", "onnxruntime-web"],
+    esbuildOptions: {
+      target: "esnext",
+    },
   },
 }));

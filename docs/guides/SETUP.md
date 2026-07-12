@@ -185,7 +185,8 @@ pnpm test:packaged-runtime  # Characterize packaged Tauri direct-services/sql.js
 pnpm test:watch      # Run tests in watch mode
 pnpm test:coverage   # Run tests with coverage
 pnpm test:e2e        # Run full end-to-end tests with Playwright
-pnpm test:e2e:smoke  # Run the CI Playwright smoke subset (inbox, today, closure-smoke)
+pnpm test:e2e:accessibility # Run the focused axe + semantic accessibility gate
+pnpm test:e2e:smoke  # Run the CI smoke subset, including accessibility
 pnpm test:perf       # Run Playwright performance-budget checks
 pnpm check           # Run lint + format:check + docs:check + typecheck + test
 pnpm check:ci        # Run pnpm check + coverage + smoke e2e + npm audits + build
@@ -198,6 +199,8 @@ pnpm tauri:dev       # Run desktop app in dev mode with isolated dev-profile dat
 pnpm tauri:build     # Build desktop app binary (requires Rust)
 pnpm plugin:create   # Scaffold a plugin
 ```
+
+Install Chromium once with `pnpm exec playwright install chromium` before running browser tests locally. The accessibility gate is documented in [ACCESSIBILITY.md](ACCESSIBILITY.md), including its node-level A11Y-001 exceptions and full axe evidence.
 
 Playwright specs that use the shared E2E setup freeze browser time to a fixed mid-month date through `tests/e2e/helpers.ts`; use the helper date functions there for focused date-sensitive tests instead of ambient wall-clock dates. `setupPage()` acquires the authenticated local API session before app navigation and calls the test-only loopback reset, which clears E2E-owned tasks/projects/tags, writable settings and saved filters, plugin approvals, plugin settings, and active plugin runtime state. Optional built-in views must then be activated with the plugin approval helpers instead of legacy feature flags. The API server clock is not frozen, so reuse helpers such as `completeTaskViaApi()` when asserting server-generated timestamps. For PR verification recipes, smoke/full E2E strategy, and single-test commands, see [CONTRIBUTING.md](CONTRIBUTING.md#testing).
 

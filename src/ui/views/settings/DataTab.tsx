@@ -237,11 +237,11 @@ function ConfigurableRemoteServerSection() {
                   setSaveStatus(null);
                 }}
                 autoComplete="off"
-                placeholder="Optional API_TOKEN from the server"
+                placeholder="Required API_TOKEN from the server"
                 className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface"
               />
               <span className="block mt-1 text-xs text-on-surface-muted">
-                Recommended whenever the server is reachable beyond your private machine.
+                Required for protected standalone and development API access.
               </span>
             </label>
 

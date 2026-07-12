@@ -208,6 +208,7 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 
 - `Env` -- inferred type from Zod schema
 - `loadEnv(): Env` -- parses `process.env` through the schema
+- `parseBooleanEnv(value, name, defaultValue): boolean` -- trims/case-normalizes only documented `true`/`false` values and rejects malformed input
 
 **Environment Variables:**
 | Variable | Type | Default | Description |
@@ -216,6 +217,7 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 | `DB_PATH` | string | profile-specific | SQLite database file path (must be non-empty; null bytes rejected) |
 | `STORAGE_MODE` | `"sqlite" \| "markdown"` | `"sqlite"` | Storage backend |
 | `MARKDOWN_PATH` | string | `./tasks/` | Base directory for Markdown storage (must be non-empty; null bytes rejected) |
+| `JUNBAN_MARKDOWN_PRIVATE` | boolean | `true` | Enforce private Markdown modes; only `true`/`false` accepted |
 | `JUNBAN_SECRET_KEY` | string | optional | Protected key material for new `enc:v2` AI credential encryption |
 | `JUNBAN_SECRET_KEY_FILE` | string | optional | File containing protected key material for new `enc:v2` encryption |
 | `JUNBAN_DIAGNOSTICS_PATH` | string | optional | Optional path for the local diagnostics status file; defaults beside `DB_PATH` in Node/server mode |
@@ -225,9 +227,7 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 | `API_HOST` | string | `127.0.0.1` | Standalone API bind host |
 | `API_ALLOWED_ORIGINS` | string | optional | Comma-separated extra browser origins allowed by API CORS |
 | `API_ALLOWED_HOSTS` | string | optional | Comma-separated Host header names allowed for LAN/Tailnet/reverse-proxy API access |
-| `API_TOKEN` | string | optional | Shared bearer token for protected standalone `/api` routes |
-| `API_LOCAL_DEV_SESSION` | boolean | `false` | Explicit dev-profile loopback cookie bootstrap used by repository `dev:full`/E2E scripts |
-| `API_ALLOW_UNAUTHENTICATED_LAN` | boolean | `false` | Legacy knob; no longer bypasses authentication. Non-loopback binds require `API_TOKEN` |
+| `API_TOKEN` | string | optional | Explicit shared bearer token required for protected standalone/Vite-inline `/api` routes |
 | `API_SERVE_FRONTEND` | boolean | `false` | Serve the built frontend from the Hono API server |
 | `FRONTEND_DIST_PATH` | string | `./dist` | Built frontend directory when `API_SERVE_FRONTEND=true` |
 | `DEFAULT_THEME` | `"light" \| "dark"` | `"light"` | Default UI theme |
@@ -247,12 +247,13 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 ### `api-exposure.ts`
 
 **Path:** `src/config/api-exposure.ts`
-**Purpose:** Startup and request guards for the standalone Hono API server. Normal standalone operation without `API_TOKEN` does not issue a credential or permit protected API use. Explicit `API_LOCAL_DEV_SESSION` is restricted to the `dev` profile and loopback bind, and cookie issuance additionally requires a direct loopback client/Host/origin request with no forwarding headers. Non-loopback hosts require `API_TOKEN`. `API_ALLOW_UNAUTHENTICATED_LAN` remains legacy-only.
+**Purpose:** Startup and request guards for the standalone Hono API server. Operation without `API_TOKEN` does not issue a credential or permit protected API use. Socket, Host/origin, and proxy-forwarding metadata are exposure inputs only and never establish identity. Non-loopback hosts additionally refuse startup without `API_TOKEN`.
 
 **Key Exports:**
 
 - `isLoopbackHost(host: string): boolean`
-- `isLocalDevSessionRequest(request): boolean`
+- `isLoopbackAddress(address): boolean`
+- `isAllowedHostHeader(host, env): boolean`
 - `validateApiExposure(env): void`
 
 **Used By:** `src/server.ts` before services or plugins are bootstrapped.
@@ -295,8 +296,8 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 
 ## 9+ remediation notes
 
-- API exposure config now distinguishes CORS origins from Host-header validation. Use `API_ALLOWED_HOSTS` for accepted LAN/Tailnet/reverse-proxy hostnames and `API_ALLOWED_ORIGINS` for browser origins.
-- `API_ALLOW_UNAUTHENTICATED_LAN` is legacy-only and does not bypass token requirements; non-loopback binds require `API_TOKEN`.
-- Runtime auth no longer follows from loopback binding alone. `/api/session-token` issues an HttpOnly cookie only in explicit local-development mode after direct-loopback and no-forwarding-header checks, and returns only metadata.
+- API exposure config distinguishes CORS origins from Host-header validation. Use `API_ALLOWED_HOSTS` for accepted LAN/Tailnet/reverse-proxy hostnames and `API_ALLOWED_ORIGINS` for browser origins; neither is authentication.
+- Runtime auth never follows from loopback binding or request metadata. `/api/session-token`, cookie bootstrap, `API_LOCAL_DEV_SESSION`, and `API_ALLOW_UNAUTHENTICATED_LAN` are removed; protected routes require an explicit `API_TOKEN`.
+- Security-relevant boolean environment variables accept only trim/case-normalized `true` or `false`; malformed values fail configuration loading.
 - Public `/api/health` routes return only `{ ok: true }`; saved diagnostics stay in authenticated UI/support flows.
 - Secret encryption writes `enc:v2` using protected key material. Existing `enc:v1`/plaintext secrets are readable for migration but should be re-saved to upgrade the envelope.

@@ -43,13 +43,30 @@ describe("Tauri hardening configuration", () => {
     expect(capability.permissions).not.toContain("process:allow-exit");
   });
 
-  it("does not allow blanket https egress from the renderer CSP", () => {
+  it("keeps the production packaged CSP local-only and narrowly allowlisted", () => {
     const config = readJson<{ app: { security: { csp: string } } }>("src-tauri/tauri.conf.json");
 
     expect(config.app.security.csp).not.toMatch(/connect-src[^;]*\shttps:(?:\s|;|$)/);
-    expect(config.app.security.csp).not.toMatch(/http:\/\/localhost:\*/);
-    expect(config.app.security.csp).not.toMatch(/http:\/\/127\.0\.0\.1:\*/);
-    expect(config.app.security.csp).toContain("http://localhost:4822");
+    expect(config.app.security.csp).not.toContain("http://localhost:4822");
+    expect(config.app.security.csp).not.toContain("http://localhost:5173");
+    expect(config.app.security.csp).not.toContain("ws://localhost:5173");
     expect(config.app.security.csp).toContain("https://api.openai.com");
+  });
+
+  it("runs pnpm tauri:dev with the dev profile, backend, and development-only CSP", () => {
+    const packageJson = readJson<{ scripts: Record<string, string> }>("package.json");
+    const config = readJson<{ build: { beforeDevCommand: string } }>("src-tauri/tauri.conf.json");
+    const devConfig = readJson<{ app: { security: { csp: string } } }>(
+      "src-tauri/tauri.dev.conf.json",
+    );
+
+    expect(packageJson.scripts["tauri:dev"]).toContain("run-with-profile.mjs dev tauri dev");
+    expect(packageJson.scripts["tauri:dev"]).toContain("tauri.dev.conf.json");
+    expect(config.build.beforeDevCommand).toBe("pnpm dev:tauri");
+    expect(packageJson.scripts["dev:tauri"]).toContain("VITE_TAURI_DEV=true");
+    expect(packageJson.scripts["dev:full"]).toContain("VITE_USE_BACKEND=true");
+    expect(packageJson.scripts["dev:full"]).not.toContain("API_LOCAL_DEV_SESSION");
+    expect(devConfig.app.security.csp).toContain("http://localhost:5173");
+    expect(devConfig.app.security.csp).toContain("ws://localhost:5173");
   });
 });

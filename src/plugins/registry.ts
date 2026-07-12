@@ -36,7 +36,7 @@ const RegistryEntry = z
   });
 
 const _RegistrySchema = z.object({
-  version: z.number(),
+  version: z.literal(2),
   description: z.string().optional(),
   lastUpdated: z.string().optional(),
   plugins: z.array(RegistryEntry),

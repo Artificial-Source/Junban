@@ -130,18 +130,11 @@ export async function revokeBuiltinPlugin(page: Page, pluginId: string) {
   await expectApiSuccess(response, `revoke built-in plugin ${pluginId}`);
 }
 
-/** Bootstrap the local runtime API session used by page.request helpers. */
-export async function ensureApiSession(page: Page) {
-  const response = await page.request.get("/api/session-token");
-  expect(response.ok()).toBe(true);
-}
-
 /** Navigate to a fresh page and dismiss onboarding. */
 export async function setupPage(page: Page) {
   await page.clock.setFixedTime(E2E_TEST_NOW);
-  // page.request shares cookies with the browser context, so bootstrap auth and
-  // reset state before the app makes its first authenticated API requests.
-  await ensureApiSession(page);
+  // Playwright config supplies the same explicit E2E API token to the server
+  // and browser context; no network-derived credential bootstrap is available.
   const reset = await page.request.post("/api/test-reset");
   await expectApiSuccess(reset, "reset E2E state");
   await setAppSettingViaApi(page, "onboarding_completed", "true");

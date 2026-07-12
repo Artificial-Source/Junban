@@ -1,5 +1,7 @@
 import { defineConfig } from "@playwright/test";
 
+const E2E_API_TOKEN = process.env.E2E_API_TOKEN ?? "junban-explicit-e2e-token";
+
 export default defineConfig({
   globalSetup: "./tests/e2e/global-setup.ts",
   testDir: "tests/e2e",
@@ -13,10 +15,11 @@ export default defineConfig({
     baseURL: "http://localhost:5173",
     viewport: { width: 1280, height: 720 },
     actionTimeout: 10_000,
+    extraHTTPHeaders: { Authorization: `Bearer ${E2E_API_TOKEN}` },
     trace: "on-first-retry",
   },
   webServer: {
-    command: "E2E_MODE=true pnpm dev:full",
+    command: `E2E_MODE=true API_TOKEN=${E2E_API_TOKEN} pnpm dev:full`,
     url: "http://localhost:5173",
     reuseExistingServer: false,
     timeout: 60_000,

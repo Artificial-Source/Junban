@@ -28,7 +28,7 @@ Junban is a local-first desktop application. The primary security concerns are:
 - **Data integrity** — task data must not be corrupted or lost
 - **Supply chain** — dependencies are audited and pinned
 - **API credential storage** — provider tokens use `enc:v2` local encryption helpers, not a guarantee against malware or an attacker who can read both the database and local key material
-- **Local API exposure** — loopback/source-run access is token-protected with a generated per-run HttpOnly cookie token when no explicit `API_TOKEN` is configured; non-loopback binds require `API_TOKEN` and Host validation
+- **Local API exposure** — every protected standalone/source-run API request requires an explicit operator-configured `API_TOKEN`; no socket/Host/origin/proxy metadata or cookie endpoint can bootstrap credentials, and non-loopback binds additionally require Host validation
 
 For the full threat model, plugin trust model, local API posture, and dependency posture, see [docs/guides/SECURITY.md](../docs/guides/SECURITY.md).
 

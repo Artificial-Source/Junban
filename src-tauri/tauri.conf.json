@@ -4,7 +4,7 @@
   "version": "1.0.19",
   "identifier": "com.asf.junban",
   "build": {
-    "beforeDevCommand": "pnpm dev:full",
+    "beforeDevCommand": "pnpm dev:tauri",
     "beforeBuildCommand": "pnpm build",
     "devUrl": "http://localhost:5173",
     "frontendDist": "../dist"
@@ -21,7 +21,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' http://localhost:4822 http://127.0.0.1:4822 http://localhost:5173 http://127.0.0.1:5173 ws://localhost:5173 ws://127.0.0.1:5173 https://api.openai.com https://api.anthropic.com https://openrouter.ai https://api.groq.com https://api.inworld.ai https://*.inworld.ai"
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://api.openai.com https://api.anthropic.com https://openrouter.ai https://api.groq.com https://api.inworld.ai https://*.inworld.ai"
     }
   },
   "bundle": {

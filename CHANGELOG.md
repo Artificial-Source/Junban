@@ -9,16 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Breaking local API hardening:** local API access now requires a configured or generated runtime token in normal modes, and Hono/Vite API requests validate the `Host` header to reduce DNS-rebinding and unauthenticated loopback risk.
-  - LAN/self-hosted users who bind with `API_HOST=0.0.0.0` must set `API_TOKEN` and add expected LAN IPs, MagicDNS names, or reverse-proxy hostnames to `API_ALLOWED_HOSTS` or `API_ALLOWED_ORIGINS`.
-  - `API_ALLOW_UNAUTHENTICATED_LAN=true` is no longer accepted as an auth bypass.
+- **Breaking standalone authentication migration:** protected Hono and Vite-inline API routes now require an explicit `API_TOKEN`, including on loopback. `/api/session-token`, runtime-cookie bootstrap, `API_LOCAL_DEV_SESSION`, `API_ALLOW_UNAUTHENTICATED_LAN`, and client-side `VITE_API_TOKEN` support were removed; socket/Host/origin/forwarding metadata can no longer mint credentials through a local reverse proxy.
+  - Source developers set `API_TOKEN` in the server shell and enter it at runtime under Settings > Data. LAN/self-hosted users must also add expected LAN IPs, MagicDNS names, or reverse-proxy hostnames to `API_ALLOWED_HOSTS` or `API_ALLOWED_ORIGINS`.
+  - Security-relevant boolean environment variables now trim/case-normalize documented `true`/`false` values and reject malformed or undocumented values.
 - **Breaking plugin-management hardening:** community plugins are trusted local code and remain disabled by default; enabling community-plugin mode now uses `POST /api/plugins/community-mode` instead of the generic settings write path.
+  - Plugin registry documents now require schema `version: 2`; installable entries and direct install requests require the final archive's external SHA-256 digest before bounded extraction. Pre-v2 registries are rejected.
   - Direct plugin-management API clients must send `localConfirmation: "trusted-local-plugin"` when enabling trusted community-plugin mode, installing a community plugin, enabling/toggling a community plugin, or approving community-plugin permissions.
   - Node `vm` restrictions are documented as accident-reduction only, not a hostile-code sandbox boundary.
 - Tightened Hono/Vite/API contract parity for malformed JSON, oversized request bodies, AI base URL validation, AI memory categories, community-mode request shape, voice routes, and representative project/tag/task import paths.
 - Allowed user-configured HTTPS AI base URLs for all built-in cloud provider default hosts while keeping cloud HTTP URLs, arbitrary domains, credentials, private addresses, and local-name hosts rejected.
 - Hardened stored-secret encryption with `enc:v2` protected key material (`JUNBAN_SECRET_KEY`, local key file, or browser-origin random material) while keeping legacy `enc:v1` secrets readable; re-save AI credentials to upgrade old envelopes.
-- Narrowed Tauri desktop exposure with an explicit CSP `connect-src` allowlist and AppData-scoped filesystem capability.
+- Narrowed production packaged Tauri exposure with an explicit CSP `connect-src` allowlist, AppData-scoped filesystem capability, and local-only direct services. `pnpm tauri:dev` now remains on the isolated dev profile/Hono backend and retains source-run Server Connection controls instead of reading installed AppData.
 - Hardened trusted-local plugin boundaries with DNS-aware network egress checks and runtime Zod validation for plugin task/project/tag API inputs.
 
 ### Added

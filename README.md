@@ -202,8 +202,11 @@ corepack prepare pnpm@10.29.1 --activate
 pnpm install
 cp .env.example .env
 pnpm db:migrate
+export API_TOKEN="$(node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('hex'))")"
 pnpm dev
 ```
+
+Then enter `http://localhost:5173` and that token under **Settings > Data > Server Connection**, save, and reload. Source-run protected APIs require this explicit operator credential; Junban does not bootstrap one from loopback/network metadata or embed one in client assets.
 
 Useful commands (short list; `package.json` is canonical and `docs/guides/SETUP.md` has the annotated list):
 

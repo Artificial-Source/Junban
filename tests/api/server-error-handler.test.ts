@@ -29,7 +29,7 @@ describe("server error handler", () => {
     await expect(response.json()).resolves.toEqual({ error: "Invalid JSON in request body" });
   });
 
-  it("allows configured external CORS origins without issuing a session credential", async () => {
+  it("allows configured external CORS origins without exposing session bootstrap", async () => {
     const preflight = await app.request("http://proxy.example/api/tasks", {
       method: "OPTIONS",
       headers: {
@@ -41,16 +41,25 @@ describe("server error handler", () => {
     expect(preflight.status).toBe(204);
     expect(preflight.headers.get("access-control-allow-origin")).toBe("https://app.example");
 
-    const session = await app.request("http://proxy.example/api/session-token", {
-      headers: { Host: "proxy.example", Origin: "https://app.example" },
+    const unauthenticatedSession = await app.request("http://proxy.example/api/session-token", {
+      headers: {
+        Host: "proxy.example",
+        Origin: "https://app.example",
+        Forwarded: "for=203.0.113.10;proto=https",
+      },
     });
-    expect(session.status).toBe(200);
-    expect(session.headers.get("set-cookie")).toBeNull();
-    await expect(session.json()).resolves.toEqual({
-      authMode: "configured",
-      token: null,
-      credential: "configured-token",
+    expect(unauthenticatedSession.status).toBe(401);
+    expect(unauthenticatedSession.headers.get("set-cookie")).toBeNull();
+
+    const authenticatedSession = await app.request("http://proxy.example/api/session-token", {
+      headers: {
+        Authorization: "Bearer vitest-server-token",
+        Host: "proxy.example",
+        Origin: "https://app.example",
+      },
     });
+    expect(authenticatedSession.status).toBe(404);
+    expect(authenticatedSession.headers.get("set-cookie")).toBeNull();
   });
 
   it("requires authentication on protected API routes in test mode", async () => {

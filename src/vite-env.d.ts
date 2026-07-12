@@ -5,6 +5,8 @@ interface ImportMetaEnv {
   readonly VITE_USE_BACKEND?: string;
   /** Override the API base URL (e.g. "http://localhost:4822/api"). */
   readonly VITE_API_URL?: string;
+  /** Internal marker set by the Tauri dev profile; never set in packaged builds. */
+  readonly VITE_TAURI_DEV?: string;
 }
 
 interface ImportMeta {

@@ -53,7 +53,10 @@ const STORE_PLUGIN: RegistryEntry = {
   longDescription: "Longer store description used by the plugin browser.",
 };
 
-function writeRegistryFixture(plugins: RegistryEntry[]): { filePath: string; cleanup: () => void } {
+function writeRegistryFixture(
+  plugins: RegistryEntry[],
+  version = 2,
+): { filePath: string; cleanup: () => void } {
   const dir = mkdtempSync(path.join(tmpdir(), "junban-registry-"));
   const filePath = path.join(dir, "sources.json");
 
@@ -61,7 +64,7 @@ function writeRegistryFixture(plugins: RegistryEntry[]): { filePath: string; cle
     filePath,
     JSON.stringify(
       {
-        version: 1,
+        version,
         description: "Test plugin registry",
         plugins,
       },
@@ -162,6 +165,16 @@ describe("PluginRegistry.loadLocal", () => {
       const plugins = await registry.loadLocal();
 
       expect(plugins[0].downloadUrl).toBe(STORE_PLUGIN.downloadUrl);
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it("rejects pre-v2 registry documents", async () => {
+    const fixture = writeRegistryFixture([STORE_PLUGIN], 1);
+
+    try {
+      await expect(new PluginRegistry(fixture.filePath).loadLocal()).resolves.toEqual([]);
     } finally {
       fixture.cleanup();
     }

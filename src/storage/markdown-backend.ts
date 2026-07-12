@@ -54,10 +54,16 @@ const logger = createLogger("storage-md");
  * Reads are served from in-memory indexes; writes update both index and disk.
  */
 export class MarkdownBackend implements IStorage {
-  private idx: MarkdownIndexes;
+  private _idx: MarkdownIndexes;
+  private poisonError: StorageError | undefined;
+
+  private get idx(): MarkdownIndexes {
+    if (this.poisonError) throw this.poisonError;
+    return this._idx;
+  }
 
   constructor(basePath: string, privateFiles = true) {
-    this.idx = {
+    this._idx = {
       basePath,
       privateFiles,
       taskIndex: new Map(),
@@ -80,35 +86,37 @@ export class MarkdownBackend implements IStorage {
 
   /** Scan directory tree, parse all files, build in-memory indexes. */
   initialize(): void {
-    logger.info("Initializing markdown backend", { basePath: this.idx.basePath });
-    recoverMarkdownTransactions(this.idx.basePath, this.idx.privateFiles);
+    const idx = this._idx;
+    logger.info("Initializing markdown backend", { basePath: idx.basePath });
+    recoverMarkdownTransactions(idx.basePath, idx.privateFiles);
     try {
-      prepareMarkdownStorage(this.idx);
+      prepareMarkdownStorage(idx);
     } catch (err) {
       throw new StorageError(
-        `prepare private markdown storage ${this.idx.basePath}`,
+        `prepare private markdown storage ${idx.basePath}`,
         err instanceof Error ? err : undefined,
       );
     }
 
-    loadTags(this.idx);
-    loadProjects(this.idx);
-    loadTasks(this.idx);
-    loadAppSettings(this.idx);
-    loadPluginData(this.idx);
-    loadChatData(this.idx);
-    loadTemplates(this.idx);
-    loadSections(this.idx);
-    loadDailyStatsFile(this.idx);
-    loadTaskMeta(this.idx);
-    loadTaskRelations(this.idx);
-    loadAiMemories(this.idx);
-    validateLoadedIntegrity(this.idx);
+    loadTags(idx);
+    loadProjects(idx);
+    loadTasks(idx);
+    loadAppSettings(idx);
+    loadPluginData(idx);
+    loadChatData(idx);
+    loadTemplates(idx);
+    loadSections(idx);
+    loadDailyStatsFile(idx);
+    loadTaskMeta(idx);
+    loadTaskRelations(idx);
+    loadAiMemories(idx);
+    validateLoadedIntegrity(idx);
+    this.poisonError = undefined;
 
     logger.info("Markdown backend ready", {
-      tasks: this.idx.taskIndex.size,
-      projects: this.idx.projectIndex.size,
-      tags: this.idx.tagIndex.size,
+      tasks: idx.taskIndex.size,
+      projects: idx.projectIndex.size,
+      tags: idx.tagIndex.size,
     });
   }
 
@@ -423,17 +431,34 @@ export class MarkdownBackend implements IStorage {
   }
 
   runInTransaction<T>(operation: () => T): T {
-    const snapshot = structuredClone(this.idx) as MarkdownIndexes;
-    const transaction = beginMarkdownTransaction(this.idx.basePath, this.idx.privateFiles);
+    const idx = this.idx;
+    const snapshot = structuredClone(idx) as MarkdownIndexes;
+    const transaction = beginMarkdownTransaction(idx.basePath, idx.privateFiles);
 
     try {
       const result = operation();
       commitMarkdownTransaction(transaction);
       return result;
-    } catch (err) {
-      this.idx = snapshot;
-      rollbackMarkdownTransaction(transaction, this.idx.privateFiles);
-      throw err;
+    } catch (operationError) {
+      this._idx = snapshot;
+      try {
+        rollbackMarkdownTransaction(transaction, snapshot.privateFiles);
+      } catch (rollbackError) {
+        const describe = (error: unknown): string =>
+          error instanceof Error ? error.message : String(error);
+        const aggregate = new AggregateError(
+          [operationError, rollbackError],
+          `Markdown operation failed (${describe(operationError)}) and rollback failed (${describe(
+            rollbackError,
+          )})`,
+        );
+        this.poisonError = new StorageError(
+          `rollback Markdown transaction for ${snapshot.basePath}; backend is poisoned until authenticated recovery and reinitialization succeed`,
+          aggregate,
+        );
+        throw this.poisonError;
+      }
+      throw operationError;
     }
   }
 }

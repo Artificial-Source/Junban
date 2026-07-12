@@ -89,6 +89,31 @@ describe("db client singleton path handling", () => {
     }
   });
 
+  it.skipIf(process.platform === "win32")(
+    "preflights DB, WAL, and SHM before repairing any existing mode",
+    () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "junban-db-client-test-"));
+      tempDirs.push(root);
+      const directory = path.join(root, "owned");
+      const dbPath = path.join(directory, "junban.db");
+      const walPath = `${dbPath}-wal`;
+      const shmPath = `${dbPath}-shm`;
+      const external = path.join(root, "external-shm");
+      fs.mkdirSync(directory, { mode: 0o755 });
+      fs.writeFileSync(dbPath, "", { mode: 0o644 });
+      fs.writeFileSync(walPath, "wal", { mode: 0o644 });
+      fs.writeFileSync(external, "external", { mode: 0o644 });
+      fs.symlinkSync(external, shmPath);
+
+      expect(() => getDb(dbPath)).toThrow(/symbolic link/i);
+
+      expect(fs.statSync(directory).mode & 0o777).toBe(0o755);
+      expect(fs.statSync(dbPath).mode & 0o777).toBe(0o644);
+      expect(fs.statSync(walPath).mode & 0o777).toBe(0o644);
+      expect(fs.statSync(external).mode & 0o777).toBe(0o644);
+    },
+  );
+
   it.skipIf(process.platform === "win32")("rejects a symlink database path", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "junban-db-client-test-"));
     tempDirs.push(root);

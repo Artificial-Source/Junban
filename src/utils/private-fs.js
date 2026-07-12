@@ -72,6 +72,183 @@ function assertSafeType(targetPath, stats, expectedType) {
 }
 
 /**
+ * Ownership is checked from the opened object, never from path metadata used
+ * before opening it. This check must run before every permission repair.
+ *
+ * @param {string} targetPath
+ * @param {fs.Stats} stats
+ */
+function assertEffectiveUserOwner(targetPath, stats) {
+  const runtimeProcess = globalThis.process;
+  if (!IS_POSIX || typeof runtimeProcess?.geteuid !== "function") return;
+  const effectiveUid = runtimeProcess.geteuid();
+  if (stats.uid !== effectiveUid) {
+    throw new PrivacyError(
+      `Refusing sensitive path "${targetPath}" because it is owned by uid ${stats.uid}, not effective uid ${effectiveUid}. Existing data was left untouched.`,
+    );
+  }
+}
+
+/**
+ * @typedef {{ path: string, type: "file" | "directory", allowMissing?: boolean, mode?: number }} PrivatePathSpec
+ * @typedef {{ targetPath: string, descriptor: number, stats: fs.Stats, mode: number }} OpenedPrivatePath
+ */
+
+/**
+ * @param {PrivatePathSpec} spec
+ * @param {boolean} enforceMode
+ * @returns {OpenedPrivatePath | null}
+ */
+function openPrivatePath(spec, enforceMode) {
+  const targetPath = resolved(spec.path);
+  const pathStats = lstatIfPresent(targetPath);
+  if (!pathStats) {
+    if (spec.allowMissing) return null;
+    throw new PrivacyError(`Sensitive ${spec.type} "${targetPath}" does not exist.`);
+  }
+  assertSafeType(targetPath, pathStats, spec.type);
+
+  let descriptor;
+  try {
+    const typeFlags = spec.type === "directory" ? DIRECTORY_ONLY : 0;
+    descriptor = fs.openSync(targetPath, fs.constants.O_RDONLY | typeFlags | NO_FOLLOW);
+    const openedStats = fs.fstatSync(descriptor);
+    const matches = spec.type === "file" ? openedStats.isFile() : openedStats.isDirectory();
+    if (!matches) {
+      throw new PrivacyError(`Refusing sensitive path "${targetPath}": expected a ${spec.type}.`);
+    }
+    if (openedStats.dev !== pathStats.dev || openedStats.ino !== pathStats.ino) {
+      throw new PrivacyError(
+        `Refusing sensitive path "${targetPath}" because it changed while opening.`,
+      );
+    }
+    if (enforceMode) assertEffectiveUserOwner(targetPath, openedStats);
+    return {
+      targetPath,
+      descriptor,
+      stats: openedStats,
+      mode: spec.mode ?? (spec.type === "directory" ? PRIVATE_DIRECTORY_MODE : PRIVATE_FILE_MODE),
+    };
+  } catch (error) {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
+    if (error instanceof PrivacyError) throw error;
+    throw privacyFailure(targetPath, `open ${spec.type}`, error, true);
+  }
+}
+
+/**
+ * Preflight a set of paths before changing any mode. On POSIX, every existing
+ * path is opened without following its final symlink, checked for effective-user
+ * ownership from that descriptor, and kept open through the repair. If a later
+ * chmod or callback fails, prior modes are restored through those descriptors.
+ *
+ * @template T
+ * @param {PrivatePathSpec[]} specs
+ * @param {{ enforceMode?: boolean, operation?: () => T }} [options]
+ * @returns {T | undefined}
+ */
+export function repairPrivatePathsSync(specs, options = {}) {
+  const enforceMode = options.enforceMode ?? true;
+
+  // Node's POSIX descriptor guarantees do not map to Windows ACLs, and opening
+  // directory handles is not portable there. Preserve the existing Windows
+  // contract: validate final path types/symlinks and rely on inherited ACLs.
+  if (!IS_POSIX) {
+    const seen = new Map();
+    for (const spec of specs) {
+      const targetPath = resolved(spec.path);
+      const prior = seen.get(targetPath);
+      if (prior) {
+        if (prior.type !== spec.type) {
+          throw new PrivacyError(`Conflicting private path types requested for "${targetPath}".`);
+        }
+        continue;
+      }
+      seen.set(targetPath, spec);
+      const stats = lstatIfPresent(targetPath);
+      if (!stats) {
+        if (spec.allowMissing) continue;
+        throw new PrivacyError(`Sensitive ${spec.type} "${targetPath}" does not exist.`);
+      }
+      assertSafeType(targetPath, stats, spec.type);
+    }
+    return options.operation?.();
+  }
+
+  /** @type {OpenedPrivatePath[]} */
+  const opened = [];
+  const seen = new Map();
+
+  try {
+    for (const spec of specs) {
+      const targetPath = resolved(spec.path);
+      const prior = seen.get(targetPath);
+      if (prior) {
+        if (prior.type !== spec.type) {
+          throw new PrivacyError(`Conflicting private path types requested for "${targetPath}".`);
+        }
+        continue;
+      }
+      seen.set(targetPath, spec);
+      const handle = openPrivatePath(spec, enforceMode);
+      if (handle) opened.push(handle);
+    }
+  } catch (error) {
+    for (const handle of opened) fs.closeSync(handle.descriptor);
+    throw error;
+  }
+
+  /** @type {OpenedPrivatePath[]} */
+  const changed = [];
+  let result;
+  let failed = false;
+  let failure;
+  try {
+    if (IS_POSIX && enforceMode) {
+      for (const handle of opened) {
+        if ((handle.stats.mode & 0o7777) === handle.mode) continue;
+        fs.fchmodSync(handle.descriptor, handle.mode);
+        changed.push(handle);
+      }
+    }
+    result = options.operation?.();
+  } catch (error) {
+    failed = true;
+    failure = error;
+  }
+
+  if (failed) {
+    const restoreErrors = [];
+    for (const handle of changed.reverse()) {
+      try {
+        fs.fchmodSync(handle.descriptor, handle.stats.mode & 0o7777);
+      } catch (error) {
+        restoreErrors.push(error);
+      }
+    }
+    for (const handle of opened) fs.closeSync(handle.descriptor);
+
+    if (restoreErrors.length > 0) {
+      throw new PrivacyError(
+        "Private path repair failed and one or more prior modes could not be restored.",
+        {
+          cause: new AggregateError(
+            [failure, ...restoreErrors],
+            "permission repair and mode restoration failed",
+          ),
+        },
+      );
+    }
+    if (failure instanceof PrivacyError) throw failure;
+    const targetPath = opened[0]?.targetPath ?? "requested paths";
+    throw privacyFailure(targetPath, "repair private paths", failure, true);
+  }
+
+  for (const handle of opened) fs.closeSync(handle.descriptor);
+  return result;
+}
+
+/**
  * Create or repair a Junban-owned sensitive directory without chmoding through
  * the directory path. On Windows, Node mode bits do not manage inherited ACLs,
  * so the safe supported behavior is type/symlink validation plus OS-managed ACL
@@ -100,23 +277,12 @@ export function ensurePrivateDirectorySync(directoryPath, options = {}) {
   }
 
   assertSafeType(targetPath, stats, "directory");
-  if (!IS_POSIX || !enforceMode) return targetPath;
-
-  let descriptor;
   try {
-    descriptor = fs.openSync(targetPath, fs.constants.O_RDONLY | DIRECTORY_ONLY | NO_FOLLOW);
-    const openedStats = fs.fstatSync(descriptor);
-    if (!openedStats.isDirectory()) {
-      throw new PrivacyError(`Refusing sensitive path "${targetPath}": expected a directory.`);
-    }
-    fs.fchmodSync(descriptor, PRIVATE_DIRECTORY_MODE);
+    repairPrivatePathsSync([{ path: targetPath, type: "directory" }], { enforceMode });
   } catch (error) {
     if (error instanceof PrivacyError) throw error;
     throw privacyFailure(targetPath, "restrict directory", error, existed);
-  } finally {
-    if (descriptor !== undefined) fs.closeSync(descriptor);
   }
-
   return targetPath;
 }
 
@@ -130,28 +296,13 @@ export function ensurePrivateDirectorySync(directoryPath, options = {}) {
  */
 export function repairPrivateFileSync(filePath, options = {}) {
   const targetPath = resolved(filePath);
-  const stats = lstatIfPresent(targetPath);
-  if (!stats) {
+  if (!lstatIfPresent(targetPath)) {
     if (options.allowMissing) return false;
     throw new PrivacyError(`Sensitive file "${targetPath}" does not exist.`);
   }
-  assertSafeType(targetPath, stats, "file");
-
-  const enforceMode = options.enforceMode ?? true;
-  let descriptor;
-  try {
-    descriptor = fs.openSync(targetPath, fs.constants.O_RDONLY | NO_FOLLOW);
-    const openedStats = fs.fstatSync(descriptor);
-    if (!openedStats.isFile()) {
-      throw new PrivacyError(`Refusing sensitive path "${targetPath}": expected a file.`);
-    }
-    if (IS_POSIX && enforceMode) fs.fchmodSync(descriptor, PRIVATE_FILE_MODE);
-  } catch (error) {
-    if (error instanceof PrivacyError) throw error;
-    throw privacyFailure(targetPath, "restrict file", error, true);
-  } finally {
-    if (descriptor !== undefined) fs.closeSync(descriptor);
-  }
+  repairPrivatePathsSync([{ path: targetPath, type: "file" }], {
+    enforceMode: options.enforceMode,
+  });
   return true;
 }
 
@@ -169,7 +320,7 @@ export function ensurePrivateFileSync(filePath, options = {}) {
   const parentPath = path.dirname(targetPath);
   const parentStats = lstatIfPresent(parentPath);
   if (!parentStats) ensurePrivateDirectorySync(parentPath, { enforceMode });
-  else assertSafeType(parentPath, parentStats, "directory");
+  else repairPrivatePathsSync([{ path: parentPath, type: "directory" }], { enforceMode });
 
   const existingStats = lstatIfPresent(targetPath);
   if (existingStats) assertSafeType(targetPath, existingStats, "file");
@@ -185,7 +336,18 @@ export function ensurePrivateFileSync(filePath, options = {}) {
     if (!openedStats.isFile()) {
       throw new PrivacyError(`Refusing sensitive path "${targetPath}": expected a file.`);
     }
-    if (IS_POSIX && enforceMode) fs.fchmodSync(descriptor, PRIVATE_FILE_MODE);
+    if (
+      existingStats &&
+      (openedStats.dev !== existingStats.dev || openedStats.ino !== existingStats.ino)
+    ) {
+      throw new PrivacyError(
+        `Refusing sensitive path "${targetPath}" because it changed while opening.`,
+      );
+    }
+    if (IS_POSIX && enforceMode) {
+      assertEffectiveUserOwner(targetPath, openedStats);
+      fs.fchmodSync(descriptor, PRIVATE_FILE_MODE);
+    }
   } catch (error) {
     if (error instanceof PrivacyError) throw error;
     throw privacyFailure(targetPath, "prepare file", error, existingStats !== null);
@@ -218,7 +380,10 @@ export function writePrivateFileSync(filePath, data, options = {}) {
     if (!openedStats.isFile()) {
       throw new PrivacyError(`Refusing sensitive path "${targetPath}": expected a file.`);
     }
-    if (IS_POSIX && enforceMode) fs.fchmodSync(descriptor, PRIVATE_FILE_MODE);
+    if (IS_POSIX && enforceMode) {
+      assertEffectiveUserOwner(targetPath, openedStats);
+      fs.fchmodSync(descriptor, PRIVATE_FILE_MODE);
+    }
     fs.ftruncateSync(descriptor, 0);
     fs.writeFileSync(
       descriptor,
@@ -275,17 +440,33 @@ export function readPrivateFileSync(filePath, encoding) {
 export function repairPrivateSqliteSidecarsSync(dbPath) {
   if (dbPath === ":memory:") return;
   const resolvedDbPath = resolved(dbPath);
-  for (const suffix of ["-wal", "-shm"]) {
-    repairPrivateFileSync(`${resolvedDbPath}${suffix}`, { allowMissing: true });
-  }
+  repairPrivatePathsSync(
+    ["-wal", "-shm"].map((suffix) => ({
+      path: `${resolvedDbPath}${suffix}`,
+      type: "file",
+      allowMissing: true,
+    })),
+  );
 }
 
 /** @param {string} dbPath */
 export function preparePrivateSqlitePathSync(dbPath) {
   if (dbPath === ":memory:") return dbPath;
   const resolvedDbPath = resolved(dbPath);
-  ensurePrivateDirectorySync(path.dirname(resolvedDbPath));
-  ensurePrivateFileSync(resolvedDbPath);
-  repairPrivateSqliteSidecarsSync(resolvedDbPath);
+  const parentPath = path.dirname(resolvedDbPath);
+  repairPrivatePathsSync(
+    [
+      { path: parentPath, type: "directory", allowMissing: true },
+      { path: resolvedDbPath, type: "file", allowMissing: true },
+      { path: `${resolvedDbPath}-wal`, type: "file", allowMissing: true },
+      { path: `${resolvedDbPath}-shm`, type: "file", allowMissing: true },
+    ],
+    {
+      operation: () => {
+        ensurePrivateDirectorySync(parentPath);
+        ensurePrivateFileSync(resolvedDbPath);
+      },
+    },
+  );
   return resolvedDbPath;
 }

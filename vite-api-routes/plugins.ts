@@ -5,7 +5,11 @@ import { getBodyParseErrorStatus, parseBody } from "./types.js";
 import { ValidationError } from "../src/core/errors.js";
 import { validateOutboundNetworkUrl } from "../src/plugins/network-policy.js";
 import { normalizeSha256Digest } from "../src/plugins/package-integrity.js";
-import { PluginRegistry } from "../src/plugins/registry.js";
+import {
+  PluginRegistry,
+  PLUGIN_REGISTRY_ERROR_STATUS,
+  toPluginRegistryErrorResponse,
+} from "../src/plugins/registry.js";
 import {
   areCommunityPluginsEnabled,
   COMMUNITY_PLUGINS_DISABLED_ERROR,
@@ -406,10 +410,16 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
   server.middlewares.use(async (req, res, next) => {
     if (req.url !== "/api/plugins/store" || req.method !== "GET") return next();
 
-    const sourcesPath = path.resolve(process.cwd(), "sources.json");
-    const plugins = await new PluginRegistry(sourcesPath).loadLocal();
-    res.setHeader("Content-Type", "application/json");
-    res.end(JSON.stringify({ plugins }));
+    try {
+      const sourcesPath = path.resolve(process.cwd(), "sources.json");
+      const plugins = await new PluginRegistry(sourcesPath).loadLocal();
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({ plugins }));
+    } catch (error) {
+      res.statusCode = PLUGIN_REGISTRY_ERROR_STATUS;
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify(toPluginRegistryErrorResponse(error)));
+    }
   });
 
   // POST /api/plugins/community-mode — enable/disable trusted community plugin mode

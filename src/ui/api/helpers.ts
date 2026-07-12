@@ -157,13 +157,15 @@ export class ApiError extends Error {
   readonly status: number;
   readonly details: unknown;
   readonly headers: Headers;
+  readonly code?: string;
 
-  constructor(message: string, status: number, details: unknown, headers: Headers) {
+  constructor(message: string, status: number, details: unknown, headers: Headers, code?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.details = details;
     this.headers = headers;
+    this.code = code;
   }
 }
 
@@ -218,14 +220,16 @@ export async function handleVoidResponse(res: Response): Promise<void> {
 async function createApiError(res: Response): Promise<ApiError> {
   let message = `HTTP ${res.status}`;
   let details: unknown;
+  let code: string | undefined;
   try {
-    const body = (await res.json()) as { error?: unknown; details?: unknown };
+    const body = (await res.json()) as { error?: unknown; details?: unknown; code?: unknown };
     if (typeof body.error === "string" && body.error) message = body.error;
     details = body.details;
+    if (typeof body.code === "string" && body.code) code = body.code;
   } catch {
     // Use the status code message when the response body is not JSON.
   }
-  return new ApiError(message, res.status, details, new Headers(res.headers));
+  return new ApiError(message, res.status, details, new Headers(res.headers), code);
 }
 
 export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {

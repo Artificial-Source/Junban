@@ -56,7 +56,7 @@ vite-api-routes/     -- Inline /api route handlers used when VITE_USE_BACKEND is
 - **Purpose:** Shared utilities for all API modules.
 - **Key Exports:**
   - `isTauri` -- re-exported from `utils/tauri.js`
-  - `ApiError` -- error class thrown by fetch helpers with `status`, `details`, and response `headers`
+  - `ApiError` -- error class thrown by fetch helpers with `status`, optional typed response `code`, `details`, and response `headers`
   - `RemoteApiConfig` -- `{ url, token }` shape persisted per device in `localStorage`
   - `normalizeApiBase(value): string` -- trims and normalizes server URLs, adding `/api` only for root server URLs
   - `getRemoteApiConfig(): RemoteApiConfig` -- reads the per-device remote API URL/token
@@ -69,7 +69,7 @@ vite-api-routes/     -- Inline /api route handlers used when VITE_USE_BACKEND is
   - `apiFetch(input, init?)` -- wraps `fetch` and attaches the configured bearer token only for requests under `BASE`
   - `testRemoteApiConnection(url, token): Promise<void>` -- validates a remote server by calling `/settings/storage` with the configured token
 
-- **Notes:** Fetch-mode API modules should call `apiFetch()` instead of raw `fetch()` so `API_TOKEN`-protected hosts work consistently. `apiFetch()`, `handleResponse()`, and `handleVoidResponse()` record fetch/network and HTTP failures to the saved diagnostics log before rethrowing. Logged request/response URLs use the shared sanitizer and omit userinfo, query, and fragment values. `handleResponse()` and `handleVoidResponse()` preserve HTTP status, structured validation `details`, and headers such as `Retry-After` through `ApiError`. Runtime server settings are per browser/device and require a reload because `BASE` is computed when the API modules load. `pnpm share:client` may write `VITE_API_URL` for source-run clients, but tokens stay in Settings > Data/localStorage; client-side `VITE_API_TOKEN` support has been removed.
+- **Notes:** Fetch-mode API modules should call `apiFetch()` instead of raw `fetch()` so `API_TOKEN`-protected hosts work consistently. `apiFetch()`, `handleResponse()`, and `handleVoidResponse()` record fetch/network and HTTP failures to the saved diagnostics log before rethrowing. Logged request/response URLs use the shared sanitizer and omit userinfo, query, and fragment values. `handleResponse()` and `handleVoidResponse()` preserve HTTP status, typed string `code`, structured validation `details`, and headers such as `Retry-After` through `ApiError`. Runtime server settings are per browser/device and require a reload because `BASE` is computed when the API modules load. `pnpm share:client` may write `VITE_API_URL` for source-run clients, but tokens stay in Settings > Data/localStorage; client-side `VITE_API_TOKEN` support has been removed.
 
 ---
 
@@ -259,24 +259,24 @@ vite-api-routes/     -- Inline /api route handlers used when VITE_USE_BACKEND is
 - **Purpose:** Plugin management including lifecycle, settings, commands, UI components, permissions, and the plugin store.
 - **Key Exports:**
 
-| Function                   | Signature                                        | Description              |
-| -------------------------- | ------------------------------------------------ | ------------------------ |
-| `listPlugins`              | `() => Promise<PluginInfo[]>`                    | List installed plugins   |
-| `getPluginSettings`        | `(pluginId) => Promise<Record<string, unknown>>` | Get plugin settings      |
-| `updatePluginSetting`      | `(pluginId, key, value) => Promise<void>`        | Update a plugin setting  |
-| `listPluginCommands`       | `() => Promise<PluginCommandInfo[]>`             | List registered commands |
-| `executePluginCommand`     | `(id) => Promise<void>`                          | Execute a command by ID  |
-| `getStatusBarItems`        | `() => Promise<StatusBarItemInfo[]>`             | Get status bar items     |
-| `getPluginPanels`          | `() => Promise<PanelInfo[]>`                     | Get sidebar panels       |
-| `getPluginViews`           | `() => Promise<ViewInfo[]>`                      | Get custom views         |
-| `getPluginViewContent`     | `(viewId) => Promise<string>`                    | Get view HTML content    |
-| `getPluginPermissions`     | `(pluginId) => Promise<string[] \| null>`        | Get approved permissions |
-| `approvePluginPermissions` | `(pluginId, permissions) => Promise<void>`       | Approve permissions      |
-| `revokePluginPermissions`  | `(pluginId) => Promise<void>`                    | Revoke permissions       |
-| `getPluginStore`           | `() => Promise<{ plugins: StorePluginInfo[] }>`  | Fetch store index        |
+| Function                   | Signature                                          | Description                      |
+| -------------------------- | -------------------------------------------------- | -------------------------------- |
+| `listPlugins`              | `() => Promise<PluginInfo[]>`                      | List installed plugins           |
+| `getPluginSettings`        | `(pluginId) => Promise<Record<string, unknown>>`   | Get plugin settings              |
+| `updatePluginSetting`      | `(pluginId, key, value) => Promise<void>`          | Update a plugin setting          |
+| `listPluginCommands`       | `() => Promise<PluginCommandInfo[]>`               | List registered commands         |
+| `executePluginCommand`     | `(id) => Promise<void>`                            | Execute a command by ID          |
+| `getStatusBarItems`        | `() => Promise<StatusBarItemInfo[]>`               | Get status bar items             |
+| `getPluginPanels`          | `() => Promise<PanelInfo[]>`                       | Get sidebar panels               |
+| `getPluginViews`           | `() => Promise<ViewInfo[]>`                        | Get custom views                 |
+| `getPluginViewContent`     | `(viewId) => Promise<string>`                      | Get view HTML content            |
+| `getPluginPermissions`     | `(pluginId) => Promise<string[] \| null>`          | Get approved permissions         |
+| `approvePluginPermissions` | `(pluginId, permissions) => Promise<void>`         | Approve permissions              |
+| `revokePluginPermissions`  | `(pluginId) => Promise<void>`                      | Revoke permissions               |
+| `getPluginStore`           | `() => Promise<{ plugins: StorePluginInfo[] }>`    | Fetch store index                |
 | `installPlugin`            | `(pluginId, downloadUrl, sha256) => Promise<void>` | Install a verified store package |
-| `uninstallPlugin`          | `(pluginId) => Promise<void>`                    | Uninstall a plugin       |
-| `togglePlugin`             | `(pluginId) => Promise<void>`                    | Enable/disable a plugin  |
+| `uninstallPlugin`          | `(pluginId) => Promise<void>`                      | Uninstall a plugin               |
+| `togglePlugin`             | `(pluginId) => Promise<void>`                      | Enable/disable a plugin          |
 
 - **Key Interfaces:**
 
@@ -333,7 +333,7 @@ interface StorePluginInfo {
 }
 ```
 
-- **Notes:** In Tauri/direct-services mode, built-in plugins are discovered during web bootstrap but stay disabled until the user activates them. Bootstrap no longer creates default approvals for legacy `pomodoro` or `timeblocking` built-ins; existing approvals remain enabled until the user revokes or disables them. Direct-services supports built-in permission approval, revocation, and toggle so plugin views/commands/status items can appear without the server route path once enabled. Community plugin install/uninstall is still unsupported in this mode. `PluginInfo` includes an optional `icon` field. `StorePluginInfo` includes optional `icon`, `downloads` count, and `longDescription` for the store detail view. Installable store entries carry `downloadUrl` plus `sha256`; the UI disables installation unless both are present and sends both to the Hono/Vite install contract.
+- **Notes:** In Tauri/direct-services mode, built-in plugins are discovered during web bootstrap but stay disabled until the user activates them. Bootstrap no longer creates default approvals for legacy `pomodoro` or `timeblocking` built-ins; existing approvals remain enabled until the user revokes or disables them. Direct-services supports built-in permission approval, revocation, and toggle so plugin views/commands/status items can appear without the server route path once enabled. Community plugin install/uninstall is still unsupported in this mode. `PluginInfo` includes an optional `icon` field. `StorePluginInfo` includes optional `icon`, `downloads` count, and `longDescription` for the store detail view. Installable store entries carry `downloadUrl` plus `sha256`; the UI disables installation unless both are present and sends both to the Hono/Vite install contract. `getPluginStore` preserves non-2/malformed/unavailable registry failures as `ApiError` (the server and Vite middleware both return the typed `503` registry error) rather than converting them to `{ plugins: [] }`; only a valid empty v2 registry returns an empty success.
 
 ---
 

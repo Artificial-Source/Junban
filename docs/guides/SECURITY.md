@@ -31,18 +31,18 @@ Junban is a local-first application. By default, no data leaves the user's machi
 
 ### Attack Surfaces
 
-| Surface                  | Threat                                | Mitigation                                                                                                                              |
-| ------------------------ | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| Plugin system            | Arbitrary code execution              | Restricted runtime, permission model, community plugins treated as trusted until stronger isolation                                     |
-| Plugin event bus         | Task data exfiltration                | Task event access requires task permissions and must be documented as task-data access                                                  |
+| Surface                  | Threat                                 | Mitigation                                                                                                                                         |
+| ------------------------ | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Plugin system            | Arbitrary code execution               | Restricted runtime, permission model, community plugins treated as trusted until stronger isolation                                                |
+| Plugin event bus         | Task data exfiltration                 | Task event access requires task permissions and must be documented as task-data access                                                             |
 | Plugin registry          | Package substitution or malicious code | Required external SHA-256 before extraction, bounded/link-free extraction, manual review; signatures and publisher verification remain future work |
-| Natural language parser  | Input injection                       | Parser produces structured data, no eval                                                                                                |
-| SQLite database          | SQL injection                         | Drizzle ORM parameterized queries                                                                                                       |
-| CLI arguments            | Command injection                     | Commander.js argument parsing, no shell exec                                                                                            |
-| MCP stdio server         | Local process reads/writes all data   | Local-only stdio transport; treat MCP clients as fully trusted                                                                          |
-| Self-hosted API/frontend | Unauthorized task access over network | Explicit bearer token for all protected routes, Host validation, explicit CORS; no network-derived credential bootstrap |
-| Sync (future)            | MITM, data tampering                  | TLS required, integrity checks                                                                                                          |
-| Tauri desktop shell      | Overbroad filesystem/network reach    | App-owned data FS capability scope, no committed private updater key, explicit CSP connect-src allowlist                                |
+| Natural language parser  | Input injection                        | Parser produces structured data, no eval                                                                                                           |
+| SQLite database          | SQL injection                          | Drizzle ORM parameterized queries                                                                                                                  |
+| CLI arguments            | Command injection                      | Commander.js argument parsing, no shell exec                                                                                                       |
+| MCP stdio server         | Local process reads/writes all data    | Local-only stdio transport; treat MCP clients as fully trusted                                                                                     |
+| Self-hosted API/frontend | Unauthorized task access over network  | Explicit bearer token for all protected routes, Host validation, explicit CORS; no network-derived credential bootstrap                           |
+| Sync (future)            | MITM, data tampering                   | TLS required, integrity checks                                                                                                                     |
+| Tauri desktop shell      | Overbroad filesystem/network reach     | App-owned data FS capability scope, no committed private updater key, explicit CSP connect-src allowlist                                           |
 
 ## Plugin Runtime Trust Model
 
@@ -223,7 +223,7 @@ A draft Release and its checksum manifest are mutable by collaborators and are t
 
 ### Community plugin packages
 
-Community plugins remain disabled by default and are trusted local code when enabled. Registry schema v2 (`sources.json` with `"version": 2`) requires every installable entry with `downloadUrl` to include the final archive's external 64-hex-character `sha256`; direct install requests require the same digest. Schema-v1/install metadata without SHA-256 is no longer installable. Junban hashes downloaded bytes within the compressed-size limit and compares before any extraction. It preflights archive headers, rejects links/devices/unsupported or unsafe paths, bounds entry count/depth/per-entry/expanded size, and only publishes a validated stage with an atomic rename.
+Community plugins remain disabled by default and are trusted local code when enabled. Registry schema v2 (`sources.json` with `"version": 2`) requires every installable entry with `downloadUrl` to include the final archive's external 64-hex-character `sha256`; direct install requests require the same digest. Schema-v1/install metadata without SHA-256 is no longer installable. Junban hashes downloaded bytes within the compressed-size limit and compares before any extraction. It also streams the complete decompressed tar representation through a hard limit before extraction, covering headers, PAX/GNU metadata, padding, and payload rather than trusting only surfaced file sizes. It rejects links/devices/unsupported or unsafe paths, separately bounds surfaced entry count/depth/per-entry/expanded-file size, and only publishes a validated stage with an atomic rename.
 
 This integrity check is not a signature: anyone who can replace both package and digest can still substitute code. Junban does not yet establish publisher identity, signed provenance, key revocation, transparency-log inclusion, or independent package review.
 

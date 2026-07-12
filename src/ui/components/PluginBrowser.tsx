@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { X, Search, Loader2, ArrowLeft } from "lucide-react";
 import { api, type StorePluginInfo } from "../api/index.js";
+import { sanitizeUrlsInTextForLogging } from "../../utils/url-sanitizer.js";
 import { usePluginContext } from "../context/PluginContext.js";
 import { useFocusTrap } from "../hooks/useFocusTrap.js";
 import { useIsMobile } from "../hooks/useIsMobile.js";
@@ -29,6 +30,7 @@ export function PluginBrowser({ open, onClose }: PluginBrowserProps) {
 
   const { plugins: installedPlugins, refreshPlugins } = usePluginContext();
   const [storePlugins, setStorePlugins] = useState<StorePluginInfo[]>([]);
+  const [storeError, setStoreError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [filterTab, setFilterTab] = useState<FilterTab>("all");
@@ -44,6 +46,7 @@ export function PluginBrowser({ open, onClose }: PluginBrowserProps) {
   useEffect(() => {
     if (!open) return;
     setLoading(true);
+    setStoreError(null);
     api
       .getPluginStore()
       .then((data) => {
@@ -51,7 +54,12 @@ export function PluginBrowser({ open, onClose }: PluginBrowserProps) {
         setLoading(false);
       })
       .catch((err) => {
-        console.warn("[plugins] Failed to load plugin registry:", err);
+        const message = sanitizeUrlsInTextForLogging(
+          err instanceof Error ? err.message : "Plugin registry is temporarily unavailable",
+        );
+        console.warn("[plugins] Failed to load plugin registry:", message);
+        setStorePlugins([]);
+        setStoreError(`Failed to load plugin registry: ${message}`);
         setLoading(false);
       });
   }, [open]);
@@ -300,14 +308,21 @@ export function PluginBrowser({ open, onClose }: PluginBrowserProps) {
 
             {/* Plugin list */}
             <div className="flex-1 overflow-y-auto">
+              {storeError && (
+                <p role="alert" className="text-sm text-danger text-center py-4 px-3">
+                  {storeError}
+                </p>
+              )}
               {loading ? (
                 <div className="flex items-center justify-center py-12">
                   <Loader2 size={20} className="animate-spin text-on-surface-muted" />
                 </div>
               ) : filteredPlugins.length === 0 ? (
-                <p className="text-sm text-on-surface-muted text-center py-8 px-3">
-                  {searchQuery ? "No plugins match your search." : "No plugins available."}
-                </p>
+                !storeError && (
+                  <p className="text-sm text-on-surface-muted text-center py-8 px-3">
+                    {searchQuery ? "No plugins match your search." : "No plugins available."}
+                  </p>
+                )
               ) : (
                 filteredPlugins.map((plugin) => (
                   <PluginListItem

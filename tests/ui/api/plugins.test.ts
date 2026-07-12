@@ -351,6 +351,27 @@ describe("getPluginStore", () => {
     expect(mockFetch).toHaveBeenCalledWith("/api/plugins/store");
     expect(result).toEqual(store);
   });
+
+  it("surfaces the registry endpoint error instead of returning an empty store", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: false,
+      status: 503,
+      url: "https://user:pass@example.com/api/plugins/store?token=secret#fragment",
+      headers: new Headers(),
+      json: () =>
+        Promise.resolve({
+          error: "Plugin registry is invalid; schema version 2 is required",
+          code: "PLUGIN_REGISTRY_UNAVAILABLE",
+        }),
+    });
+
+    await expect(getPluginStore()).rejects.toMatchObject({
+      name: "ApiError",
+      status: 503,
+      code: "PLUGIN_REGISTRY_UNAVAILABLE",
+      message: "Plugin registry is invalid; schema version 2 is required",
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------

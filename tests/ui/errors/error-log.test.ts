@@ -103,4 +103,36 @@ describe("error log", () => {
       }),
     ]);
   });
+
+  it("sanitizes and rewrites legacy persisted signed URLs before support-log formatting", async () => {
+    const signedUrl =
+      "https://legacy-user:legacy-pass@example.com/archive.tar.gz?X-Amz-Signature=old-secret#old-fragment";
+    window.localStorage.setItem(
+      PERSISTED_LOG_STORAGE_KEY,
+      JSON.stringify([
+        {
+          id: "legacy-1",
+          time: "2026-06-18T22:41:19.178Z",
+          source: `plugin.registry ${signedUrl}`,
+          message: `Download failed at ${signedUrl}`,
+          stack: `Error: ${signedUrl}`,
+          details: JSON.stringify({ url: signedUrl }),
+        },
+      ]),
+    );
+
+    await loadPersistedErrorLog();
+
+    const supportLog = formatErrorLog();
+    const rewritten = window.localStorage.getItem(PERSISTED_LOG_STORAGE_KEY) ?? "";
+    const inMemory = JSON.stringify(getErrorLogEntries());
+    for (const output of [supportLog, rewritten, inMemory]) {
+      expect(output).toContain("https://example.com/archive.tar.gz");
+      expect(output).not.toContain("legacy-user");
+      expect(output).not.toContain("legacy-pass");
+      expect(output).not.toContain("X-Amz-Signature");
+      expect(output).not.toContain("old-secret");
+      expect(output).not.toContain("old-fragment");
+    }
+  });
 });

@@ -65,17 +65,28 @@ export function getErrorMessage(error: unknown): string {
   return stringifySafe(error) ?? String(error);
 }
 
+function sanitizeErrorLogEntry(entry: ErrorLogEntry): ErrorLogEntry {
+  return {
+    id: sanitizeUrlsInTextForLogging(entry.id),
+    time: sanitizeUrlsInTextForLogging(entry.time),
+    source: sanitizeUrlsInTextForLogging(entry.source),
+    message: sanitizeUrlsInTextForLogging(entry.message),
+    stack: entry.stack ? sanitizeUrlsInTextForLogging(entry.stack) : undefined,
+    details: entry.details ? sanitizeUrlsInTextForLogging(entry.details) : undefined,
+  };
+}
+
 export function recordError(source: string, error: unknown, details?: unknown): ErrorLogEntry {
   const stack = error instanceof Error ? error.stack : undefined;
   const serializedDetails = stringifySafe(details);
-  const entry: ErrorLogEntry = {
+  const entry = sanitizeErrorLogEntry({
     id: `${Date.now()}-${nextId++}`,
     time: new Date().toISOString(),
     source,
-    message: sanitizeUrlsInTextForLogging(getErrorMessage(error)),
-    stack: stack ? sanitizeUrlsInTextForLogging(stack) : undefined,
-    details: serializedDetails ? sanitizeUrlsInTextForLogging(serializedDetails) : undefined,
-  };
+    message: getErrorMessage(error),
+    stack,
+    details: serializedDetails,
+  });
 
   entries = [entry, ...entries].slice(0, MAX_ENTRIES);
   notify();
@@ -122,7 +133,9 @@ export function formatErrorLog(): string {
     return lines.join("\n");
   }
 
-  for (const entry of entries) {
+  for (const rawEntry of entries) {
+    // Defense in depth for legacy/in-memory entries that predate persistence sanitization.
+    const entry = sanitizeErrorLogEntry(rawEntry);
     lines.push(`[${entry.time}] ${entry.source}`);
     lines.push(entry.message);
     if (entry.stack) lines.push(entry.stack);
@@ -138,12 +151,14 @@ export function loadPersistedErrorLog(): Promise<void> {
   if (persistedLoadPromise) return persistedLoadPromise;
 
   persistedLoadPromise = readPersistedEntries()
-    .then((persistedEntries) => {
+    .then(async (persistedEntries) => {
       if (persistedLoaded) return;
 
-      entries = mergeEntries(entries, persistedEntries);
+      entries = mergeEntries(entries, persistedEntries).map(sanitizeErrorLogEntry);
       persistedLoaded = true;
       notify();
+      // Rewrite on load so legacy signed URLs cannot remain in persisted support data.
+      await writePersistedEntries(entries);
     })
     .catch(() => {
       persistedLoaded = true;
@@ -255,7 +270,7 @@ async function readPersistedEntries(): Promise<ErrorLogEntry[]> {
 async function writePersistedEntries(nextEntries: ErrorLogEntry[]): Promise<void> {
   if (typeof window === "undefined") return;
 
-  const payload = JSON.stringify(nextEntries.slice(0, MAX_ENTRIES));
+  const payload = JSON.stringify(nextEntries.slice(0, MAX_ENTRIES).map(sanitizeErrorLogEntry));
 
   if (isTauri()) {
     const { BaseDirectory, mkdir, writeFile } = await import("@tauri-apps/plugin-fs");
@@ -275,7 +290,7 @@ function parsePersistedEntries(raw: string | null): ErrorLogEntry[] {
   try {
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(isErrorLogEntry).slice(0, MAX_ENTRIES);
+    return parsed.filter(isErrorLogEntry).slice(0, MAX_ENTRIES).map(sanitizeErrorLogEntry);
   } catch {
     return [];
   }

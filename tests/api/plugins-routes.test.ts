@@ -3,6 +3,11 @@ import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { pluginRoutes } from "../../src/api/plugins.js";
+import {
+  PLUGIN_REGISTRY_ERROR_CODE,
+  PluginRegistry,
+  PluginRegistryError,
+} from "../../src/plugins/registry.js";
 
 const { installMock, uninstallMock } = vi.hoisted(() => ({
   installMock: vi.fn(),
@@ -50,6 +55,41 @@ function makeApp(serviceOverrides: Record<string, unknown> = {}) {
   app.route("/plugins", pluginRoutes(services as never));
   return { app, storage, services };
 }
+
+describe("pluginRoutes store", () => {
+  it("returns a valid empty version 2 registry as a successful empty store", async () => {
+    const loadSpy = vi.spyOn(PluginRegistry.prototype, "loadLocal").mockResolvedValue([]);
+    const { app } = makeApp();
+
+    try {
+      const response = await app.request("http://localhost/plugins/store");
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual({ plugins: [] });
+    } finally {
+      loadSpy.mockRestore();
+    }
+  });
+
+  it("maps invalid registry failures to the typed store error contract", async () => {
+    const loadSpy = vi
+      .spyOn(PluginRegistry.prototype, "loadLocal")
+      .mockRejectedValue(new PluginRegistryError("invalid"));
+    const { app } = makeApp();
+
+    try {
+      const response = await app.request("http://localhost/plugins/store");
+
+      expect(response.status).toBe(503);
+      await expect(response.json()).resolves.toEqual({
+        error: "Plugin registry is invalid; schema version 2 is required",
+        code: PLUGIN_REGISTRY_ERROR_CODE,
+      });
+    } finally {
+      loadSpy.mockRestore();
+    }
+  });
+});
 
 describe("pluginRoutes community mode", () => {
   it("requires enabled to be a boolean", async () => {

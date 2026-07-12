@@ -1,8 +1,12 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { PluginRegistry, type RegistryEntry } from "../../src/plugins/registry.js";
+import {
+  PLUGIN_REGISTRY_ERROR_CODE,
+  PluginRegistry,
+  type RegistryEntry,
+} from "../../src/plugins/registry.js";
 
 const PLUGINS: RegistryEntry[] = [
   {
@@ -143,6 +147,10 @@ describe("PluginRegistry.search", () => {
 });
 
 describe("PluginRegistry.loadLocal", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it("parses sources.json from project root", async () => {
     const sourcesPath = path.resolve(process.cwd(), "sources.json");
     const registry = new PluginRegistry(sourcesPath);
@@ -151,10 +159,38 @@ describe("PluginRegistry.loadLocal", () => {
     expect(Array.isArray(plugins)).toBe(true);
   });
 
-  it("returns empty array for malformed JSON path", async () => {
-    const registry = new PluginRegistry("/nonexistent/path.json");
-    const plugins = await registry.loadLocal();
-    expect(plugins).toEqual([]);
+  it("throws a typed, safe error when the registry cannot be read", async () => {
+    const registry = new PluginRegistry("/nonexistent/path.json?token=secret");
+
+    await expect(registry.loadLocal()).rejects.toMatchObject({
+      name: "PluginRegistryError",
+      kind: "read",
+      code: PLUGIN_REGISTRY_ERROR_CODE,
+      message: "Plugin registry could not be read",
+    });
+  });
+
+  it("accepts a valid empty version 2 registry", async () => {
+    const fixture = writeRegistryFixture([]);
+
+    try {
+      await expect(new PluginRegistry(fixture.filePath).loadLocal()).resolves.toEqual([]);
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it("rejects registry schema versions other than 2", async () => {
+    const fixture = writeRegistryFixture([], 1);
+
+    try {
+      await expect(new PluginRegistry(fixture.filePath).loadLocal()).rejects.toMatchObject({
+        kind: "invalid",
+        code: PLUGIN_REGISTRY_ERROR_CODE,
+      });
+    } finally {
+      fixture.cleanup();
+    }
   });
 
   it("includes downloadUrl when present", async () => {
@@ -189,12 +225,42 @@ describe("PluginRegistry.loadLocal", () => {
     ]);
 
     try {
-      await expect(new PluginRegistry(missingFixture.filePath).loadLocal()).resolves.toEqual([]);
-      await expect(new PluginRegistry(malformedFixture.filePath).loadLocal()).resolves.toEqual([]);
+      await expect(new PluginRegistry(missingFixture.filePath).loadLocal()).rejects.toMatchObject({
+        kind: "invalid",
+      });
+      await expect(new PluginRegistry(malformedFixture.filePath).loadLocal()).rejects.toMatchObject({
+        kind: "invalid",
+      });
     } finally {
       missingFixture.cleanup();
       malformedFixture.cleanup();
     }
+  });
+
+  it("does not collapse malformed or network remote failures to empty results", async () => {
+    const registry = new PluginRegistry("unused");
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("signed URL leaked here")));
+
+    await expect(
+      registry.fetchRemote("https://user:pass@example.com/sources.json?token=secret#fragment"),
+    ).rejects.toMatchObject({
+      kind: "network",
+      message: "Plugin registry request failed",
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ version: 1, plugins: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      ),
+    );
+    await expect(registry.fetchRemote("https://example.com/sources.json")).rejects.toMatchObject({
+      kind: "invalid",
+      message: "Plugin registry is invalid; schema version 2 is required",
+    });
   });
 
   it("preserves store metadata fields", async () => {

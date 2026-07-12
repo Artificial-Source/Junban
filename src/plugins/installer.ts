@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { createGunzip } from "node:zlib";
 import * as tar from "tar";
 import { sanitizeUrlForLogging } from "../utils/url-sanitizer.js";
 import { validateManifestVersionCompatibility } from "./compatibility.js";
@@ -19,6 +20,9 @@ const ALLOWED_ARCHIVE_ENTRY_TYPES = new Set(["File", "OldFile", "Directory"]);
 
 export interface PluginArchiveLimits {
   maxCompressedBytes: number;
+  /** Complete decompressed tar stream, including headers and metadata records. */
+  maxDecompressedBytes: number;
+  /** Sum of surfaced regular-file payload sizes. */
   maxExpandedBytes: number;
   maxEntryBytes: number;
   maxEntries: number;
@@ -27,6 +31,7 @@ export interface PluginArchiveLimits {
 
 export const DEFAULT_PLUGIN_ARCHIVE_LIMITS: Readonly<PluginArchiveLimits> = Object.freeze({
   maxCompressedBytes: 50 * 1024 * 1024,
+  maxDecompressedBytes: 300 * 1024 * 1024,
   maxExpandedBytes: 250 * 1024 * 1024,
   maxEntryBytes: 25 * 1024 * 1024,
   maxEntries: 2_048,
@@ -54,6 +59,10 @@ function validatePluginId(pluginId: string): string | null {
 
 function archiveSizeError(limit: number): Error {
   return new Error(`Plugin archive too large (max ${limit / 1024 / 1024}MB compressed)`);
+}
+
+function decompressedArchiveSizeError(limit: number): Error {
+  return new Error(`Decompressed tar stream exceeds limit (${limit} bytes)`);
 }
 
 function normalizeArchivePath(entryPath: string): { normalized: string; depth: number } {
@@ -147,7 +156,26 @@ async function validateArchiveBeforeExtraction(
     );
   });
 
-  await pipeline(fs.createReadStream(archivePath), parser);
+  let decompressedBytes = 0;
+  const decompressedLimit = new Transform({
+    transform: (chunk: Buffer, _encoding, callback) => {
+      decompressedBytes += chunk.length;
+      if (decompressedBytes > limits.maxDecompressedBytes) {
+        callback(decompressedArchiveSizeError(limits.maxDecompressedBytes));
+        return;
+      }
+      callback(null, chunk);
+    },
+  });
+
+  // Count the raw tar bytes before parsing. tar's entry callbacks intentionally hide
+  // PAX/GNU metadata records, so entry payload totals alone are not a stream bound.
+  await pipeline(
+    fs.createReadStream(archivePath),
+    createGunzip(),
+    decompressedLimit,
+    parser,
+  );
   if (state.entries === 0) throw new Error("Plugin archive is empty");
 }
 
@@ -190,17 +218,20 @@ export class PluginInstaller {
     }
 
     const targetDir = path.join(this.pluginDir, pluginId);
-    if (fs.existsSync(targetDir)) {
-      return { success: false, error: `Plugin "${pluginId}" is already installed` };
-    }
-
-    // Keep staging beside the target so final publication is a same-filesystem rename.
-    fs.mkdirSync(this.pluginDir, { recursive: true });
-    const tempDir = fs.mkdtempSync(path.join(this.pluginDir, ".junban-install-"));
-    const tempFile = path.join(tempDir, "plugin.tar.gz");
-    const tempExtractDir = path.join(tempDir, "extracted");
+    let tempDir: string | undefined;
 
     try {
+      if (fs.existsSync(targetDir)) {
+        return { success: false, error: `Plugin "${pluginId}" is already installed` };
+      }
+
+      // Keep staging beside the target so final publication is a same-filesystem rename.
+      // Root/staging failures are part of the InstallResult contract, not thrown to callers.
+      fs.mkdirSync(this.pluginDir, { recursive: true });
+      tempDir = fs.mkdtempSync(path.join(this.pluginDir, ".junban-install-"));
+      const tempFile = path.join(tempDir, "plugin.tar.gz");
+      const tempExtractDir = path.join(tempDir, "extracted");
+
       const validatedUrl = validateOutboundNetworkUrl(downloadUrl, {
         context: "plugin install download",
         requireHttps: true,
@@ -329,10 +360,12 @@ export class PluginInstaller {
         error: `Install failed: ${err instanceof Error ? err.message : "unknown error"}`,
       };
     } finally {
-      try {
-        fs.rmSync(tempDir, { recursive: true, force: true });
-      } catch {
-        // Cleanup is best-effort and never changes the install result.
+      if (tempDir) {
+        try {
+          fs.rmSync(tempDir, { recursive: true, force: true });
+        } catch {
+          // Cleanup is best-effort and never changes the install result.
+        }
       }
     }
   }

@@ -3,22 +3,9 @@ import { bootstrap } from "./bootstrap.js";
 import { validateApiExposure } from "./config/api-exposure.js";
 import { loadEnv } from "./config/env.js";
 import { createServerApplication } from "./server-app.js";
+import { createServerProcessLifecycle } from "./server-lifecycle.js";
+import { createServerRuntime } from "./server-runtime.js";
 import { createLogger, setDefaultLogLevel } from "./utils/logger.js";
-
-const SHUTDOWN_TIMEOUT_MS = 5_000;
-
-type CloseableServer = {
-  close: (callback: (error?: Error) => void) => void;
-};
-
-function closeServer(server: CloseableServer): Promise<void> {
-  return new Promise((resolve, reject) => {
-    server.close((error) => {
-      if (error) reject(error);
-      else resolve();
-    });
-  });
-}
 
 async function startServer(): Promise<void> {
   const env = loadEnv();
@@ -29,7 +16,8 @@ async function startServer(): Promise<void> {
   validateApiExposure(env);
 
   logger.info("Bootstrapping services...");
-  const services = bootstrap(env);
+  const runtime = createServerRuntime(bootstrap(env));
+  const { services } = runtime;
 
   // Plugin failures degrade startup rather than taking down the API.
   try {
@@ -40,6 +28,7 @@ async function startServer(): Promise<void> {
     logger.error(`Plugin loading failed: ${error instanceof Error ? error.message : error}`);
   }
 
+  // The application borrows services; only this bootstrap-owned runtime disposes them.
   const application = createServerApplication({ env, services, logger });
   if (env.API_SERVE_FRONTEND) {
     logger.info("Serving frontend build", { path: env.FRONTEND_DIST_PATH });
@@ -56,56 +45,16 @@ async function startServer(): Promise<void> {
     },
   );
 
-  let shutdownPromise: Promise<void> | undefined;
-  const shutdown = (signal: string): Promise<void> => {
-    shutdownPromise ??= (async () => {
-      logger.info(`${signal} received, shutting down...`);
-      const forceExit = setTimeout(() => process.exit(1), SHUTDOWN_TIMEOUT_MS);
-      forceExit.unref();
-
-      try {
-        // Stop accepting work and let active requests finish before disposing
-        // plugin hooks and other application-owned runtime resources.
-        const shutdownErrors: unknown[] = [];
-        try {
-          await closeServer(server);
-        } catch (error) {
-          shutdownErrors.push(error);
-        }
-        try {
-          await application.dispose();
-        } catch (error) {
-          shutdownErrors.push(error);
-        }
-        if (shutdownErrors.length === 1) throw shutdownErrors[0];
-        if (shutdownErrors.length > 1) {
-          throw new AggregateError(shutdownErrors, "Server shutdown did not complete cleanly");
-        }
-
-        clearTimeout(forceExit);
-        logger.info("Server closed");
-        process.exit(0);
-      } catch (error) {
-        clearTimeout(forceExit);
-        logger.error(`Server shutdown failed: ${error instanceof Error ? error.message : error}`);
-        process.exit(1);
-      }
-    })();
-    return shutdownPromise;
-  };
-
-  process.on("SIGTERM", () => void shutdown("SIGTERM"));
-  process.on("SIGINT", () => void shutdown("SIGINT"));
-
-  process.on("uncaughtException", (error) => {
-    logger.error(`Uncaught exception: ${error.message}`);
-    process.exit(1);
+  const lifecycle = createServerProcessLifecycle({
+    server,
+    disposeRuntime: async () => {
+      // App-local state is released independently from the service graph.
+      await application.dispose();
+      await runtime.dispose();
+    },
+    logger,
   });
-
-  process.on("unhandledRejection", (reason) => {
-    logger.error(`Unhandled rejection: ${reason}`);
-    process.exit(1);
-  });
+  lifecycle.install();
 }
 
 void startServer().catch((error: unknown) => {

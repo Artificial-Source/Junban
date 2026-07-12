@@ -103,9 +103,11 @@ jobs:
           node scripts/check-rust-audit.mjs
 
   build-desktop:
-    name: Build Desktop (${{ matrix.artifact }})
+    name: Build & Sign Desktop (${{ matrix.artifact }})
     needs: verify-release
     runs-on: ${{ matrix.platform }}
+    # Every matrix runner waits for required-reviewer approval before any signing secret is exposed.
+    environment: release-signing
     permissions:
       contents: read
     strategy:
@@ -114,13 +116,13 @@ jobs:
         include:
           - platform: ubuntu-22.04
             artifact: linux-x86_64
-            args: "--config src-tauri/tauri.release.conf.json --config src-tauri/tauri.ci-signing.conf.json"
+            args: "--config src-tauri/tauri.release.conf.json"
           - platform: macos-15
             artifact: macos-aarch64
-            args: "--config src-tauri/tauri.release.conf.json --config src-tauri/tauri.ci-signing.conf.json --target aarch64-apple-darwin"
+            args: "--config src-tauri/tauri.release.conf.json --target aarch64-apple-darwin"
           - platform: macos-15
             artifact: macos-x86_64
-            args: "--config src-tauri/tauri.release.conf.json --config src-tauri/tauri.ci-signing.conf.json --target x86_64-apple-darwin"
+            args: "--config src-tauri/tauri.release.conf.json --target x86_64-apple-darwin"
           - platform: windows-2025
             artifact: windows-x86_64
             args: "--config src-tauri/tauri.release.conf.json --config src-tauri/tauri.ci-signing.conf.json"
@@ -187,10 +189,10 @@ jobs:
             echo "APPLE_API_KEY_PATH=$KEY_PATH"
           } >> "$GITHUB_ENV"
 
-      - name: Prepare CI signing configuration
+      - name: Prepare Windows CI signing configuration
+        if: matrix.platform == 'windows-2025'
         shell: bash
         env:
-          PLATFORM: ${{ matrix.platform }}
           WINDOWS_SIGNING_ENABLED: ${{ vars.WINDOWS_SIGNING_ENABLED }}
           WINDOWS_CERTIFICATE_THUMBPRINT: ${{ secrets.WINDOWS_CERTIFICATE_THUMBPRINT }}
           WINDOWS_TIMESTAMP_URL: ${{ secrets.WINDOWS_TIMESTAMP_URL }}
@@ -198,7 +200,7 @@ jobs:
           node <<'NODE'
           const fs = require("node:fs");
           const config = { bundle: { windows: {} } };
-          if (process.env.PLATFORM === "windows-2025" && process.env.WINDOWS_SIGNING_ENABLED === "true") {
+          if (process.env.WINDOWS_SIGNING_ENABLED === "true") {
             if (!process.env.WINDOWS_CERTIFICATE_THUMBPRINT || !process.env.WINDOWS_TIMESTAMP_URL) throw new Error("Windows signing configuration is incomplete");
             config.bundle.windows = {
               certificateThumbprint: process.env.WINDOWS_CERTIFICATE_THUMBPRINT.replaceAll(" ", ""),
@@ -220,8 +222,16 @@ jobs:
           args: ${{ matrix.args }}
           uploadUpdaterJson: false
 
-      - name: Collect advertised desktop and updater files
-        run: node scripts/release-assets.mjs collect --input src-tauri/target --output release-output
+      - name: Collect exact Tauri v2 desktop and updater files
+        env:
+          RELEASE_PLATFORM: ${{ matrix.artifact }}
+          VERSION: ${{ needs.verify-release.outputs.version }}
+        run: |
+          node scripts/release-assets.mjs collect \
+            --input src-tauri/target \
+            --output release-output \
+            --platform "$RELEASE_PLATFORM" \
+            --version "$VERSION"
 
       - name: Verify Windows Authenticode signatures
         if: matrix.platform == 'windows-2025' && vars.WINDOWS_SIGNING_ENABLED == 'true'
@@ -304,6 +314,9 @@ jobs:
     name: Assemble, Inventory, Checksum & Attest
     needs: [verify-release, build-desktop, build-cli]
     runs-on: ubuntu-22.04
+    outputs:
+      candidate_artifact_id: ${{ steps.candidate.outputs.artifact-id }}
+      candidate_artifact_digest: ${{ steps.candidate.outputs.artifact-digest }}
     permissions:
       contents: read
       id-token: write
@@ -362,7 +375,9 @@ jobs:
         uses: actions/attest-build-provenance@0f67c3f4856b2e3261c31976d6725780e5e4c373 # v4.1.1
         with:
           subject-path: release-assets/*
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - name: Upload immutable release candidate
+        id: candidate
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: release-candidate-${{ needs.verify-release.outputs.tag_name }}
           path: |
@@ -372,9 +387,10 @@ jobs:
           retention-days: 7
 
   stage-draft:
-    name: Stage Verified Draft Release
+    name: Approve & Stage Verified Draft Release
     needs: [verify-release, assemble-release]
     runs-on: ubuntu-22.04
+    environment: release-staging
     permissions:
       contents: write
     outputs:
@@ -384,11 +400,19 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ needs.verify-release.outputs.tag_sha }}
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - name: Download this run's immutable candidate by artifact ID
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          name: release-candidate-${{ needs.verify-release.outputs.tag_name }}
+          artifact-ids: ${{ needs.assemble-release.outputs.candidate_artifact_id }}
           path: candidate
-      - run: node scripts/release-assets.mjs verify --directory candidate/release-assets
+          digest-mismatch: error
+      - name: Verify immutable candidate
+        env:
+          CANDIDATE_DIGEST: ${{ needs.assemble-release.outputs.candidate_artifact_digest }}
+        run: |
+          test -n "$CANDIDATE_DIGEST"
+          echo "Verified Actions artifact digest: $CANDIDATE_DIGEST"
+          node scripts/release-assets.mjs verify --directory candidate/release-assets
       - name: Create or update draft release only
         id: release
         uses: actions/github-script@d746ffe35508b1917358783b479e04febd2b8f71 # v9.0.0
@@ -417,13 +441,16 @@ jobs:
               if (error.status !== 404) throw error;
               release = (await github.rest.repos.createRelease({ ...context.repo, tag_name: tag, name: `ASF Junban ${tag}`, body, draft: true, prerelease: false })).data;
             }
+            for (const asset of await github.paginate(github.rest.repos.listReleaseAssets, { ...context.repo, release_id: release.id, per_page: 100 })) {
+              await github.rest.repos.deleteReleaseAsset({ ...context.repo, asset_id: asset.id });
+            }
             return release.id;
       - name: Upload only the locally verified release set
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ needs.verify-release.outputs.tag_name }}
         run: gh release upload "$TAG_NAME" candidate/release-assets/* --clobber
-      - name: Re-download and verify staged draft assets
+      - name: Re-download and bind staged draft bytes to the immutable candidate
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ needs.verify-release.outputs.tag_name }}
@@ -431,6 +458,9 @@ jobs:
           mkdir remote-assets
           gh release download "$TAG_NAME" --dir remote-assets
           node scripts/release-assets.mjs verify --directory remote-assets
+          node scripts/release-assets.mjs compare \
+            --expected candidate/release-assets \
+            --actual remote-assets
 
   publish:
     name: Approve & Publish Release
@@ -442,19 +472,38 @@ jobs:
       url: https://github.com/${{ github.repository }}/releases/tag/${{ needs.verify-release.outputs.tag_name }}
     permissions:
       contents: write
+      attestations: read
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
           ref: ${{ needs.verify-release.outputs.tag_sha }}
-      - name: Re-verify the approved draft immediately before publication
+      - name: Download this run's immutable approved candidate by artifact ID
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          artifact-ids: ${{ needs.assemble-release.outputs.candidate_artifact_id }}
+          path: candidate
+          digest-mismatch: error
+      - name: Re-verify draft bytes and provenance immediately before publication
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ needs.verify-release.outputs.tag_name }}
+          CANDIDATE_DIGEST: ${{ needs.assemble-release.outputs.candidate_artifact_digest }}
         run: |
+          set -euo pipefail
+          test -n "$CANDIDATE_DIGEST"
+          node scripts/release-assets.mjs verify --directory candidate/release-assets
           mkdir approved-assets
           gh release download "$TAG_NAME" --dir approved-assets
           node scripts/release-assets.mjs verify --directory approved-assets
+          node scripts/release-assets.mjs compare \
+            --expected candidate/release-assets \
+            --actual approved-assets
+          for asset in candidate/release-assets/*; do
+            gh attestation verify "$asset" \
+              --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+          done
       - uses: actions/github-script@d746ffe35508b1917358783b479e04febd2b8f71 # v9.0.0
         env:
           RELEASE_ID: ${{ needs.stage-draft.outputs.release_id }}

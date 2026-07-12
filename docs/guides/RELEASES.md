@@ -9,37 +9,61 @@ A release advertises all of the following as one verified set:
 - Linux AppImage, Debian, and RPM packages
 - macOS Apple Silicon and Intel DMGs
 - Windows MSI and NSIS installers
-- Tauri updater archives, detached Tauri updater signatures, and `latest.json`
+- Tauri v2 updater payloads, detached Tauri updater signatures, and `latest.json`
 - `junban-cli.tgz`
 - `junban.spdx.json`, an SPDX dependency inventory generated from the pnpm and Cargo lockfiles
 - `SHA256SUMS`, covering every other uploaded asset exactly once
 - GitHub artifact attestations when the repository/plan is eligible
 
-The packaged desktop app display name is `Junban`. Tauri update metadata remains at `releases/latest/download/latest.json`; updater signatures and the public key in `src-tauri/tauri.conf.json` remain mandatory regardless of OS code-signing status.
+The packaged desktop app display name is `Junban`. With Tauri v2 `createUpdaterArtifacts: true`, Linux AppImage/DEB/RPM and Windows MSI/NSIS updater payloads are the installers themselves with adjacent `.sig` files. Only macOS creates `Junban.app.tar.gz` plus `.sig`; collection architecture-labels those two otherwise-colliding archives. The legacy `.AppImage.tar.gz`, `.deb.tar.gz`, `.rpm.tar.gz`, `.msi.zip`, and `.nsis.zip` forms are not accepted. Static `latest.json` contains only the real runtime targets `linux-x86_64`, `windows-x86_64`, `darwin-aarch64`, and `darwin-x86_64`; Linux advertises AppImage and Windows advertises MSI while every shipped updater-capable installer still requires its own signature.
+
+Tauri update metadata remains at `releases/latest/download/latest.json`; updater signatures and the public key in `src-tauri/tauri.conf.json` remain mandatory regardless of OS code-signing status.
 
 ## Publication Is Not Triggered by a Tag Alone
 
 The release workflow deliberately separates authority:
 
-1. A `vX.Y.Z` tag on `developer` runs verification and builds desktop/CLI artifacts in jobs with only `contents: read`.
-2. Build jobs upload short-lived workflow artifacts; they cannot create or publish a GitHub Release.
-3. `Assemble, Inventory, Checksum & Attest` merges artifacts, generates the SPDX SBOM and updater metadata, validates signatures/presence, writes deterministic `SHA256SUMS`, and requests GitHub provenance attestations.
-4. `Stage Verified Draft Release` is the first job with `contents: write`. It creates or updates a **draft**, uploads only the verified set, downloads it again, and verifies it byte-for-byte.
-5. A tag-triggered run stops there. It cannot publish.
-6. A maintainer reviews the draft, manually starts `Release` with `workflow_dispatch` and the existing tag, then approves the `production-release` Environment. Immediately after approval, the workflow downloads and re-verifies the draft before changing `draft` to `false`.
+1. A `vX.Y.Z` tag on `developer` runs the secretless verification gate. Desktop matrix jobs then wait for required-reviewer approval of the `release-signing` Environment before GitHub exposes any updater, Apple, or Windows signing credential. The CLI build remains secretless.
+2. Approved desktop jobs have only `contents: read`, sign, collect only exact Tauri bundle-directory outputs, and upload short-lived workflow artifacts. They cannot create or publish a GitHub Release.
+3. `Assemble, Inventory, Checksum & Attest` merges artifacts, generates the SPDX SBOM and updater metadata, validates signatures/presence, writes deterministic `SHA256SUMS`, requests GitHub provenance attestations, and uploads one immutable Actions artifact. Its numeric artifact ID and digest are passed to later jobs.
+4. `Approve & Stage Verified Draft Release` waits for independent approval of the secretless `release-staging` Environment and is the first job with `contents: write`. It downloads that exact artifact ID with digest mismatch configured to fail, creates or updates a **draft**, removes old draft assets, uploads only the candidate set, downloads it again, and compares every filename and file byte to the immutable candidate.
+5. A tag-triggered run stops there. It cannot publish. Signing approval authorizes candidate construction only; staging has its own manual approval and neither approval authorizes publication.
+6. A maintainer reviews the draft, manually starts `Release` with `workflow_dispatch` and the existing tag, approves `release-signing` and `release-staging` for that fresh run, and finally approves `production-release`. Immediately before publication, the workflow downloads the same-run candidate by artifact ID, verifies candidate and draft checksums/signatures, compares every byte, and verifies GitHub provenance for every candidate asset before changing `draft` to `false`.
+
+A collaborator who can edit a draft can replace a binary and `SHA256SUMS` together, so mutable checksum self-consistency is not the publication trust boundary. The immutable same-run Actions artifact, exact byte comparison, provenance verification, manual dispatch, and protected publication approval are all required.
 
 Do not use `pnpm release:tag` as an assumption of publication. It only creates/pushes the tag; publication requires the separate dispatch and approval.
 
 ## Required GitHub Environment Protection
 
-Before enabling public releases, create **Settings -> Environments -> New environment -> `production-release`** and configure:
+Workflow YAML can silently create an unprotected Environment. Before adding signing secrets or enabling public releases, an administrator must create and protect **all three** Environments under **Settings -> Environments**.
 
-- at least one required reviewer who did not produce the release candidate;
-- **Prevent self-review**;
-- deployment branch/tag policy restricted to protected `v*` tags from `developer`;
-- no administrator bypass for release publication (where the repository plan exposes this control).
+### `release-signing`
 
-Treat absence of these protections as a release blocker. GitHub can create an unprotected environment from workflow YAML, so repository administrators must configure and periodically audit the protection externally. The additional `workflow_dispatch` condition ensures a pushed tag still cannot publish even if environment protection is accidentally absent.
+1. Create an Environment named exactly `release-signing`.
+2. Add at least one required reviewer who independently reviews the immutable tag/commit and release intent; enable **Prevent self-review**.
+3. Disable administrator bypass where the repository plan exposes that control.
+4. Use **Selected branches and tags** and allow protected `developer` plus `v*` tags. Tag-push runs deploy from `v*`; manual dispatch runs deploy from the protected workflow ref (`developer`) while the workflow separately resolves and validates the immutable tag input.
+5. Move `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, and every enabled `APPLE_*` / `WINDOWS_*` signing value listed below into **Environment secrets**, not repository or organization secrets. Remove superseded copies from broader scopes.
+6. Keep the non-secret channel flags `APPLE_SIGNING_ENABLED` and `WINDOWS_SIGNING_ENABLED` as repository variables. Do not enable either until its complete Environment secret set and verification path have been tested.
+
+All four desktop matrix jobs reference this Environment, including Linux because updater signing is mandatory there. GitHub must withhold all Environment secrets until approval; absence of protection is a release blocker.
+
+### `release-staging`
+
+1. Create an Environment named exactly `release-staging` with no secrets.
+2. Require an independent reviewer, enable **Prevent self-review**, and disable administrator bypass where available.
+3. Use **Selected branches and tags** and allow protected `developer` plus `v*`, for the same tag-push/manual-dispatch ref behavior described above.
+4. Review the completed candidate jobs, artifact ID/digest, attestations, and signing status before approving. This approval grants only the draft job's short-lived `contents: write` token.
+
+### `production-release`
+
+1. Create an Environment named exactly `production-release`.
+2. Require at least one reviewer who did not produce the candidate, enable **Prevent self-review**, and disable administrator bypass where available.
+3. Use **Selected branches and tags** and allow protected `developer`, the ref from which maintainers manually dispatch this workflow. The input tag is independently constrained to `vX.Y.Z`, checked to be in `origin/developer`, and resolved to a commit SHA.
+4. Do not store signing credentials in this Environment. The publication job receives only short-lived `contents: write` and `attestations: read` permissions.
+
+Treat any Environment's missing or weakened protection as a release blocker and periodically audit the settings externally. The additional `workflow_dispatch` condition ensures a pushed tag still cannot publish even if `production-release` protection is accidentally absent.
 
 ## User Verification
 
@@ -67,13 +91,13 @@ Inspect `junban.spdx.json` with any SPDX 2.x consumer. The release gate requires
 
 ## OS Code-Signing Status and Activation
 
-Tauri updater signing is separate from Authenticode and Apple Developer ID. `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` are always required for release builds. Updater archives without matching `.sig` files and complete `latest.json` entries cannot be staged.
+Tauri updater signing is separate from Authenticode and Apple Developer ID. `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` are always required as `release-signing` Environment secrets. Updater payloads without matching, non-empty `.sig` files cannot be staged; `latest.json` must embed the exact selected signature contents.
 
 Until the activation flags below are set, release notes explicitly label Windows and macOS channels **UNSIGNED**. Users should expect SmartScreen or Gatekeeper warnings. Never describe those channels as signed merely because updater signatures, checksums, or attestations exist.
 
 ### Windows Authenticode
 
-Create these GitHub Actions secrets:
+Create these `release-signing` Environment secrets:
 
 - `WINDOWS_CERTIFICATE`: base64-encoded PFX bytes
 - `WINDOWS_CERTIFICATE_PASSWORD`: PFX export password
@@ -92,7 +116,7 @@ Activation test path:
 
 ### Apple Developer ID and Notarization
 
-Create these GitHub Actions secrets:
+Create these `release-signing` Environment secrets:
 
 - `APPLE_CERTIFICATE`: base64-encoded Developer ID Application `.p12`
 - `APPLE_CERTIFICATE_PASSWORD`: `.p12` export password
@@ -117,7 +141,7 @@ Activation test path:
 4. Open each DMG on a clean Intel/Apple Silicon Mac and confirm Gatekeeper acceptance.
 5. Only then approve the draft.
 
-Secrets are available only to desktop builder jobs. Draft staging/publication jobs do not receive signing credentials.
+Signing secrets are available only to desktop builder jobs, and only after `release-signing` required-reviewer approval. Verification, CLI, assembly, draft staging, and publication jobs do not receive signing credentials.
 
 ## Release Preparation
 
@@ -126,9 +150,9 @@ Secrets are available only to desktop builder jobs. Draft staging/publication jo
 3. Run `pnpm check:ci`, `pnpm rust:audit`, and `cargo check --locked` in `src-tauri` where platform dependencies are available.
 4. Merge the release-prep commit to `developer`.
 5. Create and push the annotated `v<version>` tag.
-6. Inspect the tag-triggered workflow and draft. Verify `SHA256SUMS`, SBOM contents, updater signatures, signing labels, and attestations.
-7. Manually dispatch `Release` for the same tag.
-8. Approve `production-release` only after independent review.
+6. Independently review the tag SHA and approve `release-signing`; after assembly succeeds, review the candidate ID/digest, signing status, and attestations before approving `release-staging`. Then inspect the draft, `SHA256SUMS`, SBOM, updater signatures, signing labels, and byte-comparison log.
+7. Manually dispatch `Release` for the same tag and approve `release-signing` for that fresh candidate only after confirming the same immutable tag; independently approve `release-staging` after assembly.
+8. Approve `production-release` only after review of the newly staged draft. Never approve the three Environments as a blind batch.
 
 The workflow rejects tags not in `developer` history, malformed tags, and tags whose version differs from `package.json`.
 
@@ -138,7 +162,7 @@ The workflow rejects tags not in `developer` history, malformed tags, and tags w
 - Dependabot continues to propose GitHub Action updates, but maintainers must review the referenced release and replace both SHA and comment.
 - JavaScript production and full audits at `--audit-level low` remain blocking.
 - Rust uses `cargo-audit 0.22.2` and `src-tauri/audit-allowlist.json`. Vulnerabilities always block. Each informational warning must match advisory, crate, version, and category and include dependency path, impact, reachability, checked versions, upgrade trigger, owner, review date, and expiry. New/stale/expired warnings fail.
-- `scripts/release-assets.mjs` rejects missing/duplicate/stale-branded assets, missing updater signatures/platforms, incomplete SPDX inventories, malformed checksum manifests, and post-checksum changes.
+- `scripts/release-assets.mjs` collects only exact Junban filenames from Tauri's platform bundle directories, rejects legacy updater formats and missing/empty/mismatched signatures, permits only the four real static updater targets, rejects unexpected release assets, validates SPDX/checksum coverage, and can compare the complete draft byte set to the immutable candidate.
 
 ## Data Locations
 

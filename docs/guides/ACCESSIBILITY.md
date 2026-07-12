@@ -15,7 +15,8 @@ The same spec is part of `pnpm test:e2e:smoke`, so the existing Playwright smoke
 
 Current critical surfaces are:
 
-- the app shell semantics and Inbox `#main-content` region
+- a dedicated app-shell scan covering the skip link, desktop sidebar, and navigation outside `#main-content`
+- the Inbox `#main-content` region with one deterministic seeded task
 - the desktop Settings > Essentials path
 
 The tests also protect the skip link/main-landmark relationship and route focus. Focus trapping, restoration, names, and modal semantics for existing accessible dialogs remain covered by focused component tests such as `ConfirmDialog` and `TaskDetailPanel`.
@@ -24,11 +25,13 @@ Automated scans do not replace keyboard, screen-reader, zoom/reflow, contrast, r
 
 ## Temporary Finding Handling
 
-The gate runs all configured WCAG-tagged axe rules. It does not disable rule classes. A violation is accepted only when a node matches an explicit finding ID, rule, element signature, rationale, and expected count in `tests/e2e/accessibility.spec.ts`.
+The gate runs all configured WCAG-tagged axe rules. It does not disable rule classes. A violation is accepted only when its rule, complete axe target, and exact HTML match one singular fingerprint tied to a finding ID and rationale in `tests/e2e/accessibility.spec.ts`. Container fingerprints also match the exact offending child targets and HTML reported in `relatedNodes`.
 
-Expected counts are deliberate: a new matching node fails the gate, and a remediated node leaves a stale exception that also fails until the exception is removed. Every scan attaches full axe JSON to the Playwright report and prints the observed finding/rule counts in CI.
+Every fingerprint must be observed exactly once. A new node cannot replace a remediated node by preserving a shared class fragment or count: the new target is unexpected and the old fingerprint is stale, so both conditions fail the gate. Each scan attaches the complete axe result (including passes, incomplete checks, inapplicable rules, and violations) plus gate classification evidence.
 
-The initial Settings scan has temporary node-level entries for **A11Y-001** only:
+The app-shell scan has temporary node-level entries for **A11Y-001** only: the Add Task and selected Inbox contrast nodes, plus the undersized My Projects drag and New Project controls. The Inbox scan separately fingerprints the seeded task-list container and its exact offending task row/child controls.
+
+The initial Settings scan also has temporary node-level entries for **A11Y-001** only:
 
 - the unnamed/state-less Essentials toggle (`button-name`)
 - five Settings selects that are not associated programmatically with their visible labels (`select-name`)
@@ -36,13 +39,15 @@ The initial Settings scan has temporary node-level entries for **A11Y-001** only
 
 The test separately characterizes the missing Settings dialog role because axe cannot infer that a modal-looking surface should be a dialog. Settings dialog/focus semantics, toggle naming/state, control labeling/styling, and nested task/chat controls remain visible work for Milestone 5; this tooling milestone does not remediate them.
 
-Do not add a broad selector, rule disable, impact filter, or baseline snapshot to make a failure pass. Either fix a regression or tie the smallest stable node signature to an already-registered material finding with an owner-approved rationale.
+In CI, Playwright keeps the terminal `list` reporter and also writes an HTML report to `playwright-report/`. With the locked Playwright version, the full axe JSON attachments are embedded in the self-contained `playwright-report/index.html` and linked from each test result. The smoke job uploads that directory as the `playwright-report` artifact even when tests fail; a missing report now fails the artifact-upload step.
+
+Do not add a broad selector, rule disable, impact filter, or baseline snapshot to make a failure pass. Either fix a regression or tie the smallest stable node fingerprint to an already-registered material finding with an owner-approved rationale.
 
 ## Adding Coverage
 
 1. Use `setupPage(page)` so authentication, data, settings, and time are deterministic.
 2. Wait for lazy content to be visible before scanning.
-3. Prefer a stable workflow region with `include` over unrelated background content.
+3. Prefer a stable workflow region with `include` over unrelated background content. For the shell, scan `body` while explicitly excluding the separately scanned main region.
 4. Call `expectNoUnexpectedAxeViolations()` from `tests/e2e/accessibility.ts`.
 5. Add direct semantic/keyboard assertions for behavior axe cannot infer.
 6. Run the focused command and the smoke suite when shared Playwright or Vite setup changes.

@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -7,6 +8,54 @@ import { StorageError } from "../../src/core/errors.js";
 import type { TaskRow, ProjectRow, TagRow, TemplateRow } from "../../src/storage/interface.js";
 
 const now = "2025-01-01T00:00:00.000Z";
+const recoveryTransactionId = "a".repeat(64);
+const recoveryPromotionId = "b".repeat(64);
+
+function recoveryVaultPath(basePath: string): string {
+  const stateHome =
+    process.platform === "win32" ? process.env.LOCALAPPDATA! : process.env.XDG_STATE_HOME!;
+  const vaultId = createHash("sha256").update(path.resolve(basePath)).digest("hex");
+  return path.join(stateHome, "junban", "markdown-recovery", vaultId);
+}
+
+function plantAuthenticatedRecovery(
+  basePath: string,
+  backupSource: string,
+): {
+  transactionPath: string;
+  markerPath: string;
+  backupPath: string;
+  restorePath: string;
+  failedPath: string;
+} {
+  const vaultPath = recoveryVaultPath(basePath);
+  const transactionPath = path.join(vaultPath, `transaction-${recoveryTransactionId}`);
+  const markerPath = path.join(transactionPath, "marker.json");
+  const backupPath = path.join(transactionPath, "backup");
+  fs.mkdirSync(transactionPath, { recursive: true, mode: 0o700 });
+  fs.cpSync(backupSource, backupPath, { recursive: true });
+  if (process.platform !== "win32") fs.chmodSync(backupPath, 0o700);
+  fs.writeFileSync(
+    markerPath,
+    JSON.stringify({
+      version: 1,
+      transactionId: recoveryTransactionId,
+      promotionId: recoveryPromotionId,
+      basePath: path.resolve(basePath),
+      hadBasePath: true,
+    }),
+    { mode: 0o600 },
+  );
+  const parent = path.dirname(basePath);
+  const baseName = path.basename(basePath);
+  return {
+    transactionPath,
+    markerPath,
+    backupPath,
+    restorePath: path.join(parent, `.${baseName}.junban-restore-${recoveryPromotionId}`),
+    failedPath: path.join(parent, `.${baseName}.junban-failed-${recoveryPromotionId}`),
+  };
+}
 
 function makeTask(overrides: Partial<TaskRow> = {}): TaskRow {
   return {
@@ -79,16 +128,23 @@ function makeTemplate(overrides: Partial<TemplateRow> = {}): TemplateRow {
 
 describe("MarkdownBackend", () => {
   let tmpDir: string;
+  let recoveryStateDir: string;
   let backend: MarkdownBackend;
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-md-test-"));
+    recoveryStateDir = path.join(path.dirname(tmpDir), `${path.basename(tmpDir)}-recovery-state`);
+    vi.stubEnv("XDG_STATE_HOME", recoveryStateDir);
+    vi.stubEnv("LOCALAPPDATA", recoveryStateDir);
     backend = new MarkdownBackend(tmpDir);
     backend.initialize();
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.rmSync(recoveryStateDir, { recursive: true, force: true });
   });
 
   describe("initialize", () => {
@@ -1031,78 +1087,228 @@ describe("MarkdownBackend", () => {
       ).toHaveLength(1);
     });
 
-    it("recovers from a staged rollback artifact if the base path is missing on startup", () => {
-      backend.insertTask(makeTask({ id: "recoverable", title: "Recoverable" }));
+    it("does not trust or delete planted legacy sibling artifacts", () => {
+      backend.insertTask(makeTask({ id: "live", title: "Live committed task" }));
       const parent = path.dirname(tmpDir);
-      const restorePath = path.join(parent, `${path.basename(tmpDir)}.restore-test`);
-      fs.cpSync(tmpDir, restorePath, { recursive: true });
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-
-      const recovered = new MarkdownBackend(tmpDir);
-      recovered.initialize();
-
-      expect(recovered.getTask("recoverable")).toHaveLength(1);
-      expect(fs.existsSync(tmpDir)).toBe(true);
-    });
-
-    it("keeps live data when a stale rollback artifact remains after a committed write", () => {
-      backend.insertTask(makeTask({ id: "before-crash", title: "Before crash" }));
-      const parent = path.dirname(tmpDir);
-      const rollbackPath = path.join(parent, `${path.basename(tmpDir)}.rollback-test`);
-      fs.cpSync(tmpDir, rollbackPath, { recursive: true });
-      backend.insertTask(makeTask({ id: "committed", title: "Committed write" }));
-
-      const recovered = new MarkdownBackend(tmpDir);
-      recovered.initialize();
-
-      expect(recovered.getTask("before-crash")).toHaveLength(1);
-      expect(recovered.getTask("committed")).toHaveLength(1);
-      expect(fs.existsSync(rollbackPath)).toBe(false);
-    });
-
-    it("recovers an in-progress transaction rollback artifact on startup", () => {
-      backend.insertTask(makeTask({ id: "before-crash", title: "Before crash" }));
-      const parent = path.dirname(tmpDir);
-      const suffix = "test";
+      const suffix = "attacker-controlled";
       const rollbackPath = path.join(parent, `${path.basename(tmpDir)}.rollback-${suffix}`);
       const markerPath = path.join(parent, `${path.basename(tmpDir)}.transaction-${suffix}`);
-      fs.cpSync(tmpDir, rollbackPath, { recursive: true });
+      fs.mkdirSync(rollbackPath, { recursive: true });
+      fs.writeFileSync(path.join(rollbackPath, "attacker.txt"), "planted");
       fs.writeFileSync(markerPath, JSON.stringify({ hadBasePath: true }), "utf-8");
+      if (process.platform !== "win32") {
+        fs.chmodSync(rollbackPath, 0o777);
+        fs.chmodSync(markerPath, 0o666);
+      }
+
+      try {
+        const recovered = new MarkdownBackend(tmpDir);
+        recovered.initialize();
+
+        expect(recovered.getTask("live")).toHaveLength(1);
+        expect(fs.readFileSync(path.join(rollbackPath, "attacker.txt"), "utf-8")).toBe("planted");
+        expect(fs.existsSync(markerPath)).toBe(true);
+      } finally {
+        fs.rmSync(rollbackPath, { recursive: true, force: true });
+        fs.rmSync(markerPath, { force: true });
+      }
+    });
+
+    it.skipIf(process.platform === "win32")(
+      "ignores planted sibling symlinks without touching their targets",
+      () => {
+        backend.insertTask(makeTask({ id: "live", title: "Live committed task" }));
+        const parent = path.dirname(tmpDir);
+        const targetPath = path.join(parent, `${path.basename(tmpDir)}-external-recovery`);
+        const plantedPath = path.join(parent, `${path.basename(tmpDir)}.restore-attacker`);
+        fs.mkdirSync(targetPath);
+        fs.writeFileSync(path.join(targetPath, "keep.txt"), "external");
+        fs.symlinkSync(targetPath, plantedPath, "dir");
+
+        try {
+          const recovered = new MarkdownBackend(tmpDir);
+          recovered.initialize();
+
+          expect(recovered.getTask("live")).toHaveLength(1);
+          expect(fs.readFileSync(path.join(targetPath, "keep.txt"), "utf-8")).toBe("external");
+          expect(fs.lstatSync(plantedPath).isSymbolicLink()).toBe(true);
+        } finally {
+          fs.rmSync(plantedPath, { force: true });
+          fs.rmSync(targetPath, { recursive: true, force: true });
+        }
+      },
+    );
+
+    it("recovers a normal crash from private authenticated transaction state", () => {
+      backend.insertTask(makeTask({ id: "before-crash", title: "Before crash" }));
+      const snapshotPath = path.join(path.dirname(tmpDir), `${path.basename(tmpDir)}-snapshot`);
+      fs.cpSync(tmpDir, snapshotPath, { recursive: true });
+      const recovery = plantAuthenticatedRecovery(tmpDir, snapshotPath);
       backend.insertTask(makeTask({ id: "partial", title: "Partial write" }));
 
-      const recovered = new MarkdownBackend(tmpDir);
-      recovered.initialize();
+      try {
+        const recovered = new MarkdownBackend(tmpDir);
+        recovered.initialize();
 
-      expect(recovered.getTask("before-crash")).toHaveLength(1);
-      expect(recovered.getTask("partial")).toHaveLength(0);
-      expect(fs.existsSync(rollbackPath)).toBe(false);
-      expect(fs.existsSync(markerPath)).toBe(false);
+        expect(recovered.getTask("before-crash")).toHaveLength(1);
+        expect(recovered.getTask("partial")).toHaveLength(0);
+        expect(fs.existsSync(recovery.transactionPath)).toBe(false);
+        expect(fs.existsSync(recovery.restorePath)).toBe(false);
+        expect(fs.existsSync(recovery.failedPath)).toBe(false);
+      } finally {
+        fs.rmSync(snapshotPath, { recursive: true, force: true });
+      }
     });
 
-    it("prefers a marked rollback backup over a partial restore artifact", () => {
+    it.skipIf(process.platform === "win32")(
+      "fails closed on non-private authenticated recovery state and preserves live data",
+      () => {
+        backend.insertTask(makeTask({ id: "live", title: "Live committed task" }));
+        const snapshotPath = path.join(path.dirname(tmpDir), `${path.basename(tmpDir)}-snapshot`);
+        fs.cpSync(tmpDir, snapshotPath, { recursive: true });
+        const recovery = plantAuthenticatedRecovery(tmpDir, snapshotPath);
+        fs.chmodSync(recovery.transactionPath, 0o755);
+
+        try {
+          expect(() => new MarkdownBackend(tmpDir).initialize()).toThrow(/non-private/i);
+          expect(fs.existsSync(tmpDir)).toBe(true);
+          expect(fs.readFileSync(recovery.markerPath, "utf-8")).toContain(recoveryTransactionId);
+          const live = new MarkdownBackend(tmpDir);
+          fs.chmodSync(recovery.transactionPath, 0o700);
+          fs.rmSync(recovery.transactionPath, { recursive: true, force: true });
+          live.initialize();
+          expect(live.getTask("live")).toHaveLength(1);
+        } finally {
+          fs.rmSync(snapshotPath, { recursive: true, force: true });
+        }
+      },
+    );
+
+    it.skipIf(
+      process.platform === "win32" ||
+        typeof process.geteuid !== "function" ||
+        process.geteuid() !== 0,
+    )("rejects recovery state owned by another effective user", () => {
+      backend.insertTask(makeTask({ id: "live", title: "Live committed task" }));
+      const snapshotPath = path.join(path.dirname(tmpDir), `${path.basename(tmpDir)}-snapshot`);
+      fs.cpSync(tmpDir, snapshotPath, { recursive: true });
+      const recovery = plantAuthenticatedRecovery(tmpDir, snapshotPath);
+      fs.chownSync(recovery.transactionPath, 1, 1);
+
+      try {
+        expect(() => new MarkdownBackend(tmpDir).initialize()).toThrow(/effective user/i);
+        expect(fs.existsSync(tmpDir)).toBe(true);
+      } finally {
+        fs.chownSync(recovery.transactionPath, process.geteuid!(), process.getegid!());
+        fs.rmSync(snapshotPath, { recursive: true, force: true });
+      }
+    });
+
+    it.skipIf(process.platform === "win32")(
+      "rejects a symlinked authenticated marker without moving the live vault",
+      () => {
+        backend.insertTask(makeTask({ id: "live", title: "Live committed task" }));
+        const snapshotPath = path.join(path.dirname(tmpDir), `${path.basename(tmpDir)}-snapshot`);
+        fs.cpSync(tmpDir, snapshotPath, { recursive: true });
+        const recovery = plantAuthenticatedRecovery(tmpDir, snapshotPath);
+        const externalMarker = path.join(path.dirname(tmpDir), `${path.basename(tmpDir)}-marker`);
+        fs.renameSync(recovery.markerPath, externalMarker);
+        fs.symlinkSync(externalMarker, recovery.markerPath);
+
+        try {
+          expect(() => new MarkdownBackend(tmpDir).initialize()).toThrow(/non-file.*marker/i);
+          expect(fs.existsSync(tmpDir)).toBe(true);
+          expect(fs.existsSync(externalMarker)).toBe(true);
+        } finally {
+          fs.rmSync(recovery.markerPath, { force: true });
+          fs.rmSync(externalMarker, { force: true });
+          fs.rmSync(snapshotPath, { recursive: true, force: true });
+        }
+      },
+    );
+
+    it("restores the original live path when rollback promotion fails", () => {
       backend.insertTask(makeTask({ id: "before-crash", title: "Before crash" }));
-      const parent = path.dirname(tmpDir);
-      const suffix = "test";
-      const rollbackPath = path.join(parent, `${path.basename(tmpDir)}.rollback-${suffix}`);
-      const restorePath = path.join(parent, `${path.basename(tmpDir)}.restore-${suffix}`);
-      const markerPath = path.join(parent, `${path.basename(tmpDir)}.transaction-${suffix}`);
-      fs.cpSync(tmpDir, rollbackPath, { recursive: true });
-      fs.mkdirSync(restorePath, { recursive: true });
-      const partialRestore = new MarkdownBackend(restorePath);
-      partialRestore.initialize();
-      partialRestore.insertTask(makeTask({ id: "partial-restore", title: "Partial restore" }));
-      fs.writeFileSync(markerPath, JSON.stringify({ hadBasePath: true }), "utf-8");
-      backend.insertTask(makeTask({ id: "partial-live", title: "Partial live" }));
+      const snapshotPath = path.join(path.dirname(tmpDir), `${path.basename(tmpDir)}-snapshot`);
+      fs.cpSync(tmpDir, snapshotPath, { recursive: true });
+      const recovery = plantAuthenticatedRecovery(tmpDir, snapshotPath);
+      backend.insertTask(makeTask({ id: "partial", title: "Partial write" }));
+      const originalRename = fs.renameSync;
+      const renameSpy = vi.spyOn(fs, "renameSync").mockImplementation((oldPath, newPath) => {
+        if (oldPath === recovery.restorePath && newPath === path.resolve(tmpDir)) {
+          throw new Error("injected promotion failure");
+        }
+        return originalRename(oldPath, newPath);
+      });
 
-      const recovered = new MarkdownBackend(tmpDir);
-      recovered.initialize();
+      try {
+        expect(() => new MarkdownBackend(tmpDir).initialize()).toThrow(
+          /injected promotion failure/,
+        );
+        expect(fs.existsSync(tmpDir)).toBe(true);
+        const liveTaskFiles = fs
+          .readdirSync(path.join(tmpDir, "inbox"))
+          .filter((name) => name.endsWith(".md"))
+          .map((name) => fs.readFileSync(path.join(tmpDir, "inbox", name), "utf-8"));
+        expect(liveTaskFiles.some((content) => content.includes("Partial write"))).toBe(true);
+        expect(fs.existsSync(recovery.failedPath)).toBe(false);
 
-      expect(recovered.getTask("before-crash")).toHaveLength(1);
-      expect(recovered.getTask("partial-live")).toHaveLength(0);
-      expect(recovered.getTask("partial-restore")).toHaveLength(0);
-      expect(fs.existsSync(rollbackPath)).toBe(false);
-      expect(fs.existsSync(restorePath)).toBe(false);
-      expect(fs.existsSync(markerPath)).toBe(false);
+        renameSpy.mockRestore();
+        const recovered = new MarkdownBackend(tmpDir);
+        recovered.initialize();
+        expect(recovered.getTask("before-crash")).toHaveLength(1);
+        expect(recovered.getTask("partial")).toHaveLength(0);
+      } finally {
+        fs.rmSync(snapshotPath, { recursive: true, force: true });
+      }
+    });
+
+    it("does not automatically mutate a shared vault with interrupted recovery state", () => {
+      backend.insertTask(makeTask({ id: "live", title: "Live shared task" }));
+      const snapshotPath = path.join(path.dirname(tmpDir), `${path.basename(tmpDir)}-snapshot`);
+      fs.cpSync(tmpDir, snapshotPath, { recursive: true });
+      const recovery = plantAuthenticatedRecovery(tmpDir, snapshotPath);
+      const noticePath = path.join(
+        path.dirname(tmpDir),
+        `.${path.basename(tmpDir)}.junban-shared-recovery-${recoveryTransactionId}.json`,
+      );
+      fs.writeFileSync(noticePath, "untrusted shared recovery notice");
+      backend.insertTask(makeTask({ id: "partial", title: "Shared partial task" }));
+
+      try {
+        expect(() => new MarkdownBackend(tmpDir, false).initialize()).toThrow(/manual.*recovery/i);
+        expect(fs.existsSync(tmpDir)).toBe(true);
+        expect(fs.existsSync(recovery.transactionPath)).toBe(true);
+        expect(fs.existsSync(noticePath)).toBe(true);
+        expect(fs.existsSync(recovery.failedPath)).toBe(false);
+        expect(fs.existsSync(recovery.restorePath)).toBe(false);
+        const taskFiles = fs.readdirSync(path.join(tmpDir, "inbox"));
+        expect(taskFiles.filter((name) => name.endsWith(".md"))).toHaveLength(2);
+      } finally {
+        fs.rmSync(noticePath, { force: true });
+        fs.rmSync(snapshotPath, { recursive: true, force: true });
+      }
+    });
+
+    it("rolls back the running process transaction in shared mode and removes its notice", () => {
+      const sharedPath = path.join(tmpDir, "shared-transaction-vault");
+      const shared = new MarkdownBackend(sharedPath, false);
+      shared.initialize();
+      shared.insertTask(makeTask({ id: "existing", title: "Existing shared task" }));
+
+      expect(() =>
+        shared.runInTransaction(() => {
+          shared.insertTask(makeTask({ id: "transient", title: "Transient shared task" }));
+          throw new Error("shared failure");
+        }),
+      ).toThrow(/shared failure/);
+
+      expect(shared.getTask("existing")).toHaveLength(1);
+      expect(shared.getTask("transient")).toHaveLength(0);
+      const noticePrefix = `.${path.basename(sharedPath)}.junban-shared-recovery-`;
+      expect(
+        fs.readdirSync(path.dirname(sharedPath)).some((name) => name.startsWith(noticePrefix)),
+      ).toBe(false);
     });
   });
 

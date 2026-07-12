@@ -25,6 +25,23 @@ const optionalSecretSchema = z
   .optional()
   .transform((value) => (value ? value : undefined));
 
+const registrySourceSchema = z
+  .string()
+  .trim()
+  .min(1, "Plugin registry source must not be empty")
+  .refine((value) => !value.includes("\0"), "Plugin registry source must not contain null bytes")
+  .refine((value) => {
+    // Windows drive paths are local paths, not URL schemes.
+    if (/^[a-z]:[\\/]/i.test(value)) return true;
+    if (!/^[a-z][a-z\d+.-]*:/i.test(value)) return true;
+    try {
+      const protocol = new URL(value).protocol;
+      return protocol === "http:" || protocol === "https:";
+    } catch {
+      return false;
+    }
+  }, "Plugin registry source must be a local path or an HTTP(S) URL");
+
 export function parseBooleanEnv(
   value: string | undefined,
   name: string,
@@ -64,21 +81,21 @@ const envSchema = z.object({
   NLP_LOCALE: z.string().default("en"),
   PLUGIN_DIR: pathSchema.default("./plugins/"),
   PLUGIN_SANDBOX: booleanStringSchema("PLUGIN_SANDBOX", true),
-  PLUGIN_REGISTRY_URL: z.string().optional(),
-  PLUGIN_MAX_SIZE_MB: z.coerce.number().default(10),
+  PLUGIN_REGISTRY_URL: registrySourceSchema.optional(),
+  PLUGIN_MAX_SIZE_MB: z.coerce.number().finite().positive().max(1024).default(10),
   CLI_OUTPUT_FORMAT: z.enum(["text", "json"]).default("text"),
 });
 
 export type Env = z.infer<typeof envSchema>;
 
-export function loadEnv(): Env {
-  const profile = profileSchema.parse(process.env.JUNBAN_PROFILE ?? "daily");
+export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
+  const profile = profileSchema.parse(source.JUNBAN_PROFILE ?? "daily");
   const defaults = PROFILE_DEFAULTS[profile];
 
   return envSchema.parse({
-    ...process.env,
+    ...source,
     JUNBAN_PROFILE: profile,
-    DB_PATH: process.env.DB_PATH ?? defaults.DB_PATH,
-    MARKDOWN_PATH: process.env.MARKDOWN_PATH ?? defaults.MARKDOWN_PATH,
+    DB_PATH: source.DB_PATH ?? defaults.DB_PATH,
+    MARKDOWN_PATH: source.MARKDOWN_PATH ?? defaults.MARKDOWN_PATH,
   });
 }

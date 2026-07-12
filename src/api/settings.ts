@@ -1,6 +1,5 @@
 import { Hono } from "hono";
 import type { AppServices } from "../bootstrap.js";
-import { loadEnv } from "../config/env.js";
 import {
   isWritableSettingKey,
   listSettingsForClient,
@@ -17,7 +16,7 @@ export function settingsRoutes(services: AppServices): Hono {
 
   // GET /settings/storage — storage mode info
   app.get("/storage", async (c) => {
-    const env = loadEnv();
+    const { env } = services;
     return c.json({
       mode: env.STORAGE_MODE,
       path: env.STORAGE_MODE === "markdown" ? env.MARKDOWN_PATH : env.DB_PATH,

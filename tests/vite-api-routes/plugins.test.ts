@@ -7,19 +7,24 @@ import {
   PluginRegistryError,
 } from "../../src/plugins/registry.js";
 
-const { installMock, uninstallMock } = vi.hoisted(() => ({
+const { installerConstructorMock, installMock, uninstallMock } = vi.hoisted(() => ({
+  installerConstructorMock: vi.fn(),
   installMock: vi.fn(),
   uninstallMock: vi.fn(),
 }));
 
 vi.mock("../../src/plugins/installer.js", () => ({
   PluginInstaller: class {
+    constructor(...args: unknown[]) {
+      installerConstructorMock(...args);
+    }
     install = installMock;
     uninstall = uninstallMock;
   },
 }));
 
 beforeEach(() => {
+  installerConstructorMock.mockReset();
   installMock.mockReset();
   uninstallMock.mockReset();
 });
@@ -40,6 +45,11 @@ function createHarness(serviceOverrides: Record<string, unknown> = {}) {
   } as never;
   const storage = { getAppSetting: vi.fn(), setAppSetting: vi.fn() };
   const services = {
+    pluginConfig: {
+      directory: "/custom/plugins",
+      registrySource: "/custom/registry.json",
+      maxArchiveBytes: 3 * 1024 * 1024,
+    },
     storage,
     pluginLoader: {
       setModuleLoader: vi.fn(),
@@ -103,7 +113,7 @@ function createHarness(serviceOverrides: Record<string, unknown> = {}) {
 }
 
 describe("vite plugin routes", () => {
-  it("returns a valid empty version 2 registry as a successful empty store", async () => {
+  it("uses the configured local registry path for a successful empty store", async () => {
     const loadSpy = vi.spyOn(PluginRegistry.prototype, "loadLocal").mockResolvedValue([]);
     const { request } = createHarness();
 
@@ -114,6 +124,26 @@ describe("vite plugin routes", () => {
       expect(response.json).toEqual({ plugins: [] });
     } finally {
       loadSpy.mockRestore();
+    }
+  });
+
+  it("loads a configured HTTP registry instead of the local file", async () => {
+    const fetchSpy = vi.spyOn(PluginRegistry.prototype, "fetchRemote").mockResolvedValue([]);
+    const { request } = createHarness({
+      pluginConfig: {
+        directory: "/custom/plugins",
+        registrySource: "https://registry.example/custom.json",
+        maxArchiveBytes: 3 * 1024 * 1024,
+      },
+    });
+
+    try {
+      const response = await request("GET", "/api/plugins/store");
+
+      expect(response.status).toBe(200);
+      expect(fetchSpy).toHaveBeenCalledWith("https://registry.example/custom.json");
+    } finally {
+      fetchSpy.mockRestore();
     }
   });
 
@@ -199,6 +229,9 @@ describe("vite plugin routes", () => {
     });
 
     expect(response.status).toBe(200);
+    expect(installerConstructorMock).toHaveBeenCalledWith("/custom/plugins", undefined, {
+      maxCompressedBytes: 3 * 1024 * 1024,
+    });
     expect(installMock).toHaveBeenCalledWith(
       "community-plugin",
       "https://example.com/plugin.tar.gz",

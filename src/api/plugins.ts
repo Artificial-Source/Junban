@@ -1,6 +1,4 @@
 import { Hono } from "hono";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import type { AppServices } from "../bootstrap.js";
 import {
   PluginRegistry,
@@ -18,8 +16,6 @@ import {
   validateLocalPluginConfirmation,
 } from "../plugins/route-policy.js";
 import { executeTimeblockingRpc } from "../plugins/timeblocking-rpc.js";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export function pluginRoutes(services: AppServices): Hono {
   const app = new Hono();
@@ -119,8 +115,7 @@ export function pluginRoutes(services: AppServices): Hono {
   // GET /plugins/store — validate sources.json before exposing install metadata
   app.get("/store", async (c) => {
     try {
-      const sourcesPath = path.resolve(__dirname, "../../sources.json");
-      const plugins = await new PluginRegistry(sourcesPath).loadLocal();
+      const plugins = await new PluginRegistry(services.pluginConfig.registrySource).load();
       return c.json({ plugins });
     } catch (error) {
       return c.json(toPluginRegistryErrorResponse(error), PLUGIN_REGISTRY_ERROR_STATUS);
@@ -178,7 +173,9 @@ export function pluginRoutes(services: AppServices): Hono {
     }
 
     const { PluginInstaller } = await import("../plugins/installer.js");
-    const installer = new PluginInstaller(path.resolve(process.cwd(), "plugins"));
+    const installer = new PluginInstaller(services.pluginConfig.directory, undefined, {
+      maxCompressedBytes: services.pluginConfig.maxArchiveBytes,
+    });
 
     const result = await installer.install(pluginId, downloadUrl, normalizedSha256);
     if (result.success) {
@@ -329,7 +326,9 @@ export function pluginRoutes(services: AppServices): Hono {
     await services.pluginLoader.revokePermissions(pluginId);
 
     const { PluginInstaller } = await import("../plugins/installer.js");
-    const installer = new PluginInstaller(path.resolve(process.cwd(), "plugins"));
+    const installer = new PluginInstaller(services.pluginConfig.directory, undefined, {
+      maxCompressedBytes: services.pluginConfig.maxArchiveBytes,
+    });
 
     const result = await installer.uninstall(pluginId);
     if (result.success) {

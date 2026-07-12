@@ -39,7 +39,7 @@ describe("packaged Tauri Remote Server contract", () => {
     expect(localStorage.getItem("junban.remoteApiToken")).toBeNull();
     await expect(
       testRemoteApiConnection("https://remote.example.com/api", "secret"),
-    ).rejects.toThrow(/not supported in packaged desktop/);
+    ).rejects.toThrow(/not supported in desktop runtimes/);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

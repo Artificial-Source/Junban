@@ -5,7 +5,7 @@ import { viteStaticCopy } from "vite-plugin-static-copy";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { apiPlugin } from "./vite-api-plugin.js";
-import { parseBooleanEnv } from "./src/config/env.js";
+import { loadEnv, parseBooleanEnv } from "./src/config/env.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -46,11 +46,11 @@ export default defineConfig(({ command, mode }) => {
   const runtimeEnv = loadViteEnv(mode, process.cwd(), "");
   // When VITE_USE_BACKEND=true (e.g. `pnpm dev:full`), skip the inline API and
   // proxy to the standalone Hono server. Reject malformed mode booleans.
+  const env = loadEnv(runtimeEnv);
   const useBackend = parseBooleanEnv(runtimeEnv.VITE_USE_BACKEND, "VITE_USE_BACKEND", false);
   parseBooleanEnv(runtimeEnv.VITE_TAURI_DEV, "VITE_TAURI_DEV", false);
-  const backendPort = runtimeEnv.API_PORT ?? "4822";
-  const backendHost =
-    runtimeEnv.API_HOST && runtimeEnv.API_HOST !== "0.0.0.0" ? runtimeEnv.API_HOST : "localhost";
+  const backendPort = String(env.API_PORT);
+  const backendHost = env.API_HOST !== "0.0.0.0" ? env.API_HOST : "localhost";
   const backendTargetHost = backendHost.includes(":") ? `[${backendHost}]` : backendHost;
   const backendTarget = `http://${backendTargetHost}:${backendPort}`;
 
@@ -58,7 +58,7 @@ export default defineConfig(({ command, mode }) => {
     plugins: [
       tailwindcss(),
       react(),
-      ...(command === "serve" && !useBackend ? [apiPlugin()] : []),
+      ...(command === "serve" && !useBackend ? [apiPlugin(env)] : []),
       viteStaticCopy({
         targets: [
           {

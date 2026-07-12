@@ -11,7 +11,7 @@ The API layer provides a unified interface for the React frontend to interact wi
 1. **Fetch mode** (browser/source-run default) -- makes HTTP `fetch` calls to `/api/*`, a per-device remote server URL, `VITE_API_URL`, the Hono server, or Vite's inline API plugin/proxy depending on the runtime.
 2. **Direct-services mode** -- production packaged Tauri builds always call lazy-loaded `bootstrapWeb` services in-process.
 
-The mode is determined by `useDirectServices()` from `helpers.ts`. Browser/source-run builds can select fetch mode through a stored remote server URL, `VITE_USE_BACKEND=true`, or `VITE_API_URL`. Production packaged Tauri intentionally ignores those renderer settings and stays on direct services, keeping its CSP narrow. `pnpm tauri:dev` is a source-development exception: it sets `VITE_TAURI_DEV=true`, preserves `VITE_USE_BACKEND=true`, and uses the isolated dev Hono profile rather than installed AppData.
+The mode is determined by `useDirectServices()` from `helpers.ts`. Browser/source-run builds can select fetch mode through a stored remote server URL, `VITE_USE_BACKEND=true`, or `VITE_API_URL`. Every Tauri runtime hides and ignores arbitrary renderer-configured Remote Server endpoints. Production packaged Tauri stays on direct services, keeping its CSP narrow. `pnpm tauri:dev` sets `VITE_TAURI_DEV=true`, preserves `VITE_USE_BACKEND=true`, and is pinned to Vite's local proxy plus the isolated dev Hono profile rather than installed AppData. The desktop settings UI exposes only a token field for that fixed local backend; `API_TOKEN` is not bundled into renderer code.
 
 In default `pnpm dev` mode, Vite handles `/api/*` through `vite-api-plugin.ts`, which registers handlers from `vite-api-routes/`. When `VITE_USE_BACKEND=true`, the plugin is skipped and Vite proxies `/api` to the standalone Hono server instead. Treat `vite-api-routes/` as the development transport counterpart to `src/api/`; contract-sensitive route changes should keep Hono, Vite inline, and direct-services behavior aligned.
 
@@ -60,7 +60,7 @@ vite-api-routes/     -- Inline /api route handlers used when VITE_USE_BACKEND is
   - `RemoteApiConfig` -- `{ url, token }` shape persisted per device in `localStorage`
   - `normalizeApiBase(value): string` -- trims and normalizes server URLs, adding `/api` only for root server URLs
   - `getRemoteApiConfig(): RemoteApiConfig` -- reads the per-device remote API URL/token
-  - `setRemoteApiConfig(config): void` -- writes or clears the per-device remote API URL/token
+  - `setRemoteApiConfig(config): void` -- writes or clears the per-device remote API URL/token in browser/source runtimes; Tauri dev accepts only the token for its fixed local backend, while packaged Tauri ignores it
   - `useDirectServices(): boolean` -- selects lazy in-process services for production packaged Tauri; Tauri dev stays on the HTTP backend
   - `BASE: string` -- base URL for REST API (stored remote API URL, `VITE_API_URL`, or `"/api"`)
   - `buildApiUrl(path, params?)` -- builds an API URL with optional query params

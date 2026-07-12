@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { createPluginRuntimeConfig } from "../../src/bootstrap.js";
 import { loadEnv } from "../../src/config/env.js";
 
 describe("loadEnv", () => {
@@ -145,9 +146,39 @@ describe("loadEnv", () => {
     expect(() => loadEnv()).toThrow(/PLUGIN_SANDBOX/);
   });
 
-  it("reads optional PLUGIN_REGISTRY_URL", () => {
-    process.env.PLUGIN_REGISTRY_URL = "https://example.com/registry.json";
-    expect(loadEnv().PLUGIN_REGISTRY_URL).toBe("https://example.com/registry.json");
+  it("reads and resolves non-default plugin runtime configuration", () => {
+    const env = loadEnv({
+      PLUGIN_DIR: "./extensions",
+      PLUGIN_REGISTRY_URL: "./fixtures/custom-registry.json",
+      PLUGIN_MAX_SIZE_MB: "7.5",
+    });
+
+    expect(env.PLUGIN_REGISTRY_URL).toBe("./fixtures/custom-registry.json");
+    expect(createPluginRuntimeConfig(env, "/workspace/junban")).toEqual({
+      directory: "/workspace/junban/extensions",
+      registrySource: "/workspace/junban/fixtures/custom-registry.json",
+      maxArchiveBytes: 7.5 * 1024 * 1024,
+    });
+  });
+
+  it("preserves configured HTTP plugin registry URLs", () => {
+    const env = loadEnv({
+      PLUGIN_REGISTRY_URL: "https://example.com/registry.json",
+    });
+    expect(createPluginRuntimeConfig(env, "/workspace/junban").registrySource).toBe(
+      "https://example.com/registry.json",
+    );
+  });
+
+  it.each(["", "ftp://example.com/registry.json", "https:// invalid", "bad\u0000path"])(
+    "rejects invalid plugin registry source %j",
+    (value) => {
+      expect(() => loadEnv({ PLUGIN_REGISTRY_URL: value })).toThrow(/plugin registry/i);
+    },
+  );
+
+  it.each(["0", "-1", "Infinity", "1025"])("rejects invalid plugin archive size %j", (value) => {
+    expect(() => loadEnv({ PLUGIN_MAX_SIZE_MB: value })).toThrow();
   });
 
   it("rejects empty PLUGIN_DIR", () => {

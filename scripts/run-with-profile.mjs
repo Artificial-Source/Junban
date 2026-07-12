@@ -1,5 +1,13 @@
 import { spawn } from "node:child_process";
 
+// Repository commands honor the documented root .env file. Node preserves values
+// already supplied by the invoking shell, so operator overrides keep precedence.
+try {
+  process.loadEnvFile(".env");
+} catch (error) {
+  if (error?.code !== "ENOENT") throw error;
+}
+
 const [, , profile, ...commandParts] = process.argv;
 const VALID_PROFILES = new Set(["daily", "dev"]);
 const ENV_ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=.*/;

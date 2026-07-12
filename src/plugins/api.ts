@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import type { Permission, SettingDefinition } from "./types.js";
 import { createLogger } from "../utils/logger.js";
+import { sanitizeUrlForLogging } from "../utils/url-sanitizer.js";
 import {
   CreateProjectInput,
   CreateTagInput,
@@ -312,7 +313,7 @@ export function createPluginAPI(options: PluginAPIOptions) {
             const networkLogger = createLogger("plugin-network");
             networkLogger.info("Plugin fetch request", {
               pluginId,
-              url,
+              url: sanitizeUrlForLogging(url),
               method: init?.method ?? "GET",
             });
 

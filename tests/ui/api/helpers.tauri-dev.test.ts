@@ -14,12 +14,26 @@ afterAll(() => {
 });
 
 describe("Tauri development transport contract", () => {
-  it("uses the dev HTTP backend instead of packaged AppData direct services", async () => {
-    const { BASE, supportsRemoteApiConfiguration, useDirectServices } =
-      await import("../../../src/ui/api/helpers.js");
+  it("uses only the local dev HTTP backend and disables arbitrary endpoints", async () => {
+    localStorage.setItem("junban.remoteApiUrl", "https://remote.example.com/api");
+    localStorage.setItem("junban.remoteApiToken", "local-token");
+    const {
+      BASE,
+      getRemoteApiConfig,
+      setRemoteApiConfig,
+      supportsLocalDevApiCredentials,
+      supportsRemoteApiConfiguration,
+      useDirectServices,
+    } = await import("../../../src/ui/api/helpers.js");
 
-    expect(supportsRemoteApiConfiguration()).toBe(true);
+    expect(supportsRemoteApiConfiguration()).toBe(false);
+    expect(supportsLocalDevApiCredentials()).toBe(true);
+    expect(getRemoteApiConfig()).toEqual({ url: "", token: "local-token" });
     expect(useDirectServices()).toBe(false);
     expect(BASE).toBe("/api");
+
+    setRemoteApiConfig({ url: "https://other.example.com/api", token: "new-local-token" });
+    expect(localStorage.getItem("junban.remoteApiUrl")).toBeNull();
+    expect(getRemoteApiConfig()).toEqual({ url: "", token: "new-local-token" });
   });
 });

@@ -208,7 +208,7 @@ Recommended controls:
 - Prefer Tailscale, WireGuard, or a private LAN over raw public exposure.
 - Use HTTPS at the reverse proxy for any non-private network.
 - `VITE_API_TOKEN` is unsupported. Remove it from shell/repo env files and rebuild any frontend that previously embedded it.
-- Treat remote-server tokens saved from Settings > Data in browser/source-run clients as browser-local secrets stored in plaintext `localStorage`. Production packaged Tauri builds intentionally hide and ignore arbitrary Remote Server settings so their static CSP remains narrow; `tauri dev` uses the source dev backend/profile instead.
+- Treat remote-server tokens saved from Settings > Data in browser/source-run clients as browser-local secrets stored in plaintext `localStorage`. Every Tauri runtime hides and ignores arbitrary Remote Server settings so its CSP remains narrow. Production uses direct local services; `tauri dev` is pinned to Vite's local proxy and the source dev Hono profile, with a token-only control for that fixed backend rather than an arbitrary URL. That development token is stored in the dev webview origin's plaintext `localStorage`, not bundled into renderer assets.
 - Treat every shared token holder as a full administrator, including plugin install, approval, settings, and data mutation paths.
 - Use a long random token. The server logs failed token checks and applies a basic in-memory failure limit, but this is not a replacement for a firewall or reverse-proxy controls.
 - `/api/health` is intentionally unauthenticated for liveness checks, but it returns only `{ ok: true }`; diagnostics remain in authenticated app/support surfaces.

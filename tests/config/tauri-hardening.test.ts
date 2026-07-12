@@ -63,6 +63,7 @@ describe("Tauri hardening configuration", () => {
     expect(packageJson.scripts["tauri:dev"]).toContain("run-with-profile.mjs dev tauri dev");
     expect(packageJson.scripts["tauri:dev"]).toContain("tauri.dev.conf.json");
     expect(config.build.beforeDevCommand).toBe("pnpm dev:tauri");
+    expect(packageJson.scripts["dev:tauri"]).toContain("API_HOST=127.0.0.1");
     expect(packageJson.scripts["dev:tauri"]).toContain("VITE_TAURI_DEV=true");
     expect(packageJson.scripts["dev:full"]).toContain("VITE_USE_BACKEND=true");
     expect(packageJson.scripts["dev:full"]).not.toContain("API_LOCAL_DEV_SESSION");

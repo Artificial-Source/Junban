@@ -240,7 +240,7 @@ async function serveFrontend(c: Context): Promise<Response> {
 }
 
 logger.info("Bootstrapping services...");
-const services = bootstrap();
+const services = bootstrap(env);
 
 // Load plugins (failures don't crash the server)
 try {

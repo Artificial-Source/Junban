@@ -81,6 +81,27 @@ describe("Plugin Network API", () => {
     logSpy.mockRestore();
   });
 
+  it("sanitizes credential-bearing request URLs in logs without changing the request", async () => {
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const networkFetch = vi.fn().mockResolvedValue(new Response("ok"));
+    const rawUrl = "https://user:pass@example.com/private?token=secret#account";
+
+    const api = createAPI(["network"], networkFetch);
+    await api.network.fetch(rawUrl);
+
+    const logs = logSpy.mock.calls.flat().join("\n");
+    expect(logs).toContain('"url":"https://example.com/private"');
+    expect(logs).not.toContain("user");
+    expect(logs).not.toContain("pass");
+    expect(logs).not.toContain("token=secret");
+    expect(logs).not.toContain("account");
+    expect(networkFetch).toHaveBeenCalledWith(
+      rawUrl,
+      { context: 'network.fetch() for plugin "test-network"' },
+      undefined,
+    );
+  });
+
   it("should pass through fetch errors", async () => {
     const networkFetch = vi.fn().mockRejectedValue(new Error("Network error"));
 

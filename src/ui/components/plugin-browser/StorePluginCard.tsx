@@ -97,7 +97,7 @@ export function StorePluginCard({
           e.stopPropagation();
           onInstall();
         }}
-        disabled={installing || !storePlugin.downloadUrl}
+        disabled={installing || !storePlugin.downloadUrl || !storePlugin.sha256}
         className="text-xs px-2.5 py-1 rounded-md bg-accent text-white hover:bg-accent-hover disabled:opacity-50 flex items-center gap-1 transition-colors"
       >
         {installing ? (

@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { APP_VERSION } from "../../config/defaults.js";
 import { isTauri } from "../../utils/tauri.js";
+import { sanitizeUrlForLogging, sanitizeUrlsInTextForLogging } from "../../utils/url-sanitizer.js";
 
 export interface ErrorLogEntry {
   id: string;
@@ -65,13 +66,15 @@ export function getErrorMessage(error: unknown): string {
 }
 
 export function recordError(source: string, error: unknown, details?: unknown): ErrorLogEntry {
+  const stack = error instanceof Error ? error.stack : undefined;
+  const serializedDetails = stringifySafe(details);
   const entry: ErrorLogEntry = {
     id: `${Date.now()}-${nextId++}`,
     time: new Date().toISOString(),
     source,
-    message: getErrorMessage(error),
-    stack: error instanceof Error ? error.stack : undefined,
-    details: stringifySafe(details),
+    message: sanitizeUrlsInTextForLogging(getErrorMessage(error)),
+    stack: stack ? sanitizeUrlsInTextForLogging(stack) : undefined,
+    details: serializedDetails ? sanitizeUrlsInTextForLogging(serializedDetails) : undefined,
   };
 
   entries = [entry, ...entries].slice(0, MAX_ENTRIES);
@@ -106,7 +109,9 @@ export function formatErrorLog(): string {
     `Generated: ${new Date().toISOString()}`,
     `Version: ${APP_VERSION}`,
     `Runtime: ${isTauri() ? "Tauri" : "Browser"}`,
-    `URL: ${typeof window === "undefined" ? "unknown" : window.location.href}`,
+    `URL: ${
+      typeof window === "undefined" ? "unknown" : sanitizeUrlForLogging(window.location.href)
+    }`,
     `User agent: ${typeof navigator === "undefined" ? "unknown" : navigator.userAgent}`,
     `Entries: ${entries.length}`,
     "",

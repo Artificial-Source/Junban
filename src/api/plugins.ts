@@ -1,9 +1,10 @@
 import { Hono } from "hono";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import fs from "node:fs";
 import type { AppServices } from "../bootstrap.js";
+import { PluginRegistry } from "../plugins/registry.js";
 import { validateOutboundNetworkUrl } from "../plugins/network-policy.js";
+import { normalizeSha256Digest } from "../plugins/package-integrity.js";
 import {
   areCommunityPluginsEnabled,
   COMMUNITY_PLUGINS_DISABLED_ERROR,
@@ -111,15 +112,11 @@ export function pluginRoutes(services: AppServices): Hono {
     return c.json(views);
   });
 
-  // GET /plugins/store — read sources.json
+  // GET /plugins/store — validate sources.json before exposing install metadata
   app.get("/store", async (c) => {
-    try {
-      const sourcesPath = path.resolve(__dirname, "../../sources.json");
-      const data = fs.readFileSync(sourcesPath, "utf-8");
-      return c.json(JSON.parse(data));
-    } catch {
-      return c.json({ plugins: [] });
-    }
+    const sourcesPath = path.resolve(__dirname, "../../sources.json");
+    const plugins = await new PluginRegistry(sourcesPath).loadLocal();
+    return c.json({ plugins });
   });
 
   // POST /plugins/community-mode — enable/disable trusted community plugin mode.
@@ -149,9 +146,10 @@ export function pluginRoutes(services: AppServices): Hono {
   app.post("/install", async (c) => {
     await ensurePlugins();
     const body = await c.req.json();
-    const { pluginId, downloadUrl, localConfirmation } = body as {
+    const { pluginId, downloadUrl, sha256, localConfirmation } = body as {
       pluginId: string;
       downloadUrl: string;
+      sha256: unknown;
       localConfirmation?: unknown;
     };
     const confirmation = validateLocalPluginConfirmation(localConfirmation);
@@ -159,20 +157,22 @@ export function pluginRoutes(services: AppServices): Hono {
       return c.json({ success: false, error: confirmation.error }, 403);
     }
 
+    let normalizedSha256: string;
     try {
+      normalizedSha256 = normalizeSha256Digest(sha256);
       validateOutboundNetworkUrl(downloadUrl, {
         context: "plugin install download",
         requireHttps: true,
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Invalid download URL";
+      const message = err instanceof Error ? err.message : "Invalid plugin package metadata";
       return c.json({ success: false, error: message }, 400);
     }
 
     const { PluginInstaller } = await import("../plugins/installer.js");
     const installer = new PluginInstaller(path.resolve(process.cwd(), "plugins"));
 
-    const result = await installer.install(pluginId, downloadUrl);
+    const result = await installer.install(pluginId, downloadUrl, normalizedSha256);
     if (result.success) {
       const discovered = await services.pluginLoader.discoverOne(pluginId);
       if (!discovered) {

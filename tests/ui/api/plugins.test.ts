@@ -392,7 +392,7 @@ describe("installPlugin", () => {
       json: () => Promise.resolve({ success: true }),
     });
 
-    await installPlugin("calendar", "https://example.com/cal.zip");
+    await installPlugin("calendar", "https://example.com/cal.zip", "a".repeat(64));
 
     expect(mockFetch).toHaveBeenCalledWith("/api/plugins/install", {
       method: "POST",
@@ -400,6 +400,7 @@ describe("installPlugin", () => {
       body: JSON.stringify({
         pluginId: "calendar",
         downloadUrl: "https://example.com/cal.zip",
+        sha256: "a".repeat(64),
         localConfirmation: "trusted-local-plugin",
       }),
     });
@@ -411,7 +412,9 @@ describe("installPlugin", () => {
       json: () => Promise.resolve({ success: false, error: "Download failed" }),
     });
 
-    await expect(installPlugin("cal", "https://bad.url")).rejects.toThrow("Download failed");
+    await expect(installPlugin("cal", "https://bad.url", "a".repeat(64))).rejects.toThrow(
+      "Download failed",
+    );
   });
 
   it("throws generic message when error is not provided", async () => {
@@ -420,7 +423,9 @@ describe("installPlugin", () => {
       json: () => Promise.resolve({ success: false }),
     });
 
-    await expect(installPlugin("cal", "https://bad.url")).rejects.toThrow("Install failed");
+    await expect(installPlugin("cal", "https://bad.url", "a".repeat(64))).rejects.toThrow(
+      "Install failed",
+    );
   });
 
   it("throws on HTTP error", async () => {
@@ -430,7 +435,7 @@ describe("installPlugin", () => {
       json: () => Promise.resolve({ error: "Server error" }),
     });
 
-    await expect(installPlugin("cal", "https://x")).rejects.toThrow("Server error");
+    await expect(installPlugin("cal", "https://x", "a".repeat(64))).rejects.toThrow("Server error");
   });
 });
 

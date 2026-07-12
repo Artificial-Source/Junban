@@ -1,12 +1,80 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
+import { gzipSync } from "node:zlib";
 import os from "node:os";
 import path from "node:path";
 import * as tar from "tar";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PluginInstaller } from "../../src/plugins/installer.js";
+
+const VALID_DIGEST = "a".repeat(64);
 
 function createTestPluginDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "junban-test-plugins-"));
+}
+
+function sha256(buffer: Buffer): string {
+  return createHash("sha256").update(buffer).digest("hex");
+}
+
+interface RawTarEntry {
+  name: string;
+  type?: "0" | "1" | "2" | "3" | "4" | "5" | "6" | "9";
+  body?: string | Buffer;
+  linkName?: string;
+}
+
+function writeOctal(header: Buffer, offset: number, length: number, value: number): void {
+  header.write(value.toString(8).padStart(length - 1, "0") + "\0", offset, length, "ascii");
+}
+
+function createRawTar(entries: RawTarEntry[]): Buffer {
+  const chunks: Buffer[] = [];
+  for (const rawEntry of entries) {
+    const type = rawEntry.type ?? "0";
+    const body = type === "0" ? Buffer.from(rawEntry.body ?? "") : Buffer.alloc(0);
+    const header = Buffer.alloc(512);
+    header.write(rawEntry.name, 0, 100, "utf8");
+    writeOctal(header, 100, 8, type === "5" ? 0o755 : 0o644);
+    writeOctal(header, 108, 8, 0);
+    writeOctal(header, 116, 8, 0);
+    writeOctal(header, 124, 12, body.length);
+    writeOctal(header, 136, 12, 0);
+    header.fill(0x20, 148, 156);
+    header.write(type, 156, 1, "ascii");
+    if (rawEntry.linkName) header.write(rawEntry.linkName, 157, 100, "utf8");
+    header.write("ustar\0", 257, 6, "ascii");
+    header.write("00", 263, 2, "ascii");
+    const checksum = header.reduce((sum, byte) => sum + byte, 0);
+    header.write(checksum.toString(8).padStart(6, "0") + "\0 ", 148, 8, "ascii");
+    chunks.push(header, body);
+    if (body.length % 512 !== 0) chunks.push(Buffer.alloc(512 - (body.length % 512)));
+  }
+  chunks.push(Buffer.alloc(1024));
+  return gzipSync(Buffer.concat(chunks));
+}
+
+function manifest(id: string): Record<string, unknown> {
+  return {
+    id,
+    name: "Test Plugin",
+    version: "1.0.0",
+    author: "test",
+    description: "test",
+    main: "index.mjs",
+    minJunbanVersion: "1.0.0",
+  };
+}
+
+function rawValidEntries(id: string): RawTarEntry[] {
+  return [
+    { name: "plugin/", type: "5" },
+    { name: "plugin/manifest.json", body: JSON.stringify(manifest(id)) },
+    {
+      name: "plugin/index.mjs",
+      body: "export default class P { async onLoad() {} async onUnload() {} }\n",
+    },
+  ];
 }
 
 describe("PluginInstaller", () => {
@@ -23,24 +91,20 @@ describe("PluginInstaller", () => {
   });
 
   afterEach(() => {
-    try {
-      fs.rmSync(pluginDir, { recursive: true, force: true });
-      fs.rmSync(tempDir, { recursive: true, force: true });
-    } catch {
-      // Clean up best-effort
-    }
+    fs.rmSync(pluginDir, { recursive: true, force: true });
+    fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
   async function createArchiveBuffer(
     folderName: string,
-    manifest: Record<string, unknown>,
+    pluginManifest: Record<string, unknown>,
   ): Promise<Buffer> {
-    const archiveRoot = path.join(tempDir, "archive-root");
+    const archiveRoot = path.join(tempDir, `archive-root-${folderName}`);
     const pluginRoot = path.join(archiveRoot, folderName);
     fs.mkdirSync(pluginRoot, { recursive: true });
     fs.writeFileSync(
       path.join(pluginRoot, "manifest.json"),
-      JSON.stringify(manifest, null, 2),
+      JSON.stringify(pluginManifest, null, 2),
     );
     fs.writeFileSync(
       path.join(pluginRoot, "index.mjs"),
@@ -52,9 +116,102 @@ describe("PluginInstaller", () => {
     return fs.readFileSync(archivePath);
   }
 
-  describe("install", () => {
+  function mockArchiveDownload(archive: Buffer): void {
+    downloadFetch.mockResolvedValue(
+      new Response(archive, {
+        status: 200,
+        headers: { "content-length": String(archive.length) },
+      }),
+    );
+  }
+
+  async function installArchive(
+    pluginId: string,
+    archive: Buffer,
+    selectedInstaller = installer,
+  ) {
+    mockArchiveDownload(archive);
+    return selectedInstaller.install(
+      pluginId,
+      "https://user:password@example.com/plugin.tar.gz?X-Amz-Signature=secret#token",
+      sha256(archive),
+    );
+  }
+
+  describe("install integrity and network policy", () => {
+    it("rejects a malformed digest before downloading", async () => {
+      const result = await installer.install(
+        "test-plugin",
+        "https://example.com/plugin.tar.gz",
+        "not-a-digest",
+      );
+
+      expect(result).toEqual({
+        success: false,
+        error: "SHA-256 digest must be exactly 64 hexadecimal characters",
+      });
+      expect(downloadFetch).not.toHaveBeenCalled();
+      expect(fs.existsSync(path.join(pluginDir, "test-plugin"))).toBe(false);
+    });
+
+    it("rejects a digest mismatch without publishing a plugin", async () => {
+      const archive = createRawTar(rawValidEntries("test-plugin"));
+      mockArchiveDownload(archive);
+
+      const result = await installer.install(
+        "test-plugin",
+        "https://example.com/plugin.tar.gz",
+        VALID_DIGEST,
+      );
+
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("SHA-256 digest mismatch");
+      expect(fs.existsSync(path.join(pluginDir, "test-plugin"))).toBe(false);
+    });
+
+    it("redacts signed plugin URL credentials and parameters from logs", async () => {
+      const archive = createRawTar(rawValidEntries("test-plugin"));
+      mockArchiveDownload(archive);
+      const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
+
+      try {
+        await installer.install(
+          "test-plugin",
+          "https://user:password@example.com/plugin.tar.gz?api_key=secret#token",
+          VALID_DIGEST,
+        );
+
+        const output = logSpy.mock.calls.flat().join("\n");
+        expect(output).toContain("https://example.com/plugin.tar.gz");
+        expect(output).not.toContain("user");
+        expect(output).not.toContain("password");
+        expect(output).not.toContain("api_key");
+        expect(output).not.toContain("secret");
+        expect(output).not.toContain("token");
+      } finally {
+        logSpy.mockRestore();
+      }
+    });
+
+    it("enforces the compressed size limit while streaming", async () => {
+      const archive = createRawTar(rawValidEntries("test-plugin"));
+      const limitedInstaller = new PluginInstaller(pluginDir, downloadFetch, {
+        maxCompressedBytes: 32,
+      });
+
+      const result = await installArchive("test-plugin", archive, limitedInstaller);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("too large");
+      expect(fs.existsSync(path.join(pluginDir, "test-plugin"))).toBe(false);
+    });
+
     it("rejects non-HTTPS download URLs", async () => {
-      const result = await installer.install("test-plugin", "http://example.com/plugin.tar.gz");
+      const result = await installer.install(
+        "test-plugin",
+        "http://example.com/plugin.tar.gz",
+        VALID_DIGEST,
+      );
 
       expect(result.success).toBe(false);
       expect(result.error).toContain("HTTPS is required");
@@ -62,7 +219,11 @@ describe("PluginInstaller", () => {
     });
 
     it("rejects localhost download targets", async () => {
-      const result = await installer.install("test-plugin", "https://localhost/plugin.tar.gz");
+      const result = await installer.install(
+        "test-plugin",
+        "https://localhost/plugin.tar.gz",
+        VALID_DIGEST,
+      );
 
       expect(result.success).toBe(false);
       expect(result.error).toContain('host "localhost" is not allowed');
@@ -73,6 +234,7 @@ describe("PluginInstaller", () => {
       const result = await installer.install(
         "test-plugin",
         "https://[::ffff:c0a8:0102]/plugin.tar.gz",
+        VALID_DIGEST,
       );
 
       expect(result.success).toBe(false);
@@ -88,7 +250,11 @@ describe("PluginInstaller", () => {
         }),
       );
 
-      const result = await installer.install("test-plugin", "https://example.com/plugin.tar.gz");
+      const result = await installer.install(
+        "test-plugin",
+        "https://example.com/plugin.tar.gz",
+        VALID_DIGEST,
+      );
 
       expect(result.success).toBe(false);
       expect(result.error).toContain("redirects are not allowed");
@@ -97,29 +263,111 @@ describe("PluginInstaller", () => {
         requireHttps: true,
       });
     });
+  });
 
-    it("rejects install when manifest ID mismatches requested pluginId", async () => {
-      const archive = await createArchiveBuffer("plugin-folder", {
-        id: "different-id",
-        name: "Test Plugin",
-        version: "1.0.0",
-        author: "test",
-        description: "test",
-        main: "index.mjs",
-        minJunbanVersion: "1.0.0",
+  describe("archive extraction hardening", () => {
+    it.each([
+      ["traversal", { name: "../escaped.txt", body: "escaped" }],
+      ["absolute", { name: "/tmp/escaped.txt", body: "escaped" }],
+    ])("rejects %s paths before extraction", async (_label, maliciousEntry) => {
+      const archive = createRawTar([...rawValidEntries("test-plugin"), maliciousEntry]);
+
+      const result = await installArchive("test-plugin", archive);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("Unsafe archive path");
+      expect(fs.existsSync(path.join(pluginDir, "test-plugin"))).toBe(false);
+    });
+
+    it.each([
+      ["symlink", { name: "plugin/link", type: "2" as const, linkName: "../../outside" }],
+      ["hard link", { name: "plugin/link", type: "1" as const, linkName: "plugin/index.mjs" }],
+      ["character device", { name: "plugin/device", type: "3" as const }],
+      ["block device", { name: "plugin/device", type: "4" as const }],
+      ["FIFO", { name: "plugin/fifo", type: "6" as const }],
+      ["unsupported", { name: "plugin/unknown", type: "9" as const }],
+    ])("rejects %s entries", async (_label, maliciousEntry) => {
+      const archive = createRawTar([...rawValidEntries("test-plugin"), maliciousEntry]);
+
+      const result = await installArchive("test-plugin", archive);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("Unsupported archive entry type");
+      expect(fs.existsSync(path.join(pluginDir, "test-plugin"))).toBe(false);
+    });
+
+    it("rejects excessive entry counts", async () => {
+      const archive = createRawTar(rawValidEntries("test-plugin"));
+      const limitedInstaller = new PluginInstaller(pluginDir, downloadFetch, { maxEntries: 2 });
+
+      const result = await installArchive("test-plugin", archive, limitedInstaller);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("entry count exceeds limit");
+    });
+
+    it("rejects excessive nesting depth", async () => {
+      const archive = createRawTar([
+        ...rawValidEntries("test-plugin"),
+        { name: "plugin/one/two/three.txt", body: "deep" },
+      ]);
+      const limitedInstaller = new PluginInstaller(pluginDir, downloadFetch, {
+        maxNestingDepth: 3,
       });
 
-      downloadFetch.mockResolvedValue(
-        new Response(archive, {
-          status: 200,
-          headers: { "content-length": String(archive.length) },
-        }),
-      );
+      const result = await installArchive("test-plugin", archive, limitedInstaller);
 
-      const result = await installer.install(
-        "requested-id",
-        "https://example.com/plugin.tar.gz",
-      );
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("nesting depth exceeds limit");
+    });
+
+    it("rejects excessive total expanded bytes", async () => {
+      const archive = createRawTar(rawValidEntries("test-plugin"));
+      const limitedInstaller = new PluginInstaller(pluginDir, downloadFetch, {
+        maxExpandedBytes: 100,
+      });
+
+      const result = await installArchive("test-plugin", archive, limitedInstaller);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("expanded size exceeds limit");
+    });
+
+    it("rejects an excessive per-entry size", async () => {
+      const archive = createRawTar([
+        { name: "plugin/large.bin", body: "x".repeat(128) },
+        ...rawValidEntries("test-plugin"),
+      ]);
+      const limitedInstaller = new PluginInstaller(pluginDir, downloadFetch, {
+        maxEntryBytes: 64,
+      });
+
+      const result = await installArchive("test-plugin", archive, limitedInstaller);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("per-entry size limit");
+    });
+
+    it("cleans partial download and extraction staging after failure", async () => {
+      const archive = createRawTar([
+        ...rawValidEntries("test-plugin"),
+        { name: "../escaped.txt", body: "escaped" },
+      ]);
+      await installArchive("test-plugin", archive);
+
+      const stagingEntries = fs
+        .readdirSync(pluginDir)
+        .filter((entry) => entry.startsWith(".junban-install-"));
+      expect(stagingEntries).toEqual([]);
+      expect(fs.existsSync(path.join(pluginDir, "test-plugin"))).toBe(false);
+    });
+  });
+
+  describe("manifest validation and atomic publication", () => {
+    it("rejects install when manifest ID mismatches requested pluginId", async () => {
+      const archive = await createArchiveBuffer("plugin-folder", manifest("different-id"));
+
+      const result = await installArchive("requested-id", archive);
 
       expect(result.success).toBe(false);
       expect(result.error).toContain("Manifest ID mismatch");
@@ -128,30 +376,29 @@ describe("PluginInstaller", () => {
 
     it("rejects install when minJunbanVersion is incompatible", async () => {
       const archive = await createArchiveBuffer("plugin-folder", {
-        id: "compat-check",
-        name: "Compat Check",
-        version: "1.0.0",
-        author: "test",
-        description: "test",
-        main: "index.mjs",
+        ...manifest("compat-check"),
         minJunbanVersion: "999.0.0",
       });
 
-      downloadFetch.mockResolvedValue(
-        new Response(archive, {
-          status: 200,
-          headers: { "content-length": String(archive.length) },
-        }),
-      );
-
-      const result = await installer.install(
-        "compat-check",
-        "https://example.com/plugin.tar.gz",
-      );
+      const result = await installArchive("compat-check", archive);
 
       expect(result.success).toBe(false);
       expect(result.error).toContain("requires Junban >= 999.0.0");
       expect(fs.existsSync(path.join(pluginDir, "compat-check"))).toBe(false);
+    });
+
+    it("publishes a complete verified plugin with one atomic rename", async () => {
+      const archive = await createArchiveBuffer("atomic-plugin", manifest("atomic-plugin"));
+      const targetDir = path.join(pluginDir, "atomic-plugin");
+      expect(fs.existsSync(targetDir)).toBe(false);
+
+      const result = await installArchive("atomic-plugin", archive);
+
+      expect(result).toEqual({ success: true });
+      expect(fs.readFileSync(path.join(targetDir, "manifest.json"), "utf8")).toContain(
+        '"id": "atomic-plugin"',
+      );
+      expect(fs.existsSync(path.join(targetDir, "index.mjs"))).toBe(true);
     });
   });
 

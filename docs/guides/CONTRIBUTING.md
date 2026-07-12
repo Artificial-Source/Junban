@@ -256,6 +256,7 @@ To add your plugin to the community registry:
    - A valid `manifest.json`
    - A README with description, installation, and usage
    - Live repository and download URLs
+   - A SHA-256 digest of the exact immutable `.tar.gz` bytes referenced by `downloadUrl`
    - No bundled dependencies that duplicate Junban's (React, etc.)
    - Tested on the latest Junban version
 3. **Submit a PR** that adds your plugin to `sources.json`:
@@ -268,13 +269,16 @@ To add your plugin to the community registry:
   "author": "Your Name",
   "version": "1.0.0",
   "repository": "https://github.com/you/junban-plugin-name",
-  "downloadUrl": "https://github.com/you/junban-plugin-name/releases/latest/download/plugin.tar.gz",
+  "downloadUrl": "https://github.com/you/junban-plugin-name/releases/download/v1.0.0/plugin.tar.gz",
+  "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "tags": ["relevant", "tags"],
   "minJunbanVersion": "1.0.0",
   "icon": "plugin",
   "longDescription": "A longer description of what your plugin does."
 }
 ```
+
+Use an immutable/versioned download URL, calculate the digest from the final uploaded bytes (for example, `sha256sum plugin.tar.gz`), and update both URL and digest for every release. The registry rejects installable entries with a missing or malformed digest. Do not put the package digest inside the archive's own `manifest.json`; the external registry field is the pre-extraction trust input.
 
 ### Plugin Guidelines
 

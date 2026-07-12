@@ -1,5 +1,17 @@
 # Plugin Examples
 
+## Packaging an installable plugin
+
+Create the final archive, then calculate SHA-256 over those exact compressed bytes:
+
+```bash
+tar -czf plugin.tar.gz your-plugin/
+sha256sum plugin.tar.gz
+```
+
+Use a versioned immutable `downloadUrl` and copy the 64-character output into the external `sources.json` entry's `sha256` field. Do not add the package digest to the archived `manifest.json`; changing the manifest changes the archive and makes a self-digest recursive. Junban verifies the external digest before bounded extraction. This integrity field is not a publisher signature.
+
+
 Five progressively complex examples showing how to build Junban plugins.
 
 > **Sandbox runtime note (community plugins):**

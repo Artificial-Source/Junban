@@ -40,6 +40,7 @@ src/plugins/
   lifecycle.ts          Base Plugin class
   loader.ts             Discovery and activation flow
   network-policy.ts     Shared outbound URL validation for runtime/install
+  package-integrity.ts  Shared SHA-256 package digest contract
   registry.ts           Community plugin registry client
   route-policy.ts       Shared route-level policy/permission helpers
   sandbox.ts            Sandbox hook point
@@ -264,11 +265,15 @@ Two files support community plugin distribution:
 
 `sources.json` is the curated local registry seed. It may be empty, and entries should only be added when their repository and download URL are live.
 
-Install/download URLs are validated with the same shared outbound URL policy used by plugin runtime networking. For installs, HTTPS is required, local/internal destinations are rejected after DNS resolution, Node downloads are pinned to a validated address, and redirect responses are blocked.
+Install/download URLs are validated with the same shared outbound URL policy used by plugin runtime networking. For installs, HTTPS is required, local/internal destinations are rejected after DNS resolution, Node downloads are pinned to a validated address, and redirect responses are blocked. Log and support representations of these URLs remove userinfo, query parameters, and fragments so signed URLs and API-key query values are not persisted.
+
+Registry schema version 2 requires every entry with a `downloadUrl` to include a 64-hex-character `sha256` value. Direct `POST /api/plugins/install` clients must likewise send `sha256`; the installer validates its format, hashes the response while enforcing the 50 MiB compressed limit, and uses a timing-safe digest comparison before extraction. A mismatch never publishes or replaces a plugin.
+
+Archive processing uses a read-only validation pass before creating the extraction directory. Only regular files and directories are supported; symlinks, hard links, devices, FIFOs, absolute/traversal paths, duplicate paths, and other entry types are rejected. Production limits are 2,048 entries, 20 path components, 25 MiB per entry, and 250 MiB total expanded bytes. A validated plugin is published with a same-filesystem staging-directory rename, and staging is cleaned on every result.
 
 Both the Hono server routes and the Vite dev middleware use the same shared policy helpers so plugin approval, toggle, settings, install, and timeblocking RPC behavior stay aligned across dev and production paths.
 
-This keeps discovery metadata separate from installation and runtime activation concerns.
+The expected digest is external registry/API metadata rather than a field inside the downloaded archive's own `manifest.json`; an archive cannot securely attest to its own package digest. SHA-256 catches corruption or substitution relative to the supplied metadata, but it does not authenticate a publisher. Detached signatures, publisher identity/provenance, key rotation/revocation, transparency, and independent review remain future trust layers.
 
 ## Sandbox
 

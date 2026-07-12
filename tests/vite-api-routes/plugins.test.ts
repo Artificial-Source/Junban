@@ -2,17 +2,20 @@ import { Readable } from "node:stream";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { registerPluginRoutes } from "../../vite-api-routes/plugins.js";
 
-const { uninstallMock } = vi.hoisted(() => ({
+const { installMock, uninstallMock } = vi.hoisted(() => ({
+  installMock: vi.fn(),
   uninstallMock: vi.fn(),
 }));
 
 vi.mock("../../src/plugins/installer.js", () => ({
   PluginInstaller: class {
+    install = installMock;
     uninstall = uninstallMock;
   },
 }));
 
 beforeEach(() => {
+  installMock.mockReset();
   uninstallMock.mockReset();
 });
 
@@ -127,6 +130,42 @@ describe("vite plugin routes", () => {
     expect(response.status).toBe(413);
     expect(response.json).toMatchObject({ error: expect.stringContaining("too large") });
     expect(storage.setAppSetting).not.toHaveBeenCalled();
+  });
+
+  it("rejects plugin install without a package digest", async () => {
+    const { request } = createHarness();
+
+    const response = await request("POST", "/api/plugins/install", {
+      pluginId: "community-plugin",
+      downloadUrl: "https://example.com/plugin.tar.gz",
+      localConfirmation: "trusted-local-plugin",
+    });
+
+    expect(response.status).toBe(400);
+    expect(response.json).toMatchObject({
+      success: false,
+      error: expect.stringContaining("SHA-256"),
+    });
+    expect(installMock).not.toHaveBeenCalled();
+  });
+
+  it("passes a normalized digest to the plugin installer", async () => {
+    installMock.mockResolvedValue({ success: false, error: "fixture stop" });
+    const { request } = createHarness();
+
+    const response = await request("POST", "/api/plugins/install", {
+      pluginId: "community-plugin",
+      downloadUrl: "https://example.com/plugin.tar.gz",
+      sha256: "A".repeat(64),
+      localConfirmation: "trusted-local-plugin",
+    });
+
+    expect(response.status).toBe(200);
+    expect(installMock).toHaveBeenCalledWith(
+      "community-plugin",
+      "https://example.com/plugin.tar.gz",
+      "a".repeat(64),
+    );
   });
 
   it("revokes trust before removing an uninstalled community plugin", async () => {

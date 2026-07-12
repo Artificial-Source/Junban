@@ -73,6 +73,19 @@ All supported capabilities should go through `this.app` (permission-gated Plugin
 
 Programmatic plugin installation and permission approval are local trusted-code actions. Clients that call the plugin API directly must send `localConfirmation: "trusted-local-plugin"` when installing a community plugin, enabling/toggling community plugin mode, or approving community-plugin permissions. The marker is an acknowledgement guardrail in addition to local API authentication; it is not a sandbox boundary.
 
+An install request also requires `sha256`, exactly 64 hexadecimal characters for the downloaded `.tar.gz` bytes:
+
+```json
+{
+  "pluginId": "example-plugin",
+  "downloadUrl": "https://plugins.example/releases/v1.0.0/plugin.tar.gz",
+  "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "localConfirmation": "trusted-local-plugin"
+}
+```
+
+Registry `sources.json` entries use the same `sha256` field whenever `downloadUrl` is present. Calculate it after producing/uploading the final archive and use an immutable versioned URL. The digest deliberately remains external to `manifest.json`: a value bundled inside the bytes being verified cannot be a pre-extraction trust anchor. Digest verification is not publisher authentication or a package signature.
+
 ### Entry File
 
 ```javascript

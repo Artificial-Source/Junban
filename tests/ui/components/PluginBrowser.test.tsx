@@ -76,7 +76,8 @@ describe("PluginBrowser", () => {
           version: "1.0.0",
           tags: ["productivity"],
           downloads: 100,
-          downloadUrl: "https://example.com/plugin.zip",
+          downloadUrl: "https://example.com/plugin.tar.gz",
+          sha256: "a".repeat(64),
         },
       ],
     });
@@ -117,6 +118,22 @@ describe("PluginBrowser", () => {
     fireEvent.change(searchInput, { target: { value: "nonexistent" } });
     await waitFor(() => {
       expect(screen.getByText("No plugins match your search.")).toBeDefined();
+    });
+  });
+
+  it("passes registry integrity metadata when installing", async () => {
+    render(<PluginBrowser open={true} onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByText("Test Plugin"));
+    const installButton = await screen.findByRole("button", { name: "Install" });
+
+    fireEvent.click(installButton);
+
+    await waitFor(() => {
+      expect(mockInstallPlugin).toHaveBeenCalledWith(
+        "test-plugin",
+        "https://example.com/plugin.tar.gz",
+        "a".repeat(64),
+      );
     });
   });
 

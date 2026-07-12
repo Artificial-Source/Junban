@@ -45,6 +45,7 @@ const STORE_PLUGIN: RegistryEntry = {
   version: "1.0.0",
   repository: "https://github.com/Artificial-Source/example-store-plugin",
   downloadUrl: "https://github.com/Artificial-Source/example-store-plugin/releases/latest/download/plugin.tar.gz",
+  sha256: "a".repeat(64),
   tags: ["example"],
   minJunbanVersion: "1.0.0",
   icon: "plugin",
@@ -163,6 +164,23 @@ describe("PluginRegistry.loadLocal", () => {
       expect(plugins[0].downloadUrl).toBe(STORE_PLUGIN.downloadUrl);
     } finally {
       fixture.cleanup();
+    }
+  });
+
+  it("requires a valid SHA-256 digest for installable entries", async () => {
+    const missingDigest = { ...STORE_PLUGIN };
+    delete missingDigest.sha256;
+    const missingFixture = writeRegistryFixture([missingDigest as RegistryEntry]);
+    const malformedFixture = writeRegistryFixture([
+      { ...STORE_PLUGIN, sha256: "not-a-digest" } as RegistryEntry,
+    ]);
+
+    try {
+      await expect(new PluginRegistry(missingFixture.filePath).loadLocal()).resolves.toEqual([]);
+      await expect(new PluginRegistry(malformedFixture.filePath).loadLocal()).resolves.toEqual([]);
+    } finally {
+      missingFixture.cleanup();
+      malformedFixture.cleanup();
     }
   });
 

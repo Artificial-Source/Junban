@@ -90,6 +90,25 @@ function assertEffectiveUserOwner(targetPath, stats) {
 }
 
 /**
+ * Private pathname ancestry may be controlled only by root or by this process.
+ * Sticky directories prevent entry deletion, but do not make foreign-owned path
+ * components trustworthy.
+ *
+ * @param {string} targetPath
+ * @param {fs.Stats} stats
+ */
+function assertTrustedAncestorOwner(targetPath, stats) {
+  const runtimeProcess = globalThis.process;
+  if (!IS_POSIX || typeof runtimeProcess?.geteuid !== "function") return;
+  const effectiveUid = runtimeProcess.geteuid();
+  if (stats.uid !== 0 && stats.uid !== effectiveUid) {
+    throw new PrivacyError(
+      `Refusing sensitive path "${targetPath}" because it is owned by uid ${stats.uid}, not root or effective uid ${effectiveUid}.`,
+    );
+  }
+}
+
+/**
  * Validate every existing ancestor through a no-follow directory descriptor.
  * POSIX O_NOFOLLOW protects only the final component, so sensitive pathname
  * operations must reject an ancestor symlink separately. Non-sticky directories
@@ -136,12 +155,15 @@ export function assertTrustedPathSync(targetPath, options = {}) {
         if (
           !openedStats.isDirectory() ||
           openedStats.dev !== pathStats.dev ||
-          openedStats.ino !== pathStats.ino
+          openedStats.ino !== pathStats.ino ||
+          openedStats.uid !== pathStats.uid ||
+          (openedStats.mode & 0o7777) !== (pathStats.mode & 0o7777)
         ) {
           throw new PrivacyError(
             `Refusing sensitive path "${resolvedPath}" because ancestor "${ancestorPath}" changed while opening.`,
           );
         }
+        if (requireTrustedParents) assertTrustedAncestorOwner(ancestorPath, openedStats);
         const writableByOthers = (openedStats.mode & 0o022) !== 0;
         const sticky = (openedStats.mode & 0o1000) !== 0;
         const managedAncestor = options.allowWritableAncestors?.has(ancestorPath) ?? false;
@@ -165,7 +187,9 @@ export function assertTrustedPathSync(targetPath, options = {}) {
         current.isSymbolicLink() ||
         !current.isDirectory() ||
         current.dev !== ancestor.stats.dev ||
-        current.ino !== ancestor.stats.ino
+        current.ino !== ancestor.stats.ino ||
+        current.uid !== ancestor.stats.uid ||
+        (current.mode & 0o7777) !== (ancestor.stats.mode & 0o7777)
       ) {
         throw new PrivacyError(
           `Refusing sensitive path "${resolvedPath}" because ancestor "${ancestor.path}" changed during validation.`,
@@ -464,8 +488,37 @@ export function ensurePrivateFileSync(filePath, options = {}) {
 }
 
 /**
- * Write a sensitive regular file through a no-follow descriptor. Existing files
- * are restricted before truncation, so a failed chmod leaves user data intact.
+ * @param {string | NodeJS.ArrayBufferView} data
+ * @param {BufferEncoding | undefined} encoding
+ */
+function bytesForWrite(data, encoding) {
+  if (typeof data === "string") return globalThis.Buffer.from(data, encoding);
+  return globalThis.Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+}
+
+/**
+ * @param {string} targetPath
+ * @param {"tmp" | "old"} [kind]
+ */
+function unguessableSiblingPath(targetPath, kind = "tmp") {
+  const random = globalThis.crypto.getRandomValues(new Uint8Array(32));
+  const randomHex = Array.from(random, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return path.join(
+    path.dirname(targetPath),
+    `.${path.basename(targetPath)}.junban-${kind}-${randomHex}`,
+  );
+}
+
+/** @param {unknown} error */
+function isUnsupportedDirectorySync(error) {
+  const code = /** @type {NodeJS.ErrnoException} */ (error).code;
+  return code === "EINVAL" || code === "ENOTSUP" || code === "ENOSYS" || code === "EBADF";
+}
+
+/**
+ * Replace a sensitive regular file without ever truncating the live inode. The
+ * complete replacement is written, metadata-adjusted, synced, and closed in an
+ * exclusive no-follow sibling before a same-directory atomic rename.
  *
  * @param {string} filePath
  * @param {string | NodeJS.ArrayBufferView} data
@@ -473,59 +526,377 @@ export function ensurePrivateFileSync(filePath, options = {}) {
  * @returns {void}
  */
 export function writePrivateFileSync(filePath, data, options = {}) {
-  const requestedPath = resolved(filePath);
-  const existed = lstatIfPresent(requestedPath) !== null;
-  const targetPath = ensurePrivateFileSync(requestedPath, { enforceMode: options.enforceMode });
+  const targetPath = resolved(filePath);
   const enforceMode = options.enforceMode ?? true;
-  let descriptor;
-  let openedStats;
+  const parentPath = path.dirname(targetPath);
+  assertTrustedPathSync(targetPath, { requireTrustedParents: enforceMode });
+  const parentStats = lstatIfPresent(parentPath);
+  if (!parentStats) ensurePrivateDirectorySync(parentPath, { enforceMode });
+  else repairPrivatePathsSync([{ path: parentPath, type: "directory" }], { enforceMode });
+
+  const existingPathStats = lstatIfPresent(targetPath);
+  if (existingPathStats) {
+    assertSafeType(targetPath, existingPathStats, "file");
+    repairPrivateFileSync(targetPath, { enforceMode });
+  }
+  const originalPathStats = lstatIfPresent(targetPath);
+  const existed = originalPathStats !== null;
+  let originalDescriptor;
+  let tempDescriptor;
+  let parentDescriptor;
+  let tempPath;
+  let tempStats;
+  let backupPath;
+  let backupStats;
+  let retainBackup = false;
+  let published = false;
   let failure;
+
   try {
     assertTrustedPathSync(targetPath, { requireTrustedParents: enforceMode });
-    const pathStats = fs.lstatSync(targetPath);
-    descriptor = fs.openSync(targetPath, fs.constants.O_WRONLY | NO_FOLLOW);
-    openedStats = fs.fstatSync(descriptor);
+    if (originalPathStats) {
+      originalDescriptor = fs.openSync(targetPath, fs.constants.O_RDONLY | NO_FOLLOW);
+      const openedOriginal = fs.fstatSync(originalDescriptor);
+      if (
+        !openedOriginal.isFile() ||
+        openedOriginal.dev !== originalPathStats.dev ||
+        openedOriginal.ino !== originalPathStats.ino
+      ) {
+        throw new PrivacyError(
+          `Refusing sensitive path "${targetPath}" because it changed while opening.`,
+        );
+      }
+      if (IS_POSIX && enforceMode) assertEffectiveUserOwner(targetPath, openedOriginal);
+    }
+
+    if (IS_POSIX) {
+      parentDescriptor = fs.openSync(
+        parentPath,
+        fs.constants.O_RDONLY | DIRECTORY_ONLY | NO_FOLLOW,
+      );
+      const openedParent = fs.fstatSync(parentDescriptor);
+      const currentParent = fs.lstatSync(parentPath);
+      if (
+        !openedParent.isDirectory() ||
+        openedParent.dev !== currentParent.dev ||
+        openedParent.ino !== currentParent.ino
+      ) {
+        throw new PrivacyError(
+          `Refusing sensitive path "${targetPath}" because its parent changed while opening.`,
+        );
+      }
+    }
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      tempPath = unguessableSiblingPath(targetPath);
+      try {
+        tempDescriptor = fs.openSync(
+          tempPath,
+          fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | NO_FOLLOW,
+          PRIVATE_FILE_MODE,
+        );
+        break;
+      } catch (error) {
+        if (/** @type {NodeJS.ErrnoException} */ (error).code !== "EEXIST") throw error;
+      }
+    }
+    if (tempDescriptor === undefined || !tempPath) {
+      throw new PrivacyError(`Could not allocate a private temporary file for "${targetPath}".`);
+    }
+
+    tempStats = fs.fstatSync(tempDescriptor);
+    if (!tempStats.isFile()) {
+      throw new PrivacyError(`Refusing non-file temporary path for "${targetPath}".`);
+    }
+
+    const bytes = bytesForWrite(data, options.encoding);
+    let offset = 0;
+    while (offset < bytes.byteLength) {
+      const written = fs.writeSync(tempDescriptor, bytes, offset, bytes.byteLength - offset, null);
+      if (written <= 0) throw new Error(`short write while preparing "${targetPath}"`);
+      offset += written;
+    }
+
+    if (IS_POSIX) {
+      if (!enforceMode && originalPathStats) {
+        if (tempStats.uid !== originalPathStats.uid || tempStats.gid !== originalPathStats.gid) {
+          fs.fchownSync(tempDescriptor, originalPathStats.uid, originalPathStats.gid);
+        }
+        fs.fchmodSync(tempDescriptor, originalPathStats.mode & 0o7777);
+      } else {
+        const requestedMode = enforceMode ? PRIVATE_FILE_MODE : 0o666 & ~globalThis.process.umask();
+        fs.fchmodSync(tempDescriptor, requestedMode);
+      }
+    }
+
+    fs.fsyncSync(tempDescriptor);
+    fs.closeSync(tempDescriptor);
+    tempDescriptor = undefined;
+
     assertTrustedPathSync(targetPath, { requireTrustedParents: enforceMode });
-    if (openedStats.dev !== pathStats.dev || openedStats.ino !== pathStats.ino) {
+    const currentTarget = lstatIfPresent(targetPath);
+    if (
+      (originalPathStats === null && currentTarget !== null) ||
+      (originalPathStats !== null &&
+        (currentTarget === null ||
+          currentTarget.isSymbolicLink() ||
+          !currentTarget.isFile() ||
+          currentTarget.dev !== originalPathStats.dev ||
+          currentTarget.ino !== originalPathStats.ino))
+    ) {
       throw new PrivacyError(
-        `Refusing sensitive path "${targetPath}" because it changed while opening.`,
+        `Refusing sensitive path "${targetPath}" because it changed before replacement.`,
       );
     }
-    if (!openedStats.isFile()) {
-      throw new PrivacyError(`Refusing sensitive path "${targetPath}": expected a file.`);
+    const currentTemp = fs.lstatSync(tempPath);
+    if (
+      currentTemp.isSymbolicLink() ||
+      !currentTemp.isFile() ||
+      !tempStats ||
+      currentTemp.dev !== tempStats.dev ||
+      currentTemp.ino !== tempStats.ino
+    ) {
+      throw new PrivacyError(
+        `Refusing sensitive path "${targetPath}" because its temporary file changed.`,
+      );
     }
-    if (IS_POSIX && enforceMode) {
-      assertEffectiveUserOwner(targetPath, openedStats);
-      fs.fchmodSync(descriptor, PRIVATE_FILE_MODE);
+    if (originalPathStats && IS_POSIX) {
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        backupPath = unguessableSiblingPath(targetPath, "old");
+        try {
+          fs.linkSync(targetPath, backupPath);
+          break;
+        } catch (error) {
+          if (/** @type {NodeJS.ErrnoException} */ (error).code !== "EEXIST") throw error;
+        }
+      }
+      if (!backupPath) {
+        throw new PrivacyError(`Could not protect the prior contents of "${targetPath}".`);
+      }
+      backupStats = fs.lstatSync(backupPath);
+      if (
+        backupStats.isSymbolicLink() ||
+        !backupStats.isFile() ||
+        backupStats.dev !== originalPathStats.dev ||
+        backupStats.ino !== originalPathStats.ino
+      ) {
+        throw new PrivacyError(
+          `Refusing sensitive path "${targetPath}" because its prior-content link changed.`,
+        );
+      }
     }
-    fs.ftruncateSync(descriptor, 0);
-    fs.writeFileSync(
-      descriptor,
-      data,
-      options.encoding ? { encoding: options.encoding } : undefined,
-    );
+
+    const targetAtRename = lstatIfPresent(targetPath);
+    if (
+      (originalPathStats === null && targetAtRename !== null) ||
+      (originalPathStats !== null &&
+        (targetAtRename === null ||
+          targetAtRename.isSymbolicLink() ||
+          !targetAtRename.isFile() ||
+          targetAtRename.dev !== originalPathStats.dev ||
+          targetAtRename.ino !== originalPathStats.ino))
+    ) {
+      throw new PrivacyError(
+        `Refusing sensitive path "${targetPath}" because it changed at replacement.`,
+      );
+    }
+
+    fs.renameSync(tempPath, targetPath);
+    published = true;
+    const publishedStats = fs.lstatSync(targetPath);
+    if (
+      publishedStats.isSymbolicLink() ||
+      !publishedStats.isFile() ||
+      publishedStats.dev !== tempStats.dev ||
+      publishedStats.ino !== tempStats.ino
+    ) {
+      throw new PrivacyError(
+        `Refusing sensitive path "${targetPath}" because its replacement identity changed.`,
+      );
+    }
+    assertTrustedPathSync(targetPath, { requireTrustedParents: enforceMode });
+    if (parentDescriptor !== undefined) {
+      try {
+        fs.fsyncSync(parentDescriptor);
+      } catch (syncError) {
+        if (!isUnsupportedDirectorySync(syncError)) {
+          try {
+            if (backupPath && backupStats) {
+              const currentBackup = fs.lstatSync(backupPath);
+              if (
+                currentBackup.isSymbolicLink() ||
+                !currentBackup.isFile() ||
+                currentBackup.dev !== backupStats.dev ||
+                currentBackup.ino !== backupStats.ino
+              ) {
+                throw new PrivacyError(
+                  `Refusing to restore changed prior contents for "${targetPath}".`,
+                );
+              }
+              fs.renameSync(backupPath, targetPath);
+              backupPath = undefined;
+            } else {
+              const currentPublished = fs.lstatSync(targetPath);
+              if (
+                currentPublished.dev !== tempStats.dev ||
+                currentPublished.ino !== tempStats.ino
+              ) {
+                throw new PrivacyError(
+                  `Refusing to remove changed replacement for "${targetPath}".`,
+                );
+              }
+              fs.unlinkSync(targetPath);
+            }
+            published = false;
+            try {
+              fs.fsyncSync(parentDescriptor);
+            } catch {
+              // The live pathname is restored even if its directory sync also fails.
+            }
+          } catch (restoreError) {
+            retainBackup = true;
+            throw new PrivacyError(
+              `Could not restore "${targetPath}" after its parent directory failed to sync.`,
+              {
+                cause: new AggregateError(
+                  [syncError, restoreError],
+                  "directory sync and prior-content restoration failed",
+                ),
+              },
+            );
+          }
+          throw syncError;
+        }
+      }
+    }
+
+    if (backupPath && backupStats) {
+      const currentBackup = fs.lstatSync(backupPath);
+      if (
+        currentBackup.isSymbolicLink() ||
+        !currentBackup.isFile() ||
+        currentBackup.dev !== backupStats.dev ||
+        currentBackup.ino !== backupStats.ino
+      ) {
+        retainBackup = true;
+        throw new PrivacyError(`Refusing to clean changed prior contents for "${targetPath}".`);
+      }
+      try {
+        fs.unlinkSync(backupPath);
+        backupPath = undefined;
+      } catch (cleanupError) {
+        try {
+          fs.renameSync(backupPath, targetPath);
+          backupPath = undefined;
+          published = false;
+        } catch (restoreError) {
+          retainBackup = true;
+          throw new PrivacyError(`Could not clean or restore "${targetPath}".`, {
+            cause: new AggregateError(
+              [cleanupError, restoreError],
+              "prior-content cleanup and restoration failed",
+            ),
+          });
+        }
+        throw cleanupError;
+      }
+    }
   } catch (error) {
-    failure = error;
+    if (published && tempStats) {
+      try {
+        if (backupPath && backupStats) {
+          const currentBackup = fs.lstatSync(backupPath);
+          if (
+            currentBackup.isSymbolicLink() ||
+            !currentBackup.isFile() ||
+            currentBackup.dev !== backupStats.dev ||
+            currentBackup.ino !== backupStats.ino
+          ) {
+            throw new PrivacyError(
+              `Refusing to restore changed prior contents for "${targetPath}".`,
+            );
+          }
+          fs.renameSync(backupPath, targetPath);
+          backupPath = undefined;
+        } else {
+          const currentPublished = fs.lstatSync(targetPath);
+          if (
+            currentPublished.isSymbolicLink() ||
+            !currentPublished.isFile() ||
+            currentPublished.dev !== tempStats.dev ||
+            currentPublished.ino !== tempStats.ino
+          ) {
+            throw new PrivacyError(`Refusing to remove changed replacement for "${targetPath}".`);
+          }
+          fs.unlinkSync(targetPath);
+        }
+        published = false;
+      } catch (restoreError) {
+        retainBackup = true;
+        failure = new PrivacyError(`Could not restore "${targetPath}" after replacement failed.`, {
+          cause: new AggregateError(
+            [error, restoreError],
+            "replacement and prior-content restoration failed",
+          ),
+        });
+      }
+    }
+    failure ??= error;
   } finally {
-    if (descriptor !== undefined) fs.closeSync(descriptor);
+    if (tempDescriptor !== undefined) {
+      try {
+        fs.closeSync(tempDescriptor);
+      } catch (error) {
+        failure ??= error;
+      }
+    }
+    if (originalDescriptor !== undefined) {
+      try {
+        fs.closeSync(originalDescriptor);
+      } catch {
+        // Closing the read-only identity descriptor cannot change the outcome.
+      }
+    }
+    if (parentDescriptor !== undefined) {
+      try {
+        fs.closeSync(parentDescriptor);
+      } catch {
+        // The replacement descriptor was already closed and synced above.
+      }
+    }
+    if (!published && tempPath && tempStats) {
+      try {
+        const current = fs.lstatSync(tempPath);
+        if (
+          current.isFile() &&
+          !current.isSymbolicLink() &&
+          current.dev === tempStats.dev &&
+          current.ino === tempStats.ino
+        ) {
+          fs.unlinkSync(tempPath);
+        }
+      } catch {
+        // Never remove a path whose identity cannot be proven to be our temp.
+      }
+    }
+    if (!retainBackup && backupPath && backupStats) {
+      try {
+        const current = fs.lstatSync(backupPath);
+        if (
+          current.isFile() &&
+          !current.isSymbolicLink() &&
+          current.dev === backupStats.dev &&
+          current.ino === backupStats.ino
+        ) {
+          fs.unlinkSync(backupPath);
+        }
+      } catch {
+        // Never remove an unverified prior-content link.
+      }
+    }
   }
 
   if (!failure) return;
-  if (!existed && openedStats) {
-    try {
-      const currentStats = fs.lstatSync(targetPath);
-      if (
-        currentStats.isFile() &&
-        currentStats.dev === openedStats.dev &&
-        currentStats.ino === openedStats.ino
-      ) {
-        assertTrustedPathSync(targetPath, { requireTrustedParents: enforceMode });
-        fs.unlinkSync(targetPath);
-      }
-    } catch {
-      // The new private file may already be absent; never remove a replacement.
-    }
-  }
   if (failure instanceof PrivacyError) throw failure;
   throw privacyFailure(targetPath, "write file", failure, existed);
 }

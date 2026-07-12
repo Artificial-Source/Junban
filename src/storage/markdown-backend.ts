@@ -432,17 +432,20 @@ export class MarkdownBackend implements IStorage {
 
   runInTransaction<T>(operation: () => T): T {
     const idx = this.idx;
-    const snapshot = structuredClone(idx) as MarkdownIndexes;
     const transaction = beginMarkdownTransaction(idx.basePath, idx.privateFiles);
+    let snapshot: MarkdownIndexes | undefined;
 
     try {
+      // Shared begin acquires the per-vault lock first. Capture in-memory state
+      // only after that point so every rollback snapshot belongs to its lock.
+      snapshot = structuredClone(idx) as MarkdownIndexes;
       const result = operation();
       commitMarkdownTransaction(transaction);
       return result;
     } catch (operationError) {
-      this._idx = snapshot;
+      if (snapshot) this._idx = snapshot;
       try {
-        rollbackMarkdownTransaction(transaction, snapshot.privateFiles);
+        rollbackMarkdownTransaction(transaction, snapshot?.privateFiles ?? idx.privateFiles);
       } catch (rollbackError) {
         const describe = (error: unknown): string =>
           error instanceof Error ? error.message : String(error);
@@ -453,7 +456,7 @@ export class MarkdownBackend implements IStorage {
           )})`,
         );
         this.poisonError = new StorageError(
-          `rollback Markdown transaction for ${snapshot.basePath}; backend is poisoned until authenticated recovery and reinitialization succeed`,
+          `rollback Markdown transaction for ${snapshot?.basePath ?? idx.basePath}; backend is poisoned until authenticated recovery and reinitialization succeed`,
           aggregate,
         );
         throw this.poisonError;

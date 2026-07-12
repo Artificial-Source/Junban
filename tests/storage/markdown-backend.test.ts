@@ -363,7 +363,7 @@ describe("MarkdownBackend", () => {
     it("does not delete old file when rename write fails", () => {
       backend.insertTask(makeTask());
 
-      const writeSpy = vi.spyOn(fs, "writeFileSync").mockImplementationOnce(() => {
+      const writeSpy = vi.spyOn(fs, "writeSync").mockImplementationOnce(() => {
         throw new Error("disk full");
       });
 
@@ -947,6 +947,63 @@ describe("MarkdownBackend", () => {
       backend.deleteTaskComment("comment-1");
 
       expect(fs.existsSync(metaPath)).toBe(false);
+    });
+  });
+
+  describe("durable private metadata replacement", () => {
+    it("keeps settings bytes unchanged on an injected ENOSPC write", () => {
+      backend.setAppSetting("theme", "dark");
+      const filePath = path.join(tmpDir, "_settings.yaml");
+      const before = fs.readFileSync(filePath);
+      vi.spyOn(fs, "writeSync").mockImplementationOnce(() => {
+        throw Object.assign(new Error("injected ENOSPC"), { code: "ENOSPC" });
+      });
+
+      expect(() => backend.setAppSetting("theme", "light")).toThrow(StorageError);
+      expect(fs.readFileSync(filePath)).toEqual(before);
+      expect(fs.readdirSync(tmpDir).some((name) => name.includes(".junban-tmp-"))).toBe(false);
+    });
+
+    it("keeps chat bytes unchanged on an injected replacement fsync failure", () => {
+      const firstMessage = {
+        sessionId: "durable-chat",
+        role: "user" as const,
+        content: "first",
+        toolCallId: null,
+        toolCalls: null,
+        createdAt: now,
+      };
+      backend.insertChatMessage(firstMessage);
+      const filePath = path.join(tmpDir, "_chat", "durable-chat.yaml");
+      const before = fs.readFileSync(filePath);
+      vi.spyOn(fs, "fsyncSync").mockImplementationOnce(() => {
+        throw Object.assign(new Error("injected fsync failure"), { code: "EIO" });
+      });
+
+      expect(() => backend.insertChatMessage({ ...firstMessage, content: "second" })).toThrow(
+        StorageError,
+      );
+      expect(fs.readFileSync(filePath)).toEqual(before);
+      expect(
+        fs.readdirSync(path.dirname(filePath)).some((name) => name.includes(".junban-tmp-")),
+      ).toBe(false);
+    });
+
+    it("keeps plugin settings bytes unchanged on an injected rename failure", () => {
+      backend.savePluginSettings("durable-plugin", '{"enabled":false}');
+      const filePath = path.join(tmpDir, "_plugins", "durable-plugin.yaml");
+      const before = fs.readFileSync(filePath);
+      vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
+        throw Object.assign(new Error("injected rename failure"), { code: "EIO" });
+      });
+
+      expect(() => backend.savePluginSettings("durable-plugin", '{"enabled":true}')).toThrow(
+        StorageError,
+      );
+      expect(fs.readFileSync(filePath)).toEqual(before);
+      expect(
+        fs.readdirSync(path.dirname(filePath)).some((name) => name.includes(".junban-tmp-")),
+      ).toBe(false);
     });
   });
 
@@ -1552,6 +1609,41 @@ describe("MarkdownBackend", () => {
       },
     );
 
+    it.skipIf(process.platform === "win32")(
+      "serializes shared transactions before callbacks so rollback cannot erase a later commit",
+      () => {
+        const sharedPath = path.join(tmpDir, "shared-lock-vault");
+        const first = new MarkdownBackend(sharedPath, false);
+        const second = new MarkdownBackend(sharedPath, false);
+        first.initialize();
+        first.insertTask(makeTask({ id: "shared-existing", title: "Existing shared task" }));
+        second.initialize();
+        const overlappingCallback = vi.fn(() => {
+          second.insertTask(makeTask({ id: "overlap-commit", title: "Must not commit" }));
+        });
+
+        expect(() =>
+          first.runInTransaction(() => {
+            first.insertTask(makeTask({ id: "rolled-back", title: "Rolled back" }));
+            expect(() => second.runInTransaction(overlappingCallback)).toThrow(/already locked/i);
+            expect(overlappingCallback).not.toHaveBeenCalled();
+            throw new Error("roll back first writer");
+          }),
+        ).toThrow(/roll back first writer/);
+
+        second.runInTransaction(() => {
+          second.insertTask(makeTask({ id: "later-commit", title: "Committed after release" }));
+        });
+
+        const reloaded = new MarkdownBackend(sharedPath, false);
+        reloaded.initialize();
+        expect(reloaded.getTask("shared-existing")).toHaveLength(1);
+        expect(reloaded.getTask("rolled-back")).toHaveLength(0);
+        expect(reloaded.getTask("overlap-commit")).toHaveLength(0);
+        expect(reloaded.getTask("later-commit")).toHaveLength(1);
+      },
+    );
+
     it("retains the shared stop notice until private rollback state is removed", () => {
       const sharedPath = path.join(tmpDir, "shared-cleanup-failure-vault");
       const shared = new MarkdownBackend(sharedPath, false);
@@ -1576,9 +1668,11 @@ describe("MarkdownBackend", () => {
       ).toThrow(/backend is poisoned/i);
 
       const noticePrefix = `.${path.basename(sharedPath)}.junban-shared-recovery-`;
+      const lockName = `.${path.basename(sharedPath)}.junban-shared-transaction.lock`;
       expect(
         fs.readdirSync(path.dirname(sharedPath)).some((name) => name.startsWith(noticePrefix)),
       ).toBe(true);
+      expect(fs.existsSync(path.join(path.dirname(sharedPath), lockName))).toBe(true);
       removeSpy.mockRestore();
       expect(() => new MarkdownBackend(sharedPath, false).initialize()).toThrow(
         /manual reconciliation/i,

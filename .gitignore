@@ -44,6 +44,7 @@ Desktop.ini
 # Testing
 coverage/
 test-results/
+playwright-report/
 
 # Playwright MCP screenshots
 .playwright-mcp/

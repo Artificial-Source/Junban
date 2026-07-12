@@ -44,33 +44,13 @@ vi.mock("../../../src/utils/tauri.js", () => ({
   isTauri: () => true,
 }));
 
-// Vite turns the sql.js WASM import into a packaged asset URL. In Vitest's Node
-// process, point the same sql.js runtime at the installed WASM file instead.
-vi.mock("../../../src/db/client-web.js", async () => {
-  const [{ default: initSqlJs }, { drizzle }, schema, { assertSqliteHealth }, path] =
-    await Promise.all([
-      import("sql.js"),
-      import("drizzle-orm/sql-js"),
-      import("../../../src/db/schema.js"),
-      import("../../../src/db/sqlite-health.js"),
-      import("node:path"),
-    ]);
-  const sqlRuntime = initSqlJs({
-    locateFile: (file) => path.join(process.cwd(), "node_modules/sql.js/dist", file),
-  });
+// Vite turns this import into the packaged asset URL. Vitest runs in Node, so
+// substitute only that URL and exercise the production createWebDb factory.
+vi.mock("sql.js/dist/sql-wasm.wasm?url", () => ({
+  default: `${process.cwd()}/node_modules/sql.js/dist/sql-wasm.wasm`,
+}));
 
-  return {
-    createWebDb: async (existingData?: Uint8Array) => {
-      const SQL = await sqlRuntime;
-      const sqlite = existingData ? new SQL.Database(existingData) : new SQL.Database();
-      sqlite.run("PRAGMA journal_mode = WAL");
-      sqlite.run("PRAGMA foreign_keys = ON");
-      assertSqliteHealth(sqlite);
-      return { db: drizzle(sqlite, { schema }), sqlite };
-    },
-  };
-});
-
+import * as clientWeb from "../../../src/db/client-web.js";
 import { getAppSetting, setAppSetting } from "../../../src/ui/api/settings.js";
 import { createTask, listTasks } from "../../../src/ui/api/tasks.js";
 import {
@@ -105,9 +85,11 @@ describe("packaged Tauri direct-service persistence", () => {
 
   it("restores representative state after an explicit flush and runtime recreation", async () => {
     const fetchSpy = vi.fn(() => Promise.reject(new Error("HTTP must not be used")));
+    const createWebDbSpy = vi.spyOn(clientWeb, "createWebDb");
     vi.stubGlobal("fetch", fetchSpy);
 
     const first = await getServices();
+    expect(createWebDbSpy).toHaveBeenCalledTimes(1);
     expect(first.storage.constructor.name).toBe("SQLiteBackend");
 
     const task = await createTask({

@@ -184,7 +184,7 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 - `getDiagnosticsSnapshot()`
 - `clearDiagnosticsForTests()`
 
-**Used By:** API auth middleware, server health output, storage recovery, web bootstrap, and frontend support/error logging.
+**Used By:** API auth middleware, storage recovery, web bootstrap, Settings > About support output, and frontend support/error logging. Public `/api/health` routes intentionally return only `{ ok: true }` and do not expose this diagnostics snapshot.
 
 ---
 
@@ -287,4 +287,5 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 - API exposure config now distinguishes CORS origins from Host-header validation. Use `API_ALLOWED_HOSTS` for accepted LAN/Tailnet/reverse-proxy hostnames and `API_ALLOWED_ORIGINS` for browser origins.
 - `API_ALLOW_UNAUTHENTICATED_LAN` is legacy-only and does not bypass token requirements; non-loopback binds require `API_TOKEN`.
 - Loopback runtime auth no longer exposes the generated bearer token to JavaScript; `/api/session-token` sets/refreshes the HttpOnly cookie and returns only metadata.
+- Public `/api/health` routes return only `{ ok: true }`; saved diagnostics stay in authenticated UI/support flows.
 - Secret encryption writes `enc:v2` using protected key material. Existing `enc:v1`/plaintext secrets are readable for migration but should be re-saved to upgrade the envelope.

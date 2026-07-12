@@ -57,7 +57,7 @@ The defaults work out of the box. Edit `.env` if you want to change:
 - `STORAGE_MODE` — `sqlite` (default) or `markdown`
 - `LOG_LEVEL` — `debug`, `info`, `warn`, `error`
 - `API_HOST` / `API_PORT` — standalone API bind address and port for server-backed use
-- `API_TOKEN` — bearer token for self-hosted/non-loopback API access; loopback source runs bootstrap a per-run HttpOnly cookie token when this is omitted
+- `API_TOKEN` — bearer token for self-hosted/non-loopback API access; loopback source-run modes generate a per-run token delivered as an HttpOnly SameSite cookie when this is omitted
 - `JUNBAN_SECRET_KEY` / `JUNBAN_SECRET_KEY_FILE` — optional protected key material for `enc:v2` AI credential encryption
 - `API_ALLOWED_ORIGINS` — comma-separated browser origins allowed to call the API directly
 - `API_ALLOWED_HOSTS` — comma-separated Host header names allowed for LAN/Tailnet/reverse-proxy access
@@ -85,46 +85,40 @@ pnpm dev
 
 The app is now running at `http://localhost:5173` with hot module replacement (HMR).
 
-### 6. Share on LAN or Tailnet
+### 6. Remote Server Mode For Trusted Devices
 
-Junban can run as an always-on self-hosted server for power users. This is a centralized server-backed mode, not offline multi-device replication: every client talks to the storage on the machine running the backend.
+Junban can run as an always-on Remote Server for power users. This is centralized single-owner remote access: one host owns the backend and storage, and every client device talks to that host. It is not offline multi-device sync, peer-to-peer sync, conflict resolution, collaboration, or per-user authorization.
 
-For development on your LAN, run both the API and Vite frontend on all interfaces:
-
-```bash
-pnpm dev:lan
-```
-
-Open `http://<server-ip>:5173` from another device. The API also listens on port `4822`; the Vite frontend is the intended entry point and proxies `/api` to it.
-
-For a backend-only server that other frontends can connect to from Settings > Data > Server Connection:
+Recommended host setup on the always-on machine:
 
 ```bash
-pnpm server:lan
-```
-
-Set `API_TOKEN` in your `.env` first, or use the portable direct form if you need to pass it inline. The server refuses to bind to non-loopback hosts such as `0.0.0.0` without `API_TOKEN`; `API_ALLOW_UNAUTHENTICATED_LAN` no longer disables authentication.
-
-```bash
-node scripts/run-with-profile.mjs dev API_HOST=0.0.0.0 API_TOKEN="use-a-long-random-token" node --import tsx src/server.ts
-```
-
-Then enter `http://<server-ip>:4822` or `http://<server-ip>:4822/api` in the frontend settings. Use the same `API_TOKEN` as the access token. The settings test calls a read-only API endpoint and verifies both reachability and the token.
-
-For one-port self-hosting of a production build:
-
-```bash
+pnpm share:host -- --host <tailnet-name-or-lan-ip>
 pnpm build
-node scripts/run-with-profile.mjs dev API_HOST=0.0.0.0 API_TOKEN="use-a-long-random-token" API_SERVE_FRONTEND=true node --import tsx src/server.ts
+pnpm share:host:start
 ```
 
-Open `http://<server-ip>:4822`. The Hono server serves the built frontend and `/api` from the same origin.
+`pnpm share:host` writes `.env.remote-server.local`, which is ignored by git, generates or reuses a long `API_TOKEN`, sets `API_HOST=0.0.0.0`, configures `API_ALLOWED_HOSTS`, and defaults to `API_SERVE_FRONTEND=true` so the API and built frontend can share one port. It refuses frontend-serving setup when `VITE_API_TOKEN` is present in the shell or repo env files; remove that build-time token before `pnpm build`, then rebuild so no full-admin token is embedded in static assets. Use `--profile dev` for development data instead of the default `daily` profile, `--origin <origin>` when a separate browser frontend origin must call the API, `--no-serve-frontend` for API-only hosting, and `--reset-token` to rotate the shared token.
 
-For Tailscale, use the same commands and browse to the server's Tailnet IP or MagicDNS name. For a separate frontend origin, set `API_ALLOWED_ORIGINS` to that exact origin, for example `http://192.168.1.20:5173` or `http://junban.tailnet.ts.net:5173`. If clients reach the API with a LAN IP, MagicDNS name, or reverse-proxy hostname, add that host to `API_ALLOWED_HOSTS` so Host validation can distinguish expected local access from DNS-rebinding attempts.
+Source-run client setup on another development machine:
 
-Do not expose `API_HOST=0.0.0.0` to the public internet without HTTPS, an `API_TOKEN`, and a reverse proxy or firewall policy. The token is a shared secret, not a user account system.
+```bash
+pnpm share:client -- --url http://<tailnet-name-or-lan-ip>:4822
+pnpm dev
+```
 
-`API_ALLOW_UNAUTHENTICATED_LAN=true` is retained only as a legacy environment knob and does not bypass the authentication requirement. Use an explicit `API_TOKEN` for all LAN, Tailnet, and reverse-proxy access.
+`pnpm share:client` writes only `VITE_API_URL` and `VITE_USE_BACKEND=true` to `.env.local`. It does not write `VITE_API_TOKEN`. After the app loads, open Settings > Data > Server Connection and paste the access token printed by the host script. Packaged or already-running clients can skip the client helper and use Settings > Data directly.
+
+For one-port hosting, open `http://<tailnet-name-or-lan-ip>:4822`. For Tailscale, use the host's Tailnet IP or MagicDNS name. For a separate frontend origin, set `API_ALLOWED_ORIGINS` to that exact origin, for example `http://192.168.1.20:5173` or `http://junban.tailnet.ts.net:5173`. If clients reach the API with a LAN IP, MagicDNS name, or reverse-proxy hostname, that host must appear in `API_ALLOWED_HOSTS` so Host validation can distinguish expected private access from DNS-rebinding attempts.
+
+For development on a trusted LAN where you intentionally want both the API and Vite frontend on all interfaces, `pnpm dev:lan` still exists. Set a long `API_TOKEN` first; the server refuses non-loopback binds without it.
+
+Security model:
+
+- Prefer Tailscale, WireGuard, or private HTTPS. Plain HTTP on a LAN exposes task data and the bearer token to that network.
+- Treat the shared `API_TOKEN` as full administrator access, including plugin/admin API actions. Anyone with the token can read and modify Junban data.
+- Do not set `VITE_API_TOKEN` for Remote Server mode. Vite embeds it in frontend bundles, and static assets served by `API_SERVE_FRONTEND=true` are not authenticated. If it was ever set, remove it and run `pnpm build` again before serving the frontend.
+- `API_ALLOW_UNAUTHENTICATED_LAN=true` is retained only as a legacy environment knob and does not bypass authentication.
+- Do not expose `API_HOST=0.0.0.0` to the public internet without HTTPS, an `API_TOKEN`, and a reverse proxy or firewall policy.
 
 ### 7. Create Your First Task
 
@@ -175,6 +169,9 @@ pnpm dev:full        # Start standalone API plus Vite frontend on localhost
 pnpm dev:lan         # Start standalone API plus Vite frontend on LAN interfaces
 pnpm server          # Start standalone API on localhost
 pnpm server:lan      # Start standalone API on LAN interfaces
+pnpm share:host      # Write Remote Server host env with API_TOKEN and allowed hosts
+pnpm share:host:start  # Start the configured one-port Remote Server host
+pnpm share:client    # Write source-run client env pointing at a Remote Server URL
 pnpm build           # Build for production
 pnpm start           # Preview production build
 pnpm lint            # Run ESLint

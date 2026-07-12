@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Added 9+ remediation planning/review standards, coverage gates, Playwright smoke coverage in CI, plugin trusted-local-mode tests, local API auth/Host tests, storage recovery/migration tests, theme contrast tests, i18n foundation tests, and route-contract regression tests.
 - Added sql.js/Tauri database recovery checks that validate final/tmp/backup candidates, quarantine invalid persisted databases, and refuse to overwrite corrupt data with an empty replacement.
-- Added durable storage/migration/plugin/auth diagnostics that persist across restarts and surface through `/api/health` plus Settings > About logs.
+- Added durable storage/migration/plugin/auth diagnostics that persist across restarts and surface through Settings > About logs. Public `/api/health` is now liveness-only and returns `{ ok: true }`.
 
 ### Fixed
 

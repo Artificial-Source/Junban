@@ -182,9 +182,11 @@ When sync plugins are available, they must:
 - Handle conflicts without data loss (last-write-wins with conflict log)
 - Allow users to revoke sync access and delete remote data
 
-## Self-hosted Server Exposure
+## Remote Server Exposure
 
 The standalone Hono server is local-only by default. Source-run loopback access uses a generated per-run token when `API_TOKEN` is omitted; `/api/session-token` sets that token as an HttpOnly SameSite cookie and does not return the bearer secret in a JSON body. Binding `API_HOST=0.0.0.0` intentionally exposes the backend to other devices on reachable networks, so startup refuses non-loopback binds unless `API_TOKEN` is set. `API_ALLOW_UNAUTHENTICATED_LAN` is retained only as a legacy knob and no longer disables authentication.
+
+Remote Server mode means one trusted host owns the backend and storage, while trusted client devices control it over a private network, Tailnet/WireGuard, or HTTPS. It is centralized single-owner remote access, not offline sync, peer-to-peer replication, multi-user collaboration, or per-user authorization.
 
 Recommended controls:
 
@@ -195,12 +197,14 @@ Recommended controls:
 - Set `API_ALLOWED_HOSTS` for LAN IPs, Tailnet/MagicDNS names, or reverse-proxy hostnames that should pass Host-header validation.
 - Prefer Tailscale, WireGuard, or a private LAN over raw public exposure.
 - Use HTTPS at the reverse proxy for any non-private network.
-- Treat `VITE_API_TOKEN` as suitable only for private deployments because it is embedded in the frontend bundle.
+- Do not use `VITE_API_TOKEN` for Remote Server mode. It is embedded in the frontend bundle, and static frontend assets are unauthenticated. Remove any old `VITE_API_TOKEN` from shell/repo env files and rebuild before serving a Remote Server frontend.
 - Treat remote-server tokens saved from Settings > Data as browser-local secrets stored in plaintext `localStorage`.
+- Treat every shared token holder as a full administrator, including plugin install, approval, settings, and data mutation paths.
 - Do not rely on `API_ALLOW_UNAUTHENTICATED_LAN=true`; it does not bypass the token requirement.
 - Use a long random token. The server logs failed token checks and applies a basic in-memory failure limit, but this is not a replacement for a firewall or reverse-proxy controls.
+- `/api/health` is intentionally unauthenticated for liveness checks, but it returns only `{ ok: true }`; diagnostics remain in authenticated app/support surfaces.
 
-The self-hosted server shares one backend and storage location. It does not provide per-user authorization, conflict resolution, or offline multi-device sync.
+The Remote Server shares one backend and storage location. It does not provide per-user authorization, conflict resolution, or offline multi-device sync.
 
 ## Supply Chain
 

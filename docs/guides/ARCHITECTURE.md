@@ -185,17 +185,17 @@ The server is responsible for:
 
 The API layer should remain thin. Domain logic belongs in `src/core/`. The Vite inline API middleware used by development/browser paths keeps the same request body limits and shared route contract helpers as the Hono server for contract-sensitive routes, including AI config updates, voice proxy sanitization, and the first-party timeblocking RPC bridge.
 
-### Self-hosted server mode
+### Remote Server mode
 
-`src/server.ts` can run as a local-only API, a LAN/Tailscale API, or a one-port self-hosted web server.
+`src/server.ts` can run as a local-only API, a LAN/Tailscale API, or a one-port Remote Server. Remote Server mode is centralized single-owner remote access: one host owns the backend/storage, and client devices send API requests to that host. It is not offline sync or multi-user collaboration.
 
 Key controls:
 
 - `API_HOST` and `API_PORT` choose the bind address and API port.
 - `API_ALLOWED_ORIGINS` extends CORS beyond the default localhost and Tauri origins.
-- All `/api/*` routes require authentication, except OPTIONS, `/api/health`, and `/api/session-token`. The credential is either a configured `API_TOKEN` sent as bearer/header token or a generated per-run loopback token bootstrapped through an HttpOnly SameSite cookie from `/api/session-token`; non-loopback binds require an explicit `API_TOKEN`. `/api/test-reset` is only registered in test/E2E mode, but it still requires the normal API credential and is restricted to loopback clients.
+- All `/api/*` routes require authentication, except OPTIONS, `/api/health`, and `/api/session-token`. The credential is either a configured `API_TOKEN` sent as bearer/header token or a generated per-run loopback token bootstrapped through an HttpOnly SameSite cookie from `/api/session-token`; non-loopback binds require an explicit `API_TOKEN`. `/api/health` returns only `{ ok: true }` because it is public. `/api/test-reset` is only registered in test/E2E mode, but it still requires the normal API credential and is restricted to loopback clients.
 - API requests are Host-header validated against loopback/default hosts plus `API_ALLOWED_HOSTS`, and failed authentication attempts are logged and rate-limited in memory.
-- `API_SERVE_FRONTEND=true` serves the built React app from `FRONTEND_DIST_PATH`, with `/api` remaining reserved for API routes.
+- `API_SERVE_FRONTEND=true` serves the built React app from `FRONTEND_DIST_PATH`, with `/api` remaining reserved for API routes. Remote Server helpers never set `VITE_API_TOKEN`; users enter the shared full-admin token per device at runtime.
 
 The frontend data layer still owns client path selection. `src/ui/api/helpers.ts` uses a per-device remote API setting or `VITE_API_URL` before falling back to `/api` or direct services. Fetch-mode modules use `apiFetch()` so the configured bearer token is attached consistently to the selected API base, without leaking to unrelated URLs.
 

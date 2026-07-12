@@ -2,18 +2,17 @@ import type { RouteRegistrar } from "./types.js";
 import { getBodyParseErrorStatus, parseBody } from "./types.js";
 import { isLoopbackAddress } from "../src/config/api-exposure.js";
 import { importTasksWithRollback } from "../src/core/import-execution.js";
-import { getDiagnosticsSnapshot } from "../src/utils/diagnostics.js";
 
 export function isTestResetAllowed(): boolean {
   return process.env.NODE_ENV === "test" || process.env.E2E_MODE === "true";
 }
 
 export const registerMiscRoutes: RouteRegistrar = (server, getServices) => {
-  // GET /api/health — local diagnostics/status surface
+  // GET /api/health — public liveness only; diagnostics stay behind authenticated UI/API paths.
   server.middlewares.use((req, res, next) => {
     if (req.url !== "/api/health" || req.method !== "GET") return next();
     res.setHeader("Content-Type", "application/json");
-    res.end(JSON.stringify({ ok: true, diagnostics: getDiagnosticsSnapshot() }));
+    res.end(JSON.stringify({ ok: true }));
   });
 
   // POST /api/test-reset — delete all data (for E2E tests only)

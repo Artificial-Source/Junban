@@ -19,7 +19,7 @@ import {
 import { loadEnv } from "./config/env.js";
 import { NotFoundError, ValidationError } from "./core/errors.js";
 import { createLogger, setDefaultLogLevel } from "./utils/logger.js";
-import { getDiagnosticsSnapshot, recordDiagnostic } from "./utils/diagnostics.js";
+import { recordDiagnostic } from "./utils/diagnostics.js";
 import { taskRoutes } from "./api/tasks.js";
 import { projectRoutes } from "./api/projects.js";
 import { tagRoutes } from "./api/tags.js";
@@ -387,8 +387,8 @@ app.route("/api/plugins", pluginRoutes(services));
 app.route("/api/ai", aiRoutes(services));
 app.route("/api/voice", voiceRoutes());
 
-// Health check
-app.get("/api/health", (c) => c.json({ ok: true, diagnostics: getDiagnosticsSnapshot() }));
+// Health check intentionally stays public but does not expose diagnostics.
+app.get("/api/health", (c) => c.json({ ok: true }));
 
 if (env.API_SERVE_FRONTEND) {
   logger.info("Serving frontend build", { path: FRONTEND_ROOT });

@@ -70,17 +70,14 @@ describe("vite misc routes", () => {
     clearDiagnosticsForTests();
   });
 
-  it("exposes diagnostics on /api/health like the Hono route", async () => {
+  it("keeps diagnostics off /api/health like the Hono route", async () => {
     recordDiagnostic("auth", "Rejected invalid token", undefined, "warn");
     const request = createHarness({});
 
     const response = await request("GET", "/api/health");
 
     expect(response.status).toBe(200);
-    expect(response.json).toMatchObject({
-      ok: true,
-      diagnostics: { latestBySource: { auth: { message: "Rejected invalid token" } } },
-    });
+    expect(response.json).toEqual({ ok: true });
   });
 
   it("does not expose /api/test-reset outside test or E2E mode", async () => {

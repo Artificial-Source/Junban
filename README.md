@@ -212,6 +212,9 @@ pnpm dev
 pnpm dev:full
 pnpm dev:lan
 pnpm server
+pnpm share:host
+pnpm share:host:start
+pnpm share:client
 pnpm build
 pnpm test
 pnpm test:coverage

@@ -69,7 +69,7 @@ vite-api-routes/     -- Inline /api route handlers used when VITE_USE_BACKEND is
   - `apiFetch(input, init?)` -- wraps `fetch` and attaches the configured bearer token only for requests under `BASE`
   - `testRemoteApiConnection(url, token): Promise<void>` -- validates a remote server by calling `/settings/storage` with the configured token
 
-- **Notes:** Fetch-mode API modules should call `apiFetch()` instead of raw `fetch()` so `API_TOKEN`-protected self-hosted servers work consistently. `apiFetch()`, `handleResponse()`, and `handleVoidResponse()` record fetch/network and HTTP failures to the saved diagnostics log before rethrowing. `handleResponse()` and `handleVoidResponse()` preserve HTTP status, structured validation `details`, and headers such as `Retry-After` through `ApiError`. Runtime remote server settings are per browser/device and require a reload because `BASE` is computed when the API modules load.
+- **Notes:** Fetch-mode API modules should call `apiFetch()` instead of raw `fetch()` so `API_TOKEN`-protected Remote Server hosts work consistently. `apiFetch()`, `handleResponse()`, and `handleVoidResponse()` record fetch/network and HTTP failures to the saved diagnostics log before rethrowing. `handleResponse()` and `handleVoidResponse()` preserve HTTP status, structured validation `details`, and headers such as `Retry-After` through `ApiError`. Runtime remote server settings are per browser/device and require a reload because `BASE` is computed when the API modules load. `pnpm share:client` may write `VITE_API_URL` for source-run clients, but tokens stay in Settings > Data/localStorage; `VITE_API_TOKEN` must not be used for Remote Server mode because it is embedded in bundles.
 
 ---
 

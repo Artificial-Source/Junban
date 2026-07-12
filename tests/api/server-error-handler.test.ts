@@ -32,7 +32,7 @@ describe("server error handler", () => {
     await expect(response.json()).resolves.toEqual({ error: "Unauthorized" });
   });
 
-  it("exposes recent diagnostics on the health endpoint", async () => {
+  it("keeps diagnostics off the unauthenticated health endpoint", async () => {
     recordDiagnostic("storage", "Recovered database backup", { path: "junban.db.bak" }, "warn");
 
     const response = await app.request("http://localhost/api/health", {
@@ -40,14 +40,6 @@ describe("server error handler", () => {
     });
 
     expect(response.status).toBe(200);
-    const body = (await response.json()) as {
-      ok: boolean;
-      diagnostics: { latestBySource: Record<string, { message: string; level: string }> };
-    };
-    expect(body.ok).toBe(true);
-    expect(body.diagnostics.latestBySource.storage).toMatchObject({
-      message: "Recovered database backup",
-      level: "warn",
-    });
+    await expect(response.json()).resolves.toEqual({ ok: true });
   });
 });

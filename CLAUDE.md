@@ -182,6 +182,9 @@ pnpm dev:full
 pnpm dev:lan
 pnpm server
 pnpm server:lan
+pnpm share:host
+pnpm share:host:start
+pnpm share:client
 pnpm build
 pnpm start
 pnpm lint
@@ -193,8 +196,8 @@ pnpm test
 pnpm test:watch
 pnpm test:coverage
 pnpm test:e2e
-pnpm test:perf
 pnpm test:e2e:smoke
+pnpm test:perf
 pnpm db:generate
 pnpm db:migrate
 pnpm cli
@@ -217,6 +220,7 @@ Common environment knobs:
 - `MARKDOWN_PATH`
 - `PLUGIN_DIR`
 - `API_PORT`
+- `API_TOKEN` for Remote Server/non-loopback API access
 - `LOG_LEVEL`
 - `VITE_USE_BACKEND=true` when the frontend should call the standalone Hono server in development
 

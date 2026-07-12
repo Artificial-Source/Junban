@@ -126,6 +126,9 @@ pnpm dev:full
 pnpm dev:lan
 pnpm server
 pnpm server:lan
+pnpm share:host
+pnpm share:host:start
+pnpm share:client
 pnpm build
 pnpm start
 pnpm lint
@@ -183,6 +186,7 @@ Minimum ownership map:
 - `src/ui/themes/**` -> `docs/frontend/THEMES.md`
 - `vite-api-plugin.ts`, `vite-api-routes/**` -> `docs/frontend/API_LAYER.md`
 - `src/ui/api/**` -> `docs/frontend/API_LAYER.md`
+- `vite-api-plugin.ts`, `vite-api-routes/**` -> `docs/frontend/API_LAYER.md`
 - `src/core/**` -> `docs/backend/CORE.md`
 - `src/utils/**`, `src/config/**` -> `docs/backend/UTILS.md`
 - `src/db/**` -> `docs/backend/DATABASE.md`
@@ -194,6 +198,7 @@ Minimum ownership map:
 - `src/plugins/**` internals -> `docs/backend/PLUGINS.md`
 - `sources.json` community plugin registry seed -> `docs/backend/PLUGINS.md`, `docs/guides/CONTRIBUTING.md`
 - Plugin author API changes -> `docs/plugins/README.md`, `docs/plugins/API.md`, and `docs/plugins/EXAMPLES.md`
+- `sources.json` community plugin registry seed -> `docs/backend/PLUGINS.md`, `docs/guides/CONTRIBUTING.md`
 - `src/cli/**` -> `docs/backend/CLI.md`
 - Cross-cutting architecture/workflow changes -> `docs/guides/ARCHITECTURE.md`, `docs/planning/ROADMAP.md`, `CLAUDE.md`
 

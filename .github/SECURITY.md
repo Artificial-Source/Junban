@@ -26,7 +26,7 @@ Junban is a local-first desktop application. The primary security concerns are:
 
 - **Plugin trust boundaries** — community plugins are trusted local code unless and until process/OS isolation exists
 - **Data integrity** — task data must not be corrupted or lost
-- **Supply chain** — dependencies are audited and pinned
+- **Supply chain** — dependencies are audited and pinned; release publication is guarded but GitHub's non-atomic draft-to-publish authorization limitation still requires externally restricted release access and immutable releases/tags
 - **API credential storage** — provider tokens use `enc:v2` local encryption helpers, not a guarantee against malware or an attacker who can read both the database and local key material
 - **Local API exposure** — every protected standalone/source-run API request requires an explicit operator-configured `API_TOKEN`; no socket/Host/origin/proxy metadata or cookie endpoint can bootstrap credentials, and non-loopback binds additionally require Host validation
 

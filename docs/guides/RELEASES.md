@@ -30,9 +30,9 @@ The release workflow deliberately separates authority:
 3. `Assemble, Inventory, Checksum & Attest` merges the signed artifacts, generates the SPDX SBOM and updater metadata, validates signatures/presence, writes deterministic `SHA256SUMS`, requests GitHub provenance attestations, and uploads one immutable Actions artifact. Its numeric artifact ID and digest are passed to later jobs.
 4. `Approve & Stage Verified Draft Release` waits for independent approval of the secretless `release-staging` Environment and is the first job with `contents: write`. It has no source checkout. Fixed workflow-inline tooling queries the Actions API to bind the exact artifact ID, digest, name, and workflow run; validates the complete flat candidate and checksum coverage; uploads only that inventoried immutable file set; re-downloads the draft; and compares every filename and file byte to the immutable candidate without executing tagged repository code.
 5. A tag-triggered run stops there. It cannot publish. Signing approval authorizes candidate construction only; staging has its own manual approval and neither approval authorizes publication.
-6. A maintainer reviews the draft, manually starts `Release` with `workflow_dispatch` and the existing tag, approves `release-signing` and `release-staging` for that fresh run, and finally approves `production-release`. The draft job re-resolves and peels the GitHub tag immediately before any draft mutation. The publication job also has no checkout: fixed inline tooling binds the same-run artifact ID/digest through the Actions API, re-downloads the remote draft, compares its complete file set byte-for-byte to the candidate, verifies GitHub provenance against each actual re-downloaded remote asset, and re-resolves the tag through GitHub APIs before changing `draft` to `false`.
+6. A maintainer reviews the draft, manually starts `Release` with `workflow_dispatch` and the existing tag, approves `release-signing` and `release-staging` for that fresh run, and finally approves `production-release`. The draft job re-resolves and peels the GitHub tag immediately before any draft mutation. The protected publication job has no checkout and exactly one step. That step checks both activation variables, binds and downloads the same-run candidate by artifact ID/digest, downloads each remote draft asset by numeric asset ID, compares every byte, verifies provenance against those downloaded remote bytes, and snapshots every remote asset ID, name, size, and `updated_at` value with its API ETag. Its final operations conditionally re-fetch every asset, the complete asset list, and the draft with `If-None-Match`, re-resolve the protected tag, and then change `draft` to `false`. Any missing ETag or post-verification metadata/ETag change fails closed.
 
-A collaborator who can edit a draft can replace a binary and `SHA256SUMS` together, so mutable checksum self-consistency is not the publication trust boundary. The immutable same-run Actions artifact, exact byte comparison, provenance verification, manual dispatch, and protected publication approval are all required.
+A collaborator who can edit a draft can replace a binary and `SHA256SUMS` together, so mutable checksum self-consistency is not the publication trust boundary. The immutable same-run Actions artifact, exact byte comparison, provenance verification, manual dispatch, protected publication approval, and external access restrictions are all required.
 
 Do not use `pnpm release:tag` as an assumption of publication. It only creates/pushes the tag; publication requires the separate dispatch and approval.
 
@@ -64,8 +64,45 @@ All four **signing** matrix jobs reference this Environment, including Linux bec
 2. Require at least one reviewer who did not produce the candidate, enable **Prevent self-review**, and disable administrator bypass where available.
 3. Use **Selected branches and tags** and allow protected `developer`, the ref from which maintainers manually dispatch this workflow. The input tag is independently constrained to `vX.Y.Z`, checked to be in `origin/developer`, and resolved to a commit SHA.
 4. Do not store signing credentials in this Environment. The publication job receives only short-lived `contents: write` and `attestations: read` permissions.
+5. Add Environment configuration variables `IMMUTABLE_RELEASES_ENABLED=true` and `RELEASE_ACCESS_REVIEWED=true` only after completing and recording the activation checks below. The workflow reads GitHub's merged repository/Environment `vars` context, so repository variables of the same names also satisfy the technical guard, but Environment-level variables are preferred because their approval/configuration is owned with `production-release`.
 
 Treat any Environment's missing or weakened protection as a release blocker and periodically audit the settings externally. The additional `workflow_dispatch` condition ensures a pushed tag still cannot publish even if `production-release` protection is accidentally absent.
+
+## Blocking GitHub Release Authorization and Immutability Activation
+
+Both publication variables are fail-closed attestations to repository settings that workflow YAML cannot configure or fully inspect. Do not set them merely to make a run pass.
+
+Before setting `IMMUTABLE_RELEASES_ENABLED=true`:
+
+1. Under **Settings**, scroll to **Releases**, and select **Enable release immutability**. Organization owners may instead enforce immutable releases for this repository through the organization release policy. GitHub applies this only to releases published after activation; drafts remain mutable.
+2. With an administrator token that has repository Administration read access, verify the setting returns HTTP `200` (a `404` means disabled):
+
+   ```bash
+   gh api \
+     -H "X-GitHub-Api-Version: 2026-03-10" \
+     repos/Artificial-Source/Junban/immutable-releases
+   ```
+
+3. Confirm the active `v*` tag ruleset described below prevents update and deletion, without routine bypass.
+
+Before setting `RELEASE_ACCESS_REVIEWED=true`, export/review direct collaborators, outside collaborators, teams, base permissions, deploy keys/apps, and automation credentials that can write repository contents. Choose and document one of these authorization models:
+
+- Restrict repository **Write/Maintain/Admin** access to trusted release maintainers. GitHub's built-in Write role can create and edit releases, so ordinary contributors who do not release must use Triage/Read plus pull requests.
+- On GitHub Enterprise Cloud, assign non-release writers a custom repository role based on a role that does **not** already include create/edit release authority, adding only their required non-release permissions; reserve release creation/editing for the release-maintainer role. A custom role cannot subtract a permission inherited from its base role, so do not base this role on built-in Write if Write includes release authority.
+- Alternatively, publish from a dedicated release repository/identity whose write credentials and membership are limited to release maintainers. Treat the cross-repository credential as a signing-equivalent secret and protect it with the release Environment.
+
+Then verify `production-release` has at least one required reviewer, **Prevent self-review** is enabled, administrator bypass is disabled where available, and only the reviewed release maintainers can approve. Record the review date and reviewer outside the mutable draft (for example, in the release run/approval record), then set `RELEASE_ACCESS_REVIEWED=true`. Repeat this access review whenever membership, roles, apps, credentials, Environment protection, or organization base permissions change; clear the variable until the review is complete.
+
+### External GitHub platform limitation
+
+GitHub does not provide an atomic "verify these draft bytes and publish this exact draft" API. Users with built-in repository Write access can create/edit releases and can mutate draft assets. Immutable releases protect assets and the associated tag only **after** publication. The one-step publication code, ID/name/size/timestamp snapshots, ETags, final conditional reads, protected tags, and immediate `draft:false` call minimize and detect most interference, but they cannot eliminate the final platform TOCTOU between the last successful read and the unsupported conditional `PATCH`. Release access restriction (or a dedicated release repository/identity) is therefore a mandatory external control, not an optional defense-in-depth claim.
+
+Activation verification for each real release:
+
+1. Confirm both activation variables resolve to literal lowercase `true` in the approved `production-release` job.
+2. Confirm the publication job contains one step, no checkout, and logs successful candidate archive digest, remote byte/provenance verification, metadata snapshots, and final `304 Not Modified` conditional checks.
+3. Confirm the release response reports `immutable: true` after publication, and verify a release-maintainer-controlled test cannot edit an asset or move/delete its associated `v*` tag. Do not test destructive operations against the production tag.
+4. Re-run the immutable-release API check and access review periodically. A variable is an affirmation, not live proof of a setting.
 
 ## Mandatory `v*` Tag Protection
 
@@ -171,7 +208,7 @@ The workflow rejects tags not in `developer` history, malformed tags, and tags w
 
 ## CI and Supply-Chain Gates
 
-- Every third-party workflow action is pinned to a reviewed 40-character commit SHA with a human-readable release comment. `pnpm workflow:check` fails mutable refs or non-exact Node/Rust/Syft/cargo-audit tool versions. It also rejects signing secrets outside `sign-desktop`, secret-bearing unsigned builds, checkout/package/Cargo/Tauri build commands in the signing job, missing public-key verification/wrong-key failure checks, source checkout or repository scripts in write-token jobs, candidate ID/digest binding gaps, provenance checks against candidate copies instead of remote assets, missing artifact digest checks, or enabled Tauri release hooks.
+- Every third-party workflow action is pinned to a reviewed 40-character commit SHA with a human-readable release comment. `pnpm workflow:check` fails mutable refs or non-exact Node/Rust/Syft/cargo-audit tool versions. It also rejects signing secrets outside `sign-desktop`, secret-bearing unsigned builds, checkout/package/Cargo/Tauri build commands in the signing job, missing public-key verification/wrong-key failure checks, source checkout or repository scripts in write-token jobs, candidate ID/digest binding gaps, provenance checks against candidate copies instead of remote assets, missing artifact digest checks, missing activation/ETag/asset-metadata guards, more than one protected publication step (including an unrelated privileged shell step), or enabled Tauri release hooks.
 - Dependabot continues to propose GitHub Action updates, but maintainers must review the referenced release and replace both SHA and comment.
 - JavaScript production and full audits at `--audit-level low` remain blocking.
 - Rust uses `cargo-audit 0.22.2` and `src-tauri/audit-allowlist.json`. Vulnerabilities always block. Each informational warning must match advisory, crate, version, and category and include dependency path, impact, reachability, checked versions, upgrade trigger, owner, review date, and expiry. New/stale/expired warnings fail.

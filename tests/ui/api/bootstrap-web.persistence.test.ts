@@ -13,6 +13,7 @@ function deferred<T>() {
 function createStorage() {
   return {
     getPluginPermissions: vi.fn(() => null),
+    setAppSetting: vi.fn(),
   } as any;
 }
 
@@ -97,13 +98,13 @@ describe("bootstrapWeb persistence coordination", () => {
     const runtime = await createRuntime({ saveDbFile: write, image: () => image });
     disposeCurrent = runtime.disposeServices;
 
-    runtime.services.save();
+    runtime.services.storage.setAppSetting("revision", String(Date.now()));
     await vi.advanceTimersByTimeAsync(500);
     expect(runtime.saveDbFile).toHaveBeenCalledTimes(1);
     expect(runtime.saveDbFile).toHaveBeenNthCalledWith(1, Uint8Array.of(1));
 
     image = 2;
-    runtime.services.save();
+    runtime.services.storage.setAppSetting("revision", String(Date.now()));
     const flushing = runtime.services.flush();
     await Promise.resolve();
     expect(runtime.saveDbFile).toHaveBeenCalledTimes(1);
@@ -126,7 +127,7 @@ describe("bootstrapWeb persistence coordination", () => {
     });
     disposeCurrent = runtime.disposeServices;
 
-    runtime.services.save();
+    runtime.services.storage.setAppSetting("revision", String(Date.now()));
     await vi.advanceTimersByTimeAsync(500);
     expect(runtime.saveDbFile).toHaveBeenCalledTimes(1);
 
@@ -141,7 +142,7 @@ describe("bootstrapWeb persistence coordination", () => {
     const runtime = await createRuntime({ saveDbFile: async () => inFlightWrite.promise });
     disposeCurrent = runtime.disposeServices;
 
-    runtime.services.save();
+    runtime.services.storage.setAppSetting("revision", String(Date.now()));
     await vi.advanceTimersByTimeAsync(500);
     expect(runtime.saveDbFile).toHaveBeenCalledTimes(1);
 

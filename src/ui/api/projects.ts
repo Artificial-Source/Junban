@@ -44,10 +44,8 @@ export async function createProject(
     });
     if (icon) {
       const updated = await svc.projectService.update(project.id, { icon });
-      svc.save();
       return updated ?? project;
     }
-    svc.save();
     return project;
   }
   const res = await apiFetch(`${BASE}/projects`, {
@@ -67,7 +65,6 @@ export async function updateProject(
   if (useDirectServices()) {
     const svc = await getServices();
     const project = await svc.projectService.update(id, data);
-    svc.save();
     return project;
   }
   const res = await apiFetch(`${BASE}/projects/${encodeURIComponent(id)}`, {
@@ -82,7 +79,6 @@ export async function deleteProject(id: string): Promise<void> {
   if (useDirectServices()) {
     const svc = await getServices();
     await svc.projectService.delete(id);
-    svc.save();
     return;
   }
   await handleVoidResponse(

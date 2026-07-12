@@ -35,11 +35,9 @@ export async function updateAIConfig(config: {
     await applyAiConfigUpdate(svc.storage, parsed.data);
 
     // Persist config first so writes are durable even if later session work fails.
-    svc.save();
 
     const ai = await svc.getAIRuntime();
     ai.chatManager.clearSession(svc.storage);
-    svc.save();
     return;
   }
   await handleVoidResponse(

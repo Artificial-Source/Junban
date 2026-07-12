@@ -5,6 +5,7 @@ import { APP_VERSION } from "../../../config/defaults.js";
 import { api } from "../../api/index.js";
 import { getErrorMessage, recordError } from "../../errors/error-log.js";
 import { ErrorLogPanel } from "./ErrorLogPanel.js";
+import { useApplicationLifecycle } from "../../context/ApplicationLifecycleContext.js";
 
 const RELEASES_URL = "https://github.com/Artificial-Source/Junban/releases/latest";
 const CHANGELOG_URL = "https://github.com/Artificial-Source/Junban/blob/developer/CHANGELOG.md";
@@ -197,6 +198,7 @@ function detectOS(): string {
 }
 
 export function AboutTab() {
+  const { restart } = useApplicationLifecycle();
   const [updateStatus, setUpdateStatus] = useState<
     "idle" | "checking" | "available" | "installing" | "up-to-date" | "error"
   >("idle");
@@ -299,8 +301,7 @@ export function AboutTab() {
 
     try {
       setUpdateProgress("Update installed. Restarting Junban...");
-      const { relaunch } = await import("@tauri-apps/plugin-process");
-      await relaunch();
+      await restart();
     } catch (err) {
       recordError("updater.relaunch", err, { targetVersion: pendingUpdate.version });
       setUpdateError(`Update installed, but restart failed: ${getErrorMessage(err)}`);

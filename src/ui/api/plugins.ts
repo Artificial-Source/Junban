@@ -160,7 +160,6 @@ export async function updatePluginSetting(
     const svc = await getServices();
     const policy = requireDirectPluginSettingsPolicy(pluginId);
     await svc.settingsManager.setSetting(pluginId, key, value, policy.settings);
-    svc.save();
     return;
   }
   await handleVoidResponse(

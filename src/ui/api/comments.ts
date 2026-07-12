@@ -24,7 +24,6 @@ export async function addTaskComment(taskId: string, content: string): Promise<T
     if (!parsed.success) throw new Error("Validation failed");
     const svc = await getServices();
     const comment = await createTaskComment(svc, taskId, parsed.data.content);
-    svc.save();
     return comment;
   }
   const res = await apiFetch(`${BASE}/tasks/${taskId}/comments`, {
@@ -41,7 +40,6 @@ export async function updateTaskComment(commentId: string, content: string): Pro
     if (!parsed.success) throw new Error("Validation failed");
     const svc = await getServices();
     updateTaskCommentContent(svc, commentId, parsed.data.content);
-    svc.save();
     return;
   }
   await handleVoidResponse(
@@ -57,7 +55,6 @@ export async function deleteTaskComment(commentId: string): Promise<void> {
   if (useDirectServices()) {
     const svc = await getServices();
     svc.storage.deleteTaskComment(commentId);
-    svc.save();
     return;
   }
   await handleVoidResponse(await apiFetch(`${BASE}/comments/${commentId}`, { method: "DELETE" }));

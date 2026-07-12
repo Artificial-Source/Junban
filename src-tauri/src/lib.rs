@@ -1,11 +1,27 @@
-use tauri::Manager;
+use serde::{Deserialize, Serialize};
+use std::sync::Mutex;
+use tauri::{Emitter, Manager};
 
 const MAIN_WINDOW_LABEL: &str = "main";
 const TRAY_ID: &str = "junban";
 const TRAY_SHOW_ID: &str = "tray-show";
 const TRAY_HIDE_ID: &str = "tray-hide";
 const TRAY_QUIT_ID: &str = "tray-quit";
+const SHUTDOWN_REQUESTED_EVENT: &str = "junban://shutdown-requested";
 const TRAY_ICON: tauri::image::Image<'_> = tauri::include_image!("./icons/tray-template.png");
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum ShutdownAction {
+    Quit,
+    Restart,
+}
+
+#[derive(Default)]
+struct ShutdownHandshake {
+    requested: Option<ShutdownAction>,
+    approved: bool,
+}
 
 fn show_main_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
@@ -20,20 +36,107 @@ fn hide_main_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     }
 }
 
+fn request_shutdown<R: tauri::Runtime>(app: &tauri::AppHandle<R>, action: ShutdownAction) {
+    let state = app.state::<Mutex<ShutdownHandshake>>();
+    {
+        let mut handshake = state.lock().expect("shutdown handshake lock poisoned");
+        if handshake.requested.is_some() {
+            return;
+        }
+        handshake.requested = Some(action);
+    }
+
+    if let Err(error) = app.emit_to(MAIN_WINDOW_LABEL, SHUTDOWN_REQUESTED_EVENT, action) {
+        let mut handshake = state.lock().expect("shutdown handshake lock poisoned");
+        handshake.requested = None;
+        eprintln!("Failed to request a durable Junban shutdown: {error}");
+        show_main_window(app);
+    }
+}
+
 fn handle_tray_menu_event<R: tauri::Runtime>(app: &tauri::AppHandle<R>, id: &tauri::menu::MenuId) {
     if id == TRAY_SHOW_ID {
         show_main_window(app);
     } else if id == TRAY_HIDE_ID {
         hide_main_window(app);
     } else if id == TRAY_QUIT_ID {
-        app.exit(0);
+        request_shutdown(app, ShutdownAction::Quit);
     }
+}
+
+#[tauri::command]
+fn complete_shutdown(
+    action: ShutdownAction,
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    if window.label() != MAIN_WINDOW_LABEL {
+        return Err("Only the main window may complete application shutdown".into());
+    }
+
+    let state = app.state::<Mutex<ShutdownHandshake>>();
+    {
+        let mut handshake = state
+            .lock()
+            .map_err(|_| "shutdown handshake lock poisoned")?;
+        handshake.requested = None;
+        handshake.approved = true;
+    }
+
+    match action {
+        ShutdownAction::Quit => app.exit(0),
+        ShutdownAction::Restart => app.restart(),
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn renderer_ready_for_shutdown(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    if window.label() != MAIN_WINDOW_LABEL {
+        return Err("Only the main window may acknowledge shutdown readiness".into());
+    }
+
+    let pending = app
+        .state::<Mutex<ShutdownHandshake>>()
+        .lock()
+        .map_err(|_| "shutdown handshake lock poisoned")?
+        .requested;
+    if let Some(action) = pending {
+        app.emit_to(MAIN_WINDOW_LABEL, SHUTDOWN_REQUESTED_EVENT, action)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn cancel_shutdown(window: tauri::WebviewWindow, app: tauri::AppHandle) -> Result<(), String> {
+    if window.label() != MAIN_WINDOW_LABEL {
+        return Err("Only the main window may cancel application shutdown".into());
+    }
+
+    let state = app.state::<Mutex<ShutdownHandshake>>();
+    let mut handshake = state
+        .lock()
+        .map_err(|_| "shutdown handshake lock poisoned")?;
+    handshake.requested = None;
+    handshake.approved = false;
+    drop(handshake);
+    show_main_window(&app);
+    Ok(())
 }
 
 pub fn run() {
     tauri::Builder::default()
+        .manage(Mutex::new(ShutdownHandshake::default()))
+        .invoke_handler(tauri::generate_handler![
+            complete_shutdown,
+            cancel_shutdown,
+            renderer_ready_for_shutdown
+        ])
         .plugin(tauri_plugin_fs::init())
-        .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
@@ -82,8 +185,29 @@ pub fn run() {
                 event: tauri::WindowEvent::CloseRequested { api, .. },
                 ..
             } if label == MAIN_WINDOW_LABEL => {
+                // Closing the main window is explicitly close-to-tray, not a
+                // process teardown and therefore not a durability boundary.
                 api.prevent_close();
                 hide_main_window(app);
+            }
+            tauri::RunEvent::ExitRequested { api, code, .. } => {
+                let state = app.state::<Mutex<ShutdownHandshake>>();
+                let approved = {
+                    let mut handshake = state.lock().expect("shutdown handshake lock poisoned");
+                    let approved = handshake.approved;
+                    handshake.approved = false;
+                    approved
+                };
+
+                if !approved {
+                    api.prevent_exit();
+                    let action = if code == Some(tauri::RESTART_EXIT_CODE) {
+                        ShutdownAction::Restart
+                    } else {
+                        ShutdownAction::Quit
+                    };
+                    request_shutdown(app, action);
+                }
             }
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Reopen {

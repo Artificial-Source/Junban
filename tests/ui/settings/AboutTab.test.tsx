@@ -4,7 +4,7 @@ import { clearDiagnosticsForTests, recordDiagnostic } from "../../../src/utils/d
 import { clearErrorLog, getErrorLogEntries } from "../../../src/ui/errors/error-log.js";
 
 const tauriMock = vi.hoisted(() => ({ isTauri: false }));
-const updaterMock = vi.hoisted(() => ({ check: vi.fn(), relaunch: vi.fn() }));
+const updaterMock = vi.hoisted(() => ({ check: vi.fn(), restart: vi.fn() }));
 
 vi.mock("lucide-react", () => ({
   ExternalLink: (props: any) => <svg data-testid="external-link" {...props} />,
@@ -20,8 +20,8 @@ vi.mock("@tauri-apps/plugin-updater", () => ({
   check: (...args: any[]) => updaterMock.check(...args),
 }));
 
-vi.mock("@tauri-apps/plugin-process", () => ({
-  relaunch: (...args: any[]) => updaterMock.relaunch(...args),
+vi.mock("../../../src/ui/context/ApplicationLifecycleContext.js", () => ({
+  useApplicationLifecycle: () => ({ restart: updaterMock.restart }),
 }));
 
 vi.mock("../../../src/config/defaults.js", () => ({

@@ -75,7 +75,6 @@ export async function setAppSetting(key: string, value: string): Promise<void> {
     }
     const svc = await getServices();
     svc.storage.setAppSetting(key, value);
-    svc.save();
     return;
   }
   await handleVoidResponse(

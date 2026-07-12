@@ -8,6 +8,7 @@ The `src/storage/` directory implements Junban's dual-backend storage architectu
 | --------------------- | -------------------------------------------------------------------------- |
 | `interface.ts`        | `IStorage` interface + row types (`TaskRow`, `ProjectRow`, `TagRow`, etc.) |
 | `sqlite-backend.ts`   | SQLite implementation wrapping Drizzle ORM queries                         |
+| `mutation-tracked.ts` | Direct-runtime decorator that marks successful storage mutations dirty     |
 | `markdown-backend.ts` | Markdown files with YAML frontmatter, in-memory indexes                    |
 | `markdown-utils.ts`   | YAML parsing/formatting helpers for the Markdown backend                   |
 
@@ -132,7 +133,9 @@ If an in-process operation fails and its rollback also fails, the `MarkdownBacke
 | `"sqlite"` (default) | SQLiteBackend   | Faster queries, structured data        |
 | `"markdown"`         | MarkdownBackend | Human-readable, git-friendly, portable |
 
-`src/bootstrap-web.ts` always uses SQLite (no filesystem access in browser via sql.js WASM). The packaged-runtime Vitest characterization boots this same `SQLiteBackend` graph, writes only to a per-test in-memory Tauri AppData mock, then flushes and reloads the exported sql.js image. It does not use the Node `better-sqlite3` or Markdown backends.
+`src/bootstrap-web.ts` always uses SQLite (no filesystem access in browser via sql.js WASM). In that graph, `createMutationTrackedStorage()` wraps `SQLiteBackend` and automatically marks tasks, projects, tags, relations, settings, plugin storage/permissions, chat, memories, templates, sections, comments, activity, and stats writes dirty. This applies equally to UI APIs, core services, plugins, AI tools, and any other direct `IStorage` caller. The decorator reserves the dirty revision before invoking SQLite so shutdown can reject late writes; a failed mutation can therefore trigger a harmless export of unchanged state. Node SQLite and Markdown backends retain their native persistence behavior and are not decorated.
+
+The packaged-runtime Vitest characterization boots this same graph, writes only to a per-test in-memory Tauri AppData mock, performs an acknowledged quit flush, then recreates and reloads the exported sql.js image. It does not use the Node `better-sqlite3` or Markdown backends.
 
 ## Related
 

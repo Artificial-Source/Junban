@@ -85,9 +85,10 @@ vite-api-routes/     -- Inline /api route handlers used when VITE_USE_BACKEND is
 - **Purpose:** Isolated lazy loader for Tauri/in-process service bootstrap.
 - **Key Exports:**
   - `getServices(): Promise<WebServices>` -- lazy-loads the shared `bootstrapWeb()` runtime
-  - `disposeServices(): Promise<void>` -- the public teardown entrypoint for recreating the packaged graph
+  - `disposeServices(): Promise<void>` -- durably flushes, tears down, and permits packaged graph recreation
+  - `requestApplicationShutdown(action): Promise<void>` -- requests acknowledged native `quit` or `restart`
   - `WebServices` type -- the return type of `bootstrapWeb()`
-- **Notes:** Split out of `helpers.ts` so the common API helper path does not automatically drag the heavy in-process bootstrap loader into every startup module. `getServices()` and `disposeServices()` share disposal state with the bootstrap cache, so recreation waits until the old graph has finished teardown. `WebServices.flush()` is the awaitable persistence boundary used before `disposeServices()` by packaged-runtime characterization; `disposeServices()` itself does not promise quit durability. Normal UI mutations continue to call the debounced, serialized `save()` method.
+- **Notes:** Split out of `helpers.ts` so the common API helper path does not automatically drag the heavy in-process bootstrap loader into every startup module. `getServices()` and `disposeServices()` share disposal state with the bootstrap cache, so recreation waits until the old graph has finished teardown. Direct `IStorage` mutations are automatically tracked by the runtime; API modules no longer call a separate save method. `WebServices.flush()`, disposal, tray/OS quit, and updater restart all use the same serialized dirty-revision boundary. Repeated shutdown requests join, and persistence failure leaves the runtime alive and rejects shutdown.
 
 ---
 
@@ -141,7 +142,7 @@ vite-api-routes/     -- Inline /api route handlers used when VITE_USE_BACKEND is
   - `GET /api/tasks/:id/relations`
   - `POST /api/tasks/:id/relations`
   - `DELETE /api/tasks/:id/relations/:relatedId`
-- **Notes:** Imports now run with rollback safety in both direct-services and server mode. If any item fails, tasks/projects created during that import run are rolled back and the result reports `imported: 0` with error details. In direct-services mode, `svc.save()` is only called after a successful import. The Hono routes and Vite inline task routes share Zod validation for bulk task IDs, reorder payloads, patch payloads, and task relation payloads; Vite inline routing parses the request URL before matching so `GET /api/tasks?...` query strings hit the same list path.
+- **Notes:** Imports now run with rollback safety in both direct-services and server mode. If any item fails, tasks/projects created during that import run are rolled back and the result reports `imported: 0` with error details. In direct-services mode, successful storage writes are marked dirty automatically; rolled-back work may cause a harmless extra export but cannot be omitted. The Hono routes and Vite inline task routes share Zod validation for bulk task IDs, reorder payloads, patch payloads, and task relation payloads; Vite inline routing parses the request URL before matching so `GET /api/tasks?...` query strings hit the same list path.
 
 ---
 
@@ -213,7 +214,7 @@ vite-api-routes/     -- Inline /api route handlers used when VITE_USE_BACKEND is
   - `PATCH /api/comments/:commentId`
   - `DELETE /api/comments/:commentId`
   - `GET /api/tasks/:taskId/activity`
-- **Notes:** In direct-services mode, comment create/update uses the same `CommentContentInput` validation and shared comment operation helpers as the Hono/Vite routes. Creates verify the task exists before inserting, then call `svc.save()` after writing. Uses `TaskComment` and `TaskActivity` types from `core/types.js`.
+- **Notes:** In direct-services mode, comment create/update uses the same `CommentContentInput` validation and shared comment operation helpers as the Hono/Vite routes. Creates verify the task exists before inserting; mutation-tracked storage marks the resulting write dirty. Uses `TaskComment` and `TaskActivity` types from `core/types.js`.
 
 ---
 
@@ -237,7 +238,7 @@ vite-api-routes/     -- Inline /api route handlers used when VITE_USE_BACKEND is
   - `PATCH /api/sections/:id`
   - `DELETE /api/sections/:id`
   - `POST /api/sections/reorder`
-- **Notes:** In direct-services mode, delegates to `svc.sectionService` methods. All mutations call `svc.save()` after writing. Uses `Section` type from `core/types.js`.
+- **Notes:** In direct-services mode, delegates to `svc.sectionService` methods. Section storage mutations are marked dirty automatically. Uses `Section` type from `core/types.js`.
 
 ---
 

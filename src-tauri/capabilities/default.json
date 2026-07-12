@@ -23,13 +23,9 @@
     "fs:allow-rename",
     "fs:allow-read-dir",
     "updater:default",
-    "process:allow-restart",
     {
       "identifier": "fs:scope",
-      "allow": [
-        { "path": "$APPDATA/ASF Junban" },
-        { "path": "$APPDATA/ASF Junban/**" }
-      ]
+      "allow": [{ "path": "$APPDATA/ASF Junban" }, { "path": "$APPDATA/ASF Junban/**" }]
     }
   ]
 }

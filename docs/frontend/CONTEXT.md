@@ -9,13 +9,16 @@
 The providers are nested in `App.tsx` in this order (outermost first):
 
 ```
-SettingsProvider
-  TaskProvider
-    PluginProvider
-      UndoProvider
-        AppStateProvider
-          <AppContent />
+ApplicationLifecycleProvider
+  SettingsProvider
+    TaskProvider
+      PluginProvider
+        UndoProvider
+          AppStateProvider
+            <AppContent />
 ```
+
+`ApplicationLifecycleProvider` starts the packaged direct runtime early enough to receive native shutdown requests, exposes `flush`, `quit`, and `restart`, and renders a dismissible `role="alert"` when persistence blocks shutdown. It does not dispose on React unmount, so Strict Mode's development remount cannot tear down the application runtime.
 
 `AIProvider` and `VoiceProvider` are now feature-scoped instead of app-global. They mount only around AI/voice entry points like `AIChat`, `AITab`, and `VoiceTab`, which keeps those chunks off the default startup path while preserving the same feature APIs.
 

@@ -24,12 +24,11 @@ describe("ui/api/comments direct services", () => {
     listTaskComments: vi.fn(),
   };
   const taskService = { get: vi.fn() };
-  const save = vi.fn();
 
   beforeEach(() => {
     vi.clearAllMocks();
     taskService.get.mockResolvedValue({ id: "task-1", title: "Task" });
-    mockGetServices.mockResolvedValue({ storage, taskService, save });
+    mockGetServices.mockResolvedValue({ storage, taskService });
   });
 
   it("validates comment content before writing", async () => {
@@ -37,7 +36,6 @@ describe("ui/api/comments direct services", () => {
 
     expect(taskService.get).not.toHaveBeenCalled();
     expect(storage.insertTaskComment).not.toHaveBeenCalled();
-    expect(save).not.toHaveBeenCalled();
   });
 
   it("checks task existence before creating a direct-service comment", async () => {
@@ -48,7 +46,6 @@ describe("ui/api/comments direct services", () => {
     );
 
     expect(storage.insertTaskComment).not.toHaveBeenCalled();
-    expect(save).not.toHaveBeenCalled();
   });
 
   it("uses the shared comment operation for direct-service creates", async () => {
@@ -56,13 +53,11 @@ describe("ui/api/comments direct services", () => {
 
     expect(comment).toMatchObject({ taskId: "task-1", content: "hello" });
     expect(storage.insertTaskComment).toHaveBeenCalledWith(comment);
-    expect(save).toHaveBeenCalledTimes(1);
   });
 
   it("validates comment updates before writing", async () => {
     await expect(updateTaskComment("comment-1", "")).rejects.toThrow("Validation failed");
 
     expect(storage.updateTaskComment).not.toHaveBeenCalled();
-    expect(save).not.toHaveBeenCalled();
   });
 });

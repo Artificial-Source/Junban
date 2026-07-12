@@ -31,7 +31,6 @@ export async function renameChatSession(sessionId: string, title: string): Promi
   if (useDirectServices()) {
     const svc = await getServices();
     svc.storage.renameChatSession(sessionId, title);
-    svc.save();
     return;
   }
   await handleVoidResponse(
@@ -49,7 +48,6 @@ export async function deleteChatSession(sessionId: string): Promise<void> {
     svc.storage.deleteChatSession(sessionId);
     // Also remove the title override
     svc.storage.deleteAppSetting(`chat_session_title:${sessionId}`);
-    svc.save();
     return;
   }
   await handleVoidResponse(

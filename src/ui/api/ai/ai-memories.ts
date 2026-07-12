@@ -28,7 +28,6 @@ export async function updateAiMemory(
     if (!parsed.success) throw new Error("Validation failed");
     const svc = await getServices();
     applyAiMemoryUpdate(svc.storage, id, parsed.data);
-    svc.save();
     return;
   }
   await handleVoidResponse(
@@ -44,7 +43,6 @@ export async function deleteAiMemory(id: string): Promise<void> {
   if (useDirectServices()) {
     const svc = await getServices();
     svc.storage.deleteAiMemory(id);
-    svc.save();
     return;
   }
   await handleVoidResponse(
@@ -61,7 +59,6 @@ export async function deleteAllAiMemories(): Promise<void> {
     for (const m of memories) {
       svc.storage.deleteAiMemory(m.id);
     }
-    svc.save();
     return;
   }
   // Delete one by one since we don't have a bulk endpoint

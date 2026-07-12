@@ -63,6 +63,7 @@ export function parseTaskFile(
     completedAt: string | null;
     projectId: string | null;
     recurrence: string | null;
+    recurrenceSourceId: string | null;
     parentId: string | null;
     remindAt: string | null;
     estimatedMinutes: number | null;
@@ -104,6 +105,8 @@ export function parseTaskFile(
       completedAt: frontmatter.completedAt != null ? String(frontmatter.completedAt) : null,
       projectId,
       recurrence: frontmatter.recurrence != null ? String(frontmatter.recurrence) : null,
+      recurrenceSourceId:
+        frontmatter.recurrenceSourceId != null ? String(frontmatter.recurrenceSourceId) : null,
       parentId: frontmatter.parentId != null ? String(frontmatter.parentId) : null,
       remindAt: frontmatter.remindAt != null ? String(frontmatter.remindAt) : null,
       estimatedMinutes:
@@ -134,6 +137,7 @@ export function serializeTaskFile(
     dueTime: boolean;
     completedAt: string | null;
     recurrence: string | null;
+    recurrenceSourceId?: string | null;
     parentId?: string | null;
     remindAt?: string | null;
     estimatedMinutes?: number | null;
@@ -158,6 +162,7 @@ export function serializeTaskFile(
     dueTime: task.dueTime,
     completedAt: task.completedAt,
     recurrence: task.recurrence,
+    recurrenceSourceId: task.recurrenceSourceId ?? null,
     parentId: task.parentId ?? null,
     remindAt: task.remindAt ?? null,
     estimatedMinutes: task.estimatedMinutes ?? null,

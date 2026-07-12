@@ -5,7 +5,7 @@ import type { TaskFilter } from "./filters.js";
 import type { EventBus } from "./event-bus.js";
 import { filterTasks } from "./filters.js";
 import { sortByPriority } from "./priorities.js";
-import { generateId } from "../utils/ids.js";
+import { generateId, getNextOccurrenceId } from "../utils/ids.js";
 import { NotFoundError, ValidationError } from "./errors.js";
 import { getNextOccurrence } from "./recurrence.js";
 import { createLogger } from "../utils/logger.js";
@@ -19,7 +19,7 @@ const logger = createLogger("tasks");
 export class TaskService {
   constructor(
     private queries: IStorage,
-    private tagService: TagService,
+    _tagService: TagService,
     private eventBus?: EventBus,
   ) {}
 
@@ -81,45 +81,15 @@ export class TaskService {
     return this.queries.runInTransaction(operation);
   }
 
-  async create(input: CreateTaskInput): Promise<Task> {
+  /** Insert one task inside the caller's transaction without exposing events early. */
+  private createTaskRecord(
+    input: CreateTaskInput,
+    recurrenceSourceId: string | null = null,
+    id = generateId(),
+  ): Task {
     const now = new Date().toISOString();
-    const id = generateId();
-
-    const tags = this.runTaskMutation(() => {
-      const resolvedTags = this.resolveTagsForMutation(input.tags);
-
-      this.queries.insertTask({
-        id,
-        title: input.title,
-        description: input.description ?? null,
-        status: "pending",
-        priority: input.priority ?? null,
-        dueDate: input.dueDate ?? null,
-        dueTime: input.dueTime ?? false,
-        completedAt: null,
-        projectId: input.projectId ?? null,
-        recurrence: input.recurrence ?? null,
-        parentId: input.parentId ?? null,
-        remindAt: input.remindAt ?? null,
-        estimatedMinutes: input.estimatedMinutes ?? null,
-        actualMinutes: input.actualMinutes ?? null,
-        deadline: input.deadline ?? null,
-        isSomeday: input.isSomeday ?? false,
-        sectionId: input.sectionId ?? null,
-        dreadLevel: input.dreadLevel ?? null,
-        sortOrder: 0,
-        createdAt: now,
-        updatedAt: now,
-      });
-
-      for (const tag of resolvedTags) {
-        this.queries.insertTaskTag(id, tag.id);
-      }
-
-      return resolvedTags;
-    });
-
-    const task: Task = {
+    const tags = this.resolveTagsForMutation(input.tags);
+    const row: TaskRow = {
       id,
       title: input.title,
       description: input.description ?? null,
@@ -130,6 +100,7 @@ export class TaskService {
       completedAt: null,
       projectId: input.projectId ?? null,
       recurrence: input.recurrence ?? null,
+      recurrenceSourceId,
       parentId: input.parentId ?? null,
       remindAt: input.remindAt ?? null,
       estimatedMinutes: input.estimatedMinutes ?? null,
@@ -138,15 +109,20 @@ export class TaskService {
       isSomeday: input.isSomeday ?? false,
       sectionId: input.sectionId ?? null,
       dreadLevel: input.dreadLevel ?? null,
-      tags,
       sortOrder: 0,
       createdAt: now,
       updatedAt: now,
     };
 
-    logger.debug("Task created", { id, title: input.title });
-    this.eventBus?.emit("task:create", task);
+    this.queries.insertTask(row);
+    for (const tag of tags) this.queries.insertTaskTag(id, tag.id);
+    return { ...row, tags };
+  }
 
+  async create(input: CreateTaskInput): Promise<Task> {
+    const task = this.runTaskMutation(() => this.createTaskRecord(input));
+    logger.debug("Task created", { id: task.id, title: input.title });
+    this.eventBus?.emit("task:create", task);
     return task;
   }
 
@@ -243,8 +219,29 @@ export class TaskService {
   }
 
   async complete(id: string, options: { createNextOccurrence?: boolean } = {}): Promise<Task> {
-    const existing = await this.get(id);
-    if (!existing) throw new NotFoundError("Task", id);
+    const events: Array<{ type: "create" | "complete"; task: Task }> = [];
+    const completed = this.runTaskMutation(() => this.completeTaskRecord(id, options, events));
+
+    // Storage transactions are the visibility boundary: listeners never observe
+    // a completion or generated occurrence that was subsequently rolled back.
+    for (const event of events) {
+      this.eventBus?.emit(event.type === "create" ? "task:create" : "task:complete", event.task);
+    }
+    return completed;
+  }
+
+  private completeTaskRecord(
+    id: string,
+    options: { createNextOccurrence?: boolean },
+    events: Array<{ type: "create" | "complete"; task: Task }>,
+  ): Task {
+    const rows = this.queries.getTask(id);
+    if (rows.length === 0) throw new NotFoundError("Task", id);
+    const existing = this.hydrateTasks(rows, this.queries.getTaskTags(id))[0]!;
+
+    // A completed task is the idempotency state. Retried/concurrent requests
+    // return the committed result without creating or emitting anything again.
+    if (existing.status === "completed") return existing;
 
     const now = new Date().toISOString();
     this.queries.updateTask(id, {
@@ -253,65 +250,68 @@ export class TaskService {
       updatedAt: now,
     });
 
-    // Cascade-complete children
-    const children = await this.getChildren(id);
+    const childRows = this.queries.listTasksByParent(id);
+    const children = this.hydrateTasks(
+      childRows,
+      this.queries.getTaskTagsByTaskIds(childRows.map((row) => row.id)),
+    );
     for (const child of children) {
-      if (child.status === "pending") {
-        await this.complete(child.id, options);
-      }
+      if (child.status === "pending") this.completeTaskRecord(child.id, options, events);
     }
 
-    logger.debug("Task completed", { id });
-
-    // Create next occurrence for recurring tasks
     if (existing.recurrence && options.createNextOccurrence !== false) {
-      const fromDate = existing.dueDate ? new Date(existing.dueDate) : new Date();
-      const nextDate = getNextOccurrence(existing.recurrence, fromDate);
-      if (nextDate) {
-        logger.debug("Creating next recurrence", {
-          originalId: id,
-          nextDate: nextDate.toISOString(),
-        });
-        // Propagate remindAt with preserved offset from dueDate
-        let nextRemindAt: string | null = null;
-        if (existing.remindAt && existing.dueDate) {
-          const offsetMs =
-            new Date(existing.dueDate).getTime() - new Date(existing.remindAt).getTime();
-          nextRemindAt = new Date(nextDate.getTime() - offsetMs).toISOString();
-        } else if (existing.remindAt) {
-          // No dueDate but has remindAt — keep the same remind offset from now
-          nextRemindAt = existing.remindAt;
-        }
+      const priorOccurrence = this.queries.getTaskByRecurrenceSourceId(id)[0];
+      if (!priorOccurrence) {
+        const fromDate = existing.dueDate ? new Date(existing.dueDate) : new Date();
+        const nextDate = getNextOccurrence(existing.recurrence, fromDate);
+        if (nextDate) {
+          logger.debug("Creating next recurrence", {
+            originalId: id,
+            nextDate: nextDate.toISOString(),
+          });
+          let nextRemindAt: string | null = null;
+          if (existing.remindAt && existing.dueDate) {
+            const offsetMs =
+              new Date(existing.dueDate).getTime() - new Date(existing.remindAt).getTime();
+            nextRemindAt = new Date(nextDate.getTime() - offsetMs).toISOString();
+          } else if (existing.remindAt) {
+            nextRemindAt = existing.remindAt;
+          }
 
-        // Propagate deadline with preserved offset from dueDate
-        let nextDeadline: string | null = null;
-        if (existing.deadline && existing.dueDate) {
-          const deadlineOffsetMs =
-            new Date(existing.deadline).getTime() - new Date(existing.dueDate).getTime();
-          nextDeadline = new Date(nextDate.getTime() + deadlineOffsetMs).toISOString();
-        }
+          let nextDeadline: string | null = null;
+          if (existing.deadline && existing.dueDate) {
+            const deadlineOffsetMs =
+              new Date(existing.deadline).getTime() - new Date(existing.dueDate).getTime();
+            nextDeadline = new Date(nextDate.getTime() + deadlineOffsetMs).toISOString();
+          }
 
-        await this.create({
-          title: existing.title,
-          description: existing.description,
-          priority: existing.priority,
-          dueDate: nextDate.toISOString(),
-          dueTime: existing.dueTime,
-          projectId: existing.projectId,
-          recurrence: existing.recurrence,
-          remindAt: nextRemindAt,
-          sectionId: existing.sectionId,
-          estimatedMinutes: existing.estimatedMinutes,
-          deadline: nextDeadline,
-          isSomeday: existing.isSomeday,
-          tags: existing.tags.map((t) => t.name),
-        });
+          const next = this.createTaskRecord(
+            {
+              title: existing.title,
+              description: existing.description,
+              priority: existing.priority,
+              dueDate: nextDate.toISOString(),
+              dueTime: existing.dueTime,
+              projectId: existing.projectId,
+              recurrence: existing.recurrence,
+              remindAt: nextRemindAt,
+              sectionId: existing.sectionId,
+              estimatedMinutes: existing.estimatedMinutes,
+              deadline: nextDeadline,
+              isSomeday: existing.isSomeday,
+              tags: existing.tags.map((tag) => tag.name),
+            },
+            id,
+            getNextOccurrenceId(id),
+          );
+          events.push({ type: "create", task: next });
+        }
       }
     }
 
-    const completed = (await this.get(id))!;
-    this.eventBus?.emit("task:complete", completed);
-
+    const completed = this.hydrateTasks(this.queries.getTask(id), this.queries.getTaskTags(id))[0]!;
+    logger.debug("Task completed", { id });
+    events.push({ type: "complete", task: completed });
     return completed;
   }
 
@@ -410,44 +410,48 @@ export class TaskService {
 
   /** Restore a previously deleted task (for undo). */
   async restoreTask(task: Task): Promise<Task> {
-    this.queries.insertTaskWithId({
-      id: task.id,
-      title: task.title,
-      description: task.description,
-      status: task.status,
-      priority: task.priority,
-      dueDate: task.dueDate,
-      dueTime: task.dueTime,
-      completedAt: task.completedAt,
-      projectId: task.projectId,
-      recurrence: task.recurrence,
-      parentId: task.parentId,
-      remindAt: task.remindAt,
-      estimatedMinutes: task.estimatedMinutes,
-      actualMinutes: task.actualMinutes,
-      deadline: task.deadline,
-      isSomeday: task.isSomeday,
-      sectionId: task.sectionId,
-      dreadLevel: task.dreadLevel,
-      sortOrder: task.sortOrder,
-      createdAt: task.createdAt,
-      updatedAt: task.updatedAt,
+    const restored = this.runTaskMutation(() => {
+      this.queries.insertTaskWithId({
+        id: task.id,
+        title: task.title,
+        description: task.description,
+        status: task.status,
+        priority: task.priority,
+        dueDate: task.dueDate,
+        dueTime: task.dueTime,
+        completedAt: task.completedAt,
+        projectId: task.projectId,
+        recurrence: task.recurrence,
+        recurrenceSourceId: task.recurrenceSourceId ?? null,
+        parentId: task.parentId,
+        remindAt: task.remindAt,
+        estimatedMinutes: task.estimatedMinutes,
+        actualMinutes: task.actualMinutes,
+        deadline: task.deadline,
+        isSomeday: task.isSomeday,
+        sectionId: task.sectionId,
+        dreadLevel: task.dreadLevel,
+        sortOrder: task.sortOrder,
+        createdAt: task.createdAt,
+        updatedAt: task.updatedAt,
+      });
+
+      const tags = this.resolveTagsForMutation(task.tags.map((tag) => tag.name));
+      for (const tag of tags) this.queries.insertTaskTag(task.id, tag.id);
+      return { ...task, tags };
     });
 
-    for (const tag of task.tags) {
-      const resolved = await this.tagService.getOrCreate(tag.name);
-      this.queries.insertTaskTag(task.id, resolved.id);
-    }
-
-    this.eventBus?.emit("task:create", task);
-    return task;
+    this.eventBus?.emit("task:create", restored);
+    return restored;
   }
 
   /** Reorder tasks by assigning sequential sort orders. */
   async reorder(orderedIds: string[]): Promise<void> {
-    for (let i = 0; i < orderedIds.length; i++) {
-      this.queries.updateTask(orderedIds[i], { sortOrder: i });
-    }
+    this.runTaskMutation(() => {
+      for (let i = 0; i < orderedIds.length; i++) {
+        this.queries.updateTask(orderedIds[i], { sortOrder: i });
+      }
+    });
     this.eventBus?.emit("task:reorder", orderedIds);
   }
 

@@ -56,11 +56,7 @@ export const registerMiscRoutes: RouteRegistrar = (server, getServices) => {
       }
 
       const result = await importTasksWithRollback(
-        {
-          taskService: svc.taskService,
-          projectService: svc.projectService,
-          tagService: svc.tagService,
-        },
+        { storage: svc.storage, eventBus: svc.eventBus },
         body.tasks,
       );
 

@@ -23,11 +23,20 @@ Performance notes:
 - `getChildren()` now uses backend-level parent queries instead of loading every task and filtering in memory.
 - `getDueReminders()` hydrates tags only for due reminder rows instead of scanning all task-tag joins.
 - `updateMany()` resolves shared tag names once per batch before applying tag assignments across tasks.
-- Task create/update/batch-update and destructive delete paths run through `IStorage.runInTransaction()` so SQLite and Markdown storage keep the same all-or-nothing behavior for composite mutations.
+- Task create/update/batch-update, completion with descendant cascade, restore, reorder, and destructive delete paths run through `IStorage.runInTransaction()` so SQLite and Markdown storage keep the same all-or-nothing behavior for composite mutations.
+- Completing a recurring task records the generated task's `recurrenceSourceId` and derives a stable next-occurrence task ID from the source ID. A completion transaction rechecks committed status and existing lineage before insertion, while storage enforces one generated child per source. Concurrent calls and retries therefore return the completed source without creating duplicate occurrences or duplicate success events.
+- Task create/complete/reorder events are emitted only after the containing storage transaction commits. Failed composite operations expose no success event.
 
 Validation notes:
 
 - Task `dueDate` accepts ISO datetimes or calendar-valid `YYYY-MM-DD` strings. Invalid date-only values such as impossible months or days are rejected before reaching storage.
+
+---
+
+### `import-execution.ts`
+
+**Path:** `src/core/import-execution.ts`
+**Purpose:** Validates an import, resolves or creates its projects/tags, inserts every task, and applies imported completion state in one synchronous storage transaction. Events are buffered until commit. On any write failure SQLite rolls back the SQL transaction and Markdown restores its transaction snapshot, so a retry begins from the unchanged pre-import state; compensating best-effort deletes are not used.
 
 ---
 

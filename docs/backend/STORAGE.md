@@ -19,7 +19,7 @@ Defined in `interface.ts`. All methods are synchronous (both backends return val
 
 | Type                | Key Fields                                                                                                                               |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `TaskRow`           | id, title, status (`"pending"` / `"completed"` / `"cancelled"`), priority, dueDate, parentId, sectionId, estimatedMinutes, actualMinutes |
+| `TaskRow`           | id, title, status (`"pending"` / `"completed"` / `"cancelled"`), priority, dueDate, recurrenceSourceId, parentId, sectionId, estimatedMinutes, actualMinutes |
 | `ProjectRow`        | id, name, color, icon, parentId, isFavorite, viewStyle (`"list"` / `"board"` / `"calendar"`), sortOrder, archived                        |
 | `TagRow`            | id, name, color                                                                                                                          |
 | `SectionRow`        | id, projectId, name, sortOrder, isCollapsed                                                                                              |
@@ -37,7 +37,7 @@ Defined in `interface.ts`. All methods are synchronous (both backends return val
 
 | Group              | Methods                                                                                                                                                                                         |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Tasks              | `listTasks`, `listTasksFiltered`, `listTasksByParent`, `getTask`, `insertTask`, `insertTaskWithId`, `updateTask`, `deleteTask`, `deleteManyTasks`, `updateManyTasks`, `listTasksDueForReminder` |
+| Tasks              | `listTasks`, `listTasksFiltered`, `listTasksByParent`, `getTask`, `getTaskByRecurrenceSourceId`, `insertTask`, `insertTaskWithId`, `updateTask`, `deleteTask`, `deleteManyTasks`, `updateManyTasks`, `listTasksDueForReminder` |
 | Task-Tag Relations | `getTaskTags`, `getTaskTagsByTaskIds`, `listAllTaskTags`, `insertTaskTag`, `deleteTaskTags`, `deleteManyTaskTags`                                                                               |
 | Projects           | `listProjects`, `getProject`, `getProjectByName`, `insertProject`, `updateProject`, `deleteProject`                                                                                             |
 | Tags               | `listTags`, `getTagByName`, `insertTag`, `deleteTag`                                                                                                                                            |
@@ -97,7 +97,7 @@ Key design decisions:
 - `markdown-utils.ts` handles YAML ↔ object conversion
 - Task move/rename writes are fail-safe: the new file is written first, and the old file is removed only after a successful write
 - Task/tag lookup helpers mirror the SQLite targeted-query surface so core services can keep the same optimized code paths across both backends
-- Duplicate task/project/tag IDs and dangling task-to-project, task-to-section, task-to-parent, or task-to-tag references are rejected during load/import instead of silently overwriting or dropping relationships
+- Duplicate task/project/tag IDs, duplicate non-null recurrence source identities, and dangling task-to-project, task-to-section, task-to-parent, or task-to-tag references are rejected during load/import instead of silently overwriting or dropping relationships
 - Metadata filenames for `_chat/<sessionId>.yaml` and `_task_meta/<taskId>.yaml` must be URL-safe ID segments; unsafe path segments are rejected before disk writes/deletes
 - Task comment and activity metadata writes verify that the task exists first; empty task metadata files are removed so deleted comments do not reappear after reload
 
@@ -116,6 +116,8 @@ Private Markdown transactions keep backup and marker state outside the vault's w
 Startup consults only this provenance-bound state. Predictable sibling names from older releases, including `<vault>.transaction-*`, `<vault>.rollback-*`, `<vault>.restore-*`, and `<vault>.failed-*`, are inert: Junban does not promote or clean them. After upgrading, inspect any such legacy siblings manually, compare them with the live vault, preserve anything needed, and remove them only when the live data is confirmed complete.
 
 For an authenticated private transaction, Junban copies the backup into an unguessable same-parent restore directory, moves the live vault to a separate unguessable failed-live path, and promotes the restore with a same-filesystem rename. Backup and restore copies preserve symlinks verbatim, including the exact text of relative targets. If promotion fails, Junban renames the original live tree back before reporting the failure. Recovery state is retained when safe restoration cannot complete; do not delete it until the live vault has been verified.
+
+Private transaction backup and restore copies reapply each copied directory/file mode on POSIX; this avoids Node `fs.cp` directory-mode widening from making a successfully rolled-back private vault unusable on deterministic retry.
 
 If an in-process operation fails and its rollback also fails, the `MarkdownBackend` instance is poisoned. The thrown `StorageError` retains both the original operation error and rollback error in an `AggregateError`, and every subsequent read or write is rejected. A successful reinitialization must first complete authenticated recovery before the instance can serve operations again; restarting creates the normal recovery boundary. This prevents a later write from being acknowledged against an index that startup recovery would discard.
 
@@ -141,4 +143,5 @@ If an in-process operation fails and its rollback also fails, the `MarkdownBacke
 
 - Browser/Tauri sql.js persistence now performs startup recovery for crash windows where `junban.db.tmp` or `junban.db.bak` exists or the final `junban.db` fails integrity validation. It validates candidates before promotion, quarantines an invalid final DB, restores a valid tmp/backup file when available, and refuses to start with an empty replacement when no valid candidate remains. Web migrations also detect missing expected indexes before journaling a legacy current-schema database as complete.
 - Markdown storage now persists project names on initial insert, rejects duplicate IDs and missing references during load/import, and task deletion recursively removes child tasks plus comments, activity, relations, and task/tag joins to match SQLite cascade behavior for supported fields. Private startup recovery accepts only exact, effective-user-owned transaction state from the private application-state directory; planted or legacy sibling artifacts are inert. Shared-vault interrupted transactions require non-destructive manual reconciliation.
-- Task create/update/batch-update and destructive task/project/tag deletes write through `runInTransaction()` so failed composite mutations cannot leave partially applied SQLite or Markdown state.
+- Task create/update/batch-update, completion cascades plus generated occurrences, restore, reorder, import, and destructive task/project/tag deletes write through `runInTransaction()` so failed composite mutations cannot leave partially applied SQLite or Markdown state. Events are buffered by core services until commit.
+- Automatically generated occurrences persist `recurrenceSourceId` in SQLite and Markdown frontmatter. SQLite has a partial unique index and Markdown validates its in-memory/on-load index, enforcing at most one generated task for each completed source occurrence.

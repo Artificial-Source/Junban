@@ -31,19 +31,21 @@ function copyMigrationsThrough0009(): string {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-migrations-"));
   fs.mkdirSync(path.join(tempDir, "meta"), { recursive: true });
   for (const entry of fs.readdirSync(migrationsFolder)) {
-    if (entry.startsWith("0010_")) continue;
+    if (entry.startsWith("0010_") || entry.startsWith("0011_")) continue;
     const source = path.join(migrationsFolder, entry);
     const dest = path.join(tempDir, entry);
     if (fs.statSync(source).isFile()) fs.copyFileSync(source, dest);
   }
   for (const entry of fs.readdirSync(path.join(migrationsFolder, "meta"))) {
-    if (entry.startsWith("0010_")) continue;
+    if (entry.startsWith("0010_") || entry.startsWith("0011_")) continue;
     if (entry === "_journal.json") {
       const journal = JSON.parse(
         fs.readFileSync(path.join(migrationsFolder, "meta", entry), "utf-8"),
       ) as { entries: Array<{ tag: string }> };
       journal.entries = journal.entries.filter(
-        (migration) => migration.tag !== "0010_equal_the_call",
+        (migration) =>
+          migration.tag !== "0010_equal_the_call" &&
+          migration.tag !== "0011_recurring_occurrence_identity",
       );
       fs.writeFileSync(path.join(tempDir, "meta", entry), JSON.stringify(journal, null, 2));
       continue;
@@ -69,6 +71,10 @@ describe("SQLite migrations", () => {
       expect(indexExists(sqlite, "idx_task_tags_tag_id")).toBe(true);
       expect(indexExists(sqlite, "idx_task_relations_related_task_id")).toBe(true);
       expect(indexExists(sqlite, "idx_task_templates_project_id")).toBe(true);
+      expect(indexExists(sqlite, "idx_tasks_recurrence_source_id")).toBe(true);
+      expect(
+        sqlite.prepare("SELECT recurrence_source_id FROM tasks LIMIT 1").columns()[0]?.name,
+      ).toBe("recurrence_source_id");
     } finally {
       sqlite.close();
     }
@@ -161,10 +167,13 @@ describe("SQLite migrations", () => {
       runMigrations(db);
 
       expect(
-        sqlite.prepare("SELECT project_id, section_id FROM tasks WHERE id = ?").get("task-1"),
+        sqlite
+          .prepare("SELECT project_id, section_id, recurrence_source_id FROM tasks WHERE id = ?")
+          .get("task-1"),
       ).toMatchObject({
         project_id: "project-1",
         section_id: "section-1",
+        recurrence_source_id: null,
       });
       expect(
         sqlite.prepare("SELECT parent_id FROM projects WHERE id = ?").get("project-child"),

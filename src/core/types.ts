@@ -64,6 +64,8 @@ export interface Task {
   completedAt: string | null;
   projectId: string | null;
   recurrence: string | null;
+  /** Internal lineage identity for an automatically generated occurrence. */
+  recurrenceSourceId?: string | null;
   parentId: string | null;
   remindAt: string | null;
   estimatedMinutes: number | null;
@@ -90,6 +92,7 @@ export const RestoreTaskInput = z.object({
   completedAt: z.string().datetime().nullable(),
   projectId: z.string().nullable(),
   recurrence: z.string().nullable(),
+  recurrenceSourceId: z.string().nullable().optional(),
   parentId: z.string().nullable(),
   remindAt: z.string().datetime().nullable(),
   estimatedMinutes: z.number().int().min(1).nullable(),

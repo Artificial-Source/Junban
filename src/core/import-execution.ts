@@ -1,35 +1,12 @@
 import { ImportedTaskInput, type ImportedTask, type ImportResult } from "./import.js";
-
-interface ImportTaskService {
-  create(input: {
-    title: string;
-    description?: string;
-    priority: number | null;
-    dueDate?: string;
-    dueTime: boolean;
-    projectId?: string;
-    recurrence?: string;
-    tags: string[];
-  }): Promise<{ id: string }>;
-  complete(id: string, options?: { createNextOccurrence?: boolean }): Promise<unknown>;
-  delete(id: string): Promise<unknown>;
-}
-
-interface ImportProjectService {
-  getByName(name: string): Promise<{ id: string } | null>;
-  create(name: string): Promise<{ id: string }>;
-  delete(id: string): Promise<boolean>;
-}
-
-interface ImportTagService {
-  getByName(name: string): Promise<{ id: string } | null>;
-  delete(id: string): Promise<boolean>;
-}
+import type { EventBus } from "./event-bus.js";
+import type { Task } from "./types.js";
+import type { IStorage, ProjectRow, TagRow, TaskRow } from "../storage/interface.js";
+import { generateId } from "../utils/ids.js";
 
 export interface ImportExecutionServices {
-  taskService: ImportTaskService;
-  projectService: ImportProjectService;
-  tagService?: ImportTagService;
+  storage: IStorage;
+  eventBus?: EventBus;
 }
 
 function messageForError(err: unknown): string {
@@ -41,12 +18,11 @@ function normalizeTagName(name: string): string {
 }
 
 /**
- * Execute imports with rollback safety.
+ * Execute an import as one storage transaction.
  *
- * Behavior:
- * - all imported tasks are created/updated as one logical unit
- * - on the first failure, previously created tasks/projects in this run are rolled back
- * - result is either full success or failure with `imported: 0`
+ * IDs are allocated inside the transaction and events are buffered until commit.
+ * A failure therefore leaves no imported tasks/projects/tags and exposes no
+ * successful task event. Retrying a failed import starts from the same state.
  */
 export async function importTasksWithRollback(
   services: ImportExecutionServices,
@@ -62,99 +38,108 @@ export async function importTasksWithRollback(
     };
   }
 
-  const createdTaskIds: string[] = [];
-  const createdProjectIds: string[] = [];
-  const projectIdByName = new Map<string, string>();
-  const tagNamesCreatedByImport = new Set<string>();
-
-  if (services.tagService) {
-    const candidateTagNames = new Set<string>();
-    for (const task of parsedImportedTasks.data) {
-      for (const tagName of task.tagNames) {
-        const normalized = normalizeTagName(tagName);
-        if (normalized) candidateTagNames.add(normalized);
-      }
-    }
-    for (const tagName of candidateTagNames) {
-      const existing = await services.tagService.getByName(tagName);
-      if (!existing) tagNamesCreatedByImport.add(tagName);
-    }
-  }
-
+  const events: Array<{ type: "create" | "complete"; task: Task }> = [];
   try {
-    for (const t of parsedImportedTasks.data) {
-      let projectId: string | undefined;
+    services.storage.runInTransaction(() => {
+      const projectIdByName = new Map<string, string>();
+      const tagByName = new Map<string, TagRow>();
 
-      if (t.projectName) {
-        const cached = projectIdByName.get(t.projectName);
-        if (cached) {
-          projectId = cached;
-        } else {
-          const existing = await services.projectService.getByName(t.projectName);
-          if (existing) {
-            projectId = existing.id;
-          } else {
-            const created = await services.projectService.create(t.projectName);
-            projectId = created.id;
-            createdProjectIds.push(created.id);
+      for (const imported of parsedImportedTasks.data) {
+        let projectId: string | null = null;
+        if (imported.projectName) {
+          projectId = projectIdByName.get(imported.projectName) ?? null;
+          if (!projectId) {
+            const existing = services.storage.getProjectByName(imported.projectName)[0];
+            if (existing) {
+              projectId = existing.id;
+            } else {
+              const project: ProjectRow = {
+                id: generateId(),
+                name: imported.projectName,
+                color: "#3b82f6",
+                icon: null,
+                parentId: null,
+                isFavorite: false,
+                viewStyle: "list",
+                sortOrder: 0,
+                archived: false,
+                createdAt: new Date().toISOString(),
+              };
+              services.storage.insertProject(project);
+              projectId = project.id;
+            }
+            projectIdByName.set(imported.projectName, projectId);
           }
-          projectIdByName.set(t.projectName, projectId);
+        }
+
+        const tags: TagRow[] = [];
+        const seenTagNames = new Set<string>();
+        for (const rawName of imported.tagNames) {
+          const name = normalizeTagName(rawName);
+          if (!name || seenTagNames.has(name)) continue;
+          seenTagNames.add(name);
+
+          let tag = tagByName.get(name) ?? services.storage.getTagByName(name)[0];
+          if (!tag) {
+            tag = { id: generateId(), name, color: "#6b7280" };
+            services.storage.insertTag(tag);
+          }
+          tagByName.set(name, tag);
+          tags.push(tag);
+        }
+
+        const now = new Date().toISOString();
+        const row: TaskRow = {
+          id: generateId(),
+          title: imported.title,
+          description: imported.description,
+          status: "pending",
+          priority: imported.priority,
+          dueDate: imported.dueDate,
+          dueTime: imported.dueTime,
+          completedAt: null,
+          projectId,
+          recurrence: imported.recurrence,
+          recurrenceSourceId: null,
+          parentId: null,
+          remindAt: null,
+          estimatedMinutes: null,
+          actualMinutes: null,
+          deadline: null,
+          isSomeday: false,
+          sectionId: null,
+          dreadLevel: null,
+          sortOrder: 0,
+          createdAt: now,
+          updatedAt: now,
+        };
+        services.storage.insertTask(row);
+        for (const tag of tags) services.storage.insertTaskTag(row.id, tag.id);
+
+        events.push({ type: "create", task: { ...row, tags } });
+        if (imported.status === "completed") {
+          const completedAt = new Date().toISOString();
+          services.storage.updateTask(row.id, {
+            status: "completed",
+            completedAt,
+            updatedAt: completedAt,
+          });
+          events.push({
+            type: "complete",
+            task: { ...row, status: "completed", completedAt, updatedAt: completedAt, tags },
+          });
         }
       }
-
-      const task = await services.taskService.create({
-        title: t.title,
-        description: t.description ?? undefined,
-        priority: t.priority,
-        dueDate: t.dueDate ?? undefined,
-        dueTime: t.dueTime,
-        projectId,
-        recurrence: t.recurrence ?? undefined,
-        tags: t.tagNames,
-      });
-      createdTaskIds.push(task.id);
-
-      if (t.status === "completed") {
-        await services.taskService.complete(task.id, { createNextOccurrence: false });
-      }
-    }
-
-    return { imported: importedTasks.length, errors: [] };
+    });
   } catch (err) {
-    const rollbackErrors: string[] = [];
-
-    for (const taskId of createdTaskIds.reverse()) {
-      try {
-        await services.taskService.delete(taskId);
-      } catch (rollbackErr) {
-        rollbackErrors.push(`Failed to rollback task ${taskId}: ${messageForError(rollbackErr)}`);
-      }
-    }
-
-    for (const projectId of createdProjectIds.reverse()) {
-      try {
-        await services.projectService.delete(projectId);
-      } catch (rollbackErr) {
-        rollbackErrors.push(
-          `Failed to rollback project ${projectId}: ${messageForError(rollbackErr)}`,
-        );
-      }
-    }
-
-    if (services.tagService) {
-      for (const tagName of Array.from(tagNamesCreatedByImport).reverse()) {
-        try {
-          const tag = await services.tagService.getByName(tagName);
-          if (tag) await services.tagService.delete(tag.id);
-        } catch (rollbackErr) {
-          rollbackErrors.push(`Failed to rollback tag ${tagName}: ${messageForError(rollbackErr)}`);
-        }
-      }
-    }
-
     return {
       imported: 0,
-      errors: [`Import aborted and rolled back: ${messageForError(err)}`, ...rollbackErrors],
+      errors: [`Import aborted and rolled back: ${messageForError(err)}`],
     };
   }
+
+  for (const event of events) {
+    services.eventBus?.emit(event.type === "create" ? "task:create" : "task:complete", event.task);
+  }
+  return { imported: parsedImportedTasks.data.length, errors: [] };
 }

@@ -9,6 +9,7 @@ import m0007 from "./migrations/0007_cold_living_mummy.sql?raw";
 import m0008 from "./migrations/0008_sparkling_micromacro.sql?raw";
 import m0009 from "./migrations/0009_damp_retro_girl.sql?raw";
 import m0010 from "./migrations/0010_equal_the_call.sql?raw";
+import m0011 from "./migrations/0011_recurring_occurrence_identity.sql?raw";
 import type { Database } from "sql.js";
 import { assertSqliteForeignKeys, assertSqliteHealth } from "./sqlite-health.js";
 
@@ -109,6 +110,13 @@ const migrations: Migration[] = [
       indexExists(sqlite, "idx_tasks_due_date") &&
       foreignKeyOnDelete(sqlite, "projects", "parent_id") === "SET NULL" &&
       foreignKeyOnDelete(sqlite, "tasks", "section_id") === "SET NULL",
+  },
+  {
+    id: "0011_recurring_occurrence_identity",
+    sql: m0011,
+    isApplied: (sqlite) =>
+      columnExists(sqlite, "tasks", "recurrence_source_id") &&
+      indexExists(sqlite, "idx_tasks_recurrence_source_id"),
   },
 ];
 

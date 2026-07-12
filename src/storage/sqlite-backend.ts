@@ -35,6 +35,7 @@ interface StorageQueries {
   listTasksFiltered(filter: TaskStorageFilter): TaskRow[];
   listTasksByParent(parentId: string): TaskRow[];
   getTask(id: string): TaskRow[];
+  getTaskByRecurrenceSourceId(sourceId: string): TaskRow[];
   insertTask(task: TaskRow): MutationResult;
   insertTaskWithId(task: TaskRow): MutationResult;
   updateTask(id: string, data: Partial<TaskRow>): MutationResult;
@@ -167,6 +168,10 @@ export class SQLiteBackend implements IStorage {
 
   getTask(id: string): TaskRow[] {
     return this.q.getTask(id);
+  }
+
+  getTaskByRecurrenceSourceId(sourceId: string): TaskRow[] {
+    return this.q.getTaskByRecurrenceSourceId(sourceId);
   }
 
   insertTask(task: TaskRow): MutationResult {

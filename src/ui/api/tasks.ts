@@ -220,11 +220,7 @@ export async function importTasks(tasks: ImportedTask[]): Promise<ImportResult> 
   if (useDirectServices()) {
     const svc = await getServices();
     const result = await importTasksWithRollback(
-      {
-        taskService: svc.taskService,
-        projectService: svc.projectService,
-        tagService: svc.tagService,
-      },
+      { storage: svc.storage, eventBus: svc.eventBus },
       tasks,
     );
 

@@ -64,9 +64,24 @@ export function getTask(idx: MarkdownIndexes, id: string): TaskRow[] {
   return entry ? [entry.row] : [];
 }
 
+export function getTaskByRecurrenceSourceId(idx: MarkdownIndexes, sourceId: string): TaskRow[] {
+  for (const entry of idx.taskIndex.values()) {
+    if (entry.row.recurrenceSourceId === sourceId) return [entry.row];
+  }
+  return [];
+}
+
 export function insertTask(idx: MarkdownIndexes, task: TaskRow): MutationResult {
   if (idx.taskIndex.has(task.id)) {
     throw new StorageError(`Task "${task.id}" already exists`);
+  }
+  if (
+    task.recurrenceSourceId &&
+    getTaskByRecurrenceSourceId(idx, task.recurrenceSourceId).length > 0
+  ) {
+    throw new StorageError(
+      `Recurring occurrence for task "${task.recurrenceSourceId}" already exists`,
+    );
   }
 
   validateTaskReferences(idx, task);
@@ -103,6 +118,14 @@ export function updateTask(
 
   const oldRow = entry.row;
   const newRow = { ...oldRow, ...data };
+  if (newRow.recurrenceSourceId) {
+    const existing = getTaskByRecurrenceSourceId(idx, newRow.recurrenceSourceId)[0];
+    if (existing && existing.id !== id) {
+      throw new StorageError(
+        `Recurring occurrence for task "${newRow.recurrenceSourceId}" already exists`,
+      );
+    }
+  }
   validateTaskReferences(idx, newRow);
   let newDescription = entry.description;
   if ("description" in data) {

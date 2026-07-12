@@ -28,6 +28,7 @@ Defined in `src/db/schema.ts` using Drizzle ORM. Fourteen tables:
 | `completed_at`      | TEXT              | nullable, ISO 8601                                             |
 | `project_id`        | TEXT              | FK -> projects.id, ON DELETE SET NULL                          |
 | `recurrence`        | TEXT              | nullable                                                       |
+| `recurrence_source_id` | TEXT           | nullable, unique when non-null; generated occurrence lineage   |
 | `parent_id`         | TEXT              | FK -> tasks.id (self-ref), ON DELETE CASCADE                   |
 | `remind_at`         | TEXT              | nullable, ISO 8601                                             |
 | `sort_order`        | INTEGER           | NOT NULL, default 0                                            |
@@ -373,3 +374,8 @@ The web migrator also recognizes legacy current-schema databases and journals th
 - Migration `0010_equal_the_call` rebuilds the affected SQLite tables to correct foreign-key actions that SQLite cannot alter in place. The Node migration wrapper first blocks databases that already have foreign-key violations, then disables foreign-key enforcement before Drizzle's transaction and re-enables/checks it afterward so populated child tables are not cascaded during table rebuilds. `projects.parent_id` and `tasks.section_id` now migrate to `ON DELETE SET NULL` parity with `src/db/schema.ts`.
 - The same migration adds targeted indexes for task list/reminder hot paths, section lookups, comments, activity, chat sessions, tag reverse lookups, relation reverse lookups, and task-template project lookups.
 - `runWebMigrations()` imports the same migration, wraps migration statements in a transaction, and verifies full index/FK parity for sql.js databases rather than relying only on table/column presence.
+- Migration `0011_recurring_occurrence_identity` additively appends nullable `tasks.recurrence_source_id` and a partial unique index over non-null values. Existing rows remain byte-for-byte logical equivalents with `NULL` lineage; there is no backfill or task-table rebuild.
+
+### 0011 rollout and rollback
+
+Back up `junban.db` together with any active `-wal`/`-shm` state using the normal stopped-application backup procedure before upgrading. The migration is transactional in both Node/Drizzle and sql.js paths. If migration fails, keep the pre-upgrade database and restore that backup rather than manually editing the migration journals. Rolling application code back after a successful migration is safe because older code ignores the additive nullable column/index; removing them is unnecessary and SQLite cannot drop the column safely on older versions without a table rebuild. Do not edit existing task rows to synthesize lineage during rollout.

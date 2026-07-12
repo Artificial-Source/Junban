@@ -60,7 +60,7 @@ The work is accepted only when all of the following are true:
 - [x] Record fresh quality, coverage, performance, bundle, CLI, Linux desktop, audit, and test baselines.
 - [x] Complete independent architecture, security, frontend, tooling, and documentation reconnaissance.
 - [x] Obtain repository-owner confirmation, preserve Remote Server work in baseline commit `5f971c3`, seed `findings.md`, and characterize the 49 full-E2E failures.
-- [ ] Milestone 1 — deterministic quality baseline and release-blocker characterization.
+- [x] Milestone 1 — deterministic full E2E, packaged direct-runtime characterization, accessibility regression gate, and reviewed baseline fixes.
 - [ ] Milestone 2 — security, privacy, and release trust hardening.
 - [ ] Milestone 3 — runtime lifecycle, persistence, concurrency, and contract correctness.
 - [ ] Milestone 4 — durable reminders and native notifications.
@@ -77,6 +77,8 @@ The work is accepted only when all of the following are true:
 - Browser interactions are already fast; distribution weight, direct-mode durability, and native background behavior are higher-value performance work than speculative render rewrites.
 - The release workflow is broad and cross-platform, but automatic publication, mutable action tags, and absent checksums/provenance weaken its trust story.
 - Existing documentation is mature but some “9+” historical claims are not supported by current native notification and full-suite evidence.
+- Fresh frozen installation reconciled substantial local `node_modules` drift and again required rebuilding `better-sqlite3`; clean-install ABI diagnostics remain DX-001.
+- Executable `src/server.ts` process handlers have intermittently terminated combined Vitest workers even though separate projects and repeated standalone `pnpm check` pass. This is tracked as TEST-004 for the Milestone 3 app/process separation.
 
 ## Decision Log with alternatives compared
 
@@ -166,7 +168,7 @@ Completed evidence: repository-owner authorization; baseline commit `5f971c3`; `
 
 Exit: `pnpm check`, full Playwright, and the direct-mode characterization suite provide a trustworthy baseline.
 
-Milestone 1A evidence: shared authenticated/loopback-only E2E reset parity; native built-in staging and failed-approval rollback tests; 82/82 focused Playwright tests; project-navigation flake repeated 5/5; full Playwright 197/197 with retries disabled; smoke 15/15; and `pnpm check` with 265 files/2,976 tests. Direct-mode and accessibility characterization remain before Milestone 1 is complete.
+Completed evidence: shared authenticated/loopback-only E2E reset parity; native built-in staging; guarded approval/revoke/uninstall transitions; full Playwright 199/199 with retries disabled; smoke 17/17; `pnpm check` with 268 files/2,993 tests; packaged direct-runtime persistence/restart through real `createWebDb`; serialized dirty-retry writes and teardown; exact-fingerprint axe scans for Inbox/app shell/Settings; retained CI HTML/JSON evidence; production build; and independent security, architecture, correctness, and accessibility review fixes.
 
 ### Milestone 2 — Security, privacy, and release trust
 

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   clearDiagnosticsForTests,
   getDiagnosticsSnapshot,
@@ -52,9 +52,47 @@ describe("diagnostics persistence", () => {
       message: "Recovered from rollback artifact",
       level: "warn",
     });
+    if (process.platform !== "win32") {
+      expect(fs.statSync(diagnosticsPath).mode & 0o777).toBe(0o600);
+    }
 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
+
+  it("repairs an existing diagnostics file before rewriting it", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-diagnostics-test-"));
+    const diagnosticsPath = path.join(tmpDir, "diagnostics.json");
+    process.env.JUNBAN_DIAGNOSTICS_PATH = diagnosticsPath;
+    fs.writeFileSync(diagnosticsPath, JSON.stringify({ events: [] }), { mode: 0o644 });
+
+    recordDiagnostic("privacy", "Repair diagnostic permissions");
+
+    if (process.platform !== "win32") {
+      expect(fs.statSync(diagnosticsPath).mode & 0o777).toBe(0o600);
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "refuses a symlink diagnostics path and reports an actionable warning",
+    () => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-diagnostics-test-"));
+      const targetPath = path.join(tmpDir, "external.json");
+      const diagnosticsPath = path.join(tmpDir, "diagnostics.json");
+      process.env.JUNBAN_DIAGNOSTICS_PATH = diagnosticsPath;
+      fs.writeFileSync(targetPath, "external", { mode: 0o644 });
+      fs.symlinkSync(targetPath, diagnosticsPath);
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+      recordDiagnostic("privacy", "Do not follow diagnostics link");
+
+      expect(fs.readFileSync(targetPath, "utf8")).toBe("external");
+      expect(fs.statSync(targetPath).mode & 0o777).toBe(0o644);
+      expect(errorSpy).toHaveBeenCalledWith(expect.stringMatching(/symbolic link/i));
+      errorSpy.mockRestore();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    },
+  );
 
   it("loads persisted diagnostics into a fresh in-memory snapshot", () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-diagnostics-test-"));

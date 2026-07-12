@@ -85,27 +85,24 @@ async function getNodeProtectedSeed(): Promise<Uint8Array> {
 
   if (!nodeSeedPromise) {
     nodeSeedPromise = (async () => {
-      const fs = await import("node:fs/promises");
       const path = await import("node:path");
       const crypto = await import("node:crypto");
+      const {
+        ensurePrivateDirectorySync,
+        readPrivateFileSync,
+        repairPrivateFileSync,
+        writePrivateFileSync,
+      } = await import("./private-fs.js");
       const keyPath = await getDefaultNodeKeyPath();
 
-      try {
-        const raw = (await fs.readFile(keyPath, "utf-8")).trim();
+      ensurePrivateDirectorySync(path.dirname(keyPath));
+      if (repairPrivateFileSync(keyPath, { allowMissing: true })) {
+        const raw = String(readPrivateFileSync(keyPath, "utf-8")).trim();
         if (raw) return base64Decode(raw);
-      } catch (err) {
-        const code = (err as NodeJS.ErrnoException).code;
-        if (code !== "ENOENT") throw err;
       }
 
       const key = crypto.randomBytes(KEY_LENGTH);
-      await fs.mkdir(path.dirname(keyPath), { recursive: true, mode: 0o700 });
-      await fs.writeFile(keyPath, key.toString("base64"), { encoding: "utf-8", mode: 0o600 });
-      try {
-        await fs.chmod(keyPath, 0o600);
-      } catch {
-        // Best-effort on filesystems that do not expose POSIX modes.
-      }
+      writePrivateFileSync(keyPath, key.toString("base64"), { encoding: "utf-8" });
       return new Uint8Array(key);
     })();
   }

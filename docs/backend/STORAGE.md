@@ -35,23 +35,23 @@ Defined in `interface.ts`. All methods are synchronous (both backends return val
 
 ### Method Groups
 
-| Group              | Methods                                                                                                                                                                    |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Group              | Methods                                                                                                                                                                                         |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Tasks              | `listTasks`, `listTasksFiltered`, `listTasksByParent`, `getTask`, `insertTask`, `insertTaskWithId`, `updateTask`, `deleteTask`, `deleteManyTasks`, `updateManyTasks`, `listTasksDueForReminder` |
-| Task-Tag Relations | `getTaskTags`, `getTaskTagsByTaskIds`, `listAllTaskTags`, `insertTaskTag`, `deleteTaskTags`, `deleteManyTaskTags`                                                          |
-| Projects           | `listProjects`, `getProject`, `getProjectByName`, `insertProject`, `updateProject`, `deleteProject`                                                                        |
-| Tags               | `listTags`, `getTagByName`, `insertTag`, `deleteTag`                                                                                                                       |
-| Sections           | `listSections`, `getSection`, `insertSection`, `updateSection`, `deleteSection`                                                                                            |
-| Task Comments      | `listTaskComments`, `insertTaskComment`, `updateTaskComment`, `deleteTaskComment`                                                                                          |
-| Task Activity      | `listTaskActivity`, `insertTaskActivity`                                                                                                                                   |
-| Task Relations     | `listTaskRelations`, `getTaskRelations`, `insertTaskRelation`, `deleteTaskRelation`, `deleteAllTaskRelations`                                                              |
-| Daily Stats        | `getDailyStat`, `upsertDailyStat`, `listDailyStats`                                                                                                                        |
-| Templates          | `listTemplates`, `getTemplate`, `insertTemplate`, `updateTemplate`, `deleteTemplate`                                                                                       |
-| Chat               | `listChatMessages`, `insertChatMessage`, `deleteChatSession`, `getLatestSessionId`, `listChatSessions`, `renameChatSession`                                                |
-| Plugin Settings    | `loadPluginSettings`, `savePluginSettings`                                                                                                                                 |
-| Plugin Permissions | `getPluginPermissions`, `setPluginPermissions`, `deletePluginPermissions`                                                                                                  |
-| App Settings       | `getAppSetting`, `setAppSetting`, `deleteAppSetting`                                                                                                                       |
-| Transactions       | `runInTransaction`                                                                                                                                                         |
+| Task-Tag Relations | `getTaskTags`, `getTaskTagsByTaskIds`, `listAllTaskTags`, `insertTaskTag`, `deleteTaskTags`, `deleteManyTaskTags`                                                                               |
+| Projects           | `listProjects`, `getProject`, `getProjectByName`, `insertProject`, `updateProject`, `deleteProject`                                                                                             |
+| Tags               | `listTags`, `getTagByName`, `insertTag`, `deleteTag`                                                                                                                                            |
+| Sections           | `listSections`, `getSection`, `insertSection`, `updateSection`, `deleteSection`                                                                                                                 |
+| Task Comments      | `listTaskComments`, `insertTaskComment`, `updateTaskComment`, `deleteTaskComment`                                                                                                               |
+| Task Activity      | `listTaskActivity`, `insertTaskActivity`                                                                                                                                                        |
+| Task Relations     | `listTaskRelations`, `getTaskRelations`, `insertTaskRelation`, `deleteTaskRelation`, `deleteAllTaskRelations`                                                                                   |
+| Daily Stats        | `getDailyStat`, `upsertDailyStat`, `listDailyStats`                                                                                                                                             |
+| Templates          | `listTemplates`, `getTemplate`, `insertTemplate`, `updateTemplate`, `deleteTemplate`                                                                                                            |
+| Chat               | `listChatMessages`, `insertChatMessage`, `deleteChatSession`, `getLatestSessionId`, `listChatSessions`, `renameChatSession`                                                                     |
+| Plugin Settings    | `loadPluginSettings`, `savePluginSettings`                                                                                                                                                      |
+| Plugin Permissions | `getPluginPermissions`, `setPluginPermissions`, `deletePluginPermissions`                                                                                                                       |
+| App Settings       | `getAppSetting`, `setAppSetting`, `deleteAppSetting`                                                                                                                                            |
+| Transactions       | `runInTransaction`                                                                                                                                                                              |
 
 ## SQLite Backend
 
@@ -100,6 +100,14 @@ Key design decisions:
 - Duplicate task/project/tag IDs and dangling task-to-project, task-to-section, task-to-parent, or task-to-tag references are rejected during load/import instead of silently overwriting or dropping relationships
 - Metadata filenames for `_chat/<sessionId>.yaml` and `_task_meta/<taskId>.yaml` must be URL-safe ID segments; unsafe path segments are rejected before disk writes/deletes
 - Task comment and activity metadata writes verify that the task exists first; empty task metadata files are removed so deleted comments do not reappear after reload
+
+### Local file privacy and shared vaults
+
+Node server, CLI, and MCP Markdown storage defaults to private local permissions. On POSIX, Junban creates owned storage directories as `0700` and files as `0600`, and repairs recognized Junban-owned directories/task/metadata files on startup and write. Sensitive paths that are symlinks are rejected rather than followed. Unrecognized files in a user-selected vault are not chmodded.
+
+Private modes make a Markdown vault portable between Junban and single-user editors, but not automatically readable by another OS account or group. For an intentionally shared vault, set `JUNBAN_MARKDOWN_PRIVATE=false` and manage the vault's group permissions, ACLs, and umask outside Junban. With that override, Junban still rejects symlinked owned paths but preserves umask-defined modes rather than forcing `0700`/`0600`. Task data remains plaintext in either mode.
+
+Windows does not implement POSIX mode/ownership semantics through Node's `chmod` APIs. Junban validates path types and rejects detected symlinks, while file ACLs continue to inherit from the selected directory and remain OS-managed; place the vault in a Windows profile directory with appropriate ACLs.
 
 ## Backend Selection
 

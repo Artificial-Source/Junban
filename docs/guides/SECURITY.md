@@ -168,6 +168,12 @@ Task data is stored unencrypted in local files. AI provider secrets are encrypte
 - **Pro**: No risk of losing data due to a forgotten encryption key
 - **Con**: Anyone with filesystem access can read task data
 
+Node server/CLI/MCP storage adds a local privacy boundary around that plaintext. On POSIX, Junban-owned SQLite/Markdown/support directories default to `0700`; databases, WAL/SHM sidecars, Markdown task/metadata files, diagnostics, generated Remote Server env files, and generated secret-key files default to `0600`. Existing recognized owned paths are repaired on startup/write. Final-path symlinks are rejected, and permission failures on existing user-selected data report a corrective error without deleting the data. A new sensitive path is not populated if it cannot be prepared privately.
+
+`JUNBAN_MARKDOWN_PRIVATE=false` is an explicit portability override for a deliberately shared Markdown vault. It leaves directory/file modes to the caller's umask/ACL policy; data remains unencrypted and the operator is responsible for group access. Junban does not chmod unrelated files in the vault.
+
+On Windows, Node's mode flags do not configure NTFS ACLs beyond limited read-only behavior. Junban does not shell out or add a platform ACL dependency: it performs Node-supported path/type checks, rejects detected symlinks, and relies on inherited OS ACLs. Use a per-user storage directory and tighten its ACL with normal Windows administration when required.
+
 For users who need encryption at rest, we recommend:
 
 - Full-disk encryption (FileVault, BitLocker, LUKS)

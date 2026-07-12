@@ -3,6 +3,10 @@ import Database from "better-sqlite3";
 import { drizzle, type BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import * as schema from "./schema.js";
 import { createLogger } from "../utils/logger.js";
+import {
+  preparePrivateSqlitePathSync,
+  repairPrivateSqliteSidecarsSync,
+} from "../utils/private-fs.js";
 
 const logger = createLogger("db");
 
@@ -18,7 +22,11 @@ function normalizeDbPath(dbPath: string): string {
 function closeCurrentConnection(): void {
   if (!sqlite) return;
   try {
-    sqlite.close();
+    try {
+      if (activeDbKey) repairPrivateSqliteSidecarsSync(activeDbKey);
+    } finally {
+      sqlite.close();
+    }
   } finally {
     sqlite = null;
     db = null;
@@ -42,10 +50,18 @@ export function getDb(dbPath: string): BetterSQLite3Database<typeof schema> {
   }
 
   logger.debug("Opening SQLite database", { path: dbPath });
-  sqlite = new Database(dbPath);
-  sqlite.pragma("journal_mode = WAL");
-  sqlite.pragma("foreign_keys = ON");
-  db = drizzle(sqlite, { schema });
+  preparePrivateSqlitePathSync(dbKey);
+  const nextSqlite = new Database(dbKey);
+  try {
+    nextSqlite.pragma("journal_mode = WAL");
+    nextSqlite.pragma("foreign_keys = ON");
+    repairPrivateSqliteSidecarsSync(dbKey);
+  } catch (error) {
+    nextSqlite.close();
+    throw error;
+  }
+  sqlite = nextSqlite;
+  db = drizzle(nextSqlite, { schema });
   activeDbKey = dbKey;
   logger.debug("Database pragmas configured (WAL, FK)");
 

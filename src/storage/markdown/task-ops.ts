@@ -7,6 +7,7 @@ import type { TaskStorageFilter } from "../interface.js";
 import { persistTaskMeta, persistTaskRelations } from "./persistence.js";
 import { OK, NOOP } from "./types.js";
 import type { TaskTagJoin } from "../interface.js";
+import { ensureMarkdownDirectory, writeMarkdownFile } from "./private-persistence.js";
 
 // ── Helpers ──
 
@@ -37,7 +38,7 @@ export function rewriteTaskFile(idx: MarkdownIndexes, taskId: string): void {
   const tagNames = getTagNamesForTask(idx, taskId);
   const content = serializeTaskFile(entry.row, entry.row.title, entry.description, tagNames);
   try {
-    fs.writeFileSync(entry.filePath, content, "utf-8");
+    writeMarkdownFile(idx, entry.filePath, content);
   } catch (err) {
     throw new StorageError(`write ${entry.filePath}`, err instanceof Error ? err : undefined);
   }
@@ -79,7 +80,7 @@ export function insertTask(idx: MarkdownIndexes, task: TaskRow): MutationResult 
   const tagNames = getTagNamesForTask(idx, task.id);
   const content = serializeTaskFile(task, task.title, description, tagNames);
   try {
-    fs.writeFileSync(filePath, content, "utf-8");
+    writeMarkdownFile(idx, filePath, content);
   } catch (err) {
     throw new StorageError(`write ${filePath}`, err instanceof Error ? err : undefined);
   }
@@ -125,8 +126,8 @@ export function updateTask(
   const tagNames = getTagNamesForTask(idx, id);
   const content = serializeTaskFile(newRow, newRow.title, newDescription, tagNames);
   try {
-    fs.mkdirSync(path.dirname(newFilePath), { recursive: true });
-    fs.writeFileSync(newFilePath, content, "utf-8");
+    ensureMarkdownDirectory(idx, path.dirname(newFilePath));
+    writeMarkdownFile(idx, newFilePath, content);
   } catch (err) {
     throw new StorageError(`write ${newFilePath}`, err instanceof Error ? err : undefined);
   }

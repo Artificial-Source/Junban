@@ -3,6 +3,7 @@ import path from "node:path";
 import YAML from "yaml";
 import { StorageError } from "../../core/errors.js";
 import { safeMetadataPath } from "./path-safety.js";
+import { writeMarkdownFile } from "./private-persistence.js";
 import type {
   TagRow,
   TemplateRow,
@@ -95,7 +96,7 @@ export function savePluginSettings(idx: MarkdownIndexes, pluginId: string, setti
 
   const filePath = path.join(idx.basePath, "_plugins", `${pluginId}.yaml`);
   try {
-    fs.writeFileSync(filePath, YAML.stringify({ settings, updatedAt: now }), "utf-8");
+    writeMarkdownFile(idx, filePath, YAML.stringify({ settings, updatedAt: now }));
   } catch (err) {
     throw new StorageError(`write ${filePath}`, err instanceof Error ? err : undefined);
   }

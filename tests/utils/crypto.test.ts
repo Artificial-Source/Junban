@@ -80,9 +80,44 @@ describe("crypto", () => {
 
       expect(encrypted.startsWith("enc:v2:")).toBe(true);
       expect(fs.existsSync(keyPath)).toBe(true);
-      expect(fs.statSync(keyPath).mode & 0o777).toBe(0o600);
+      if (process.platform !== "win32") {
+        expect(fs.statSync(keyPath).mode & 0o777).toBe(0o600);
+      }
       expect(await decryptValue(encrypted)).toBe("file-protected-secret");
+      fs.rmSync(tempDir, { recursive: true, force: true });
     });
+
+    it("repairs an existing protected key file before using it", async () => {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-crypto-"));
+      const keyPath = path.join(tempDir, "secret.key");
+      fs.writeFileSync(keyPath, Buffer.alloc(32, 7).toString("base64"), { mode: 0o644 });
+      process.env.JUNBAN_SECRET_KEY_FILE = keyPath;
+      resetCryptoKeyCacheForTests();
+
+      await encryptValue("existing-key-secret");
+
+      if (process.platform !== "win32") {
+        expect(fs.statSync(keyPath).mode & 0o777).toBe(0o600);
+      }
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    });
+
+    it.skipIf(process.platform === "win32")(
+      "rejects a symlink protected key without changing its target",
+      async () => {
+        const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-crypto-"));
+        const externalPath = path.join(tempDir, "external.key");
+        const keyPath = path.join(tempDir, "secret.key");
+        fs.writeFileSync(externalPath, Buffer.alloc(32, 9).toString("base64"), { mode: 0o644 });
+        fs.symlinkSync(externalPath, keyPath);
+        process.env.JUNBAN_SECRET_KEY_FILE = keyPath;
+        resetCryptoKeyCacheForTests();
+
+        await expect(encryptValue("linked-key-secret")).rejects.toThrow(/symbolic link/i);
+        expect(fs.statSync(externalPath).mode & 0o777).toBe(0o644);
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      },
+    );
 
     it("produces different ciphertexts for the same plaintext (random IV)", async () => {
       const plaintext = "same-key-different-encryption";

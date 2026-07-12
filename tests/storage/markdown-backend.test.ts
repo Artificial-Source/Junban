@@ -102,18 +102,89 @@ describe("MarkdownBackend", () => {
     it("does not error on re-initialization", () => {
       expect(() => backend.initialize()).not.toThrow();
     });
+
+    it("repairs existing Junban-owned directories and recognized files", () => {
+      backend.insertTask(makeTask());
+      const inboxPath = path.join(tmpDir, "inbox");
+      const taskPath = path.join(
+        inboxPath,
+        fs.readdirSync(inboxPath).find((name) => name.endsWith(".md"))!,
+      );
+      if (process.platform !== "win32") {
+        fs.chmodSync(tmpDir, 0o755);
+        fs.chmodSync(inboxPath, 0o755);
+        fs.chmodSync(taskPath, 0o644);
+      }
+
+      new MarkdownBackend(tmpDir).initialize();
+
+      if (process.platform !== "win32") {
+        expect(fs.statSync(tmpDir).mode & 0o777).toBe(0o700);
+        expect(fs.statSync(inboxPath).mode & 0o777).toBe(0o700);
+        expect(fs.statSync(taskPath).mode & 0o777).toBe(0o600);
+      }
+    });
+
+    it.skipIf(process.platform === "win32")(
+      "keeps umask-defined modes when private Markdown permissions are explicitly disabled",
+      () => {
+        const sharedPath = path.join(tmpDir, "shared-vault");
+        const oldUmask = process.umask(0o022);
+        try {
+          const sharedBackend = new MarkdownBackend(sharedPath, false);
+          sharedBackend.initialize();
+          sharedBackend.insertTask(makeTask());
+        } finally {
+          process.umask(oldUmask);
+        }
+
+        const taskPath = path.join(
+          sharedPath,
+          "inbox",
+          fs.readdirSync(path.join(sharedPath, "inbox")).find((name) => name.endsWith(".md"))!,
+        );
+        expect(fs.statSync(sharedPath).mode & 0o777).toBe(0o755);
+        expect(fs.statSync(taskPath).mode & 0o777).toBe(0o644);
+      },
+    );
+
+    it.skipIf(process.platform === "win32")(
+      "rejects symlinked owned files without chmoding the target",
+      () => {
+        const externalPath = path.join(path.dirname(tmpDir), `${path.basename(tmpDir)}-external`);
+        fs.writeFileSync(externalPath, "settings: external", { mode: 0o644 });
+        fs.symlinkSync(externalPath, path.join(tmpDir, "_settings.yaml"));
+        try {
+          expect(() => new MarkdownBackend(tmpDir).initialize()).toThrow(/symbolic.link/i);
+          expect(fs.statSync(externalPath).mode & 0o777).toBe(0o644);
+        } finally {
+          fs.rmSync(externalPath, { force: true });
+        }
+      },
+    );
   });
 
   describe("Tasks", () => {
     it("inserts a task (no project) → file in inbox/", () => {
-      backend.insertTask(makeTask());
+      const oldUmask = process.umask(0o022);
+      try {
+        backend.insertTask(makeTask());
+      } finally {
+        process.umask(oldUmask);
+      }
       const tasks = backend.listTasks();
       expect(tasks).toHaveLength(1);
       expect(tasks[0].title).toBe("Buy groceries");
 
       // Verify file on disk
-      const inboxFiles = fs.readdirSync(path.join(tmpDir, "inbox"));
-      expect(inboxFiles.some((f) => f.endsWith(".md"))).toBe(true);
+      const inboxPath = path.join(tmpDir, "inbox");
+      const inboxFiles = fs.readdirSync(inboxPath);
+      const taskPath = path.join(inboxPath, inboxFiles.find((file) => file.endsWith(".md"))!);
+      expect(fs.existsSync(taskPath)).toBe(true);
+      if (process.platform !== "win32") {
+        expect(fs.statSync(inboxPath).mode & 0o777).toBe(0o700);
+        expect(fs.statSync(taskPath).mode & 0o777).toBe(0o600);
+      }
     });
 
     it("inserts a task with project → file in projects/<name>/", () => {

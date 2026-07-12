@@ -4,6 +4,12 @@ The database layer spans two directories: `src/db/` (SQLite-specific code includ
 
 ---
 
+## Node database file privacy
+
+Before `better-sqlite3` opens a file-backed database, Junban's Node server/CLI/MCP path prepares the database parent and file as private owned storage. POSIX defaults are `0700` for the database directory and `0600` for `junban.db`; existing owned paths are repaired, and `junban.db-wal` / `junban.db-shm` are repaired whenever present. A database or sidecar path that is itself a symlink is rejected rather than chmodded or followed. Failure to prepare a new path privately aborts startup before task data is written. Failure to restrict an existing path leaves the data in place and reports an actionable error.
+
+These guarantees cover the Node `better-sqlite3` path. Browser storage is origin-managed, and packaged Tauri/sql.js persistence uses the operating system's app-data controls. On Windows, Node mode bits cannot replace NTFS ACL management; Junban uses safe Node path/type checks and relies on ACL inheritance from the selected directory. Administrators should place `DB_PATH` in a per-user directory with suitable ACLs.
+
 ## Database Schema
 
 Defined in `src/db/schema.ts` using Drizzle ORM. Fourteen tables:

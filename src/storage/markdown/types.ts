@@ -50,6 +50,7 @@ export interface ProjectEntry {
 /** All in-memory indexes used by the markdown backend. */
 export interface MarkdownIndexes {
   basePath: string;
+  privateFiles: boolean;
   taskIndex: Map<string, TaskEntry>;
   projectIndex: Map<string, ProjectEntry>;
   tagIndex: Map<string, TagRow>;

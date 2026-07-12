@@ -7,6 +7,7 @@ import type { ProjectRow, MutationResult, MarkdownIndexes } from "./types.js";
 import { OK, NOOP } from "./types.js";
 import { deleteSection } from "./metadata-ops.js";
 import { updateTask } from "./task-ops.js";
+import { ensureMarkdownDirectory, writeMarkdownFile } from "./private-persistence.js";
 
 export function listProjects(idx: MarkdownIndexes): ProjectRow[] {
   return Array.from(idx.projectIndex.values()).map((e) => e.row);
@@ -51,8 +52,8 @@ export function insertProject(idx: MarkdownIndexes, project: ProjectRow): Mutati
     createdAt: project.createdAt,
   };
   try {
-    fs.mkdirSync(dirPath, { recursive: true });
-    fs.writeFileSync(path.join(dirPath, "_project.yaml"), YAML.stringify(meta), "utf-8");
+    ensureMarkdownDirectory(idx, dirPath);
+    writeMarkdownFile(idx, path.join(dirPath, "_project.yaml"), YAML.stringify(meta));
   } catch (err) {
     throw new StorageError(`write project ${dirPath}`, err instanceof Error ? err : undefined);
   }
@@ -90,7 +91,7 @@ export function updateProject(
     createdAt: newRow.createdAt,
   };
   try {
-    fs.writeFileSync(path.join(entry.dirPath, "_project.yaml"), YAML.stringify(meta), "utf-8");
+    writeMarkdownFile(idx, path.join(entry.dirPath, "_project.yaml"), YAML.stringify(meta));
   } catch (err) {
     throw new StorageError(
       `write project ${entry.dirPath}`,

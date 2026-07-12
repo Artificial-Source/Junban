@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   evaluateAccessibilityViolations,
   type KnownAccessibilityFinding,
-} from "./accessibility.js";
+} from "../e2e/accessibility.js";
 
 type AxeViolations = Parameters<typeof evaluateAccessibilityViolations>[0];
 

@@ -181,6 +181,7 @@ pnpm format:check    # Check formatting
 pnpm docs:check      # Validate docs ownership targets and markdown links
 pnpm typecheck       # TypeScript type checking
 pnpm test            # Run tests
+pnpm test:packaged-runtime  # Characterize packaged Tauri direct-services/sql.js persistence
 pnpm test:watch      # Run tests in watch mode
 pnpm test:coverage   # Run tests with coverage
 pnpm test:e2e        # Run full end-to-end tests with Playwright
@@ -199,6 +200,8 @@ pnpm plugin:create   # Scaffold a plugin
 ```
 
 Playwright specs that use the shared E2E setup freeze browser time to a fixed mid-month date through `tests/e2e/helpers.ts`; use the helper date functions there for focused date-sensitive tests instead of ambient wall-clock dates. `setupPage()` acquires the authenticated local API session before app navigation and calls the test-only loopback reset, which clears E2E-owned tasks/projects/tags, writable settings and saved filters, plugin approvals, plugin settings, and active plugin runtime state. Optional built-in views must then be activated with the plugin approval helpers instead of legacy feature flags. The API server clock is not frozen, so reuse helpers such as `completeTaskViaApi()` when asserting server-generated timestamps. For PR verification recipes, smoke/full E2E strategy, and single-test commands, see [CONTRIBUTING.md](CONTRIBUTING.md#testing).
+
+Playwright uses the server-backed `dev:full` path; it does not cover packaged Tauri direct services. Run `pnpm test:packaged-runtime` for the complementary jsdom/sql.js bootstrap, explicit flush/dispose/recreate, and restoration proof. That test uses disposable mocked AppData and never reads repo development or installed desktop data.
 
 ## Using the MCP Server
 

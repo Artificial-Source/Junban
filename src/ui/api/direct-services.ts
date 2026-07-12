@@ -21,3 +21,18 @@ export async function getServices(): Promise<WebServices> {
 
   return pending;
 }
+
+/**
+ * Dispose the cached in-process graph and allow a clean bootstrap on the next
+ * `getServices()` call. Integration tests should flush the current services
+ * before calling this when they need to characterize persistence across runs.
+ */
+export async function disposeServices(): Promise<void> {
+  const inFlight = pending;
+  if (inFlight) await inFlight;
+  services = null;
+  pending = null;
+
+  const { disposeWeb } = await import("../../bootstrap-web.js");
+  await disposeWeb();
+}

@@ -79,8 +79,9 @@ vite-api-routes/     -- Inline /api route handlers used when VITE_USE_BACKEND is
 - **Purpose:** Isolated lazy loader for Tauri/in-process service bootstrap.
 - **Key Exports:**
   - `getServices(): Promise<WebServices>` -- lazy-loads and caches `bootstrapWeb()`
+  - `disposeServices(): Promise<void>` -- disposes both direct-service/bootstrap caches so an integration test can recreate the packaged graph
   - `WebServices` type -- the return type of `bootstrapWeb()`
-- **Notes:** Split out of `helpers.ts` so the common API helper path does not automatically drag the heavy in-process bootstrap loader into every startup module. `getServices()` lazily imports `../../bootstrap-web.js` and caches the result.
+- **Notes:** Split out of `helpers.ts` so the common API helper path does not automatically drag the heavy in-process bootstrap loader into every startup module. `getServices()` lazily imports `../../bootstrap-web.js` and caches the result. `WebServices.flush()` is the awaitable persistence boundary used before `disposeServices()` by packaged-runtime characterization; normal UI mutations continue to call the existing debounced `save()` method.
 
 ---
 

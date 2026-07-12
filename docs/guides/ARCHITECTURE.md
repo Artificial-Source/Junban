@@ -66,7 +66,7 @@ Important constraint:
 - Browser-side code always uses SQLite via `sql.js`
 - Markdown storage is Node-only because it requires filesystem access
 
-The browser/Tauri path also lazy-loads AI runtime code through `src/bootstrap-web-ai-runtime.ts` so the base UI does not pay that startup cost until needed.
+The browser/Tauri path also lazy-loads AI runtime code through `src/bootstrap-web-ai-runtime.ts` so the base UI does not pay that startup cost until needed. Its service graph exposes explicit `flush()` and `dispose()` lifecycle boundaries for deterministic integration testing: `flush()` awaits a sql.js export to Tauri AppData, while `dispose()` removes browser listeners, unloads built-ins, and closes sql.js without changing normal desktop quit behavior.
 
 ### Desktop shell behavior
 
@@ -326,6 +326,8 @@ The test suite mirrors the architecture:
 - end-to-end tests for user-facing scenarios
 
 The goal is to verify behavior at the layer where a change actually lives while still covering the high-value end-to-end paths.
+
+`pnpm test:packaged-runtime` is the production-like characterization path for the packaged Tauri mode that Playwright's server-backed `dev:full` path does not cover. The jsdom test boots the direct-service graph with sql.js and disposable mocked Tauri AppData, mutates tasks, app/plugin state, plugin-owned storage, and chat state, explicitly flushes, disposes/recreates the graph, and verifies restoration. Corrupt/tmp/backup recovery remains covered by the focused database persistence tests rather than duplicated in this characterization.
 
 ## Documentation Map
 

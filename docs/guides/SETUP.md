@@ -200,6 +200,8 @@ pnpm tauri:build     # Build desktop app binary (requires Rust)
 pnpm plugin:create   # Scaffold a plugin
 ```
 
+Vite dependency pre-bundling intentionally overrides only the incompatible edge of Vite 6's default target set: `safari14` becomes `safari14.1`, while `chrome87`, `edge88`, `es2020`, and `firefox78` remain unchanged. With the pinned esbuild 0.28, removing the override reproducibly stops `pnpm dev:full` before startup with `Transforming destructuring ... (safari14) is not supported yet`; direct esbuild probes and a clean Vite cache show Safari 14 fails while Safari 14.1 starts successfully. Do not broaden this back to `esnext`.
+
 Install Chromium once with `pnpm exec playwright install chromium` before running browser tests locally. The accessibility gate is documented in [ACCESSIBILITY.md](ACCESSIBILITY.md), including its node-level A11Y-001 exceptions and full axe evidence.
 
 Playwright specs that use the shared E2E setup freeze browser time to a fixed mid-month date through `tests/e2e/helpers.ts`; use the helper date functions there for focused date-sensitive tests instead of ambient wall-clock dates. `setupPage()` acquires the authenticated local API session before app navigation and calls the test-only loopback reset, which clears E2E-owned tasks/projects/tags, writable settings and saved filters, plugin approvals, plugin settings, and active plugin runtime state. Optional built-in views must then be activated with the plugin approval helpers instead of legacy feature flags. The API server clock is not frozen, so reuse helpers such as `completeTaskViaApi()` when asserting server-generated timestamps. For PR verification recipes, smoke/full E2E strategy, and single-test commands, see [CONTRIBUTING.md](CONTRIBUTING.md#testing).

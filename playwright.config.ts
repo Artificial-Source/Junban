@@ -6,6 +6,9 @@ export default defineConfig({
   timeout: 30_000,
   retries: 1,
   workers: 1,
+  reporter: process.env.CI
+    ? [["list"], ["html", { outputFolder: "playwright-report", open: "never" }]]
+    : "list",
   use: {
     baseURL: "http://localhost:5173",
     viewport: { width: 1280, height: 720 },

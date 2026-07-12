@@ -196,8 +196,11 @@ export default defineConfig(({ command }) => ({
   },
   optimizeDeps: {
     exclude: ["sql.js", "@mintplex-labs/piper-tts-web", "onnxruntime-web"],
+    // esbuild 0.28 cannot transform dependency destructuring for Vite's
+    // default Safari 14 target. Preserve every default target while moving
+    // only Safari to the first compatible point release (14.1).
     esbuildOptions: {
-      target: "esnext",
+      target: ["chrome87", "edge88", "es2020", "firefox78", "safari14.1"],
     },
   },
 }));

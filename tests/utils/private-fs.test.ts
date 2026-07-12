@@ -296,21 +296,87 @@ describe("private filesystem helper", () => {
     expect(fs.readdirSync(root).filter((name) => name.includes(".junban-"))).toEqual([]);
   });
 
+  it("restores original bytes after a Windows-mode copied backup and successful rename", () => {
+    const root = makeTempDir();
+    const file = path.join(root, "windows-rollback.bin");
+    const originalBytes = Buffer.from([0, 1, 2, 3, 255, 128, 64]);
+    fs.writeFileSync(file, originalBytes, { mode: 0o664 });
+    const originalTimestamp = new Date("2024-01-02T03:04:05.000Z");
+    fs.utimesSync(file, originalTimestamp, originalTimestamp);
+    const originalMode = mode(file);
+    const originalMtime = fs.statSync(file).mtimeMs;
+    vi.spyOn(fs, "linkSync").mockImplementation(() => {
+      throw Object.assign(new Error("hard links unavailable"), { code: "EPERM" });
+    });
+
+    const originalRename = fs.renameSync;
+    let replacementPublished = false;
+    vi.spyOn(fs, "renameSync").mockImplementation((source, destination) => {
+      const result = originalRename(source, destination);
+      if (String(source).includes(".junban-tmp-")) replacementPublished = true;
+      return result;
+    });
+    const originalLstat = fs.lstatSync;
+    let injected = false;
+    vi.spyOn(fs, "lstatSync").mockImplementation((target, options) => {
+      if (!injected && replacementPublished && path.resolve(String(target)) === file) {
+        injected = true;
+        throw Object.assign(new Error("injected post-rename validation failure"), { code: "EIO" });
+      }
+      return originalLstat(target, options as never);
+    });
+
+    expect(() =>
+      writePrivateFileSync(file, Buffer.from("replacement"), { enforceMode: false }),
+    ).toThrow(/write file/i);
+    expect(replacementPublished).toBe(true);
+    expect(fs.readFileSync(file)).toEqual(originalBytes);
+    expect(fs.statSync(file).mtimeMs).toBe(originalMtime);
+    if (process.platform !== "win32") expect(mode(file)).toBe(originalMode);
+    expect(fs.readdirSync(root).filter((name) => name.includes(".junban-"))).toEqual([]);
+  });
+
+  it.each([
+    ["linked", false],
+    ["copied", true],
+  ])("cleans its %s prior-content backup after normal replacement", (_kind, forceCopy) => {
+    const root = makeTempDir();
+    const file = path.join(root, `cleanup-${_kind}.txt`);
+    fs.writeFileSync(file, "original");
+    const linkSpy = vi.spyOn(fs, "linkSync");
+    if (forceCopy) {
+      linkSpy.mockImplementation(() => {
+        throw Object.assign(new Error("hard links unavailable"), { code: "EPERM" });
+      });
+    }
+
+    writePrivateFileSync(file, "replacement");
+
+    expect(fs.readFileSync(file, "utf8")).toBe("replacement");
+    expect(linkSpy).toHaveBeenCalled();
+    expect(fs.readdirSync(root).filter((name) => name.includes(".junban-"))).toEqual([]);
+  });
+
   it.skipIf(process.platform === "win32")(
-    "restores existing bytes when the parent directory fsync fails",
+    "restores existing bytes when the post-replacement parent directory fsync fails",
     () => {
       const root = makeTempDir();
       const file = path.join(root, "settings.json");
       fs.writeFileSync(file, "original");
       const originalFsync = fs.fsyncSync;
+      let directorySyncs = 0;
       vi.spyOn(fs, "fsyncSync").mockImplementation((descriptor) => {
         if (fs.fstatSync(descriptor).isDirectory()) {
-          throw Object.assign(new Error("injected directory fsync failure"), { code: "EIO" });
+          directorySyncs += 1;
+          if (directorySyncs === 2) {
+            throw Object.assign(new Error("injected directory fsync failure"), { code: "EIO" });
+          }
         }
         return originalFsync(descriptor);
       });
 
       expect(() => writePrivateFileSync(file, "replacement")).toThrow(/write file/i);
+      expect(directorySyncs).toBeGreaterThanOrEqual(2);
       expect(fs.readFileSync(file, "utf8")).toBe("original");
       expect(fs.readdirSync(root).filter((name) => name.includes(".junban-"))).toEqual([]);
     },

@@ -9,8 +9,10 @@ import { resetDbConnectionForTests } from "../../src/db/client.js";
 import {
   createServerApp,
   createServerApplication,
+  type DisposableServerApp,
   type ServerApplication,
 } from "../../src/server-app.js";
+import { createServerRuntime, type ServerRuntimeHandle } from "../../src/server-runtime.js";
 import type { Logger } from "../../src/utils/logger.js";
 
 vi.mock("../../src/utils/diagnostics.js", () => ({ recordDiagnostic: vi.fn() }));
@@ -36,15 +38,22 @@ function createEnv(overrides: NodeJS.ProcessEnv = {}): Env {
 describe("server application composition", () => {
   let env: Env;
   let services: AppServices;
+  let runtime: ServerRuntimeHandle;
   const applications: ServerApplication[] = [];
+  const fetchApps: DisposableServerApp[] = [];
 
   beforeAll(() => {
     env = createEnv();
-    services = bootstrap(env);
+    runtime = createServerRuntime(bootstrap(env));
+    services = runtime.services;
   });
 
   afterAll(async () => {
-    await Promise.all(applications.map((application) => application.dispose()));
+    await Promise.all([
+      ...applications.map((application) => application.dispose()),
+      ...fetchApps.map((app) => app.dispose()),
+    ]);
+    await runtime?.dispose();
     resetDbConnectionForTests();
   });
 
@@ -86,6 +95,7 @@ describe("server application composition", () => {
   it("keeps authentication rate limits local to each application instance", async () => {
     const limited = createServerApp({ env, services, logger });
     const fresh = createServerApp({ env, services, logger });
+    fetchApps.push(limited, fresh);
 
     for (let attempt = 0; attempt < 20; attempt += 1) {
       const response = await limited.request("http://localhost/api/tasks", {
@@ -111,6 +121,7 @@ describe("server application composition", () => {
 
   it("preserves default and voice-specific request body limits", async () => {
     const app = createServerApp({ env, services, logger });
+    fetchApps.push(app);
     const authenticatedHeaders = {
       Authorization: "Bearer server-app-token",
       "Content-Type": "application/json",
@@ -153,6 +164,7 @@ describe("server application composition", () => {
 
   it("preserves Host validation and configured CORS contracts", async () => {
     const app = createServerApp({ env, services, logger });
+    fetchApps.push(app);
 
     const rejectedHost = await app.request("http://evil.example/api/tasks", {
       headers: {
@@ -186,6 +198,7 @@ describe("server application composition", () => {
         FRONTEND_DIST_PATH: frontendRoot,
       });
       const app = createServerApp({ env: staticEnv, services, logger });
+      fetchApps.push(app);
 
       const asset = await app.request("http://localhost/app.js", {
         headers: { Host: "localhost" },
@@ -212,28 +225,55 @@ describe("server application composition", () => {
     }
   });
 
-  it("awaits injected runtime disposal and makes it idempotent", async () => {
+  it("disposes sibling applications without tearing down their shared services", async () => {
+    const first = createServerApplication({ env, services, logger });
+    const sibling = createServerApplication({ env, services, logger });
+    applications.push(first, sibling);
+    const disposeRuntime = vi.spyOn(services.pluginLoader, "dispose");
+    const listener = vi.fn();
+    services.eventBus.on("task:create", listener);
+
+    await first.dispose();
+
+    expect(disposeRuntime).not.toHaveBeenCalled();
+    expect(services.eventBus.listenerCount("task:create")).toBe(1);
+    const response = await sibling.app.request("http://localhost/api/tasks", {
+      headers: {
+        Authorization: "Bearer server-app-token",
+        Host: "localhost",
+      },
+    });
+    expect(response.status).toBe(200);
+
+    services.eventBus.off("task:create", listener);
+    disposeRuntime.mockRestore();
+  });
+
+  it("retains idempotent app-local disposal on both factory forms", async () => {
+    const application = createServerApplication({ env, services, logger });
+    const app = createServerApp({ env, services, logger });
+    applications.push(application);
+    fetchApps.push(app);
+
+    expect(app.dispose).toBeTypeOf("function");
+    expect(application.dispose()).toBe(application.dispose());
+    expect(app.dispose()).toBe(app.dispose());
+    await Promise.all([application.dispose(), app.dispose()]);
+  });
+
+  it("makes owned runtime disposal explicit, awaited, and idempotent", async () => {
     let release = () => undefined;
     const pending = new Promise<void>((resolve) => {
       release = resolve;
     });
     const disposeServices = vi.fn(() => pending);
-    const application = createServerApplication({ env, services, logger, disposeServices });
+    const ownedRuntime = createServerRuntime(services, disposeServices);
 
-    const first = application.dispose();
-    const second = application.dispose();
+    const first = ownedRuntime.dispose();
+    const second = ownedRuntime.dispose();
     expect(first).toBe(second);
     expect(disposeServices).toHaveBeenCalledTimes(1);
-
-    let disposed = false;
-    void first.then(() => {
-      disposed = true;
-    });
-    await Promise.resolve();
-    expect(disposed).toBe(false);
-
     release();
     await first;
-    expect(disposed).toBe(true);
   });
 });

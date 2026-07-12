@@ -16,8 +16,10 @@ The architecture is organized around a few stable ideas:
 ```text
 src/
   main.ts                     Node bootstrap entry
-  server.ts                   Hono executable/process lifecycle
-  server-app.ts               Testable Hono application composition
+  server.ts                   Hono executable bootstrap/listen entry
+  server-app.ts               Non-owning Hono application composition
+  server-runtime.ts           Owned Node service lifecycle handle
+  server-lifecycle.ts         Process handlers and shutdown budgets
   bootstrap.ts                Node service graph
   bootstrap-web.ts            Browser/Tauri service graph
   bootstrap-web-ai-runtime.ts Lazy browser AI runtime
@@ -174,8 +176,10 @@ State is intentionally split across hooks and contexts instead of using a global
 
 The standalone backend is built on Hono with an explicit application/process boundary:
 
-- `src/server-app.ts` is the testable composition root. `createServerApplication()` receives parsed `Env` and `AppServices`, creates isolated middleware state, mounts `src/api/` routes, serves optional frontend assets, and exposes idempotent async disposal. `createServerApp()` is the fetch-app convenience factory.
-- `src/server.ts` is the executable only. It loads and validates environment configuration before bootstrap, loads plugins, listens, owns stdout/startup diagnostics and process handlers, and closes the listener before awaiting application disposal during graceful shutdown.
+- `src/server-app.ts` is the testable composition root. `createServerApplication()` receives parsed `Env` and a borrowed `AppServices` graph, creates isolated middleware state, mounts `src/api/` routes, serves optional frontend assets, and exposes idempotent app-local disposal. `createServerApp()` is the fetch-app convenience factory and retains the same `dispose()` handle on its returned Hono app. Neither factory unloads plugins or clears the shared event bus.
+- `src/server-runtime.ts` creates the explicit owned runtime handle around a bootstrapped service graph. Only the bootstrap/process owner retains and disposes this handle; its idempotent disposal permanently stops the plugin loader and then clears runtime event listeners.
+- `src/server-lifecycle.ts` owns independently removable process handlers and joins repeated signals behind one shutdown. It bounds request drain and runtime disposal as separate phases and keeps a final deadline beyond both phase budgets.
+- `src/server.ts` is the executable only. It loads and validates environment configuration before bootstrap, retains the owned runtime, loads plugins, listens, owns stdout/startup diagnostics and process handlers, and closes the listener before disposing the runtime during graceful shutdown.
 
 The application composition is responsible for:
 
@@ -186,7 +190,7 @@ The application composition is responsible for:
 - route-specific validation and mapping domain errors to HTTP envelopes
 - static frontend asset and SPA fallback behavior when enabled
 
-Keeping executable lifecycle out of the factory allows Vitest to construct multiple complete Hono applications without opening sockets or leaking signal/fatal handlers. Middleware order and Milestone 2 auth/security contracts are shared with production because tests exercise the same factory.
+Keeping executable lifecycle and service ownership out of the application factory allows Vitest and integrations to construct, dispose, and reconstruct multiple complete Hono applications over one service graph without opening sockets, leaking signal/fatal handlers, or tearing down siblings. Middleware order and Milestone 2 auth/security contracts are shared with production because tests exercise the same factory.
 
 The API layer should remain thin. Domain logic belongs in `src/core/`. The Vite inline API middleware used by development/browser paths keeps the same request body limits and shared route contract helpers as the Hono server for contract-sensitive routes, including AI config updates, voice proxy sanitization, and the first-party timeblocking RPC bridge.
 

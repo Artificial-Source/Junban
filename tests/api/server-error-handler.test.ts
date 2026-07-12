@@ -12,10 +12,12 @@ import { bootstrap } from "../../src/bootstrap.js";
 import { loadEnv } from "../../src/config/env.js";
 import { resetDbConnectionForTests } from "../../src/db/client.js";
 import { createServerApplication } from "../../src/server-app.js";
+import { createServerRuntime } from "../../src/server-runtime.js";
 import { clearDiagnosticsForTests, recordDiagnostic } from "../../src/utils/diagnostics.js";
 
 const env = loadEnv();
-const application = createServerApplication({ env, services: bootstrap(env) });
+const runtime = createServerRuntime(bootstrap(env));
+const application = createServerApplication({ env, services: runtime.services });
 const { app } = application;
 
 describe("server error handler", () => {
@@ -25,6 +27,7 @@ describe("server error handler", () => {
 
   afterAll(async () => {
     await application.dispose();
+    await runtime.dispose();
     clearDiagnosticsForTests();
     resetDbConnectionForTests();
   });

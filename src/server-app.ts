@@ -40,24 +40,20 @@ const AUTH_FAILURE_LIMIT = 20;
 
 export interface CreateServerApplicationOptions {
   env: Env;
+  /** Borrowed service graph. Its bootstrap owner retains the runtime disposal handle. */
   services: AppServices;
   logger?: Logger;
-  disposeServices?: (services: AppServices) => void | Promise<void>;
 }
 
+export type DisposableServerApp = Hono & {
+  dispose: () => Promise<void>;
+};
+
 export interface ServerApplication {
-  app: Hono;
+  app: DisposableServerApp;
   env: Env;
   services: AppServices;
   dispose: () => Promise<void>;
-}
-
-async function disposeAppServices(services: AppServices): Promise<void> {
-  try {
-    await services.pluginLoader.unloadAll();
-  } finally {
-    services.eventBus.clear();
-  }
 }
 
 /**
@@ -68,7 +64,6 @@ export function createServerApplication({
   env,
   services,
   logger = createLogger("server", env.LOG_LEVEL),
-  disposeServices = disposeAppServices,
 }: CreateServerApplicationOptions): ServerApplication {
   validateApiExposure(env);
 
@@ -375,18 +370,21 @@ export function createServerApplication({
   }
 
   let disposal: Promise<void> | undefined;
+  const dispose = (): Promise<void> => {
+    disposal ??= (async () => authFailures.clear())();
+    return disposal;
+  };
+  const disposableApp = Object.assign(app, { dispose });
+
   return {
-    app,
+    app: disposableApp,
     env,
     services,
-    dispose: () => {
-      disposal ??= (async () => disposeServices(services))();
-      return disposal;
-    },
+    dispose,
   };
 }
 
-/** Convenience factory for callers that only need Hono's fetch application. */
-export function createServerApp(options: CreateServerApplicationOptions): Hono {
+/** Convenience factory that retains app-local disposal on the returned Hono app. */
+export function createServerApp(options: CreateServerApplicationOptions): DisposableServerApp {
   return createServerApplication(options).app;
 }

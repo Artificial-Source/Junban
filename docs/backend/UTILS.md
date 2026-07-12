@@ -193,7 +193,7 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 - `getDiagnosticsSnapshot()`
 - `clearDiagnosticsForTests()`
 
-**Used By:** API auth middleware, storage recovery, web bootstrap, Settings > About support output, and frontend support/error logging. Network-related callers sanitize URLs before recording them, so signed query parameters and URL credentials are excluded. Public `/api/health` routes intentionally return only `{ ok: true }` and do not expose this diagnostics snapshot.
+**Used By:** API auth middleware, storage recovery, web bootstrap, Settings > About support output, and frontend support/error logging. Network-related callers sanitize URLs before recording them, so signed query parameters and URL credentials are excluded. The frontend error log also sanitizes legacy persisted entries while loading and formatting, then rewrites the sanitized set so old userinfo, query values, and fragments cannot reappear in copied support logs. Public `/api/health` routes intentionally return only `{ ok: true }` and do not expose this diagnostics snapshot.
 
 ---
 

@@ -19,7 +19,7 @@ function sha256(buffer: Buffer): string {
 
 interface RawTarEntry {
   name: string;
-  type?: "0" | "1" | "2" | "3" | "4" | "5" | "6" | "9";
+  type?: "0" | "1" | "2" | "3" | "4" | "5" | "6" | "9" | "g" | "x" | "L" | "K";
   body?: string | Buffer;
   linkName?: string;
 }
@@ -32,7 +32,8 @@ function createRawTar(entries: RawTarEntry[]): Buffer {
   const chunks: Buffer[] = [];
   for (const rawEntry of entries) {
     const type = rawEntry.type ?? "0";
-    const body = type === "0" ? Buffer.from(rawEntry.body ?? "") : Buffer.alloc(0);
+    const bodyTypes = new Set(["0", "g", "x", "L", "K"]);
+    const body = bodyTypes.has(type) ? Buffer.from(rawEntry.body ?? "") : Buffer.alloc(0);
     const header = Buffer.alloc(512);
     header.write(rawEntry.name, 0, 100, "utf8");
     writeOctal(header, 100, 8, type === "5" ? 0o755 : 0o644);
@@ -52,6 +53,16 @@ function createRawTar(entries: RawTarEntry[]): Buffer {
   }
   chunks.push(Buffer.alloc(1024));
   return gzipSync(Buffer.concat(chunks));
+}
+
+function paxRecord(key: string, value: string): string {
+  let length = Buffer.byteLength(` ${key}=${value}\n`) + 1;
+  while (true) {
+    const record = `${length} ${key}=${value}\n`;
+    const actualLength = Buffer.byteLength(record);
+    if (actualLength === length) return record;
+    length = actualLength;
+  }
 }
 
 function manifest(id: string): Record<string, unknown> {
@@ -348,6 +359,36 @@ describe("PluginInstaller", () => {
       expect(result.error).toContain("per-entry size limit");
     });
 
+    it.each([
+      [
+        "PAX global metadata",
+        {
+          name: "pax-global",
+          type: "g" as const,
+          body: paxRecord("comment", "x".repeat(4_096)),
+        },
+      ],
+      [
+        "GNU long-name metadata",
+        {
+          name: "././@LongLink",
+          type: "L" as const,
+          body: `${"x".repeat(4_096)}\0`,
+        },
+      ],
+    ])("counts %s in the complete decompressed stream limit", async (_label, metadataEntry) => {
+      const archive = createRawTar([metadataEntry, ...rawValidEntries("test-plugin")]);
+      const limitedInstaller = new PluginInstaller(pluginDir, downloadFetch, {
+        maxDecompressedBytes: 4_096,
+      });
+
+      const result = await installArchive("test-plugin", archive, limitedInstaller);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("Decompressed tar stream exceeds limit");
+      expect(fs.existsSync(path.join(pluginDir, "test-plugin"))).toBe(false);
+    });
+
     it("cleans partial download and extraction staging after failure", async () => {
       const archive = createRawTar([
         ...rawValidEntries("test-plugin"),
@@ -360,6 +401,44 @@ describe("PluginInstaller", () => {
         .filter((entry) => entry.startsWith(".junban-install-"));
       expect(stagingEntries).toEqual([]);
       expect(fs.existsSync(path.join(pluginDir, "test-plugin"))).toBe(false);
+    });
+  });
+
+  describe("install result filesystem contract", () => {
+    it("returns a failure when the plugin root is a non-directory", async () => {
+      const rootFile = path.join(tempDir, "plugin-root-file");
+      fs.writeFileSync(rootFile, "not a directory");
+      const rootInstaller = new PluginInstaller(rootFile, downloadFetch);
+
+      const result = await rootInstaller.install(
+        "test-plugin",
+        "https://example.com/plugin.tar.gz",
+        VALID_DIGEST,
+      );
+
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("Install failed");
+      expect(downloadFetch).not.toHaveBeenCalled();
+    });
+
+    it("returns a failure when staging cannot be created in the plugin root", async () => {
+      const stagingError = Object.assign(new Error("permission denied"), { code: "EACCES" });
+      const mkdtempSpy = vi.spyOn(fs, "mkdtempSync").mockImplementationOnce(() => {
+        throw stagingError;
+      });
+
+      try {
+        const result = await installer.install(
+          "test-plugin",
+          "https://example.com/plugin.tar.gz",
+          VALID_DIGEST,
+        );
+
+        expect(result).toEqual({ success: false, error: "Install failed: permission denied" });
+        expect(downloadFetch).not.toHaveBeenCalled();
+      } finally {
+        mkdtempSpy.mockRestore();
+      }
     });
   });
 

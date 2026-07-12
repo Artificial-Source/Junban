@@ -1,6 +1,11 @@
 import { Readable } from "node:stream";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { registerPluginRoutes } from "../../vite-api-routes/plugins.js";
+import {
+  PLUGIN_REGISTRY_ERROR_CODE,
+  PluginRegistry,
+  PluginRegistryError,
+} from "../../src/plugins/registry.js";
 
 const { installMock, uninstallMock } = vi.hoisted(() => ({
   installMock: vi.fn(),
@@ -98,6 +103,39 @@ function createHarness(serviceOverrides: Record<string, unknown> = {}) {
 }
 
 describe("vite plugin routes", () => {
+  it("returns a valid empty version 2 registry as a successful empty store", async () => {
+    const loadSpy = vi.spyOn(PluginRegistry.prototype, "loadLocal").mockResolvedValue([]);
+    const { request } = createHarness();
+
+    try {
+      const response = await request("GET", "/api/plugins/store");
+
+      expect(response.status).toBe(200);
+      expect(response.json).toEqual({ plugins: [] });
+    } finally {
+      loadSpy.mockRestore();
+    }
+  });
+
+  it("maps invalid registry failures to the typed store error contract", async () => {
+    const loadSpy = vi
+      .spyOn(PluginRegistry.prototype, "loadLocal")
+      .mockRejectedValue(new PluginRegistryError("invalid"));
+    const { request } = createHarness();
+
+    try {
+      const response = await request("GET", "/api/plugins/store");
+
+      expect(response.status).toBe(503);
+      expect(response.json).toEqual({
+        error: "Plugin registry is invalid; schema version 2 is required",
+        code: PLUGIN_REGISTRY_ERROR_CODE,
+      });
+    } finally {
+      loadSpy.mockRestore();
+    }
+  });
+
   it("requires a boolean enabled field for community plugin mode", async () => {
     const { request, storage } = createHarness();
 

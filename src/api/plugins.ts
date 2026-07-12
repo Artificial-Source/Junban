@@ -2,7 +2,11 @@ import { Hono } from "hono";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AppServices } from "../bootstrap.js";
-import { PluginRegistry } from "../plugins/registry.js";
+import {
+  PluginRegistry,
+  PLUGIN_REGISTRY_ERROR_STATUS,
+  toPluginRegistryErrorResponse,
+} from "../plugins/registry.js";
 import { validateOutboundNetworkUrl } from "../plugins/network-policy.js";
 import { normalizeSha256Digest } from "../plugins/package-integrity.js";
 import {
@@ -114,9 +118,13 @@ export function pluginRoutes(services: AppServices): Hono {
 
   // GET /plugins/store — validate sources.json before exposing install metadata
   app.get("/store", async (c) => {
-    const sourcesPath = path.resolve(__dirname, "../../sources.json");
-    const plugins = await new PluginRegistry(sourcesPath).loadLocal();
-    return c.json({ plugins });
+    try {
+      const sourcesPath = path.resolve(__dirname, "../../sources.json");
+      const plugins = await new PluginRegistry(sourcesPath).loadLocal();
+      return c.json({ plugins });
+    } catch (error) {
+      return c.json(toPluginRegistryErrorResponse(error), PLUGIN_REGISTRY_ERROR_STATUS);
+    }
   });
 
   // POST /plugins/community-mode — enable/disable trusted community plugin mode.

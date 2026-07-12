@@ -36,7 +36,7 @@ const RegistryEntry = z
   });
 
 const _RegistrySchema = z.object({
-  version: z.number(),
+  version: z.literal(2),
   description: z.string().optional(),
   lastUpdated: z.string().optional(),
   plugins: z.array(RegistryEntry),
@@ -44,6 +44,49 @@ const _RegistrySchema = z.object({
 
 export type RegistryEntry = z.infer<typeof RegistryEntry>;
 export type Registry = z.infer<typeof _RegistrySchema>;
+export type PluginRegistryErrorKind = "read" | "invalid" | "network" | "response";
+
+export const PLUGIN_REGISTRY_ERROR_CODE = "PLUGIN_REGISTRY_UNAVAILABLE" as const;
+export const PLUGIN_REGISTRY_ERROR_STATUS = 503 as const;
+
+const REGISTRY_ERROR_MESSAGES: Record<PluginRegistryErrorKind, string> = {
+  read: "Plugin registry could not be read",
+  invalid: "Plugin registry is invalid; schema version 2 is required",
+  network: "Plugin registry request failed",
+  response: "Plugin registry server returned an unsuccessful response",
+};
+
+/** Public, credential-safe registry failure used by API transports and the UI. */
+export class PluginRegistryError extends Error {
+  readonly code = PLUGIN_REGISTRY_ERROR_CODE;
+
+  constructor(
+    readonly kind: PluginRegistryErrorKind,
+    options?: ErrorOptions,
+  ) {
+    super(REGISTRY_ERROR_MESSAGES[kind], options);
+    this.name = "PluginRegistryError";
+  }
+}
+
+export interface PluginRegistryErrorResponse {
+  error: string;
+  code: typeof PLUGIN_REGISTRY_ERROR_CODE;
+}
+
+export function toPluginRegistryErrorResponse(error: unknown): PluginRegistryErrorResponse {
+  const message =
+    error instanceof PluginRegistryError
+      ? error.message
+      : "Plugin registry is temporarily unavailable";
+  return { error: message, code: PLUGIN_REGISTRY_ERROR_CODE };
+}
+
+function parseRegistry(value: unknown): RegistryEntry[] {
+  const parsed = _RegistrySchema.safeParse(value);
+  if (!parsed.success) throw new PluginRegistryError("invalid", { cause: parsed.error });
+  return parsed.data.plugins;
+}
 
 /** TTL for the in-memory remote registry cache (5 minutes). */
 export const REGISTRY_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -63,15 +106,18 @@ export class PluginRegistry {
 
   /** Load the registry from a local JSON file. */
   async loadLocal(): Promise<RegistryEntry[]> {
+    let data: string;
     try {
-      const data = fs.readFileSync(this.registryPath, "utf-8");
-      const parsed = _RegistrySchema.safeParse(JSON.parse(data));
-      if (parsed.success) {
-        return parsed.data.plugins;
-      }
-      return [];
-    } catch {
-      return [];
+      data = fs.readFileSync(this.registryPath, "utf-8");
+    } catch (error) {
+      throw new PluginRegistryError("read", { cause: error });
+    }
+
+    try {
+      return parseRegistry(JSON.parse(data));
+    } catch (error) {
+      if (error instanceof PluginRegistryError) throw error;
+      throw new PluginRegistryError("invalid", { cause: error });
     }
   }
 
@@ -92,22 +138,29 @@ export class PluginRegistry {
       }
     }
 
+    let res: Response;
     try {
-      const res = await fetch(url);
-      if (!res.ok) return [];
-      const json = await res.json();
-      const parsed = _RegistrySchema.safeParse(json);
-      if (parsed.success) {
-        this.remoteCache.set(url, {
-          data: parsed.data.plugins,
-          fetchedAt: Date.now(),
-        });
-        return parsed.data.plugins;
-      }
-      return [];
-    } catch {
-      return [];
+      res = await fetch(url);
+    } catch (error) {
+      throw new PluginRegistryError("network", { cause: error });
     }
+    if (!res.ok) {
+      throw new PluginRegistryError("response");
+    }
+
+    let json: unknown;
+    try {
+      json = await res.json();
+    } catch (error) {
+      throw new PluginRegistryError("invalid", { cause: error });
+    }
+
+    const plugins = parseRegistry(json);
+    this.remoteCache.set(url, {
+      data: plugins,
+      fetchedAt: Date.now(),
+    });
+    return plugins;
   }
 
   /** Search plugins by keyword. */

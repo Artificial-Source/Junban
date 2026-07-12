@@ -102,6 +102,35 @@ describe("PluginBrowser", () => {
     });
   });
 
+  it("shows typed registry failures instead of presenting them as an empty store", async () => {
+    mockGetPluginStore.mockRejectedValueOnce(
+      new Error("Plugin registry is invalid; schema version 2 is required"),
+    );
+
+    render(<PluginBrowser open={true} onClose={vi.fn()} />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Failed to load plugin registry: Plugin registry is invalid; schema version 2 is required",
+    );
+    expect(screen.queryByText("No plugins available.")).toBeNull();
+  });
+
+  it("sanitizes URLs in registry failures before rendering them", async () => {
+    mockGetPluginStore.mockRejectedValueOnce(
+      new Error(
+        "Request failed at https://user:pass@example.com/sources.json?token=secret#fragment",
+      ),
+    );
+
+    render(<PluginBrowser open={true} onClose={vi.fn()} />);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("https://example.com/sources.json");
+    expect(alert.textContent).not.toContain("user");
+    expect(alert.textContent).not.toContain("secret");
+    expect(alert.textContent).not.toContain("fragment");
+  });
+
   it("renders search input", async () => {
     render(<PluginBrowser open={true} onClose={vi.fn()} />);
     await waitFor(() => {

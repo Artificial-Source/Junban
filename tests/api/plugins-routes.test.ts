@@ -1,8 +1,22 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { pluginRoutes } from "../../src/api/plugins.js";
+
+const { uninstallMock } = vi.hoisted(() => ({
+  uninstallMock: vi.fn(),
+}));
+
+vi.mock("../../src/plugins/installer.js", () => ({
+  PluginInstaller: class {
+    uninstall = uninstallMock;
+  },
+}));
+
+beforeEach(() => {
+  uninstallMock.mockReset();
+});
 
 function makeApp(serviceOverrides: Record<string, unknown> = {}) {
   const app = new Hono();
@@ -47,6 +61,57 @@ describe("pluginRoutes community mode", () => {
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toEqual({ error: "enabled must be a boolean" });
     expect(storage.setAppSetting).not.toHaveBeenCalled();
+  });
+});
+
+describe("pluginRoutes uninstall", () => {
+  function makeUninstallApp() {
+    const pluginLoader = {
+      loadAll: vi.fn().mockResolvedValue(undefined),
+      get: vi.fn(() => ({
+        enabled: false,
+        builtin: false,
+        manifest: { id: "community-plugin", permissions: ["task:read"] },
+      })),
+      revokePermissions: vi.fn().mockResolvedValue(undefined),
+      remove: vi.fn(),
+    };
+    return makeApp({ pluginLoader });
+  }
+
+  it("revokes trust before removing an uninstalled community plugin", async () => {
+    uninstallMock.mockResolvedValue({ success: true });
+    const { app, services } = makeUninstallApp();
+
+    const response = await app.request("http://localhost/plugins/community-plugin/uninstall", {
+      method: "POST",
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ success: true });
+    expect(services.pluginLoader.revokePermissions).toHaveBeenCalledWith("community-plugin");
+    expect(uninstallMock).toHaveBeenCalledWith("community-plugin");
+    expect(services.pluginLoader.remove).toHaveBeenCalledWith("community-plugin");
+    expect(services.pluginLoader.revokePermissions.mock.invocationCallOrder[0]).toBeLessThan(
+      uninstallMock.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("keeps trust revoked when filesystem uninstall fails", async () => {
+    uninstallMock.mockResolvedValue({ success: false, error: "filesystem failure" });
+    const { app, services } = makeUninstallApp();
+
+    const response = await app.request("http://localhost/plugins/community-plugin/uninstall", {
+      method: "POST",
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      success: false,
+      error: "filesystem failure",
+    });
+    expect(services.pluginLoader.revokePermissions).toHaveBeenCalledWith("community-plugin");
+    expect(services.pluginLoader.remove).not.toHaveBeenCalled();
   });
 });
 

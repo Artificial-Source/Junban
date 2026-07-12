@@ -545,19 +545,15 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
         return;
       }
 
-      // Unload plugin if loaded
-      try {
-        await svc.pluginLoader.unload(pluginId);
-      } catch {
-        // May not be loaded — that's fine
-      }
+      // Revoke trust before touching the filesystem. This advances the loader's
+      // permission transition generation, which must survive plugin removal.
+      await svc.pluginLoader.revokePermissions(pluginId);
 
       const { PluginInstaller } = await import("../src/plugins/installer.js");
       const installer = new PluginInstaller(path.resolve(process.cwd(), "plugins"));
 
       const result = await installer.uninstall(pluginId);
       if (result.success) {
-        svc.storage.deletePluginPermissions(pluginId);
         svc.pluginLoader.remove(pluginId);
       }
 

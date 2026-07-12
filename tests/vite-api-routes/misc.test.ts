@@ -2,6 +2,7 @@ import { Readable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerMiscRoutes } from "../../vite-api-routes/misc.js";
 import { clearDiagnosticsForTests, recordDiagnostic } from "../../src/utils/diagnostics.js";
+import { createTestServices } from "../integration/helpers.js";
 
 type Handler = (
   req: Record<string, unknown>,
@@ -120,28 +121,16 @@ describe("vite misc routes", () => {
   });
 
   it("rolls back /api/tasks/import when any imported task fails", async () => {
-    const createdTaskIds: string[] = [];
-    const deletedTaskIds: string[] = [];
-    const services = {
-      taskService: {
-        create: vi.fn(async (input: { title: string }) => {
-          if (input.title === "bad") throw new Error("boom");
-          const id = `task-${createdTaskIds.length + 1}`;
-          createdTaskIds.push(id);
-          return { id };
-        }),
-        complete: vi.fn(),
-        delete: vi.fn(async (id: string) => {
-          deletedTaskIds.push(id);
-          return true;
-        }),
-      },
-      projectService: {
-        getByName: vi.fn(async () => null),
-        create: vi.fn(async (name: string) => ({ id: `project-${name}` })),
-        delete: vi.fn(async () => true),
-      },
-    };
+    const services = createTestServices();
+    const originalInsert = services.storage.insertTask.bind(services.storage);
+    let inserts = 0;
+    vi.spyOn(services.storage, "insertTask").mockImplementation((task) => {
+      inserts += 1;
+      if (inserts === 2) throw new Error("boom");
+      return originalInsert(task);
+    });
+    const created = vi.fn();
+    services.eventBus.on("task:create", created);
     const request = createHarness(services);
 
     const response = await request("POST", "/api/tasks/import", {
@@ -173,7 +162,8 @@ describe("vite misc routes", () => {
 
     expect(response.status).toBe(200);
     expect(response.json).toMatchObject({ imported: 0 });
-    expect(deletedTaskIds).toEqual(["task-1"]);
+    expect(services.storage.listTasks()).toHaveLength(0);
+    expect(created).not.toHaveBeenCalled();
   });
 
   it("allows /api/test-reset for loopback clients in E2E mode", async () => {

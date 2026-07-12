@@ -69,6 +69,7 @@ function makeTask(overrides: Partial<TaskRow> = {}): TaskRow {
     completedAt: null,
     projectId: null,
     recurrence: null,
+    recurrenceSourceId: null,
     parentId: null,
     remindAt: null,
     estimatedMinutes: null,

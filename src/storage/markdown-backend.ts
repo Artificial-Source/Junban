@@ -134,6 +134,10 @@ export class MarkdownBackend implements IStorage {
     return taskOps.getTask(this.idx, id);
   }
 
+  getTaskByRecurrenceSourceId(sourceId: string): TaskRow[] {
+    return taskOps.getTaskByRecurrenceSourceId(this.idx, sourceId);
+  }
+
   insertTask(task: TaskRow): MutationResult {
     return taskOps.insertTask(this.idx, task);
   }

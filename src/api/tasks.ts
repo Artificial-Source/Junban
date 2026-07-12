@@ -115,11 +115,7 @@ export function taskRoutes(services: AppServices): Hono {
 
     const importedTasks = body.tasks;
     const result = await importTasksWithRollback(
-      {
-        taskService: services.taskService,
-        projectService: services.projectService,
-        tagService: services.tagService,
-      },
+      { storage: services.storage, eventBus: services.eventBus },
       importedTasks,
     );
 

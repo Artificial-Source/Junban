@@ -1,0 +1,253 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import Database from "better-sqlite3";
+import { drizzle } from "drizzle-orm/better-sqlite3";
+import { migrate } from "drizzle-orm/better-sqlite3/migrator";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import * as schema from "../../src/db/schema.js";
+import { TaskService } from "../../src/core/tasks.js";
+import { TagService } from "../../src/core/tags.js";
+import { EventBus } from "../../src/core/event-bus.js";
+import { importTasksWithRollback } from "../../src/core/import-execution.js";
+import { SQLiteBackend } from "../../src/storage/sqlite-backend.js";
+import { MarkdownBackend } from "../../src/storage/markdown-backend.js";
+import type { IStorage } from "../../src/storage/interface.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const migrationsFolder = path.resolve(__dirname, "../../src/db/migrations");
+const cleanups: Array<() => void> = [];
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  for (const cleanup of cleanups.splice(0).reverse()) cleanup();
+});
+
+function createHarness(kind: "sqlite" | "markdown"): {
+  storage: IStorage;
+  taskService: TaskService;
+  eventBus: EventBus;
+  basePath?: string;
+} {
+  let storage: IStorage;
+  let basePath: string | undefined;
+  if (kind === "sqlite") {
+    const sqlite = new Database(":memory:");
+    sqlite.pragma("foreign_keys = ON");
+    const db = drizzle(sqlite, { schema });
+    migrate(db, { migrationsFolder });
+    storage = new SQLiteBackend(db);
+    cleanups.push(() => sqlite.close());
+  } else {
+    basePath = fs.mkdtempSync(path.join(os.tmpdir(), "junban-atomic-md-"));
+    const backend = new MarkdownBackend(basePath);
+    backend.initialize();
+    storage = backend;
+    cleanups.push(() => fs.rmSync(basePath, { recursive: true, force: true }));
+  }
+
+  const eventBus = new EventBus();
+  const taskService = new TaskService(storage, new TagService(storage), eventBus);
+  return { storage, taskService, eventBus, basePath };
+}
+
+const backends = ["sqlite", "markdown"] as const;
+
+describe.each(backends)("%s composite write guarantees", (kind) => {
+  it("creates exactly one next occurrence across concurrent calls and retries", async () => {
+    const { storage, taskService, eventBus } = createHarness(kind);
+    const recurring = await taskService.create({
+      title: "Daily",
+      recurrence: "daily",
+      dueDate: "2026-07-12T09:00:00.000Z",
+      tags: ["routine"],
+    });
+    const created = vi.fn();
+    const completed = vi.fn();
+    eventBus.on("task:create", created);
+    eventBus.on("task:complete", completed);
+
+    const results = await Promise.all([
+      taskService.complete(recurring.id),
+      taskService.complete(recurring.id),
+      taskService.complete(recurring.id),
+    ]);
+    await taskService.complete(recurring.id);
+
+    expect(results.every((task) => task.status === "completed")).toBe(true);
+    const occurrences = storage
+      .listTasks()
+      .filter((task) => task.recurrenceSourceId === recurring.id);
+    expect(occurrences).toHaveLength(1);
+    expect(occurrences[0]).toMatchObject({ status: "pending", recurrence: "daily" });
+    expect(created).toHaveBeenCalledTimes(1);
+    expect(completed).toHaveBeenCalledTimes(1);
+    expect(() =>
+      storage.insertTask({
+        ...occurrences[0],
+        id: "duplicate-generated-occurrence",
+        title: "Duplicate must be rejected",
+      }),
+    ).toThrow(/unique|already exists/i);
+  });
+
+  it("rolls back completion, cascade, and recurrence when a generated write fails", async () => {
+    const { storage, taskService, eventBus } = createHarness(kind);
+    const parent = await taskService.create({
+      title: "Recurring parent",
+      recurrence: "daily",
+      dueDate: "2026-07-12T09:00:00.000Z",
+    });
+    const child = await taskService.create({ title: "Child", parentId: parent.id });
+    const originalInsert = storage.insertTask.bind(storage);
+    vi.spyOn(storage, "insertTask").mockImplementation((task) => {
+      if (task.recurrenceSourceId) throw new Error("injected occurrence failure");
+      return originalInsert(task);
+    });
+    const created = vi.fn();
+    const completed = vi.fn();
+    eventBus.on("task:create", created);
+    eventBus.on("task:complete", completed);
+
+    await expect(taskService.complete(parent.id)).rejects.toThrow("injected occurrence failure");
+
+    expect(storage.getTask(parent.id)[0].status).toBe("pending");
+    expect(storage.getTask(child.id)[0].status).toBe("pending");
+    expect(storage.getTaskByRecurrenceSourceId(parent.id)).toHaveLength(0);
+    expect(created).not.toHaveBeenCalled();
+    expect(completed).not.toHaveBeenCalled();
+  });
+
+  it("rolls back failed imports and permits a deterministic clean retry", async () => {
+    const { storage, eventBus, basePath } = createHarness(kind);
+    const originalInsert = storage.insertTask.bind(storage);
+    let taskWrites = 0;
+    const insertSpy = vi.spyOn(storage, "insertTask").mockImplementation((task) => {
+      taskWrites += 1;
+      if (taskWrites === 2) throw new Error("injected import failure");
+      return originalInsert(task);
+    });
+    const created = vi.fn();
+    eventBus.on("task:create", created);
+    const imported = [
+      {
+        title: "One",
+        description: null,
+        status: "pending" as const,
+        priority: null,
+        dueDate: null,
+        dueTime: false,
+        projectName: "Imported",
+        tagNames: ["batch"],
+        recurrence: null,
+      },
+      {
+        title: "Two",
+        description: null,
+        status: "completed" as const,
+        priority: null,
+        dueDate: null,
+        dueTime: false,
+        projectName: "Imported",
+        tagNames: ["batch"],
+        recurrence: null,
+      },
+    ];
+
+    const failed = await importTasksWithRollback({ storage, eventBus }, imported);
+    expect(failed.imported).toBe(0);
+    expect(storage.listTasks()).toHaveLength(0);
+    expect(storage.listProjects()).toHaveLength(0);
+    expect(storage.listTags()).toHaveLength(0);
+    expect(created).not.toHaveBeenCalled();
+    if (basePath && process.platform !== "win32") {
+      expect(fs.statSync(path.join(basePath, "projects")).mode & 0o777).toBe(0o700);
+    }
+
+    insertSpy.mockRestore();
+    const retried = await importTasksWithRollback({ storage, eventBus }, imported);
+    expect(retried).toEqual({ imported: 2, errors: [] });
+    expect(storage.listTasks()).toHaveLength(2);
+    expect(storage.listProjects()).toHaveLength(1);
+    expect(storage.listTags()).toHaveLength(1);
+    expect(created).toHaveBeenCalledTimes(2);
+  });
+
+  it("rolls back restore rows and tags and suppresses its event on failure", async () => {
+    const { storage, taskService, eventBus } = createHarness(kind);
+    const snapshot = await taskService.create({ title: "Restore snapshot" });
+    await taskService.delete(snapshot.id);
+    const originalInsertJoin = storage.insertTaskTag.bind(storage);
+    vi.spyOn(storage, "insertTaskTag").mockImplementation((taskId, tagId) => {
+      if (taskId === snapshot.id) throw new Error("injected restore failure");
+      return originalInsertJoin(taskId, tagId);
+    });
+    const created = vi.fn();
+    eventBus.on("task:create", created);
+
+    await expect(
+      taskService.restoreTask({
+        ...snapshot,
+        tags: [{ id: "snapshot-tag", name: "restore-tag", color: "#6b7280" }],
+      }),
+    ).rejects.toThrow("injected restore failure");
+
+    expect(storage.getTask(snapshot.id)).toHaveLength(0);
+    expect(storage.getTagByName("restore-tag")).toHaveLength(0);
+    expect(created).not.toHaveBeenCalled();
+  });
+
+  it("rolls back reorder loops and suppresses their event on failure", async () => {
+    const { storage, taskService, eventBus } = createHarness(kind);
+    const first = await taskService.create({ title: "First" });
+    const second = await taskService.create({ title: "Second" });
+    const originalUpdate = storage.updateTask.bind(storage);
+    let updates = 0;
+    vi.spyOn(storage, "updateTask").mockImplementation((id, changes) => {
+      updates += 1;
+      if (updates === 2) throw new Error("injected reorder failure");
+      return originalUpdate(id, changes);
+    });
+    const reordered = vi.fn();
+    eventBus.on("task:reorder", reordered);
+
+    await expect(taskService.reorder([second.id, first.id])).rejects.toThrow(
+      "injected reorder failure",
+    );
+
+    expect(storage.getTask(first.id)[0].sortOrder).toBe(0);
+    expect(storage.getTask(second.id)[0].sortOrder).toBe(0);
+    expect(reordered).not.toHaveBeenCalled();
+  });
+});
+
+it("converges stale Markdown writers on the same deterministic occurrence identity", async () => {
+  const first = createHarness("markdown");
+  const source = await first.taskService.create({
+    title: "Cross-process recurrence",
+    recurrence: "daily",
+    dueDate: "2026-07-12T09:00:00.000Z",
+  });
+  const secondStorage = new MarkdownBackend(first.basePath!);
+  secondStorage.initialize();
+  const secondService = new TaskService(
+    secondStorage,
+    new TagService(secondStorage),
+    new EventBus(),
+  );
+
+  const firstResult = await first.taskService.complete(source.id);
+  const staleResult = await secondService.complete(source.id);
+
+  const reloaded = new MarkdownBackend(first.basePath!);
+  reloaded.initialize();
+  expect(firstResult.status).toBe("completed");
+  expect(staleResult.status).toBe("completed");
+  expect(reloaded.getTaskByRecurrenceSourceId(source.id)).toEqual([
+    expect.objectContaining({ id: expect.any(String), status: "pending" }),
+  ]);
+  expect(reloaded.listTasks().filter((task) => task.recurrenceSourceId === source.id)).toHaveLength(
+    1,
+  );
+});

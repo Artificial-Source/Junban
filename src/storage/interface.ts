@@ -11,6 +11,8 @@ export interface TaskRow {
   completedAt: string | null;
   projectId: string | null;
   recurrence: string | null;
+  /** ID of the occurrence whose completion generated this task. */
+  recurrenceSourceId: string | null;
   parentId: string | null;
   remindAt: string | null;
   estimatedMinutes: number | null;
@@ -167,6 +169,7 @@ export interface IStorage {
   listTasksFiltered(filter: TaskStorageFilter): TaskRow[];
   listTasksByParent(parentId: string): TaskRow[];
   getTask(id: string): TaskRow[];
+  getTaskByRecurrenceSourceId(sourceId: string): TaskRow[];
   insertTask(task: TaskRow): MutationResult;
   insertTaskWithId(task: TaskRow): MutationResult;
   updateTask(id: string, data: Partial<TaskRow>): MutationResult;

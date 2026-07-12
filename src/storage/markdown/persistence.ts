@@ -251,6 +251,16 @@ export function loadTasksFromDir(
     if (idx.taskIndex.has(task.id)) {
       throw new StorageError(`Task "${task.id}" already exists in Markdown files`);
     }
+    if (
+      task.recurrenceSourceId &&
+      Array.from(idx.taskIndex.values()).some(
+        (entry) => entry.row.recurrenceSourceId === task.recurrenceSourceId,
+      )
+    ) {
+      throw new StorageError(
+        `Recurring occurrence for task "${task.recurrenceSourceId}" already exists in Markdown files`,
+      );
+    }
 
     idx.taskIndex.set(task.id, {
       row: { ...task, description: null },

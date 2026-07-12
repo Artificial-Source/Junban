@@ -544,6 +544,27 @@ function removeTrustedLocalArtifact(targetPath: string, requireTrustedParents: b
   fs.rmSync(targetPath, { recursive: true, force: true });
 }
 
+function preserveCopiedTreeModes(sourcePath: string, destinationPath: string): void {
+  if (!IS_POSIX) return;
+  const source = fs.lstatSync(sourcePath);
+  const destination = fs.lstatSync(destinationPath);
+  const typeMatches =
+    (source.isDirectory() && destination.isDirectory()) ||
+    (source.isFile() && destination.isFile()) ||
+    (source.isSymbolicLink() && destination.isSymbolicLink());
+  if (!typeMatches) {
+    throw new StorageError(`Markdown transaction copy changed object type ${destinationPath}`);
+  }
+  if (source.isSymbolicLink()) return;
+
+  fs.chmodSync(destinationPath, source.mode & 0o7777);
+  if (source.isDirectory()) {
+    for (const entry of fs.readdirSync(sourcePath)) {
+      preserveCopiedTreeModes(path.join(sourcePath, entry), path.join(destinationPath, entry));
+    }
+  }
+}
+
 function copyBackupToRestore(
   transaction: MarkdownTransaction,
   requireTrustedParents: boolean,
@@ -558,6 +579,7 @@ function copyBackupToRestore(
     dereference: false,
     verbatimSymlinks: true,
   });
+  preserveCopiedTreeModes(transaction.backupPath, transaction.restorePath);
   assertTrustedPathSync(transaction.restorePath, { requireTrustedParents });
   if (IS_POSIX) fs.chmodSync(transaction.restorePath, PRIVATE_DIRECTORY_MODE);
   const restoreStats = assertPrivateDirectory(
@@ -963,6 +985,7 @@ export function beginMarkdownTransaction(
         dereference: false,
         verbatimSymlinks: true,
       });
+      preserveCopiedTreeModes(resolvedBasePath, transaction.backupPath);
       const sourceAfterCopy = assertLiveDirectory(resolvedBasePath, privateFiles);
       if (
         !sourceAfterCopy ||

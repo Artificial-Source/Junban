@@ -4,8 +4,10 @@ import {
   integer,
   primaryKey,
   index,
+  uniqueIndex,
   type AnySQLiteColumn,
 } from "drizzle-orm/sqlite-core";
+import { sql } from "drizzle-orm";
 
 export const tasks = sqliteTable(
   "tasks",
@@ -22,6 +24,7 @@ export const tasks = sqliteTable(
     completedAt: text("completed_at"),
     projectId: text("project_id").references(() => projects.id, { onDelete: "set null" }),
     recurrence: text("recurrence"),
+    recurrenceSourceId: text("recurrence_source_id"),
     // Self-referential FK requires a broad column type due Drizzle circular inference.
     parentId: text("parent_id").references((): AnySQLiteColumn => tasks.id, {
       onDelete: "cascade",
@@ -44,6 +47,9 @@ export const tasks = sqliteTable(
     index("idx_tasks_parent_id").on(table.parentId),
     index("idx_tasks_remind_at").on(table.remindAt),
     index("idx_tasks_due_date").on(table.dueDate),
+    uniqueIndex("idx_tasks_recurrence_source_id")
+      .on(table.recurrenceSourceId)
+      .where(sql`${table.recurrenceSourceId} IS NOT NULL`),
   ],
 );
 

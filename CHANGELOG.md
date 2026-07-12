@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Allowed user-configured HTTPS AI base URLs for all built-in cloud provider default hosts while keeping cloud HTTP URLs, arbitrary domains, credentials, private addresses, and local-name hosts rejected.
 - Hardened stored-secret encryption with `enc:v2` protected key material (`JUNBAN_SECRET_KEY`, local key file, or browser-origin random material) while keeping legacy `enc:v1` secrets readable; re-save AI credentials to upgrade old envelopes.
 - Narrowed Tauri exposure with an explicit production CSP `connect-src` allowlist, AppData-scoped filesystem capability, and no arbitrary Remote Server controls in any desktop runtime. Production uses local-only direct services; `pnpm tauri:dev` is pinned to the isolated local Hono backend/profile selected by `VITE_USE_BACKEND=true`.
-- Repository Node/backend commands and Vite inline startup now load the documented `.env` without overriding shell values, validate the same backend config, and keep non-`VITE_*` secrets out of renderer assets. The installed CLI remains process-environment-only.
+- Repository Node/backend commands load root `.env` without overriding shell values, while Vite restores native shell > local/mode files > root `.env` precedence. Coordinated backend/Vite dev graphs validate the same resolved backend config, and non-`VITE_*` secrets remain out of renderer assets. The installed CLI remains process-environment-only.
 - Hardened trusted-local plugin boundaries with DNS-aware network egress checks and runtime Zod validation for plugin task/project/tag API inputs.
 
 ### Added
@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Made `VITE_API_URL` source clients report their effective environment-managed Remote Server URL read-only in Settings, preventing a false “Local only” state and documenting the required env removal/restart to return local; access tokens remain runtime localStorage-only.
 - Fixed PATCH schemas so update requests no longer materialize create-time defaults or reset unrelated task/project/template fields.
 - Guarded destructive test-reset endpoints so they are unavailable outside test/E2E modes.
 - Corrected SQLite foreign-key actions with migration `0010_equal_the_call`, added targeted indexes, and hardened native/web migration validation with post-migration foreign-key checks.

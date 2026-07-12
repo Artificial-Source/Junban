@@ -206,7 +206,7 @@ export API_TOKEN="$(node -e "process.stdout.write(require('node:crypto').randomB
 pnpm dev
 ```
 
-Repository commands load `.env` automatically and preserve exported shell values, so the `API_TOKEN` above can instead be placed in `.env`. Then enter `http://localhost:5173` and that token under **Settings > Data > Server Connection**, save, and reload. Browser/source-run protected APIs require this explicit operator credential; Junban does not bootstrap one from loopback/network metadata or embed one in client assets. Tauri dev hides arbitrary server URLs and is pinned to the local Hono dev backend/profile, exposing only a token field for that fixed backend.
+Repository Node/backend commands load root `.env` automatically and preserve exported shell values. Vite preserves its native precedence: true shell values, then local/mode-specific env files, then root `.env`. The `API_TOKEN` above can instead be placed in `.env`; enter it at runtime under **Settings > Data > Server Connection**. Browser/source-run protected APIs require this explicit operator credential; Junban does not bootstrap one from network metadata or embed one in client assets. A source client configured with `VITE_API_URL` shows that effective URL as environment-managed/read-only; remove it from the env source and restart Vite to return local. Tauri dev hides arbitrary server URLs and is pinned to the local Hono dev backend/profile, exposing only a token field for that fixed backend.
 
 Useful commands (short list; `package.json` is canonical and `docs/guides/SETUP.md` has the annotated list):
 

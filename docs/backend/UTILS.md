@@ -207,7 +207,7 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 **Key Exports:**
 
 - `Env` -- inferred type from Zod schema
-- `loadEnv(source = process.env): Env` -- parses an explicit environment source through the schema; repository launchers/Vite perform `.env` loading before calling it
+- `loadEnv(source = process.env): Env` -- parses an explicit environment source through the schema; repository Node launchers load root `.env` below shell values, while Vite supplies its own mode-aware resolved source
 - `parseBooleanEnv(value, name, defaultValue): boolean` -- trims/case-normalizes only documented `true`/`false` values and rejects malformed input
 
 **Environment Variables:**
@@ -237,6 +237,8 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 | `PLUGIN_REGISTRY_URL` | string | optional | Local registry JSON path or public HTTPS registry URL; defaults to `sources.json` |
 | `PLUGIN_MAX_SIZE_MB` | number | `10` | Maximum downloaded/compressed plugin archive size in MB (positive, up to 1024) |
 | `CLI_OUTPUT_FORMAT` | `"text" \| "json"` | `"text"` | Default CLI output format |
+
+Vite keeps shell values above `.env.<mode>.local`, `.env.<mode>`, `.env.local`, and root `.env`; `run-with-profile.mjs` therefore does not preload root `.env` for Vite or `tauri dev` children. Coordinated multi-process development resolves the same Vite stack for its Hono child, while standalone repository Node commands retain root `.env` plus shell precedence. This resolution is server configuration only: Vite exposes only `VITE_*` names to renderer modules, and `API_TOKEN` is never defined into client assets.
 
 **Key Dependencies:** `zod`
 

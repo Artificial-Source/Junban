@@ -105,12 +105,10 @@ jobs:
           cargo install cargo-audit --version 0.22.2 --locked
           node scripts/check-rust-audit.mjs
 
-  build-desktop:
-    name: Build & Sign Desktop (${{ matrix.artifact }})
+  build-desktop-unsigned:
+    name: Build Unsigned Desktop (${{ matrix.artifact }})
     needs: verify-release
     runs-on: ${{ matrix.platform }}
-    # Every matrix runner waits for required-reviewer approval before any signing secret is exposed.
-    environment: release-signing
     permissions:
       contents: read
     strategy:
@@ -119,26 +117,26 @@ jobs:
         include:
           - platform: ubuntu-22.04
             artifact: linux-x86_64
-            args: "--config src-tauri/tauri.release.conf.json"
+            target_args: ""
           - platform: macos-15
             artifact: macos-aarch64
-            args: "--config src-tauri/tauri.release.conf.json --target aarch64-apple-darwin"
+            target_args: "--target aarch64-apple-darwin"
           - platform: macos-15
             artifact: macos-x86_64
-            args: "--config src-tauri/tauri.release.conf.json --target x86_64-apple-darwin"
+            target_args: "--target x86_64-apple-darwin"
           - platform: windows-2025
             artifact: windows-x86_64
-            args: "--config src-tauri/tauri.release.conf.json --config src-tauri/tauri.ci-signing.conf.json"
+            target_args: ""
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
           ref: ${{ needs.verify-release.outputs.tag_sha }}
+      - uses: pnpm/action-setup@008330803749db0355799c700092d9a85fd074e9 # v6.0.9
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
           node-version: 22.22.2
           package-manager-cache: false
-      - uses: pnpm/action-setup@008330803749db0355799c700092d9a85fd074e9 # v6.0.9
       - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # action commit reviewed 2026-07-12
         with:
           toolchain: 1.93.0
@@ -150,91 +148,278 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
 
-      - name: Import Windows Authenticode certificate
-        if: matrix.platform == 'windows-2025' && vars.WINDOWS_SIGNING_ENABLED == 'true'
-        shell: pwsh
-        env:
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-          WINDOWS_CERTIFICATE_THUMBPRINT: ${{ secrets.WINDOWS_CERTIFICATE_THUMBPRINT }}
-        run: |
-          if (-not $env:WINDOWS_CERTIFICATE -or -not $env:WINDOWS_CERTIFICATE_PASSWORD -or -not $env:WINDOWS_CERTIFICATE_THUMBPRINT) { throw "Windows signing secrets are incomplete" }
-          $certificatePath = Join-Path $env:RUNNER_TEMP "junban-certificate.pfx"
-          [IO.File]::WriteAllBytes($certificatePath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
-          $password = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
-          $certificate = Import-PfxCertificate -FilePath $certificatePath -CertStoreLocation Cert:\CurrentUser\My -Password $password
-          if ($certificate.Thumbprint -ne $env:WINDOWS_CERTIFICATE_THUMBPRINT.Replace(" ", "")) { throw "Imported certificate thumbprint does not match WINDOWS_CERTIFICATE_THUMBPRINT" }
-
-      - name: Prepare Apple signing and notarization credentials
-        if: startsWith(matrix.artifact, 'macos-') && vars.APPLE_SIGNING_ENABLED == 'true'
+      - name: Install locked dependencies without signing credentials
+        run: pnpm install --frozen-lockfile
+      - name: Build the Vite frontend explicitly without signing credentials
+        run: pnpm build
+      - name: Compile and bundle unsigned desktop artifacts with hooks disabled
         shell: bash
-        env:
-          APPLE_CERTIFICATE_SECRET: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD_SECRET: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY_SECRET: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_API_ISSUER_SECRET: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_API_KEY_SECRET: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
         run: |
           set -euo pipefail
-          for value in APPLE_CERTIFICATE_SECRET APPLE_CERTIFICATE_PASSWORD_SECRET APPLE_SIGNING_IDENTITY_SECRET APPLE_API_ISSUER_SECRET APPLE_API_KEY_SECRET APPLE_API_PRIVATE_KEY; do
-            test -n "${!value}"
-          done
-          KEY_PATH="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_SECRET}.p8"
-          printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$KEY_PATH"
-          chmod 600 "$KEY_PATH"
-          {
-            echo "APPLE_CERTIFICATE=$APPLE_CERTIFICATE_SECRET"
-            echo "APPLE_CERTIFICATE_PASSWORD=$APPLE_CERTIFICATE_PASSWORD_SECRET"
-            echo "APPLE_SIGNING_IDENTITY=$APPLE_SIGNING_IDENTITY_SECRET"
-            echo "APPLE_API_ISSUER=$APPLE_API_ISSUER_SECRET"
-            echo "APPLE_API_KEY=$APPLE_API_KEY_SECRET"
-            echo "APPLE_API_KEY_PATH=$KEY_PATH"
-          } >> "$GITHUB_ENV"
+          pnpm exec tauri build --ci --no-sign \
+            --config src-tauri/tauri.release.conf.json \
+            ${{ matrix.target_args }}
 
-      - name: Prepare Windows CI signing configuration
-        if: matrix.platform == 'windows-2025'
+      - name: Collect exact unsigned Tauri outputs
         shell: bash
-        env:
-          WINDOWS_SIGNING_ENABLED: ${{ vars.WINDOWS_SIGNING_ENABLED }}
-          WINDOWS_CERTIFICATE_THUMBPRINT: ${{ secrets.WINDOWS_CERTIFICATE_THUMBPRINT }}
-          WINDOWS_TIMESTAMP_URL: ${{ secrets.WINDOWS_TIMESTAMP_URL }}
-        run: |
-          node <<'NODE'
-          const fs = require("node:fs");
-          const config = { bundle: { windows: {} } };
-          if (process.env.WINDOWS_SIGNING_ENABLED === "true") {
-            if (!process.env.WINDOWS_CERTIFICATE_THUMBPRINT || !process.env.WINDOWS_TIMESTAMP_URL) throw new Error("Windows signing configuration is incomplete");
-            config.bundle.windows = {
-              certificateThumbprint: process.env.WINDOWS_CERTIFICATE_THUMBPRINT.replaceAll(" ", ""),
-              digestAlgorithm: "sha256",
-              timestampUrl: process.env.WINDOWS_TIMESTAMP_URL,
-            };
-          }
-          fs.writeFileSync("src-tauri/tauri.ci-signing.conf.json", JSON.stringify(config));
-          NODE
-
-      - run: pnpm install --frozen-lockfile
-
-      - name: Build desktop and updater artifacts without publication authority
-        uses: tauri-apps/tauri-action@2d793bf2c8c505b9b76211601b09aab48922225d # v1.0.0
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        with:
-          args: ${{ matrix.args }}
-          uploadUpdaterJson: false
-
-      - name: Collect exact Tauri v2 desktop and updater files
         env:
           RELEASE_PLATFORM: ${{ matrix.artifact }}
           VERSION: ${{ needs.verify-release.outputs.version }}
         run: |
-          node scripts/release-assets.mjs collect \
+          set -euo pipefail
+          node scripts/release-assets.mjs collect-unsigned \
             --input src-tauri/target \
             --output release-output \
             --platform "$RELEASE_PLATFORM" \
             --version "$VERSION"
+
+      - name: Checksum-seal the exact unsigned payloads
+        run: node scripts/release-assets.mjs seal-unsigned --directory release-output
+
+      - name: Upload checksum-sealed immutable unsigned build
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: unsigned-desktop-${{ matrix.artifact }}
+          path: release-output
+          if-no-files-found: error
+          retention-days: 7
+
+  sign-desktop:
+    name: Sign Prebuilt Desktop (${{ matrix.artifact }})
+    needs: [verify-release, build-desktop-unsigned]
+    runs-on: ${{ matrix.platform }}
+    # Approval exposes secrets only to the fixed platform and updater signer steps below.
+    environment: release-signing
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ubuntu-22.04
+            artifact: linux-x86_64
+          - platform: macos-15
+            artifact: macos-aarch64
+          - platform: macos-15
+            artifact: macos-x86_64
+          - platform: windows-2025
+            artifact: windows-x86_64
+    steps:
+      # Deliberately no checkout, pnpm, dependency install, Vite, Cargo, or Tauri build/bundle.
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: 22.22.2
+          package-manager-cache: false
+      - name: Download this run's immutable unsigned build
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: unsigned-desktop-${{ matrix.artifact }}
+          path: release-output
+          digest-mismatch: error
+      - name: Verify every unsigned input against its build-job checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const crypto = require("node:crypto");
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const root = path.resolve("release-output");
+          const manifest = "UNSIGNED_SHA256SUMS";
+          const lines = fs.readFileSync(path.join(root, manifest), "utf8").trimEnd().split("\n");
+          const listed = new Set();
+          for (const line of lines) {
+            const match = line.match(/^([0-9a-f]{64})  ([A-Za-z0-9@._+/-]+)$/);
+            if (!match || match[2].includes("..") || path.isAbsolute(match[2]) || listed.has(match[2])) throw new Error(`Invalid unsigned manifest line: ${line}`);
+            const file = path.join(root, match[2]);
+            const stat = fs.lstatSync(file);
+            if (!stat.isFile() || stat.isSymbolicLink()) throw new Error(`Unsigned input is not a regular file: ${match[2]}`);
+            const digest = crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+            if (digest !== match[1]) throw new Error(`Unsigned checksum mismatch: ${match[2]}`);
+            listed.add(match[2]);
+          }
+          function walk(directory) {
+            return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+              const absolute = path.join(directory, entry.name);
+              if (entry.isSymbolicLink()) throw new Error(`Unsigned artifact contains a symlink: ${absolute}`);
+              if (entry.isDirectory()) return walk(absolute);
+              if (!entry.isFile()) throw new Error(`Unsigned artifact contains a non-file: ${absolute}`);
+              return [path.relative(root, absolute).split(path.sep).join("/")];
+            });
+          }
+          const actual = walk(root).filter((name) => name !== manifest);
+          if (actual.length !== listed.size || actual.some((name) => !listed.has(name))) throw new Error("Unsigned manifest does not cover the exact artifact file set");
+          NODE
+
+      - name: Fetch the independently checksum-pinned Tauri 2.11.2 signer
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf tauri-signer "$RUNNER_TEMP/tauri-signer-download"
+          mkdir -p tauri-signer/node_modules/@tauri-apps "$RUNNER_TEMP/tauri-signer-download"
+          node <<'NODE'
+          const crypto = require("node:crypto");
+          const fs = require("node:fs");
+          const https = require("node:https");
+          const path = require("node:path");
+          const version = "2.11.2";
+          const packages = {
+            cli: {
+              name: "cli",
+              integrity: "bk3HemqvGRoy+5D/dVMUQHKMYLglD0jVnMm/0iGMH6ufZ+p8r14m6BpIixwij3PBvZdvORUp1YifTD8QxVZ1Nw==",
+            },
+            "linux-x64": {
+              name: "cli-linux-x64-gnu",
+              integrity: "Ru4gwJKPG0ctVGchRGpRup4Y4lW2SSfFnrbQcyHhCliKy4g8Qz97TrUgCur4CbWyAgKxvGh3SjrkA0LDYzDGiw==",
+            },
+            "darwin-arm64": {
+              name: "cli-darwin-arm64",
+              integrity: "+4UZzLt+eOAEQCwgd+TqKgyUJMrvx+BgdXLLaqJYmPqzP+nE6YZr/hY6CWLYGQb8jFn99jEkmC6uA3tNvamA1w==",
+            },
+            "darwin-x64": {
+              name: "cli-darwin-x64",
+              integrity: "VjYYtZUPqDMLutSfJEyxFE3Bz+DPi7c8wC3imckgvciLDZLq4qwKJxBicg0BXGhXjJsl8vKWgWRFNMPELQ+Xyg==",
+            },
+            "win32-x64": {
+              name: "cli-win32-x64-msvc",
+              integrity: "d2JchlFIpZevZVReyqhQOekJmb1UH3rhZ5VX6sH3ty9ETE0TKQavpihvoScUXfKKpW6HZC0MrFGRU0ZtD+w3gA==",
+            },
+          };
+          const selected = packages[`${process.platform}-${process.arch}`];
+          if (!selected) throw new Error(`Unsupported signer host ${process.platform}-${process.arch}`);
+          const output = process.env.RUNNER_TEMP + "/tauri-signer-download";
+          function download(entry, file) {
+            const url = `https://registry.npmjs.org/@tauri-apps/${entry.name}/-/${entry.name}-${version}.tgz`;
+            return new Promise((resolve, reject) => https.get(url, (response) => {
+              if (response.statusCode !== 200) return reject(new Error(`Signer download returned HTTP ${response.statusCode}`));
+              const chunks = [];
+              response.on("data", (chunk) => chunks.push(chunk));
+              response.on("end", () => {
+                const bytes = Buffer.concat(chunks);
+                const actual = crypto.createHash("sha512").update(bytes).digest("base64");
+                if (actual !== entry.integrity) return reject(new Error(`Integrity mismatch for @tauri-apps/${entry.name}@${version}`));
+                fs.writeFileSync(path.join(output, file), bytes, { mode: 0o600 });
+                resolve();
+              });
+            }).on("error", reject));
+          }
+          Promise.all([download(packages.cli, "cli.tgz"), download(selected, "native.tgz")])
+            .then(() => fs.writeFileSync(path.join(output, "native-name"), selected.name))
+            .catch((error) => { console.error(error); process.exit(1); });
+          NODE
+          NATIVE_NAME=$(cat "$RUNNER_TEMP/tauri-signer-download/native-name")
+          tar -xzf "$RUNNER_TEMP/tauri-signer-download/cli.tgz" --strip-components=1 -C tauri-signer
+          mkdir -p "tauri-signer/node_modules/@tauri-apps/$NATIVE_NAME"
+          tar -xzf "$RUNNER_TEMP/tauri-signer-download/native.tgz" --strip-components=1 -C "tauri-signer/node_modules/@tauri-apps/$NATIVE_NAME"
+          rm -rf "$RUNNER_TEMP/tauri-signer-download"
+          test "$(node tauri-signer/tauri.js --version)" = "tauri-cli 2.11.2"
+
+      - name: Expand the constrained macOS app payload before credentials exist
+        if: startsWith(matrix.artifact, 'macos-') && vars.APPLE_SIGNING_ENABLED == 'true'
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify-release.outputs.version }}
+        run: |
+          set -euo pipefail
+          ARCH=$([[ "${{ matrix.artifact }}" == "macos-aarch64" ]] && echo aarch64 || echo x64)
+          ARCHIVE="release-output/Junban_${VERSION}_${ARCH}.app.tar.gz"
+          if tar -tzf "$ARCHIVE" | grep -Ev '^Junban\.app(/|$)' | grep -q .; then
+            echo "macOS updater archive contains a path outside Junban.app" >&2
+            exit 1
+          fi
+          if tar -tvzf "$ARCHIVE" | grep -Ev '^[-d]' | grep -q .; then
+            echo "macOS updater archive contains a link or special file" >&2
+            exit 1
+          fi
+          mkdir macos-work
+          tar -xzf "$ARCHIVE" -C macos-work
+          test -d macos-work/Junban.app
+
+      - name: Sign and notarize the prebuilt app, then assemble final macOS payloads
+        if: startsWith(matrix.artifact, 'macos-') && vars.APPLE_SIGNING_ENABLED == 'true'
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify-release.outputs.version }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          for value in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_API_ISSUER APPLE_API_KEY APPLE_API_PRIVATE_KEY; do
+            test -n "${!value}"
+          done
+          ARCH=$([[ "${{ matrix.artifact }}" == "macos-aarch64" ]] && echo aarch64 || echo x64)
+          APP="$PWD/macos-work/Junban.app"
+          ARCHIVE="$PWD/release-output/Junban_${VERSION}_${ARCH}.app.tar.gz"
+          DMG="$PWD/release-output/Junban_${VERSION}_${ARCH}.dmg"
+          P12="$RUNNER_TEMP/junban-signing.p12"
+          KEY="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY}.p8"
+          KEYCHAIN="$RUNNER_TEMP/junban-signing.keychain-db"
+          NOTARY_ZIP="$RUNNER_TEMP/Junban-notary.zip"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+          cleanup() {
+            security delete-keychain "$KEYCHAIN" >/dev/null 2>&1 || true
+            rm -rf "$P12" "$KEY" "$NOTARY_ZIP" "$RUNNER_TEMP/dmg-root"
+          }
+          trap cleanup EXIT
+          printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$P12"
+          printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$KEY"
+          chmod 600 "$P12" "$KEY"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security import "$P12" -k "$KEYCHAIN" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          codesign --force --deep --options runtime --timestamp --keychain "$KEYCHAIN" --sign "$APPLE_SIGNING_IDENTITY" "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          ditto -c -k --keepParent "$APP" "$NOTARY_ZIP"
+          xcrun notarytool submit "$NOTARY_ZIP" --key "$KEY" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" --wait
+          xcrun stapler staple "$APP"
+          xcrun stapler validate "$APP"
+          rm -f "$ARCHIVE" "$DMG"
+          COPYFILE_DISABLE=1 tar -czf "$ARCHIVE" -C "$PWD/macos-work" Junban.app
+          mkdir "$RUNNER_TEMP/dmg-root"
+          ditto "$APP" "$RUNNER_TEMP/dmg-root/Junban.app"
+          ln -s /Applications "$RUNNER_TEMP/dmg-root/Applications"
+          hdiutil create -volname Junban -srcfolder "$RUNNER_TEMP/dmg-root" -ov -format UDZO "$DMG"
+          codesign --force --timestamp --keychain "$KEYCHAIN" --sign "$APPLE_SIGNING_IDENTITY" "$DMG"
+          xcrun notarytool submit "$DMG" --key "$KEY" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" --wait
+          xcrun stapler staple "$DMG"
+          codesign --verify --strict --verbose=2 "$DMG"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
+          xcrun stapler validate "$DMG"
+
+      - name: Authenticode-sign only final prebuilt Windows installers
+        if: matrix.platform == 'windows-2025' && vars.WINDOWS_SIGNING_ENABLED == 'true'
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.verify-release.outputs.version }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          WINDOWS_TIMESTAMP_URL: ${{ secrets.WINDOWS_TIMESTAMP_URL }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:WINDOWS_CERTIFICATE -or -not $env:WINDOWS_CERTIFICATE_PASSWORD -or -not $env:WINDOWS_TIMESTAMP_URL) { throw "Windows signing secrets are incomplete" }
+          $certificatePath = Join-Path $env:RUNNER_TEMP "junban-certificate.pfx"
+          try {
+            [IO.File]::WriteAllBytes($certificatePath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+            $signTool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Filter signtool.exe -Recurse | Where-Object FullName -Match '\\x64\\signtool\.exe$' | Sort-Object FullName | Select-Object -Last 1
+            if (-not $signTool) { throw "Windows SDK SignTool was not found" }
+            $files = @(
+              "release-output/Junban_$($env:VERSION)_x64_en-US.msi",
+              "release-output/Junban_$($env:VERSION)_x64-setup.exe"
+            )
+            foreach ($file in $files) {
+              if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing exact Windows installer: $file" }
+              & $signTool.FullName sign /fd SHA256 /td SHA256 /tr $env:WINDOWS_TIMESTAMP_URL /f $certificatePath /p $env:WINDOWS_CERTIFICATE_PASSWORD $file
+              if ($LASTEXITCODE -ne 0) { throw "SignTool failed for $file" }
+            }
+          } finally {
+            Remove-Item -LiteralPath $certificatePath -Force -ErrorAction SilentlyContinue
+          }
 
       - name: Verify Windows Authenticode signatures
         if: matrix.platform == 'windows-2025' && vars.WINDOWS_SIGNING_ENABLED == 'true'
@@ -242,31 +427,59 @@ jobs:
         env:
           WINDOWS_CERTIFICATE_THUMBPRINT: ${{ secrets.WINDOWS_CERTIFICATE_THUMBPRINT }}
         run: |
+          if (-not $env:WINDOWS_CERTIFICATE_THUMBPRINT) { throw "WINDOWS_CERTIFICATE_THUMBPRINT is missing" }
           $files = Get-ChildItem release-output -File | Where-Object { $_.Extension -in ".exe", ".msi" }
-          if (-not $files) { throw "No Windows installers found for Authenticode verification" }
+          if ($files.Count -ne 2) { throw "Expected exactly two Windows installers" }
           foreach ($file in $files) {
             $signature = Get-AuthenticodeSignature $file.FullName
             if ($signature.Status -ne "Valid") { throw "$($file.Name) Authenticode status is $($signature.Status)" }
             if ($signature.SignerCertificate.Thumbprint -ne $env:WINDOWS_CERTIFICATE_THUMBPRINT.Replace(" ", "")) { throw "$($file.Name) signer thumbprint mismatch" }
           }
 
-      - name: Verify Apple Developer ID and notarization
-        if: startsWith(matrix.artifact, 'macos-') && vars.APPLE_SIGNING_ENABLED == 'true'
+      - name: Generate detached Tauri updater signatures after all OS byte changes
         shell: bash
+        env:
+          VERSION: ${{ needs.verify-release.outputs.version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          shopt -s nullglob
-          dmgs=(release-output/*.dmg)
-          test "${#dmgs[@]}" -gt 0
-          for dmg in "${dmgs[@]}"; do
-            codesign --verify --strict --verbose=2 "$dmg"
-            spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
-            xcrun stapler validate "$dmg"
+          test -n "$TAURI_SIGNING_PRIVATE_KEY"
+          case "${{ matrix.artifact }}" in
+            linux-x86_64)
+              files=(
+                "release-output/Junban_${VERSION}_amd64.AppImage"
+                "release-output/Junban_${VERSION}_amd64.deb"
+                "release-output/Junban-${VERSION}-1.x86_64.rpm"
+              )
+              ;;
+            windows-x86_64)
+              files=(
+                "release-output/Junban_${VERSION}_x64_en-US.msi"
+                "release-output/Junban_${VERSION}_x64-setup.exe"
+              )
+              ;;
+            macos-aarch64)
+              files=("release-output/Junban_${VERSION}_aarch64.app.tar.gz")
+              ;;
+            macos-x86_64)
+              files=("release-output/Junban_${VERSION}_x64.app.tar.gz")
+              ;;
+            *) exit 1 ;;
+          esac
+          for file in "${files[@]}"; do
+            test -f "$file"
+            node tauri-signer/tauri.js signer sign "$file"
+            test -s "$file.sig"
           done
 
       - name: Label unsigned platform channels
         if: (matrix.platform == 'windows-2025' && vars.WINDOWS_SIGNING_ENABLED != 'true') || (startsWith(matrix.artifact, 'macos-') && vars.APPLE_SIGNING_ENABLED != 'true')
         run: echo "::warning::${{ matrix.artifact }} is not OS code-signed/notarized; release notes will label this channel UNSIGNED. Tauri updater signatures remain mandatory."
+
+      - name: Remove signer tooling and unsigned-input manifest
+        shell: bash
+        run: rm -rf tauri-signer release-output/UNSIGNED_SHA256SUMS macos-work
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -315,7 +528,7 @@ jobs:
 
   assemble-release:
     name: Assemble, Inventory, Checksum & Attest
-    needs: [verify-release, build-desktop, build-cli]
+    needs: [verify-release, sign-desktop, build-cli]
     runs-on: ubuntu-22.04
     outputs:
       candidate_artifact_id: ${{ steps.candidate.outputs.artifact-id }}

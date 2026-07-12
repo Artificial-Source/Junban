@@ -25,9 +25,9 @@ Tauri update metadata remains at `releases/latest/download/latest.json`; updater
 
 The release workflow deliberately separates authority:
 
-1. A `vX.Y.Z` tag on `developer` runs the secretless verification gate. Desktop matrix jobs then wait for required-reviewer approval of the `release-signing` Environment before GitHub exposes any updater, Apple, or Windows signing credential. The CLI build remains secretless.
-2. Approved desktop jobs have only `contents: read`, sign, collect only exact Tauri bundle-directory outputs, and upload short-lived workflow artifacts. They cannot create or publish a GitHub Release.
-3. `Assemble, Inventory, Checksum & Attest` merges artifacts, generates the SPDX SBOM and updater metadata, validates signatures/presence, writes deterministic `SHA256SUMS`, requests GitHub provenance attestations, and uploads one immutable Actions artifact. Its numeric artifact ID and digest are passed to later jobs.
+1. A `vX.Y.Z` tag on `developer` runs the secretless verification gate. Separate desktop jobs check out that immutable commit and complete `pnpm install`, the explicit Vite build, Rust compilation, and Tauri unsigned bundling with `--no-sign`. The release override disables both `beforeBuildCommand` and `beforeBundleCommand`. These jobs collect only exact bundle outputs, write `UNSIGNED_SHA256SUMS`, and upload immutable same-run Actions artifacts. The CLI build also remains secretless.
+2. Only after every unsigned build completes do desktop signing jobs wait for required-reviewer approval of `release-signing`. They do not check out repository code, install dependencies, invoke package lifecycle scripts, run Vite/Cargo, or invoke Tauri build/bundle. They download the platform's immutable artifact with digest mismatch configured to fail, verify every file against `UNSIGNED_SHA256SUMS`, independently fetch the Tauri 2.11.2 wrapper and host binary from fixed registry URLs with reviewed SHA-512 integrity pins (without installing dependencies), and expose secrets only to fixed platform signer commands. Windows Authenticode and Apple signing/notarization finish before the pinned Tauri signer generates detached updater signatures over the final payload bytes. These jobs have only `contents: read` and cannot publish.
+3. `Assemble, Inventory, Checksum & Attest` merges the signed artifacts, generates the SPDX SBOM and updater metadata, validates signatures/presence, writes deterministic `SHA256SUMS`, requests GitHub provenance attestations, and uploads one immutable Actions artifact. Its numeric artifact ID and digest are passed to later jobs.
 4. `Approve & Stage Verified Draft Release` waits for independent approval of the secretless `release-staging` Environment and is the first job with `contents: write`. It downloads that exact artifact ID with digest mismatch configured to fail, creates or updates a **draft**, removes old draft assets, uploads only the candidate set, downloads it again, and compares every filename and file byte to the immutable candidate.
 5. A tag-triggered run stops there. It cannot publish. Signing approval authorizes candidate construction only; staging has its own manual approval and neither approval authorizes publication.
 6. A maintainer reviews the draft, manually starts `Release` with `workflow_dispatch` and the existing tag, approves `release-signing` and `release-staging` for that fresh run, and finally approves `production-release`. The draft job re-resolves and peels the GitHub tag immediately before any draft mutation. Immediately before publication, the workflow downloads the same-run candidate by artifact ID, verifies candidate and draft checksums/signatures, compares every byte, verifies GitHub provenance for every candidate asset, and re-resolves the tag again before changing `draft` to `false`.
@@ -49,7 +49,7 @@ Workflow YAML can silently create an unprotected Environment. Before adding sign
 5. Move `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, and every enabled `APPLE_*` / `WINDOWS_*` signing value listed below into **Environment secrets**, not repository or organization secrets. Remove superseded copies from broader scopes.
 6. Keep the non-secret channel flags `APPLE_SIGNING_ENABLED` and `WINDOWS_SIGNING_ENABLED` as repository variables. Do not enable either until its complete Environment secret set and verification path have been tested.
 
-All four desktop matrix jobs reference this Environment, including Linux because updater signing is mandatory there. GitHub must withhold all Environment secrets until approval; absence of protection is a release blocker.
+All four **signing** matrix jobs reference this Environment, including Linux because updater signing is mandatory there. The preceding unsigned build matrix does not reference the Environment or any secret. GitHub must withhold all Environment secrets until approval; absence of protection is a release blocker.
 
 ### `release-staging`
 
@@ -117,7 +117,7 @@ Create these `release-signing` Environment secrets:
 - `WINDOWS_CERTIFICATE_THUMBPRINT`: expected certificate thumbprint without ambiguity
 - `WINDOWS_TIMESTAMP_URL`: CA-provided RFC 3161/Authenticode timestamp URL
 
-Then set repository variable `WINDOWS_SIGNING_ENABLED=true`. The workflow imports the PFX into `Cert:\CurrentUser\My`, generates the ephemeral Tauri config values `certificateThumbprint`, `digestAlgorithm: sha256`, and `timestampUrl`, and verifies every MSI/EXE with PowerShell `Get-AuthenticodeSignature`. It checks both `Status == Valid` and signer thumbprint before upload.
+Then set repository variable `WINDOWS_SIGNING_ENABLED=true`. After unsigned Tauri bundling has completed, the signing job writes the PFX only to a temporary runner file and invokes the Windows SDK `SignTool` directly for the exact MSI and NSIS paths with SHA-256 and the configured timestamp service. It never imports the certificate into a persistent certificate store and deletes the temporary PFX in the same step. Only after Authenticode changes are complete does the pinned Tauri signer sign the final installer bytes. PowerShell then verifies both `Status == Valid` and the expected signer thumbprint before upload.
 
 Activation test path:
 
@@ -138,7 +138,7 @@ Create these `release-signing` Environment secrets:
 - `APPLE_API_KEY`: App Store Connect API key ID
 - `APPLE_API_PRIVATE_KEY`: full downloaded `AuthKey_<KEY>.p8` content
 
-Then set repository variable `APPLE_SIGNING_ENABLED=true`. The workflow writes the API key to a mode-0600 temporary path exposed as `APPLE_API_KEY_PATH`; Tauri imports the certificate, signs, submits for notarization, and staples. Before upload, each DMG must pass:
+Then set repository variable `APPLE_SIGNING_ENABLED=true`. Before credentials are exposed, the signing job validates and expands only the checksum-bound `Junban.app` archive. A single constrained native-tool step creates a temporary keychain, imports the certificate, signs the prebuilt app, submits it for notarization, staples it, recreates the updater `.app.tar.gz` from that signed/stapled app, assembles the final DMG, and signs/notarizes/staples that DMG. The keychain, P12, API key file, and notarization archive are removed by an exit trap. Only afterward does a separate step expose the updater key to the pinned Tauri signer and sign the final app archive bytes. Before upload, each DMG must pass:
 
 ```bash
 codesign --verify --strict --verbose=2 <artifact.dmg>
@@ -150,11 +150,11 @@ Activation test path:
 
 1. Confirm the certificate is a **Developer ID Application** certificate for distribution outside the App Store.
 2. Run both architecture builds with a non-public release candidate.
-3. Confirm Tauri notarization and stapling complete and all three checks above pass.
+3. Confirm the constrained native signing/notarization step and all three checks above pass, then confirm the updater signature was generated afterward.
 4. Open each DMG on a clean Intel/Apple Silicon Mac and confirm Gatekeeper acceptance.
 5. Only then approve the draft.
 
-Signing secrets are available only to desktop builder jobs, and only after `release-signing` required-reviewer approval. Verification, CLI, assembly, draft staging, and publication jobs do not receive signing credentials.
+Signing secrets are referenced only by narrowly named steps in the post-build `sign-desktop` job, and only after `release-signing` required-reviewer approval. Unsigned desktop builders, verification, CLI, assembly, draft staging, and publication jobs do not receive signing credentials. This YAML boundary is effective only after an administrator has externally activated the required reviewers, prevented self-review/bypass, moved secrets into the Environment, and enabled immutable `v*` tag rules; checked-in workflow text cannot enforce those repository settings.
 
 ## Release Preparation
 
@@ -171,11 +171,11 @@ The workflow rejects tags not in `developer` history, malformed tags, and tags w
 
 ## CI and Supply-Chain Gates
 
-- Every third-party workflow action is pinned to a reviewed 40-character commit SHA with a human-readable release comment. `pnpm workflow:check` fails mutable refs or non-exact Node/Rust/Syft/cargo-audit tool versions.
+- Every third-party workflow action is pinned to a reviewed 40-character commit SHA with a human-readable release comment. `pnpm workflow:check` fails mutable refs or non-exact Node/Rust/Syft/cargo-audit tool versions. It also rejects signing secrets outside `sign-desktop`, secret-bearing unsigned builds, checkout/package/Cargo/Tauri build commands in the signing job, missing unsigned artifact digest checks, or enabled Tauri release hooks.
 - Dependabot continues to propose GitHub Action updates, but maintainers must review the referenced release and replace both SHA and comment.
 - JavaScript production and full audits at `--audit-level low` remain blocking.
 - Rust uses `cargo-audit 0.22.2` and `src-tauri/audit-allowlist.json`. Vulnerabilities always block. Each informational warning must match advisory, crate, version, and category and include dependency path, impact, reachability, checked versions, upgrade trigger, owner, review date, and expiry. New/stale/expired warnings fail.
-- `scripts/release-assets.mjs` collects only exact Junban filenames from Tauri's platform bundle directories, rejects legacy updater formats and missing/empty/mismatched signatures, permits only the installer-specific targets and safe macOS base fallbacks listed above, verifies every target-to-payload binding, rejects unexpected release assets, validates SPDX/checksum coverage, and can compare the complete draft byte set to the immutable candidate.
+- `scripts/release-assets.mjs` first collects only exact unsigned Junban filenames and checksum-seals the complete signer input, then later rejects legacy updater formats and missing/empty/mismatched signatures, permits only the installer-specific targets and safe macOS base fallbacks listed above, verifies every target-to-payload binding, rejects unexpected release assets, validates SPDX/checksum coverage, and can compare the complete draft byte set to the immutable candidate.
 
 ## Data Locations
 

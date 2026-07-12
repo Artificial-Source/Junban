@@ -37,7 +37,6 @@ export async function createTask(input: CreateTaskInput): Promise<Task> {
   if (useDirectServices()) {
     const svc = await getServices();
     const task = await svc.taskService.create(input);
-    svc.save();
     return task;
   }
   const res = await apiFetch(`${BASE}/tasks`, {
@@ -52,7 +51,6 @@ export async function completeTask(id: string): Promise<Task> {
   if (useDirectServices()) {
     const svc = await getServices();
     const task = await svc.taskService.complete(id);
-    svc.save();
     return task;
   }
   const res = await apiFetch(`${BASE}/tasks/${id}/complete`, {
@@ -65,7 +63,6 @@ export async function updateTask(id: string, input: UpdateTaskInput): Promise<Ta
   if (useDirectServices()) {
     const svc = await getServices();
     const task = await svc.taskService.update(id, input);
-    svc.save();
     return task;
   }
   const res = await apiFetch(`${BASE}/tasks/${id}`, {
@@ -80,7 +77,6 @@ export async function deleteTask(id: string): Promise<void> {
   if (useDirectServices()) {
     const svc = await getServices();
     await svc.taskService.delete(id);
-    svc.save();
     return;
   }
   await handleVoidResponse(await apiFetch(`${BASE}/tasks/${id}`, { method: "DELETE" }));
@@ -90,7 +86,6 @@ export async function restoreTask(task: Task): Promise<Task> {
   if (useDirectServices()) {
     const svc = await getServices();
     const restored = await svc.taskService.restoreTask(task);
-    svc.save();
     return restored;
   }
   const res = await apiFetch(`${BASE}/tasks/restore`, {
@@ -105,7 +100,6 @@ export async function completeManyTasks(ids: string[]): Promise<Task[]> {
   if (useDirectServices()) {
     const svc = await getServices();
     const tasks = await svc.taskService.completeMany(ids);
-    svc.save();
     return tasks;
   }
   const res = await apiFetch(`${BASE}/tasks/bulk/complete`, {
@@ -120,7 +114,6 @@ export async function deleteManyTasks(ids: string[]): Promise<void> {
   if (useDirectServices()) {
     const svc = await getServices();
     await svc.taskService.deleteMany(ids);
-    svc.save();
     return;
   }
   await handleVoidResponse(
@@ -136,7 +129,6 @@ export async function updateManyTasks(ids: string[], changes: UpdateTaskInput): 
   if (useDirectServices()) {
     const svc = await getServices();
     const tasks = await svc.taskService.updateMany(ids, changes);
-    svc.save();
     return tasks;
   }
   const res = await apiFetch(`${BASE}/tasks/bulk/update`, {
@@ -178,7 +170,6 @@ export async function indentTask(id: string): Promise<Task> {
   if (useDirectServices()) {
     const svc = await getServices();
     const task = await svc.taskService.indent(id);
-    svc.save();
     return task;
   }
   const res = await apiFetch(`${BASE}/tasks/${id}/indent`, { method: "POST" });
@@ -189,7 +180,6 @@ export async function outdentTask(id: string): Promise<Task> {
   if (useDirectServices()) {
     const svc = await getServices();
     const task = await svc.taskService.outdent(id);
-    svc.save();
     return task;
   }
   const res = await apiFetch(`${BASE}/tasks/${id}/outdent`, { method: "POST" });
@@ -200,7 +190,6 @@ export async function reorderTasks(orderedIds: string[]): Promise<void> {
   if (useDirectServices()) {
     const svc = await getServices();
     await svc.taskService.reorder(orderedIds);
-    svc.save();
     return;
   }
   await handleVoidResponse(
@@ -227,10 +216,6 @@ export async function importTasks(tasks: ImportedTask[]): Promise<ImportResult> 
       },
       tasks,
     );
-
-    if (result.imported > 0) {
-      svc.save();
-    }
 
     return result;
   }
@@ -285,7 +270,6 @@ export async function addTaskRelation(
   if (useDirectServices()) {
     const svc = await getServices();
     await svc.taskService.addRelation(taskId, relatedTaskId, type);
-    svc.save();
     return;
   }
   await handleVoidResponse(
@@ -301,7 +285,6 @@ export async function removeTaskRelation(taskId: string, relatedTaskId: string):
   if (useDirectServices()) {
     const svc = await getServices();
     await svc.taskService.removeRelation(taskId, relatedTaskId);
-    svc.save();
     return;
   }
   await handleVoidResponse(

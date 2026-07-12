@@ -26,7 +26,6 @@ export async function createTemplate(input: CreateTemplateInput): Promise<TaskTe
   if (useDirectServices()) {
     const svc = await getServices();
     const template = await svc.templateService.create(input);
-    svc.save();
     return template;
   }
   const res = await apiFetch(`${BASE}/templates`, {
@@ -44,7 +43,6 @@ export async function updateTemplate(
   if (useDirectServices()) {
     const svc = await getServices();
     const template = await svc.templateService.update(id, input);
-    svc.save();
     return template;
   }
   const res = await apiFetch(`${BASE}/templates/${id}`, {
@@ -59,7 +57,6 @@ export async function deleteTemplate(id: string): Promise<void> {
   if (useDirectServices()) {
     const svc = await getServices();
     await svc.templateService.delete(id);
-    svc.save();
     return;
   }
   await handleVoidResponse(await apiFetch(`${BASE}/templates/${id}`, { method: "DELETE" }));
@@ -72,7 +69,6 @@ export async function instantiateTemplate(
   if (useDirectServices()) {
     const svc = await getServices();
     const task = await svc.templateService.instantiate(id, variables);
-    svc.save();
     return task;
   }
   const res = await apiFetch(`${BASE}/templates/${id}/instantiate`, {

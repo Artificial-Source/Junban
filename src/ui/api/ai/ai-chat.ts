@@ -92,7 +92,6 @@ export async function sendChatMessage(
               encoder.encode(`data: ${JSON.stringify({ type: "error", data: errorMsg })}\n\n`),
             );
           }
-          svc.save();
           controller.close();
         },
       });
@@ -181,7 +180,6 @@ export async function clearChat(): Promise<void> {
     const svc = await getServices();
     const ai = await svc.getAIRuntime();
     ai.chatManager.clearSession(svc.storage);
-    svc.save();
     return;
   }
   await handleVoidResponse(await apiFetch(`${BASE}/ai/clear`, { method: "POST" }));

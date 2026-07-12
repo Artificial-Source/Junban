@@ -57,7 +57,6 @@ describe("ui/api/ai direct-services updateAIConfig", () => {
     deleteAppSetting: vi.fn(),
     updateAiMemory: vi.fn(),
   };
-  const mockSave = vi.fn();
   const mockClearSession = vi.fn();
   const mockGetAIRuntime = vi.fn();
 
@@ -69,7 +68,6 @@ describe("ui/api/ai direct-services updateAIConfig", () => {
     mockLoadLMStudioModel.mockResolvedValue(undefined);
     mockGetServices.mockResolvedValue({
       storage: mockStorage,
-      save: mockSave,
       getAIRuntime: mockGetAIRuntime,
     });
     mockStorage.getAppSetting.mockImplementation((key: string) => {
@@ -107,8 +105,7 @@ describe("ui/api/ai direct-services updateAIConfig", () => {
 
     expect(mockStorage.setAppSetting).toHaveBeenCalledWith("ai_provider", "openai");
     expect(mockSetSecureSetting).not.toHaveBeenCalled();
-    expect(mockSave).toHaveBeenCalledTimes(1);
-    expect(mockSave.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(mockStorage.setAppSetting.mock.invocationCallOrder[0]).toBeLessThan(
       mockGetAIRuntime.mock.invocationCallOrder[0],
     );
   });
@@ -123,7 +120,6 @@ describe("ui/api/ai direct-services updateAIConfig", () => {
     await updateAIConfig({ provider: "anthropic" });
 
     expect(mockClearSession).toHaveBeenCalledWith(mockStorage);
-    expect(mockSave).toHaveBeenCalledTimes(2);
   });
 
   it("writes API key and OAuth token via secure setting helper", async () => {
@@ -151,7 +147,6 @@ describe("ui/api/ai direct-services updateAIConfig", () => {
       "ai_oauth_token",
       "oauth-secure-token",
     );
-    expect(mockSave).toHaveBeenCalledTimes(2);
   });
 
   it("rejects invalid authType values before saving any partial config", async () => {
@@ -161,7 +156,6 @@ describe("ui/api/ai direct-services updateAIConfig", () => {
 
     expect(mockStorage.setAppSetting).not.toHaveBeenCalled();
     expect(mockSetSecureSetting).not.toHaveBeenCalled();
-    expect(mockSave).not.toHaveBeenCalled();
     expect(mockGetAIRuntime).not.toHaveBeenCalled();
   });
 
@@ -172,7 +166,6 @@ describe("ui/api/ai direct-services updateAIConfig", () => {
 
     expect(mockStorage.setAppSetting).not.toHaveBeenCalled();
     expect(mockStorage.deleteAppSetting).not.toHaveBeenCalled();
-    expect(mockSave).not.toHaveBeenCalled();
     expect(mockGetAIRuntime).not.toHaveBeenCalled();
   });
 
@@ -189,7 +182,6 @@ describe("ui/api/ai direct-services updateAIConfig", () => {
       "ai_base_url",
       "https://api.openai.com/v1",
     );
-    expect(mockSave).toHaveBeenCalledTimes(2);
   });
 
   it("clears baseUrl when given an empty string", async () => {
@@ -202,7 +194,6 @@ describe("ui/api/ai direct-services updateAIConfig", () => {
     await updateAIConfig({ baseUrl: "   " });
 
     expect(mockStorage.deleteAppSetting).toHaveBeenCalledWith("ai_base_url");
-    expect(mockSave).toHaveBeenCalledTimes(2);
   });
 
   it("validates direct-service AI memory updates before writing", async () => {
@@ -212,7 +203,6 @@ describe("ui/api/ai direct-services updateAIConfig", () => {
     );
 
     expect(mockStorage.updateAiMemory).not.toHaveBeenCalled();
-    expect(mockSave).not.toHaveBeenCalled();
   });
 
   it("uses the shared AI memory operation for direct-service updates", async () => {
@@ -223,7 +213,6 @@ describe("ui/api/ai direct-services updateAIConfig", () => {
       "remember this",
       "preference",
     );
-    expect(mockSave).toHaveBeenCalledTimes(1);
   });
 
   it("returns no models for invalid direct-service baseUrl overrides before discovery", async () => {

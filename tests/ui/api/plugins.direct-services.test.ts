@@ -28,7 +28,6 @@ describe("ui/api/plugins direct-services settings path", () => {
     getAll: vi.fn(),
     setSetting: vi.fn(),
   };
-  const mockSave = vi.fn();
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -48,7 +47,6 @@ describe("ui/api/plugins direct-services settings path", () => {
         },
       ],
       settingsManager: mockSettingsManager,
-      save: mockSave,
     });
   });
 
@@ -85,7 +83,6 @@ describe("ui/api/plugins direct-services settings path", () => {
       45,
       expect.any(Array),
     );
-    expect(mockSave).toHaveBeenCalledTimes(1);
   });
 
   it("throws for unknown plugin IDs in direct-services mode", async () => {

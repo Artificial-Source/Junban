@@ -5,6 +5,8 @@ const fsMocks = vi.hoisted(() => ({
   readFile: vi.fn(),
   rename: vi.fn(),
   remove: vi.fn(),
+  writeFile: vi.fn(),
+  mkdir: vi.fn(),
   createWebDb: vi.fn(),
 }));
 
@@ -12,8 +14,8 @@ vi.mock("@tauri-apps/plugin-fs", () => ({
   BaseDirectory: { AppData: "appData" },
   exists: fsMocks.exists,
   readFile: fsMocks.readFile,
-  writeFile: vi.fn(),
-  mkdir: vi.fn(),
+  writeFile: fsMocks.writeFile,
+  mkdir: fsMocks.mkdir,
   remove: fsMocks.remove,
   rename: fsMocks.rename,
 }));
@@ -34,6 +36,10 @@ describe("Tauri database persistence", () => {
     fsMocks.rename.mockResolvedValue(undefined);
     fsMocks.remove.mockReset();
     fsMocks.remove.mockResolvedValue(undefined);
+    fsMocks.writeFile.mockReset();
+    fsMocks.writeFile.mockResolvedValue(undefined);
+    fsMocks.mkdir.mockReset();
+    fsMocks.mkdir.mockResolvedValue(undefined);
     fsMocks.createWebDb.mockReset();
     fsMocks.createWebDb.mockResolvedValue({ sqlite: { close: vi.fn() } });
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -139,6 +145,34 @@ describe("Tauri database persistence", () => {
       },
     );
     expect(fsMocks.rename).toHaveBeenCalledWith(
+      "ASF Junban/junban.db.bak",
+      "ASF Junban/junban.db",
+      {
+        oldPathBaseDir: "appData",
+        newPathBaseDir: "appData",
+      },
+    );
+  });
+
+  it("restores the backup when temp promotion fails", async () => {
+    const { saveDbFile } = await import("../../src/db/persistence.js");
+    const promotionError = new Error("rename interrupted");
+
+    fsMocks.exists.mockResolvedValue(true);
+    fsMocks.rename
+      .mockResolvedValueOnce(undefined) // final -> backup
+      .mockRejectedValueOnce(promotionError) // temp -> final
+      .mockResolvedValueOnce(undefined); // backup -> final rollback
+
+    await expect(saveDbFile(new Uint8Array([7, 8, 9]))).rejects.toThrow("rename interrupted");
+
+    expect(fsMocks.writeFile).toHaveBeenCalledWith(
+      "ASF Junban/junban.db.tmp",
+      new Uint8Array([7, 8, 9]),
+      { baseDir: "appData" },
+    );
+    expect(fsMocks.rename).toHaveBeenNthCalledWith(
+      3,
       "ASF Junban/junban.db.bak",
       "ASF Junban/junban.db",
       {

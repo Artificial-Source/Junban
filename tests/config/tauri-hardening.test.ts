@@ -27,7 +27,7 @@ describe("Tauri hardening configuration", () => {
     expect(allowedPaths.join("\n")).not.toMatch(/\$DOCUMENT|\$DOWNLOAD/);
   });
 
-  it("wires updater relaunch through the matching least-privilege process plugin", () => {
+  it("routes quit and updater restart through a narrow acknowledged native handshake", () => {
     const packageJson = readJson<{ dependencies: Record<string, string> }>("package.json");
     const cargoToml = fs.readFileSync(path.join(process.cwd(), "src-tauri/Cargo.toml"), "utf-8");
     const rustEntry = fs.readFileSync(path.join(process.cwd(), "src-tauri/src/lib.rs"), "utf-8");
@@ -35,11 +35,16 @@ describe("Tauri hardening configuration", () => {
       "src-tauri/capabilities/default.json",
     );
 
-    expect(packageJson.dependencies["@tauri-apps/plugin-process"]).toBe("^2.3.1");
-    expect(cargoToml).toMatch(/^tauri-plugin-process = "=2\.3\.1"$/m);
-    expect(rustEntry).toContain(".plugin(tauri_plugin_process::init())");
-    expect(capability.permissions).toContain("process:allow-restart");
+    expect(packageJson.dependencies["@tauri-apps/plugin-process"]).toBeUndefined();
+    expect(cargoToml).not.toContain("tauri-plugin-process");
+    expect(rustEntry).toContain("junban://shutdown-requested");
+    expect(rustEntry).toContain("complete_shutdown,");
+    expect(rustEntry).toContain("cancel_shutdown,");
+    expect(rustEntry).toContain("renderer_ready_for_shutdown");
+    expect(rustEntry).toContain("api.prevent_exit()");
+    expect(rustEntry).not.toContain("app.exit(0);\n    }");
     expect(capability.permissions).not.toContain("process:default");
+    expect(capability.permissions).not.toContain("process:allow-restart");
     expect(capability.permissions).not.toContain("process:allow-exit");
   });
 

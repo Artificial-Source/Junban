@@ -21,13 +21,11 @@ describe("ui/api/settings direct-services parity", () => {
     getAppSetting: vi.fn(),
     setAppSetting: vi.fn(),
   };
-  const mockSave = vi.fn();
 
   beforeEach(() => {
     vi.clearAllMocks();
     mockGetServices.mockResolvedValue({
       storage: mockStorage,
-      save: mockSave,
     });
   });
 
@@ -55,7 +53,6 @@ describe("ui/api/settings direct-services parity", () => {
     await setAppSetting("font_size", "14");
 
     expect(mockStorage.setAppSetting).toHaveBeenCalledWith("font_size", "14");
-    expect(mockSave).toHaveBeenCalledTimes(1);
   });
 
   it("setAppSetting rejects non-allowlisted keys in direct-services mode", async () => {
@@ -67,6 +64,5 @@ describe("ui/api/settings direct-services parity", () => {
     );
 
     expect(mockStorage.setAppSetting).not.toHaveBeenCalled();
-    expect(mockSave).not.toHaveBeenCalled();
   });
 });

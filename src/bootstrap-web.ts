@@ -17,6 +17,11 @@ import { ToolRegistry } from "./ai/tools/registry.js";
 import { loadDbFile, saveDbFile } from "./db/persistence.js";
 import { SQLiteBackend } from "./storage/sqlite-backend.js";
 import type { IStorage } from "./storage/interface.js";
+import { createMutationTrackedStorage } from "./storage/mutation-tracked.js";
+import {
+  createApplicationLifecycle,
+  type ApplicationShutdownAction,
+} from "./application-lifecycle.js";
 import { recordDiagnostic } from "./utils/diagnostics.js";
 import { createLogger } from "./utils/logger.js";
 import { isTauri } from "./utils/tauri.js";
@@ -57,19 +62,13 @@ export interface WebAppServices {
   revokeBuiltinPlugin: (pluginId: string) => Promise<void>;
   toggleBuiltinPlugin: (pluginId: string) => Promise<void>;
   getAIRuntime: () => Promise<WebAIRuntime>;
-  save: () => void;
-  /** Immediately persist the current sql.js image. Intended for explicit lifecycle boundaries. */
+  /** Immediately persist all direct-service mutations. */
   flush: () => Promise<void>;
+  requestShutdown: (action: ApplicationShutdownAction) => Promise<void>;
 }
 
 interface WebServicesRuntime {
   services: WebAppServices;
-  dispose: () => Promise<void>;
-}
-
-interface WebDbWriteCoordinator {
-  markDirty: () => void;
-  flush: () => Promise<void>;
   dispose: () => Promise<void>;
 }
 
@@ -78,86 +77,20 @@ let webServicesPending: Promise<WebAppServices> | null = null;
 let webServicesDispose: (() => Promise<void>) | null = null;
 let webServicesDisposal: Promise<void> | null = null;
 
-function createWebDbWriteCoordinator(
-  write: () => Promise<void>,
-  onError: (error: unknown) => void,
-  debounceMs: number,
-): WebDbWriteCoordinator {
-  let dirty = false;
-  let stopped = false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let writeTail: Promise<void> = Promise.resolve();
-
-  const cancelTimer = (): void => {
-    if (timer) clearTimeout(timer);
-    timer = undefined;
-  };
-
-  const enqueueWrite = (): Promise<void> => {
-    const operation = writeTail.then(async () => {
-      if (!dirty) return;
-
-      dirty = false;
-      try {
-        await write();
-      } catch (error) {
-        dirty = true;
-        armTimer();
-        throw error;
-      }
-    });
-    writeTail = operation.catch(() => undefined);
-    return operation;
-  };
-
-  const runScheduledWrite = (): void => {
-    timer = undefined;
-    void enqueueWrite().catch(onError);
-  };
-
-  function armTimer(reset = false): void {
-    if (stopped) return;
-    if (reset) cancelTimer();
-    timer ??= setTimeout(runScheduledWrite, debounceMs);
-  }
-
-  return {
-    markDirty: () => {
-      if (stopped) return;
-      dirty = true;
-      armTimer(true);
-    },
-    flush: async () => {
-      if (stopped) {
-        throw new Error("Cannot flush a disposed web database runtime");
-      }
-      cancelTimer();
-      dirty = true;
-      await enqueueWrite();
-    },
-    dispose: async () => {
-      stopped = true;
-      cancelTimer();
-      await writeTail;
-    },
-  };
-}
-
 async function createWebServices(): Promise<WebServicesRuntime> {
   return measureAsync("junban:web-services-bootstrap", async () => {
     logger.info("Web bootstrap starting");
     const existingData = await loadDbFile();
     const { createWebDb } = await import("./db/client-web.js");
     const { db, sqlite } = await createWebDb(existingData ?? undefined);
-    const writeCoordinator = createWebDbWriteCoordinator(
-      async () => saveDbFile(sqlite.export()),
-      (error) => logger.error("Failed to save DB", { error: String(error) }),
-      500,
-    );
+    const lifecycle = createApplicationLifecycle({
+      write: async () => saveDbFile(sqlite.export()),
+    });
+    await lifecycle.start();
     const migrationsChanged = runWebMigrations(sqlite);
     if (migrationsChanged && isTauri()) {
-      writeCoordinator.markDirty();
-      await writeCoordinator.flush().catch((err: unknown) => {
+      lifecycle.markDirty();
+      await lifecycle.flush().catch((err: unknown) => {
         logger.error("Failed to persist web SQLite migrations", { error: String(err) });
         recordDiagnostic(
           "migration",
@@ -169,9 +102,12 @@ async function createWebServices(): Promise<WebServicesRuntime> {
     }
     logger.info("Web SQLite initialized", { hasExistingData: !!existingData, migrationsChanged });
 
-    const storage: IStorage = new SQLiteBackend(db, {
-      getRowsModified: () => sqlite.getRowsModified(),
-    });
+    const storage: IStorage = createMutationTrackedStorage(
+      new SQLiteBackend(db, {
+        getRowsModified: () => sqlite.getRowsModified(),
+      }),
+      lifecycle.markDirty,
+    );
     const tagService = new TagService(storage);
     const projectService = new ProjectService(storage);
     const eventBus = new EventBus();
@@ -419,9 +355,6 @@ async function createWebServices(): Promise<WebServicesRuntime> {
 
       try {
         await loadBuiltinPlugin(pluginId, true);
-        if (isLatestPermissionTransition(pluginId, generation)) {
-          save();
-        }
       } catch (loadError) {
         if (isLatestPermissionTransition(pluginId, generation)) {
           try {
@@ -430,7 +363,6 @@ async function createWebServices(): Promise<WebServicesRuntime> {
             } else {
               storage.setPluginPermissions(pluginId, previousPermissions);
             }
-            save();
           } catch (rollbackError) {
             logger.error("Failed to restore built-in plugin permissions after activation failed", {
               pluginId,
@@ -450,7 +382,6 @@ async function createWebServices(): Promise<WebServicesRuntime> {
       }
 
       storage.deletePluginPermissions(pluginId);
-      save();
     };
 
     const toggleBuiltinPlugin = async (pluginId: string): Promise<void> => {
@@ -496,55 +427,20 @@ async function createWebServices(): Promise<WebServicesRuntime> {
       return aiRuntimePending;
     };
 
-    // Auto-save DB to Tauri FS after mutations (debounced and serialized).
-    const save = writeCoordinator.markDirty;
-    const flush = writeCoordinator.flush;
-
-    eventBus.on("task:create", save);
-    eventBus.on("task:complete", save);
-    eventBus.on("task:update", save);
-    eventBus.on("task:delete", save);
-    eventBus.on("task:reorder", save);
-    eventBus.on("section:create", save);
-    eventBus.on("section:update", save);
-    eventBus.on("section:delete", save);
-    eventBus.on("section:reorder", save);
-
     await Promise.all(builtinPlugins.map((builtinPlugin) => loadBuiltinPlugin(builtinPlugin.id)));
-
-    const flushForBrowserLifecycle = (): void => {
-      void flush().catch((err: unknown) => {
-        logger.error("Failed to persist DB during browser lifecycle event", {
-          error: String(err),
-        });
-      });
-    };
-
-    const handleVisibilityChange = (): void => {
-      if (document.visibilityState === "hidden") {
-        flushForBrowserLifecycle();
-      }
-    };
-    const handleBeforeUnload = (): void => {
-      flushForBrowserLifecycle();
-    };
-
-    // Flush DB to disk on window close
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    document.addEventListener("visibilitychange", handleVisibilityChange);
 
     let disposed = false;
     const dispose = async (): Promise<void> => {
       if (disposed) return;
-      disposed = true;
-      window.removeEventListener("beforeunload", handleBeforeUnload);
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-      await writeCoordinator.dispose();
-
+      // Establish a durable boundary before teardown, then include any writes
+      // performed by plugin unload hooks in the lifecycle's final flush.
+      await lifecycle.flush();
       for (const pluginId of [...pluginInstances.keys()]) {
         await unloadBuiltinPlugin(pluginId);
       }
+      await lifecycle.dispose();
       sqlite.close();
+      disposed = true;
     };
 
     return {
@@ -565,8 +461,8 @@ async function createWebServices(): Promise<WebServicesRuntime> {
         revokeBuiltinPlugin,
         toggleBuiltinPlugin,
         getAIRuntime,
-        save,
-        flush,
+        flush: lifecycle.flush,
+        requestShutdown: lifecycle.requestShutdown,
       },
       dispose,
     };
@@ -602,18 +498,19 @@ export function disposeServices(): Promise<void> {
 
   const pendingAtStart = webServicesPending;
   const currentAtStart = webServices;
-  const disposeAtStart = webServicesDispose;
+  let dispose = webServicesDispose;
   webServicesDisposal = (async () => {
-    let dispose = disposeAtStart;
     if (!currentAtStart && pendingAtStart) {
       await pendingAtStart;
       dispose = webServicesDispose;
     }
 
+    // Fail closed: do not clear or close the runtime until every dirty revision
+    // has reached AppData successfully.
+    await dispose?.();
     webServices = null;
     webServicesPending = null;
     webServicesDispose = null;
-    await dispose?.();
   })().finally(() => {
     webServicesDisposal = null;
   });

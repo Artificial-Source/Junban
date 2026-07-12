@@ -4,6 +4,22 @@ import { DEFAULT_CAPABILITIES } from "../../../src/ai/core/capabilities.js";
 import type { LLMExecutor } from "../../../src/ai/provider/interface.js";
 import type { StreamEvent } from "../../../src/ai/types.js";
 
+const nativeLifecycle = vi.hoisted(() => ({
+  shutdownHandler: null as ((event: { payload: { action: "quit" | "restart" } }) => void) | null,
+  listen: vi.fn(
+    async (
+      _event: string,
+      handler: (event: { payload: { action: "quit" | "restart" } }) => void,
+    ) => {
+      nativeLifecycle.shutdownHandler = handler;
+      return () => {
+        nativeLifecycle.shutdownHandler = null;
+      };
+    },
+  ),
+  invoke: vi.fn(async () => undefined),
+}));
+
 const tauriAppData = vi.hoisted(() => {
   const files = new Map<string, Uint8Array>();
   return {
@@ -29,6 +45,9 @@ const tauriAppData = vi.hoisted(() => {
     }),
   };
 });
+
+vi.mock("@tauri-apps/api/event", () => ({ listen: nativeLifecycle.listen }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: nativeLifecycle.invoke }));
 
 vi.mock("@tauri-apps/plugin-fs", () => ({
   BaseDirectory: { AppData: "appData" },
@@ -60,7 +79,11 @@ import {
   updatePluginSetting,
 } from "../../../src/ui/api/plugins.js";
 import { listChatSessions } from "../../../src/ui/api/ai.js";
-import { disposeServices, getServices } from "../../../src/ui/api/direct-services.js";
+import {
+  disposeServices,
+  getServices,
+  requestApplicationShutdown,
+} from "../../../src/ui/api/direct-services.js";
 
 function createExecutor(response: string): LLMExecutor {
   return {
@@ -80,10 +103,12 @@ describe("packaged Tauri direct-service persistence", () => {
     await disposeServices();
     tauriAppData.files.clear();
     window.localStorage.clear();
+    nativeLifecycle.invoke.mockClear();
+    nativeLifecycle.shutdownHandler = null;
     vi.unstubAllGlobals();
   });
 
-  it("restores representative state after an explicit flush and runtime recreation", async () => {
+  it("restores representative state after acknowledged quit and runtime recreation", async () => {
     const fetchSpy = vi.fn(() => Promise.reject(new Error("HTTP must not be used")));
     const createWebDbSpy = vi.spyOn(clientWeb, "createWebDb");
     vi.stubGlobal("fetch", fetchSpy);
@@ -141,8 +166,9 @@ describe("packaged Tauri direct-service persistence", () => {
     }
     const sessionId = session.sessionId;
 
-    // Explicit lifecycle boundary: cancel queued autosaves and await the Tauri AppData write.
-    await first.flush();
+    // The native process may exit only after the renderer acknowledges a durable flush.
+    await requestApplicationShutdown("quit");
+    expect(nativeLifecycle.invoke).toHaveBeenCalledWith("complete_shutdown", { action: "quit" });
     const persisted = tauriAppData.files.get("ASF Junban/junban.db");
     expect(persisted?.byteLength).toBeGreaterThan(0);
     expect(tauriAppData.writeFile).toHaveBeenCalledWith(

@@ -10,6 +10,10 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+async function flushMicrotasks(): Promise<void> {
+  for (let index = 0; index < 10; index += 1) await Promise.resolve();
+}
+
 function createStorage() {
   const permissions = new Map<string, string[]>();
   const pluginSettings = new Map<string, string>();
@@ -87,9 +91,8 @@ describe("bootstrapWeb built-in plugins", () => {
     expect(services.uiRegistry.getStatusBarItems()).toEqual([]);
   });
 
-  it("does not restore a stale direct-service approval after a newer revoke", async () => {
+  it("serializes revoke and blocks stale direct-service registrations", async () => {
     const pendingLoad = deferred<void>();
-    const loadError = new Error("older direct activation failed");
     vi.doMock("../../../src/plugins/builtin/registry.js", () => ({
       BUILTIN_MANIFESTS: [
         {
@@ -109,6 +112,7 @@ describe("bootstrapWeb built-in plugins", () => {
           default: class ControlledPlugin {
             async onLoad() {
               await pendingLoad.promise;
+              this.app.commands.register({ id: "late", name: "Late", callback: () => {} });
             }
 
             async onUnload() {}
@@ -120,15 +124,102 @@ describe("bootstrapWeb built-in plugins", () => {
     const storage = createStorage();
     const services = await bootstrapWithStorage(storage);
     const olderApproval = services.approveBuiltinPlugin("controlled", ["commands"]);
-    expect(storage.getPluginPermissions("controlled")).toEqual(["commands"]);
+    await flushMicrotasks();
+    const revoke = services.revokeBuiltinPlugin("controlled");
+    pendingLoad.resolve();
 
-    await services.revokeBuiltinPlugin("controlled");
+    await expect(olderApproval).rejects.toThrow("no longer current");
+    await revoke;
     expect(storage.getPluginPermissions("controlled")).toBeNull();
+    expect(services.commandRegistry.get("controlled:late")).toBeUndefined();
+  });
 
-    const rejection = expect(olderApproval).rejects.toBe(loadError);
-    pendingLoad.reject(loadError);
-    await rejection;
-    expect(storage.getPluginPermissions("controlled")).toBeNull();
+  it("joins duplicate browser approvals and revocations", async () => {
+    const loadGate = deferred<void>();
+    const unloadGate = deferred<void>();
+    const onLoad = vi.fn(() => loadGate.promise);
+    const onUnload = vi.fn(() => unloadGate.promise);
+    vi.doMock("../../../src/plugins/builtin/registry.js", () => ({
+      BUILTIN_MANIFESTS: [
+        {
+          id: "joined",
+          name: "Joined",
+          version: "1.0.0",
+          author: "test",
+          description: "Joined transition plugin",
+          main: "index.js",
+          minJunbanVersion: "1.0.0",
+          permissions: ["commands"],
+          settings: [],
+        },
+      ],
+      BUILTIN_PLUGIN_LOADERS: {
+        joined: async () => ({
+          default: class JoinedPlugin {
+            onLoad = onLoad;
+            onUnload = onUnload;
+          },
+        }),
+      },
+    }));
+
+    const storage = createStorage();
+    const services = await bootstrapWithStorage(storage);
+    const firstApproval = services.approveBuiltinPlugin("joined", ["commands"]);
+    const approvalRetry = services.approveBuiltinPlugin("joined", ["commands"]);
+    await flushMicrotasks();
+    expect(onLoad).toHaveBeenCalledTimes(1);
+
+    loadGate.resolve();
+    await Promise.all([firstApproval, approvalRetry]);
+    const firstRevoke = services.revokeBuiltinPlugin("joined");
+    const revokeRetry = services.revokeBuiltinPlugin("joined");
+    await flushMicrotasks();
+    expect(onUnload).toHaveBeenCalledTimes(1);
+
+    unloadGate.resolve();
+    await Promise.all([firstRevoke, revokeRetry]);
+    expect(storage.getPluginPermissions("joined")).toBeNull();
+  });
+
+  it("completes browser cleanup when onUnload fails", async () => {
+    const onUnload = vi.fn(async () => {
+      throw new Error("unload failed");
+    });
+    vi.doMock("../../../src/plugins/builtin/registry.js", () => ({
+      BUILTIN_MANIFESTS: [
+        {
+          id: "failed-unload",
+          name: "Failed unload",
+          version: "1.0.0",
+          author: "test",
+          description: "Failed unload plugin",
+          main: "index.js",
+          minJunbanVersion: "1.0.0",
+          permissions: ["commands"],
+          settings: [],
+        },
+      ],
+      BUILTIN_PLUGIN_LOADERS: {
+        "failed-unload": async () => ({
+          default: class FailedUnloadPlugin {
+            async onLoad() {
+              this.app.commands.register({ id: "command", name: "Command", callback: () => {} });
+            }
+            onUnload = onUnload;
+          },
+        }),
+      },
+    }));
+
+    const storage = createStorage();
+    const services = await bootstrapWithStorage(storage);
+    await services.approveBuiltinPlugin("failed-unload", ["commands"]);
+    await services.revokeBuiltinPlugin("failed-unload");
+
+    expect(onUnload).toHaveBeenCalledTimes(1);
+    expect(services.commandRegistry.get("failed-unload:command")).toBeUndefined();
+    expect(storage.getPluginPermissions("failed-unload")).toBeNull();
   });
 
   it("loads, unloads, and reloads a built-in plugin through approval and toggle actions", async () => {

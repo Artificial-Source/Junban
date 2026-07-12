@@ -23,8 +23,28 @@ import { isTauri } from "./utils/tauri.js";
 import type { EventName, EventCallback } from "./core/event-bus.js";
 import { BUILTIN_MANIFESTS, BUILTIN_PLUGIN_LOADERS } from "./plugins/builtin/registry.js";
 import { measureAsync } from "./utils/perf.js";
+import { PluginLifecycleCoordinator } from "./plugins/lifecycle-coordinator.js";
+import { PLUGIN_LOAD_TIMEOUT_MS, PLUGIN_UNLOAD_TIMEOUT_MS } from "./config/defaults.js";
 
 const logger = createLogger("bootstrap-web");
+
+async function runPluginHookWithTimeout(
+  pluginId: string,
+  hook: () => Promise<void>,
+  timeoutMs: number,
+): Promise<void> {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timeout = setTimeout(() => {
+      reject(new Error(`Plugin "${pluginId}" timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+  });
+  try {
+    await Promise.race([hook(), timeoutPromise]);
+  } finally {
+    if (timeout) clearTimeout(timeout);
+  }
+}
 
 // Web/Tauri mode always uses SQLite (sql.js in browser has no filesystem access).
 // Markdown storage requires Node.js for file I/O.
@@ -191,6 +211,8 @@ async function createWebServices(): Promise<WebServicesRuntime> {
     >();
     const pluginInstances = new Map<string, Plugin>();
     const permissionTransitionGenerations = new Map<string, number>();
+    const runtimeGenerations = new Map<string, number>();
+    const pluginLifecycle = new PluginLifecycleCoordinator();
 
     const builtinPlugins: WebAppServices["builtinPlugins"] = BUILTIN_MANIFESTS.map((manifest) => ({
       id: manifest.id,
@@ -204,6 +226,28 @@ async function createWebServices(): Promise<WebServicesRuntime> {
       builtin: true,
       icon: manifest.icon,
     }));
+    for (const plugin of builtinPlugins) pluginLifecycle.register(plugin.id);
+
+    const requireBuiltinPlugin = (pluginId: string) => {
+      const plugin = builtinPlugins.find((candidate) => candidate.id === pluginId);
+      if (!plugin) throw new Error("Plugin not found");
+      return plugin;
+    };
+
+    const invalidatePluginRuntime = (pluginId: string): number => {
+      const generation = (runtimeGenerations.get(pluginId) ?? 0) + 1;
+      runtimeGenerations.set(pluginId, generation);
+      return generation;
+    };
+
+    const assertPluginRuntimeCurrent = (pluginId: string, generation: number): void => {
+      if (
+        runtimeGenerations.get(pluginId) !== generation ||
+        !["loading", "active"].includes(pluginLifecycle.getState(pluginId))
+      ) {
+        throw new Error(`Plugin "${pluginId}" lifecycle activation is no longer current`);
+      }
+    };
 
     const trackPluginListener = <E extends EventName>(
       pluginId: string,
@@ -293,7 +337,7 @@ async function createWebServices(): Promise<WebServicesRuntime> {
       }
     };
 
-    const unloadBuiltinPlugin = async (pluginId: string): Promise<void> => {
+    const unloadBuiltinPluginRuntime = async (pluginId: string): Promise<void> => {
       const builtinPlugin = builtinPlugins.find((plugin) => plugin.id === pluginId);
       const instance = pluginInstances.get(pluginId);
       if (!builtinPlugin || !builtinPlugin.enabled || !instance) {
@@ -301,7 +345,11 @@ async function createWebServices(): Promise<WebServicesRuntime> {
       }
 
       try {
-        await instance.onUnload();
+        await runPluginHookWithTimeout(
+          pluginId,
+          () => instance.onUnload(),
+          PLUGIN_UNLOAD_TIMEOUT_MS,
+        );
       } catch (err: unknown) {
         logger.error("Failed to unload built-in plugin in web bootstrap", {
           pluginId,
@@ -319,7 +367,11 @@ async function createWebServices(): Promise<WebServicesRuntime> {
       builtinPlugin.enabled = false;
     };
 
-    const loadBuiltinPlugin = async (pluginId: string, propagateError = false): Promise<void> => {
+    const loadBuiltinPluginRuntime = async (
+      pluginId: string,
+      runtimeGeneration: number,
+      propagateError = false,
+    ): Promise<void> => {
       const builtinPlugin = builtinPlugins.find((plugin) => plugin.id === pluginId);
       if (!builtinPlugin || builtinPlugin.enabled) {
         return;
@@ -360,11 +412,15 @@ async function createWebServices(): Promise<WebServicesRuntime> {
               onEventListenerRegistered: (event, callback) => {
                 trackPluginListener(pluginId, event, callback as EventCallback<EventName>);
               },
+              assertLifecycleActive: () => {
+                assertPluginRuntimeCurrent(pluginId, runtimeGeneration);
+              },
             });
 
             plugin.app = api;
             plugin.settings = api.settings;
-            await plugin.onLoad();
+            await runPluginHookWithTimeout(pluginId, () => plugin.onLoad(), PLUGIN_LOAD_TIMEOUT_MS);
+            assertPluginRuntimeCurrent(pluginId, runtimeGeneration);
             registerTaskHooks(pluginId, plugin, builtinPlugin.permissions);
             pluginInstances.set(pluginId, plugin);
             builtinPlugin.enabled = true;
@@ -385,6 +441,9 @@ async function createWebServices(): Promise<WebServicesRuntime> {
           { pluginId },
         );
       } catch (err: unknown) {
+        if (runtimeGenerations.get(pluginId) === runtimeGeneration) {
+          invalidatePluginRuntime(pluginId);
+        }
         removePluginListeners(pluginId);
         commandRegistry.unregisterByPlugin(pluginId);
         uiRegistry.removeByPlugin(pluginId);
@@ -412,45 +471,124 @@ async function createWebServices(): Promise<WebServicesRuntime> {
     const isLatestPermissionTransition = (pluginId: string, generation: number): boolean =>
       permissionTransitionGenerations.get(pluginId) === generation;
 
-    const approveBuiltinPlugin = async (pluginId: string, permissions: string[]): Promise<void> => {
-      const generation = beginPermissionTransition(pluginId);
-      const previousPermissions = storage.getPluginPermissions(pluginId);
-      storage.setPluginPermissions(pluginId, permissions);
-
-      try {
-        await loadBuiltinPlugin(pluginId, true);
-        if (isLatestPermissionTransition(pluginId, generation)) {
-          save();
-        }
-      } catch (loadError) {
-        if (isLatestPermissionTransition(pluginId, generation)) {
-          try {
-            if (previousPermissions === null) {
-              storage.deletePluginPermissions(pluginId);
-            } else {
-              storage.setPluginPermissions(pluginId, previousPermissions);
-            }
-            save();
-          } catch (rollbackError) {
-            logger.error("Failed to restore built-in plugin permissions after activation failed", {
-              pluginId,
-              error: rollbackError instanceof Error ? rollbackError.message : String(rollbackError),
-            });
-          }
-        }
-        throw loadError;
-      }
+    const loadBuiltinPlugin = (pluginId: string, propagateError = false): Promise<void> => {
+      let runtimeGeneration = 0;
+      return pluginLifecycle.transition(pluginId, {
+        key: "load",
+        transitionState: "loading",
+        onEnqueue: () => {
+          runtimeGeneration = invalidatePluginRuntime(pluginId);
+        },
+        run: () => loadBuiltinPluginRuntime(pluginId, runtimeGeneration, propagateError),
+        successState: () =>
+          builtinPlugins.find((plugin) => plugin.id === pluginId)?.enabled ? "active" : "inactive",
+        failureState: "failed",
+      });
     };
 
-    const revokeBuiltinPlugin = async (pluginId: string): Promise<void> => {
-      const generation = beginPermissionTransition(pluginId);
-      await unloadBuiltinPlugin(pluginId);
-      if (!isLatestPermissionTransition(pluginId, generation)) {
-        return;
-      }
+    const unloadBuiltinPlugin = (pluginId: string): Promise<void> =>
+      pluginLifecycle.transition(pluginId, {
+        key: "unload",
+        transitionState: "unloading",
+        onEnqueue: () => {
+          invalidatePluginRuntime(pluginId);
+        },
+        run: () => unloadBuiltinPluginRuntime(pluginId),
+        successState: "inactive",
+        failureState: "failed",
+      });
 
-      storage.deletePluginPermissions(pluginId);
-      save();
+    const approveBuiltinPlugin = (pluginId: string, permissions: string[]): Promise<void> => {
+      requireBuiltinPlugin(pluginId);
+      let generation = 0;
+      let runtimeGeneration = 0;
+      const approvedPermissions = [...permissions];
+      const approvalKey = JSON.stringify([...approvedPermissions].sort());
+      const currentPermissions = storage.getPluginPermissions(pluginId);
+      if (
+        !pluginLifecycle.hasPending(pluginId) &&
+        pluginLifecycle.getState(pluginId) === "active" &&
+        currentPermissions !== null &&
+        JSON.stringify([...currentPermissions].sort()) === approvalKey
+      ) {
+        return Promise.resolve();
+      }
+      return pluginLifecycle.transition(pluginId, {
+        key: `approve:${approvalKey}`,
+        transitionState: "loading",
+        onEnqueue: () => {
+          invalidatePluginRuntime(pluginId);
+        },
+        run: async () => {
+          generation = beginPermissionTransition(pluginId);
+          runtimeGeneration = invalidatePluginRuntime(pluginId);
+          const previousPermissions = storage.getPluginPermissions(pluginId);
+          const builtinPlugin = builtinPlugins.find((plugin) => plugin.id === pluginId);
+          if (builtinPlugin?.enabled) {
+            await unloadBuiltinPluginRuntime(pluginId);
+          }
+          storage.setPluginPermissions(pluginId, approvedPermissions);
+
+          try {
+            await loadBuiltinPluginRuntime(pluginId, runtimeGeneration, true);
+            if (isLatestPermissionTransition(pluginId, generation)) save();
+          } catch (loadError) {
+            if (isLatestPermissionTransition(pluginId, generation)) {
+              try {
+                if (previousPermissions === null) {
+                  storage.deletePluginPermissions(pluginId);
+                } else {
+                  storage.setPluginPermissions(pluginId, previousPermissions);
+                }
+                save();
+              } catch (rollbackError) {
+                logger.error(
+                  "Failed to restore built-in plugin permissions after activation failed",
+                  {
+                    pluginId,
+                    error:
+                      rollbackError instanceof Error
+                        ? rollbackError.message
+                        : String(rollbackError),
+                  },
+                );
+              }
+            }
+            throw loadError;
+          }
+        },
+        successState: () =>
+          builtinPlugins.find((plugin) => plugin.id === pluginId)?.enabled ? "active" : "inactive",
+        failureState: "failed",
+      });
+    };
+
+    const revokeBuiltinPlugin = (pluginId: string): Promise<void> => {
+      requireBuiltinPlugin(pluginId);
+      if (
+        !pluginLifecycle.hasPending(pluginId) &&
+        pluginLifecycle.getState(pluginId) === "inactive" &&
+        storage.getPluginPermissions(pluginId) === null
+      ) {
+        return Promise.resolve();
+      }
+      let generation = 0;
+      return pluginLifecycle.transition(pluginId, {
+        key: "revoke",
+        transitionState: "unloading",
+        onEnqueue: () => {
+          invalidatePluginRuntime(pluginId);
+        },
+        run: async () => {
+          generation = beginPermissionTransition(pluginId);
+          await unloadBuiltinPluginRuntime(pluginId);
+          if (!isLatestPermissionTransition(pluginId, generation)) return;
+          storage.deletePluginPermissions(pluginId);
+          save();
+        },
+        successState: "inactive",
+        failureState: "failed",
+      });
     };
 
     const toggleBuiltinPlugin = async (pluginId: string): Promise<void> => {
@@ -539,11 +677,10 @@ async function createWebServices(): Promise<WebServicesRuntime> {
       disposed = true;
       window.removeEventListener("beforeunload", handleBeforeUnload);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
+      for (const plugin of builtinPlugins) invalidatePluginRuntime(plugin.id);
+      await Promise.allSettled(builtinPlugins.map((plugin) => unloadBuiltinPlugin(plugin.id)));
+      pluginLifecycle.close();
       await writeCoordinator.dispose();
-
-      for (const pluginId of [...pluginInstances.keys()]) {
-        await unloadBuiltinPlugin(pluginId);
-      }
       sqlite.close();
     };
 

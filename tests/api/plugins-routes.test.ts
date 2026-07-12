@@ -225,13 +225,14 @@ describe("pluginRoutes uninstall", () => {
         builtin: false,
         manifest: { id: "community-plugin", permissions: ["task:read"] },
       })),
-      revokePermissions: vi.fn().mockResolvedValue(undefined),
-      remove: vi.fn(),
+      uninstall: vi.fn(async (_pluginId: string, uninstallFromDisk: () => Promise<unknown>) =>
+        uninstallFromDisk(),
+      ),
     };
     return makeApp({ pluginLoader });
   }
 
-  it("revokes trust before removing an uninstalled community plugin", async () => {
+  it("delegates an uninstall to the loader-owned lifecycle transition", async () => {
     uninstallMock.mockResolvedValue({ success: true });
     const { app, services } = makeUninstallApp();
 
@@ -241,15 +242,14 @@ describe("pluginRoutes uninstall", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({ success: true });
-    expect(services.pluginLoader.revokePermissions).toHaveBeenCalledWith("community-plugin");
-    expect(uninstallMock).toHaveBeenCalledWith("community-plugin");
-    expect(services.pluginLoader.remove).toHaveBeenCalledWith("community-plugin");
-    expect(services.pluginLoader.revokePermissions.mock.invocationCallOrder[0]).toBeLessThan(
-      uninstallMock.mock.invocationCallOrder[0],
+    expect(services.pluginLoader.uninstall).toHaveBeenCalledWith(
+      "community-plugin",
+      expect.any(Function),
     );
+    expect(uninstallMock).toHaveBeenCalledWith("community-plugin");
   });
 
-  it("keeps trust revoked when filesystem uninstall fails", async () => {
+  it("returns a loader-owned filesystem uninstall failure", async () => {
     uninstallMock.mockResolvedValue({ success: false, error: "filesystem failure" });
     const { app, services } = makeUninstallApp();
 
@@ -262,8 +262,10 @@ describe("pluginRoutes uninstall", () => {
       success: false,
       error: "filesystem failure",
     });
-    expect(services.pluginLoader.revokePermissions).toHaveBeenCalledWith("community-plugin");
-    expect(services.pluginLoader.remove).not.toHaveBeenCalled();
+    expect(services.pluginLoader.uninstall).toHaveBeenCalledWith(
+      "community-plugin",
+      expect.any(Function),
+    );
   });
 });
 

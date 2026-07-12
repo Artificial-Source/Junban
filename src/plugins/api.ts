@@ -49,6 +49,8 @@ export interface PluginAPIOptions {
     callback: EventCallback<E>,
   ) => void;
   networkFetch?: typeof fetchOutboundNetworkUrl;
+  /** Rejects registrations made by an activation that has since been invalidated. */
+  assertLifecycleActive?: () => void;
 }
 
 /** Accessor bound to a specific plugin for reading/writing settings. */
@@ -70,6 +72,32 @@ function denied(pluginId: string, permission: Permission, method: string): (...a
       `Add "${permission}" to the "permissions" array in your manifest.json.`,
     );
   };
+}
+
+function lifecycleGuardedAPI<T extends object>(
+  target: T,
+  assertLifecycleActive: () => void,
+  cache = new WeakMap<object, object>(),
+): T {
+  const cached = cache.get(target);
+  if (cached) return cached as T;
+
+  const guarded: Record<PropertyKey, unknown> = {};
+  cache.set(target, guarded);
+  for (const key of Reflect.ownKeys(target)) {
+    const value = Reflect.get(target, key) as unknown;
+    if (typeof value === "function") {
+      guarded[key] = (...args: unknown[]) => {
+        assertLifecycleActive();
+        return Reflect.apply(value, target, args);
+      };
+    } else if (typeof value === "object" && value !== null) {
+      guarded[key] = lifecycleGuardedAPI(value, assertLifecycleActive, cache);
+    } else {
+      guarded[key] = value;
+    }
+  }
+  return guarded as T;
 }
 
 function buildScopedToolName(pluginId: string, toolName: string): string {
@@ -115,6 +143,7 @@ export function createPluginAPI(options: PluginAPIOptions) {
     toolRegistry,
     onEventListenerRegistered,
     networkFetch = fetchOutboundNetworkUrl,
+    assertLifecycleActive = () => undefined,
   } = options;
 
   const has = (p: Permission) => permissions.includes(p);
@@ -128,7 +157,7 @@ export function createPluginAPI(options: PluginAPIOptions) {
     }
   };
 
-  return {
+  const api = {
     meta: {
       version: PLUGIN_API_VERSION,
       stability: PLUGIN_API_STABILITY,
@@ -222,6 +251,7 @@ export function createPluginAPI(options: PluginAPIOptions) {
     commands: {
       register: has("commands")
         ? (command: { id: string; name: string; callback: () => void; hotkey?: string }) => {
+            assertLifecycleActive();
             commandRegistry.register({
               ...command,
               id: `${pluginId}:${command.id}`,
@@ -242,6 +272,7 @@ export function createPluginAPI(options: PluginAPIOptions) {
             component?: PluginComponent;
             render?: () => string;
           }) => {
+            assertLifecycleActive();
             uiRegistry.addPanel({
               ...panel,
               pluginId,
@@ -261,6 +292,7 @@ export function createPluginAPI(options: PluginAPIOptions) {
             component?: PluginComponent;
             render?: () => string;
           }) => {
+            assertLifecycleActive();
             uiRegistry.addView({
               ...view,
               pluginId,
@@ -273,7 +305,14 @@ export function createPluginAPI(options: PluginAPIOptions) {
 
       addStatusBarItem: has("ui:status")
         ? (item: { id: string; text: string; icon: string; onClick?: () => void }) => {
-            return uiRegistry.addStatusBarItem({ ...item, pluginId });
+            assertLifecycleActive();
+            const handle = uiRegistry.addStatusBarItem({ ...item, pluginId });
+            return {
+              update: (data: { text?: string; icon?: string }) => {
+                assertLifecycleActive();
+                handle.update(data);
+              },
+            };
           }
         : (denied(pluginId, "ui:status", "ui.addStatusBarItem()") as unknown as (item: Record<string, unknown>) => { update: (data: { text?: string; icon?: string }) => void }),
     },
@@ -337,6 +376,7 @@ export function createPluginAPI(options: PluginAPIOptions) {
     events: {
       on: <E extends EventName>(event: E, callback: EventCallback<E>) => {
         checkPermission("task:read", `events.on("${event}")`);
+        assertLifecycleActive();
         eventBus.on(event, callback);
         onEventListenerRegistered?.(event, callback);
       },
@@ -349,6 +389,7 @@ export function createPluginAPI(options: PluginAPIOptions) {
     ai: {
       registerProvider: has("ai:provider") && aiProviderRegistry
         ? (plugin: LLMProviderPlugin) => {
+            assertLifecycleActive();
             const prefixed = {
               ...plugin,
               name: `${pluginId}:${plugin.name}`,
@@ -359,6 +400,7 @@ export function createPluginAPI(options: PluginAPIOptions) {
 
       registerTool: has("ai:tools") && toolRegistry
         ? (definition: ToolDefinition, executor: ToolExecutor) => {
+            assertLifecycleActive();
             const scopedName = buildScopedToolName(pluginId, definition.name);
             toolRegistry.register(
               {
@@ -390,4 +432,6 @@ export function createPluginAPI(options: PluginAPIOptions) {
         : (denied(pluginId, "settings", "settings.set()") as unknown as (key: string, value: unknown) => Promise<void>),
     } satisfies PluginSettingsAccessor,
   };
+
+  return lifecycleGuardedAPI(api, assertLifecycleActive);
 }

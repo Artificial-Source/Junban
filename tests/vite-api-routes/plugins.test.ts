@@ -268,7 +268,7 @@ describe("vite plugin routes", () => {
     );
   });
 
-  it("revokes trust before removing an uninstalled community plugin", async () => {
+  it("delegates an uninstall to the loader-owned lifecycle transition", async () => {
     uninstallMock.mockResolvedValue({ success: true });
     const pluginLoader = {
       setModuleLoader: vi.fn(),
@@ -279,8 +279,9 @@ describe("vite plugin routes", () => {
         builtin: false,
         manifest: { id: "community-plugin", permissions: ["task:read"] },
       })),
-      revokePermissions: vi.fn().mockResolvedValue(undefined),
-      remove: vi.fn(),
+      uninstall: vi.fn(async (_pluginId: string, uninstallFromDisk: () => Promise<unknown>) =>
+        uninstallFromDisk(),
+      ),
     };
     const { request } = createHarness({ pluginLoader });
 
@@ -288,15 +289,11 @@ describe("vite plugin routes", () => {
 
     expect(response.status).toBe(200);
     expect(response.json).toEqual({ success: true });
-    expect(pluginLoader.revokePermissions).toHaveBeenCalledWith("community-plugin");
+    expect(pluginLoader.uninstall).toHaveBeenCalledWith("community-plugin", expect.any(Function));
     expect(uninstallMock).toHaveBeenCalledWith("community-plugin");
-    expect(pluginLoader.remove).toHaveBeenCalledWith("community-plugin");
-    expect(pluginLoader.revokePermissions.mock.invocationCallOrder[0]).toBeLessThan(
-      uninstallMock.mock.invocationCallOrder[0],
-    );
   });
 
-  it("keeps trust revoked when filesystem uninstall fails", async () => {
+  it("returns a loader-owned filesystem uninstall failure", async () => {
     uninstallMock.mockResolvedValue({ success: false, error: "filesystem failure" });
     const pluginLoader = {
       setModuleLoader: vi.fn(),
@@ -307,8 +304,9 @@ describe("vite plugin routes", () => {
         builtin: false,
         manifest: { id: "community-plugin", permissions: ["task:read"] },
       })),
-      revokePermissions: vi.fn().mockResolvedValue(undefined),
-      remove: vi.fn(),
+      uninstall: vi.fn(async (_pluginId: string, uninstallFromDisk: () => Promise<unknown>) =>
+        uninstallFromDisk(),
+      ),
     };
     const { request } = createHarness({ pluginLoader });
 
@@ -316,8 +314,7 @@ describe("vite plugin routes", () => {
 
     expect(response.status).toBe(200);
     expect(response.json).toEqual({ success: false, error: "filesystem failure" });
-    expect(pluginLoader.revokePermissions).toHaveBeenCalledWith("community-plugin");
-    expect(pluginLoader.remove).not.toHaveBeenCalled();
+    expect(pluginLoader.uninstall).toHaveBeenCalledWith("community-plugin", expect.any(Function));
   });
 
   it("deactivates through the guarded permission transition", async () => {

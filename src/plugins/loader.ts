@@ -27,6 +27,10 @@ import {
   checkDependencyVersionConstraint,
   validateManifestVersionCompatibility,
 } from "./compatibility.js";
+import {
+  PluginLifecycleCoordinator,
+  type PluginLifecycleState,
+} from "./lifecycle-coordinator.js";
 
 const logger = createLogger("plugin-loader");
 
@@ -66,6 +70,14 @@ export class PluginLoader {
   private builtinLoadRevisions: Map<string, number> = new Map();
   /** Latest permission decision per plugin, used to reject stale async rollback. */
   private permissionTransitionGenerations: Map<string, number> = new Map();
+  /** Invalidates APIs retained by an older activation. */
+  private runtimeGenerations: Map<string, number> = new Map();
+  private lifecycle = new PluginLifecycleCoordinator();
+  private disposing = false;
+  private disposed = false;
+  private removing = new Set<string>();
+  private pendingUninstalls = new Map<string, Promise<{ success: boolean }>>();
+  private completedUninstalls = new Map<string, { success: boolean }>();
   /** Temporary copied built-in source trees (native import path only). */
   private builtinNativeStageDirs: Map<string, string> = new Map();
   /** EventBus listeners registered by plugin hooks/API, cleaned up on unload. */
@@ -195,6 +207,8 @@ export class PluginLoader {
 
     if (!existing) {
       this.plugins.set(pluginId, loaded);
+      this.completedUninstalls.delete(pluginId);
+      this.lifecycle.register(pluginId);
       return loaded;
     }
 
@@ -214,6 +228,7 @@ export class PluginLoader {
         await this.unload(pluginId);
       }
       this.plugins.set(pluginId, loaded);
+      this.lifecycle.register(pluginId);
       logger.warn(
         `Built-in plugin ID "${pluginId}" replaced community plugin from ${existing.path}`,
       );
@@ -379,14 +394,56 @@ export class PluginLoader {
     return discovered;
   }
 
-  /** Load and activate a plugin by ID. */
+  /** Load and activate a plugin by ID. Concurrent duplicate loads join. */
   async load(pluginId: string): Promise<void> {
-    return this.loadWithDependencyResolution(pluginId, new Set());
+    this.assertUsable(pluginId);
+    this.assertNoDependencyCycle(pluginId);
+    return this.coordinateLoad(pluginId, new Set());
+  }
+
+  private assertNoDependencyCycle(
+    pluginId: string,
+    visiting = new Set<string>(),
+    visited = new Set<string>(),
+  ): void {
+    if (visiting.has(pluginId)) {
+      throw new ValidationError(
+        `Circular plugin dependency detected while loading "${pluginId}"`,
+      );
+    }
+    if (visited.has(pluginId)) return;
+
+    visiting.add(pluginId);
+    const dependencies = this.plugins.get(pluginId)?.manifest.dependencies;
+    for (const dependencyId of Object.keys(dependencies ?? {})) {
+      if (this.plugins.has(dependencyId)) {
+        this.assertNoDependencyCycle(dependencyId, visiting, visited);
+      }
+    }
+    visiting.delete(pluginId);
+    visited.add(pluginId);
+  }
+
+  private coordinateLoad(pluginId: string, resolving: Set<string>): Promise<void> {
+    let runtimeGeneration = 0;
+    return this.lifecycle.transition(pluginId, {
+      key: "load",
+      transitionState: "loading",
+      onEnqueue: () => {
+        runtimeGeneration = this.invalidateRuntime(pluginId);
+      },
+      run: () =>
+        this.loadWithDependencyResolution(pluginId, resolving, runtimeGeneration),
+      successState: () =>
+        this.plugins.get(pluginId)?.enabled ? "active" : "inactive",
+      failureState: "failed",
+    });
   }
 
   private async loadWithDependencyResolution(
     pluginId: string,
     resolving: Set<string>,
+    runtimeGeneration: number,
   ): Promise<void> {
     const loaded = this.plugins.get(pluginId);
     if (!loaded) {
@@ -413,6 +470,7 @@ export class PluginLoader {
         resolving,
       );
 
+      this.assertRuntimeCurrent(pluginId, runtimeGeneration);
       logger.info(`Loading plugin: ${pluginId}`);
 
       // Block community plugins unless the user explicitly enables trusted-only mode.
@@ -476,6 +534,9 @@ export class PluginLoader {
         toolRegistry: this.services.toolRegistry,
         onEventListenerRegistered: (event, callback) => {
           this.trackPluginListener(pluginId, event, callback);
+        },
+        assertLifecycleActive: () => {
+          this.assertRuntimeCurrent(pluginId, runtimeGeneration);
         },
       });
 
@@ -542,6 +603,9 @@ export class PluginLoader {
           loadTimeout.cancel();
         }
 
+        // A revoke/unload request may have arrived while onLoad was awaiting.
+        this.assertRuntimeCurrent(pluginId, runtimeGeneration);
+
         // Wire EventBus listeners to plugin task lifecycle hooks
         this.registerTaskHooks(pluginId, instance, effectivePermissions);
 
@@ -551,21 +615,10 @@ export class PluginLoader {
         loaded.pendingApproval = false;
         logger.info(`Loaded plugin: ${loaded.manifest.name}`);
       } catch (err) {
-        // Clean up any EventBus listeners registered during failed load
-        this.removeTaskHooks(pluginId);
-        // Clean up any commands/UI registered during failed load
-        this.services.commandRegistry.unregisterByPlugin(pluginId);
-        this.services.uiRegistry.removeByPlugin(pluginId);
-        this.services.aiProviderRegistry?.unregisterByPlugin(pluginId);
-        this.services.toolRegistry?.unregisterBySource(pluginId);
-        sandbox?.destroy();
-        if (loaded.builtin) {
-          this.cleanupBuiltinNativeStage(pluginId);
+        if (this.runtimeGenerations.get(pluginId) === runtimeGeneration) {
+          this.invalidateRuntime(pluginId);
         }
-        if (loaded.sandbox && loaded.sandbox !== sandbox) {
-          loaded.sandbox.destroy();
-        }
-        loaded.sandbox = undefined;
+        this.cleanupRuntime(pluginId, loaded, sandbox);
         loaded.enabled = false;
         logger.error(
           `Failed to load plugin "${pluginId}": ${err instanceof Error ? err.message : err}`,
@@ -614,7 +667,7 @@ export class PluginLoader {
       }
 
       if (!dependency.enabled) {
-        await this.loadWithDependencyResolution(dependencyId, resolving);
+        await this.coordinateLoad(dependencyId, resolving);
       }
 
       if (!this.plugins.get(dependencyId)?.enabled) {
@@ -622,6 +675,35 @@ export class PluginLoader {
           `Plugin "${pluginId}" requires dependency "${dependencyId}" to be loadable and active before it can load`,
         );
       }
+    }
+  }
+
+  private assertUsable(pluginId?: string): void {
+    if (this.disposing || this.disposed) {
+      throw new Error("Plugin loader is disposed");
+    }
+    if (pluginId && this.removing.has(pluginId)) {
+      throw new Error(`Plugin "${pluginId}" is being uninstalled`);
+    }
+    if (pluginId && this.lifecycle.getState(pluginId) === "removed") {
+      throw new Error(`Plugin "${pluginId}" has been removed`);
+    }
+  }
+
+  private invalidateRuntime(pluginId: string): number {
+    const generation = (this.runtimeGenerations.get(pluginId) ?? 0) + 1;
+    this.runtimeGenerations.set(pluginId, generation);
+    return generation;
+  }
+
+  private assertRuntimeCurrent(pluginId: string, generation: number): void {
+    if (
+      this.runtimeGenerations.get(pluginId) !== generation ||
+      !["loading", "active"].includes(this.lifecycle.getState(pluginId)) ||
+      this.disposing ||
+      this.disposed
+    ) {
+      throw new Error(`Plugin "${pluginId}" lifecycle activation is no longer current`);
     }
   }
 
@@ -635,58 +717,123 @@ export class PluginLoader {
     return this.permissionTransitionGenerations.get(pluginId) === generation;
   }
 
-  /** Approve permissions and load a plugin. */
+  /** Approve permissions and load a plugin. Identical retries join. */
   async approveAndLoad(pluginId: string, permissions: string[]): Promise<void> {
-    const generation = this.beginPermissionTransition(pluginId);
-    const previousPermissions = this.services.queries.getPluginPermissions(pluginId);
-    const loaded = this.plugins.get(pluginId);
-    const previousPendingApproval = loaded?.pendingApproval;
-
-    this.services.queries.setPluginPermissions(pluginId, permissions);
-    if (loaded) {
-      loaded.pendingApproval = false;
-    }
-
-    try {
-      await this.load(pluginId);
-    } catch (loadError) {
-      if (this.isLatestPermissionTransition(pluginId, generation)) {
-        try {
-          if (previousPermissions === null) {
-            this.services.queries.deletePluginPermissions(pluginId);
-          } else {
-            this.services.queries.setPluginPermissions(pluginId, previousPermissions);
-          }
-          if (loaded) {
-            loaded.pendingApproval = previousPendingApproval;
-          }
-        } catch (rollbackError) {
-          logger.error(
-            `Failed to restore permissions after plugin "${pluginId}" activation failed: ${rollbackError instanceof Error ? rollbackError.message : rollbackError}`,
-          );
-        }
-      }
-      throw loadError;
-    }
-  }
-
-  /** Revoke all permissions and unload a plugin. */
-  async revokePermissions(pluginId: string): Promise<void> {
-    const generation = this.beginPermissionTransition(pluginId);
-    await this.unload(pluginId);
-    if (!this.isLatestPermissionTransition(pluginId, generation)) {
+    this.assertUsable(pluginId);
+    this.assertNoDependencyCycle(pluginId);
+    let generation = 0;
+    let runtimeGeneration = 0;
+    const approvedPermissions = [...permissions];
+    const approvalKey = JSON.stringify([...approvedPermissions].sort());
+    const currentPermissions = this.services.queries.getPluginPermissions(pluginId);
+    if (
+      !this.lifecycle.hasPending(pluginId) &&
+      this.lifecycle.getState(pluginId) === "active" &&
+      currentPermissions !== null &&
+      JSON.stringify([...currentPermissions].sort()) === approvalKey
+    ) {
       return;
     }
+    return this.lifecycle.transition(pluginId, {
+      key: `approve:${approvalKey}`,
+      transitionState: "loading",
+      onEnqueue: () => {
+        this.invalidateRuntime(pluginId);
+      },
+      run: async () => {
+        generation = this.beginPermissionTransition(pluginId);
+        runtimeGeneration = this.invalidateRuntime(pluginId);
+        const previousPermissions = this.services.queries.getPluginPermissions(pluginId);
+        const loaded = this.plugins.get(pluginId);
+        const previousPendingApproval = loaded?.pendingApproval;
 
-    this.services.queries.deletePluginPermissions(pluginId);
-    const loaded = this.plugins.get(pluginId);
-    if (loaded) {
-      loaded.pendingApproval = true;
-    }
+        if (loaded?.enabled) {
+          await this.unloadRuntime(pluginId);
+        }
+        this.services.queries.setPluginPermissions(pluginId, approvedPermissions);
+        if (loaded) loaded.pendingApproval = false;
+
+        try {
+          await this.loadWithDependencyResolution(
+            pluginId,
+            new Set(),
+            runtimeGeneration,
+          );
+        } catch (loadError) {
+          if (this.isLatestPermissionTransition(pluginId, generation)) {
+            try {
+              if (previousPermissions === null) {
+                this.services.queries.deletePluginPermissions(pluginId);
+              } else {
+                this.services.queries.setPluginPermissions(pluginId, previousPermissions);
+              }
+              if (loaded) loaded.pendingApproval = previousPendingApproval;
+            } catch (rollbackError) {
+              logger.error(
+                `Failed to restore permissions after plugin "${pluginId}" activation failed: ${rollbackError instanceof Error ? rollbackError.message : rollbackError}`,
+              );
+            }
+          }
+          throw loadError;
+        }
+      },
+      successState: () =>
+        this.plugins.get(pluginId)?.enabled ? "active" : "inactive",
+      failureState: "failed",
+    });
   }
 
-  /** Deactivate and unload a plugin by ID. */
+  /** Revoke all permissions and unload a plugin. Identical retries join. */
+  async revokePermissions(pluginId: string): Promise<void> {
+    this.assertUsable(pluginId);
+    if (
+      !this.lifecycle.hasPending(pluginId) &&
+      this.lifecycle.getState(pluginId) === "inactive" &&
+      this.services.queries.getPluginPermissions(pluginId) === null
+    ) {
+      return;
+    }
+    let generation = 0;
+    return this.lifecycle.transition(pluginId, {
+      key: "revoke",
+      transitionState: "unloading",
+      onEnqueue: () => {
+        this.invalidateRuntime(pluginId);
+      },
+      run: async () => {
+        generation = this.beginPermissionTransition(pluginId);
+        await this.unloadRuntime(pluginId);
+        if (!this.isLatestPermissionTransition(pluginId, generation)) return;
+
+        this.services.queries.deletePluginPermissions(pluginId);
+        const loaded = this.plugins.get(pluginId);
+        if (loaded) loaded.pendingApproval = true;
+      },
+      successState: "inactive",
+      failureState: "failed",
+    });
+  }
+
+  /** Deactivate and unload a plugin by ID. Concurrent duplicate unloads join. */
   async unload(pluginId: string): Promise<void> {
+    this.assertUsable(pluginId);
+    return this.coordinateUnload(pluginId);
+  }
+
+  private coordinateUnload(pluginId: string): Promise<void> {
+    return this.lifecycle.transition(pluginId, {
+      key: "unload",
+      transitionState: "unloading",
+      onEnqueue: () => {
+        this.invalidateRuntime(pluginId);
+      },
+      run: () => this.unloadRuntime(pluginId),
+      successState: "inactive",
+      failureState: "failed",
+    });
+  }
+
+  private async unloadRuntime(pluginId: string): Promise<void> {
     const loaded = this.plugins.get(pluginId);
     if (!loaded || !loaded.enabled || !loaded.instance) {
       logger.warn(`Plugin "${pluginId}" is not loaded`);
@@ -694,7 +841,6 @@ export class PluginLoader {
     }
 
     logger.info(`Unloading plugin: ${pluginId}`);
-
     try {
       const unloadTimeout = PluginLoader.lifecycleTimeout(
         pluginId,
@@ -706,33 +852,86 @@ export class PluginLoader {
         unloadTimeout.cancel();
       }
     } catch (err) {
+      // Unload hook failures are logged, but deterministic host cleanup still succeeds.
       logger.error(
         `Error in onUnload for "${pluginId}": ${err instanceof Error ? err.message : err}`,
       );
+    } finally {
+      this.cleanupRuntime(pluginId, loaded);
+      loaded.enabled = false;
     }
+    logger.info(`Unloaded plugin: ${pluginId}`);
+  }
 
-    // Remove EventBus listeners registered for this plugin
+  private cleanupRuntime(
+    pluginId: string,
+    loaded: LoadedPlugin,
+    candidateSandbox?: PluginSandbox,
+  ): void {
     this.removeTaskHooks(pluginId);
-
-    // Clean up registered commands and UI
     this.services.commandRegistry.unregisterByPlugin(pluginId);
     this.services.uiRegistry.removeByPlugin(pluginId);
-
-    // Clean up AI providers registered by this plugin
     this.services.aiProviderRegistry?.unregisterByPlugin(pluginId);
     this.services.toolRegistry?.unregisterBySource(pluginId);
 
-    // Tear down sandbox context for community plugins
-    loaded.sandbox?.destroy();
+    const sandboxes = new Set<PluginSandbox>();
+    if (candidateSandbox) sandboxes.add(candidateSandbox);
+    if (loaded.sandbox) sandboxes.add(loaded.sandbox);
+    for (const sandbox of sandboxes) sandbox.destroy();
     loaded.sandbox = undefined;
 
-    if (loaded.builtin) {
-      this.cleanupBuiltinNativeStage(pluginId);
-    }
-
+    if (loaded.builtin) this.cleanupBuiltinNativeStage(pluginId);
     loaded.instance = undefined;
-    loaded.enabled = false;
-    logger.info(`Unloaded plugin: ${pluginId}`);
+  }
+
+  /**
+   * Revoke trust, unload, run the filesystem uninstall, and tombstone the ID as
+   * one serialized transition. A failed filesystem uninstall remains revoked.
+   */
+  async uninstall<T extends { success: boolean }>(
+    pluginId: string,
+    uninstallFromDisk: () => Promise<T>,
+  ): Promise<T> {
+    const joined = this.pendingUninstalls.get(pluginId);
+    if (joined) return joined as Promise<T>;
+    const completed = this.completedUninstalls.get(pluginId);
+    if (completed) return completed as T;
+
+    this.assertUsable(pluginId);
+    let generation = 0;
+    const operation = this.lifecycle.transition(pluginId, {
+      key: "uninstall",
+      transitionState: "unloading",
+      onEnqueue: () => {
+        this.removing.add(pluginId);
+        this.invalidateRuntime(pluginId);
+      },
+      run: async () => {
+        try {
+          generation = this.beginPermissionTransition(pluginId);
+          await this.unloadRuntime(pluginId);
+          if (this.isLatestPermissionTransition(pluginId, generation)) {
+            this.services.queries.deletePluginPermissions(pluginId);
+          }
+          const result = await uninstallFromDisk();
+          if (result.success) this.removeInternal(pluginId);
+          return result;
+        } finally {
+          this.removing.delete(pluginId);
+        }
+      },
+      successState: (result) => (result.success ? "removed" : "inactive"),
+      failureState: "failed",
+    });
+    this.pendingUninstalls.set(pluginId, operation);
+    void operation.then(
+      (result) => {
+        this.pendingUninstalls.delete(pluginId);
+        if (result.success) this.completedUninstalls.set(pluginId, result);
+      },
+      () => this.pendingUninstalls.delete(pluginId),
+    );
+    return operation;
   }
 
   /** Discover and load all valid plugins. */
@@ -751,13 +950,11 @@ export class PluginLoader {
     }
   }
 
-  /** Unload all enabled plugins. */
+  /** Invalidate and serialize unload behind every discovered plugin transition. */
   async unloadAll(): Promise<void> {
-    for (const [pluginId, loaded] of this.plugins) {
-      if (loaded.enabled) {
-        await this.unload(pluginId);
-      }
-    }
+    await Promise.all(
+      Array.from(this.plugins.keys(), (pluginId) => this.unload(pluginId)),
+    );
   }
 
   /** Get all discovered plugins. */
@@ -768,6 +965,28 @@ export class PluginLoader {
   /** Get a specific plugin by ID. */
   get(pluginId: string): LoadedPlugin | undefined {
     return this.plugins.get(pluginId);
+  }
+
+  getLifecycleState(pluginId: string): PluginLifecycleState {
+    return this.lifecycle.getState(pluginId);
+  }
+
+  /** Permanently stop this runtime after serializing cleanup behind active hooks. */
+  async dispose(): Promise<void> {
+    if (this.disposed) return;
+    if (this.disposing) {
+      await this.lifecycle.drain();
+      return;
+    }
+
+    this.disposing = true;
+    for (const pluginId of this.plugins.keys()) this.invalidateRuntime(pluginId);
+    await Promise.allSettled(
+      Array.from(this.plugins.keys(), (pluginId) => this.coordinateUnload(pluginId)),
+    );
+    this.lifecycle.close();
+    this.disposed = true;
+    this.disposing = false;
   }
 
   /** Discover a single plugin by ID (after install). */
@@ -935,6 +1154,17 @@ export class PluginLoader {
    * so an older approval cannot restore trust after a same-ID reinstall.
    */
   remove(pluginId: string): void {
+    this.assertUsable(pluginId);
+    if (this.lifecycle.hasPending(pluginId)) {
+      throw new ValidationError(
+        `Cannot remove plugin "${pluginId}" during a lifecycle transition; use uninstall()`,
+      );
+    }
+    this.invalidateRuntime(pluginId);
+    this.removeInternal(pluginId);
+  }
+
+  private removeInternal(pluginId: string): void {
     const loaded = this.plugins.get(pluginId);
     if (loaded?.builtin) {
       throw new ValidationError(
@@ -942,6 +1172,7 @@ export class PluginLoader {
       );
     }
     this.plugins.delete(pluginId);
+    this.lifecycle.markRemoved(pluginId);
     logger.info(`Removed plugin "${pluginId}" from loader`);
   }
 }

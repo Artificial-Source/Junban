@@ -120,6 +120,8 @@ You do not need to import Junban internals to receive these properties. The load
 4. The plugin is active until the user disables it or Junban shuts down.
 5. Junban calls `onUnload()`. Clean up side effects here.
 
+Lifecycle requests are coordinated per plugin. Concurrent identical retries join the same activation/deactivation, while different requests are serialized. Once disable, permission change, revoke, uninstall, or app shutdown begins, the old `this.app` registration capabilities are invalidated. Do not retain an API object or status-bar handle and use it after unload; late command, UI, event, provider, or tool registrations are rejected. `onLoad()` failures reject activation and trigger host cleanup. `onUnload()` failures are logged and host cleanup still completes.
+
 ## 2. Permissions
 
 Plugins declare required permissions in `manifest.json`. Users see these permissions before activating the plugin.
@@ -742,7 +744,9 @@ This prevents collisions with built-in tools and tools from other plugins while 
 
 - **Permission errors**: Thrown synchronously with a message telling you which permission to add.
 - **Not found errors**: `tasks.update()`, `tasks.complete()`, `tasks.uncomplete()` throw `NotFoundError` if the task ID doesn't exist.
-- **Plugin crashes**: If `onLoad()` throws, the plugin is disabled and all its registrations are cleaned up.
+- **Plugin crashes**: If `onLoad()` throws, the plugin is disabled and all its registrations are cleaned up. Permission approval is restored to its exact previous value unless a newer permission decision already superseded it.
+- **Stale lifecycle work**: Registration calls from an activation invalidated by unload, revoke, permission change, uninstall, or shutdown throw a lifecycle error.
+- **Unload errors**: If `onUnload()` throws or times out, Junban logs the hook failure and still removes host registrations and runtime resources.
 - **Event listener errors**: Errors in event callbacks are caught and logged. They don't crash the app or other listeners.
 
 ## 14. Best Practices for AI-Generated Plugins

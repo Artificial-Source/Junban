@@ -48,6 +48,20 @@ class TaskHookPlugin extends Plugin {
 const mockAPI: PluginAPI = {} as any;
 const mockSettings: PluginSettingsAccessor = {} as any;
 
+async function flushMicrotasks(): Promise<void> {
+  for (let index = 0; index < 10; index += 1) await Promise.resolve();
+}
+
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
+
 const mockTask: Task = {
   id: "task-1",
   title: "Test task",
@@ -362,6 +376,183 @@ describe("PluginLoader — crash isolation", () => {
   });
 });
 
+describe("PluginLoader — coordinated transitions", () => {
+  it("joins concurrent duplicate loads and runs onLoad once", async () => {
+    const gate = deferred<void>();
+    const onLoad = vi.fn(() => gate.promise);
+
+    class DeferredLoadPlugin extends Plugin {
+      onLoad = onLoad;
+      async onUnload(): Promise<void> {}
+    }
+
+    const { loader, pluginId } = createTestLoader(DeferredLoadPlugin);
+    const first = loader.load(pluginId);
+    const retry = loader.load(pluginId);
+    await flushMicrotasks();
+
+    expect(onLoad).toHaveBeenCalledTimes(1);
+    expect(loader.getLifecycleState(pluginId)).toBe("loading");
+
+    gate.resolve();
+    await Promise.all([first, retry]);
+    expect(loader.getLifecycleState(pluginId)).toBe("active");
+  });
+
+  it("serializes revoke behind load, invalidates stale registrations, and cleans once", async () => {
+    const gate = deferred<void>();
+    const registered: string[] = [];
+    const permissions = new Map<string, string[]>();
+
+    class DeferredRegistrationPlugin extends Plugin {
+      async onLoad(): Promise<void> {
+        await gate.promise;
+        await this.app.tasks.list();
+        this.app.commands.register({ id: "late", name: "Late", callback: () => {} });
+      }
+      async onUnload(): Promise<void> {}
+    }
+
+    const commandRegistry = {
+      register: vi.fn((command: { id: string }) => registered.push(command.id)),
+      unregisterByPlugin: vi.fn(() => {
+        registered.length = 0;
+      }),
+    } as any;
+    const queries = {
+      getAppSetting: vi.fn().mockReturnValue({ value: "true" }),
+      getPluginPermissions: vi.fn((id: string) => permissions.get(id) ?? null),
+      setPluginPermissions: vi.fn((id: string, value: string[]) => {
+        permissions.set(id, [...value]);
+      }),
+      deletePluginPermissions: vi.fn((id: string) => {
+        permissions.delete(id);
+      }),
+    } as any;
+    const listTasks = vi.fn();
+    const { loader, pluginId } = createTestLoader(DeferredRegistrationPlugin, {
+      taskService: { list: listTasks } as any,
+      commandRegistry,
+      queries,
+    });
+    (loader as any).plugins.get(pluginId).manifest.permissions = [
+      "task:read",
+      "commands",
+    ];
+
+    const approval = loader.approveAndLoad(pluginId, ["task:read", "commands"]);
+    await flushMicrotasks();
+    const revoke = loader.revokePermissions(pluginId);
+    gate.resolve();
+
+    await expect(approval).rejects.toThrow("no longer current");
+    await revoke;
+    expect(registered).toEqual([]);
+    expect(listTasks).not.toHaveBeenCalled();
+    expect(permissions.has(pluginId)).toBe(false);
+    expect(commandRegistry.unregisterByPlugin).toHaveBeenCalledTimes(1);
+    expect(loader.getLifecycleState(pluginId)).toBe("inactive");
+  });
+
+  it("treats an intervening unload as an ordering boundary for a later load", async () => {
+    const firstLoadGate = deferred<void>();
+    let loadCount = 0;
+
+    class OrderedPlugin extends Plugin {
+      async onLoad(): Promise<void> {
+        loadCount += 1;
+        if (loadCount === 1) await firstLoadGate.promise;
+      }
+      async onUnload(): Promise<void> {}
+    }
+
+    const { loader, pluginId } = createTestLoader(OrderedPlugin);
+    const firstLoad = loader.load(pluginId);
+    await flushMicrotasks();
+    const unload = loader.unload(pluginId);
+    const finalLoad = loader.load(pluginId);
+    firstLoadGate.resolve();
+
+    await expect(firstLoad).rejects.toThrow("no longer current");
+    await unload;
+    await finalLoad;
+    expect(loadCount).toBe(2);
+    expect(loader.getLifecycleState(pluginId)).toBe("active");
+  });
+
+  it("joins uninstall retries and executes filesystem removal once", async () => {
+    class InstalledPlugin extends Plugin {
+      async onLoad(): Promise<void> {}
+      async onUnload(): Promise<void> {}
+    }
+
+    const diskGate = deferred<{ success: boolean }>();
+    const uninstallFromDisk = vi.fn(() => diskGate.promise);
+    const { loader, pluginId } = createTestLoader(InstalledPlugin);
+    (loader as any).plugins.get(pluginId).builtin = false;
+    const first = loader.uninstall(pluginId, uninstallFromDisk);
+    const retry = loader.uninstall(pluginId, uninstallFromDisk);
+    await flushMicrotasks();
+    expect(uninstallFromDisk).toHaveBeenCalledTimes(1);
+
+    diskGate.resolve({ success: true });
+    await expect(Promise.all([first, retry])).resolves.toEqual([
+      { success: true },
+      { success: true },
+    ]);
+    expect(loader.get(pluginId)).toBeUndefined();
+    expect(loader.getLifecycleState(pluginId)).toBe("removed");
+    await expect(loader.uninstall(pluginId, uninstallFromDisk)).resolves.toEqual({
+      success: true,
+    });
+    expect(uninstallFromDisk).toHaveBeenCalledTimes(1);
+  });
+
+  it("joins runtime disposal cleanup and rejects later transitions", async () => {
+    const gate = deferred<void>();
+    const onUnload = vi.fn(() => gate.promise);
+
+    class DisposablePlugin extends Plugin {
+      async onLoad(): Promise<void> {}
+      onUnload = onUnload;
+    }
+
+    const { loader, pluginId } = createTestLoader(DisposablePlugin);
+    await loader.load(pluginId);
+    const first = loader.dispose();
+    const retry = loader.dispose();
+    await flushMicrotasks();
+    expect(onUnload).toHaveBeenCalledTimes(1);
+
+    gate.resolve();
+    await Promise.all([first, retry]);
+    expect(loader.getLifecycleState(pluginId)).toBe("disposed");
+    await expect(loader.load(pluginId)).rejects.toThrow("disposed");
+  });
+
+  it("joins concurrent unload retries and runs onUnload and cleanup once", async () => {
+    const gate = deferred<void>();
+    const onUnload = vi.fn(() => gate.promise);
+
+    class DeferredUnloadPlugin extends Plugin {
+      async onLoad(): Promise<void> {}
+      onUnload = onUnload;
+    }
+
+    const { loader, pluginId, services } = createTestLoader(DeferredUnloadPlugin);
+    await loader.load(pluginId);
+    const first = loader.unload(pluginId);
+    const retry = loader.unload(pluginId);
+    await flushMicrotasks();
+
+    expect(onUnload).toHaveBeenCalledTimes(1);
+    gate.resolve();
+    await Promise.all([first, retry]);
+    expect(services.commandRegistry.unregisterByPlugin).toHaveBeenCalledTimes(1);
+    expect(loader.getLifecycleState(pluginId)).toBe("inactive");
+  });
+});
+
 describe("PluginLoader — lifecycle timeouts", () => {
   it("onLoad times out if it never resolves", async () => {
     class HangPlugin extends Plugin {
@@ -381,6 +572,41 @@ describe("PluginLoader — lifecycle timeouts", () => {
 
     try {
       await expect(loader.load(pluginId)).rejects.toThrow(/timed out/);
+    } finally {
+      (PluginLoader as any).lifecycleTimeout = origTimeout;
+    }
+  });
+
+  it("blocks a late registration after onLoad timeout cleanup", async () => {
+    const gate = deferred<void>();
+
+    class LatePlugin extends Plugin {
+      async onLoad(): Promise<void> {
+        await gate.promise;
+        this.app.commands.register({ id: "late", name: "Late", callback: () => {} });
+      }
+      async onUnload(): Promise<void> {}
+    }
+
+    const register = vi.fn();
+    const { loader, pluginId, services } = createTestLoader(LatePlugin, {
+      commandRegistry: {
+        register,
+        unregisterByPlugin: vi.fn(),
+      } as any,
+    });
+    (loader as any).plugins.get(pluginId).manifest.permissions = ["commands"];
+    (services.queries.getPluginPermissions as any).mockReturnValue(["commands"]);
+    const origTimeout = (PluginLoader as any).lifecycleTimeout;
+    (PluginLoader as any).lifecycleTimeout = (id: string, _ms: number) =>
+      origTimeout(id, 20);
+
+    try {
+      await expect(loader.load(pluginId)).rejects.toThrow(/timed out/);
+      gate.resolve();
+      await flushMicrotasks();
+      expect(register).not.toHaveBeenCalled();
+      expect(services.commandRegistry.unregisterByPlugin).toHaveBeenCalledTimes(1);
     } finally {
       (PluginLoader as any).lifecycleTimeout = origTimeout;
     }

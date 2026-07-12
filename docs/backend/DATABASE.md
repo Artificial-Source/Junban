@@ -260,7 +260,7 @@ The packaged-runtime characterization uses this sql.js/Drizzle database path. Vi
 **Key Dependencies:** `@tauri-apps/plugin-fs`
 **Used By:** `src/bootstrap-web.ts`
 
-`WebAppServices.flush()` provides an awaitable explicit export boundary for lifecycle characterization, while the existing debounced `save()` remains the normal mutation path. `dispose()` deliberately does not add new persistence ownership or desktop quit behavior. `tests/ui/api/packaged-runtime.persistence.test.ts` uses disposable mocked AppData to prove export/reload; corruption and tmp/backup promotion stay in `tests/db/persistence.test.ts`.
+`WebAppServices.flush()` provides an awaitable explicit export boundary for lifecycle characterization, while debounced `save()` remains the normal mutation path. Both use one per-runtime write coordinator, preventing overlapping temp/backup promotion and retaining dirty state for retry after a failed write. Public teardown goes through `disposeServices()`, which waits for in-flight work before closing sql.js but deliberately does not flush or add new desktop quit-durability behavior. `tests/ui/api/packaged-runtime.persistence.test.ts` calls the real `createWebDb()` with only the WASM asset URL replaced and uses disposable mocked AppData to prove export/reload; corruption and tmp/backup promotion stay in `tests/db/persistence.test.ts`.
 
 ---
 

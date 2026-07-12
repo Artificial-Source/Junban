@@ -78,10 +78,10 @@ vite-api-routes/     -- Inline /api route handlers used when VITE_USE_BACKEND is
 - **Path:** `src/ui/api/direct-services.ts`
 - **Purpose:** Isolated lazy loader for Tauri/in-process service bootstrap.
 - **Key Exports:**
-  - `getServices(): Promise<WebServices>` -- lazy-loads and caches `bootstrapWeb()`
-  - `disposeServices(): Promise<void>` -- disposes both direct-service/bootstrap caches so an integration test can recreate the packaged graph
+  - `getServices(): Promise<WebServices>` -- lazy-loads the shared `bootstrapWeb()` runtime
+  - `disposeServices(): Promise<void>` -- the public teardown entrypoint for recreating the packaged graph
   - `WebServices` type -- the return type of `bootstrapWeb()`
-- **Notes:** Split out of `helpers.ts` so the common API helper path does not automatically drag the heavy in-process bootstrap loader into every startup module. `getServices()` lazily imports `../../bootstrap-web.js` and caches the result. `WebServices.flush()` is the awaitable persistence boundary used before `disposeServices()` by packaged-runtime characterization; normal UI mutations continue to call the existing debounced `save()` method.
+- **Notes:** Split out of `helpers.ts` so the common API helper path does not automatically drag the heavy in-process bootstrap loader into every startup module. `getServices()` and `disposeServices()` share disposal state with the bootstrap cache, so recreation waits until the old graph has finished teardown. `WebServices.flush()` is the awaitable persistence boundary used before `disposeServices()` by packaged-runtime characterization; `disposeServices()` itself does not promise quit durability. Normal UI mutations continue to call the debounced, serialized `save()` method.
 
 ---
 

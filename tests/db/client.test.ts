@@ -125,4 +125,36 @@ describe("db client singleton path handling", () => {
     expect(() => getDb(dbPath)).toThrow(/symbolic link/i);
     expect(fs.statSync(target).mode & 0o777).toBe(0o644);
   });
+
+  it.skipIf(process.platform === "win32")(
+    "rejects an intermediate database symlink without creating external files",
+    () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "junban-db-client-test-"));
+      tempDirs.push(root);
+      const external = path.join(root, "external");
+      const linkedParent = path.join(root, "linked-parent");
+      fs.mkdirSync(external, { mode: 0o700 });
+      fs.symlinkSync(external, linkedParent, "dir");
+      const dbPath = path.join(linkedParent, "nested", "junban.db");
+
+      expect(() => getDb(dbPath)).toThrow(/ancestor|real directory/i);
+      expect(fs.existsSync(path.join(external, "nested", "junban.db"))).toBe(false);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "rejects a database below a non-sticky writable ancestor",
+    () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "junban-db-client-test-"));
+      tempDirs.push(root);
+      const writable = path.join(root, "writable");
+      const privateChild = path.join(writable, "private-child");
+      fs.mkdirSync(privateChild, { recursive: true, mode: 0o700 });
+      fs.chmodSync(writable, 0o777);
+      const dbPath = path.join(privateChild, "junban.db");
+
+      expect(() => getDb(dbPath)).toThrow(/group\/other-writable.*sticky/i);
+      expect(fs.existsSync(dbPath)).toBe(false);
+    },
+  );
 });

@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Narrowed Tauri exposure with an explicit production CSP `connect-src` allowlist, AppData-scoped filesystem capability, and no arbitrary Remote Server controls in any desktop runtime. Production uses local-only direct services; `pnpm tauri:dev` is pinned to the isolated local Hono backend/profile selected by `VITE_USE_BACKEND=true`.
 - Repository Node/backend commands load root `.env` without overriding shell values, while Vite restores native shell > local/mode files > root `.env` precedence. Coordinated backend/Vite dev graphs validate the same resolved backend config, and non-`VITE_*` secrets remain out of renderer assets. The installed CLI remains process-environment-only.
 - Hardened trusted-local plugin boundaries with DNS-aware network egress checks and runtime Zod validation for plugin task/project/tag API inputs.
+- Collapsed final draft byte/provenance/freshness verification and publication into one protected no-checkout step with ETag/asset-metadata rechecks and blocking immutable-release/access-review activation guards; documented GitHub's residual non-atomic publication limitation.
 
 ### Added
 

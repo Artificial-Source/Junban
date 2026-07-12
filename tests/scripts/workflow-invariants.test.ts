@@ -68,13 +68,53 @@ describe("privileged release workflow invariants", () => {
     const directory = workflowFixture();
     mutateRelease(
       directory,
-      'gh attestation verify "approved-assets/$name"',
-      'gh attestation verify "candidate/release-assets/$name"',
+      "const remotePath = path.join(approvedAssets, name);",
+      "const remotePath = path.join(candidateAssets, name);",
     );
 
     const result = runChecker(directory);
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("actual re-downloaded remote assets");
+  });
+
+  it("rejects an unrelated step between protected verification and publication", () => {
+    const directory = workflowFixture();
+    mutateRelease(
+      directory,
+      "      # One step and no checkout: there is no privileged gap between final remote verification and publication.\n",
+      "      - run: echo unrelated-privileged-gap\n",
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("exactly one step");
+    expect(result.stderr).toContain("must not add a separate shell step");
+  });
+
+  it("rejects removal of the immutable-release activation guard", () => {
+    const directory = workflowFixture();
+    mutateRelease(
+      directory,
+      "process.env.IMMUTABLE_RELEASES_ENABLED !== 'true'",
+      "process.env.IMMUTABLE_RELEASES_ENABLED === 'false'",
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("fail closed unless immutable releases are affirmed");
+  });
+
+  it("rejects removal of the release-access activation guard", () => {
+    const directory = workflowFixture();
+    mutateRelease(
+      directory,
+      "process.env.RELEASE_ACCESS_REVIEWED !== 'true'",
+      "process.env.RELEASE_ACCESS_REVIEWED === 'false'",
+    );
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("fail closed unless release access restriction is affirmed");
   });
 
   it("rejects a source checkout in the write-token staging job", () => {

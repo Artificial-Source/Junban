@@ -924,129 +924,157 @@ jobs:
       contents: write
       attestations: read
     steps:
-      # No checkout: publication uses only fixed inline code, GitHub APIs, and immutable artifacts.
-      - name: Bind the approved candidate artifact ID to its immutable digest
+      # One step and no checkout: there is no privileged gap between final remote verification and publication.
+      - name: Verify immutable remote assets and publish without an intervening step
         uses: actions/github-script@d746ffe35508b1917358783b479e04febd2b8f71 # v9.0.0
         env:
+          GH_TOKEN: ${{ github.token }}
           CANDIDATE_ARTIFACT_ID: ${{ needs.assemble-release.outputs.candidate_artifact_id }}
           CANDIDATE_DIGEST: ${{ needs.assemble-release.outputs.candidate_artifact_digest }}
           EXPECTED_ARTIFACT_NAME: release-candidate-${{ needs.verify-release.outputs.tag_name }}
+          RELEASE_ID: ${{ needs.stage-draft.outputs.release_id }}
+          TAG_NAME: ${{ needs.verify-release.outputs.tag_name }}
+          EXPECTED_TAG_SHA: ${{ needs.verify-release.outputs.tag_sha }}
+          IMMUTABLE_RELEASES_ENABLED: ${{ vars.IMMUTABLE_RELEASES_ENABLED }}
+          RELEASE_ACCESS_REVIEWED: ${{ vars.RELEASE_ACCESS_REVIEWED }}
         with:
+          github-token: ${{ github.token }}
           script: |
+            const crypto = require('node:crypto');
+            const fs = require('node:fs');
+            const path = require('node:path');
+
+            if (process.env.IMMUTABLE_RELEASES_ENABLED !== 'true') {
+              throw new Error('Publication blocked: set IMMUTABLE_RELEASES_ENABLED=true only after GitHub release immutability is enabled');
+            }
+            if (process.env.RELEASE_ACCESS_REVIEWED !== 'true') {
+              throw new Error('Publication blocked: set RELEASE_ACCESS_REVIEWED=true only after release write access is restricted and reviewed');
+            }
+
+            const apiHeaders = {
+              accept: 'application/vnd.github+json',
+              'x-github-api-version': '2022-11-28',
+            };
             const artifactId = Number(process.env.CANDIDATE_ARTIFACT_ID);
             const expectedDigest = process.env.CANDIDATE_DIGEST;
+            const releaseId = Number(process.env.RELEASE_ID);
+            const tag = process.env.TAG_NAME;
+            const expectedTagSha = process.env.EXPECTED_TAG_SHA;
             if (!Number.isSafeInteger(artifactId) || artifactId <= 0) throw new Error('Candidate artifact ID is invalid');
             if (!/^[0-9a-f]{64}$/.test(expectedDigest)) throw new Error('Candidate artifact digest is invalid');
+            if (!Number.isSafeInteger(releaseId) || releaseId <= 0) throw new Error('Draft release ID is invalid');
+            if (!/^v[0-9]+\.[0-9]+\.[0-9]+$/.test(tag)) throw new Error('Release tag is invalid');
+            if (!/^[0-9a-f]{40}$/.test(expectedTagSha)) throw new Error('Verified tag SHA is invalid');
+
             const artifact = (await github.rest.actions.getArtifact({ ...context.repo, artifact_id: artifactId })).data;
             if (artifact.expired) throw new Error(`Candidate artifact ${artifactId} is expired`);
             if (artifact.name !== process.env.EXPECTED_ARTIFACT_NAME) throw new Error(`Candidate artifact name mismatch: ${artifact.name}`);
             if (artifact.digest !== `sha256:${expectedDigest}`) throw new Error(`Candidate artifact digest mismatch: ${artifact.digest}`);
             if (artifact.workflow_run?.id !== context.runId) throw new Error(`Candidate artifact is from workflow run ${artifact.workflow_run?.id}, not ${context.runId}`);
-      - name: Download this run's immutable approved candidate by artifact ID
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          artifact-ids: ${{ needs.assemble-release.outputs.candidate_artifact_id }}
-          path: candidate
-          digest-mismatch: error
-      - name: Re-verify actual draft bytes and their provenance immediately before publication
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG_NAME: ${{ needs.verify-release.outputs.tag_name }}
-          CANDIDATE_DIGEST: ${{ needs.assemble-release.outputs.candidate_artifact_digest }}
-        run: |
-          set -euo pipefail
-          test -n "$CANDIDATE_DIGEST"
-          python3 - <<'PY'
-          import hashlib
-          import re
-          import stat
-          from pathlib import Path
 
-          candidate = Path("candidate")
-          top = {entry.name: entry for entry in candidate.iterdir()}
-          if set(top) != {"release-assets", "release-notes.md"}:
-              raise SystemExit(f"Unexpected candidate artifact contents: {sorted(top)}")
-          if not top["release-assets"].is_dir() or top["release-assets"].is_symlink():
-              raise SystemExit("Candidate release-assets is not a real directory")
-          notes_mode = top["release-notes.md"].lstat().st_mode
-          if not stat.S_ISREG(notes_mode) or top["release-notes.md"].is_symlink():
-              raise SystemExit("Candidate release notes are not a regular file")
-          root = top["release-assets"]
-          files = {}
-          for entry in root.iterdir():
-              mode = entry.lstat().st_mode
-              if not stat.S_ISREG(mode) or entry.is_symlink():
-                  raise SystemExit(f"Candidate contains a non-regular asset: {entry.name}")
-              if not re.fullmatch(r"[A-Za-z0-9@._+-]+", entry.name):
-                  raise SystemExit(f"Candidate contains an unsafe asset name: {entry.name}")
-              files[entry.name] = entry
-          manifest = files.get("SHA256SUMS")
-          if manifest is None:
-              raise SystemExit("Candidate has no SHA256SUMS")
-          sums = {}
-          for line in manifest.read_text(encoding="utf-8").splitlines():
-              match = re.fullmatch(r"([0-9a-f]{64})  ([A-Za-z0-9@._+-]+)", line)
-              if not match or match.group(2) in sums:
-                  raise SystemExit(f"Malformed or duplicate SHA256SUMS line: {line}")
-              sums[match.group(2)] = match.group(1)
-          if set(sums) != set(files) - {"SHA256SUMS"}:
-              raise SystemExit("SHA256SUMS does not cover the exact candidate asset set")
-          for name, digest in sums.items():
-              if hashlib.sha256(files[name].read_bytes()).hexdigest() != digest:
-                  raise SystemExit(f"Candidate checksum mismatch: {name}")
-          Path("/tmp/candidate-assets.list").write_text("".join(f"{name}\n" for name in sorted(files)), encoding="utf-8")
-          print(f"Verified {len(files)} immutable candidate assets")
-          PY
-          mkdir approved-assets
-          gh release download "$TAG_NAME" --dir approved-assets
-          python3 - candidate/release-assets approved-assets <<'PY'
-          import stat
-          import sys
-          from pathlib import Path
+            const work = path.join(process.env.RUNNER_TEMP, `release-publication-${context.runId}-${context.runAttempt}`);
+            const archivePath = path.join(work, 'candidate.zip');
+            const candidateRoot = path.join(work, 'candidate');
+            const candidateAssets = path.join(candidateRoot, 'release-assets');
+            const approvedAssets = path.join(work, 'approved-assets');
+            fs.rmSync(work, { recursive: true, force: true });
+            fs.mkdirSync(candidateRoot, { recursive: true, mode: 0o700 });
+            fs.mkdirSync(approvedAssets, { mode: 0o700 });
 
-          def regular_files(directory):
-              result = {}
-              for entry in Path(directory).iterdir():
-                  mode = entry.lstat().st_mode
-                  if not stat.S_ISREG(mode) or entry.is_symlink():
-                      raise SystemExit(f"Non-regular release asset: {entry}")
-                  result[entry.name] = entry
-              return result
+            const archive = await github.request('GET /repos/{owner}/{repo}/actions/artifacts/{artifact_id}/{archive_format}', {
+              ...context.repo,
+              artifact_id: artifactId,
+              archive_format: 'zip',
+              headers: apiHeaders,
+            });
+            const archiveBytes = Buffer.from(archive.data);
+            const downloadedDigest = crypto.createHash('sha256').update(archiveBytes).digest('hex');
+            if (downloadedDigest !== expectedDigest) throw new Error(`Downloaded candidate archive digest mismatch: ${downloadedDigest}`);
+            core.info(`Verified candidate archive ${artifactId} digest ${downloadedDigest}`);
+            fs.writeFileSync(archivePath, archiveBytes, { mode: 0o600 });
+            const unzipExit = await exec.exec('unzip', ['-q', archivePath, '-d', candidateRoot]);
+            if (unzipExit !== 0) throw new Error(`Candidate extraction failed with exit code ${unzipExit}`);
 
-          expected = regular_files(sys.argv[1])
-          actual = regular_files(sys.argv[2])
-          if set(expected) != set(actual):
-              raise SystemExit(f"Approved file set differs (expected {sorted(expected)}, actual {sorted(actual)})")
-          for name in sorted(expected):
-              if expected[name].read_bytes() != actual[name].read_bytes():
-                  raise SystemExit(f"Approved remote bytes differ from immutable candidate: {name}")
-          print(f"Byte-matched all {len(expected)} approved remote assets")
-          PY
-          while IFS= read -r name; do
-            gh attestation verify "approved-assets/$name" \
-              --repo "$GITHUB_REPOSITORY" \
-              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
-          done < /tmp/candidate-assets.list
-      - uses: actions/github-script@d746ffe35508b1917358783b479e04febd2b8f71 # v9.0.0
-        env:
-          RELEASE_ID: ${{ needs.stage-draft.outputs.release_id }}
-          TAG_NAME: ${{ needs.verify-release.outputs.tag_name }}
-          EXPECTED_TAG_SHA: ${{ needs.verify-release.outputs.tag_sha }}
-        with:
-          script: |
-            const releaseId = Number(process.env.RELEASE_ID);
-            const tag = process.env.TAG_NAME;
-            const expectedTagSha = process.env.EXPECTED_TAG_SHA;
-            if (!/^[0-9a-f]{40}$/.test(expectedTagSha)) throw new Error('Verified tag SHA is invalid');
-            async function resolveTagCommit(tagName) {
-              const fullRef = `refs/tags/${tagName}`;
+            const top = new Map(fs.readdirSync(candidateRoot, { withFileTypes: true }).map((entry) => [entry.name, entry]));
+            if (top.size !== 2 || !top.has('release-assets') || !top.has('release-notes.md')) {
+              throw new Error(`Unexpected candidate artifact contents: ${[...top.keys()].sort().join(', ')}`);
+            }
+            if (!top.get('release-assets').isDirectory() || top.get('release-assets').isSymbolicLink()) {
+              throw new Error('Candidate release-assets is not a real directory');
+            }
+            if (!top.get('release-notes.md').isFile() || top.get('release-notes.md').isSymbolicLink()) {
+              throw new Error('Candidate release notes are not a regular file');
+            }
+
+            const candidate = new Map();
+            for (const entry of fs.readdirSync(candidateAssets, { withFileTypes: true })) {
+              if (!entry.isFile() || entry.isSymbolicLink()) throw new Error(`Candidate contains a non-regular asset: ${entry.name}`);
+              if (!/^[A-Za-z0-9@._+-]+$/.test(entry.name)) throw new Error(`Candidate contains an unsafe asset name: ${entry.name}`);
+              const file = path.join(candidateAssets, entry.name);
+              candidate.set(entry.name, { file, bytes: fs.readFileSync(file) });
+            }
+            const manifest = candidate.get('SHA256SUMS');
+            if (!manifest) throw new Error('Candidate has no SHA256SUMS');
+            const sums = new Map();
+            const manifestText = manifest.bytes.toString('utf8');
+            const manifestLines = (manifestText.endsWith('\n') ? manifestText.slice(0, -1) : manifestText).split('\n');
+            for (const line of manifestLines) {
+              const match = line.match(/^([0-9a-f]{64})  ([A-Za-z0-9@._+-]+)$/);
+              if (!match || sums.has(match[2])) throw new Error(`Malformed or duplicate SHA256SUMS line: ${line}`);
+              sums.set(match[2], match[1]);
+            }
+            const covered = [...candidate.keys()].filter((name) => name !== 'SHA256SUMS').sort();
+            if (covered.length !== sums.size || covered.some((name) => !sums.has(name))) {
+              throw new Error('SHA256SUMS does not cover the exact candidate asset set');
+            }
+            for (const [name, digest] of sums) {
+              const actual = crypto.createHash('sha256').update(candidate.get(name).bytes).digest('hex');
+              if (actual !== digest) throw new Error(`Candidate checksum mismatch: ${name}`);
+            }
+
+            function assertRelease(data) {
+              if (data.id !== releaseId) throw new Error(`Release ID changed: ${data.id}`);
+              if (!data.draft) throw new Error('Release is no longer a draft; refusing automatic publication');
+              if (data.tag_name !== tag) throw new Error(`Approved release tag is ${data.tag_name}, expected ${tag}`);
+            }
+            function assetTuple(asset) {
+              return `${asset.id}\0${asset.name}\0${asset.size}\0${asset.updated_at}`;
+            }
+            function assertAssetShape(asset, label) {
+              if (!Number.isSafeInteger(asset.id) || asset.id <= 0) throw new Error(`${label} has an invalid asset ID`);
+              if (!candidate.has(asset.name)) throw new Error(`${label} has unexpected name ${asset.name}`);
+              if (asset.state !== 'uploaded') throw new Error(`${label} is not fully uploaded`);
+              if (asset.size !== candidate.get(asset.name).bytes.length) throw new Error(`${label} size differs from immutable candidate`);
+              if (typeof asset.updated_at !== 'string' || !asset.updated_at) throw new Error(`${label} has no update timestamp`);
+            }
+            function assertSameAssetSet(actual, expected, label) {
+              const actualTuples = actual.map(assetTuple).sort();
+              const expectedTuples = expected.map(assetTuple).sort();
+              if (actualTuples.length !== expectedTuples.length || actualTuples.some((value, index) => value !== expectedTuples[index])) {
+                throw new Error(`${label} asset IDs/names/sizes/update timestamps changed`);
+              }
+            }
+            function requireEtag(response, label) {
+              const value = response.headers.etag;
+              if (typeof value !== 'string' || value.length === 0) throw new Error(`${label} did not provide an ETag; refusing publication`);
+              return value;
+            }
+            async function listAssets() {
+              const response = await github.request('GET /repos/{owner}/{repo}/releases/{release_id}/assets', {
+                ...context.repo,
+                release_id: releaseId,
+                per_page: 100,
+                page: 1,
+                headers: apiHeaders,
+              });
+              if (response.headers.link?.includes('rel="next"')) throw new Error('Draft has more than 100 assets; exact publication verification is not configured for pagination');
+              return response;
+            }
+            async function resolveTagCommit() {
+              const fullRef = `refs/tags/${tag}`;
               let object;
               try {
-                const response = await github.rest.git.getRef({
-                  ...context.repo,
-                  ref: fullRef.slice('refs/'.length),
-                });
-                object = response.data.object;
+                object = (await github.rest.git.getRef({ ...context.repo, ref: fullRef.slice('refs/'.length) })).data.object;
               } catch (error) {
                 if (error.status === 404) throw new Error(`Verified release tag ${fullRef} is missing`);
                 throw error;
@@ -1055,20 +1083,139 @@ jobs:
               while (object.type === 'tag') {
                 if (seen.has(object.sha)) throw new Error(`Annotated tag cycle while peeling ${fullRef}`);
                 seen.add(object.sha);
-                object = (await github.rest.git.getTag({
-                  ...context.repo,
-                  tag_sha: object.sha,
-                })).data.object;
+                object = (await github.rest.git.getTag({ ...context.repo, tag_sha: object.sha })).data.object;
               }
               if (object.type !== 'commit') throw new Error(`${fullRef} does not peel to a commit`);
               return object.sha;
             }
-            const { data } = await github.rest.repos.getRelease({ ...context.repo, release_id: releaseId });
-            if (!data.draft) throw new Error('Release is no longer a draft; refusing automatic publication');
-            if (data.tag_name !== tag) throw new Error(`Approved release tag is ${data.tag_name}, expected ${tag}`);
-            // Resolve the exact GitHub tag ref immediately before changing the draft to published.
-            const resolvedTagSha = await resolveTagCommit(tag);
+            async function expectNotModified(route, parameters, etag, label, validate) {
+              try {
+                const response = await github.request(route, {
+                  ...parameters,
+                  headers: { ...apiHeaders, 'if-none-match': etag },
+                });
+                if (response.status === 304) {
+                  core.info(`${label}: 304 Not Modified`);
+                  return;
+                }
+                if (validate) validate(response.data);
+                throw new Error(`${label} changed after byte/provenance verification (conditional GET returned ${response.status})`);
+              } catch (error) {
+                if (error.status === 304) {
+                  core.info(`${label}: 304 Not Modified`);
+                  return;
+                }
+                throw error;
+              }
+            }
+
+            const initialRelease = await github.request('GET /repos/{owner}/{repo}/releases/{release_id}', {
+              ...context.repo,
+              release_id: releaseId,
+              headers: apiHeaders,
+            });
+            assertRelease(initialRelease.data);
+            const initialList = await listAssets();
+            for (const asset of initialList.data) assertAssetShape(asset, `Draft asset ${asset.id}`);
+            const initialNames = initialList.data.map((asset) => asset.name).sort();
+            const candidateNames = [...candidate.keys()].sort();
+            if (initialNames.length !== candidateNames.length || initialNames.some((name, index) => name !== candidateNames[index])) {
+              throw new Error(`Draft file set differs from immutable candidate (expected ${candidateNames}, actual ${initialNames})`);
+            }
+
+            const initialByName = new Map(initialList.data.map((asset) => [asset.name, asset]));
+            for (const name of candidateNames) {
+              const asset = initialByName.get(name);
+              const metadata = await github.request('GET /repos/{owner}/{repo}/releases/assets/{asset_id}', {
+                ...context.repo,
+                asset_id: asset.id,
+                headers: apiHeaders,
+              });
+              assertAssetShape(metadata.data, `Draft asset ${asset.id}`);
+              if (assetTuple(metadata.data) !== assetTuple(asset)) throw new Error(`Draft asset metadata changed before download: ${name}`);
+              const download = await github.request('GET /repos/{owner}/{repo}/releases/assets/{asset_id}', {
+                ...context.repo,
+                asset_id: asset.id,
+                headers: { ...apiHeaders, accept: 'application/octet-stream' },
+              });
+              const remoteBytes = Buffer.from(download.data);
+              if (remoteBytes.length !== asset.size) throw new Error(`Downloaded size differs from verified metadata: ${name}`);
+              if (!remoteBytes.equals(candidate.get(name).bytes)) throw new Error(`Approved remote bytes differ from immutable candidate: ${name}`);
+              fs.writeFileSync(path.join(approvedAssets, name), remoteBytes, { mode: 0o600 });
+            }
+            core.info(`Byte-matched all ${candidateNames.length} remote assets to candidate ${artifactId}`);
+
+            // Snapshot IDs/names/sizes/update timestamps and ETags only after our own downloads complete.
+            const verifiedRelease = await github.request('GET /repos/{owner}/{repo}/releases/{release_id}', {
+              ...context.repo,
+              release_id: releaseId,
+              headers: apiHeaders,
+            });
+            assertRelease(verifiedRelease.data);
+            const releaseEtag = requireEtag(verifiedRelease, 'Draft release');
+            const verifiedList = await listAssets();
+            assertSameAssetSet(verifiedList.data, initialList.data, 'Post-download draft');
+            const listEtag = requireEtag(verifiedList, 'Draft asset list');
+            const verifiedAssets = [];
+            for (const initial of initialList.data) {
+              const response = await github.request('GET /repos/{owner}/{repo}/releases/assets/{asset_id}', {
+                ...context.repo,
+                asset_id: initial.id,
+                headers: apiHeaders,
+              });
+              assertAssetShape(response.data, `Draft asset ${initial.id}`);
+              if (assetTuple(response.data) !== assetTuple(initial)) throw new Error(`Draft asset changed during byte verification: ${initial.name}`);
+              verifiedAssets.push({ metadata: response.data, etag: requireEtag(response, `Draft asset ${initial.id}`) });
+            }
+            core.info(`Snapshotted ID/name/size/updated_at and ETag for ${verifiedAssets.length} remote assets`);
+
+            for (const name of candidateNames) {
+              const remotePath = path.join(approvedAssets, name);
+              const exitCode = await exec.exec('gh', [
+                'attestation', 'verify', remotePath,
+                '--repo', context.repo.owner + '/' + context.repo.repo,
+                '--signer-workflow', context.repo.owner + '/' + context.repo.repo + '/.github/workflows/release.yml',
+              ]);
+              if (exitCode !== 0) throw new Error(`Provenance verification failed: ${name}`);
+            }
+
+            // These conditional reads are the final operations before PATCH. Any ETag or required metadata change fails closed.
+            for (const asset of verifiedAssets) {
+              await expectNotModified(
+                'GET /repos/{owner}/{repo}/releases/assets/{asset_id}',
+                { ...context.repo, asset_id: asset.metadata.id },
+                asset.etag,
+                `Draft asset ${asset.metadata.id}`,
+                (data) => {
+                  assertAssetShape(data, `Draft asset ${asset.metadata.id}`);
+                  if (assetTuple(data) !== assetTuple(asset.metadata)) throw new Error(`Draft asset ${asset.metadata.id} metadata changed`);
+                },
+              );
+            }
+            await expectNotModified(
+              'GET /repos/{owner}/{repo}/releases/{release_id}',
+              { ...context.repo, release_id: releaseId },
+              releaseEtag,
+              'Draft release',
+              assertRelease,
+            );
+            const resolvedTagSha = await resolveTagCommit();
             if (resolvedTagSha !== expectedTagSha) {
               throw new Error(`refs/tags/${tag} moved: expected ${expectedTagSha}, found ${resolvedTagSha}`);
             }
-            await github.rest.repos.updateRelease({ ...context.repo, release_id: releaseId, draft: false });
+            // Keep the complete asset-list ETag check as the final API read before the unsupported conditional PATCH.
+            await expectNotModified(
+              'GET /repos/{owner}/{repo}/releases/{release_id}/assets',
+              { ...context.repo, release_id: releaseId, per_page: 100, page: 1 },
+              listEtag,
+              'Draft asset list',
+              (data) => assertSameAssetSet(data, verifiedList.data, 'Final draft'),
+            );
+
+            // GitHub does not support a conditional/atomic verify-and-publish PATCH; this call follows the tightest possible recheck window.
+            await github.request('PATCH /repos/{owner}/{repo}/releases/{release_id}', {
+              ...context.repo,
+              release_id: releaseId,
+              draft: false,
+              headers: apiHeaders,
+            });

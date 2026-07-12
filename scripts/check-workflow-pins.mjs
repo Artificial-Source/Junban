@@ -71,8 +71,8 @@ for (const [fragment, minimum, message] of [
   ],
   [
     "digest-mismatch: error",
-    3,
-    "unsigned builds plus staging and publication candidates must fail on artifact digest mismatch",
+    2,
+    "unsigned builds and staging candidates must fail on artifact digest mismatch",
   ],
   [
     "node tauri-signer/tauri.js signer sign",
@@ -142,13 +142,13 @@ for (const [fragment, minimum, message] of [
   ],
   [
     "artifact-ids: ${{ needs.assemble-release.outputs.candidate_artifact_id }}",
-    2,
-    "staging and publication must download the immutable candidate by artifact ID",
+    1,
+    "staging must download the immutable candidate by artifact ID",
   ],
   [
-    "digest-mismatch: error",
-    2,
-    "candidate artifact digest mismatch must fail during staging and publication",
+    "Downloaded candidate archive digest mismatch",
+    1,
+    "publication must download and digest-bind the candidate inside its single protected step",
   ],
   [
     "github.rest.actions.getArtifact",
@@ -167,13 +167,58 @@ for (const [fragment, minimum, message] of [
   ],
   [
     "python3 - candidate/release-assets",
-    2,
-    "staging and publication must compare the complete remote file set with fixed inline tooling",
+    1,
+    "staging must compare the complete remote file set with fixed inline tooling",
   ],
   [
-    'gh attestation verify "approved-assets/$name"',
+    "const remotePath = path.join(approvedAssets, name);",
+    1,
+    "publication must retain the actual re-downloaded remote assets for provenance verification",
+  ],
+  [
+    "'attestation', 'verify', remotePath",
     1,
     "publication must verify provenance against actual re-downloaded remote assets",
+  ],
+  [
+    "IMMUTABLE_RELEASES_ENABLED: ${{ vars.IMMUTABLE_RELEASES_ENABLED }}",
+    1,
+    "publication must require the immutable-releases activation variable",
+  ],
+  [
+    "RELEASE_ACCESS_REVIEWED: ${{ vars.RELEASE_ACCESS_REVIEWED }}",
+    1,
+    "publication must require the release-access review activation variable",
+  ],
+  [
+    "process.env.IMMUTABLE_RELEASES_ENABLED !== 'true'",
+    1,
+    "publication must fail closed unless immutable releases are affirmed",
+  ],
+  [
+    "process.env.RELEASE_ACCESS_REVIEWED !== 'true'",
+    1,
+    "publication must fail closed unless release access restriction is affirmed",
+  ],
+  [
+    "return `${asset.id}\\0${asset.name}\\0${asset.size}\\0${asset.updated_at}`;",
+    1,
+    "publication must snapshot remote asset IDs, names, sizes, and update timestamps",
+  ],
+  [
+    "headers: { ...apiHeaders, 'if-none-match': etag }",
+    1,
+    "publication must use ETag conditional requests for final freshness checks",
+  ],
+  [
+    "changed after byte/provenance verification",
+    1,
+    "publication must fail if a conditional freshness check detects a change",
+  ],
+  [
+    "PATCH /repos/{owner}/{repo}/releases/{release_id}",
+    1,
+    "publication must transition the verified draft with the releases API",
   ],
   [
     "github.rest.git.getRef",
@@ -250,12 +295,37 @@ for (const [job, label] of [
     );
   }
 }
-if (!/approved-assets\/\$name/.test(publicationJob)) {
+const publicationSteps = publicationJob.match(/^      - [a-zA-Z][a-zA-Z0-9_-]*:/gm) ?? [];
+if (publicationSteps.length !== 1) {
+  failures.push(
+    "release.yml: protected publication must contain exactly one step so verification and draft:false have no inter-step gap",
+  );
+}
+if (!/const remotePath = path\.join\(approvedAssets, name\)/.test(publicationJob)) {
   failures.push("release.yml: publication attestations must target re-downloaded approved assets");
 }
-if (/gh attestation verify\s+"?candidate\//.test(publicationJob)) {
+if (/attestation[^\n]*candidate\//.test(publicationJob)) {
   failures.push(
     "release.yml: publication must not verify provenance only against candidate copies",
+  );
+}
+for (const [pattern, message] of [
+  [
+    /actions\/download-artifact@/,
+    "publication candidate download must remain inside the single protected step",
+  ],
+  [/^      - run:/m, "publication must not add a separate shell step"],
+]) {
+  if (pattern.test(publicationJob)) failures.push(`release.yml: ${message}`);
+}
+const provenanceIndex = publicationJob.indexOf("'attestation', 'verify', remotePath");
+const freshnessIndex = publicationJob.indexOf(
+  "// These conditional reads are the final operations before PATCH.",
+);
+const publishIndex = publicationJob.indexOf("PATCH /repos/{owner}/{repo}/releases/{release_id}");
+if (provenanceIndex === -1 || freshnessIndex <= provenanceIndex || publishIndex <= freshnessIndex) {
+  failures.push(
+    "release.yml: remote provenance, final conditional freshness checks, and draft:false must remain ordered in one publication step",
   );
 }
 

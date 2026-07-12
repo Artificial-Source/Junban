@@ -3,7 +3,6 @@ import {
   createTask,
   createTaskViaApi,
   dismissOnboarding,
-  ensureApiSession,
   navigateTo,
   openSettings,
 } from "./helpers.js";
@@ -16,7 +15,6 @@ interface PerfMeasure {
 }
 
 async function resetPerfApp(page: Page): Promise<void> {
-  await ensureApiSession(page);
   const reset = await page.request.post("/api/test-reset");
   expect(reset.ok()).toBe(true);
   await page.request.put("/api/settings/onboarding_completed", {

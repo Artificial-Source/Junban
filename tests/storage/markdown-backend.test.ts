@@ -1201,6 +1201,93 @@ describe("MarkdownBackend", () => {
   });
 
   describe("Markdown transaction rollback", () => {
+    it("refreshes stale task, project, and metadata indexes before a transaction callback", () => {
+      backend.insertProject(makeProject());
+      backend.insertTask(makeTask({ projectId: "proj-1" }));
+      backend.setAppSetting("first-setting", "committed-first");
+
+      const stale = new MarkdownBackend(tmpDir);
+      stale.initialize();
+
+      backend.runInTransaction(() => {
+        backend.updateProject("proj-1", { name: "Renamed project" });
+        backend.updateTask("task-abc123", { title: "Renamed task" });
+        backend.setAppSetting("newer-setting", "preserve-me");
+      });
+
+      stale.runInTransaction(() => {
+        stale.updateProject("proj-1", { archived: true });
+        stale.updateTask("task-abc123", { priority: 3 });
+        stale.setAppSetting("stale-setting", "committed-second");
+      });
+
+      const reloaded = new MarkdownBackend(tmpDir);
+      reloaded.initialize();
+      expect(reloaded.getProject("proj-1")[0]).toMatchObject({
+        name: "Renamed project",
+        archived: true,
+      });
+      expect(reloaded.getTask("task-abc123")[0]).toMatchObject({
+        title: "Renamed task",
+        priority: 3,
+      });
+      expect(reloaded.getAppSetting("first-setting")?.value).toBe("committed-first");
+      expect(reloaded.getAppSetting("newer-setting")?.value).toBe("preserve-me");
+      expect(reloaded.getAppSetting("stale-setting")?.value).toBe("committed-second");
+      expect(
+        fs
+          .readdirSync(path.join(tmpDir, "projects", "work"))
+          .filter((name) => name.endsWith(".md")),
+      ).toEqual(["renamed-task-abc123.md"]);
+    });
+
+    it("checks current task and recurrence identities before stale inserts and updates", () => {
+      backend.insertTask(makeTask({ id: "source", title: "Source" }));
+      backend.insertTask(makeTask({ id: "candidate", title: "Candidate" }));
+      const stale = new MarkdownBackend(tmpDir);
+      stale.initialize();
+
+      backend.runInTransaction(() => {
+        backend.insertTask(
+          makeTask({ id: "generated", title: "Generated", recurrenceSourceId: "source" }),
+        );
+      });
+
+      expect(() =>
+        stale.runInTransaction(() => {
+          stale.insertTask(makeTask({ id: "generated", title: "Duplicate ID" }));
+        }),
+      ).toThrow(/Task "generated" already exists/);
+      expect(() =>
+        stale.runInTransaction(() => {
+          stale.insertTask(
+            makeTask({
+              id: "other-generated",
+              title: "Duplicate source",
+              recurrenceSourceId: "source",
+            }),
+          );
+        }),
+      ).toThrow(/Recurring occurrence for task "source" already exists/);
+      expect(() =>
+        stale.runInTransaction(() => {
+          stale.updateTask("candidate", { recurrenceSourceId: "source" });
+        }),
+      ).toThrow(/Recurring occurrence for task "source" already exists/);
+
+      const reloaded = new MarkdownBackend(tmpDir);
+      reloaded.initialize();
+      expect(
+        reloaded
+          .listTasks()
+          .map((task) => task.id)
+          .sort(),
+      ).toEqual(["candidate", "generated", "source"]);
+      expect(reloaded.getTaskByRecurrenceSourceId("source")).toEqual([
+        expect.objectContaining({ id: "generated" }),
+      ]);
+    });
+
     it("restores index and files when a transaction fails", () => {
       backend.insertTask(makeTask({ id: "existing", title: "Existing" }));
 
@@ -1632,8 +1719,13 @@ describe("MarkdownBackend", () => {
           }),
         ).toThrow(/roll back first writer/);
 
+        first.runInTransaction(() => {
+          first.insertTask(makeTask({ id: "first-commit", title: "Committed by first backend" }));
+          first.setAppSetting("first-commit", "preserve");
+        });
         second.runInTransaction(() => {
           second.insertTask(makeTask({ id: "later-commit", title: "Committed after release" }));
+          second.setAppSetting("later-commit", "preserve");
         });
 
         const reloaded = new MarkdownBackend(sharedPath, false);
@@ -1641,7 +1733,10 @@ describe("MarkdownBackend", () => {
         expect(reloaded.getTask("shared-existing")).toHaveLength(1);
         expect(reloaded.getTask("rolled-back")).toHaveLength(0);
         expect(reloaded.getTask("overlap-commit")).toHaveLength(0);
+        expect(reloaded.getTask("first-commit")).toHaveLength(1);
         expect(reloaded.getTask("later-commit")).toHaveLength(1);
+        expect(reloaded.getAppSetting("first-commit")?.value).toBe("preserve");
+        expect(reloaded.getAppSetting("later-commit")?.value).toBe("preserve");
       },
     );
 

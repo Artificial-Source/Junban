@@ -49,6 +49,47 @@ import {
 
 const logger = createLogger("storage-md");
 
+function createMarkdownIndexes(basePath: string, privateFiles: boolean): MarkdownIndexes {
+  return {
+    basePath,
+    privateFiles,
+    taskIndex: new Map(),
+    projectIndex: new Map(),
+    tagIndex: new Map(),
+    taskTagIndex: new Map(),
+    appSettings: new Map(),
+    pluginSettingsMap: new Map(),
+    pluginPermissions: new Map(),
+    chatMessages: new Map(),
+    templateIndex: new Map(),
+    sectionIndex: new Map(),
+    taskCommentIndex: new Map(),
+    taskActivityIndex: new Map(),
+    dailyStatIndex: new Map(),
+    taskRelationList: [],
+    aiMemoryIndex: new Map(),
+  };
+}
+
+function loadMarkdownIndexes(basePath: string, privateFiles: boolean): MarkdownIndexes {
+  const idx = createMarkdownIndexes(basePath, privateFiles);
+  prepareMarkdownStorage(idx);
+  loadTags(idx);
+  loadProjects(idx);
+  loadTasks(idx);
+  loadAppSettings(idx);
+  loadPluginData(idx);
+  loadChatData(idx);
+  loadTemplates(idx);
+  loadSections(idx);
+  loadDailyStatsFile(idx);
+  loadTaskMeta(idx);
+  loadTaskRelations(idx);
+  loadAiMemories(idx);
+  validateLoadedIntegrity(idx);
+  return idx;
+}
+
 /**
  * Markdown storage backend — stores tasks as .md files with YAML frontmatter.
  * Reads are served from in-memory indexes; writes update both index and disk.
@@ -63,54 +104,26 @@ export class MarkdownBackend implements IStorage {
   }
 
   constructor(basePath: string, privateFiles = true) {
-    this._idx = {
-      basePath,
-      privateFiles,
-      taskIndex: new Map(),
-      projectIndex: new Map(),
-      tagIndex: new Map(),
-      taskTagIndex: new Map(),
-      appSettings: new Map(),
-      pluginSettingsMap: new Map(),
-      pluginPermissions: new Map(),
-      chatMessages: new Map(),
-      templateIndex: new Map(),
-      sectionIndex: new Map(),
-      taskCommentIndex: new Map(),
-      taskActivityIndex: new Map(),
-      dailyStatIndex: new Map(),
-      taskRelationList: [],
-      aiMemoryIndex: new Map(),
-    };
+    this._idx = createMarkdownIndexes(basePath, privateFiles);
   }
 
   /** Scan directory tree, parse all files, build in-memory indexes. */
   initialize(): void {
-    const idx = this._idx;
-    logger.info("Initializing markdown backend", { basePath: idx.basePath });
-    recoverMarkdownTransactions(idx.basePath, idx.privateFiles);
+    const { basePath, privateFiles } = this._idx;
+    logger.info("Initializing markdown backend", { basePath });
+    recoverMarkdownTransactions(basePath, privateFiles);
+
+    let idx: MarkdownIndexes;
     try {
-      prepareMarkdownStorage(idx);
+      idx = loadMarkdownIndexes(basePath, privateFiles);
     } catch (err) {
       throw new StorageError(
-        `prepare private markdown storage ${idx.basePath}`,
+        `prepare and load markdown storage ${basePath}`,
         err instanceof Error ? err : undefined,
       );
     }
 
-    loadTags(idx);
-    loadProjects(idx);
-    loadTasks(idx);
-    loadAppSettings(idx);
-    loadPluginData(idx);
-    loadChatData(idx);
-    loadTemplates(idx);
-    loadSections(idx);
-    loadDailyStatsFile(idx);
-    loadTaskMeta(idx);
-    loadTaskRelations(idx);
-    loadAiMemories(idx);
-    validateLoadedIntegrity(idx);
+    this._idx = idx;
     this.poisonError = undefined;
 
     logger.info("Markdown backend ready", {
@@ -435,21 +448,26 @@ export class MarkdownBackend implements IStorage {
   }
 
   runInTransaction<T>(operation: () => T): T {
-    const idx = this.idx;
-    const transaction = beginMarkdownTransaction(idx.basePath, idx.privateFiles);
+    const current = this.idx;
+    const transaction = beginMarkdownTransaction(current.basePath, current.privateFiles);
     let snapshot: MarkdownIndexes | undefined;
 
     try {
-      // Shared begin acquires the per-vault lock first. Capture in-memory state
-      // only after that point so every rollback snapshot belongs to its lock.
-      snapshot = structuredClone(idx) as MarkdownIndexes;
+      // Transaction setup acquires the shared per-vault lock before returning.
+      // Rebuild every index from the locked, authoritative vault so a backend
+      // initialized before another writer cannot replay obsolete paths or
+      // overwrite newer project/task/metadata state from memory.
+      const authoritative = loadMarkdownIndexes(current.basePath, current.privateFiles);
+      snapshot = structuredClone(authoritative) as MarkdownIndexes;
+      this._idx = authoritative;
+
       const result = operation();
       commitMarkdownTransaction(transaction);
       return result;
     } catch (operationError) {
       if (snapshot) this._idx = snapshot;
       try {
-        rollbackMarkdownTransaction(transaction, snapshot?.privateFiles ?? idx.privateFiles);
+        rollbackMarkdownTransaction(transaction, current.privateFiles);
       } catch (rollbackError) {
         const describe = (error: unknown): string =>
           error instanceof Error ? error.message : String(error);
@@ -460,7 +478,7 @@ export class MarkdownBackend implements IStorage {
           )})`,
         );
         this.poisonError = new StorageError(
-          `rollback Markdown transaction for ${snapshot?.basePath ?? idx.basePath}; backend is poisoned until authenticated recovery and reinitialization succeed`,
+          `rollback Markdown transaction for ${current.basePath}; backend is poisoned until authenticated recovery and reinitialization succeed`,
           aggregate,
         );
         throw this.poisonError;

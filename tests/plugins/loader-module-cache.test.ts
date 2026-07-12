@@ -177,6 +177,50 @@ export default class CommunityPlugin {
     expect(commandNameFor(services, pluginId)).toBe("v2");
   });
 
+  it("loads built-ins that import shared modules through the real source topology", async () => {
+    const workspaceDir = makeTmpDir("junban-builtin-topology-");
+    const sourceRoot = path.join(workspaceDir, "src");
+    const builtinDir = path.join(sourceRoot, "plugins", "builtin");
+    const communityDir = path.join(workspaceDir, "community");
+    const pluginId = "builtin-topology";
+
+    fs.mkdirSync(communityDir, { recursive: true });
+    fs.mkdirSync(path.join(sourceRoot, "plugins"), { recursive: true });
+    fs.mkdirSync(path.join(sourceRoot, "core"), { recursive: true });
+    fs.writeFileSync(
+      path.join(sourceRoot, "plugins", "lifecycle.mjs"),
+      "export class Plugin {}\n",
+    );
+    fs.writeFileSync(
+      path.join(sourceRoot, "core", "label.mjs"),
+      'export const commandLabel = "shared-topology";\n',
+    );
+
+    writePlugin(
+      builtinDir,
+      pluginId,
+      `
+import { Plugin } from "../../lifecycle.mjs";
+import { commandLabel } from "../../../core/label.mjs";
+
+export default class BuiltinPlugin extends Plugin {
+  async onLoad() {
+    this.app.commands.register({ id: "version", name: commandLabel, callback: () => {} });
+  }
+  async onUnload() {}
+}
+`,
+    );
+
+    const { loader, services, testServices } = createLoader(communityDir, builtinDir);
+    await loader.discoverBuiltin();
+    testServices.storage.setPluginPermissions(pluginId, []);
+
+    await loader.load(pluginId);
+
+    expect(commandNameFor(services, pluginId)).toBe("shared-topology");
+  });
+
   it("reloads updated built-in dependency modules in native import mode", async () => {
     const communityDir = makeTmpDir("junban-community-");
     const builtinDir = makeTmpDir("junban-builtin-");

@@ -66,14 +66,14 @@ export function setRemoteApiConfig(config: RemoteApiConfig): void {
 function getConfiguredApiBase(): string | null {
   const remoteUrl = getRemoteApiConfig().url;
   if (remoteUrl) return remoteUrl;
-  if (import.meta.env.VITE_API_URL) return normalizeApiBase(import.meta.env.VITE_API_URL);
+  if (import.meta.env?.VITE_API_URL) return normalizeApiBase(import.meta.env.VITE_API_URL);
   return null;
 }
 
 function getApiToken(): string | null {
   const remoteToken = getRemoteApiConfig().token;
   if (remoteToken) return remoteToken;
-  return import.meta.env.VITE_API_TOKEN || null;
+  return import.meta.env?.VITE_API_TOKEN || null;
 }
 
 let runtimeApiSessionPromise: Promise<boolean> | null = null;
@@ -107,7 +107,7 @@ function withBearerToken(init: RequestInit | undefined, token: string): RequestI
 export function useDirectServices(): boolean {
   // If explicitly told to use the backend server, never use direct services
   if (getConfiguredApiBase()) return false;
-  if (import.meta.env.VITE_USE_BACKEND === "true") return false;
+  if (import.meta.env?.VITE_USE_BACKEND === "true") return false;
   // Packaged Tauri builds should be self-contained and not depend on Node.js.
   if (isTauri()) return true;
   // In plain browser dev (pnpm dev), use Vite's inline apiPlugin (fetch to /api)

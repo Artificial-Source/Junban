@@ -64,7 +64,7 @@ export class PluginLoader {
   private moduleLoader: ((path: string) => Promise<PluginModule>) | null = null;
   /** Monotonic reload token used to bypass host loader cache for built-ins. */
   private builtinLoadRevisions: Map<string, number> = new Map();
-  /** Temporary copied built-in plugin directories (native import path only). */
+  /** Temporary copied built-in source trees (native import path only). */
   private builtinNativeStageDirs: Map<string, string> = new Map();
   /** EventBus listeners registered by plugin hooks/API, cleaned up on unload. */
   private pluginListeners: Map<
@@ -127,8 +127,10 @@ export class PluginLoader {
 
   /**
    * Native ESM import caches module graphs by URL, including static dependencies.
-   * Copy the built-in plugin tree to a unique temp directory per load so both
-   * entry and dependency modules get fresh URLs.
+   * Built-ins can import shared modules above their leaf directory (for example,
+   * `../../lifecycle.js`), so stage the containing source tree when it follows the
+   * standard `<sourceRoot>/plugins/builtin/<pluginId>` layout. Keeping the stage
+   * below the project root also preserves normal node_modules resolution.
    */
   private stageBuiltinForNativeImport(
     pluginId: string,
@@ -137,6 +139,25 @@ export class PluginLoader {
   ): string {
     this.cleanupBuiltinNativeStage(pluginId);
 
+    const builtinDir = path.dirname(pluginPath);
+    const pluginsDir = path.dirname(builtinDir);
+    const hasSourceTopology =
+      path.basename(builtinDir) === "builtin" && path.basename(pluginsDir) === "plugins";
+
+    if (hasSourceTopology) {
+      const sourceRoot = path.dirname(pluginsDir);
+      const stageDir = fs.mkdtempSync(
+        path.join(path.dirname(sourceRoot), `.junban-builtin-${pluginId}-`),
+      );
+      const stagedSourceRoot = path.join(stageDir, path.basename(sourceRoot));
+      fs.cpSync(sourceRoot, stagedSourceRoot, { recursive: true, force: true });
+      this.builtinNativeStageDirs.set(pluginId, stageDir);
+
+      return path.join(stagedSourceRoot, path.relative(sourceRoot, pluginPath), entryRelPath);
+    }
+
+    // Synthetic/custom built-in directories may not have host source modules
+    // above them. Preserve the legacy leaf-only behavior for those layouts.
     const stageDir = fs.mkdtempSync(path.join(os.tmpdir(), `junban-builtin-${pluginId}-`));
     fs.cpSync(pluginPath, stageDir, { recursive: true, force: true });
     this.builtinNativeStageDirs.set(pluginId, stageDir);
@@ -604,12 +625,34 @@ export class PluginLoader {
 
   /** Approve permissions and load a plugin. */
   async approveAndLoad(pluginId: string, permissions: string[]): Promise<void> {
-    this.services.queries.setPluginPermissions(pluginId, permissions);
+    const previousPermissions = this.services.queries.getPluginPermissions(pluginId);
     const loaded = this.plugins.get(pluginId);
+    const previousPendingApproval = loaded?.pendingApproval;
+
+    this.services.queries.setPluginPermissions(pluginId, permissions);
     if (loaded) {
       loaded.pendingApproval = false;
     }
-    await this.load(pluginId);
+
+    try {
+      await this.load(pluginId);
+    } catch (loadError) {
+      try {
+        if (previousPermissions === null) {
+          this.services.queries.deletePluginPermissions(pluginId);
+        } else {
+          this.services.queries.setPluginPermissions(pluginId, previousPermissions);
+        }
+        if (loaded) {
+          loaded.pendingApproval = previousPendingApproval;
+        }
+      } catch (rollbackError) {
+        logger.error(
+          `Failed to restore permissions after plugin "${pluginId}" activation failed: ${rollbackError instanceof Error ? rollbackError.message : rollbackError}`,
+        );
+      }
+      throw loadError;
+    }
   }
 
   /** Revoke all permissions and unload a plugin. */

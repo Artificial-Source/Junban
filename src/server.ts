@@ -38,6 +38,7 @@ import {
   LOCAL_API_SESSION_PATH,
 } from "./api/local-auth.js";
 import { voiceRoutes } from "./api/voice.js";
+import { isTestResetAllowed, testResetRoutes } from "./api/test-reset.js";
 
 const env = loadEnv();
 setDefaultLogLevel(env.LOG_LEVEL);
@@ -351,27 +352,10 @@ app.get(LOCAL_API_SESSION_PATH, (c) => {
   });
 });
 
-// POST /api/test-reset — delete all data (for E2E tests only)
-if (process.env.NODE_ENV === "test" || process.env.E2E_MODE === "true") {
-  app.post("/api/test-reset", async (c) => {
-    if (!isLoopbackTestResetClient(c)) {
-      return c.json({ error: "Test reset is only available to loopback clients" }, 403);
-    }
-
-    const tasks = await services.taskService.list();
-    if (tasks.length > 0) {
-      await services.taskService.deleteMany(tasks.map((t) => t.id));
-    }
-    const projects = await services.projectService.list();
-    for (const p of projects) {
-      await services.projectService.delete(p.id);
-    }
-    const tags = await services.tagService.list();
-    for (const t of tags) {
-      await services.tagService.delete(t.id);
-    }
-    return c.json({ ok: true });
-  });
+// POST /api/test-reset — restore canonical state for E2E tests only.
+// The normal /api auth middleware above still applies.
+if (isTestResetAllowed()) {
+  app.route("/api/test-reset", testResetRoutes(services, isLoopbackTestResetClient));
 }
 
 // Mount route modules

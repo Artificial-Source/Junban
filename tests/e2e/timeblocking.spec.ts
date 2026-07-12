@@ -1,23 +1,11 @@
 import { test, expect } from "@playwright/test";
-import { setupPage, localDateKey } from "./helpers";
-
-const TB_PERMISSIONS = [
-  "task:read",
-  "task:write",
-  "commands",
-  "ui:view",
-  "ui:status",
-  "storage",
-  "settings",
-];
+import { setupPage, localDateKey, activateBuiltinPlugin, revokeBuiltinPlugin } from "./helpers";
 
 test.describe("Timeblocking Plugin", () => {
   test.beforeEach(async ({ page }) => {
     await setupPage(page);
-    // Approve timeblocking plugin permissions so it loads
-    await page.request.post("/api/plugins/timeblocking/permissions/approve", {
-      data: { permissions: TB_PERMISSIONS },
-    });
+    // Activate timeblocking through the supported built-in approval flow.
+    await activateBuiltinPlugin(page, "timeblocking");
     // Reload to pick up the newly loaded plugin
     await page.reload();
     await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
@@ -25,6 +13,10 @@ test.describe("Timeblocking Plugin", () => {
     await expect(page.getByRole("button", { name: /Timeblocking/i })).toBeVisible({
       timeout: 10000,
     });
+  });
+
+  test.afterEach(async ({ page }) => {
+    await revokeBuiltinPlugin(page, "timeblocking");
   });
 
   test("navigates to timeblocking view", async ({ page }) => {

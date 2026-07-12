@@ -5,11 +5,20 @@ import {
   updateTaskViaApi,
   navigateTo,
   E2E_TEST_NOW,
+  activateBuiltinPlugin,
+  revokeBuiltinPlugin,
 } from "./helpers.js";
 
 test.describe("Cancelled tasks view", () => {
   test.beforeEach(async ({ page }) => {
     await setupPage(page);
+    await activateBuiltinPlugin(page, "cancelled");
+    await page.reload();
+    await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
+  });
+
+  test.afterEach(async ({ page }) => {
+    await revokeBuiltinPlugin(page, "cancelled");
   });
 
   test("cancelled task appears in the Cancelled view", async ({ page }) => {
@@ -79,24 +88,13 @@ test.describe("Cancelled tasks view", () => {
     await expect(page.getByText("Come back to Inbox").first()).toBeVisible({ timeout: 10000 });
   });
 
-  test("Cancelled nav item disappears when feature_cancelled is disabled", async ({ page }) => {
-    // Verify the Cancelled button exists in the sidebar
+  test("Cancelled nav item disappears when the extension is disabled", async ({ page }) => {
     await expect(page.getByRole("button", { name: "Cancelled", exact: true })).toBeVisible();
 
-    // Disable the feature via API
-    await page.request.put("/api/settings/feature_cancelled", {
-      data: { value: "false" },
-    });
-
+    await revokeBuiltinPlugin(page, "cancelled");
     await page.reload();
     await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
 
-    // The Cancelled nav item should no longer be in the sidebar
     await expect(page.getByRole("button", { name: "Cancelled", exact: true })).not.toBeVisible();
-
-    // Re-enable for cleanup
-    await page.request.put("/api/settings/feature_cancelled", {
-      data: { value: "true" },
-    });
   });
 });

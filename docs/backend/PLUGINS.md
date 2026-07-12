@@ -131,7 +131,7 @@ The loader treats built-in and community plugins differently:
 - Community plugins are affected by the community-plugin enablement setting and permission approval flow.
 - Built-in extensions are trusted from a manifest perspective but still remain explicitly activated by the user.
 - Web/direct-services bootstrap now mirrors that activation model: built-ins are surfaced in plugin metadata immediately, but their commands, views, status items, and hooks are only loaded after a stored approval exists.
-- Built-in extensions loaded via native `import()` are staged into a fresh temp directory per load so entry and dependency modules both get fresh module URLs (avoids stale dependency caches on unload/reload or reinstall-at-same-path).
+- Built-in extensions loaded via native `import()` are staged into a fresh source-root-shaped directory per load. Preserving `plugins/builtin/...` beneath the copied source root keeps shared relative imports such as `../../lifecycle.js` resolvable while giving entry and dependency modules fresh URLs. The stage remains beneath the project root so normal package resolution still reaches the project `node_modules`.
 - Community plugins execute in a fresh sandbox per load; sandbox module cache is scoped to that sandbox and is destroyed on unload.
 
 This distinction matters when modifying loader behavior.
@@ -146,6 +146,8 @@ For community plugins, the effective permissions are the intersection of:
 - approved permissions stored by the app
 
 If a plugin has never been approved and requests permissions, it stays pending instead of loading.
+
+Approval and activation are transactional from the caller's perspective. `approveAndLoad()` restores the exact prior permission value (including no approval) if module loading or `onLoad()` fails, then rethrows the original activation error.
 
 ## Lifecycle Base Class
 

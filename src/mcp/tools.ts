@@ -21,19 +21,19 @@ export function registerMcpTools(
   for (const def of definitions) {
     const inputSchema = jsonSchemaToZodObject(def.parameters);
 
-    server.registerTool(def.name, { description: def.description, inputSchema }, async (args) => {
-      try {
-        const result = await toolRegistry.execute(
-          def.name,
-          args as Record<string, unknown>,
-          toolContext,
-        );
-        return {
-          content: [{ type: "text" as const, text: result }],
-        };
-      } catch (err) {
-        return toMcpError(err);
-      }
-    });
+    server.registerTool(
+      def.name,
+      { description: def.description, inputSchema },
+      async (args: Record<string, unknown>) => {
+        try {
+          const result = await toolRegistry.execute(def.name, args, toolContext);
+          return {
+            content: [{ type: "text" as const, text: result }],
+          };
+        } catch (err) {
+          return toMcpError(err);
+        }
+      },
+    );
   }
 }

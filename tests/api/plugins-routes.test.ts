@@ -61,11 +61,29 @@ describe("pluginRoutes toggle", () => {
           manifest: { id: "community-plugin", permissions: [] },
         })),
         approveAndLoad: vi.fn().mockResolvedValue(undefined),
+        revokePermissions: vi.fn().mockResolvedValue(undefined),
         unload: vi.fn().mockResolvedValue(undefined),
       },
     };
     return makeApp(services);
   }
+
+  it("deactivates through the guarded permission transition", async () => {
+    const { app, services } = makeToggleApp();
+    services.pluginLoader.get.mockReturnValue({
+      enabled: true,
+      builtin: true,
+      manifest: { id: "community-plugin", permissions: [] },
+    });
+
+    const response = await app.request("http://localhost/plugins/community-plugin/toggle", {
+      method: "POST",
+    });
+
+    expect(response.status).toBe(200);
+    expect(services.pluginLoader.revokePermissions).toHaveBeenCalledWith("community-plugin");
+    expect(services.pluginLoader.unload).not.toHaveBeenCalled();
+  });
 
   it("returns 400 for malformed community plugin toggle JSON", async () => {
     const { app, services } = makeToggleApp();

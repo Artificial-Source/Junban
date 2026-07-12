@@ -611,9 +611,8 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
       }
 
       if (plugin.enabled) {
-        // Deactivate: unload and remove stored permissions
-        await svc.pluginLoader.unload(pluginId);
-        svc.storage.deletePluginPermissions(pluginId);
+        // Deactivate through the guarded permission transition path.
+        await svc.pluginLoader.revokePermissions(pluginId);
       } else {
         // Activate: approve all permissions and load
         const permissions = (plugin.manifest.permissions ?? []) as string[];

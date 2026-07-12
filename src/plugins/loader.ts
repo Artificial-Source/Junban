@@ -64,6 +64,8 @@ export class PluginLoader {
   private moduleLoader: ((path: string) => Promise<PluginModule>) | null = null;
   /** Monotonic reload token used to bypass host loader cache for built-ins. */
   private builtinLoadRevisions: Map<string, number> = new Map();
+  /** Latest permission decision per plugin, used to reject stale async rollback. */
+  private permissionTransitionGenerations: Map<string, number> = new Map();
   /** Temporary copied built-in source trees (native import path only). */
   private builtinNativeStageDirs: Map<string, string> = new Map();
   /** EventBus listeners registered by plugin hooks/API, cleaned up on unload. */
@@ -623,8 +625,19 @@ export class PluginLoader {
     }
   }
 
+  private beginPermissionTransition(pluginId: string): number {
+    const generation = (this.permissionTransitionGenerations.get(pluginId) ?? 0) + 1;
+    this.permissionTransitionGenerations.set(pluginId, generation);
+    return generation;
+  }
+
+  private isLatestPermissionTransition(pluginId: string, generation: number): boolean {
+    return this.permissionTransitionGenerations.get(pluginId) === generation;
+  }
+
   /** Approve permissions and load a plugin. */
   async approveAndLoad(pluginId: string, permissions: string[]): Promise<void> {
+    const generation = this.beginPermissionTransition(pluginId);
     const previousPermissions = this.services.queries.getPluginPermissions(pluginId);
     const loaded = this.plugins.get(pluginId);
     const previousPendingApproval = loaded?.pendingApproval;
@@ -637,19 +650,21 @@ export class PluginLoader {
     try {
       await this.load(pluginId);
     } catch (loadError) {
-      try {
-        if (previousPermissions === null) {
-          this.services.queries.deletePluginPermissions(pluginId);
-        } else {
-          this.services.queries.setPluginPermissions(pluginId, previousPermissions);
+      if (this.isLatestPermissionTransition(pluginId, generation)) {
+        try {
+          if (previousPermissions === null) {
+            this.services.queries.deletePluginPermissions(pluginId);
+          } else {
+            this.services.queries.setPluginPermissions(pluginId, previousPermissions);
+          }
+          if (loaded) {
+            loaded.pendingApproval = previousPendingApproval;
+          }
+        } catch (rollbackError) {
+          logger.error(
+            `Failed to restore permissions after plugin "${pluginId}" activation failed: ${rollbackError instanceof Error ? rollbackError.message : rollbackError}`,
+          );
         }
-        if (loaded) {
-          loaded.pendingApproval = previousPendingApproval;
-        }
-      } catch (rollbackError) {
-        logger.error(
-          `Failed to restore permissions after plugin "${pluginId}" activation failed: ${rollbackError instanceof Error ? rollbackError.message : rollbackError}`,
-        );
       }
       throw loadError;
     }
@@ -657,7 +672,12 @@ export class PluginLoader {
 
   /** Revoke all permissions and unload a plugin. */
   async revokePermissions(pluginId: string): Promise<void> {
+    const generation = this.beginPermissionTransition(pluginId);
     await this.unload(pluginId);
+    if (!this.isLatestPermissionTransition(pluginId, generation)) {
+      return;
+    }
+
     this.services.queries.deletePluginPermissions(pluginId);
     const loaded = this.plugins.get(pluginId);
     if (loaded) {

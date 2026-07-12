@@ -1,5 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
+
 function createStorage() {
   const permissions = new Map<string, string[]>();
   const pluginSettings = new Map<string, string>();
@@ -63,6 +73,7 @@ describe("bootstrapWeb built-in plugins", () => {
     vi.doUnmock("../../../src/db/persistence.js");
     vi.doUnmock("../../../src/storage/sqlite-backend.js");
     vi.doUnmock("../../../src/utils/tauri.js");
+    vi.doUnmock("../../../src/plugins/builtin/registry.js");
     vi.resetModules();
   });
 
@@ -74,6 +85,50 @@ describe("bootstrapWeb built-in plugins", () => {
     expect(services.commandRegistry.getAll()).toEqual([]);
     expect(services.uiRegistry.getViews()).toEqual([]);
     expect(services.uiRegistry.getStatusBarItems()).toEqual([]);
+  });
+
+  it("does not restore a stale direct-service approval after a newer revoke", async () => {
+    const pendingLoad = deferred<void>();
+    const loadError = new Error("older direct activation failed");
+    vi.doMock("../../../src/plugins/builtin/registry.js", () => ({
+      BUILTIN_MANIFESTS: [
+        {
+          id: "controlled",
+          name: "Controlled",
+          version: "1.0.0",
+          author: "test",
+          description: "Controlled concurrency test plugin",
+          main: "index.js",
+          minJunbanVersion: "1.0.0",
+          permissions: ["commands"],
+          settings: [],
+        },
+      ],
+      BUILTIN_PLUGIN_LOADERS: {
+        controlled: async () => ({
+          default: class ControlledPlugin {
+            async onLoad() {
+              await pendingLoad.promise;
+            }
+
+            async onUnload() {}
+          },
+        }),
+      },
+    }));
+
+    const storage = createStorage();
+    const services = await bootstrapWithStorage(storage);
+    const olderApproval = services.approveBuiltinPlugin("controlled", ["commands"]);
+    expect(storage.getPluginPermissions("controlled")).toEqual(["commands"]);
+
+    await services.revokeBuiltinPlugin("controlled");
+    expect(storage.getPluginPermissions("controlled")).toBeNull();
+
+    const rejection = expect(olderApproval).rejects.toBe(loadError);
+    pendingLoad.reject(loadError);
+    await rejection;
+    expect(storage.getPluginPermissions("controlled")).toBeNull();
   });
 
   it("loads, unloads, and reloads a built-in plugin through approval and toggle actions", async () => {

@@ -115,6 +115,28 @@ describe("vite plugin routes", () => {
     expect(storage.setAppSetting).not.toHaveBeenCalled();
   });
 
+  it("deactivates through the guarded permission transition", async () => {
+    const pluginLoader = {
+      setModuleLoader: vi.fn(),
+      loadAll: vi.fn().mockResolvedValue(undefined),
+      getAll: vi.fn(() => []),
+      get: vi.fn(() => ({
+        enabled: true,
+        builtin: true,
+        manifest: { id: "builtin-plugin", permissions: [] },
+      })),
+      revokePermissions: vi.fn().mockResolvedValue(undefined),
+      unload: vi.fn().mockResolvedValue(undefined),
+    };
+    const { request } = createHarness({ pluginLoader });
+
+    const response = await request("POST", "/api/plugins/builtin-plugin/toggle");
+
+    expect(response.status).toBe(200);
+    expect(pluginLoader.revokePermissions).toHaveBeenCalledWith("builtin-plugin");
+    expect(pluginLoader.unload).not.toHaveBeenCalled();
+  });
+
   it("returns 400 for malformed community plugin toggle JSON", async () => {
     const pluginLoader = {
       setModuleLoader: vi.fn(),

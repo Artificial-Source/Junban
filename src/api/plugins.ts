@@ -362,8 +362,7 @@ export function pluginRoutes(services: AppServices): Hono {
     }
 
     if (plugin.enabled) {
-      await services.pluginLoader.unload(pluginId);
-      services.storage.deletePluginPermissions(pluginId);
+      await services.pluginLoader.revokePermissions(pluginId);
     } else {
       const permissions = (plugin.manifest.permissions ?? []) as string[];
       await services.pluginLoader.approveAndLoad(pluginId, permissions);

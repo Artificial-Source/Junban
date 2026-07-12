@@ -131,6 +131,7 @@ async function createWebServices(): Promise<WebAppServices> {
       Array<{ event: EventName; callback: (...args: unknown[]) => void }>
     >();
     const pluginInstances = new Map<string, Plugin>();
+    const permissionTransitionGenerations = new Map<string, number>();
 
     const builtinPlugins: WebAppServices["builtinPlugins"] = BUILTIN_MANIFESTS.map((manifest) => ({
       id: manifest.id,
@@ -259,7 +260,7 @@ async function createWebServices(): Promise<WebAppServices> {
       builtinPlugin.enabled = false;
     };
 
-    const loadBuiltinPlugin = async (pluginId: string): Promise<void> => {
+    const loadBuiltinPlugin = async (pluginId: string, propagateError = false): Promise<void> => {
       const builtinPlugin = builtinPlugins.find((plugin) => plugin.id === pluginId);
       if (!builtinPlugin || builtinPlugin.enabled) {
         return;
@@ -337,17 +338,58 @@ async function createWebServices(): Promise<WebAppServices> {
           pluginId,
           error: err instanceof Error ? err.message : String(err),
         });
+        if (propagateError) {
+          throw err;
+        }
       }
     };
 
+    const beginPermissionTransition = (pluginId: string): number => {
+      const generation = (permissionTransitionGenerations.get(pluginId) ?? 0) + 1;
+      permissionTransitionGenerations.set(pluginId, generation);
+      return generation;
+    };
+
+    const isLatestPermissionTransition = (pluginId: string, generation: number): boolean =>
+      permissionTransitionGenerations.get(pluginId) === generation;
+
     const approveBuiltinPlugin = async (pluginId: string, permissions: string[]): Promise<void> => {
+      const generation = beginPermissionTransition(pluginId);
+      const previousPermissions = storage.getPluginPermissions(pluginId);
       storage.setPluginPermissions(pluginId, permissions);
-      await loadBuiltinPlugin(pluginId);
-      save();
+
+      try {
+        await loadBuiltinPlugin(pluginId, true);
+        if (isLatestPermissionTransition(pluginId, generation)) {
+          save();
+        }
+      } catch (loadError) {
+        if (isLatestPermissionTransition(pluginId, generation)) {
+          try {
+            if (previousPermissions === null) {
+              storage.deletePluginPermissions(pluginId);
+            } else {
+              storage.setPluginPermissions(pluginId, previousPermissions);
+            }
+            save();
+          } catch (rollbackError) {
+            logger.error("Failed to restore built-in plugin permissions after activation failed", {
+              pluginId,
+              error: rollbackError instanceof Error ? rollbackError.message : String(rollbackError),
+            });
+          }
+        }
+        throw loadError;
+      }
     };
 
     const revokeBuiltinPlugin = async (pluginId: string): Promise<void> => {
+      const generation = beginPermissionTransition(pluginId);
       await unloadBuiltinPlugin(pluginId);
+      if (!isLatestPermissionTransition(pluginId, generation)) {
+        return;
+      }
+
       storage.deletePluginPermissions(pluginId);
       save();
     };

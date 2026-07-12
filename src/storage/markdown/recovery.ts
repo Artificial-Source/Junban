@@ -18,6 +18,8 @@ const MARKER_FILE = "marker.json";
 const BACKUP_DIRECTORY = "backup";
 const RECOVERY_VERSION = 1;
 const IS_POSIX = process.platform !== "win32";
+const NO_FOLLOW = IS_POSIX ? (fs.constants.O_NOFOLLOW ?? 0) : 0;
+const DIRECTORY_ONLY = IS_POSIX ? (fs.constants.O_DIRECTORY ?? 0) : 0;
 
 type TransactionMarker = {
   version: typeof RECOVERY_VERSION;
@@ -35,6 +37,9 @@ export type MarkdownTransaction = {
   restorePath: string;
   failedPath: string;
   sharedNoticePath: string;
+  originalRootMode?: number;
+  originalRootUid?: number;
+  originalRootGid?: number;
 };
 
 function stateHomePath(): string {
@@ -163,6 +168,10 @@ function localArtifactPaths(
 function transactionFromMarker(
   transactionPath: string,
   marker: TransactionMarker,
+  rootMetadata: Pick<
+    MarkdownTransaction,
+    "originalRootMode" | "originalRootUid" | "originalRootGid"
+  > = {},
 ): MarkdownTransaction {
   const basePath = marker.basePath;
   const localPaths = localArtifactPaths(basePath, marker.promotionId, marker.transactionId);
@@ -172,6 +181,7 @@ function transactionFromMarker(
     markerPath: path.join(transactionPath, MARKER_FILE),
     backupPath: path.join(transactionPath, BACKUP_DIRECTORY),
     ...localPaths,
+    ...rootMetadata,
   };
 }
 
@@ -247,9 +257,59 @@ function copyBackupToRestore(transaction: MarkdownTransaction): void {
     force: false,
     errorOnExist: true,
     dereference: false,
+    verbatimSymlinks: true,
   });
   if (IS_POSIX) fs.chmodSync(transaction.restorePath, PRIVATE_DIRECTORY_MODE);
   assertPrivateDirectory(transaction.restorePath);
+}
+
+function applySharedRootMetadata(transaction: MarkdownTransaction, restoreStats: fs.Stats): void {
+  if (!IS_POSIX) return;
+  const { originalRootMode, originalRootUid, originalRootGid } = transaction;
+  if (
+    originalRootMode === undefined ||
+    originalRootUid === undefined ||
+    originalRootGid === undefined
+  ) {
+    throw new StorageError(
+      `shared Markdown rollback lacks original root metadata ${transaction.marker.basePath}`,
+    );
+  }
+
+  let descriptor: number | undefined;
+  try {
+    descriptor = fs.openSync(
+      transaction.restorePath,
+      fs.constants.O_RDONLY | DIRECTORY_ONLY | NO_FOLLOW,
+    );
+    const opened = fs.fstatSync(descriptor);
+    if (
+      !opened.isDirectory() ||
+      opened.dev !== restoreStats.dev ||
+      opened.ino !== restoreStats.ino
+    ) {
+      throw new StorageError(
+        `Markdown shared restore changed while opening ${transaction.restorePath}`,
+      );
+    }
+    assertEffectiveUserOwner(transaction.restorePath, opened);
+    if (opened.uid !== originalRootUid || opened.gid !== originalRootGid) {
+      fs.fchownSync(descriptor, originalRootUid, originalRootGid);
+    }
+    fs.fchmodSync(descriptor, originalRootMode);
+    const repaired = fs.fstatSync(descriptor);
+    if (
+      repaired.uid !== originalRootUid ||
+      repaired.gid !== originalRootGid ||
+      (repaired.mode & 0o7777) !== originalRootMode
+    ) {
+      throw new StorageError(
+        `could not preserve shared Markdown root metadata ${transaction.marker.basePath}`,
+      );
+    }
+  } finally {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
+  }
 }
 
 function promoteRestore(transaction: MarkdownTransaction, privateFiles: boolean): void {
@@ -262,6 +322,7 @@ function promoteRestore(transaction: MarkdownTransaction, privateFiles: boolean)
 
   const failedStats = assertTrustedLocalArtifact(transaction.failedPath);
   const liveStats = assertLiveDirectory(basePath, privateFiles);
+  if (!privateFiles) applySharedRootMetadata(transaction, restoreStats);
 
   // A prior recovery already promoted the backup and only cleanup was interrupted.
   if (failedStats && liveStats) return;
@@ -278,7 +339,7 @@ function promoteRestore(transaction: MarkdownTransaction, privateFiles: boolean)
       movedLive = true;
     }
     fs.renameSync(transaction.restorePath, basePath);
-    const promotedStats = assertLiveDirectory(basePath, true);
+    const promotedStats = assertLiveDirectory(basePath, privateFiles);
     if (
       !promotedStats ||
       promotedStats.dev !== restoreStats.dev ||
@@ -321,8 +382,11 @@ function removeFailedVaultArtifact(targetPath: string, privateFiles: boolean): v
 function completeRollback(transaction: MarkdownTransaction, privateFiles: boolean): void {
   removeFailedVaultArtifact(transaction.failedPath, privateFiles);
   removeTrustedLocalArtifact(transaction.restorePath);
-  fs.rmSync(transaction.sharedNoticePath, { force: true });
+  // In shared mode the cross-account notice must outlive private transaction
+  // state. Removing it first could let another account write while this account
+  // still has an authoritative rollback marker.
   fs.rmSync(transaction.transactionPath, { recursive: true, force: true });
+  fs.rmSync(transaction.sharedNoticePath, { force: true });
 }
 
 function rollbackExistingVault(transaction: MarkdownTransaction, privateFiles: boolean): void {
@@ -505,7 +569,33 @@ export function beginMarkdownTransaction(
 ): MarkdownTransaction {
   const resolvedBasePath = path.resolve(basePath);
   assertStorageParent(resolvedBasePath);
-  const hadBasePath = Boolean(assertLiveDirectory(resolvedBasePath, false));
+  const liveStats = assertLiveDirectory(resolvedBasePath, false);
+  const hadBasePath = Boolean(liveStats);
+  let rootMetadata: Pick<
+    MarkdownTransaction,
+    "originalRootMode" | "originalRootUid" | "originalRootGid"
+  > = {};
+  if (!privateFiles && IS_POSIX && liveStats) {
+    let descriptor: number | undefined;
+    try {
+      descriptor = fs.openSync(
+        resolvedBasePath,
+        fs.constants.O_RDONLY | DIRECTORY_ONLY | NO_FOLLOW,
+      );
+      const opened = fs.fstatSync(descriptor);
+      if (!opened.isDirectory() || opened.dev !== liveStats.dev || opened.ino !== liveStats.ino) {
+        throw new StorageError(`shared Markdown root changed while opening ${resolvedBasePath}`);
+      }
+      assertEffectiveUserOwner(resolvedBasePath, opened);
+      rootMetadata = {
+        originalRootMode: opened.mode & 0o7777,
+        originalRootUid: opened.uid,
+        originalRootGid: opened.gid,
+      };
+    } finally {
+      if (descriptor !== undefined) fs.closeSync(descriptor);
+    }
+  }
 
   const rootPath = recoveryRootPath();
   createAndValidatePrivateDirectory(rootPath, true);
@@ -520,7 +610,7 @@ export function beginMarkdownTransaction(
     basePath: resolvedBasePath,
     hadBasePath,
   };
-  const transaction = transactionFromMarker(allocated.path, marker);
+  const transaction = transactionFromMarker(allocated.path, marker, rootMetadata);
 
   try {
     if (hadBasePath) {
@@ -529,6 +619,7 @@ export function beginMarkdownTransaction(
         force: false,
         errorOnExist: true,
         dereference: false,
+        verbatimSymlinks: true,
       });
       if (IS_POSIX) fs.chmodSync(transaction.backupPath, PRIVATE_DIRECTORY_MODE);
       assertPrivateDirectory(transaction.backupPath);

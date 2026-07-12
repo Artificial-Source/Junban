@@ -1,10 +1,11 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ensurePrivateDirectorySync,
   repairPrivateFileSync,
+  repairPrivatePathsSync,
   writePrivateFileSync,
 } from "../../src/utils/private-fs.js";
 
@@ -21,6 +22,7 @@ function mode(targetPath: string): number {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const directory of tempDirs.splice(0)) {
     fs.rmSync(directory, { recursive: true, force: true });
   }
@@ -61,6 +63,78 @@ describe("private filesystem helper", () => {
       expect(mode(directory)).toBe(0o700);
       expect(mode(file)).toBe(0o600);
     }
+  });
+
+  it.skipIf(process.platform === "win32" || typeof process.geteuid !== "function")(
+    "rejects foreign effective-user ownership before chmod",
+    () => {
+      const root = makeTempDir();
+      const file = path.join(root, "foreign.txt");
+      fs.writeFileSync(file, "keep", { mode: 0o644 });
+      const realEffectiveUid = process.geteuid!();
+      const chmodSpy = vi.spyOn(fs, "fchmodSync");
+      vi.spyOn(process, "geteuid").mockReturnValue(realEffectiveUid + 1);
+
+      expect(() => repairPrivateFileSync(file)).toThrow(/effective uid/i);
+      expect(chmodSpy).not.toHaveBeenCalled();
+      expect(mode(file)).toBe(0o644);
+      expect(fs.readFileSync(file, "utf8")).toBe("keep");
+    },
+  );
+
+  it.skipIf(process.platform === "win32")("preflights every path before changing any mode", () => {
+    const root = makeTempDir();
+    const directory = path.join(root, "vault");
+    const file = path.join(directory, "task.md");
+    const external = path.join(root, "external.md");
+    const unsafe = path.join(directory, "settings.yaml");
+    fs.mkdirSync(directory, { mode: 0o755 });
+    fs.writeFileSync(file, "keep", { mode: 0o644 });
+    fs.writeFileSync(external, "external", { mode: 0o644 });
+    fs.symlinkSync(external, unsafe);
+
+    expect(() =>
+      repairPrivatePathsSync([
+        { path: directory, type: "directory" },
+        { path: file, type: "file" },
+        { path: unsafe, type: "file" },
+      ]),
+    ).toThrow(/symbolic link/i);
+
+    expect(mode(directory)).toBe(0o755);
+    expect(mode(file)).toBe(0o644);
+    expect(mode(external)).toBe(0o644);
+  });
+
+  it.skipIf(process.platform === "win32")("restores earlier modes when a later chmod fails", () => {
+    const root = makeTempDir();
+    const first = path.join(root, "first.txt");
+    const second = path.join(root, "second.txt");
+    fs.writeFileSync(first, "first", { mode: 0o644 });
+    fs.writeFileSync(second, "second", { mode: 0o644 });
+    const originalChmod = fs.fchmodSync;
+    let chmodCalls = 0;
+    vi.spyOn(fs, "fchmodSync").mockImplementation((descriptor, requestedMode) => {
+      chmodCalls += 1;
+      if (chmodCalls === 2) throw new Error("injected chmod failure");
+      return originalChmod(descriptor, requestedMode);
+    });
+
+    let failure: unknown;
+    try {
+      repairPrivatePathsSync([
+        { path: first, type: "file" },
+        { path: second, type: "file" },
+      ]);
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toMatchObject({
+      cause: expect.objectContaining({ message: "injected chmod failure" }),
+    });
+
+    expect(mode(first)).toBe(0o644);
+    expect(mode(second)).toBe(0o644);
   });
 
   it.skipIf(process.platform === "win32")(

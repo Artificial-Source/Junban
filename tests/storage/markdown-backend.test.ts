@@ -210,8 +210,10 @@ describe("MarkdownBackend", () => {
         const externalPath = path.join(path.dirname(tmpDir), `${path.basename(tmpDir)}-external`);
         fs.writeFileSync(externalPath, "settings: external", { mode: 0o644 });
         fs.symlinkSync(externalPath, path.join(tmpDir, "_settings.yaml"));
+        fs.chmodSync(tmpDir, 0o755);
         try {
           expect(() => new MarkdownBackend(tmpDir).initialize()).toThrow(/symbolic.link/i);
+          expect(fs.statSync(tmpDir).mode & 0o777).toBe(0o755);
           expect(fs.statSync(externalPath).mode & 0o777).toBe(0o644);
         } finally {
           fs.rmSync(externalPath, { force: true });
@@ -1087,6 +1089,75 @@ describe("MarkdownBackend", () => {
       ).toHaveLength(1);
     });
 
+    it("poisons the backend after rollback failure and recovers safely after restart", () => {
+      backend.insertTask(makeTask({ id: "committed", title: "Committed before failure" }));
+      const originalCopy = fs.cpSync;
+      const copySpy = vi.spyOn(fs, "cpSync").mockImplementation((source, destination, options) => {
+        if (
+          path.basename(String(source)) === "backup" &&
+          String(destination).includes(".junban-restore-")
+        ) {
+          throw new Error("injected rollback copy failure");
+        }
+        return originalCopy(source, destination, options);
+      });
+
+      let transactionFailure: unknown;
+      try {
+        backend.runInTransaction(() => {
+          backend.insertTask(makeTask({ id: "transient", title: "Transient write" }));
+          throw new Error("original operation failure");
+        });
+      } catch (error) {
+        transactionFailure = error;
+      }
+
+      expect(transactionFailure).toBeInstanceOf(StorageError);
+      expect((transactionFailure as Error).message).toMatch(/backend is poisoned/i);
+      const aggregate = (transactionFailure as Error & { cause?: unknown }).cause;
+      expect(aggregate).toBeInstanceOf(AggregateError);
+      expect((aggregate as AggregateError).errors).toEqual([
+        expect.objectContaining({ message: "original operation failure" }),
+        expect.objectContaining({ message: "injected rollback copy failure" }),
+      ]);
+
+      expect(() => backend.listTasks()).toThrow(/backend is poisoned/i);
+      expect(() =>
+        backend.insertTask(makeTask({ id: "later", title: "Must not be acknowledged" })),
+      ).toThrow(/backend is poisoned/i);
+      expect(
+        fs
+          .readdirSync(path.join(tmpDir, "inbox"))
+          .some((name) => name.includes("must-not-be-acknowledged")),
+      ).toBe(false);
+
+      copySpy.mockRestore();
+      const restarted = new MarkdownBackend(tmpDir);
+      restarted.initialize();
+      expect(restarted.getTask("committed")).toHaveLength(1);
+      expect(restarted.getTask("transient")).toHaveLength(0);
+      expect(restarted.getTask("later")).toHaveLength(0);
+    });
+
+    it.skipIf(process.platform === "win32")(
+      "preserves exact relative symlink targets through rollback copies",
+      () => {
+        const linkPath = path.join(tmpDir, "portable-inbox-link");
+        fs.symlinkSync("inbox", linkPath, "dir");
+
+        expect(() =>
+          backend.runInTransaction(() => {
+            backend.insertTask(makeTask({ id: "transient-link", title: "Transient link task" }));
+            throw new Error("roll back with link");
+          }),
+        ).toThrow(/roll back with link/);
+
+        expect(fs.lstatSync(linkPath).isSymbolicLink()).toBe(true);
+        expect(fs.readlinkSync(linkPath)).toBe("inbox");
+        expect(backend.getTask("transient-link")).toHaveLength(0);
+      },
+    );
+
     it("does not trust or delete planted legacy sibling artifacts", () => {
       backend.insertTask(makeTask({ id: "live", title: "Live committed task" }));
       const parent = path.dirname(tmpDir);
@@ -1288,6 +1359,90 @@ describe("MarkdownBackend", () => {
         fs.rmSync(noticePath, { force: true });
         fs.rmSync(snapshotPath, { recursive: true, force: true });
       }
+    });
+
+    it.skipIf(process.platform === "win32")(
+      "preserves shared vault root mode and ownership during in-process rollback",
+      () => {
+        const sharedPath = path.join(tmpDir, "shared-mode-vault");
+        const shared = new MarkdownBackend(sharedPath, false);
+        shared.initialize();
+        shared.insertTask(makeTask({ id: "shared-existing", title: "Existing shared task" }));
+        fs.chmodSync(sharedPath, 0o775);
+        const before = fs.statSync(sharedPath);
+
+        expect(() =>
+          shared.runInTransaction(() => {
+            shared.insertTask(makeTask({ id: "shared-transient", title: "Transient shared task" }));
+            throw new Error("shared mode rollback");
+          }),
+        ).toThrow(/shared mode rollback/);
+
+        const after = fs.statSync(sharedPath);
+        expect(after.mode & 0o7777).toBe(before.mode & 0o7777);
+        expect(after.uid).toBe(before.uid);
+        expect(after.gid).toBe(before.gid);
+        expect(shared.getTask("shared-existing")).toHaveLength(1);
+        expect(shared.getTask("shared-transient")).toHaveLength(0);
+      },
+    );
+
+    it.skipIf(process.platform === "win32" || typeof process.geteuid !== "function")(
+      "fails a shared transaction before mutation when root ownership cannot be preserved",
+      () => {
+        const sharedPath = path.join(tmpDir, "shared-foreign-root");
+        const shared = new MarkdownBackend(sharedPath, false);
+        shared.initialize();
+        shared.insertTask(makeTask({ id: "shared-existing", title: "Existing shared task" }));
+        const originalMode = fs.statSync(sharedPath).mode & 0o7777;
+        const operation = vi.fn(() => {
+          shared.insertTask(makeTask({ id: "shared-never-run", title: "Must not run" }));
+        });
+        vi.spyOn(process, "geteuid").mockReturnValue(process.geteuid!() + 1);
+
+        expect(() => shared.runInTransaction(operation)).toThrow(/effective user/i);
+        expect(operation).not.toHaveBeenCalled();
+        expect(fs.statSync(sharedPath).mode & 0o7777).toBe(originalMode);
+        vi.restoreAllMocks();
+        expect(shared.getTask("shared-existing")).toHaveLength(1);
+        expect(shared.getTask("shared-never-run")).toHaveLength(0);
+      },
+    );
+
+    it("retains the shared stop notice until private rollback state is removed", () => {
+      const sharedPath = path.join(tmpDir, "shared-cleanup-failure-vault");
+      const shared = new MarkdownBackend(sharedPath, false);
+      shared.initialize();
+      shared.insertTask(makeTask({ id: "shared-existing", title: "Existing shared task" }));
+      const originalRemove = fs.rmSync;
+      const removeSpy = vi.spyOn(fs, "rmSync").mockImplementation((target, options) => {
+        if (
+          path.basename(String(target)).startsWith("transaction-") &&
+          String(target).includes("markdown-recovery")
+        ) {
+          throw new Error("injected private transaction cleanup failure");
+        }
+        return originalRemove(target, options);
+      });
+
+      expect(() =>
+        shared.runInTransaction(() => {
+          shared.insertTask(makeTask({ id: "shared-transient", title: "Transient shared task" }));
+          throw new Error("shared operation failure");
+        }),
+      ).toThrow(/backend is poisoned/i);
+
+      const noticePrefix = `.${path.basename(sharedPath)}.junban-shared-recovery-`;
+      expect(
+        fs.readdirSync(path.dirname(sharedPath)).some((name) => name.startsWith(noticePrefix)),
+      ).toBe(true);
+      removeSpy.mockRestore();
+      expect(() => new MarkdownBackend(sharedPath, false).initialize()).toThrow(
+        /manual reconciliation/i,
+      );
+      expect(
+        fs.readdirSync(path.join(sharedPath, "inbox")).filter((name) => name.endsWith(".md")),
+      ).toHaveLength(1);
     });
 
     it("rolls back the running process transaction in shared mode and removes its notice", () => {

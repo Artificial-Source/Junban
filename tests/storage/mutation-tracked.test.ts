@@ -1,32 +1,224 @@
 import { describe, expect, it, vi } from "vitest";
 import type { IStorage } from "../../src/storage/interface.js";
-import { createMutationTrackedStorage } from "../../src/storage/mutation-tracked.js";
+import {
+  createMutationTrackedStorage,
+  STORAGE_METHOD_CLASSIFICATIONS,
+} from "../../src/storage/mutation-tracked.js";
+
+type CallableStorage = Record<string, (...args: unknown[]) => unknown>;
+
+const READ_METHODS = [
+  "getAppSetting",
+  "getDailyStat",
+  "getLatestSessionId",
+  "getPluginPermissions",
+  "getProject",
+  "getProjectByName",
+  "getSection",
+  "getTagByName",
+  "getTask",
+  "getTaskByRecurrenceSourceId",
+  "getTaskRelations",
+  "getTaskTags",
+  "getTaskTagsByTaskIds",
+  "getTemplate",
+  "listAiMemories",
+  "listAllAppSettings",
+  "listAllTaskTags",
+  "listChatMessages",
+  "listChatSessions",
+  "listDailyStats",
+  "listProjects",
+  "listSections",
+  "listTags",
+  "listTaskActivity",
+  "listTaskComments",
+  "listTaskRelations",
+  "listTasks",
+  "listTasksByParent",
+  "listTasksDueForReminder",
+  "listTasksFiltered",
+  "listTemplates",
+  "loadPluginSettings",
+] as const;
+
+const WRITE_METHODS = [
+  "deleteAiMemory",
+  "deleteAllTaskRelations",
+  "deleteAppSetting",
+  "deleteChatSession",
+  "deleteManyTaskTags",
+  "deleteManyTasks",
+  "deletePluginPermissions",
+  "deleteProject",
+  "deleteSection",
+  "deleteTag",
+  "deleteTask",
+  "deleteTaskComment",
+  "deleteTaskRelation",
+  "deleteTaskTags",
+  "deleteTemplate",
+  "insertAiMemory",
+  "insertChatMessage",
+  "insertProject",
+  "insertSection",
+  "insertTag",
+  "insertTask",
+  "insertTaskActivity",
+  "insertTaskComment",
+  "insertTaskRelation",
+  "insertTaskTag",
+  "insertTaskWithId",
+  "insertTemplate",
+  "renameChatSession",
+  "savePluginSettings",
+  "setAppSetting",
+  "setPluginPermissions",
+  "updateAiMemory",
+  "updateManyTasks",
+  "updateProject",
+  "updateSection",
+  "updateTask",
+  "updateTaskComment",
+  "updateTemplate",
+  "upsertDailyStat",
+] as const;
+
+function createClassifiedTarget(changes: number): IStorage {
+  return Object.fromEntries(
+    Object.entries(STORAGE_METHOD_CLASSIFICATIONS).map(([method, classification]) => {
+      if (classification.kind === "transaction") {
+        return [method, (operation: () => unknown) => operation()];
+      }
+      if (classification.kind === "write" && classification.dirty === "changes") {
+        return [method, () => ({ changes })];
+      }
+      return [method, () => undefined];
+    }),
+  ) as unknown as IStorage;
+}
+
+function invoke(storage: IStorage, method: keyof IStorage, ...args: unknown[]): unknown {
+  return (storage as unknown as CallableStorage)[method](...args);
+}
 
 describe("mutation-tracked storage", () => {
-  it("marks direct service, settings, plugin, and AI writes dirty automatically", () => {
+  it("classifies every current IStorage method exactly once", () => {
+    const classifiedReads = Object.entries(STORAGE_METHOD_CLASSIFICATIONS)
+      .filter(([, classification]) => classification.kind === "read")
+      .map(([method]) => method)
+      .sort();
+    const classifiedWrites = Object.entries(STORAGE_METHOD_CLASSIFICATIONS)
+      .filter(([, classification]) => classification.kind === "write")
+      .map(([method]) => method)
+      .sort();
+    const classifiedTransactions = Object.entries(STORAGE_METHOD_CLASSIFICATIONS)
+      .filter(([, classification]) => classification.kind === "transaction")
+      .map(([method]) => method)
+      .sort();
+
+    expect(classifiedReads).toEqual(READ_METHODS);
+    expect(classifiedWrites).toEqual(WRITE_METHODS);
+    expect(classifiedTransactions).toEqual(["runInTransaction"]);
+  });
+
+  it("never marks any classified read and marks every successful classified write", () => {
+    const markDirty = vi.fn();
+    const storage = createMutationTrackedStorage(createClassifiedTarget(1), markDirty);
+
+    for (const method of READ_METHODS) invoke(storage, method);
+    expect(markDirty).not.toHaveBeenCalled();
+
+    for (const method of WRITE_METHODS) invoke(storage, method);
+    expect(markDirty).toHaveBeenCalledTimes(WRITE_METHODS.length);
+  });
+
+  it("does not mark MutationResult writes, including batches, when no rows changed", () => {
+    const markDirty = vi.fn();
+    const storage = createMutationTrackedStorage(createClassifiedTarget(0), markDirty);
+
+    for (const [method, classification] of Object.entries(STORAGE_METHOD_CLASSIFICATIONS)) {
+      if (classification.kind === "write" && classification.dirty === "changes") {
+        invoke(storage, method as keyof IStorage);
+      }
+    }
+
+    expect(markDirty).not.toHaveBeenCalled();
+  });
+
+  it("marks a successful transaction once and only after it commits", () => {
+    const calls: string[] = [];
     const target = {
+      insertTask: vi.fn(() => {
+        calls.push("write");
+        return { changes: 1 };
+      }),
+      updateManyTasks: vi.fn(() => ({ changes: 2 })),
+      runInTransaction: vi.fn((operation: () => unknown) => {
+        calls.push("begin");
+        const result = operation();
+        calls.push("commit");
+        return result;
+      }),
+    } as unknown as IStorage;
+    const markDirty = vi.fn(() => calls.push("dirty"));
+    const storage = createMutationTrackedStorage(target, markDirty);
+
+    const result: "committed" = storage.runInTransaction(() => {
+      storage.insertTask({} as never);
+      storage.updateManyTasks([], {});
+      expect(markDirty).not.toHaveBeenCalled();
+      return "committed" as const;
+    });
+
+    expect(result).toBe("committed");
+    expect(markDirty).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual(["begin", "write", "commit", "dirty"]);
+  });
+
+  it("does not mark empty, unchanged, or rolled-back transactions", () => {
+    const target = {
+      updateManyTasks: vi.fn(() => ({ changes: 0 })),
       insertTask: vi.fn(() => ({ changes: 1 })),
-      setAppSetting: vi.fn(),
-      savePluginSettings: vi.fn(),
-      insertChatMessage: vi.fn(() => ({ changes: 1 })),
-      insertAiMemory: vi.fn(),
-      listTasks: vi.fn(() => []),
+      runInTransaction: vi.fn((operation: () => unknown) => operation()),
     } as unknown as IStorage;
     const markDirty = vi.fn();
     const storage = createMutationTrackedStorage(target, markDirty);
 
-    storage.insertTask({} as never);
-    storage.setAppSetting("theme", "dark");
-    storage.savePluginSettings("plugin", "{}");
-    storage.insertChatMessage({} as never);
-    storage.insertAiMemory({} as never);
-    expect(markDirty).toHaveBeenCalledTimes(5);
+    storage.runInTransaction(() => undefined);
+    storage.runInTransaction(() => storage.updateManyTasks([], {}));
+    expect(() =>
+      storage.runInTransaction(() => {
+        storage.insertTask({} as never);
+        throw new Error("rolled back");
+      }),
+    ).toThrow("rolled back");
 
-    storage.listTasks();
-    expect(markDirty).toHaveBeenCalledTimes(5);
+    expect(markDirty).not.toHaveBeenCalled();
   });
 
-  it("reserves a dirty revision before attempting a mutation", () => {
+  it("coalesces nested committed transactions without leaking rolled-back inner writes", () => {
+    const target = {
+      insertTask: vi.fn(() => ({ changes: 1 })),
+      runInTransaction: vi.fn((operation: () => unknown) => operation()),
+    } as unknown as IStorage;
+    const markDirty = vi.fn();
+    const storage = createMutationTrackedStorage(target, markDirty);
+
+    storage.runInTransaction(() => {
+      expect(() =>
+        storage.runInTransaction(() => {
+          storage.insertTask({} as never);
+          throw new Error("inner rollback");
+        }),
+      ).toThrow("inner rollback");
+      storage.runInTransaction(() => storage.insertTask({} as never));
+    });
+
+    expect(markDirty).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not mark a write that fails before changing backend state", () => {
     const target = {
       updateTask: vi.fn(() => {
         throw new Error("constraint failed");
@@ -36,6 +228,20 @@ describe("mutation-tracked storage", () => {
     const storage = createMutationTrackedStorage(target, markDirty);
 
     expect(() => storage.updateTask("missing", {})).toThrow("constraint failed");
+    expect(markDirty).not.toHaveBeenCalled();
+  });
+
+  it("propagates a dirty-mark failure after a successful backend write so persistence can retry", () => {
+    const target = {
+      insertTask: vi.fn(() => ({ changes: 1 })),
+    } as unknown as IStorage;
+    const markDirty = vi.fn(() => {
+      throw new Error("durability boundary closed");
+    });
+    const storage = createMutationTrackedStorage(target, markDirty);
+
+    expect(() => storage.insertTask({} as never)).toThrow("durability boundary closed");
+    expect(target.insertTask).toHaveBeenCalledTimes(1);
     expect(markDirty).toHaveBeenCalledTimes(1);
   });
 });

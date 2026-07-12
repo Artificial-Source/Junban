@@ -56,7 +56,7 @@ describe("server process lifecycle", () => {
     );
     const clearEvents = vi.fn();
     const runtime = createServerRuntime({
-      pluginLoader: { dispose: unloadPlugin },
+      pluginLoader: { prepareShutdown: unloadPlugin, dispose: vi.fn(async () => undefined) },
       eventBus: { clear: clearEvents },
     } as unknown as AppServices);
     const lifecycle = createServerProcessLifecycle({

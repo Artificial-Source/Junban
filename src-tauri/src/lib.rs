@@ -144,26 +144,6 @@ fn cancel_shutdown(window: tauri::WebviewWindow, app: tauri::AppHandle) -> Resul
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{ShutdownAction, ShutdownRequestPayload};
-
-    #[test]
-    fn shutdown_request_payload_serializes_as_typed_object() {
-        let quit = serde_json::to_value(ShutdownRequestPayload {
-            action: ShutdownAction::Quit,
-        })
-        .expect("quit payload should serialize");
-        let restart = serde_json::to_value(ShutdownRequestPayload {
-            action: ShutdownAction::Restart,
-        })
-        .expect("restart payload should serialize");
-
-        assert_eq!(quit, serde_json::json!({ "action": "quit" }));
-        assert_eq!(restart, serde_json::json!({ "action": "restart" }));
-    }
-}
-
 pub fn run() {
     tauri::Builder::default()
         .manage(Mutex::new(ShutdownHandshake::default()))
@@ -256,4 +236,24 @@ pub fn run() {
             }
             _ => {}
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ShutdownAction, ShutdownRequestPayload};
+
+    #[test]
+    fn shutdown_request_payload_serializes_as_typed_object() {
+        let quit = serde_json::to_value(ShutdownRequestPayload {
+            action: ShutdownAction::Quit,
+        })
+        .expect("quit payload should serialize");
+        let restart = serde_json::to_value(ShutdownRequestPayload {
+            action: ShutdownAction::Restart,
+        })
+        .expect("restart payload should serialize");
+
+        assert_eq!(quit, serde_json::json!({ "action": "quit" }));
+        assert_eq!(restart, serde_json::json!({ "action": "restart" }));
+    }
 }

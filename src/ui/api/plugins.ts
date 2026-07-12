@@ -350,10 +350,7 @@ export async function installPlugin(
       localConfirmation: LOCAL_PLUGIN_CONFIRMATION,
     }),
   });
-  const data = await handleResponse<{ success: boolean; error?: string }>(res);
-  if (!data.success) {
-    throw new Error(data.error ?? "Install failed");
-  }
+  await handleResponse<{ success: true }>(res);
 }
 
 export async function uninstallPlugin(pluginId: string): Promise<void> {

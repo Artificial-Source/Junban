@@ -1,4 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+const lookupMock = vi.hoisted(() => vi.fn());
+
+vi.mock("node:dns/promises", () => ({
+  lookup: lookupMock,
+}));
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -7,6 +13,7 @@ import {
   PluginRegistry,
   type RegistryEntry,
 } from "../../src/plugins/registry.js";
+import type { fetchOutboundNetworkUrl } from "../../src/plugins/network-policy.js";
 
 const PLUGINS: RegistryEntry[] = [
   {
@@ -48,7 +55,8 @@ const STORE_PLUGIN: RegistryEntry = {
   author: "ASF",
   version: "1.0.0",
   repository: "https://github.com/Artificial-Source/example-store-plugin",
-  downloadUrl: "https://github.com/Artificial-Source/example-store-plugin/releases/latest/download/plugin.tar.gz",
+  downloadUrl:
+    "https://github.com/Artificial-Source/example-store-plugin/releases/latest/download/plugin.tar.gz",
   sha256: "a".repeat(64),
   tags: ["example"],
   minJunbanVersion: "1.0.0",
@@ -148,7 +156,7 @@ describe("PluginRegistry.search", () => {
 
 describe("PluginRegistry.loadLocal", () => {
   afterEach(() => {
-    vi.unstubAllGlobals();
+    lookupMock.mockReset();
   });
 
   it("parses sources.json from project root", async () => {
@@ -218,9 +226,11 @@ describe("PluginRegistry.loadLocal", () => {
       await expect(new PluginRegistry(missingFixture.filePath).loadLocal()).rejects.toMatchObject({
         kind: "invalid",
       });
-      await expect(new PluginRegistry(malformedFixture.filePath).loadLocal()).rejects.toMatchObject({
-        kind: "invalid",
-      });
+      await expect(new PluginRegistry(malformedFixture.filePath).loadLocal()).rejects.toMatchObject(
+        {
+          kind: "invalid",
+        },
+      );
     } finally {
       missingFixture.cleanup();
       malformedFixture.cleanup();
@@ -228,28 +238,103 @@ describe("PluginRegistry.loadLocal", () => {
   });
 
   it("does not collapse malformed or network remote failures to empty results", async () => {
-    const registry = new PluginRegistry("unused");
-    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("signed URL leaked here")));
+    const networkFetch = vi.fn().mockRejectedValue(new Error("signed URL leaked here"));
+    const networkRegistry = new PluginRegistry("unused", { fetch: networkFetch });
 
     await expect(
-      registry.fetchRemote("https://user:pass@example.com/sources.json?token=secret#fragment"),
+      networkRegistry.fetchRemote(
+        "https://user:pass@example.com/sources.json?token=secret#fragment",
+      ),
     ).rejects.toMatchObject({
       kind: "network",
       message: "Plugin registry request failed",
     });
 
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(
+    const invalidRegistry = new PluginRegistry("unused", {
+      fetch: vi.fn().mockResolvedValue(
         new Response(JSON.stringify({ version: 1, plugins: [] }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         }),
       ),
-    );
-    await expect(registry.fetchRemote("https://example.com/sources.json")).rejects.toMatchObject({
+    });
+    await expect(
+      invalidRegistry.fetchRemote("https://example.com/sources.json"),
+    ).rejects.toMatchObject({
       kind: "invalid",
       message: "Plugin registry is invalid; schema version 2 is required",
+    });
+  });
+
+  it("rejects remote HTTP registries before issuing a request", async () => {
+    const registry = new PluginRegistry("http://example.com/sources.json");
+
+    await expect(registry.load()).rejects.toMatchObject({
+      kind: "network",
+      code: PLUGIN_REGISTRY_ERROR_CODE,
+      message: "Plugin registry request failed",
+    });
+    expect(lookupMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects private IP and private DNS registry targets", async () => {
+    await expect(new PluginRegistry("https://127.0.0.1/sources.json").load()).rejects.toMatchObject(
+      { kind: "network" },
+    );
+
+    lookupMock.mockResolvedValueOnce([{ address: "10.0.0.7", family: 4 }]);
+    await expect(
+      new PluginRegistry("https://registry.example/sources.json").load(),
+    ).rejects.toMatchObject({ kind: "network" });
+  });
+
+  it("rejects redirects without following a redirect to loopback", async () => {
+    const registryFetch = vi.fn().mockResolvedValue(
+      new Response(null, {
+        status: 302,
+        headers: { location: "http://127.0.0.1/internal" },
+      }),
+    );
+    const registry = new PluginRegistry("https://registry.example/sources.json", {
+      fetch: registryFetch,
+    });
+
+    await expect(registry.load()).rejects.toMatchObject({
+      kind: "response",
+      message: "Plugin registry server returned an unsuccessful response",
+    });
+    expect(registryFetch).toHaveBeenCalledOnce();
+  });
+
+  it("rejects oversized registry responses while streaming", async () => {
+    const registry = new PluginRegistry("https://registry.example/sources.json", {
+      maxResponseBytes: 16,
+      fetch: vi.fn().mockResolvedValue(new Response("x".repeat(17), { status: 200 })),
+    });
+
+    await expect(registry.load()).rejects.toMatchObject({
+      kind: "size",
+      message: "Plugin registry response exceeds the allowed size",
+    });
+  });
+
+  it("aborts registry requests at the strict timeout", async () => {
+    const hangingFetch: typeof fetchOutboundNetworkUrl = async (_url, _options, init = {}) =>
+      new Promise((_resolve, reject) => {
+        const signal = init.signal;
+        if (!signal) return;
+        const rejectAborted = () => reject(new DOMException("Timed out", "AbortError"));
+        if (signal.aborted) rejectAborted();
+        else signal.addEventListener("abort", rejectAborted, { once: true });
+      });
+    const registry = new PluginRegistry("https://registry.example/sources.json", {
+      fetch: hangingFetch,
+      timeoutMs: 5,
+    });
+
+    await expect(registry.load()).rejects.toMatchObject({
+      kind: "network",
+      message: "Plugin registry request failed",
     });
   });
 

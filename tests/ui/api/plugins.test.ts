@@ -427,36 +427,28 @@ describe("installPlugin", () => {
     });
   });
 
-  it("throws when server responds with success: false", async () => {
-    mockFetch.mockResolvedValueOnce({
-      ok: true,
-      json: () => Promise.resolve({ success: false, error: "Download failed" }),
-    });
-
-    await expect(installPlugin("cal", "https://bad.url", "a".repeat(64))).rejects.toThrow(
-      "Download failed",
-    );
-  });
-
-  it("throws generic message when error is not provided", async () => {
-    mockFetch.mockResolvedValueOnce({
-      ok: true,
-      json: () => Promise.resolve({ success: false }),
-    });
-
-    await expect(installPlugin("cal", "https://bad.url", "a".repeat(64))).rejects.toThrow(
-      "Install failed",
-    );
-  });
-
-  it("throws on HTTP error", async () => {
+  it("throws a typed ApiError for a classified install failure", async () => {
     mockFetch.mockResolvedValueOnce({
       ok: false,
-      status: 500,
-      json: () => Promise.resolve({ error: "Server error" }),
+      status: 422,
+      url: "/api/plugins/install",
+      headers: new Headers(),
+      json: () =>
+        Promise.resolve({
+          success: false,
+          error: "Plugin archive SHA-256 digest mismatch",
+          code: "PLUGIN_INSTALL_DIGEST_MISMATCH",
+        }),
     });
 
-    await expect(installPlugin("cal", "https://x", "a".repeat(64))).rejects.toThrow("Server error");
+    await expect(
+      installPlugin("cal", "https://example.com/plugin.tar.gz", "a".repeat(64)),
+    ).rejects.toMatchObject({
+      name: "ApiError",
+      status: 422,
+      code: "PLUGIN_INSTALL_DIGEST_MISMATCH",
+      message: "Plugin archive SHA-256 digest mismatch",
+    });
   });
 });
 

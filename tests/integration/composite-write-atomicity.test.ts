@@ -222,7 +222,7 @@ describe.each(backends)("%s composite write guarantees", (kind) => {
   });
 });
 
-it("converges stale Markdown writers on the same deterministic occurrence identity", async () => {
+it("preserves stale Markdown rename/update edits during recurring completion", async () => {
   const first = createHarness("markdown");
   const source = await first.taskService.create({
     title: "Cross-process recurrence",
@@ -231,23 +231,54 @@ it("converges stale Markdown writers on the same deterministic occurrence identi
   });
   const secondStorage = new MarkdownBackend(first.basePath!);
   secondStorage.initialize();
-  const secondService = new TaskService(
-    secondStorage,
-    new TagService(secondStorage),
-    new EventBus(),
-  );
+  const secondEvents = new EventBus();
+  const secondService = new TaskService(secondStorage, new TagService(secondStorage), secondEvents);
+  const firstCreated = vi.fn();
+  const firstCompleted = vi.fn();
+  const secondCreated = vi.fn();
+  const secondCompleted = vi.fn();
+  first.eventBus.on("task:create", firstCreated);
+  first.eventBus.on("task:complete", firstCompleted);
+  secondEvents.on("task:create", secondCreated);
+  secondEvents.on("task:complete", secondCompleted);
 
+  await first.taskService.update(source.id, { title: "Renamed recurrence" });
+  const updatedByStaleBackend = await secondService.update(source.id, { priority: 3 });
   const firstResult = await first.taskService.complete(source.id);
   const staleResult = await secondService.complete(source.id);
 
   const reloaded = new MarkdownBackend(first.basePath!);
   reloaded.initialize();
-  expect(firstResult.status).toBe("completed");
-  expect(staleResult.status).toBe("completed");
+  expect(updatedByStaleBackend).toMatchObject({ title: "Renamed recurrence", priority: 3 });
+  expect(firstResult).toMatchObject({
+    title: "Renamed recurrence",
+    priority: 3,
+    status: "completed",
+  });
+  expect(staleResult).toMatchObject({
+    title: "Renamed recurrence",
+    priority: 3,
+    status: "completed",
+  });
+  expect(reloaded.getTask(source.id)).toEqual([
+    expect.objectContaining({ title: "Renamed recurrence", priority: 3, status: "completed" }),
+  ]);
   expect(reloaded.getTaskByRecurrenceSourceId(source.id)).toEqual([
-    expect.objectContaining({ id: expect.any(String), status: "pending" }),
+    expect.objectContaining({
+      id: expect.any(String),
+      title: "Renamed recurrence",
+      priority: 3,
+      status: "pending",
+    }),
   ]);
   expect(reloaded.listTasks().filter((task) => task.recurrenceSourceId === source.id)).toHaveLength(
     1,
   );
+  expect(
+    fs.readdirSync(path.join(first.basePath!, "inbox")).filter((name) => name.endsWith(".md")),
+  ).toHaveLength(2);
+  expect(firstCreated).toHaveBeenCalledTimes(1);
+  expect(firstCompleted).toHaveBeenCalledTimes(1);
+  expect(secondCreated).not.toHaveBeenCalled();
+  expect(secondCompleted).not.toHaveBeenCalled();
 });

@@ -1,5 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
+import {
+  ensurePrivateDirectorySync,
+  repairPrivateFileSync,
+  writePrivateFileSync,
+} from "./private-fs.js";
 
 export interface DiagnosticEvent {
   time: string;
@@ -14,6 +19,14 @@ const BROWSER_DIAGNOSTICS_STORAGE_KEY = "junban:diagnostics:v1";
 const events: DiagnosticEvent[] = [];
 let loadedDiagnosticsPath: string | null = null;
 let loadedBrowserDiagnostics = false;
+const reportedPrivacyFailures = new Set<string>();
+
+function reportPrivacyFailure(filePath: string, error: unknown): void {
+  if (reportedPrivacyFailures.has(filePath)) return;
+  reportedPrivacyFailures.add(filePath);
+  const message = error instanceof Error ? error.message : String(error);
+  console.error(`[junban:privacy] Diagnostics were not persisted: ${message}`);
+}
 
 function getBrowserLocalStorage(): Storage | null {
   if (typeof window === "undefined") return null;
@@ -79,9 +92,12 @@ function loadPersistedDiagnostics(): void {
   loadedDiagnosticsPath = filePath;
   if (!fs.existsSync(filePath)) return;
   try {
+    ensurePrivateDirectorySync(path.dirname(filePath));
+    repairPrivateFileSync(filePath);
     const parsed = JSON.parse(fs.readFileSync(filePath, "utf-8")) as { events?: unknown };
     if (Array.isArray(parsed.events)) mergePersistedEvents(parsed.events);
-  } catch {
+  } catch (error) {
+    reportPrivacyFailure(filePath, error);
     // Diagnostics must never break the primary app path.
   }
 }
@@ -99,9 +115,12 @@ function persistDiagnostics(): void {
   const filePath = diagnosticsPath();
   if (!filePath) return;
   try {
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    fs.writeFileSync(filePath, JSON.stringify({ events }, null, 2), { encoding: "utf-8" });
-  } catch {
+    ensurePrivateDirectorySync(path.dirname(filePath));
+    writePrivateFileSync(filePath, JSON.stringify({ events }, null, 2), {
+      encoding: "utf-8",
+    });
+  } catch (error) {
+    reportPrivacyFailure(filePath, error);
     // Diagnostics must never break the primary app path.
   }
 }
@@ -143,6 +162,7 @@ export function clearDiagnosticsForTests(): void {
   events.length = 0;
   loadedDiagnosticsPath = null;
   loadedBrowserDiagnostics = false;
+  reportedPrivacyFailures.clear();
   const browserStorage = getBrowserLocalStorage();
   if (browserStorage) {
     browserStorage.removeItem(BROWSER_DIAGNOSTICS_STORAGE_KEY);

@@ -27,6 +27,7 @@ import type {
 import * as taskOps from "./markdown/task-ops.js";
 import * as projectOps from "./markdown/project-ops.js";
 import * as metadataOps from "./markdown/metadata-ops.js";
+import { prepareMarkdownStorage, writeMarkdownFile } from "./markdown/private-persistence.js";
 import {
   loadTags,
   loadProjects,
@@ -94,9 +95,28 @@ function readTransactionMarker(markerPath: string): { hadBasePath?: boolean } | 
 }
 
 function recoverRollbackArtifacts(basePath: string): void {
+  try {
+    const baseStats = fs.lstatSync(basePath);
+    if (baseStats.isSymbolicLink()) {
+      throw new StorageError(`refuse symbolic-link markdown storage root ${basePath}`);
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
+
   const parent = path.dirname(basePath);
   const baseName = path.basename(basePath);
-  if (!fs.existsSync(parent)) return;
+  let parentStats: fs.Stats;
+  try {
+    parentStats = fs.lstatSync(parent);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw err;
+  }
+  if (parentStats.isSymbolicLink()) {
+    throw new StorageError(`refuse symbolic-link markdown storage parent ${parent}`);
+  }
+  if (!parentStats.isDirectory()) return;
 
   const restorePrefix = `${baseName}.restore-`;
   const rollbackPrefix = `${baseName}.rollback-`;
@@ -114,7 +134,11 @@ function recoverRollbackArtifacts(basePath: string): void {
     )
     .map((name) => {
       const filePath = path.join(parent, name);
-      return { filePath, name, mtimeMs: fs.statSync(filePath).mtimeMs };
+      const stats = fs.lstatSync(filePath);
+      if (stats.isSymbolicLink()) {
+        throw new StorageError(`refuse symbolic-link markdown recovery artifact ${filePath}`);
+      }
+      return { filePath, name, mtimeMs: stats.mtimeMs };
     })
     .sort((a, b) => b.mtimeMs - a.mtimeMs);
 
@@ -178,9 +202,10 @@ function recoverRollbackArtifacts(basePath: string): void {
 export class MarkdownBackend implements IStorage {
   private idx: MarkdownIndexes;
 
-  constructor(basePath: string) {
+  constructor(basePath: string, privateFiles = true) {
     this.idx = {
       basePath,
+      privateFiles,
       taskIndex: new Map(),
       projectIndex: new Map(),
       tagIndex: new Map(),
@@ -203,19 +228,13 @@ export class MarkdownBackend implements IStorage {
   initialize(): void {
     logger.info("Initializing markdown backend", { basePath: this.idx.basePath });
     recoverRollbackArtifacts(this.idx.basePath);
-    // Ensure base directories exist
-    const dirs = [
-      path.join(this.idx.basePath, "inbox"),
-      path.join(this.idx.basePath, "projects"),
-      path.join(this.idx.basePath, "_plugins"),
-      path.join(this.idx.basePath, "_chat"),
-    ];
-    for (const dir of dirs) {
-      try {
-        fs.mkdirSync(dir, { recursive: true });
-      } catch (err) {
-        throw new StorageError(`create directory ${dir}`, err instanceof Error ? err : undefined);
-      }
+    try {
+      prepareMarkdownStorage(this.idx);
+    } catch (err) {
+      throw new StorageError(
+        `prepare private markdown storage ${this.idx.basePath}`,
+        err instanceof Error ? err : undefined,
+      );
     }
 
     loadTags(this.idx);
@@ -562,7 +581,7 @@ export class MarkdownBackend implements IStorage {
     if (hadBasePath) {
       fs.cpSync(basePath, backupPath, { recursive: true });
     }
-    fs.writeFileSync(transactionMarkerPath, JSON.stringify({ hadBasePath }), "utf-8");
+    writeMarkdownFile(this.idx, transactionMarkerPath, JSON.stringify({ hadBasePath }));
 
     try {
       const result = operation();

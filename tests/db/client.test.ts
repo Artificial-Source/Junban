@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { sql } from "drizzle-orm";
 import { getDb, resetDbConnectionForTests } from "../../src/db/client.js";
 
 const tempDirs: string[] = [];
@@ -48,5 +49,55 @@ describe("db client singleton path handling", () => {
     const reopenedFirst = getDb(firstPath);
 
     expect(reopenedFirst).not.toBe(first);
+  });
+
+  it("creates the database, parent, and WAL sidecars privately under umask 022", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "junban-db-client-test-"));
+    tempDirs.push(root);
+    const dbPath = path.join(root, "owned", "junban.db");
+    const oldUmask = process.umask(0o022);
+    try {
+      const database = getDb(dbPath);
+      database.run(sql`CREATE TABLE privacy_test (id INTEGER PRIMARY KEY)`);
+    } finally {
+      process.umask(oldUmask);
+    }
+
+    expect(fs.existsSync(`${dbPath}-wal`)).toBe(true);
+    expect(fs.existsSync(`${dbPath}-shm`)).toBe(true);
+    if (process.platform !== "win32") {
+      expect(fs.statSync(path.dirname(dbPath)).mode & 0o777).toBe(0o700);
+      for (const file of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
+        expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+      }
+    }
+  });
+
+  it("repairs an existing owned database and directory", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "junban-db-client-test-"));
+    tempDirs.push(root);
+    const directory = path.join(root, "owned");
+    const dbPath = path.join(directory, "junban.db");
+    fs.mkdirSync(directory, { mode: 0o755 });
+    fs.writeFileSync(dbPath, "", { mode: 0o644 });
+
+    getDb(dbPath);
+
+    if (process.platform !== "win32") {
+      expect(fs.statSync(directory).mode & 0o777).toBe(0o700);
+      expect(fs.statSync(dbPath).mode & 0o777).toBe(0o600);
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("rejects a symlink database path", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "junban-db-client-test-"));
+    tempDirs.push(root);
+    const target = path.join(root, "external.db");
+    const dbPath = path.join(root, "junban.db");
+    fs.writeFileSync(target, "", { mode: 0o644 });
+    fs.symlinkSync(target, dbPath);
+
+    expect(() => getDb(dbPath)).toThrow(/symbolic link/i);
+    expect(fs.statSync(target).mode & 0o777).toBe(0o644);
   });
 });

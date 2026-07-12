@@ -88,11 +88,18 @@ describe("Remote Server helper", () => {
     expect(firstToken).toMatch(/^jbn_/);
     expect(firstContent).toContain("API_ALLOWED_HOSTS=mac.tailnet.ts.net");
     expect(firstContent).not.toMatch(/^VITE_API_TOKEN=/m);
+    if (process.platform !== "win32") {
+      expect(fs.statSync(configFile).mode & 0o777).toBe(0o600);
+      fs.chmodSync(configFile, 0o644);
+    }
 
     const second = runHelper(args);
     expect(second.status).toBe(0);
     const secondToken = readApiToken(fs.readFileSync(configFile, "utf8"));
     expect(secondToken).toBe(firstToken);
+    if (process.platform !== "win32") {
+      expect(fs.statSync(configFile).mode & 0o777).toBe(0o600);
+    }
 
     const rotated = runHelper([...args, "--reset-token"]);
     expect(rotated.status).toBe(0);
@@ -100,6 +107,31 @@ describe("Remote Server helper", () => {
     expect(rotatedToken).toMatch(/^jbn_/);
     expect(rotatedToken).not.toBe(firstToken);
   });
+
+  it.skipIf(process.platform === "win32")(
+    "rejects a symlink generated config without changing its target",
+    () => {
+      const tempDir = makeTempDir();
+      const externalFile = path.join(tempDir, "external.env");
+      const configFile = path.join(tempDir, "host.env");
+      fs.writeFileSync(externalFile, "API_TOKEN=external-secret\n", { mode: 0o644 });
+      fs.symlinkSync(externalFile, configFile);
+
+      const result = runHelper([
+        "host",
+        "--host",
+        "mac.tailnet.ts.net",
+        "--config-file",
+        configFile,
+        "--no-serve-frontend",
+      ]);
+
+      expect(result.status).toBe(1);
+      expect(result.stderr).toMatch(/symbolic link/i);
+      expect(fs.readFileSync(externalFile, "utf8")).toBe("API_TOKEN=external-secret\n");
+      expect(fs.statSync(externalFile).mode & 0o777).toBe(0o644);
+    },
+  );
 
   it("refuses host frontend setup when VITE_API_TOKEN is set at build time", () => {
     const configFile = path.join(makeTempDir(), "host.env");

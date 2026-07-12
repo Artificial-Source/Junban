@@ -1,5 +1,4 @@
 import path from "node:path";
-import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { getDb } from "./db/client.js";
 import { runMigrations } from "./db/migrate.js";
@@ -53,20 +52,12 @@ export function bootstrap(): AppServices {
 
   if (env.STORAGE_MODE === "markdown") {
     const mdPath = path.resolve(env.MARKDOWN_PATH);
-    fs.mkdirSync(mdPath, { recursive: true });
-    const backend = new MarkdownBackend(mdPath);
+    const backend = new MarkdownBackend(mdPath, env.JUNBAN_MARKDOWN_PRIVATE);
     backend.initialize();
     storage = backend;
     logger.info("Markdown backend initialized", { path: mdPath });
   } else {
     const resolvedPath = env.DB_PATH;
-
-    // Ensure data directory exists
-    const dir = path.dirname(resolvedPath);
-    if (dir !== "." && dir !== ":memory:") {
-      fs.mkdirSync(dir, { recursive: true });
-    }
-
     const db = getDb(resolvedPath);
     runMigrations(db);
     storage = new SQLiteBackend(db);

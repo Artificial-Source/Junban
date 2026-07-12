@@ -55,6 +55,7 @@ The defaults work out of the box. Edit `.env` if you want to change:
 - `JUNBAN_PROFILE` — storage profile (`daily` by default; repo dev commands use `dev` automatically)
 - `DB_PATH` — where the SQLite database is stored (default: `./data/junban.db`)
 - `STORAGE_MODE` — `sqlite` (default) or `markdown`
+- `JUNBAN_MARKDOWN_PRIVATE` — keep the default `true` for private Markdown files; set `false` only when an intentionally shared vault has an external umask/ACL policy
 - `LOG_LEVEL` — `debug`, `info`, `warn`, `error`
 - `API_HOST` / `API_PORT` — standalone API bind address and port for server-backed use
 - `API_TOKEN` — bearer token for standalone/self-hosted API access; without it, standalone operation cannot access protected routes unless the repository's explicit local-development session mode is active
@@ -72,11 +73,10 @@ Repo-run development commands automatically use the `dev` profile, which keeps l
 ### 4. Set Up the Database
 
 ```bash
-mkdir -p data/dev
 pnpm db:migrate
 ```
 
-This creates the SQLite database and runs all migrations for the active profile. With the default repo dev profile, that is `./data/dev/junban.db`.
+This privately creates the SQLite directory/database and runs all migrations for the active profile. With the default repo dev profile, that is `./data/dev/junban.db`. On POSIX the Node path enforces `0700` directories and `0600` database/WAL/SHM files even under umask `022`; existing owned paths are repaired. Do not pre-create the directory with broad modes.
 
 ### 5. Run the Dev Server
 
@@ -98,7 +98,7 @@ pnpm build
 pnpm share:host:start
 ```
 
-`pnpm share:host` writes `.env.remote-server.local`, which is ignored by git, generates or reuses a long `API_TOKEN`, sets `API_HOST=0.0.0.0`, configures `API_ALLOWED_HOSTS`, and defaults to `API_SERVE_FRONTEND=true` so the API and built frontend can share one port. It refuses frontend-serving setup when `VITE_API_TOKEN` is present in the shell or repo env files; remove that build-time token before `pnpm build`, then rebuild so no full-admin token is embedded in static assets. Use `--profile dev` for development data instead of the default `daily` profile, `--origin <origin>` when a separate browser frontend origin must call the API, `--no-serve-frontend` for API-only hosting, and `--reset-token` to rotate the shared token.
+`pnpm share:host` writes `.env.remote-server.local`, which is ignored by git, generates or reuses a long `API_TOKEN`, sets `API_HOST=0.0.0.0`, configures `API_ALLOWED_HOSTS`, and defaults to `API_SERVE_FRONTEND=true` so the API and built frontend can share one port. The helper creates or repairs this generated config as `0600` on POSIX and refuses a symlink target. It refuses frontend-serving setup when `VITE_API_TOKEN` is present in the shell or repo env files; remove that build-time token before `pnpm build`, then rebuild so no full-admin token is embedded in static assets. Use `--profile dev` for development data instead of the default `daily` profile, `--origin <origin>` when a separate browser frontend origin must call the API, `--no-serve-frontend` for API-only hosting, and `--reset-token` to rotate the shared token.
 
 Source-run client setup on another development machine:
 
@@ -274,7 +274,7 @@ Produces platform-specific installers in `src-tauri/target/release/bundle/`.
 
 Packaged installers use Tauri AppData rather than the repo's dev-profile paths, so you can keep a stable daily-use install alongside active development.
 
-If you want to override the defaults in `.env`, leave `DB_PATH` and `MARKDOWN_PATH` commented out unless you intentionally want a custom shared location.
+If you want to override the defaults in `.env`, leave `DB_PATH` and `MARKDOWN_PATH` commented out unless you intentionally want a custom location. Use a dedicated per-user directory: on POSIX Junban repairs Node-owned storage roots to `0700`, while on Windows ACL inheritance remains OS-managed. For a cross-account shared Markdown vault only, set `JUNBAN_MARKDOWN_PRIVATE=false` and configure group permissions/ACLs yourself.
 
 ## Working with Plugins
 

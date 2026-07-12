@@ -41,6 +41,12 @@ CLI Entry (index.ts)
 
 ---
 
+## Local storage permissions
+
+Task commands bootstrap the same hardened Node storage path as the server and MCP process. On POSIX, the CLI creates/repairs the SQLite parent as `0700`, the database and WAL/SHM files as `0600`, and generated diagnostics/key files as `0600`. Markdown mode applies `0700`/`0600` to recognized Junban-owned roots and files unless `JUNBAN_MARKDOWN_PRIVATE=false` is explicitly selected for an externally managed shared vault. Sensitive final-path symlinks are rejected. Existing data is not deleted when permission repair fails; correct ownership/permissions or choose a dedicated per-user path and retry.
+
+Windows uses Node-supported path checks but inherits filesystem ACLs from the chosen directory; POSIX modes are not an NTFS ACL control. The CLI does not invoke platform shell permission commands.
+
 ## Packaging
 
 - `src/cli/index.ts` includes a Node shebang so the compiled entry can run as the `junban` binary.

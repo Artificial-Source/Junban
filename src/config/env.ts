@@ -30,11 +30,17 @@ const booleanStringSchema = z
   .default("false")
   .transform((value) => value !== "false" && value !== "0" && value !== "");
 
+const privateByDefaultBooleanStringSchema = z
+  .string()
+  .default("true")
+  .transform((value) => value !== "false" && value !== "0" && value !== "");
+
 const envSchema = z.object({
   JUNBAN_PROFILE: profileSchema.default("daily"),
   DB_PATH: pathSchema,
   STORAGE_MODE: z.enum(["sqlite", "markdown"]).default("sqlite"),
   MARKDOWN_PATH: pathSchema,
+  JUNBAN_MARKDOWN_PRIVATE: privateByDefaultBooleanStringSchema,
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
   PORT: z.coerce.number().default(5173),
   API_HOST: z.string().trim().min(1).default("127.0.0.1"),

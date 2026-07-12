@@ -19,6 +19,7 @@ describe("loadEnv", () => {
     expect(env.DB_PATH).toBe("./data/junban.db");
     expect(env.STORAGE_MODE).toBe("sqlite");
     expect(env.MARKDOWN_PATH).toBe("./tasks/");
+    expect(env.JUNBAN_MARKDOWN_PRIVATE).toBe(true);
     expect(env.LOG_LEVEL).toBe("info");
     expect(env.PORT).toBe(5173);
     expect(env.API_LOCAL_DEV_SESSION).toBe(false);
@@ -75,6 +76,11 @@ describe("loadEnv", () => {
   it("reads STORAGE_MODE=markdown", () => {
     process.env.STORAGE_MODE = "markdown";
     expect(loadEnv().STORAGE_MODE).toBe("markdown");
+  });
+
+  it("allows an explicit shared-vault Markdown permissions override", () => {
+    process.env.JUNBAN_MARKDOWN_PRIVATE = "false";
+    expect(loadEnv().JUNBAN_MARKDOWN_PRIVATE).toBe(false);
   });
 
   it("rejects empty MARKDOWN_PATH", () => {

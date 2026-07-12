@@ -4,6 +4,11 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  readPrivateFileSync,
+  repairPrivateFileSync,
+  writePrivateFileSync,
+} from "../src/utils/private-fs.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_HOST_ENV_FILE = ".env.remote-server.local";
@@ -229,6 +234,11 @@ function readEnvFile(filePath) {
   return parseEnvContent(fs.readFileSync(filePath, "utf8"));
 }
 
+function readPrivateEnvFile(filePath) {
+  if (!repairPrivateFileSync(filePath, { allowMissing: true })) return {};
+  return parseEnvContent(String(readPrivateFileSync(filePath, "utf8")));
+}
+
 function findBuildTimeViteApiTokenSources() {
   const sources = [];
   if (String(process.env.VITE_API_TOKEN ?? "").trim()) {
@@ -278,11 +288,13 @@ function writeGeneratedEnvFile(filePath, values, dryRun, title) {
     console.log(`Would write ${path.relative(ROOT, filePath)}:\n${content}`);
     return;
   }
-  fs.writeFileSync(filePath, content, { mode: 0o600 });
+  writePrivateFileSync(filePath, content, { encoding: "utf8" });
 }
 
 function updateEnvFile(filePath, values, options = {}) {
-  const existingContent = fs.existsSync(filePath) ? fs.readFileSync(filePath, "utf8") : "";
+  const existingContent = repairPrivateFileSync(filePath, { allowMissing: true })
+    ? String(readPrivateFileSync(filePath, "utf8"))
+    : "";
   const lines = existingContent ? existingContent.split(/\r?\n/) : [];
   const keys = new Set(Object.keys(values));
   const removeKeys = new Set(options.removeKeys ?? []);
@@ -317,7 +329,7 @@ function updateEnvFile(filePath, values, options = {}) {
     console.log(`Would write ${path.relative(ROOT, filePath)}:\n${content}`);
     return;
   }
-  fs.writeFileSync(filePath, content, { mode: 0o600 });
+  writePrivateFileSync(filePath, content, { encoding: "utf8" });
 }
 
 function generateToken() {
@@ -346,7 +358,7 @@ function printRemoteServerWarnings() {
 
 function runHost(options) {
   const envFile = resolvePath(options.envFile ?? DEFAULT_HOST_ENV_FILE);
-  const existing = readEnvFile(envFile);
+  const existing = readPrivateEnvFile(envFile);
   const port = validatePort(options.port ?? existing.API_PORT ?? DEFAULT_API_PORT);
   const profile = options.profile ?? existing.JUNBAN_PROFILE ?? "daily";
   if (!VALID_PROFILES.has(profile)) fail(`Invalid profile: ${profile}. Expected daily or dev.`);
@@ -414,7 +426,7 @@ function runHost(options) {
 
 function runStartHost(options) {
   const envFile = resolvePath(options.envFile ?? DEFAULT_HOST_ENV_FILE);
-  const envValues = readEnvFile(envFile);
+  const envValues = readPrivateEnvFile(envFile);
   if (Object.keys(envValues).length === 0) {
     fail(
       `Host env file not found or empty: ${path.relative(ROOT, envFile)}. Run pnpm share:host first.`,
@@ -460,7 +472,7 @@ function runClient(options) {
   if (options.token)
     fail("Do not put the API token in client env files. Enter it in Settings > Data at runtime.");
   const envFile = resolvePath(options.envFile ?? DEFAULT_CLIENT_ENV_FILE);
-  const existing = readEnvFile(envFile);
+  const existing = readPrivateEnvFile(envFile);
   const url = normalizeApiUrl(options.url ?? existing.VITE_API_URL ?? "");
   if (!url) fail("Missing --url <host-url> for client setup.");
   if (existing.VITE_API_TOKEN && !options.removeViteApiToken) {
@@ -505,16 +517,20 @@ if (!mode || options.help) {
   process.exit(mode ? 0 : 1);
 }
 
-switch (mode) {
-  case "host":
-    runHost(options);
-    break;
-  case "start-host":
-    runStartHost(options);
-    break;
-  case "client":
-    runClient(options);
-    break;
-  default:
-    fail(`Unknown mode: ${mode}`);
+try {
+  switch (mode) {
+    case "host":
+      runHost(options);
+      break;
+    case "start-host":
+      runStartHost(options);
+      break;
+    case "client":
+      runClient(options);
+      break;
+    default:
+      fail(`Unknown mode: ${mode}`);
+  }
+} catch (error) {
+  fail(error instanceof Error ? error.message : String(error));
 }

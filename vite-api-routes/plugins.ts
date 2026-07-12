@@ -1,10 +1,11 @@
-import fs from "node:fs";
 import path from "node:path";
 import type { ViteDevServer } from "vite";
 import type { GetServices } from "./types.js";
 import { getBodyParseErrorStatus, parseBody } from "./types.js";
 import { ValidationError } from "../src/core/errors.js";
 import { validateOutboundNetworkUrl } from "../src/plugins/network-policy.js";
+import { normalizeSha256Digest } from "../src/plugins/package-integrity.js";
+import { PluginRegistry } from "../src/plugins/registry.js";
 import {
   areCommunityPluginsEnabled,
   COMMUNITY_PLUGINS_DISABLED_ERROR,
@@ -401,19 +402,14 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
     }
   });
 
-  // GET /api/plugins/store — read sources.json
+  // GET /api/plugins/store — validate sources.json before exposing install metadata
   server.middlewares.use(async (req, res, next) => {
     if (req.url !== "/api/plugins/store" || req.method !== "GET") return next();
 
-    try {
-      const sourcesPath = path.resolve(process.cwd(), "sources.json");
-      const data = fs.readFileSync(sourcesPath, "utf-8");
-      res.setHeader("Content-Type", "application/json");
-      res.end(data);
-    } catch {
-      res.setHeader("Content-Type", "application/json");
-      res.end(JSON.stringify({ plugins: [] }));
-    }
+    const sourcesPath = path.resolve(process.cwd(), "sources.json");
+    const plugins = await new PluginRegistry(sourcesPath).loadLocal();
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify({ plugins }));
   });
 
   // POST /api/plugins/community-mode — enable/disable trusted community plugin mode
@@ -464,9 +460,10 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
       const svc = await getServices();
       await ensurePlugins();
       const body = await parseBody(req);
-      const { pluginId, downloadUrl, localConfirmation } = body as {
+      const { pluginId, downloadUrl, sha256, localConfirmation } = body as {
         pluginId: string;
         downloadUrl: string;
+        sha256: unknown;
         localConfirmation?: unknown;
       };
       const confirmation = validateLocalPluginConfirmation(localConfirmation);
@@ -477,13 +474,15 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
         return;
       }
 
+      let normalizedSha256: string;
       try {
+        normalizedSha256 = normalizeSha256Digest(sha256);
         validateOutboundNetworkUrl(downloadUrl, {
           context: "plugin install download",
           requireHttps: true,
         });
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Invalid download URL";
+        const message = err instanceof Error ? err.message : "Invalid plugin package metadata";
         res.statusCode = 400;
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ success: false, error: message }));
@@ -493,7 +492,7 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
       const { PluginInstaller } = await import("../src/plugins/installer.js");
       const installer = new PluginInstaller(path.resolve(process.cwd(), "plugins"));
 
-      const result = await installer.install(pluginId, downloadUrl);
+      const result = await installer.install(pluginId, downloadUrl, normalizedSha256);
       if (result.success) {
         const discovered = await svc.pluginLoader.discoverOne(pluginId);
         if (!discovered) {

@@ -25,6 +25,7 @@ This section is the fastest way for developers and AI agents to understand how t
 - `settings` is for user-facing configuration. `storage` is for plugin-owned state.
 - Commands, views, panels, and status-bar items are removed automatically on unload.
 - Community plugins run in a restricted runtime and must be self-contained JavaScript modules.
+- Distributed packages use an external registry/API SHA-256 value; Junban verifies it before bounded extraction.
 
 ## Built-in Vs Community Plugins
 
@@ -48,4 +49,4 @@ Junban now treats advanced built-in experiences like `timeblocking`, `pomodoro`,
 
 ## 9+ remediation notes
 
-Community plugins are trusted local code. Restricted mode is on by default, and enabling community plugins means the user accepts that third-party plugin code can run with local-user privileges. The current runtime is not a hard sandbox for hostile code. Direct plugin-management API clients must include the local acknowledgement field `localConfirmation: "trusted-local-plugin"` for community-plugin install, enablement/toggle, and permission approval actions.
+Community plugins are trusted local code. Restricted mode is on by default, and enabling community plugins means the user accepts that third-party plugin code can run with local-user privileges. The current runtime is not a hard sandbox for hostile code. Direct plugin-management API clients must include the local acknowledgement field `localConfirmation: "trusted-local-plugin"` for community-plugin install, enablement/toggle, and permission approval actions. Install requests also require the exact package's 64-hex-character `sha256`; digest verification prevents unnoticed corruption/substitution relative to that metadata but does not provide publisher identity or a signature.

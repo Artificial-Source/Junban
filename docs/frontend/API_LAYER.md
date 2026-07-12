@@ -69,7 +69,7 @@ vite-api-routes/     -- Inline /api route handlers used when VITE_USE_BACKEND is
   - `apiFetch(input, init?)` -- wraps `fetch` and attaches the configured bearer token only for requests under `BASE`
   - `testRemoteApiConnection(url, token): Promise<void>` -- validates a remote server by calling `/settings/storage` with the configured token
 
-- **Notes:** Fetch-mode API modules should call `apiFetch()` instead of raw `fetch()` so `API_TOKEN`-protected Remote Server hosts work consistently. `apiFetch()`, `handleResponse()`, and `handleVoidResponse()` record fetch/network and HTTP failures to the saved diagnostics log before rethrowing. `handleResponse()` and `handleVoidResponse()` preserve HTTP status, structured validation `details`, and headers such as `Retry-After` through `ApiError`. Runtime remote server settings are per browser/device and require a reload because `BASE` is computed when the API modules load. `pnpm share:client` may write `VITE_API_URL` for source-run clients, but tokens stay in Settings > Data/localStorage; `VITE_API_TOKEN` must not be used for Remote Server mode because it is embedded in bundles.
+- **Notes:** Fetch-mode API modules should call `apiFetch()` instead of raw `fetch()` so `API_TOKEN`-protected Remote Server hosts work consistently. `apiFetch()`, `handleResponse()`, and `handleVoidResponse()` record fetch/network and HTTP failures to the saved diagnostics log before rethrowing. Logged request/response URLs use the shared sanitizer and omit userinfo, query, and fragment values. `handleResponse()` and `handleVoidResponse()` preserve HTTP status, structured validation `details`, and headers such as `Retry-After` through `ApiError`. Runtime remote server settings are per browser/device and require a reload because `BASE` is computed when the API modules load. `pnpm share:client` may write `VITE_API_URL` for source-run clients, but tokens stay in Settings > Data/localStorage; `VITE_API_TOKEN` must not be used for Remote Server mode because it is embedded in bundles.
 
 ---
 
@@ -274,7 +274,7 @@ vite-api-routes/     -- Inline /api route handlers used when VITE_USE_BACKEND is
 | `approvePluginPermissions` | `(pluginId, permissions) => Promise<void>`       | Approve permissions      |
 | `revokePluginPermissions`  | `(pluginId) => Promise<void>`                    | Revoke permissions       |
 | `getPluginStore`           | `() => Promise<{ plugins: StorePluginInfo[] }>`  | Fetch store index        |
-| `installPlugin`            | `(pluginId, downloadUrl) => Promise<void>`       | Install from store       |
+| `installPlugin`            | `(pluginId, downloadUrl, sha256) => Promise<void>` | Install a verified store package |
 | `uninstallPlugin`          | `(pluginId) => Promise<void>`                    | Uninstall a plugin       |
 | `togglePlugin`             | `(pluginId) => Promise<void>`                    | Enable/disable a plugin  |
 
@@ -324,6 +324,7 @@ interface StorePluginInfo {
   version: string;
   repository: string;
   downloadUrl?: string;
+  sha256?: string;
   tags: string[];
   minJunbanVersion: string;
   icon?: string;
@@ -332,7 +333,7 @@ interface StorePluginInfo {
 }
 ```
 
-- **Notes:** In Tauri/direct-services mode, built-in plugins are discovered during web bootstrap but stay disabled until the user activates them. Bootstrap no longer creates default approvals for legacy `pomodoro` or `timeblocking` built-ins; existing approvals remain enabled until the user revokes or disables them. Direct-services supports built-in permission approval, revocation, and toggle so plugin views/commands/status items can appear without the server route path once enabled. Community plugin install/uninstall is still unsupported in this mode. `PluginInfo` includes an optional `icon` field. `StorePluginInfo` includes optional `icon`, `downloads` count, and `longDescription` for the store detail view.
+- **Notes:** In Tauri/direct-services mode, built-in plugins are discovered during web bootstrap but stay disabled until the user activates them. Bootstrap no longer creates default approvals for legacy `pomodoro` or `timeblocking` built-ins; existing approvals remain enabled until the user revokes or disables them. Direct-services supports built-in permission approval, revocation, and toggle so plugin views/commands/status items can appear without the server route path once enabled. Community plugin install/uninstall is still unsupported in this mode. `PluginInfo` includes an optional `icon` field. `StorePluginInfo` includes optional `icon`, `downloads` count, and `longDescription` for the store detail view. Installable store entries carry `downloadUrl` plus `sha256`; the UI disables installation unless both are present and sends both to the Hono/Vite install contract.
 
 ---
 

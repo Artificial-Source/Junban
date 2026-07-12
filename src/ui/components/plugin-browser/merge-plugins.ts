@@ -21,6 +21,7 @@ export function mergePlugins(installed: PluginInfo[], store: StorePluginInfo[]):
       icon: sp.icon ?? ip?.icon,
       repository: sp.repository,
       downloadUrl: sp.downloadUrl,
+      sha256: sp.sha256,
       tags: sp.tags,
       downloads: sp.downloads,
       longDescription: sp.longDescription,

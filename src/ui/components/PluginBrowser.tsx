@@ -129,14 +129,14 @@ export function PluginBrowser({ open, onClose }: PluginBrowserProps) {
 
   const handleInstall = useCallback(
     async (plugin: BrowserPlugin) => {
-      if (!plugin.downloadUrl) {
-        setError(`No download URL available for ${plugin.name}`);
+      if (!plugin.downloadUrl || !plugin.sha256) {
+        setError(`No verified package is available for ${plugin.name}`);
         return;
       }
       setError(null);
       setInstalling((prev) => new Set(prev).add(plugin.id));
       try {
-        await api.installPlugin(plugin.id, plugin.downloadUrl);
+        await api.installPlugin(plugin.id, plugin.downloadUrl, plugin.sha256);
         await refreshPlugins();
       } catch (err) {
         setError(

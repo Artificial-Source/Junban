@@ -1,20 +1,39 @@
 import fs from "node:fs";
 import { z } from "zod";
+import { Sha256Digest } from "./package-integrity.js";
 
-const RegistryEntry = z.object({
-  id: z.string(),
-  name: z.string(),
-  description: z.string(),
-  author: z.string(),
-  version: z.string(),
-  repository: z.string(),
-  downloadUrl: z.string().url().optional(),
-  tags: z.array(z.string()),
-  minJunbanVersion: z.string(),
-  icon: z.string().optional(),
-  downloads: z.number().optional(),
-  longDescription: z.string().optional(),
-});
+const RegistryEntry = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    description: z.string(),
+    author: z.string(),
+    version: z.string(),
+    repository: z.string(),
+    downloadUrl: z.string().url().optional(),
+    sha256: Sha256Digest.optional(),
+    tags: z.array(z.string()),
+    minJunbanVersion: z.string(),
+    icon: z.string().optional(),
+    downloads: z.number().optional(),
+    longDescription: z.string().optional(),
+  })
+  .superRefine((entry, ctx) => {
+    if (entry.downloadUrl && !entry.sha256) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["sha256"],
+        message: "Installable registry entries require a SHA-256 digest",
+      });
+    }
+    if (entry.sha256 && !entry.downloadUrl) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["downloadUrl"],
+        message: "Registry SHA-256 digest requires a download URL",
+      });
+    }
+  });
 
 const _RegistrySchema = z.object({
   version: z.number(),

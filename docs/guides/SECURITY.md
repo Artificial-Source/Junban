@@ -35,7 +35,7 @@ Junban is a local-first application. By default, no data leaves the user's machi
 | ------------------------ | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | Plugin system            | Arbitrary code execution              | Restricted runtime, permission model, community plugins treated as trusted until stronger isolation                                     |
 | Plugin event bus         | Task data exfiltration                | Task event access requires task permissions and must be documented as task-data access                                                  |
-| Plugin registry          | Supply malicious plugin               | Manual review, signature verification (future)                                                                                          |
+| Plugin registry          | Package substitution or malicious code | Required external SHA-256 before extraction, bounded/link-free extraction, manual review; signatures and publisher verification remain future work |
 | Natural language parser  | Input injection                       | Parser produces structured data, no eval                                                                                                |
 | SQLite database          | SQL injection                         | Drizzle ORM parameterized queries                                                                                                       |
 | CLI arguments            | Command injection                     | Commander.js argument parsing, no shell exec                                                                                            |
@@ -114,7 +114,7 @@ These capabilities are withheld from the normal plugin API surface. This is usef
 
 ### Network Permission
 
-The `network` permission is special because it lets a plugin make outbound HTTP requests through the Plugin API. Plugins must declare `network`; runtime and installer egress share the same URL policy. The policy allows only `http:`/`https:` URLs, rejects localhost/private/link-local/internal hostnames, resolves DNS before connecting, pins Node runtime requests to an already-validated address, and blocks redirects instead of following them. This is still not an untrusted-plugin sandbox or a public marketplace trust model: plugins remain trusted local code until process isolation, signatures, publisher reputation, and review are added.
+The `network` permission is special because it lets a plugin make outbound HTTP requests through the Plugin API. Plugins must declare `network`; runtime and installer egress share the same URL policy. The policy allows only `http:`/`https:` URLs, rejects localhost/private/link-local/internal hostnames, resolves DNS before connecting, pins Node runtime requests to an already-validated address, and blocks redirects instead of following them. Installer, API diagnostics, and support logs render URLs without userinfo, query, or fragment data so signed URLs and API-key query values are not copied into logs. This is still not an untrusted-plugin sandbox or a public marketplace trust model: plugins remain trusted local code until process isolation, signatures, publisher reputation, and review are added.
 
 ### Permission Enforcement
 
@@ -207,6 +207,12 @@ Recommended controls:
 The Remote Server shares one backend and storage location. It does not provide per-user authorization, conflict resolution, or offline multi-device sync.
 
 ## Supply Chain
+
+### Community plugin packages
+
+Community plugins remain disabled by default and are trusted local code when enabled. Installable registry entries and direct install requests must provide an external SHA-256 digest. Junban hashes downloaded bytes within the compressed-size limit and compares before any extraction. It preflights archive headers, rejects links/devices/unsupported or unsafe paths, bounds entry count/depth/per-entry/expanded size, and only publishes a validated stage with an atomic rename.
+
+This integrity check is not a signature: anyone who can replace both package and digest can still substitute code. Junban does not yet establish publisher identity, signed provenance, key revocation, transparency-log inclusion, or independent package review.
 
 ### Dependencies
 

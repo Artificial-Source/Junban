@@ -1,6 +1,6 @@
 {
-  "version": 1,
-  "description": "ASF Junban community plugin registry",
-  "lastUpdated": "2026-06-29",
+  "version": 2,
+  "description": "ASF Junban community plugin registry (installable entries require SHA-256)",
+  "lastUpdated": "2026-07-12",
   "plugins": []
 }

@@ -106,6 +106,7 @@ export interface StorePluginInfo {
   version: string;
   repository: string;
   downloadUrl?: string;
+  sha256?: string;
   tags: string[];
   minJunbanVersion: string;
   icon?: string;
@@ -331,14 +332,23 @@ export async function setCommunityPluginsEnabled(enabled: boolean): Promise<void
   );
 }
 
-export async function installPlugin(pluginId: string, downloadUrl: string): Promise<void> {
+export async function installPlugin(
+  pluginId: string,
+  downloadUrl: string,
+  sha256: string,
+): Promise<void> {
   if (useDirectServices()) {
     throw new Error("Plugin install not available in desktop mode");
   }
   const res = await apiFetch(`${BASE}/plugins/install`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ pluginId, downloadUrl, localConfirmation: LOCAL_PLUGIN_CONFIRMATION }),
+    body: JSON.stringify({
+      pluginId,
+      downloadUrl,
+      sha256,
+      localConfirmation: LOCAL_PLUGIN_CONFIRMATION,
+    }),
   });
   const data = await handleResponse<{ success: boolean; error?: string }>(res);
   if (!data.success) {

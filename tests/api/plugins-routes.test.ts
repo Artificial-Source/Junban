@@ -4,17 +4,20 @@ import { HTTPException } from "hono/http-exception";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { pluginRoutes } from "../../src/api/plugins.js";
 
-const { uninstallMock } = vi.hoisted(() => ({
+const { installMock, uninstallMock } = vi.hoisted(() => ({
+  installMock: vi.fn(),
   uninstallMock: vi.fn(),
 }));
 
 vi.mock("../../src/plugins/installer.js", () => ({
   PluginInstaller: class {
+    install = installMock;
     uninstall = uninstallMock;
   },
 }));
 
 beforeEach(() => {
+  installMock.mockReset();
   uninstallMock.mockReset();
 });
 
@@ -61,6 +64,52 @@ describe("pluginRoutes community mode", () => {
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toEqual({ error: "enabled must be a boolean" });
     expect(storage.setAppSetting).not.toHaveBeenCalled();
+  });
+});
+
+describe("pluginRoutes install integrity", () => {
+  it("rejects a missing package digest", async () => {
+    const { app } = makeApp();
+
+    const response = await app.request("http://localhost/plugins/install", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        pluginId: "community-plugin",
+        downloadUrl: "https://example.com/plugin.tar.gz",
+        localConfirmation: "trusted-local-plugin",
+      }),
+    });
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({
+      success: false,
+      error: expect.stringContaining("SHA-256"),
+    });
+    expect(installMock).not.toHaveBeenCalled();
+  });
+
+  it("passes a normalized digest to the installer", async () => {
+    installMock.mockResolvedValue({ success: false, error: "fixture stop" });
+    const { app } = makeApp();
+
+    const response = await app.request("http://localhost/plugins/install", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        pluginId: "community-plugin",
+        downloadUrl: "https://example.com/plugin.tar.gz",
+        sha256: "A".repeat(64),
+        localConfirmation: "trusted-local-plugin",
+      }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(installMock).toHaveBeenCalledWith(
+      "community-plugin",
+      "https://example.com/plugin.tar.gz",
+      "a".repeat(64),
+    );
   });
 });
 

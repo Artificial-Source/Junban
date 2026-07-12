@@ -173,6 +173,15 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 
 ---
 
+### `url-sanitizer.ts`
+
+**Path:** `src/utils/url-sanitizer.ts`
+**Purpose:** Produces privacy-safe URL representations for installer, API diagnostics, and support output by retaining origin/path while removing userinfo, query parameters, and fragments. Malformed inputs become a fixed placeholder rather than being echoed.
+
+**Key Exports:** `sanitizeUrlForLogging(value)`, `sanitizeUrlsInTextForLogging(text)`
+
+---
+
 ### `diagnostics.ts`
 
 **Path:** `src/utils/diagnostics.ts`
@@ -184,7 +193,7 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 - `getDiagnosticsSnapshot()`
 - `clearDiagnosticsForTests()`
 
-**Used By:** API auth middleware, storage recovery, web bootstrap, Settings > About support output, and frontend support/error logging. Public `/api/health` routes intentionally return only `{ ok: true }` and do not expose this diagnostics snapshot.
+**Used By:** API auth middleware, storage recovery, web bootstrap, Settings > About support output, and frontend support/error logging. Network-related callers sanitize URLs before recording them, so signed query parameters and URL credentials are excluded. Public `/api/health` routes intentionally return only `{ ok: true }` and do not expose this diagnostics snapshot.
 
 ---
 

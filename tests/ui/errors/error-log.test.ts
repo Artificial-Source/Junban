@@ -35,6 +35,31 @@ describe("error log", () => {
     expect(output).toContain('"route": "today"');
   });
 
+  it("redacts signed URLs from persisted error messages, stacks, and details", () => {
+    const signedUrl =
+      "https://user:password@example.com/plugin.tar.gz?api_key=secret#signed-fragment";
+    recordError("api.fetch", new Error(`Request to ${signedUrl} failed`), { url: signedUrl });
+
+    const [entry] = getErrorLogEntries();
+    expect(entry.message).toContain("https://example.com/plugin.tar.gz");
+    expect(entry.details).toContain("https://example.com/plugin.tar.gz");
+    expect(JSON.stringify(entry)).not.toContain("password");
+    expect(JSON.stringify(entry)).not.toContain("api_key");
+    expect(JSON.stringify(entry)).not.toContain("secret");
+    expect(JSON.stringify(entry)).not.toContain("signed-fragment");
+  });
+
+  it("redacts the current URL in copied support logs", () => {
+    window.history.replaceState({}, "", "/plugins/store?api_key=secret#signed-fragment");
+
+    const output = formatErrorLog();
+
+    expect(output).toContain("/plugins/store");
+    expect(output).not.toContain("api_key");
+    expect(output).not.toContain("secret");
+    expect(output).not.toContain("signed-fragment");
+  });
+
   it("captures global window errors", () => {
     installGlobalErrorHandlers();
 

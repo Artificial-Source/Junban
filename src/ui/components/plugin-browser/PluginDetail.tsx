@@ -134,7 +134,7 @@ export function PluginDetail({
           ) : (
             <button
               onClick={onInstall}
-              disabled={installing || !plugin.downloadUrl}
+              disabled={installing || !plugin.downloadUrl || !plugin.sha256}
               className="text-sm px-4 py-1.5 rounded-md bg-accent text-white hover:bg-accent-hover disabled:opacity-50 flex items-center gap-1.5 transition-colors"
             >
               {installing ? (

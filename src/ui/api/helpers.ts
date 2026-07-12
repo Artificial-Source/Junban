@@ -1,4 +1,5 @@
 import { isTauri } from "../../utils/tauri.js";
+import { sanitizeUrlForLogging } from "../../utils/url-sanitizer.js";
 import { recordError } from "../errors/error-log.js";
 
 export { isTauri };
@@ -208,7 +209,10 @@ function needsExplicitCookieCredentials(input: RequestInfo | URL): boolean {
 export async function handleResponse<T>(res: Response): Promise<T> {
   if (!res.ok) {
     const error = await createApiError(res);
-    recordError("api.response", error, { status: res.status, url: res.url });
+    recordError("api.response", error, {
+      status: res.status,
+      url: sanitizeUrlForLogging(res.url),
+    });
     throw error;
   }
   return res.json() as Promise<T>;
@@ -217,7 +221,10 @@ export async function handleResponse<T>(res: Response): Promise<T> {
 export async function handleVoidResponse(res: Response): Promise<void> {
   if (!res.ok) {
     const error = await createApiError(res);
-    recordError("api.response", error, { status: res.status, url: res.url });
+    recordError("api.response", error, {
+      status: res.status,
+      url: sanitizeUrlForLogging(res.url),
+    });
     throw error;
   }
 }
@@ -260,7 +267,7 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
 
     return await (cookieInit ? fetch(input, cookieInit) : fetch(input));
   } catch (err) {
-    recordError("api.fetch", err, { url: getUrlString(input) });
+    recordError("api.fetch", err, { url: sanitizeUrlForLogging(getUrlString(input)) });
     throw err;
   }
 }

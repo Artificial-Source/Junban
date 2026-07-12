@@ -11,6 +11,7 @@ export interface BrowserPlugin {
   icon?: string;
   repository?: string;
   downloadUrl?: string;
+  sha256?: string;
   tags: string[];
   downloads?: number;
   longDescription?: string;

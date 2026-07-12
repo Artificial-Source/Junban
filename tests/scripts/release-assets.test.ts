@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const SCRIPT = path.join(ROOT, "scripts/release-assets.mjs");
+const VERSION = "1.2.3";
 const temporaryDirectories: string[] = [];
 
 function temporaryDirectory(): string {
@@ -19,32 +21,33 @@ function run(args: string[]) {
   return spawnSync(process.execPath, [SCRIPT, ...args], { cwd: ROOT, encoding: "utf8" });
 }
 
-function writeFixture(input: string): void {
-  const files = [
-    "Junban_1.2.3_amd64.AppImage",
-    "Junban_1.2.3_amd64.deb",
-    "Junban-1.2.3-1.x86_64.rpm",
-    "Junban_1.2.3_aarch64.dmg",
-    "Junban_1.2.3_x64.dmg",
-    "Junban_1.2.3_aarch64.app.tar.gz",
-    "Junban_1.2.3_x64.app.tar.gz",
-    "Junban_1.2.3_x64_en-US.msi",
-    "Junban_1.2.3_x64-setup.exe",
-    "Junban_1.2.3_amd64.AppImage.tar.gz",
-    "Junban_1.2.3_amd64.deb.tar.gz",
-    "Junban-1.2.3-1.x86_64.rpm.tar.gz",
-    "Junban_1.2.3_x64_en-US.msi.zip",
-    "Junban_1.2.3_x64-setup.nsis.zip",
-  ];
-  fs.mkdirSync(input, { recursive: true });
-  for (const name of files) fs.writeFileSync(path.join(input, name), `artifact:${name}\n`);
-  for (const name of files.filter((name) =>
-    /(?:app|AppImage|deb|rpm)\.tar\.gz$|(?:msi|nsis)\.zip$/.test(name),
-  )) {
-    fs.writeFileSync(path.join(input, `${name}.sig`), `signature:${name}\n`);
+function writeFile(file: string, content = `artifact:${path.basename(file)}\n`): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content);
+}
+
+function writeSignedArtifact(directory: string, name: string): void {
+  writeFile(path.join(directory, name));
+  writeFile(path.join(directory, `${name}.sig`), `signature:${name}\n`);
+}
+
+function writeStageFixture(input: string): void {
+  for (const name of [
+    `Junban_${VERSION}_amd64.AppImage`,
+    `Junban_${VERSION}_amd64.deb`,
+    `Junban-${VERSION}-1.x86_64.rpm`,
+    `Junban_${VERSION}_aarch64.app.tar.gz`,
+    `Junban_${VERSION}_x64.app.tar.gz`,
+    `Junban_${VERSION}_x64_en-US.msi`,
+    `Junban_${VERSION}_x64-setup.exe`,
+  ]) {
+    writeSignedArtifact(input, name);
   }
-  fs.writeFileSync(path.join(input, "junban-cli.tgz"), "cli\n");
-  fs.writeFileSync(
+  for (const name of [`Junban_${VERSION}_aarch64.dmg`, `Junban_${VERSION}_x64.dmg`]) {
+    writeFile(path.join(input, name));
+  }
+  writeFile(path.join(input, "junban-cli.tgz"), "cli\n");
+  writeFile(
     path.join(input, "junban.spdx.json"),
     JSON.stringify({
       spdxVersion: "SPDX-2.3",
@@ -62,38 +65,152 @@ function writeFixture(input: string): void {
   );
 }
 
+function stage(input: string, output: string, notes: string) {
+  return run([
+    "stage",
+    "--input",
+    input,
+    "--output",
+    output,
+    "--repository",
+    "Artificial-Source/Junban",
+    "--tag",
+    `v${VERSION}`,
+    "--version",
+    VERSION,
+    "--pub-date",
+    "2026-07-12T00:00:00Z",
+    "--notes-file",
+    notes,
+  ]);
+}
+
+function rewriteChecksum(directory: string, name: string): void {
+  const digest = crypto
+    .createHash("sha256")
+    .update(fs.readFileSync(path.join(directory, name)))
+    .digest("hex");
+  const manifest = path.join(directory, "SHA256SUMS");
+  const lines = fs.readFileSync(manifest, "utf8").split("\n");
+  fs.writeFileSync(
+    manifest,
+    lines.map((line) => (line.endsWith(`  ${name}`) ? `${digest}  ${name}` : line)).join("\n"),
+  );
+}
+
 afterEach(() => {
   for (const directory of temporaryDirectories.splice(0)) {
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });
 
+describe("release asset collection", () => {
+  it("collects only exact Tauri v2 bundle outputs and ignores Cargo executable decoys", () => {
+    const root = temporaryDirectory();
+    const target = path.join(root, "target");
+    const output = path.join(root, "output");
+    const msi = `Junban_${VERSION}_x64_en-US.msi`;
+    const nsis = `Junban_${VERSION}_x64-setup.exe`;
+    writeSignedArtifact(path.join(target, "release", "bundle", "msi"), msi);
+    writeSignedArtifact(path.join(target, "release", "bundle", "nsis"), nsis);
+
+    writeFile(path.join(target, "release", "asf-junban.exe"), "cargo binary decoy\n");
+    writeFile(path.join(target, "release", "examples", "example.exe"), "example decoy\n");
+    writeFile(path.join(target, "release", "bundle", "nsis", "helper.exe"), "bundle decoy\n");
+    writeFile(
+      path.join(target, "release", "bundle", "nsis", `Junban_${VERSION}_x64-setup.nsis.zip`),
+      "legacy updater decoy\n",
+    );
+
+    const result = run([
+      "collect",
+      "--input",
+      target,
+      "--output",
+      output,
+      "--platform",
+      "windows-x86_64",
+      "--version",
+      VERSION,
+    ]);
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    expect(fs.readdirSync(output).sort()).toEqual([msi, `${msi}.sig`, nsis, `${nsis}.sig`].sort());
+  });
+
+  it("collects direct Linux updater payloads rather than legacy archives", () => {
+    const root = temporaryDirectory();
+    const target = path.join(root, "target");
+    const output = path.join(root, "output");
+    const expected = [
+      [`appimage`, `Junban_${VERSION}_amd64.AppImage`],
+      [`deb`, `Junban_${VERSION}_amd64.deb`],
+      [`rpm`, `Junban-${VERSION}-1.x86_64.rpm`],
+    ];
+    for (const [bundle, name] of expected) {
+      writeSignedArtifact(path.join(target, "release", "bundle", bundle), name);
+      writeSignedArtifact(path.join(target, "release", "bundle", bundle), `${name}.tar.gz`);
+    }
+
+    const result = run([
+      "collect",
+      "--input",
+      target,
+      "--output",
+      output,
+      "--platform",
+      "linux-x86_64",
+      "--version",
+      VERSION,
+    ]);
+    expect(result.status).toBe(0);
+    expect(fs.readdirSync(output).sort()).toEqual(
+      expected.flatMap(([, name]) => [name, `${name}.sig`]).sort(),
+    );
+  });
+
+  it("collects and architecture-labels actual macOS updater archives", () => {
+    const root = temporaryDirectory();
+    const target = path.join(root, "target");
+    const output = path.join(root, "output");
+    const bundle = path.join(target, "aarch64-apple-darwin", "release", "bundle");
+    writeFile(path.join(bundle, "dmg", `Junban_${VERSION}_aarch64.dmg`));
+    writeSignedArtifact(path.join(bundle, "macos"), "Junban.app.tar.gz");
+
+    const result = run([
+      "collect",
+      "--input",
+      target,
+      "--output",
+      output,
+      "--platform",
+      "macos-aarch64",
+      "--version",
+      VERSION,
+    ]);
+    expect(result.status).toBe(0);
+    expect(fs.readdirSync(output).sort()).toEqual(
+      [
+        `Junban_${VERSION}_aarch64.dmg`,
+        `Junban_${VERSION}_aarch64.app.tar.gz`,
+        `Junban_${VERSION}_aarch64.app.tar.gz.sig`,
+      ].sort(),
+    );
+  });
+});
+
 describe("release asset staging", () => {
-  it("generates deterministic checksums and complete updater metadata", () => {
+  it("generates deterministic checksums and only real static Tauri updater targets", () => {
     const root = temporaryDirectory();
     const input = path.join(root, "input");
     const outputA = path.join(root, "output-a");
     const outputB = path.join(root, "output-b");
     const notes = path.join(root, "notes.md");
-    writeFixture(input);
+    writeStageFixture(input);
     fs.writeFileSync(notes, "Release notes\n");
-    const options = [
-      "--input",
-      input,
-      "--repository",
-      "Artificial-Source/Junban",
-      "--tag",
-      "v1.2.3",
-      "--version",
-      "1.2.3",
-      "--pub-date",
-      "2026-07-12T00:00:00Z",
-      "--notes-file",
-      notes,
-    ];
 
-    const first = run(["stage", ...options, "--output", outputA]);
-    const second = run(["stage", ...options, "--output", outputB]);
+    const first = stage(input, outputA, notes);
+    const second = stage(input, outputB, notes);
     expect(first.stderr).toBe("");
     expect(first.status).toBe(0);
     expect(second.status).toBe(0);
@@ -102,9 +219,34 @@ describe("release asset staging", () => {
     );
 
     const latest = JSON.parse(fs.readFileSync(path.join(outputA, "latest.json"), "utf8"));
-    expect(Object.keys(latest.platforms)).toHaveLength(11);
-    expect(latest.platforms["windows-x86_64"].url).toContain(".msi.zip");
+    expect(Object.keys(latest.platforms).sort()).toEqual([
+      "darwin-aarch64",
+      "darwin-x86_64",
+      "linux-x86_64",
+      "windows-x86_64",
+    ]);
+    expect(latest.platforms["linux-x86_64"].url).toContain(".AppImage");
+    expect(latest.platforms["windows-x86_64"].url).toContain(".msi");
+    expect(latest.platforms["windows-x86_64"].url).not.toContain(".zip");
+    expect(latest.platforms["windows-x86_64"].signature).toBe(
+      fs.readFileSync(path.join(outputA, `Junban_${VERSION}_x64_en-US.msi.sig`), "utf8").trim(),
+    );
     expect(run(["verify", "--directory", outputA]).status).toBe(0);
+  });
+
+  it("rejects legacy v1-compatible updater archives in place of direct v2 artifacts", () => {
+    const root = temporaryDirectory();
+    const input = path.join(root, "input");
+    const output = path.join(root, "output");
+    const notes = path.join(root, "notes.md");
+    writeStageFixture(input);
+    fs.writeFileSync(notes, "Release notes\n");
+    fs.rmSync(path.join(input, `Junban_${VERSION}_x64_en-US.msi.sig`));
+    writeSignedArtifact(input, `Junban_${VERSION}_x64_en-US.msi.zip`);
+
+    const result = stage(input, output, notes);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Updater metadata is missing platforms: windows-x86_64");
   });
 
   it("rejects an artifact changed after checksums were generated", () => {
@@ -112,30 +254,32 @@ describe("release asset staging", () => {
     const input = path.join(root, "input");
     const output = path.join(root, "output");
     const notes = path.join(root, "notes.md");
-    writeFixture(input);
+    writeStageFixture(input);
     fs.writeFileSync(notes, "Release notes\n");
-    expect(
-      run([
-        "stage",
-        "--input",
-        input,
-        "--output",
-        output,
-        "--repository",
-        "Artificial-Source/Junban",
-        "--tag",
-        "v1.2.3",
-        "--version",
-        "1.2.3",
-        "--pub-date",
-        "2026-07-12T00:00:00Z",
-        "--notes-file",
-        notes,
-      ]).status,
-    ).toBe(0);
+    expect(stage(input, output, notes).status).toBe(0);
     fs.appendFileSync(path.join(output, "junban-cli.tgz"), "tampered");
     const result = run(["verify", "--directory", output]);
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("Checksum mismatch: junban-cli.tgz");
+  });
+
+  it("detects binary and checksum replacement against the immutable candidate", () => {
+    const root = temporaryDirectory();
+    const input = path.join(root, "input");
+    const candidate = path.join(root, "candidate");
+    const mutableDraft = path.join(root, "mutable-draft");
+    const notes = path.join(root, "notes.md");
+    writeStageFixture(input);
+    fs.writeFileSync(notes, "Release notes\n");
+    expect(stage(input, candidate, notes).status).toBe(0);
+    fs.cpSync(candidate, mutableDraft, { recursive: true });
+
+    fs.writeFileSync(path.join(mutableDraft, "junban-cli.tgz"), "collaborator replacement\n");
+    rewriteChecksum(mutableDraft, "junban-cli.tgz");
+    expect(run(["verify", "--directory", mutableDraft]).status).toBe(0);
+
+    const result = run(["compare", "--expected", candidate, "--actual", mutableDraft]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Release bytes differ from immutable candidate");
   });
 });

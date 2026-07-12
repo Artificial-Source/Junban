@@ -3,30 +3,13 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-const REQUIRED_ASSETS = [
-  ["junban-cli.tgz", (name) => name === "junban-cli.tgz"],
-  ["Linux AppImage", (name) => /\.AppImage$/i.test(name)],
-  ["Linux Debian package", (name) => /_amd64\.deb$/i.test(name)],
-  ["Linux RPM package", (name) => /\.rpm$/i.test(name)],
-  ["macOS Apple Silicon DMG", (name) => /_aarch64\.dmg$/i.test(name)],
-  ["macOS Intel DMG", (name) => /_x64\.dmg$/i.test(name)],
-  ["macOS Apple Silicon updater", (name) => /_aarch64\.app\.tar\.gz$/i.test(name)],
-  ["macOS Intel updater", (name) => /_x64\.app\.tar\.gz$/i.test(name)],
-  ["Windows MSI", (name) => /_x64.*\.msi$/i.test(name)],
-  ["Windows NSIS installer", (name) => /_x64-setup\.exe$/i.test(name)],
-];
-const REQUIRED_UPDATER_PLATFORMS = [
+const PRODUCT_NAME = "Junban";
+const RELEASE_REPOSITORY = "Artificial-Source/Junban";
+const STATIC_UPDATER_PLATFORMS = [
   "darwin-aarch64",
-  "darwin-aarch64-app",
   "darwin-x86_64",
-  "darwin-x86_64-app",
   "linux-x86_64",
-  "linux-x86_64-appimage",
-  "linux-x86_64-deb",
-  "linux-x86_64-rpm",
   "windows-x86_64",
-  "windows-x86_64-msi",
-  "windows-x86_64-nsis",
 ];
 
 function fail(message) {
@@ -49,42 +32,150 @@ function parseArgs(args) {
   return parsed;
 }
 
+function required(args, name) {
+  if (!args[name]) fail(`Missing --${name}`);
+  return path.resolve(args[name]);
+}
+
+function requiredValue(args, name) {
+  if (!args[name]) fail(`Missing --${name}`);
+  return args[name];
+}
+
+function validateVersion(version) {
+  if (!/^\d+\.\d+\.\d+$/.test(version)) fail(`Version must have the form X.Y.Z: ${version}`);
+  return version;
+}
+
+function releaseAssetNames(version) {
+  validateVersion(version);
+  const updaterArtifacts = [
+    `${PRODUCT_NAME}_${version}_amd64.AppImage`,
+    `${PRODUCT_NAME}_${version}_amd64.deb`,
+    `${PRODUCT_NAME}-${version}-1.x86_64.rpm`,
+    `${PRODUCT_NAME}_${version}_aarch64.app.tar.gz`,
+    `${PRODUCT_NAME}_${version}_x64.app.tar.gz`,
+    `${PRODUCT_NAME}_${version}_x64_en-US.msi`,
+    `${PRODUCT_NAME}_${version}_x64-setup.exe`,
+  ];
+  return [
+    ...updaterArtifacts,
+    ...updaterArtifacts.map((name) => `${name}.sig`),
+    `${PRODUCT_NAME}_${version}_aarch64.dmg`,
+    `${PRODUCT_NAME}_${version}_x64.dmg`,
+    "junban-cli.tgz",
+    "junban.spdx.json",
+    "latest.json",
+    "SHA256SUMS",
+  ].sort((a, b) => Buffer.from(a).compare(Buffer.from(b)));
+}
+
+function collectionSpec(input, platform, version) {
+  const root = (...segments) => path.join(input, ...segments);
+  const item = (source, name = path.basename(source)) => ({ source, name });
+
+  if (platform === "linux-x86_64") {
+    const appImage = `${PRODUCT_NAME}_${version}_amd64.AppImage`;
+    const deb = `${PRODUCT_NAME}_${version}_amd64.deb`;
+    const rpm = `${PRODUCT_NAME}-${version}-1.x86_64.rpm`;
+    return [
+      item(root("release", "bundle", "appimage", appImage)),
+      item(root("release", "bundle", "appimage", `${appImage}.sig`)),
+      item(root("release", "bundle", "deb", deb)),
+      item(root("release", "bundle", "deb", `${deb}.sig`)),
+      item(root("release", "bundle", "rpm", rpm)),
+      item(root("release", "bundle", "rpm", `${rpm}.sig`)),
+    ];
+  }
+
+  if (platform === "windows-x86_64") {
+    const msi = `${PRODUCT_NAME}_${version}_x64_en-US.msi`;
+    const nsis = `${PRODUCT_NAME}_${version}_x64-setup.exe`;
+    return [
+      item(root("release", "bundle", "msi", msi)),
+      item(root("release", "bundle", "msi", `${msi}.sig`)),
+      item(root("release", "bundle", "nsis", nsis)),
+      item(root("release", "bundle", "nsis", `${nsis}.sig`)),
+    ];
+  }
+
+  const mac = {
+    "macos-aarch64": { triple: "aarch64-apple-darwin", arch: "aarch64" },
+    "macos-x86_64": { triple: "x86_64-apple-darwin", arch: "x64" },
+  }[platform];
+  if (mac) {
+    const bundle = root(mac.triple, "release", "bundle");
+    const updaterSource = path.join(bundle, "macos", `${PRODUCT_NAME}.app.tar.gz`);
+    const updaterName = `${PRODUCT_NAME}_${version}_${mac.arch}.app.tar.gz`;
+    return [
+      item(path.join(bundle, "dmg", `${PRODUCT_NAME}_${version}_${mac.arch}.dmg`)),
+      item(updaterSource, updaterName),
+      item(`${updaterSource}.sig`, `${updaterName}.sig`),
+    ];
+  }
+
+  fail(`Unsupported release platform: ${platform}`);
+}
+
+function assertRegularFile(file, label = file) {
+  let stat;
+  try {
+    stat = fs.lstatSync(file);
+  } catch {
+    fail(`Required file does not exist: ${label}`);
+  }
+  if (!stat.isFile() || stat.isSymbolicLink())
+    fail(`Required path is not a regular file: ${label}`);
+}
+
 function filesRecursively(directory) {
   if (!fs.existsSync(directory)) fail(`Directory does not exist: ${directory}`);
   return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const item = path.join(directory, entry.name);
-    return entry.isDirectory() ? filesRecursively(item) : [item];
+    if (entry.isSymbolicLink()) fail(`Symbolic links are not allowed in release input: ${item}`);
+    if (entry.isDirectory()) return filesRecursively(item);
+    if (!entry.isFile()) fail(`Non-regular release input is not allowed: ${item}`);
+    return [item];
   });
 }
 
-function isDesktopOrUpdater(name) {
-  return (
-    /\.(?:AppImage|deb|rpm|dmg|msi|exe)$/i.test(name) ||
-    /(?:\.AppImage|\.deb|\.rpm|\.app)\.tar\.gz(?:\.sig)?$/i.test(name) ||
-    /\.(?:msi|nsis)\.zip(?:\.sig)?$/i.test(name)
-  );
-}
-
-function copyFlat(sourceFiles, outputDirectory) {
+function copyFlat(items, outputDirectory) {
   fs.mkdirSync(outputDirectory, { recursive: true });
   const seen = new Map();
-  for (const source of sourceFiles.sort()) {
-    const name = path.basename(source);
-    const existing = seen.get(name);
-    if (existing) fail(`Duplicate release asset basename ${name}: ${existing} and ${source}`);
-    seen.set(name, source);
-    fs.copyFileSync(source, path.join(outputDirectory, name));
+  for (const item of items.sort((a, b) => a.name.localeCompare(b.name))) {
+    assertRegularFile(item.source);
+    const existing = seen.get(item.name);
+    if (existing)
+      fail(`Duplicate release asset basename ${item.name}: ${existing} and ${item.source}`);
+    seen.set(item.name, item.source);
+    fs.copyFileSync(item.source, path.join(outputDirectory, item.name));
   }
 }
 
+function isStagedInput(name) {
+  return (
+    /^Junban_\d+\.\d+\.\d+_amd64\.(?:AppImage|deb)(?:\.sig)?$/.test(name) ||
+    /^Junban-\d+\.\d+\.\d+-1\.x86_64\.rpm(?:\.sig)?$/.test(name) ||
+    /^Junban_\d+\.\d+\.\d+_(?:aarch64|x64)\.dmg$/.test(name) ||
+    /^Junban_\d+\.\d+\.\d+_(?:aarch64|x64)\.app\.tar\.gz(?:\.sig)?$/.test(name) ||
+    /^Junban_\d+\.\d+\.\d+_x64_en-US\.msi(?:\.sig)?$/.test(name) ||
+    /^Junban_\d+\.\d+\.\d+_x64-setup\.exe(?:\.sig)?$/.test(name) ||
+    name === "junban-cli.tgz" ||
+    name === "junban.spdx.json"
+  );
+}
+
 function updaterCoordinates(signatureName) {
-  if (/_aarch64\.app\.tar\.gz\.sig$/i.test(signatureName)) return ["darwin", "aarch64", "app"];
-  if (/_x64\.app\.tar\.gz\.sig$/i.test(signatureName)) return ["darwin", "x86_64", "app"];
-  if (/\.AppImage\.tar\.gz\.sig$/i.test(signatureName)) return ["linux", "x86_64", "appimage"];
-  if (/\.deb\.tar\.gz\.sig$/i.test(signatureName)) return ["linux", "x86_64", "deb"];
-  if (/\.rpm\.tar\.gz\.sig$/i.test(signatureName)) return ["linux", "x86_64", "rpm"];
-  if (/\.msi\.zip\.sig$/i.test(signatureName)) return ["windows", "x86_64", "msi"];
-  if (/\.nsis\.zip\.sig$/i.test(signatureName)) return ["windows", "x86_64", "nsis"];
+  const matchers = [
+    [/^Junban_(\d+\.\d+\.\d+)_aarch64\.app\.tar\.gz\.sig$/, "darwin-aarch64"],
+    [/^Junban_(\d+\.\d+\.\d+)_x64\.app\.tar\.gz\.sig$/, "darwin-x86_64"],
+    [/^Junban_(\d+\.\d+\.\d+)_amd64\.AppImage\.sig$/, "linux-x86_64"],
+    [/^Junban_(\d+\.\d+\.\d+)_x64_en-US\.msi\.sig$/, "windows-x86_64"],
+  ];
+  for (const [pattern, platform] of matchers) {
+    const match = signatureName.match(pattern);
+    if (match) return { platform, version: match[1] };
+  }
   return null;
 }
 
@@ -110,37 +201,29 @@ function validateSbom(file) {
 }
 
 function generateUpdaterJson(directory, { repository, tag, version, notes, pubDate }) {
+  if (repository !== RELEASE_REPOSITORY) fail(`Release repository must be ${RELEASE_REPOSITORY}`);
+  if (tag !== `v${version}`) fail(`Release tag must be v${version}`);
   const names = fs.readdirSync(directory).sort();
   const entries = new Map();
   for (const signatureName of names.filter((name) => name.endsWith(".sig"))) {
     const coordinates = updaterCoordinates(signatureName);
     if (!coordinates) continue;
+    if (coordinates.version !== version)
+      fail(`Updater signature version mismatch: ${signatureName}`);
     const artifactName = signatureName.slice(0, -4);
     if (!names.includes(artifactName)) fail(`Updater signature has no artifact: ${signatureName}`);
-    const [os, arch, bundle] = coordinates;
-    const value = {
-      signature: fs.readFileSync(path.join(directory, signatureName), "utf8").trim(),
+    const signature = fs.readFileSync(path.join(directory, signatureName), "utf8").trim();
+    if (!signature) fail(`Updater signature is empty: ${signatureName}`);
+    entries.set(coordinates.platform, {
+      signature,
       url: `https://github.com/${repository}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(artifactName)}`,
-    };
-    if (!value.signature) fail(`Updater signature is empty: ${signatureName}`);
-    entries.set(`${os}-${arch}-${bundle}`, value);
+    });
   }
 
-  for (const [osArch, preferredBundle] of [
-    ["darwin-aarch64", "app"],
-    ["darwin-x86_64", "app"],
-    ["linux-x86_64", "appimage"],
-    ["windows-x86_64", "msi"],
-  ]) {
-    const value = entries.get(`${osArch}-${preferredBundle}`);
-    if (value) entries.set(osArch, value);
-  }
-
-  const missing = REQUIRED_UPDATER_PLATFORMS.filter((key) => !entries.has(key));
+  const missing = STATIC_UPDATER_PLATFORMS.filter((key) => !entries.has(key));
   if (missing.length > 0) fail(`Updater metadata is missing platforms: ${missing.join(", ")}`);
-
   const platforms = Object.fromEntries(
-    REQUIRED_UPDATER_PLATFORMS.map((key) => [key, entries.get(key)]),
+    STATIC_UPDATER_PLATFORMS.map((key) => [key, entries.get(key)]),
   );
   const latest = { version, notes, pub_date: pubDate, platforms };
   fs.writeFileSync(path.join(directory, "latest.json"), `${JSON.stringify(latest, null, 2)}\n`);
@@ -150,46 +233,91 @@ function checksum(file) {
   return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 }
 
-function writeChecksums(directory) {
-  const names = fs
+function flatFiles(directory) {
+  if (!fs.existsSync(directory)) fail(`Directory does not exist: ${directory}`);
+  return fs
     .readdirSync(directory, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name !== "SHA256SUMS")
-    .map((entry) => entry.name)
+    .map((entry) => {
+      const file = path.join(directory, entry.name);
+      if (!entry.isFile() || entry.isSymbolicLink())
+        fail(`Release directories must contain only regular files: ${file}`);
+      return entry.name;
+    })
     .sort((a, b) => Buffer.from(a).compare(Buffer.from(b)));
+}
+
+function writeChecksums(directory) {
+  const names = flatFiles(directory).filter((name) => name !== "SHA256SUMS");
   const content = names
     .map((name) => `${checksum(path.join(directory, name))}  ${name}\n`)
     .join("");
   fs.writeFileSync(path.join(directory, "SHA256SUMS"), content);
 }
 
+function validateUpdaterMetadata(directory, names, latest) {
+  const platformKeys = Object.keys(latest.platforms ?? {}).sort();
+  if (
+    platformKeys.length !== STATIC_UPDATER_PLATFORMS.length ||
+    STATIC_UPDATER_PLATFORMS.some((platform, index) => platformKeys[index] !== platform)
+  ) {
+    fail(
+      `latest.json must contain exactly these platforms: ${STATIC_UPDATER_PLATFORMS.join(", ")}`,
+    );
+  }
+  if (latest.pub_date && Number.isNaN(Date.parse(latest.pub_date)))
+    fail("latest.json pub_date must be an RFC 3339 date");
+
+  for (const platform of STATIC_UPDATER_PLATFORMS) {
+    const entry = latest.platforms[platform];
+    if (typeof entry?.url !== "string" || typeof entry?.signature !== "string")
+      fail(`latest.json is missing platform data: ${platform}`);
+    let url;
+    try {
+      url = new URL(entry.url);
+    } catch {
+      fail(`latest.json has an invalid URL for ${platform}`);
+    }
+    const expectedPrefix = `/${RELEASE_REPOSITORY}/releases/download/v${latest.version}/`;
+    if (url.origin !== "https://github.com" || !url.pathname.startsWith(expectedPrefix))
+      fail(`latest.json has an unexpected release URL for ${platform}`);
+    const assetName = decodeURIComponent(url.pathname.slice(expectedPrefix.length));
+    if (!assetName || assetName.includes("/") || !names.includes(assetName))
+      fail(`latest.json references missing asset: ${assetName || entry.url}`);
+    const signatureName = `${assetName}.sig`;
+    if (!names.includes(signatureName))
+      fail(`latest.json updater has no signature file: ${assetName}`);
+    const signature = fs.readFileSync(path.join(directory, signatureName), "utf8").trim();
+    if (!signature || entry.signature !== signature)
+      fail(`latest.json signature does not match ${signatureName}`);
+  }
+}
+
 function validateRelease(directory) {
-  const names = fs
-    .readdirSync(directory, { withFileTypes: true })
-    .filter((entry) => entry.isFile())
-    .map((entry) => entry.name)
-    .sort();
+  const names = flatFiles(directory);
   const stale = names.find((name) => /saydo|docket/i.test(name));
   if (stale) fail(`Release asset contains stale branding: ${stale}`);
-  const missingAssets = REQUIRED_ASSETS.filter(([, matches]) => !names.some(matches)).map(
-    ([label]) => label,
-  );
-  for (const required of ["latest.json", "junban.spdx.json", "SHA256SUMS"]) {
-    if (!names.includes(required)) missingAssets.push(required);
+
+  let latest;
+  try {
+    latest = JSON.parse(fs.readFileSync(path.join(directory, "latest.json"), "utf8"));
+  } catch (error) {
+    fail(`latest.json is not valid JSON: ${error.message}`);
   }
-  if (missingAssets.length > 0)
-    fail(`Release is missing required assets: ${missingAssets.join(", ")}`);
+  const version = validateVersion(latest.version ?? "");
+  const expectedNames = releaseAssetNames(version);
+  const missing = expectedNames.filter((name) => !names.includes(name));
+  const unexpected = names.filter((name) => !expectedNames.includes(name));
+  if (missing.length > 0) fail(`Release is missing required assets: ${missing.join(", ")}`);
+  if (unexpected.length > 0) fail(`Release contains unexpected assets: ${unexpected.join(", ")}`);
 
   validateSbom(path.join(directory, "junban.spdx.json"));
-  const latest = JSON.parse(fs.readFileSync(path.join(directory, "latest.json"), "utf8"));
-  const missingPlatforms = REQUIRED_UPDATER_PLATFORMS.filter(
-    (platform) => !latest.platforms?.[platform]?.url || !latest.platforms?.[platform]?.signature,
-  );
-  if (missingPlatforms.length > 0)
-    fail(`latest.json is missing platforms: ${missingPlatforms.join(", ")}`);
-  for (const entry of Object.values(latest.platforms)) {
-    const assetName = decodeURIComponent(new URL(entry.url).pathname.split("/").pop());
-    if (!names.includes(assetName)) fail(`latest.json references missing asset: ${assetName}`);
+  for (const signatureName of names.filter((name) => name.endsWith(".sig"))) {
+    const artifactName = signatureName.slice(0, -4);
+    if (!names.includes(artifactName)) fail(`Updater signature has no artifact: ${signatureName}`);
+    if (!fs.readFileSync(path.join(directory, signatureName), "utf8").trim())
+      fail(`Updater signature is empty: ${signatureName}`);
   }
+  validateUpdaterMetadata(directory, names, latest);
 
   const sumLines = fs
     .readFileSync(path.join(directory, "SHA256SUMS"), "utf8")
@@ -199,25 +327,42 @@ function validateRelease(directory) {
   for (const line of sumLines) {
     const match = line.match(/^([0-9a-f]{64})  (.+)$/);
     if (!match) fail(`Malformed SHA256SUMS line: ${line}`);
+    if (sums.has(match[2])) fail(`Duplicate SHA256SUMS entry: ${match[2]}`);
     sums.set(match[2], match[1]);
   }
-  const expectedNames = names.filter((name) => name !== "SHA256SUMS");
-  if (sums.size !== expectedNames.length || expectedNames.some((name) => !sums.has(name))) {
+  const checksummedNames = names.filter((name) => name !== "SHA256SUMS");
+  if (
+    sumLines.length !== checksummedNames.length ||
+    sums.size !== checksummedNames.length ||
+    checksummedNames.some((name) => !sums.has(name))
+  ) {
     fail("SHA256SUMS does not cover every release asset exactly once");
   }
-  for (const name of expectedNames) {
+  for (const name of checksummedNames) {
     if (checksum(path.join(directory, name)) !== sums.get(name)) fail(`Checksum mismatch: ${name}`);
   }
-  return {
-    assets: names.length,
-    checksums: sums.size,
-    platforms: REQUIRED_UPDATER_PLATFORMS.length,
-  };
+  return { assets: names.length, checksums: sums.size, platforms: STATIC_UPDATER_PLATFORMS.length };
 }
 
-function required(args, name) {
-  if (!args[name]) fail(`Missing --${name}`);
-  return path.resolve(args[name]);
+function compareDirectories(expectedDirectory, actualDirectory) {
+  const expectedNames = flatFiles(expectedDirectory);
+  const actualNames = flatFiles(actualDirectory);
+  if (
+    expectedNames.length !== actualNames.length ||
+    expectedNames.some((name, index) => name !== actualNames[index])
+  ) {
+    const missing = expectedNames.filter((name) => !actualNames.includes(name));
+    const unexpected = actualNames.filter((name) => !expectedNames.includes(name));
+    fail(
+      `Release file set differs from immutable candidate (missing: ${missing.join(", ") || "none"}; unexpected: ${unexpected.join(", ") || "none"})`,
+    );
+  }
+  for (const name of expectedNames) {
+    const expected = fs.readFileSync(path.join(expectedDirectory, name));
+    const actual = fs.readFileSync(path.join(actualDirectory, name));
+    if (!expected.equals(actual)) fail(`Release bytes differ from immutable candidate: ${name}`);
+  }
+  return expectedNames.length;
 }
 
 function run() {
@@ -226,32 +371,31 @@ function run() {
   if (command === "collect") {
     const input = required(args, "input");
     const output = required(args, "output");
-    const assets = filesRecursively(input).filter((file) =>
-      isDesktopOrUpdater(path.basename(file)),
-    );
-    if (assets.length === 0) fail(`No desktop or updater artifacts found under ${input}`);
+    const platform = requiredValue(args, "platform");
+    const version = validateVersion(requiredValue(args, "version"));
+    const assets = collectionSpec(input, platform, version);
+    for (const asset of assets) assertRegularFile(asset.source);
     fs.rmSync(output, { recursive: true, force: true });
     copyFlat(assets, output);
-    console.log(`Collected ${assets.length} desktop/updater artifacts.`);
+    console.log(`Collected ${assets.length} ${platform} desktop/updater artifacts.`);
     return;
   }
   if (command === "stage") {
     const input = required(args, "input");
     const output = required(args, "output");
-    for (const value of ["repository", "tag", "version", "pub-date", "notes-file"]) {
-      if (!args[value]) fail(`Missing --${value}`);
-    }
-    const selected = filesRecursively(input).filter((file) => {
-      const name = path.basename(file);
-      return isDesktopOrUpdater(name) || name === "junban-cli.tgz" || name === "junban.spdx.json";
-    });
+    for (const value of ["repository", "tag", "version", "pub-date", "notes-file"])
+      requiredValue(args, value);
+    const version = validateVersion(args.version);
+    const selected = filesRecursively(input)
+      .filter((file) => isStagedInput(path.basename(file)))
+      .map((source) => ({ source, name: path.basename(source) }));
     fs.rmSync(output, { recursive: true, force: true });
     copyFlat(selected, output);
     validateSbom(path.join(output, "junban.spdx.json"));
     generateUpdaterJson(output, {
       repository: args.repository,
       tag: args.tag,
-      version: args.version,
+      version,
       notes: fs.readFileSync(path.resolve(args["notes-file"]), "utf8").trim(),
       pubDate: args["pub-date"],
     });
@@ -269,7 +413,12 @@ function run() {
     );
     return;
   }
-  fail("Usage: release-assets.mjs <collect|stage|verify> [options]");
+  if (command === "compare") {
+    const files = compareDirectories(required(args, "expected"), required(args, "actual"));
+    console.log(`Matched ${files} files byte-for-byte to the immutable release candidate.`);
+    return;
+  }
+  fail("Usage: release-assets.mjs <collect|stage|verify|compare> [options]");
 }
 
 try {

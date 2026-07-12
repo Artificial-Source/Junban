@@ -16,7 +16,11 @@ for (const name of workflowFiles) {
 
   for (const [index, line] of lines.entries()) {
     const action = line.match(/^\s*-?\s*uses:\s*([^\s#]+)(?:\s+#\s*(.+))?\s*$/);
-    if (action && !action[1].startsWith("./") && !action[1].startsWith("docker://")) {
+    if (action && action[1].startsWith("docker://")) {
+      if (!/@sha256:[0-9a-f]{64}$/.test(action[1])) {
+        failures.push(`${name}:${index + 1}: Docker action is not pinned to a sha256 digest`);
+      }
+    } else if (action && !action[1].startsWith("./")) {
       const at = action[1].lastIndexOf("@");
       const ref = at === -1 ? "" : action[1].slice(at + 1);
       if (!/^[0-9a-f]{40}$/.test(ref)) {
@@ -50,6 +54,66 @@ for (const name of workflowFiles) {
     if (syftVersion && !/^v\d+\.\d+\.\d+$/.test(syftVersion[1])) {
       failures.push(`${name}:${index + 1}: Syft must use an exact release version`);
     }
+  }
+}
+
+const releaseWorkflow = fs.readFileSync(path.join(workflowDir, "release.yml"), "utf8");
+for (const [fragment, minimum, message] of [
+  [
+    "environment: release-signing",
+    1,
+    "desktop signing jobs must use the protected release-signing environment",
+  ],
+  [
+    "environment: release-staging",
+    1,
+    "draft staging must use the protected release-staging environment",
+  ],
+  [
+    "name: production-release",
+    1,
+    "publication must use the protected production-release environment",
+  ],
+  [
+    "artifact-ids: ${{ needs.assemble-release.outputs.candidate_artifact_id }}",
+    2,
+    "staging and publication must download the immutable candidate by artifact ID",
+  ],
+  [
+    "digest-mismatch: error",
+    2,
+    "candidate artifact digest mismatch must fail during staging and publication",
+  ],
+  ["release-assets.mjs compare", 2, "staging and publication must compare exact candidate bytes"],
+  ["gh attestation verify", 1, "publication must verify candidate provenance"],
+]) {
+  const count = releaseWorkflow.split(fragment).length - 1;
+  if (count < minimum) failures.push(`release.yml: ${message}`);
+}
+
+let inJobs = false;
+let currentJob = "";
+let currentJobUsesSigningEnvironment = false;
+for (const [index, line] of releaseWorkflow.split(/\r?\n/).entries()) {
+  if (line === "jobs:") {
+    inJobs = true;
+    continue;
+  }
+  const job = inJobs ? line.match(/^  ([a-zA-Z0-9_-]+):\s*$/) : null;
+  if (job) {
+    currentJob = job[1];
+    currentJobUsesSigningEnvironment = false;
+  }
+  if (/^    environment: release-signing\s*$/.test(line)) currentJobUsesSigningEnvironment = true;
+  if (line.includes("${{ secrets.") && currentJob !== "build-desktop") {
+    failures.push(
+      `release.yml:${index + 1}: secret reference is outside the protected desktop signing job`,
+    );
+  }
+  if (line.includes("${{ secrets.") && !currentJobUsesSigningEnvironment) {
+    failures.push(
+      `release.yml:${index + 1}: signing secret is referenced before a protected environment is declared`,
+    );
   }
 }
 

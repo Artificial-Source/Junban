@@ -61,7 +61,7 @@ The work is accepted only when all of the following are true:
 - [x] Complete independent architecture, security, frontend, tooling, and documentation reconnaissance.
 - [x] Obtain repository-owner confirmation, preserve Remote Server work in baseline commit `5f971c3`, seed `findings.md`, and characterize the 49 full-E2E failures.
 - [x] Milestone 1 — deterministic full E2E, packaged direct-runtime characterization, accessibility regression gate, and reviewed baseline fixes.
-- [ ] Milestone 2 — security, privacy, and release trust hardening.
+- [x] Milestone 2 — security, privacy, and release trust hardening.
 - [ ] Milestone 3 — runtime lifecycle, persistence, concurrency, and contract correctness.
 - [ ] Milestone 4 — durable reminders and native notifications.
 - [ ] Milestone 5 — frontend correctness, accessibility, and resilient UX.
@@ -79,6 +79,9 @@ The work is accepted only when all of the following are true:
 - Existing documentation is mature but some “9+” historical claims are not supported by current native notification and full-suite evidence.
 - Fresh frozen installation reconciled substantial local `node_modules` drift and again required rebuilding `better-sqlite3`; clean-install ABI diagnostics remain DX-001.
 - Executable `src/server.ts` process handlers have intermittently terminated combined Vitest workers even though separate projects and repeated standalone `pnpm check` pass. This is tracked as TEST-004 for the Milestone 3 app/process separation.
+- Milestone 2 branch-local validation missed several cross-boundary defects: legacy updater artifact assumptions, tag/draft mutability, signing secrets present during builds, PAX metadata bypasses, reverse-proxy bootstrap parity, and recovery paths that could discard or change data. Repeated integrated security, red-team, contract, database, and lead-review gates drove these to fail-closed designs.
+- POSIX privacy enforcement correctly rejected this checkout's group-writable ancestors. E2E now uses a private per-user temporary database through cross-platform Playwright environment injection instead of touching repository development data.
+- GitHub provides no atomic verify-and-publish draft API, and built-in write collaborators can edit releases. The workflow minimizes the final race to one protected step and blocks publication until immutable releases and release-access review are explicitly activated; complete elimination requires external GitHub authorization controls.
 
 ## Decision Log with alternatives compared
 
@@ -123,6 +126,18 @@ Rejected: broad React rewrites while the existing interaction benchmarks already
 Chosen: baseline Remote Server work is committed separately, and each integrated milestone receives a focused conventional commit only after its validation passes. Task Flow runtime artifacts stay ignored; the live ExecPlan, finding register, behavior docs, and tests are committed with their owning milestone.
 
 Rejected: one final monolithic commit or automatic commits of unvalidated agent branches. Both weaken rollback, review, and ownership evidence.
+
+### D8 — Require explicit network credentials
+
+Chosen: all protected standalone Hono and Vite-inline API paths require an explicit `API_TOKEN`; no HTTP request property is treated as proof that the caller is the local desktop user. Production Tauri remains local/direct, while Tauri development uses the explicit-token dev backend.
+
+Rejected: runtime-cookie bootstrap inferred from loopback socket, Host, Origin, or forwarding headers. A local reverse proxy can reproduce those properties, so the contract could not fail closed.
+
+### D9 — Build before protected post-build signing
+
+Chosen: compile and package without signing credentials, then expose updater/OS credentials only to protected, constrained post-build signer commands. Publication is byte-bound to an immutable Actions candidate and guarded by tag, checksum, attestation, immutable-release, and access-review checks.
+
+Rejected: running package installs, Vite, Cargo build scripts, or tag-controlled repository verifiers while signing or release-write authority is present.
 
 ## Outcomes & Retrospective
 
@@ -184,6 +199,10 @@ Milestone 2 exclusively owns auth/cookie/token/health-route behavior in `src/ser
 - Add checksums, SBOM, and GitHub provenance generation early enough that later release work builds on them.
 
 Exit: security and red-team reviewers find no unresolved material exploit path in the supported trust model.
+
+Completed evidence: explicit-token Hono/Vite auth with reverse-proxy and Host/CORS parity tests; Tauri production-local/dev-backend separation; exact restart-only process capability; SHA-256 plugin registry v2 with compressed/decompressed tar limits and unsafe-type rejection; HTTPS-only bounded remote registry fetch with DNS/private-IP/redirect defenses; typed non-200 install failures; private POSIX ownership/mode/ancestor enforcement; atomic cross-platform writes; authenticated/locked Markdown recovery with rollback poisoning and shared metadata preservation; legacy/support URL redaction; SHA-pinned Actions/toolchains; zero Rust vulnerabilities and an expiring per-advisory warning policy; secretless desktop builds followed by protected post-build signing; package-specific updater metadata; cryptographic updater-signature verification; checksums, SPDX SBOM, attestations, immutable candidate/tag/remote-asset binding, and guarded manual publication. Final integrated `pnpm check:ci` passed with 3,160 Vitest tests, four platform-safe skips, coverage, 17 E2E smoke tests, both audits, and the production build; Rust check/test/Clippy/fmt/audit and a clean CLI tarball install also passed. Full Playwright remained 199/199 with one worker and retries disabled after the auth transition.
+
+External activation retained under SUP-002/SUP-003/EXT-001: create and protect `release-signing`, `release-staging`, and `production-release`; enable immutable releases and protected immutable `v*` tags; set `IMMUTABLE_RELEASES_ENABLED=true` and `RELEASE_ACCESS_REVIEWED=true` only after restricting release mutation rights; add updater/Apple/Windows credentials; and execute real Windows/macOS/Linux signing/install/update verification. GitHub's non-atomic draft publication API is documented honestly rather than claimed solved in code.
 
 ### Milestone 3 — Runtime lifecycle, data integrity, and contracts
 

@@ -16,7 +16,7 @@ When you spawn into this repository:
 Junban is a local-first task manager with:
 
 - A React 19 + Tailwind 4 frontend in `src/ui/`
-- A Hono API server in `src/server.ts` and `src/api/`
+- A Hono API composed in `src/server-app.ts`, executed by `src/server.ts`, with routes in `src/api/`
 - A Vite inline API dev middleware in `vite-api-plugin.ts` and `vite-api-routes/`
 - Core business logic in `src/core/`
 - SQLite and Markdown storage backends behind `src/storage/interface.ts`
@@ -75,7 +75,8 @@ sources.json         Community plugin registry seed
 ## Entry Points
 
 - `src/main.ts`: Node entry that bootstraps services and loads plugins
-- `src/server.ts`: standalone Hono API server
+- `src/server-app.ts`: testable standalone Hono application composition
+- `src/server.ts`: standalone listen, signal, and fatal-process lifecycle
 - `src/bootstrap.ts`: Node service wiring
 - `src/bootstrap-web.ts`: web/Tauri browser-side service wiring with sql.js persistence
 - `src/bootstrap-web-ai-runtime.ts`: lazy browser AI runtime wiring

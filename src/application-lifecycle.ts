@@ -9,6 +9,11 @@ const DEFAULT_FLUSH_ATTEMPTS = 3;
 
 export type ApplicationShutdownAction = "quit" | "restart";
 
+/** Payload emitted by the native shell for tray/OS shutdown requests. */
+export interface ApplicationShutdownRequestPayload {
+  action: ApplicationShutdownAction;
+}
+
 type Unlisten = () => void;
 
 export interface ApplicationLifecycleOptions {
@@ -22,12 +27,22 @@ export interface ApplicationLifecycleOptions {
   ) => Promise<Unlisten>;
   completeNativeShutdown?: (action: ApplicationShutdownAction) => Promise<void>;
   cancelNativeShutdown?: () => Promise<void>;
+  /** Reversible shell/runtime teardown that must finish before the final flush. */
+  prepareShutdown?: (action: ApplicationShutdownAction) => Promise<void>;
+  /** Restores mutation/transition acceptance when preparation or acknowledgment fails. */
+  cancelShutdownPreparation?: (action: ApplicationShutdownAction) => void | Promise<void>;
 }
 
 export interface ApplicationLifecycleOwner {
   start: () => Promise<void>;
   markDirty: () => void;
   flush: () => Promise<void>;
+  /** Block ordinary mutations without closing the persistence resource. */
+  quiesce: () => void;
+  /** Resume ordinary mutations after a canceled reversible shutdown. */
+  resume: () => void;
+  /** Allow one synchronous unload-owned persistence mutation while quiesced. */
+  runCleanupMutation: <T>(operation: () => T) => T;
   dispose: () => Promise<void>;
   requestShutdown: (action: ApplicationShutdownAction) => Promise<void>;
 }
@@ -50,6 +65,14 @@ function reportLifecycleFailure(message: string, error: unknown): void {
   }
 }
 
+export function parseApplicationShutdownRequest(
+  payload: unknown,
+): ApplicationShutdownRequestPayload | null {
+  if (!payload || typeof payload !== "object") return null;
+  const action = (payload as { action?: unknown }).action;
+  return action === "quit" || action === "restart" ? { action } : null;
+}
+
 async function createDefaultNativeBridge(): Promise<
   Pick<
     Required<ApplicationLifecycleOptions>,
@@ -63,10 +86,24 @@ async function createDefaultNativeBridge(): Promise<
 
   return {
     listenForNativeShutdown: async (handler) => {
-      const unlisten = await listen<{ action: ApplicationShutdownAction }>(
+      const unlisten = await listen<ApplicationShutdownRequestPayload>(
         NATIVE_SHUTDOWN_EVENT,
         (event) => {
-          handler(event.payload.action);
+          const payload = parseApplicationShutdownRequest(event.payload);
+          if (payload) {
+            handler(payload.action);
+            return;
+          }
+
+          reportLifecycleFailure(
+            "Junban received an invalid native shutdown request",
+            new Error("Expected an object payload with action 'quit' or 'restart'"),
+          );
+          void invoke("cancel_shutdown").catch((error: unknown) => {
+            logger.error("Failed to cancel invalid native shutdown request", {
+              error: String(error),
+            });
+          });
         },
       );
       // Re-emit a native request that arrived during renderer bootstrap.
@@ -91,6 +128,7 @@ export function createApplicationLifecycle(
   let stopped = false;
   let disposing = false;
   let quiescing = false;
+  let cleanupMutationDepth = 0;
   let started: Promise<void> | null = null;
   let disposePending: Promise<void> | null = null;
   let shutdownPending: Promise<void> | null = null;
@@ -119,7 +157,7 @@ export function createApplicationLifecycle(
   };
 
   const armTimer = (reset = false): void => {
-    if (stopped || disposing) return;
+    if (stopped || disposing || quiescing) return;
     if (reset) cancelTimer();
     timer ??= setTimeout(() => {
       timer = undefined;
@@ -171,18 +209,28 @@ export function createApplicationLifecycle(
     quiescing = true;
     shutdownPending = (async () => {
       try {
+        await options.prepareShutdown?.(action);
+        // Preparation may unload plugins and persist their final state. This is
+        // deliberately the last durability boundary before native acknowledgment.
         await flush();
         if (!nativeBridge) {
           throw new Error("Native shutdown bridge is not available");
         }
         await nativeBridge.completeNativeShutdown(action);
       } catch (error) {
+        try {
+          await options.cancelShutdownPreparation?.(action);
+        } catch (cancelPreparationError) {
+          logger.error("Failed to restore runtime after canceled shutdown preparation", {
+            error: String(cancelPreparationError),
+          });
+        }
         quiescing = false;
         armTimer();
         reportLifecycleFailure(
           action === "restart"
-            ? "Junban could not safely restart because data could not be saved"
-            : "Junban could not safely quit because data could not be saved",
+            ? "Junban could not safely restart because shutdown preparation failed"
+            : "Junban could not safely quit because shutdown preparation failed",
           error,
         );
         await nativeBridge?.cancelNativeShutdown().catch((cancelError: unknown) => {
@@ -270,13 +318,31 @@ export function createApplicationLifecycle(
   return {
     start,
     markDirty: () => {
-      if (stopped || quiescing) {
+      if (stopped || (quiescing && cleanupMutationDepth === 0)) {
         throw new Error("The application runtime is shutting down and cannot accept mutations");
       }
       dirtyRevision += 1;
       armTimer(true);
     },
     flush,
+    quiesce: () => {
+      if (stopped) throw new Error("Cannot quiesce a disposed application runtime");
+      quiescing = true;
+      cancelTimer();
+    },
+    resume: () => {
+      if (stopped) return;
+      quiescing = false;
+      armTimer();
+    },
+    runCleanupMutation: <T>(operation: () => T): T => {
+      cleanupMutationDepth += 1;
+      try {
+        return operation();
+      } finally {
+        cleanupMutationDepth -= 1;
+      }
+    },
     dispose,
     requestShutdown,
   };

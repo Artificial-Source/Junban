@@ -1,0 +1,93 @@
+import {
+  createApplicationLifecycle,
+  type ApplicationLifecycleOwner,
+  type ApplicationShutdownAction,
+} from "../application-lifecycle.js";
+import { createLogger } from "../utils/logger.js";
+import { isTauri } from "../utils/tauri.js";
+import { useDirectServices } from "./api/helpers.js";
+
+const logger = createLogger("native-lifecycle");
+
+export const RENDERER_SHUTDOWN_PREPARATION_EVENT = "junban:prepare-shutdown";
+
+export interface RendererShutdownPreparationDetail {
+  action: ApplicationShutdownAction;
+  waitUntil(promise: Promise<unknown>): void;
+}
+
+let shellLifecycle: ApplicationLifecycleOwner | null = null;
+let preparedDirectRuntime: {
+  cancelShutdownPreparation: () => void;
+} | null = null;
+
+async function prepareRendererShutdown(action: ApplicationShutdownAction): Promise<void> {
+  if (useDirectServices()) {
+    const { getServices } = await import("./api/direct-services.js");
+    const services = await getServices();
+    await services.prepareShutdown(action);
+    preparedDirectRuntime = services;
+    return;
+  }
+
+  // Fetch-mode Tauri owns no database/plugin graph in this renderer. Modules
+  // with renderer-local resources can join this explicit teardown boundary.
+  const pending: Promise<unknown>[] = [];
+  const detail: RendererShutdownPreparationDetail = {
+    action,
+    waitUntil: (promise) => pending.push(Promise.resolve(promise)),
+  };
+  window.dispatchEvent(
+    new CustomEvent<RendererShutdownPreparationDetail>(RENDERER_SHUTDOWN_PREPARATION_EVENT, {
+      detail,
+    }),
+  );
+  await Promise.all(pending);
+}
+
+function cancelRendererShutdownPreparation(): void {
+  preparedDirectRuntime?.cancelShutdownPreparation();
+  preparedDirectRuntime = null;
+}
+
+function getShellLifecycle(): ApplicationLifecycleOwner {
+  shellLifecycle ??= createApplicationLifecycle({
+    write: async () => undefined,
+    tauri: isTauri(),
+    prepareShutdown: prepareRendererShutdown,
+    cancelShutdownPreparation: cancelRendererShutdownPreparation,
+  });
+  return shellLifecycle;
+}
+
+/** Install the native listener independently of direct/fetch runtime bootstrap. */
+export function installNativeLifecycle(): Promise<void> {
+  if (!isTauri()) return Promise.resolve();
+  return getShellLifecycle().start();
+}
+
+/** Route explicit updater/tray requests through the same joined shell contract. */
+export async function requestNativeApplicationShutdown(
+  action: ApplicationShutdownAction,
+): Promise<void> {
+  if (!isTauri()) throw new Error("Native application shutdown is unavailable");
+  const lifecycle = getShellLifecycle();
+  await lifecycle.start();
+  await lifecycle.requestShutdown(action);
+}
+
+/** Start early without turning a bridge import failure into an unhandled rejection. */
+export function installNativeLifecycleEarly(): void {
+  void installNativeLifecycle().catch((error: unknown) => {
+    logger.error("Failed to install native shutdown lifecycle", { error: String(error) });
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("junban:lifecycle-error", {
+          detail: `Junban could not install the native shutdown bridge: ${
+            error instanceof Error ? error.message : String(error)
+          }. Native quit was canceled; Junban is still running.`,
+        }),
+      );
+    }
+  });
+}

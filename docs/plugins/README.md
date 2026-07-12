@@ -23,7 +23,7 @@ This section is the fastest way for developers and AI agents to understand how t
 - Every plugin has a `manifest.json` and a runtime entry file such as `index.mjs`.
 - `this.app` is always present. Missing permissions throw clear runtime errors instead of giving you `undefined` APIs.
 - `settings` is for user-facing configuration. `storage` is for plugin-owned state.
-- Commands, views, panels, and status-bar items are removed automatically on unload.
+- Commands, views, panels, and status-bar items are removed automatically on unload. During `onUnload()`, `events.off()` plus final `storage`/`settings` writes remain supported so timers, listeners, and durable plugin state can be cleaned up before all retained APIs are invalidated.
 - Community plugins run in a restricted runtime and must be self-contained JavaScript modules.
 - Distributed packages use registry schema v2 and an external registry/API SHA-256 value; Junban verifies it before bounded extraction. Pre-v2 registries are not installable.
 
@@ -46,6 +46,7 @@ Junban now treats advanced built-in experiences like `timeblocking`, `pomodoro`,
 - Putting internal state in `settings` instead of `storage`.
 - Assuming local UI IDs are global. Junban namespaces them by plugin automatically.
 - Assuming a plugin can reach localhost or private network hosts through `network.fetch()`.
+- Starting new work from `onUnload()`; only deregistration and supported final state writes are available in that cleanup phase.
 
 ## 9+ remediation notes
 

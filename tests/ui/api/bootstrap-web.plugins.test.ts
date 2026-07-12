@@ -222,6 +222,72 @@ describe("bootstrapWeb built-in plugins", () => {
     expect(storage.getPluginPermissions("failed-unload")).toBeNull();
   });
 
+  it("joins shutdown preparation and permits only unload cleanup writes", async () => {
+    const ticks = vi.fn();
+    const callback = vi.fn();
+    const onUnload = vi.fn(async function (this: any) {
+      this.app.events.off("task:create", callback);
+      await this.app.storage.set("lastShutdown", "clean");
+      clearInterval(this.timer);
+    });
+    vi.doMock("../../../src/plugins/builtin/registry.js", () => ({
+      BUILTIN_MANIFESTS: [
+        {
+          id: "cleanup",
+          name: "Cleanup",
+          version: "1.0.0",
+          author: "test",
+          description: "Shutdown cleanup test plugin",
+          main: "index.js",
+          minJunbanVersion: "1.0.0",
+          permissions: ["task:read", "storage"],
+          settings: [],
+        },
+      ],
+      BUILTIN_PLUGIN_LOADERS: {
+        cleanup: async () => ({
+          default: class CleanupPlugin {
+            timer: ReturnType<typeof setInterval> | undefined;
+            app: any;
+
+            async onLoad() {
+              this.app.events.on("task:create", callback);
+              this.timer = setInterval(ticks, 10);
+            }
+
+            onUnload = onUnload;
+          },
+        }),
+      },
+    }));
+
+    const storage = createStorage();
+    const services = await bootstrapWithStorage(storage);
+    await services.approveBuiltinPlugin("cleanup", ["task:read", "storage"]);
+    const { saveDbFile } = await import("../../../src/db/persistence.js");
+    vi.mocked(saveDbFile).mockClear();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(ticks).toHaveBeenCalledTimes(2);
+    expect(services.eventBus.listenerCount("task:create")).toBe(1);
+
+    const first = services.prepareShutdown("quit");
+    const repeated = services.prepareShutdown("restart");
+    expect(repeated).toBe(first);
+    expect(() => services.storage.setPluginPermissions("late", [])).toThrow("shutting down");
+    await Promise.all([first, repeated]);
+
+    expect(onUnload).toHaveBeenCalledTimes(1);
+    expect(services.eventBus.listenerCount("task:create")).toBe(0);
+    expect(storage.loadPluginSettings("cleanup")).toMatchObject({
+      settings: JSON.stringify({ lastShutdown: "clean" }),
+    });
+    expect(saveDbFile).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(30);
+    expect(ticks).toHaveBeenCalledTimes(2);
+    services.eventBus.emit("task:create", {} as never);
+    expect(callback).not.toHaveBeenCalled();
+  });
+
   it("loads, unloads, and reloads a built-in plugin through approval and toggle actions", async () => {
     const storage = createStorage();
     const services = await bootstrapWithStorage(storage);

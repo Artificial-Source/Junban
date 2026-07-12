@@ -9,6 +9,7 @@ import {
 } from "react";
 import { getServices, requestApplicationShutdown } from "../api/direct-services.js";
 import { useDirectServices } from "../api/helpers.js";
+import { installNativeLifecycle } from "../native-lifecycle.js";
 
 interface ApplicationLifecycleContextValue {
   flush: () => Promise<void>;
@@ -31,15 +32,19 @@ export function ApplicationLifecycleProvider({ children }: { children: ReactNode
     };
     window.addEventListener("junban:lifecycle-error", handleLifecycleError);
 
-    // Start the packaged direct runtime early enough to receive native tray and
-    // OS quit requests even before the first data view has loaded.
-    if (directServices) {
-      void getServices().catch((error: unknown) => {
-        setPersistenceError(
-          `Junban could not start local persistence: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      });
-    }
+    // The native bridge belongs to the shell and is installed in every Tauri
+    // transport. Only after that listener exists do packaged builds eagerly
+    // create the direct persistence/plugin runtime.
+    void (async () => {
+      await installNativeLifecycle();
+      if (directServices) await getServices();
+    })().catch((error: unknown) => {
+      setPersistenceError(
+        directServices
+          ? `Junban could not start the native lifecycle or local persistence: ${error instanceof Error ? error.message : String(error)}`
+          : `Junban could not start the native lifecycle: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
 
     return () => window.removeEventListener("junban:lifecycle-error", handleLifecycleError);
   }, [directServices]);

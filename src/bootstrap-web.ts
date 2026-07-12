@@ -10,7 +10,11 @@ import type { WebAIRuntime } from "./bootstrap-web-ai-runtime.js";
 import { PluginSettingsManager } from "./plugins/settings.js";
 import { CommandRegistry } from "./plugins/command-registry.js";
 import { UIRegistry } from "./plugins/ui-registry.js";
-import { createPluginAPI } from "./plugins/api.js";
+import {
+  createPluginAPI,
+  createPluginAPILifecycleController,
+  type PluginAPILifecycleController,
+} from "./plugins/api.js";
 import { Plugin } from "./plugins/lifecycle.js";
 import type { Permission } from "./plugins/types.js";
 import { ToolRegistry } from "./ai/tools/registry.js";
@@ -84,7 +88,10 @@ export interface WebAppServices {
   getAIRuntime: () => Promise<WebAIRuntime>;
   /** Immediately persist all direct-service mutations. */
   flush: () => Promise<void>;
-  requestShutdown: (action: ApplicationShutdownAction) => Promise<void>;
+  /** Reversible plugin drain/unload plus final persistence boundary. */
+  prepareShutdown: (action: ApplicationShutdownAction) => Promise<void>;
+  /** Resume this still-open runtime when native acknowledgment is canceled. */
+  cancelShutdownPreparation: () => void;
 }
 
 interface WebServicesRuntime {
@@ -103,8 +110,11 @@ async function createWebServices(): Promise<WebServicesRuntime> {
     const existingData = await loadDbFile();
     const { createWebDb } = await import("./db/client-web.js");
     const { db, sqlite } = await createWebDb(existingData ?? undefined);
+    // The renderer shell owns the one native bridge. This runtime owns only
+    // persistence and reversible direct-service preparation.
     const lifecycle = createApplicationLifecycle({
       write: async () => saveDbFile(sqlite.export()),
+      tauri: false,
     });
     await lifecycle.start();
     const migrationsChanged = runWebMigrations(sqlite);
@@ -146,9 +156,13 @@ async function createWebServices(): Promise<WebServicesRuntime> {
       Array<{ event: EventName; callback: (...args: unknown[]) => void }>
     >();
     const pluginInstances = new Map<string, Plugin>();
+    const pluginApiLifecycles = new Map<string, PluginAPILifecycleController>();
     const permissionTransitionGenerations = new Map<string, number>();
     const runtimeGenerations = new Map<string, number>();
     const pluginLifecycle = new PluginLifecycleCoordinator();
+    let preparingShutdown = false;
+    let shutdownPrepared = false;
+    let shutdownPreparationPending: Promise<void> | null = null;
 
     const builtinPlugins: WebAppServices["builtinPlugins"] = BUILTIN_MANIFESTS.map((manifest) => ({
       id: manifest.id,
@@ -171,6 +185,7 @@ async function createWebServices(): Promise<WebServicesRuntime> {
     };
 
     const invalidatePluginRuntime = (pluginId: string): number => {
+      pluginApiLifecycles.get(pluginId)?.invalidate();
       const generation = (runtimeGenerations.get(pluginId) ?? 0) + 1;
       runtimeGenerations.set(pluginId, generation);
       return generation;
@@ -216,6 +231,7 @@ async function createWebServices(): Promise<WebServicesRuntime> {
 
       if (typeof plugin.onTaskCreate === "function") {
         const callback: EventCallback<"task:create"> = (task) => {
+          pluginApiLifecycles.get(pluginId)?.assertActive();
           void Promise.resolve(plugin.onTaskCreate?.(task)).catch((err: unknown) => {
             logger.error("Built-in plugin hook failed in web bootstrap", {
               pluginId,
@@ -230,6 +246,7 @@ async function createWebServices(): Promise<WebServicesRuntime> {
 
       if (typeof plugin.onTaskComplete === "function") {
         const callback: EventCallback<"task:complete"> = (task) => {
+          pluginApiLifecycles.get(pluginId)?.assertActive();
           void Promise.resolve(plugin.onTaskComplete?.(task)).catch((err: unknown) => {
             logger.error("Built-in plugin hook failed in web bootstrap", {
               pluginId,
@@ -244,6 +261,7 @@ async function createWebServices(): Promise<WebServicesRuntime> {
 
       if (typeof plugin.onTaskUpdate === "function") {
         const callback: EventCallback<"task:update"> = (payload) => {
+          pluginApiLifecycles.get(pluginId)?.assertActive();
           void Promise.resolve(plugin.onTaskUpdate?.(payload.task, payload.changes)).catch(
             (err: unknown) => {
               logger.error("Built-in plugin hook failed in web bootstrap", {
@@ -260,6 +278,7 @@ async function createWebServices(): Promise<WebServicesRuntime> {
 
       if (typeof plugin.onTaskDelete === "function") {
         const callback: EventCallback<"task:delete"> = (task) => {
+          pluginApiLifecycles.get(pluginId)?.assertActive();
           void Promise.resolve(plugin.onTaskDelete?.(task)).catch((err: unknown) => {
             logger.error("Built-in plugin hook failed in web bootstrap", {
               pluginId,
@@ -280,6 +299,7 @@ async function createWebServices(): Promise<WebServicesRuntime> {
         return;
       }
 
+      pluginApiLifecycles.get(pluginId)?.beginUnload();
       try {
         await runPluginHookWithTimeout(
           pluginId,
@@ -293,6 +313,8 @@ async function createWebServices(): Promise<WebServicesRuntime> {
         });
       }
 
+      pluginApiLifecycles.get(pluginId)?.invalidate();
+      pluginApiLifecycles.delete(pluginId);
       removePluginListeners(pluginId);
       commandRegistry.unregisterByPlugin(pluginId);
       uiRegistry.removeByPlugin(pluginId);
@@ -333,6 +355,13 @@ async function createWebServices(): Promise<WebServicesRuntime> {
             const module = await loader();
             const PluginClass = module.default;
             const plugin = new PluginClass();
+            const apiLifecycle = createPluginAPILifecycleController({
+              assertActive: () => {
+                assertPluginRuntimeCurrent(pluginId, runtimeGeneration);
+              },
+              runCleanupWrite: lifecycle.runCleanupMutation,
+            });
+            pluginApiLifecycles.set(pluginId, apiLifecycle);
             const api = createPluginAPI({
               pluginId,
               permissions: builtinPlugin.permissions,
@@ -348,9 +377,7 @@ async function createWebServices(): Promise<WebServicesRuntime> {
               onEventListenerRegistered: (event, callback) => {
                 trackPluginListener(pluginId, event, callback as EventCallback<EventName>);
               },
-              assertLifecycleActive: () => {
-                assertPluginRuntimeCurrent(pluginId, runtimeGeneration);
-              },
+              lifecycle: apiLifecycle,
             });
 
             plugin.app = api;
@@ -380,6 +407,8 @@ async function createWebServices(): Promise<WebServicesRuntime> {
         if (runtimeGenerations.get(pluginId) === runtimeGeneration) {
           invalidatePluginRuntime(pluginId);
         }
+        pluginApiLifecycles.get(pluginId)?.invalidate();
+        pluginApiLifecycles.delete(pluginId);
         removePluginListeners(pluginId);
         commandRegistry.unregisterByPlugin(pluginId);
         uiRegistry.removeByPlugin(pluginId);
@@ -406,6 +435,15 @@ async function createWebServices(): Promise<WebServicesRuntime> {
 
     const isLatestPermissionTransition = (pluginId: string, generation: number): boolean =>
       permissionTransitionGenerations.get(pluginId) === generation;
+
+    const assertAcceptingPluginTransitions = (): void => {
+      if (preparingShutdown) {
+        throw new Error("The application runtime is preparing to shut down");
+      }
+    };
+
+    const runPermissionMutation = <T>(operation: () => T): T =>
+      preparingShutdown ? lifecycle.runCleanupMutation(operation) : operation();
 
     const loadBuiltinPlugin = (pluginId: string, propagateError = false): Promise<void> => {
       let runtimeGeneration = 0;
@@ -435,6 +473,7 @@ async function createWebServices(): Promise<WebServicesRuntime> {
       });
 
     const approveBuiltinPlugin = (pluginId: string, permissions: string[]): Promise<void> => {
+      assertAcceptingPluginTransitions();
       requireBuiltinPlugin(pluginId);
       let generation = 0;
       let runtimeGeneration = 0;
@@ -463,7 +502,7 @@ async function createWebServices(): Promise<WebServicesRuntime> {
           if (builtinPlugin?.enabled) {
             await unloadBuiltinPluginRuntime(pluginId);
           }
-          storage.setPluginPermissions(pluginId, approvedPermissions);
+          runPermissionMutation(() => storage.setPluginPermissions(pluginId, approvedPermissions));
 
           try {
             await loadBuiltinPluginRuntime(pluginId, runtimeGeneration, true);
@@ -471,9 +510,11 @@ async function createWebServices(): Promise<WebServicesRuntime> {
             if (isLatestPermissionTransition(pluginId, generation)) {
               try {
                 if (previousPermissions === null) {
-                  storage.deletePluginPermissions(pluginId);
+                  runPermissionMutation(() => storage.deletePluginPermissions(pluginId));
                 } else {
-                  storage.setPluginPermissions(pluginId, previousPermissions);
+                  runPermissionMutation(() =>
+                    storage.setPluginPermissions(pluginId, previousPermissions),
+                  );
                 }
               } catch (rollbackError) {
                 logger.error(
@@ -498,6 +539,7 @@ async function createWebServices(): Promise<WebServicesRuntime> {
     };
 
     const revokeBuiltinPlugin = (pluginId: string): Promise<void> => {
+      assertAcceptingPluginTransitions();
       requireBuiltinPlugin(pluginId);
       if (
         !pluginLifecycle.hasPending(pluginId) &&
@@ -517,7 +559,7 @@ async function createWebServices(): Promise<WebServicesRuntime> {
           generation = beginPermissionTransition(pluginId);
           await unloadBuiltinPluginRuntime(pluginId);
           if (!isLatestPermissionTransition(pluginId, generation)) return;
-          storage.deletePluginPermissions(pluginId);
+          runPermissionMutation(() => storage.deletePluginPermissions(pluginId));
         },
         successState: "inactive",
         failureState: "failed",
@@ -525,6 +567,7 @@ async function createWebServices(): Promise<WebServicesRuntime> {
     };
 
     const toggleBuiltinPlugin = async (pluginId: string): Promise<void> => {
+      assertAcceptingPluginTransitions();
       const builtinPlugin = builtinPlugins.find((plugin) => plugin.id === pluginId);
       if (!builtinPlugin) {
         throw new Error("Plugin not found");
@@ -569,16 +612,58 @@ async function createWebServices(): Promise<WebServicesRuntime> {
 
     await Promise.all(builtinPlugins.map((builtinPlugin) => loadBuiltinPlugin(builtinPlugin.id)));
 
+    const prepareShutdown = (_action: ApplicationShutdownAction): Promise<void> => {
+      if (shutdownPreparationPending) return shutdownPreparationPending;
+      if (shutdownPrepared) return Promise.resolve();
+
+      // Establish the mutation boundary synchronously. Internal permission
+      // rollback and the documented unload cleanup writes use the narrow
+      // cleanup mutation scope while accepted transitions drain.
+      preparingShutdown = true;
+      lifecycle.quiesce();
+      for (const plugin of builtinPlugins) invalidatePluginRuntime(plugin.id);
+      shutdownPreparationPending = (async () => {
+        const unloadResults = await Promise.allSettled(
+          builtinPlugins.map((plugin) => unloadBuiltinPlugin(plugin.id)),
+        );
+        const unloadErrors = unloadResults.flatMap((result) =>
+          result.status === "rejected" ? [result.reason] : [],
+        );
+        if (unloadErrors.length > 0) {
+          throw new AggregateError(unloadErrors, "Plugin shutdown preparation failed");
+        }
+        await pluginLifecycle.drain();
+        // Include every unload-owned final state write before acknowledging native exit.
+        await lifecycle.flush();
+        shutdownPrepared = true;
+      })()
+        .catch((error: unknown) => {
+          preparingShutdown = false;
+          shutdownPrepared = false;
+          lifecycle.resume();
+          throw error;
+        })
+        .finally(() => {
+          shutdownPreparationPending = null;
+        });
+      return shutdownPreparationPending;
+    };
+
+    const cancelShutdownPreparation = (): void => {
+      if (!preparingShutdown) return;
+      preparingShutdown = false;
+      shutdownPrepared = false;
+      lifecycle.resume();
+    };
+
     let disposed = false;
     const dispose = async (): Promise<void> => {
       if (disposed) return;
-      // Establish a durable boundary before teardown, then include any writes
-      // performed by serialized plugin unload hooks in the final lifecycle flush.
-      await lifecycle.flush();
-      for (const plugin of builtinPlugins) invalidatePluginRuntime(plugin.id);
-      await Promise.allSettled(builtinPlugins.map((plugin) => unloadBuiltinPlugin(plugin.id)));
+      await prepareShutdown("quit");
       pluginLifecycle.close();
       await lifecycle.dispose();
+      // Closing sql.js is irreversible and intentionally occurs only after the
+      // caller commits runtime disposal, never during native preparation.
       sqlite.close();
       disposed = true;
     };
@@ -602,7 +687,8 @@ async function createWebServices(): Promise<WebServicesRuntime> {
         toggleBuiltinPlugin,
         getAIRuntime,
         flush: lifecycle.flush,
-        requestShutdown: lifecycle.requestShutdown,
+        prepareShutdown,
+        cancelShutdownPreparation,
       },
       dispose,
     };

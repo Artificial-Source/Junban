@@ -508,6 +508,35 @@ describe("PluginLoader — coordinated transitions", () => {
     expect(uninstallFromDisk).toHaveBeenCalledTimes(1);
   });
 
+  it("joins reversible shutdown preparation and keeps coordinator closure separate", async () => {
+    const gate = deferred<void>();
+    const onUnload = vi.fn(() => gate.promise);
+
+    class PreparedPlugin extends Plugin {
+      async onLoad(): Promise<void> {}
+      onUnload = onUnload;
+    }
+
+    const { loader, pluginId } = createTestLoader(PreparedPlugin);
+    await loader.load(pluginId);
+    const first = loader.prepareShutdown();
+    const repeated = loader.prepareShutdown();
+    expect(repeated).toBe(first);
+    await flushMicrotasks();
+    expect(onUnload).toHaveBeenCalledTimes(1);
+    await expect(loader.load(pluginId)).rejects.toThrow("preparing to shut down");
+
+    gate.resolve();
+    await Promise.all([first, repeated]);
+    expect(loader.getLifecycleState(pluginId)).toBe("inactive");
+
+    loader.cancelShutdownPreparation();
+    await loader.load(pluginId);
+    expect(loader.getLifecycleState(pluginId)).toBe("active");
+    await loader.dispose();
+    expect(loader.getLifecycleState(pluginId)).toBe("disposed");
+  });
+
   it("joins runtime disposal cleanup and rejects later transitions", async () => {
     const gate = deferred<void>();
     const onUnload = vi.fn(() => gate.promise);
@@ -641,6 +670,58 @@ describe("PluginLoader — lifecycle timeouts", () => {
 });
 
 describe("PluginLoader — hook cleanup on unload", () => {
+  it("keeps the unload cleanup facet usable and blocks stale work afterward", async () => {
+    vi.useFakeTimers();
+    const ticks = vi.fn();
+    const eventCallback = vi.fn();
+    const finalWrite = vi.fn(async () => undefined);
+    let timer: ReturnType<typeof setInterval> | undefined;
+
+    class CleanupPlugin extends Plugin {
+      async onLoad(): Promise<void> {
+        this.app.events.on("task:create", eventCallback);
+        timer = setInterval(ticks, 10);
+      }
+
+      async onUnload(): Promise<void> {
+        this.app.events.off("task:create", eventCallback);
+        await this.app.storage.set("lastShutdown", "clean");
+        if (timer) clearInterval(timer);
+      }
+    }
+
+    const { loader, eventBus, pluginId, services } = createTestLoader(CleanupPlugin, {
+      settingsManager: {
+        load: vi.fn(),
+        getAll: vi.fn(() => ({})),
+        setStorageValue: finalWrite,
+      } as any,
+    });
+    (loader as any).plugins.get(pluginId).manifest.permissions = ["task:read", "storage"];
+    (services.queries.getPluginPermissions as any).mockReturnValue(["task:read", "storage"]);
+
+    try {
+      await loader.load(pluginId);
+      await vi.advanceTimersByTimeAsync(20);
+      expect(ticks).toHaveBeenCalledTimes(2);
+      expect(eventBus.listenerCount("task:create")).toBe(1);
+
+      const retainedApi = loader.get(pluginId)!.instance!.app;
+      await loader.unload(pluginId);
+      expect(finalWrite).toHaveBeenCalledWith(pluginId, "lastShutdown", "clean");
+      expect(eventBus.listenerCount("task:create")).toBe(0);
+
+      await vi.advanceTimersByTimeAsync(30);
+      expect(ticks).toHaveBeenCalledTimes(2);
+      eventBus.emit("task:create", mockTask);
+      expect(eventCallback).not.toHaveBeenCalled();
+      expect(() => retainedApi.storage.set("late", true)).toThrow("no longer current");
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
   it("removes EventBus listeners when plugin is unloaded", async () => {
     const spy = vi.fn();
 

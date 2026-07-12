@@ -9,6 +9,7 @@ export type DisposeServerServices = (services: AppServices) => void | Promise<vo
 
 async function disposeServerServices(services: AppServices): Promise<void> {
   try {
+    await services.pluginLoader.prepareShutdown();
     await services.pluginLoader.dispose();
   } finally {
     services.eventBus.clear();

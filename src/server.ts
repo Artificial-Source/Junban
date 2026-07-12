@@ -12,6 +12,7 @@ import path from "node:path";
 import { bootstrap } from "./bootstrap.js";
 import {
   isAllowedHostHeader,
+  isLocalDevSessionRequest,
   isLoopbackAddress,
   isLoopbackHost,
   validateApiExposure,
@@ -52,7 +53,7 @@ try {
 
 const API_HOST = env.API_HOST;
 const API_PORT = env.API_PORT;
-const API_RUNTIME_TOKEN = createRuntimeApiToken(env.API_TOKEN);
+const API_RUNTIME_TOKEN = createRuntimeApiToken(env.API_TOKEN, env.API_LOCAL_DEV_SESSION);
 const FRONTEND_ROOT = path.resolve(env.FRONTEND_DIST_PATH);
 const DEFAULT_BODY_LIMIT_BYTES = 10 * 1024 * 1024;
 const VOICE_BODY_LIMIT_BYTES = 25 * 1024 * 1024;
@@ -116,9 +117,20 @@ function hasValidApiToken(c: Context): boolean {
   );
 }
 
-function maybeSetRuntimeSessionCookie(c: Context): void {
-  if (env.API_TOKEN) return;
+function canBootstrapRuntimeSession(c: Context): boolean {
+  if (!env.API_LOCAL_DEV_SESSION || env.API_TOKEN || !API_RUNTIME_TOKEN) return false;
+  return isLocalDevSessionRequest({
+    remoteAddress: getRequestRemoteAddress(c),
+    host: c.req.header("Host"),
+    origin: c.req.header("Origin"),
+    headers: c.req.raw.headers,
+  });
+}
+
+function setRuntimeSessionCookie(c: Context): boolean {
+  if (!canBootstrapRuntimeSession(c) || !API_RUNTIME_TOKEN) return false;
   c.header("Set-Cookie", createLocalApiSessionCookie(API_RUNTIME_TOKEN));
+  return true;
 }
 
 function isAuthExemptPath(pathName: string): boolean {
@@ -311,7 +323,6 @@ app.use("/api/*", async (c, next) => {
 
   if (!hasValidApiToken(c)) {
     recordAuthFailure(clientAddress, c.req.path);
-    maybeSetRuntimeSessionCookie(c);
     return c.json({ error: "Unauthorized" }, 401, { "WWW-Authenticate": "Bearer" });
   }
 
@@ -344,9 +355,19 @@ app.onError((err, c) => {
 });
 
 app.get(LOCAL_API_SESSION_PATH, (c) => {
-  maybeSetRuntimeSessionCookie(c);
+  if (!env.API_TOKEN && !setRuntimeSessionCookie(c)) {
+    return c.json(
+      {
+        error: env.API_LOCAL_DEV_SESSION
+          ? "Local development session bootstrap requires a direct loopback request"
+          : "Local development session bootstrap is disabled",
+      },
+      403,
+    );
+  }
+
   return c.json({
-    authMode: getPublicAuthMode(env.API_TOKEN),
+    authMode: getPublicAuthMode(env.API_TOKEN, env.API_LOCAL_DEV_SESSION),
     token: null,
     credential: env.API_TOKEN ? "configured-token" : "http-only-cookie",
   });

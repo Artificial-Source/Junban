@@ -12,6 +12,11 @@ export interface RemoteApiConfig {
   token: string;
 }
 
+/** Packaged Tauri intentionally remains local-only; Remote Server is source/browser-only. */
+export function supportsRemoteApiConfiguration(): boolean {
+  return !isTauri();
+}
+
 function getLocalStorage(): Storage | null {
   if (typeof window === "undefined") return null;
   try {
@@ -38,6 +43,8 @@ export function normalizeApiBase(value: string): string {
 }
 
 export function getRemoteApiConfig(): RemoteApiConfig {
+  if (!supportsRemoteApiConfiguration()) return { url: "", token: "" };
+
   const storage = getLocalStorage();
   return {
     url: storage?.getItem(REMOTE_API_URL_KEY) ?? "",
@@ -46,6 +53,8 @@ export function getRemoteApiConfig(): RemoteApiConfig {
 }
 
 export function setRemoteApiConfig(config: RemoteApiConfig): void {
+  if (!supportsRemoteApiConfiguration()) return;
+
   const storage = getLocalStorage();
   if (!storage) return;
 
@@ -64,6 +73,8 @@ export function setRemoteApiConfig(config: RemoteApiConfig): void {
 }
 
 function getConfiguredApiBase(): string | null {
+  if (!supportsRemoteApiConfiguration()) return null;
+
   const remoteUrl = getRemoteApiConfig().url;
   if (remoteUrl) return remoteUrl;
   if (import.meta.env?.VITE_API_URL) return normalizeApiBase(import.meta.env.VITE_API_URL);
@@ -71,6 +82,8 @@ function getConfiguredApiBase(): string | null {
 }
 
 function getApiToken(): string | null {
+  if (!supportsRemoteApiConfiguration()) return null;
+
   const remoteToken = getRemoteApiConfig().token;
   if (remoteToken) return remoteToken;
   return import.meta.env?.VITE_API_TOKEN || null;
@@ -105,11 +118,12 @@ function withBearerToken(init: RequestInit | undefined, token: string): RequestI
  * backend server instead.
  */
 export function useDirectServices(): boolean {
+  // Packaged builds are intentionally local-only and never honor arbitrary
+  // renderer-configured network endpoints.
+  if (isTauri()) return true;
   // If explicitly told to use the backend server, never use direct services
   if (getConfiguredApiBase()) return false;
   if (import.meta.env?.VITE_USE_BACKEND === "true") return false;
-  // Packaged Tauri builds should be self-contained and not depend on Node.js.
-  if (isTauri()) return true;
   // In plain browser dev (pnpm dev), use Vite's inline apiPlugin (fetch to /api)
   return false;
 }
@@ -117,14 +131,14 @@ export function useDirectServices(): boolean {
 /**
  * Base URL for API requests.
  *
- * - In Tauri production: `http://localhost:4822/api` (sidecar server)
+ * - In packaged Tauri: `/api` (unused because calls use direct services)
  * - In browser with `VITE_API_URL`: that URL
  * - Otherwise: `/api` (relative, handled by Vite proxy or inline apiPlugin)
  */
 export const BASE: string = (() => {
+  if (isTauri()) return "/api";
   const configuredBase = getConfiguredApiBase();
   if (configuredBase) return configuredBase;
-  if (isTauri()) return "http://localhost:4822/api";
   return "/api";
 })();
 
@@ -252,6 +266,10 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
 }
 
 export async function testRemoteApiConnection(url: string, token: string): Promise<void> {
+  if (!supportsRemoteApiConfiguration()) {
+    throw new Error("Remote Server clients are not supported in packaged desktop builds");
+  }
+
   const base = normalizeApiBase(url);
   if (!base) throw new Error("Server URL is required");
 

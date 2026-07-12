@@ -193,11 +193,11 @@ Key controls:
 
 - `API_HOST` and `API_PORT` choose the bind address and API port.
 - `API_ALLOWED_ORIGINS` extends CORS beyond the default localhost and Tauri origins.
-- All `/api/*` routes require authentication, except OPTIONS, `/api/health`, and `/api/session-token`. The credential is either a configured `API_TOKEN` sent as bearer/header token or a generated per-run loopback token bootstrapped through an HttpOnly SameSite cookie from `/api/session-token`; non-loopback binds require an explicit `API_TOKEN`. `/api/health` returns only `{ ok: true }` because it is public. `/api/test-reset` is only registered in test/E2E mode, but it still requires the normal API credential and is restricted to loopback clients.
-- API requests are Host-header validated against loopback/default hosts plus `API_ALLOWED_HOSTS`, and failed authentication attempts are logged and rate-limited in memory.
+- All `/api/*` routes require authentication, except OPTIONS, `/api/health`, and the session-bootstrap request itself. Normal standalone operation uses a configured `API_TOKEN`; omitting it does not issue a credential or permit protected API use. `pnpm dev:full`/E2E explicitly enable `API_LOCAL_DEV_SESSION` with the `dev` profile, allowing `/api/session-token` to issue a generated per-run HttpOnly SameSite cookie only for direct loopback client/Host/origin requests without forwarding headers. Non-loopback binds require an explicit `API_TOKEN`. `/api/health` returns only `{ ok: true }` because it is public. `/api/test-reset` is only registered in test/E2E mode, but it still requires the normal API credential and is restricted to loopback clients.
+- API requests are Host-header validated against loopback/default hosts plus `API_ALLOWED_HOSTS`, and failed authentication attempts are logged and rate-limited in memory. External hosts/origins can be allowlisted for token-authenticated Remote Server access but never qualify for local-development cookie bootstrap.
 - `API_SERVE_FRONTEND=true` serves the built React app from `FRONTEND_DIST_PATH`, with `/api` remaining reserved for API routes. Remote Server helpers never set `VITE_API_TOKEN`; users enter the shared full-admin token per device at runtime.
 
-The frontend data layer still owns client path selection. `src/ui/api/helpers.ts` uses a per-device remote API setting or `VITE_API_URL` before falling back to `/api` or direct services. Fetch-mode modules use `apiFetch()` so the configured bearer token is attached consistently to the selected API base, without leaking to unrelated URLs.
+The frontend data layer still owns client path selection. In browser/source-run builds, `src/ui/api/helpers.ts` uses a per-device remote API setting or `VITE_API_URL` before falling back to `/api`. Packaged Tauri always uses direct services and hides/ignores arbitrary Remote Server configuration; this truthful local-only contract avoids broad native HTTP capability or wildcard CSP egress. Fetch-mode modules use `apiFetch()` so the configured bearer token is attached consistently to the selected API base, without leaking to unrelated URLs.
 
 ## AI Architecture
 
@@ -361,6 +361,6 @@ When changing this codebase:
 
 ## 9+ remediation notes
 
-- The production target for this remediation is trusted local-first desktop/web usage, not a public multi-user SaaS or untrusted plugin marketplace. The local API is token-protected/cookie-bootstrapped for loopback and Host-validated; non-loopback binds require an explicit `API_TOKEN`.
+- The production target for this remediation is trusted local-first desktop/web usage, not a public multi-user SaaS or untrusted plugin marketplace. Standalone API access is token-protected by default; cookie bootstrap requires the explicit repository local-development mode plus direct loopback request checks. Non-loopback binds require an explicit `API_TOKEN`.
 - Hono and Vite remain separate adapters, but new contract-sensitive work should move toward shared schemas/helpers and parity tests rather than duplicating casts at each transport.
 - Community plugins are a trusted-code extension mechanism until process/OS isolation exists. Rich built-ins remain first-party extensions.

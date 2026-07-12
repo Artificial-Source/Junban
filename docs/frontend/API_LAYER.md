@@ -8,10 +8,10 @@
 
 The API layer provides a unified interface for the React frontend to interact with backend services. Calls run through one of two paths:
 
-1. **Fetch mode** (default) -- makes HTTP `fetch` calls to `/api/*`, a per-device remote server URL, `VITE_API_URL`, the Hono server, or Vite's inline API plugin/proxy depending on the runtime.
-2. **Direct-services mode** -- packaged Tauri builds without an external backend call lazy-loaded `bootstrapWeb` services in-process.
+1. **Fetch mode** (browser/source-run default) -- makes HTTP `fetch` calls to `/api/*`, a per-device remote server URL, `VITE_API_URL`, the Hono server, or Vite's inline API plugin/proxy depending on the runtime.
+2. **Direct-services mode** -- packaged Tauri builds always call lazy-loaded `bootstrapWeb` services in-process.
 
-The mode is determined by `useDirectServices()` from `helpers.ts`. A stored remote server URL, `VITE_USE_BACKEND=true`, or `VITE_API_URL` always selects fetch mode; packaged Tauri without those settings uses direct services. This dual-path architecture lets the same React code run as a browser app, a server-backed desktop app, a self-hosted LAN/Tailscale client, or a self-contained desktop app.
+The mode is determined by `useDirectServices()` from `helpers.ts`. Browser/source-run builds can select fetch mode through a stored remote server URL, `VITE_USE_BACKEND=true`, or `VITE_API_URL`. Packaged Tauri intentionally ignores those renderer settings and stays on direct services, keeping arbitrary Remote Server clients browser/source-run-only instead of weakening desktop CSP or granting broad native network access.
 
 In default `pnpm dev` mode, Vite handles `/api/*` through `vite-api-plugin.ts`, which registers handlers from `vite-api-routes/`. When `VITE_USE_BACKEND=true`, the plugin is skipped and Vite proxies `/api` to the standalone Hono server instead. Treat `vite-api-routes/` as the development transport counterpart to `src/api/`; contract-sensitive route changes should keep Hono, Vite inline, and direct-services behavior aligned.
 
@@ -464,6 +464,6 @@ interface ModelDiscoveryInfo {
 
 ## 9+ remediation notes
 
-- `apiFetch()` attaches configured remote/API tokens when available. Outside unit tests, local loopback auth is bootstrapped by calling `/api/session-token` with credentials included before protected calls; after a 401 it clears and refetches once. The session endpoint sets an HttpOnly SameSite cookie and returns only metadata, never the generated bearer token body.
+- `apiFetch()` attaches configured remote/API tokens when available. In Vite inline development, and in standalone `dev:full` where repository scripts explicitly enable `API_LOCAL_DEV_SESSION`, local loopback auth is bootstrapped by calling `/api/session-token` with credentials included after a 401. Normal standalone operation without `API_TOKEN` keeps that bootstrap disabled. The enabled session endpoint sets an HttpOnly SameSite cookie and returns only metadata, never the generated bearer token body.
 - Community-plugin mode is toggled through `POST /api/plugins/community-mode`, not the generic settings API. Plugin install, community-plugin enablement, and permission-approval requests include `localConfirmation: "trusted-local-plugin"` as a user-acknowledgement workflow marker; it is not a security boundary beyond local API authentication.
 - Direct-services AI configuration validates provider, model, auth type, tokens, and base URLs before mutating encrypted settings so invalid payloads cannot partially clear or rewrite existing secrets.

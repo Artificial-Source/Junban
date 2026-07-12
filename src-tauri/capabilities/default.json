@@ -23,6 +23,7 @@
     "fs:allow-rename",
     "fs:allow-read-dir",
     "updater:default",
+    "process:allow-restart",
     {
       "identifier": "fs:scope",
       "allow": [

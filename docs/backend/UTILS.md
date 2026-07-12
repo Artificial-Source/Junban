@@ -216,7 +216,8 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 | `API_HOST` | string | `127.0.0.1` | Standalone API bind host |
 | `API_ALLOWED_ORIGINS` | string | optional | Comma-separated extra browser origins allowed by API CORS |
 | `API_ALLOWED_HOSTS` | string | optional | Comma-separated Host header names allowed for LAN/Tailnet/reverse-proxy API access |
-| `API_TOKEN` | string | optional | Shared bearer token for `/api` routes except `/api/health` and `/api/session-token` |
+| `API_TOKEN` | string | optional | Shared bearer token for protected standalone `/api` routes |
+| `API_LOCAL_DEV_SESSION` | boolean | `false` | Explicit dev-profile loopback cookie bootstrap used by repository `dev:full`/E2E scripts |
 | `API_ALLOW_UNAUTHENTICATED_LAN` | boolean | `false` | Legacy knob; no longer bypasses authentication. Non-loopback binds require `API_TOKEN` |
 | `API_SERVE_FRONTEND` | boolean | `false` | Serve the built frontend from the Hono API server |
 | `FRONTEND_DIST_PATH` | string | `./dist` | Built frontend directory when `API_SERVE_FRONTEND=true` |
@@ -237,11 +238,12 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 ### `api-exposure.ts`
 
 **Path:** `src/config/api-exposure.ts`
-**Purpose:** Startup guard for the standalone Hono API server. It allows loopback binds without a configured token by using the generated per-run runtime token, but refuses non-loopback hosts unless `API_TOKEN` is set. Loopback token bootstrap is delivered as an HttpOnly SameSite cookie rather than returning the token in a readable JSON body. `API_ALLOW_UNAUTHENTICATED_LAN` is retained only as a legacy knob and does not bypass authentication.
+**Purpose:** Startup and request guards for the standalone Hono API server. Normal standalone operation without `API_TOKEN` does not issue a credential or permit protected API use. Explicit `API_LOCAL_DEV_SESSION` is restricted to the `dev` profile and loopback bind, and cookie issuance additionally requires a direct loopback client/Host/origin request with no forwarding headers. Non-loopback hosts require `API_TOKEN`. `API_ALLOW_UNAUTHENTICATED_LAN` remains legacy-only.
 
 **Key Exports:**
 
 - `isLoopbackHost(host: string): boolean`
+- `isLocalDevSessionRequest(request): boolean`
 - `validateApiExposure(env): void`
 
 **Used By:** `src/server.ts` before services or plugins are bootstrapped.
@@ -286,6 +288,6 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 
 - API exposure config now distinguishes CORS origins from Host-header validation. Use `API_ALLOWED_HOSTS` for accepted LAN/Tailnet/reverse-proxy hostnames and `API_ALLOWED_ORIGINS` for browser origins.
 - `API_ALLOW_UNAUTHENTICATED_LAN` is legacy-only and does not bypass token requirements; non-loopback binds require `API_TOKEN`.
-- Loopback runtime auth no longer exposes the generated bearer token to JavaScript; `/api/session-token` sets/refreshes the HttpOnly cookie and returns only metadata.
+- Runtime auth no longer follows from loopback binding alone. `/api/session-token` issues an HttpOnly cookie only in explicit local-development mode after direct-loopback and no-forwarding-header checks, and returns only metadata.
 - Public `/api/health` routes return only `{ ok: true }`; saved diagnostics stay in authenticated UI/support flows.
 - Secret encryption writes `enc:v2` using protected key material. Existing `enc:v1`/plaintext secrets are readable for migration but should be re-saved to upgrade the envelope.

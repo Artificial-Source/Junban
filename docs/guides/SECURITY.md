@@ -184,21 +184,21 @@ When sync plugins are available, they must:
 
 ## Remote Server Exposure
 
-The standalone Hono server is local-only by default. Source-run loopback access uses a generated per-run token when `API_TOKEN` is omitted; `/api/session-token` sets that token as an HttpOnly SameSite cookie and does not return the bearer secret in a JSON body. Binding `API_HOST=0.0.0.0` intentionally exposes the backend to other devices on reachable networks, so startup refuses non-loopback binds unless `API_TOKEN` is set. `API_ALLOW_UNAUTHENTICATED_LAN` is retained only as a legacy knob and no longer disables authentication.
+The standalone Hono server is local-only by default, but a loopback bind alone does not grant API access. Without `API_TOKEN`, normal standalone and reverse-proxy operation neither issues a credential nor permits protected API use. Repository `pnpm dev:full`/E2E scripts explicitly enable `API_LOCAL_DEV_SESSION=true` under the `dev` storage profile; only then can `/api/session-token` set a generated per-run credential as an HttpOnly SameSite cookie. Bootstrap additionally requires a direct loopback client, loopback Host, loopback or absent Origin, and no proxy forwarding headers. Binding `API_HOST=0.0.0.0` still requires `API_TOKEN`. `API_ALLOW_UNAUTHENTICATED_LAN` is retained only as a legacy knob and no longer disables authentication.
 
 Remote Server mode means one trusted host owns the backend and storage, while trusted client devices control it over a private network, Tailnet/WireGuard, or HTTPS. It is centralized single-owner remote access, not offline sync, peer-to-peer replication, multi-user collaboration, or per-user authorization.
 
 Recommended controls:
 
 - Use `API_TOKEN` for any LAN, Tailnet, reverse-proxy, or public access path. This is required by default for non-loopback binds.
-- Do not rely on `/api/session-token` for remote clients; it is a same-origin loopback bootstrap endpoint for local source-run development.
+- Do not rely on `/api/session-token` for remote clients; it is disabled by default and becomes a credential bootstrap endpoint only in explicit local source-run development mode. Allowed external Host/CORS entries do not make a request eligible, and `Forwarded`, `X-Forwarded-*`, or `X-Real-IP` headers cause rejection.
 - Do not rely on `NODE_ENV=test` or `E2E_MODE=true` as an auth bypass. Test and E2E API routes still require the normal API credential; `/api/test-reset` is only registered in test/E2E mode and is additionally restricted to loopback clients.
 - Keep `API_ALLOWED_ORIGINS` narrow when browsers call the API directly from a separate frontend origin.
 - Set `API_ALLOWED_HOSTS` for LAN IPs, Tailnet/MagicDNS names, or reverse-proxy hostnames that should pass Host-header validation.
 - Prefer Tailscale, WireGuard, or a private LAN over raw public exposure.
 - Use HTTPS at the reverse proxy for any non-private network.
 - Do not use `VITE_API_TOKEN` for Remote Server mode. It is embedded in the frontend bundle, and static frontend assets are unauthenticated. Remove any old `VITE_API_TOKEN` from shell/repo env files and rebuild before serving a Remote Server frontend.
-- Treat remote-server tokens saved from Settings > Data as browser-local secrets stored in plaintext `localStorage`.
+- Treat remote-server tokens saved from Settings > Data in browser/source-run clients as browser-local secrets stored in plaintext `localStorage`. Packaged Tauri builds intentionally hide and ignore arbitrary Remote Server settings so their static CSP can remain narrow.
 - Treat every shared token holder as a full administrator, including plugin install, approval, settings, and data mutation paths.
 - Do not rely on `API_ALLOW_UNAUTHENTICATED_LAN=true`; it does not bypass the token requirement.
 - Use a long random token. The server logs failed token checks and applies a basic in-memory failure limit, but this is not a replacement for a firewall or reverse-proxy controls.

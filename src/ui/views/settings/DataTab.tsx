@@ -6,6 +6,7 @@ import {
   getRemoteApiConfig,
   normalizeApiBase,
   setRemoteApiConfig,
+  supportsRemoteApiConfiguration,
   testRemoteApiConnection,
 } from "../../api/helpers.js";
 import { exportJSON, exportCSV, exportMarkdown, type ExportData } from "../../../core/export.js";
@@ -90,6 +91,22 @@ function StorageSection() {
 }
 
 function RemoteServerSection() {
+  if (supportsRemoteApiConfiguration()) return <ConfigurableRemoteServerSection />;
+
+  return (
+    <section className="mb-8">
+      <h2 className="text-lg font-semibold mb-3 text-on-surface">Server Connection</h2>
+      <div className="max-w-xl rounded-lg border border-border bg-surface-secondary p-4">
+        <p className="text-sm text-on-surface-secondary">
+          Packaged desktop builds use local data only. Remote Server clients are supported in
+          browser and source-run builds, where each server origin can be configured explicitly.
+        </p>
+      </div>
+    </section>
+  );
+}
+
+function ConfigurableRemoteServerSection() {
   const initialConfig = getRemoteApiConfig();
   const [mode, setMode] = useState<ServerMode>(initialConfig.url ? "remote" : "local");
   const [serverUrl, setServerUrl] = useState(initialConfig.url);

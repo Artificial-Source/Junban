@@ -35,6 +35,50 @@ export function isLoopbackAddress(address: string | undefined): boolean {
   return false;
 }
 
+export interface LocalDevSessionRequest {
+  remoteAddress: string | undefined;
+  host: string | undefined;
+  origin: string | undefined;
+  headers: Headers;
+}
+
+function isLoopbackOrigin(origin: string | undefined): boolean {
+  if (!origin) return true;
+  try {
+    const url = new URL(origin);
+    return url.protocol === "http:" && isLoopbackHost(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function hasProxyForwardingHeaders(headers: Headers): boolean {
+  for (const name of headers.keys()) {
+    const normalized = name.toLowerCase();
+    if (
+      normalized === "forwarded" ||
+      normalized.startsWith("x-forwarded-") ||
+      normalized === "x-real-ip"
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * The standalone runtime-session credential is only safe on a direct local
+ * development connection. Never trust proxy-supplied client identity here.
+ */
+export function isLocalDevSessionRequest(request: LocalDevSessionRequest): boolean {
+  return (
+    isLoopbackAddress(request.remoteAddress) &&
+    isLoopbackHost(request.host ?? "") &&
+    isLoopbackOrigin(request.origin) &&
+    !hasProxyForwardingHeaders(request.headers)
+  );
+}
+
 function parseCsv(value: string | undefined): string[] {
   return (value ?? "")
     .split(",")
@@ -85,12 +129,23 @@ export function validateApiExposure(
   env: Pick<
     Env,
     | "API_HOST"
+    | "JUNBAN_PROFILE"
     | "API_TOKEN"
+    | "API_LOCAL_DEV_SESSION"
     | "API_ALLOW_UNAUTHENTICATED_LAN"
     | "API_ALLOWED_HOSTS"
     | "API_ALLOWED_ORIGINS"
   >,
 ): void {
+  if (env.API_LOCAL_DEV_SESSION) {
+    if (env.JUNBAN_PROFILE !== "dev") {
+      throw new Error("API_LOCAL_DEV_SESSION is restricted to the dev storage profile.");
+    }
+    if (!isLoopbackHost(env.API_HOST)) {
+      throw new Error("API_LOCAL_DEV_SESSION requires a loopback API_HOST.");
+    }
+  }
+
   if (isLoopbackHost(env.API_HOST)) return;
 
   if (env.API_TOKEN) return;

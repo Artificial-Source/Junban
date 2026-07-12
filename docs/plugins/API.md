@@ -120,7 +120,7 @@ You do not need to import Junban internals to receive these properties. The load
 4. The plugin is active until the user disables it or Junban shuts down.
 5. Junban calls `onUnload()`. Clean up side effects here.
 
-Lifecycle requests are coordinated per plugin. Concurrent identical retries join the same activation/deactivation, while different requests are serialized. Once disable, permission change, revoke, uninstall, or app shutdown begins, the old `this.app` registration capabilities are invalidated. Do not retain an API object or status-bar handle and use it after unload; late command, UI, event, provider, or tool registrations are rejected. `onLoad()` failures reject activation and trigger host cleanup. `onUnload()` failures are logged and host cleanup still completes.
+Lifecycle requests are coordinated per plugin. Concurrent identical retries join the same activation/deactivation, while different requests are serialized. Once disable, permission change, revoke, uninstall, or app shutdown begins, normal `this.app` capabilities are invalidated. During the host's actual `onUnload()` call only, a cleanup-safe facet remains available: `events.off()` may deregister existing listeners, and `storage.set()`, `storage.delete()`, or `settings.set()` may persist final plugin state. New registrations, reads, task/project/tag writes, network calls, stale callbacks, late `onLoad()` work, and any retained API use after `onUnload()` are rejected. `onLoad()` failures trigger host cleanup; `onUnload()` failures are logged and deterministic host cleanup still completes.
 
 ## 2. Permissions
 
@@ -416,10 +416,12 @@ async onLoad() {
 }
 
 async onUnload() {
-  // Optional: manual cleanup is supported.
+  // Manual deregistration is supported in the unload-only cleanup phase.
   // Loader will also forcibly remove plugin listeners on unload/failure.
   this.app.events.off("task:create", this.handleCreate);
   this.app.events.off("task:complete", this.handleComplete);
+  await this.app.storage.set("lastCleanShutdown", new Date().toISOString());
+  clearInterval(this.refreshTimer);
 }
 
 // Use arrow functions so `this` is correctly bound:
@@ -745,7 +747,7 @@ This prevents collisions with built-in tools and tools from other plugins while 
 - **Permission errors**: Thrown synchronously with a message telling you which permission to add.
 - **Not found errors**: `tasks.update()`, `tasks.complete()`, `tasks.uncomplete()` throw `NotFoundError` if the task ID doesn't exist.
 - **Plugin crashes**: If `onLoad()` throws, the plugin is disabled and all its registrations are cleaned up. Permission approval is restored to its exact previous value unless a newer permission decision already superseded it.
-- **Stale lifecycle work**: Registration calls from an activation invalidated by unload, revoke, permission change, uninstall, or shutdown throw a lifecycle error.
+- **Stale lifecycle work**: Calls from an activation invalidated by unload, revoke, permission change, uninstall, or shutdown throw a lifecycle error. The only exception is the cleanup-safe deregistration/final-state-write facet while Junban is awaiting that activation's `onUnload()`.
 - **Unload errors**: If `onUnload()` throws or times out, Junban logs the hook failure and still removes host registrations and runtime resources.
 - **Event listener errors**: Errors in event callbacks are caught and logged. They don't crash the app or other listeners.
 

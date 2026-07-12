@@ -54,7 +54,8 @@ export interface ServerApplication {
 
 async function disposeAppServices(services: AppServices): Promise<void> {
   try {
-    await services.pluginLoader.unloadAll();
+    await services.pluginLoader.prepareShutdown();
+    await services.pluginLoader.dispose();
   } finally {
     services.eventBus.clear();
   }

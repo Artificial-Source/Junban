@@ -157,10 +157,11 @@ Native/community loading and browser built-in loading use the same per-plugin tr
 - Observable states are `inactive`, `loading`, `active`, `unloading`, `failed`, `removed`, and `disposed`.
 - Identical contiguous retries (for example, two concurrent approvals with the same permission list) join one promise and receive the same result or error.
 - Different requests execute in arrival order. An intervening request is an ordering boundary, so `load -> unload -> load` performs a new final activation rather than joining the first load.
-- A revoke, unload, permission change, uninstall, or runtime disposal immediately invalidates the prior activation API. A late `onLoad()`/`onUnload()` continuation cannot register commands, UI, event listeners, AI providers, or tools.
+- A revoke, unload, permission change, uninstall, or runtime disposal immediately invalidates normal activation capabilities. A late `onLoad()` continuation and stale event callback cannot register commands, UI, event listeners, AI providers, or tools.
+- While the host is actively invoking `onUnload()`, the same API exposes only a cleanup-safe facet: existing listeners may be removed with `events.off()`, and `storage.set()`, `storage.delete()`, or `settings.set()` may persist final plugin state. Reads, new registrations, task/project/tag writes, network calls, and late use after the hook remain blocked. Node and browser loaders use the same guard.
 - `onLoad()` failures reject the load/approval and leave the state `failed`; host registrations and runtime resources are cleaned once. `onUnload()` failures are logged, but unload still performs host cleanup and resolves in `inactive`.
 - Uninstall is loader-owned: trust revocation, unload, filesystem removal, and the removal tombstone are one serialized transition. A filesystem failure leaves the plugin installed but inactive and revoked.
-- Runtime disposal invalidates all activation APIs, serializes unload behind work already accepted, performs cleanup once, and rejects later lifecycle requests.
+- Runtime shutdown preparation is joined and reversible: it blocks new lifecycle requests, serializes unload behind work already accepted, performs each cleanup once, and leaves irreversible resource closure to committed disposal. Runtime disposal closes the coordinator only after preparation.
 
 Permission decision generations remain independent from runtime generations. The latest accepted permission request controls rollback, so an older failed activation cannot restore trust over a newer revoke, approval, uninstall, or same-ID reinstall.
 
@@ -330,7 +331,7 @@ When a plugin unloads or fails during load, the system should clean up:
 - AI tool registrations
 - event listeners tracked by the loader
 
-This is one of the most important invariants in the subsystem.
+This is one of the most important invariants in the subsystem. The loader enters the narrow unload API phase only for the `onUnload()` call, invalidates it immediately afterward, and then performs deterministic host cleanup even if the hook throws or times out. Community sandbox timers are also destroyed; trusted built-ins remain responsible for clearing host timers/resources in `onUnload()`.
 
 When adding a new plugin-owned registration surface, update unload and load-failure cleanup in the same change and add a regression test for it.
 

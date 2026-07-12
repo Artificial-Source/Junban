@@ -3,7 +3,11 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { PluginManifest, type Permission } from "./types.js";
-import { createPluginAPI } from "./api.js";
+import {
+  createPluginAPI,
+  createPluginAPILifecycleController,
+  type PluginAPILifecycleController,
+} from "./api.js";
 import { Plugin } from "./lifecycle.js";
 import type { TaskService } from "../core/tasks.js";
 import type { ProjectService } from "../core/projects.js";
@@ -45,6 +49,8 @@ export interface LoadedPlugin {
   sandbox?: PluginSandbox;
   pendingApproval?: boolean;
   builtin?: boolean;
+  /** Host-owned activation state; never exposed to plugin code. */
+  apiLifecycle?: PluginAPILifecycleController;
 }
 
 export interface PluginServices {
@@ -73,6 +79,10 @@ export class PluginLoader {
   /** Invalidates APIs retained by an older activation. */
   private runtimeGenerations: Map<string, number> = new Map();
   private lifecycle = new PluginLifecycleCoordinator();
+  private preparing = false;
+  private prepared = false;
+  private preparationPending: Promise<void> | null = null;
+  private disposePending: Promise<void> | null = null;
   private disposing = false;
   private disposed = false;
   private removing = new Set<string>();
@@ -518,7 +528,15 @@ export class PluginLoader {
       // Load settings from DB
       await this.services.settingsManager.load(pluginId);
 
-      // Create permission-gated API
+      // Create one permission/lifecycle-gated API for this activation. The
+      // controller is stored before onLoad so an overlapping unload can
+      // invalidate late continuation work immediately.
+      const apiLifecycle = createPluginAPILifecycleController({
+        assertActive: () => {
+          this.assertRuntimeCurrent(pluginId, runtimeGeneration);
+        },
+      });
+      loaded.apiLifecycle = apiLifecycle;
       const api = createPluginAPI({
         pluginId,
         permissions: effectivePermissions,
@@ -535,9 +553,7 @@ export class PluginLoader {
         onEventListenerRegistered: (event, callback) => {
           this.trackPluginListener(pluginId, event, callback);
         },
-        assertLifecycleActive: () => {
-          this.assertRuntimeCurrent(pluginId, runtimeGeneration);
-        },
+        lifecycle: apiLifecycle,
       });
 
       let sandbox: PluginSandbox | undefined;
@@ -679,8 +695,10 @@ export class PluginLoader {
   }
 
   private assertUsable(pluginId?: string): void {
-    if (this.disposing || this.disposed) {
-      throw new Error("Plugin loader is disposed");
+    if (this.preparing || this.disposing || this.disposed) {
+      throw new Error(
+        this.disposed ? "Plugin loader is disposed" : "Plugin loader is preparing to shut down",
+      );
     }
     if (pluginId && this.removing.has(pluginId)) {
       throw new Error(`Plugin "${pluginId}" is being uninstalled`);
@@ -691,6 +709,7 @@ export class PluginLoader {
   }
 
   private invalidateRuntime(pluginId: string): number {
+    this.plugins.get(pluginId)?.apiLifecycle?.invalidate();
     const generation = (this.runtimeGenerations.get(pluginId) ?? 0) + 1;
     this.runtimeGenerations.set(pluginId, generation);
     return generation;
@@ -841,6 +860,7 @@ export class PluginLoader {
     }
 
     logger.info(`Unloading plugin: ${pluginId}`);
+    loaded.apiLifecycle?.beginUnload();
     try {
       const unloadTimeout = PluginLoader.lifecycleTimeout(
         pluginId,
@@ -857,6 +877,7 @@ export class PluginLoader {
         `Error in onUnload for "${pluginId}": ${err instanceof Error ? err.message : err}`,
       );
     } finally {
+      loaded.apiLifecycle?.invalidate();
       this.cleanupRuntime(pluginId, loaded);
       loaded.enabled = false;
     }
@@ -868,6 +889,7 @@ export class PluginLoader {
     loaded: LoadedPlugin,
     candidateSandbox?: PluginSandbox,
   ): void {
+    loaded.apiLifecycle?.invalidate();
     this.removeTaskHooks(pluginId);
     this.services.commandRegistry.unregisterByPlugin(pluginId);
     this.services.uiRegistry.removeByPlugin(pluginId);
@@ -879,6 +901,7 @@ export class PluginLoader {
     if (loaded.sandbox) sandboxes.add(loaded.sandbox);
     for (const sandbox of sandboxes) sandbox.destroy();
     loaded.sandbox = undefined;
+    loaded.apiLifecycle = undefined;
 
     if (loaded.builtin) this.cleanupBuiltinNativeStage(pluginId);
     loaded.instance = undefined;
@@ -971,22 +994,65 @@ export class PluginLoader {
     return this.lifecycle.getState(pluginId);
   }
 
-  /** Permanently stop this runtime after serializing cleanup behind active hooks. */
-  async dispose(): Promise<void> {
-    if (this.disposed) return;
-    if (this.disposing) {
+  /**
+   * Reversible, joined shutdown preparation. New transitions are blocked,
+   * accepted transitions drain, and each active plugin gets exactly one unload.
+   * Host resources remain open until dispose() commits process teardown.
+   */
+  prepareShutdown(): Promise<void> {
+    if (this.preparationPending) return this.preparationPending;
+    if (this.prepared || this.disposed) return Promise.resolve();
+
+    this.preparing = true;
+    for (const pluginId of this.plugins.keys()) this.invalidateRuntime(pluginId);
+    this.preparationPending = (async () => {
+      const unloadResults = await Promise.allSettled(
+        Array.from(this.plugins.keys(), (pluginId) => this.coordinateUnload(pluginId)),
+      );
+      const unloadErrors = unloadResults.flatMap((result) =>
+        result.status === "rejected" ? [result.reason] : [],
+      );
+      if (unloadErrors.length > 0) {
+        throw new AggregateError(unloadErrors, "Plugin shutdown preparation failed");
+      }
       await this.lifecycle.drain();
-      return;
-    }
+      this.prepared = true;
+    })()
+      .catch((error: unknown) => {
+        this.preparing = false;
+        throw error;
+      })
+      .finally(() => {
+        this.preparationPending = null;
+      });
+    return this.preparationPending;
+  }
+
+  /** Resume transition acceptance after a shell-level shutdown cancellation. */
+  cancelShutdownPreparation(): void {
+    if (this.disposed || this.disposing) return;
+    this.preparing = false;
+    this.prepared = false;
+  }
+
+  /** Permanently stop this runtime after reversible preparation succeeds. */
+  dispose(): Promise<void> {
+    if (this.disposePending) return this.disposePending;
+    if (this.disposed) return Promise.resolve();
 
     this.disposing = true;
-    for (const pluginId of this.plugins.keys()) this.invalidateRuntime(pluginId);
-    await Promise.allSettled(
-      Array.from(this.plugins.keys(), (pluginId) => this.coordinateUnload(pluginId)),
-    );
-    this.lifecycle.close();
-    this.disposed = true;
-    this.disposing = false;
+    this.disposePending = (async () => {
+      await this.prepareShutdown();
+      this.lifecycle.close();
+      this.disposed = true;
+      this.preparing = false;
+      this.disposing = false;
+    })().catch((error: unknown) => {
+      this.disposing = false;
+      this.disposePending = null;
+      throw error;
+    });
+    return this.disposePending;
   }
 
   /** Discover a single plugin by ID (after install). */
@@ -1072,6 +1138,7 @@ export class PluginLoader {
     if (instance.onTaskCreate) {
       const cb: EventCallback<"task:create"> = (task) => {
         try {
+          this.plugins.get(pluginId)?.apiLifecycle?.assertActive();
           instance.onTaskCreate!(task);
         } catch (err) {
           logger.error(
@@ -1086,6 +1153,7 @@ export class PluginLoader {
     if (instance.onTaskComplete) {
       const cb: EventCallback<"task:complete"> = (task) => {
         try {
+          this.plugins.get(pluginId)?.apiLifecycle?.assertActive();
           instance.onTaskComplete!(task);
         } catch (err) {
           logger.error(
@@ -1100,6 +1168,7 @@ export class PluginLoader {
     if (instance.onTaskUpdate) {
       const cb: EventCallback<"task:update"> = ({ task, changes }) => {
         try {
+          this.plugins.get(pluginId)?.apiLifecycle?.assertActive();
           instance.onTaskUpdate!(task, changes);
         } catch (err) {
           logger.error(
@@ -1114,6 +1183,7 @@ export class PluginLoader {
     if (instance.onTaskDelete) {
       const cb: EventCallback<"task:delete"> = (task) => {
         try {
+          this.plugins.get(pluginId)?.apiLifecycle?.assertActive();
           instance.onTaskDelete!(task);
         } catch (err) {
           logger.error(

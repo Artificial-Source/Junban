@@ -31,6 +31,55 @@ export const PLUGIN_API_VERSION = "2.0.0";
 /** API stability: "stable" means breaking changes require major version bump. */
 export const PLUGIN_API_STABILITY = "stable" as const;
 
+export interface PluginAPILifecycleGuard {
+  assertActive(): void;
+  runCleanup<T>(operation: () => T): T;
+  runCleanupWrite<T>(operation: () => T): T;
+}
+
+export interface PluginAPILifecycleController extends PluginAPILifecycleGuard {
+  beginUnload(): void;
+  invalidate(): void;
+}
+
+/**
+ * Per-activation API state. Normal capabilities are valid only while active;
+ * unload gets a deliberately narrow cleanup facet and invalidation is final.
+ */
+export function createPluginAPILifecycleController(options?: {
+  assertActive?: () => void;
+  runCleanupWrite?: <T>(operation: () => T) => T;
+}): PluginAPILifecycleController {
+  let phase: "active" | "unloading" | "invalid" = "active";
+  const lifecycleError = () => new Error("Plugin lifecycle activation is no longer current");
+
+  return {
+    assertActive: () => {
+      if (phase !== "active") throw lifecycleError();
+      options?.assertActive?.();
+    },
+    runCleanup: <T>(operation: () => T): T => {
+      if (phase === "invalid") throw lifecycleError();
+      if (phase === "active") options?.assertActive?.();
+      return operation();
+    },
+    runCleanupWrite: <T>(operation: () => T): T => {
+      if (phase === "invalid") throw lifecycleError();
+      if (phase === "active") {
+        options?.assertActive?.();
+        return operation();
+      }
+      return options?.runCleanupWrite ? options.runCleanupWrite(operation) : operation();
+    },
+    beginUnload: () => {
+      phase = "unloading";
+    },
+    invalidate: () => {
+      phase = "invalid";
+    },
+  };
+}
+
 export interface PluginAPIOptions {
   pluginId: string;
   permissions: Permission[];
@@ -51,6 +100,8 @@ export interface PluginAPIOptions {
   networkFetch?: typeof fetchOutboundNetworkUrl;
   /** Rejects registrations made by an activation that has since been invalidated. */
   assertLifecycleActive?: () => void;
+  /** Shared Node/browser per-activation lifecycle guard. */
+  lifecycle?: PluginAPILifecycleGuard;
 }
 
 /** Accessor bound to a specific plugin for reading/writing settings. */
@@ -76,7 +127,9 @@ function denied(pluginId: string, permission: Permission, method: string): (...a
 
 function lifecycleGuardedAPI<T extends object>(
   target: T,
-  assertLifecycleActive: () => void,
+  lifecycle: PluginAPILifecycleGuard,
+  cleanupSafe: ReadonlySet<object>,
+  cleanupWrites: ReadonlySet<object>,
   cache = new WeakMap<object, object>(),
 ): T {
   const cached = cache.get(target);
@@ -88,11 +141,23 @@ function lifecycleGuardedAPI<T extends object>(
     const value = Reflect.get(target, key) as unknown;
     if (typeof value === "function") {
       guarded[key] = (...args: unknown[]) => {
-        assertLifecycleActive();
+        if (cleanupSafe.has(value)) {
+          return lifecycle.runCleanup(() => Reflect.apply(value, target, args));
+        }
+        if (cleanupWrites.has(value)) {
+          return lifecycle.runCleanupWrite(() => Reflect.apply(value, target, args));
+        }
+        lifecycle.assertActive();
         return Reflect.apply(value, target, args);
       };
     } else if (typeof value === "object" && value !== null) {
-      guarded[key] = lifecycleGuardedAPI(value, assertLifecycleActive, cache);
+      guarded[key] = lifecycleGuardedAPI(
+        value,
+        lifecycle,
+        cleanupSafe,
+        cleanupWrites,
+        cache,
+      );
     } else {
       guarded[key] = value;
     }
@@ -145,6 +210,13 @@ export function createPluginAPI(options: PluginAPIOptions) {
     networkFetch = fetchOutboundNetworkUrl,
     assertLifecycleActive = () => undefined,
   } = options;
+  const lifecycle =
+    options.lifecycle ??
+    createPluginAPILifecycleController({ assertActive: assertLifecycleActive });
+  const eventCallbacks = new Map<
+    EventName,
+    Map<EventCallback<EventName>, EventCallback<EventName>>
+  >();
 
   const has = (p: Permission) => permissions.includes(p);
 
@@ -251,11 +323,15 @@ export function createPluginAPI(options: PluginAPIOptions) {
     commands: {
       register: has("commands")
         ? (command: { id: string; name: string; callback: () => void; hotkey?: string }) => {
-            assertLifecycleActive();
+            lifecycle.assertActive();
             commandRegistry.register({
               ...command,
               id: `${pluginId}:${command.id}`,
               pluginId,
+              callback: () => {
+                lifecycle.assertActive();
+                command.callback();
+              },
             });
           }
         : (denied(pluginId, "commands", "commands.register()") as unknown as (command: { id: string; name: string; callback: () => void; hotkey?: string }) => void),
@@ -272,12 +348,17 @@ export function createPluginAPI(options: PluginAPIOptions) {
             component?: PluginComponent;
             render?: () => string;
           }) => {
-            assertLifecycleActive();
+            lifecycle.assertActive();
             uiRegistry.addPanel({
               ...panel,
               pluginId,
               contentType: panel.contentType ?? "text",
-              getContent: panel.render,
+              getContent: panel.render
+                ? () => {
+                    lifecycle.assertActive();
+                    return panel.render!();
+                  }
+                : undefined,
             });
           }
         : (denied(pluginId, "ui:panel", "ui.addSidebarPanel()") as unknown as (panel: Record<string, unknown>) => void),
@@ -292,24 +373,38 @@ export function createPluginAPI(options: PluginAPIOptions) {
             component?: PluginComponent;
             render?: () => string;
           }) => {
-            assertLifecycleActive();
+            lifecycle.assertActive();
             uiRegistry.addView({
               ...view,
               pluginId,
               slot: view.slot ?? "tools",
               contentType: view.contentType ?? "text",
-              getContent: view.render,
+              getContent: view.render
+                ? () => {
+                    lifecycle.assertActive();
+                    return view.render!();
+                  }
+                : undefined,
             });
           }
         : (denied(pluginId, "ui:view", "ui.addView()") as unknown as (view: Record<string, unknown>) => void),
 
       addStatusBarItem: has("ui:status")
         ? (item: { id: string; text: string; icon: string; onClick?: () => void }) => {
-            assertLifecycleActive();
-            const handle = uiRegistry.addStatusBarItem({ ...item, pluginId });
+            lifecycle.assertActive();
+            const handle = uiRegistry.addStatusBarItem({
+              ...item,
+              pluginId,
+              onClick: item.onClick
+                ? () => {
+                    lifecycle.assertActive();
+                    item.onClick!();
+                  }
+                : undefined,
+            });
             return {
               update: (data: { text?: string; icon?: string }) => {
-                assertLifecycleActive();
+                lifecycle.assertActive();
                 handle.update(data);
               },
             };
@@ -376,12 +471,30 @@ export function createPluginAPI(options: PluginAPIOptions) {
     events: {
       on: <E extends EventName>(event: E, callback: EventCallback<E>) => {
         checkPermission("task:read", `events.on("${event}")`);
-        assertLifecycleActive();
-        eventBus.on(event, callback);
-        onEventListenerRegistered?.(event, callback);
+        const callbacks = eventCallbacks.get(event) ?? new Map();
+        let guardedCallback = callbacks.get(
+          callback as EventCallback<EventName>,
+        ) as EventCallback<E> | undefined;
+        if (!guardedCallback) {
+          guardedCallback = (payload) => {
+            lifecycle.assertActive();
+            callback(payload);
+          };
+          callbacks.set(
+            callback as EventCallback<EventName>,
+            guardedCallback as EventCallback<EventName>,
+          );
+        }
+        eventCallbacks.set(event, callbacks);
+        eventBus.on(event, guardedCallback);
+        onEventListenerRegistered?.(event, guardedCallback);
       },
       off: <E extends EventName>(event: E, callback: EventCallback<E>) => {
-        eventBus.off(event, callback);
+        const callbacks = eventCallbacks.get(event);
+        const guardedCallback = callbacks?.get(callback as EventCallback<EventName>);
+        eventBus.off(event, (guardedCallback ?? callback) as EventCallback<E>);
+        if (guardedCallback) callbacks?.delete(callback as EventCallback<EventName>);
+        if (callbacks?.size === 0) eventCallbacks.delete(event);
       },
     },
 
@@ -389,7 +502,7 @@ export function createPluginAPI(options: PluginAPIOptions) {
     ai: {
       registerProvider: has("ai:provider") && aiProviderRegistry
         ? (plugin: LLMProviderPlugin) => {
-            assertLifecycleActive();
+            lifecycle.assertActive();
             const prefixed = {
               ...plugin,
               name: `${pluginId}:${plugin.name}`,
@@ -400,7 +513,7 @@ export function createPluginAPI(options: PluginAPIOptions) {
 
       registerTool: has("ai:tools") && toolRegistry
         ? (definition: ToolDefinition, executor: ToolExecutor) => {
-            assertLifecycleActive();
+            lifecycle.assertActive();
             const scopedName = buildScopedToolName(pluginId, definition.name);
             toolRegistry.register(
               {
@@ -411,7 +524,10 @@ export function createPluginAPI(options: PluginAPIOptions) {
                     ? definition.description
                     : `[${pluginId}] ${definition.description}`,
               },
-              executor,
+              async (args, context) => {
+                lifecycle.assertActive();
+                return executor(args, context);
+              },
               pluginId,
             );
           }
@@ -433,5 +549,11 @@ export function createPluginAPI(options: PluginAPIOptions) {
     } satisfies PluginSettingsAccessor,
   };
 
-  return lifecycleGuardedAPI(api, assertLifecycleActive);
+  const cleanupSafe = new Set<object>([api.events.off]);
+  const cleanupWrites = new Set<object>([
+    api.storage.set,
+    api.storage.delete,
+    api.settings.set,
+  ]);
+  return lifecycleGuardedAPI(api, lifecycle, cleanupSafe, cleanupWrites);
 }

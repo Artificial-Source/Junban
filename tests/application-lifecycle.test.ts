@@ -49,6 +49,7 @@ describe("application lifecycle persistence owner", () => {
     const write = vi.fn<() => Promise<void>>().mockRejectedValue(new Error("disk full"));
     const complete = vi.fn(async () => undefined);
     const cancel = vi.fn(async () => undefined);
+    const cancelPreparation = vi.fn();
     const lifecycle = createApplicationLifecycle({
       write,
       tauri: true,
@@ -56,6 +57,7 @@ describe("application lifecycle persistence owner", () => {
       listenForNativeShutdown: vi.fn(async () => () => undefined),
       completeNativeShutdown: complete,
       cancelNativeShutdown: cancel,
+      cancelShutdownPreparation: cancelPreparation,
     });
     await lifecycle.start();
     lifecycle.markDirty();
@@ -63,6 +65,7 @@ describe("application lifecycle persistence owner", () => {
     await expect(lifecycle.requestShutdown("quit")).rejects.toThrow("disk full");
     expect(write).toHaveBeenCalledTimes(3);
     expect(complete).not.toHaveBeenCalled();
+    expect(cancelPreparation).toHaveBeenCalledWith("quit");
     expect(cancel).toHaveBeenCalledTimes(1);
   });
 
@@ -88,6 +91,56 @@ describe("application lifecycle persistence owner", () => {
     await Promise.all([first, repeated]);
     expect(complete).toHaveBeenCalledTimes(1);
     expect(complete).toHaveBeenCalledWith("quit");
+  });
+
+  it("joins shell preparation before the final flush and native acknowledgment", async () => {
+    const order: string[] = [];
+    const prepareGate = deferred<void>();
+    const cancelPreparation = vi.fn(() => order.push("resume"));
+    const complete = vi.fn(async () => {
+      order.push("acknowledge");
+    });
+    const lifecycle = createApplicationLifecycle({
+      write: vi.fn(async () => {
+        order.push("flush");
+      }),
+      tauri: true,
+      listenForNativeShutdown: vi.fn(async () => () => undefined),
+      completeNativeShutdown: complete,
+      cancelNativeShutdown: vi.fn(async () => undefined),
+      prepareShutdown: vi.fn(async () => {
+        order.push("prepare");
+        await prepareGate.promise;
+      }),
+      cancelShutdownPreparation: cancelPreparation,
+    });
+    await lifecycle.start();
+    lifecycle.markDirty();
+
+    const first = lifecycle.requestShutdown("quit");
+    const repeated = lifecycle.requestShutdown("restart");
+    expect(repeated).toBe(first);
+    expect(order).toEqual(["prepare"]);
+    prepareGate.resolve();
+    await first;
+    expect(order).toEqual(["prepare", "flush", "acknowledge"]);
+    expect(complete).toHaveBeenCalledWith("quit");
+    expect(cancelPreparation).not.toHaveBeenCalled();
+  });
+
+  it("allows only scoped unload writes while quiesced", async () => {
+    const write = vi.fn(async () => undefined);
+    const lifecycle = createApplicationLifecycle({ write, tauri: false });
+    await lifecycle.start();
+    lifecycle.quiesce();
+
+    expect(() => lifecycle.markDirty()).toThrow("shutting down");
+    lifecycle.runCleanupMutation(() => lifecycle.markDirty());
+    await lifecycle.flush();
+    expect(write).toHaveBeenCalledTimes(1);
+
+    lifecycle.resume();
+    expect(() => lifecycle.markDirty()).not.toThrow();
   });
 
   it("times out a hung flush and cancels the native shutdown", async () => {

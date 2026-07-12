@@ -117,8 +117,8 @@ export default class TaskCounterPlugin {
   }
 
   async onUnload() {
-    // Optional: manual cleanup is supported, but loader cleanup also removes
-    // listeners registered through this.app.events.on().
+    // The unload cleanup facet supports events.off() and final storage/settings
+    // writes; loader cleanup also removes listeners if manual cleanup fails.
     this.app.events.off("task:create", this.onTaskCreate);
     this.app.events.off("task:complete", this.onTaskComplete);
     this.app.events.off("task:uncomplete", this.onTaskUncomplete);

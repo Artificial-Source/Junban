@@ -10,11 +10,17 @@ const TRAY_QUIT_ID: &str = "tray-quit";
 const SHUTDOWN_REQUESTED_EVENT: &str = "junban://shutdown-requested";
 const TRAY_ICON: tauri::image::Image<'_> = tauri::include_image!("./icons/tray-template.png");
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum ShutdownAction {
     Quit,
     Restart,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ShutdownRequestPayload {
+    action: ShutdownAction,
 }
 
 #[derive(Default)]
@@ -46,7 +52,8 @@ fn request_shutdown<R: tauri::Runtime>(app: &tauri::AppHandle<R>, action: Shutdo
         handshake.requested = Some(action);
     }
 
-    if let Err(error) = app.emit_to(MAIN_WINDOW_LABEL, SHUTDOWN_REQUESTED_EVENT, action) {
+    let payload = ShutdownRequestPayload { action };
+    if let Err(error) = app.emit_to(MAIN_WINDOW_LABEL, SHUTDOWN_REQUESTED_EVENT, payload) {
         let mut handshake = state.lock().expect("shutdown handshake lock poisoned");
         handshake.requested = None;
         eprintln!("Failed to request a durable Junban shutdown: {error}");
@@ -79,6 +86,11 @@ fn complete_shutdown(
         let mut handshake = state
             .lock()
             .map_err(|_| "shutdown handshake lock poisoned")?;
+        if let Some(requested) = handshake.requested {
+            if requested != action {
+                return Err("Renderer shutdown action did not match the native request".into());
+            }
+        }
         handshake.requested = None;
         handshake.approved = true;
     }
@@ -105,8 +117,12 @@ fn renderer_ready_for_shutdown(
         .map_err(|_| "shutdown handshake lock poisoned")?
         .requested;
     if let Some(action) = pending {
-        app.emit_to(MAIN_WINDOW_LABEL, SHUTDOWN_REQUESTED_EVENT, action)
-            .map_err(|error| error.to_string())?;
+        app.emit_to(
+            MAIN_WINDOW_LABEL,
+            SHUTDOWN_REQUESTED_EVENT,
+            ShutdownRequestPayload { action },
+        )
+        .map_err(|error| error.to_string())?;
     }
     Ok(())
 }
@@ -126,6 +142,26 @@ fn cancel_shutdown(window: tauri::WebviewWindow, app: tauri::AppHandle) -> Resul
     drop(handshake);
     show_main_window(&app);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ShutdownAction, ShutdownRequestPayload};
+
+    #[test]
+    fn shutdown_request_payload_serializes_as_typed_object() {
+        let quit = serde_json::to_value(ShutdownRequestPayload {
+            action: ShutdownAction::Quit,
+        })
+        .expect("quit payload should serialize");
+        let restart = serde_json::to_value(ShutdownRequestPayload {
+            action: ShutdownAction::Restart,
+        })
+        .expect("restart payload should serialize");
+
+        assert_eq!(quit, serde_json::json!({ "action": "quit" }));
+        assert_eq!(restart, serde_json::json!({ "action": "restart" }));
+    }
 }
 
 pub fn run() {

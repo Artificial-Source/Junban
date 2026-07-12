@@ -22,6 +22,7 @@ src/ui/api/
   index.ts       -- Barrel export combining non-AI modules into a single `api` object
   helpers.ts     -- Shared utilities (isTauri, direct-service selection, BASE URL, response handlers)
   direct-services.ts -- Lazy Tauri/bootstrap service loader for in-process mode
+  ../native-lifecycle.ts -- Tauri renderer-shell shutdown listener and preparation owner
   tasks.ts       -- Task CRUD, bulk operations, tree operations, import
   projects.ts    -- Project CRUD, tag listing
   templates.ts   -- Template CRUD and instantiation
@@ -88,7 +89,7 @@ vite-api-routes/     -- Inline /api route handlers used when VITE_USE_BACKEND is
   - `disposeServices(): Promise<void>` -- durably flushes, tears down, and permits packaged graph recreation
   - `requestApplicationShutdown(action): Promise<void>` -- requests acknowledged native `quit` or `restart`
   - `WebServices` type -- the return type of `bootstrapWeb()`
-- **Notes:** Split out of `helpers.ts` so the common API helper path does not automatically drag the heavy in-process bootstrap loader into every startup module. `getServices()` and `disposeServices()` share disposal state with the bootstrap cache, so recreation waits until the old graph has finished teardown. Direct `IStorage` mutations are automatically tracked by the runtime; API modules no longer call a separate save method. `WebServices.flush()`, disposal, tray/OS quit, and updater restart all use the same serialized dirty-revision boundary. Repeated shutdown requests join, and persistence failure leaves the runtime alive and rejects shutdown.
+- **Notes:** Split out of `helpers.ts` so the common API helper path does not automatically drag the heavy in-process bootstrap loader into every startup module. `getServices()` and `disposeServices()` share disposal state with the bootstrap cache, so recreation waits until the old graph has finished teardown. Direct `IStorage` mutations are automatically tracked by the runtime; API modules no longer call a separate save method. `src/ui/native-lifecycle.ts` installs the native listener before direct bootstrap and in fetch-mode Tauri dev. Packaged mode delegates preparation to `WebServices.prepareShutdown()`; fetch mode dispatches `junban:prepare-shutdown` so renderer-local owners can join with `detail.waitUntil()`. Preparation blocks mutations/transitions, drains and unloads plugins once, includes unload cleanup writes in the final flush, and acknowledges native exit only afterward. A failure cancels visibly and resumes the still-open runtime; sql.js closure remains exclusive to committed `disposeServices()`.
 
 ---
 

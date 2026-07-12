@@ -5,6 +5,7 @@ import "./index.css";
 import "./themes/manager.js"; // Initialize theme before render
 import { beginNamedPerfSpan, markPerf } from "../utils/perf.js";
 import { installGlobalErrorHandlers } from "./errors/error-log.js";
+import { installNativeLifecycleEarly } from "./native-lifecycle.js";
 
 const QuickCapture = lazy(() =>
   import("./views/QuickCapture.js").then((module) => ({ default: module.QuickCapture })),
@@ -16,6 +17,8 @@ const isQuickCapture = window.location.pathname === "/quick-capture";
 beginNamedPerfSpan("junban:startup");
 markPerf("junban:main-entry");
 installGlobalErrorHandlers();
+// Register tray/OS shutdown handling before React or the direct runtime can fail.
+installNativeLifecycleEarly();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

@@ -28,6 +28,6 @@ export function disposeServices(): Promise<void> {
 }
 
 export async function requestApplicationShutdown(action: ApplicationShutdownAction): Promise<void> {
-  const services = await getServices();
-  await services.requestShutdown(action);
+  const { requestNativeApplicationShutdown } = await import("../native-lifecycle.js");
+  await requestNativeApplicationShutdown(action);
 }

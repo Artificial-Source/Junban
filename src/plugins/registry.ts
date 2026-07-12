@@ -104,6 +104,13 @@ export class PluginRegistry {
 
   constructor(private registryPath: string) {}
 
+  /** Load the configured local path or HTTP(S) registry source. */
+  async load(): Promise<RegistryEntry[]> {
+    return /^https?:\/\//i.test(this.registryPath)
+      ? this.fetchRemote(this.registryPath)
+      : this.loadLocal();
+  }
+
   /** Load the registry from a local JSON file. */
   async loadLocal(): Promise<RegistryEntry[]> {
     let data: string;

@@ -62,6 +62,11 @@ The defaults work for local storage and packaged desktop use. Source-run HTTP de
 - `JUNBAN_SECRET_KEY` / `JUNBAN_SECRET_KEY_FILE` — optional protected key material for `enc:v2` AI credential encryption
 - `API_ALLOWED_ORIGINS` — comma-separated browser origins allowed to call the API directly
 - `API_ALLOWED_HOSTS` — comma-separated Host header names allowed for LAN/Tailnet/reverse-proxy access
+- `PLUGIN_DIR` — community plugin install/discovery directory
+- `PLUGIN_REGISTRY_URL` — optional local registry JSON path or HTTP(S) registry URL (defaults to `sources.json`)
+- `PLUGIN_MAX_SIZE_MB` — maximum downloaded/compressed plugin archive size
+
+Repository `pnpm` Node/backend commands load the root `.env` through Node's built-in loader; values already exported by the invoking shell take precedence. Vite uses its normal mode-aware environment loading and passes the same validated backend values to its inline API/bootstrap. Only `VITE_*` values are exposed to renderer code, and `API_TOKEN` remains server-side. The installed `junban` CLI intentionally does not search for a repository `.env`; configure its process environment in your shell, service manager, or launcher.
 
 Repo-run development commands automatically use the `dev` profile, which keeps local testing data separate from your packaged desktop install. By default that means:
 
@@ -89,7 +94,7 @@ export API_TOKEN="$(node -e "process.stdout.write(require('node:crypto').randomB
 pnpm dev
 ```
 
-The app is now running at `http://localhost:5173` with hot module replacement (HMR). Open **Settings > Data > Server Connection**, choose **Remote server**, enter `http://localhost:5173` and the value of `API_TOKEN`, save, and reload. The same operator-entry step applies to `pnpm dev:full` and `pnpm tauri:dev`; those commands use the standalone Hono backend. `API_TOKEN` is a server-process variable and is not embedded in Vite client assets.
+The app is now running at `http://localhost:5173` with hot module replacement (HMR). For browser/source runs, open **Settings > Data > Server Connection**, choose **Remote server**, enter `http://localhost:5173` and the value of `API_TOKEN`, save, and reload. `pnpm dev:full` uses the same browser credential flow. `pnpm tauri:dev` is deliberately narrower: it hides arbitrary Remote Server URLs, stays on the local Hono dev backend/profile selected by `VITE_USE_BACKEND=true`, and exposes only a token field for that fixed backend. Paste the same `API_TOKEN`, save, and reload. The token is never embedded in Vite client assets.
 
 ### 6. Remote Server Mode For Trusted Devices
 
@@ -112,7 +117,7 @@ pnpm share:client -- --url http://<tailnet-name-or-lan-ip>:4822
 pnpm dev
 ```
 
-`pnpm share:client` writes only `VITE_API_URL` and `VITE_USE_BACKEND=true` to `.env.local`. It never writes a token. After the source-run browser app loads, open Settings > Data > Server Connection and paste the access token printed by the host script. Production packaged Tauri releases intentionally hide and ignore Remote Server configuration so their CSP stays narrow. `pnpm tauri:dev` is a source-development workflow: it preserves `VITE_USE_BACKEND=true`, uses `./data/dev/junban.db`, and permits operator-entered server credentials instead of opening installed AppData.
+`pnpm share:client` writes only `VITE_API_URL` and `VITE_USE_BACKEND=true` to `.env.local`. It never writes a token. After the source-run browser app loads, open Settings > Data > Server Connection and paste the access token printed by the host script. Every Tauri runtime hides and ignores arbitrary Remote Server configuration so the native CSP stays narrow. Production packaged Tauri uses local direct services. `pnpm tauri:dev` instead stays pinned to the repository's local Hono backend and `./data/dev/junban.db`; its token-only control cannot select another host, so it is not a Remote Server client.
 
 For one-port hosting, open `http://<tailnet-name-or-lan-ip>:4822`. For Tailscale, use the host's Tailnet IP or MagicDNS name. For a separate frontend origin, set `API_ALLOWED_ORIGINS` to that exact origin, for example `http://192.168.1.20:5173` or `http://junban.tailnet.ts.net:5173`. If clients reach the API with a LAN IP, MagicDNS name, or reverse-proxy hostname, that host must appear in `API_ALLOWED_HOSTS` so Host validation can distinguish expected private access from DNS-rebinding attempts.
 

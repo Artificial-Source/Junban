@@ -24,9 +24,14 @@ function isPackagedTauriRuntime(): boolean {
   return isTauri() && !getClientBoolean(import.meta.env?.VITE_TAURI_DEV, "VITE_TAURI_DEV");
 }
 
-/** Production packaged Tauri remains local-only; source/browser/Tauri dev can use HTTP. */
+/** Arbitrary Remote Server endpoints are browser/source-run configuration only. */
 export function supportsRemoteApiConfiguration(): boolean {
-  return !isPackagedTauriRuntime();
+  return !isTauri();
+}
+
+/** Tauri dev may store a token for its fixed local backend, but never a URL. */
+export function supportsLocalDevApiCredentials(): boolean {
+  return isTauri() && !isPackagedTauriRuntime();
 }
 
 function getLocalStorage(): Storage | null {
@@ -55,9 +60,14 @@ export function normalizeApiBase(value: string): string {
 }
 
 export function getRemoteApiConfig(): RemoteApiConfig {
-  if (!supportsRemoteApiConfiguration()) return { url: "", token: "" };
+  if (!supportsRemoteApiConfiguration() && !supportsLocalDevApiCredentials()) {
+    return { url: "", token: "" };
+  }
 
   const storage = getLocalStorage();
+  if (supportsLocalDevApiCredentials()) {
+    return { url: "", token: storage?.getItem(REMOTE_API_TOKEN_KEY) ?? "" };
+  }
   return {
     url: storage?.getItem(REMOTE_API_URL_KEY) ?? "",
     token: storage?.getItem(REMOTE_API_TOKEN_KEY) ?? "",
@@ -65,10 +75,19 @@ export function getRemoteApiConfig(): RemoteApiConfig {
 }
 
 export function setRemoteApiConfig(config: RemoteApiConfig): void {
-  if (!supportsRemoteApiConfiguration()) return;
-
   const storage = getLocalStorage();
   if (!storage) return;
+
+  if (supportsLocalDevApiCredentials()) {
+    storage.removeItem(REMOTE_API_URL_KEY);
+    if (config.token.trim()) {
+      storage.setItem(REMOTE_API_TOKEN_KEY, config.token.trim());
+    } else {
+      storage.removeItem(REMOTE_API_TOKEN_KEY);
+    }
+    return;
+  }
+  if (!supportsRemoteApiConfiguration()) return;
 
   const normalizedUrl = normalizeApiBase(config.url);
   if (normalizedUrl) {
@@ -94,7 +113,7 @@ function getConfiguredApiBase(): string | null {
 }
 
 function getApiToken(): string | null {
-  if (!supportsRemoteApiConfiguration()) return null;
+  if (!supportsRemoteApiConfiguration() && !supportsLocalDevApiCredentials()) return null;
 
   const remoteToken = getRemoteApiConfig().token;
   return remoteToken || null;
@@ -112,11 +131,12 @@ function withBearerToken(init: RequestInit | undefined, token: string): RequestI
  * Whether the frontend should use direct in-process service calls (WASM SQLite).
  * Production packaged Tauri always uses direct services. Source/browser and
  * Tauri development use fetch mode; `VITE_USE_BACKEND=true` selects the Hono
- * server instead of Vite's inline API middleware.
+ * server instead of Vite's inline API middleware. Every Tauri runtime ignores
+ * arbitrary renderer-configured endpoints.
  */
 export function useDirectServices(): boolean {
-  // Production packaged builds are intentionally local-only and never honor
-  // renderer-configured network endpoints. Tauri dev follows normal fetch mode.
+  // Production packaged builds are intentionally local-only. Tauri dev follows
+  // fetch mode, pinned to Vite's local Hono proxy rather than a stored endpoint.
   if (isPackagedTauriRuntime()) return true;
   // If explicitly told to use the backend server, never use direct services
   if (getConfiguredApiBase()) return false;
@@ -249,7 +269,7 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
 
 export async function testRemoteApiConnection(url: string, token: string): Promise<void> {
   if (!supportsRemoteApiConfiguration()) {
-    throw new Error("Remote Server clients are not supported in packaged desktop builds");
+    throw new Error("Remote Server clients are not supported in desktop runtimes");
   }
 
   const base = normalizeApiBase(url);

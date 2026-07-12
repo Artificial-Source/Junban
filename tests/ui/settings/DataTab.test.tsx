@@ -65,6 +65,8 @@ import { DataTab } from "../../../src/ui/views/settings/DataTab.js";
 describe("DataTab", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.unstubAllEnvs();
+    localStorage.clear();
     tauriMock.isTauri = false;
     mockGetStorageInfo.mockResolvedValue({ mode: "sqlite", path: "/data/junban.db" });
     mockExportAllData.mockResolvedValue({ tasks: [], projects: [], tags: [] });
@@ -95,14 +97,26 @@ describe("DataTab", () => {
     expect(screen.getByText("Export Markdown")).toBeDefined();
   });
 
-  it("hides arbitrary Remote Server configuration in packaged desktop builds", async () => {
+  it("hides arbitrary Remote Server configuration in every desktop runtime", async () => {
     tauriMock.isTauri = true;
 
     render(<DataTab />);
 
     expect(screen.queryByText("Remote server")).toBeNull();
     expect(screen.queryByLabelText("Server URL")).toBeNull();
-    expect(screen.getByText(/Packaged desktop builds use local data only/)).toBeDefined();
+    expect(screen.getByText(/Packaged desktop builds use direct local data/)).toBeDefined();
+  });
+
+  it("shows token-only local backend credentials in Tauri dev", async () => {
+    tauriMock.isTauri = true;
+    vi.stubEnv("VITE_TAURI_DEV", "true");
+
+    render(<DataTab />);
+
+    expect(screen.queryByText("Remote server")).toBeNull();
+    expect(screen.queryByLabelText("Server URL")).toBeNull();
+    expect(screen.getByLabelText("Local development API token")).toBeDefined();
+    expect(screen.getByText(/pinned to the repository's local Hono backend/)).toBeDefined();
   });
 
   it("renders import section", async () => {

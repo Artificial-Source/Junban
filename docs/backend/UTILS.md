@@ -207,7 +207,7 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 **Key Exports:**
 
 - `Env` -- inferred type from Zod schema
-- `loadEnv(): Env` -- parses `process.env` through the schema
+- `loadEnv(source = process.env): Env` -- parses an explicit environment source through the schema; repository launchers/Vite perform `.env` loading before calling it
 - `parseBooleanEnv(value, name, defaultValue): boolean` -- trims/case-normalizes only documented `true`/`false` values and rejects malformed input
 
 **Environment Variables:**
@@ -234,8 +234,8 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 | `NLP_LOCALE` | string | `"en"` | NLP locale |
 | `PLUGIN_DIR` | string | `./plugins/` | Plugin directory path (must be non-empty; null bytes rejected) |
 | `PLUGIN_SANDBOX` | boolean | `true` | Reserved compatibility flag; community plugins currently always use the restricted runtime |
-| `PLUGIN_REGISTRY_URL` | string | optional | Remote plugin registry URL |
-| `PLUGIN_MAX_SIZE_MB` | number | `10` | Max plugin archive size |
+| `PLUGIN_REGISTRY_URL` | string | optional | Local registry JSON path or HTTP(S) registry URL; defaults to `sources.json` |
+| `PLUGIN_MAX_SIZE_MB` | number | `10` | Maximum downloaded/compressed plugin archive size in MB (positive, up to 1024) |
 | `CLI_OUTPUT_FORMAT` | `"text" \| "json"` | `"text"` | Default CLI output format |
 
 **Key Dependencies:** `zod`

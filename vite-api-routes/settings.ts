@@ -20,8 +20,7 @@ export const registerSettingsRoutes: RouteRegistrar = (server, getServices) => {
   server.middlewares.use(async (req, res, next) => {
     if (req.url !== "/api/settings/storage" || req.method !== "GET") return next();
 
-    const { loadEnv } = await import("../src/config/env.js");
-    const env = loadEnv();
+    const { env } = await getServices();
     res.setHeader("Content-Type", "application/json");
     res.end(
       JSON.stringify({

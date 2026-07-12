@@ -8,7 +8,7 @@ const logger = createLogger("main");
 
 logger.info("ASF Junban starting...");
 
-const services = bootstrap();
+const services = bootstrap(env);
 
 logger.info("Database initialized, services ready.");
 

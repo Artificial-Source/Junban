@@ -9,19 +9,24 @@ import {
   PluginRegistryError,
 } from "../../src/plugins/registry.js";
 
-const { installMock, uninstallMock } = vi.hoisted(() => ({
+const { installerConstructorMock, installMock, uninstallMock } = vi.hoisted(() => ({
+  installerConstructorMock: vi.fn(),
   installMock: vi.fn(),
   uninstallMock: vi.fn(),
 }));
 
 vi.mock("../../src/plugins/installer.js", () => ({
   PluginInstaller: class {
+    constructor(...args: unknown[]) {
+      installerConstructorMock(...args);
+    }
     install = installMock;
     uninstall = uninstallMock;
   },
 }));
 
 beforeEach(() => {
+  installerConstructorMock.mockReset();
   installMock.mockReset();
   uninstallMock.mockReset();
 });
@@ -43,6 +48,11 @@ function makeApp(serviceOverrides: Record<string, unknown> = {}) {
     setAppSetting: vi.fn(),
   };
   const services = {
+    pluginConfig: {
+      directory: "/custom/plugins",
+      registrySource: "/custom/registry.json",
+      maxArchiveBytes: 3 * 1024 * 1024,
+    },
     storage,
     pluginLoader: {
       loadAll: vi.fn().mockResolvedValue(undefined),
@@ -57,7 +67,7 @@ function makeApp(serviceOverrides: Record<string, unknown> = {}) {
 }
 
 describe("pluginRoutes store", () => {
-  it("returns a valid empty version 2 registry as a successful empty store", async () => {
+  it("uses the configured local registry path for a successful empty store", async () => {
     const loadSpy = vi.spyOn(PluginRegistry.prototype, "loadLocal").mockResolvedValue([]);
     const { app } = makeApp();
 
@@ -66,8 +76,29 @@ describe("pluginRoutes store", () => {
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toEqual({ plugins: [] });
+      expect(loadSpy).toHaveBeenCalledOnce();
     } finally {
       loadSpy.mockRestore();
+    }
+  });
+
+  it("loads a configured HTTP registry instead of the local file", async () => {
+    const fetchSpy = vi.spyOn(PluginRegistry.prototype, "fetchRemote").mockResolvedValue([]);
+    const { app } = makeApp({
+      pluginConfig: {
+        directory: "/custom/plugins",
+        registrySource: "https://registry.example/custom.json",
+        maxArchiveBytes: 3 * 1024 * 1024,
+      },
+    });
+
+    try {
+      const response = await app.request("http://localhost/plugins/store");
+
+      expect(response.status).toBe(200);
+      expect(fetchSpy).toHaveBeenCalledWith("https://registry.example/custom.json");
+    } finally {
+      fetchSpy.mockRestore();
     }
   });
 
@@ -145,6 +176,9 @@ describe("pluginRoutes install integrity", () => {
     });
 
     expect(response.status).toBe(200);
+    expect(installerConstructorMock).toHaveBeenCalledWith("/custom/plugins", undefined, {
+      maxCompressedBytes: 3 * 1024 * 1024,
+    });
     expect(installMock).toHaveBeenCalledWith(
       "community-plugin",
       "https://example.com/plugin.tar.gz",

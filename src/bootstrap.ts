@@ -18,7 +18,7 @@ import { createDefaultRegistry } from "./ai/provider-node.js";
 import { createDefaultToolRegistry } from "./ai/tool-registry.js";
 import type { LLMProviderRegistry } from "./ai/provider/registry.js";
 import type { ToolRegistry } from "./ai/tools/registry.js";
-import { loadEnv } from "./config/env.js";
+import { loadEnv, type Env } from "./config/env.js";
 import { SQLiteBackend } from "./storage/sqlite-backend.js";
 import { MarkdownBackend } from "./storage/markdown-backend.js";
 import type { IStorage } from "./storage/interface.js";
@@ -26,7 +26,29 @@ import { createLogger } from "./utils/logger.js";
 
 const logger = createLogger("bootstrap");
 
+export interface PluginRuntimeConfig {
+  directory: string;
+  registrySource: string;
+  maxArchiveBytes: number;
+}
+
+export function createPluginRuntimeConfig(
+  env: Pick<Env, "PLUGIN_DIR" | "PLUGIN_REGISTRY_URL" | "PLUGIN_MAX_SIZE_MB">,
+  cwd = process.cwd(),
+): PluginRuntimeConfig {
+  const registrySource = env.PLUGIN_REGISTRY_URL ?? path.resolve(cwd, "sources.json");
+  return {
+    directory: path.resolve(cwd, env.PLUGIN_DIR),
+    registrySource: /^https?:\/\//i.test(registrySource)
+      ? registrySource
+      : path.resolve(cwd, registrySource),
+    maxArchiveBytes: env.PLUGIN_MAX_SIZE_MB * 1024 * 1024,
+  };
+}
+
 export interface AppServices {
+  env: Env;
+  pluginConfig: PluginRuntimeConfig;
   taskService: TaskService;
   projectService: ProjectService;
   tagService: TagService;
@@ -44,8 +66,7 @@ export interface AppServices {
   toolRegistry: ToolRegistry;
 }
 
-export function bootstrap(): AppServices {
-  const env = loadEnv();
+export function bootstrap(env: Env = loadEnv()): AppServices {
   let storage: IStorage;
 
   logger.info("Initializing storage", { mode: env.STORAGE_MODE });
@@ -82,7 +103,8 @@ export function bootstrap(): AppServices {
 
   logger.debug("Services created");
 
-  const pluginDir = path.resolve(env.PLUGIN_DIR);
+  const pluginConfig = createPluginRuntimeConfig(env);
+  const pluginDir = pluginConfig.directory;
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
   const builtinDir = path.join(__dirname, "plugins", "builtin");
   const pluginLoader = new PluginLoader(
@@ -103,6 +125,8 @@ export function bootstrap(): AppServices {
   );
 
   return {
+    env,
+    pluginConfig,
     taskService,
     projectService,
     tagService,

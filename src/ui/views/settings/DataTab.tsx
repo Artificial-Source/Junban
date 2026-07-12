@@ -6,6 +6,7 @@ import {
   getRemoteApiConfig,
   normalizeApiBase,
   setRemoteApiConfig,
+  supportsLocalDevApiCredentials,
   supportsRemoteApiConfiguration,
   testRemoteApiConnection,
 } from "../../api/helpers.js";
@@ -92,15 +93,72 @@ function StorageSection() {
 
 function RemoteServerSection() {
   if (supportsRemoteApiConfiguration()) return <ConfigurableRemoteServerSection />;
+  if (supportsLocalDevApiCredentials()) return <LocalDevBackendSection />;
 
   return (
     <section className="mb-8">
       <h2 className="text-lg font-semibold mb-3 text-on-surface">Server Connection</h2>
       <div className="max-w-xl rounded-lg border border-border bg-surface-secondary p-4">
         <p className="text-sm text-on-surface-secondary">
-          Packaged desktop builds use local data only. Remote Server clients are supported in
-          browser and source-run builds, where each server origin can be configured explicitly.
+          Packaged desktop builds use direct local data and do not accept arbitrary Remote Server
+          endpoints. Remote Server clients are supported in browser and source-run builds.
         </p>
+      </div>
+    </section>
+  );
+}
+
+function LocalDevBackendSection() {
+  const [accessToken, setAccessToken] = useState(getRemoteApiConfig().token);
+  const [saveStatus, setSaveStatus] = useState<StatusMessage>(null);
+
+  const handleSave = () => {
+    setRemoteApiConfig({ url: "", token: accessToken });
+    setAccessToken(accessToken.trim());
+    setSaveStatus({ type: "success", text: "Saved. Reload Junban to use this token." });
+  };
+
+  return (
+    <section className="mb-8">
+      <h2 className="text-lg font-semibold mb-3 text-on-surface">Server Connection</h2>
+      <div className="space-y-4 max-w-xl">
+        <p className="text-sm text-on-surface-muted">
+          Tauri development is pinned to the repository's local Hono backend and isolated
+          development profile. Arbitrary Remote Server endpoints are disabled in desktop runtimes.
+        </p>
+        <label className="block">
+          <span className="block text-sm font-medium text-on-surface-secondary mb-1">
+            Local development API token
+          </span>
+          <input
+            type="password"
+            value={accessToken}
+            onChange={(event) => {
+              setAccessToken(event.target.value);
+              setSaveStatus(null);
+            }}
+            autoComplete="off"
+            placeholder="API_TOKEN from the local backend"
+            className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface"
+          />
+        </label>
+        {saveStatus && <p className="text-xs text-success">{saveStatus.text}</p>}
+        <div className="flex flex-wrap gap-3">
+          <button
+            onClick={handleSave}
+            className="px-4 py-2 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover"
+          >
+            Save Token
+          </button>
+          {saveStatus && (
+            <button
+              onClick={() => window.location.reload()}
+              className="px-4 py-2 text-sm border border-border rounded-lg hover:bg-surface-secondary"
+            >
+              Reload Now
+            </button>
+          )}
+        </div>
       </div>
     </section>
   );

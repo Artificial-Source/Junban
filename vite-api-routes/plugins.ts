@@ -1,4 +1,3 @@
-import path from "node:path";
 import type { ViteDevServer } from "vite";
 import type { GetServices } from "./types.js";
 import { getBodyParseErrorStatus, parseBody } from "./types.js";
@@ -411,8 +410,8 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
     if (req.url !== "/api/plugins/store" || req.method !== "GET") return next();
 
     try {
-      const sourcesPath = path.resolve(process.cwd(), "sources.json");
-      const plugins = await new PluginRegistry(sourcesPath).loadLocal();
+      const svc = await getServices();
+      const plugins = await new PluginRegistry(svc.pluginConfig.registrySource).load();
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ plugins }));
     } catch (error) {
@@ -500,7 +499,9 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
       }
 
       const { PluginInstaller } = await import("../src/plugins/installer.js");
-      const installer = new PluginInstaller(path.resolve(process.cwd(), "plugins"));
+      const installer = new PluginInstaller(svc.pluginConfig.directory, undefined, {
+        maxCompressedBytes: svc.pluginConfig.maxArchiveBytes,
+      });
 
       const result = await installer.install(pluginId, downloadUrl, normalizedSha256);
       if (result.success) {
@@ -559,7 +560,9 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
       await svc.pluginLoader.revokePermissions(pluginId);
 
       const { PluginInstaller } = await import("../src/plugins/installer.js");
-      const installer = new PluginInstaller(path.resolve(process.cwd(), "plugins"));
+      const installer = new PluginInstaller(svc.pluginConfig.directory, undefined, {
+        maxCompressedBytes: svc.pluginConfig.maxArchiveBytes,
+      });
 
       const result = await installer.uninstall(pluginId);
       if (result.success) {

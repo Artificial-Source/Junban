@@ -206,7 +206,7 @@ export API_TOKEN="$(node -e "process.stdout.write(require('node:crypto').randomB
 pnpm dev
 ```
 
-Then enter `http://localhost:5173` and that token under **Settings > Data > Server Connection**, save, and reload. Source-run protected APIs require this explicit operator credential; Junban does not bootstrap one from loopback/network metadata or embed one in client assets.
+Repository commands load `.env` automatically and preserve exported shell values, so the `API_TOKEN` above can instead be placed in `.env`. Then enter `http://localhost:5173` and that token under **Settings > Data > Server Connection**, save, and reload. Browser/source-run protected APIs require this explicit operator credential; Junban does not bootstrap one from loopback/network metadata or embed one in client assets. Tauri dev hides arbitrary server URLs and is pinned to the local Hono dev backend/profile, exposing only a token field for that fixed backend.
 
 Useful commands (short list; `package.json` is canonical and `docs/guides/SETUP.md` has the annotated list):
 

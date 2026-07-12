@@ -173,7 +173,25 @@ jobs:
             --platform "$RELEASE_PLATFORM" \
             --version "$VERSION"
 
-      - name: Checksum-seal the exact unsigned payloads
+      - name: Carry the immutable tagged updater public key into signing input
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs = require("node:fs");
+          const config = JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json", "utf8"));
+          const publicKey = config.plugins?.updater?.pubkey;
+          if (typeof publicKey !== "string" || publicKey.length === 0 || publicKey.trim() !== publicKey) {
+            throw new Error("Tagged Tauri updater public key is missing or malformed");
+          }
+          const decoded = Buffer.from(publicKey, "base64");
+          if (decoded.toString("base64") !== publicKey || !decoded.toString("utf8").includes("minisign public key")) {
+            throw new Error("Tagged Tauri updater public key is not canonical base64 minisign data");
+          }
+          fs.writeFileSync("release-output/TAURI_UPDATER_PUBLIC_KEY", `${publicKey}\n`, { mode: 0o644 });
+          NODE
+
+      - name: Checksum-seal the exact unsigned payloads and public key
         run: node scripts/release-assets.mjs seal-unsigned --directory release-output
 
       - name: Upload checksum-sealed immutable unsigned build
@@ -251,7 +269,7 @@ jobs:
           if (actual.length !== listed.size || actual.some((name) => !listed.has(name))) throw new Error("Unsigned manifest does not cover the exact artifact file set");
           NODE
 
-      - name: Fetch the independently checksum-pinned Tauri 2.11.2 signer
+      - name: Fetch the independently checksum-pinned Tauri 2.11.2 signer and Minisign 0.12 verifier
         shell: bash
         run: |
           set -euo pipefail
@@ -313,6 +331,53 @@ jobs:
           tar -xzf "$RUNNER_TEMP/tauri-signer-download/native.tgz" --strip-components=1 -C "tauri-signer/node_modules/@tauri-apps/$NATIVE_NAME"
           rm -rf "$RUNNER_TEMP/tauri-signer-download"
           test "$(node tauri-signer/tauri.js --version)" = "tauri-cli 2.11.2"
+
+          rm -rf minisign-verifier "$RUNNER_TEMP/minisign-verifier-download"
+          mkdir -p minisign-verifier/extract "$RUNNER_TEMP/minisign-verifier-download"
+          case "${{ matrix.artifact }}" in
+            linux-x86_64)
+              VERIFIER_ARCHIVE="minisign-0.12-linux.tar.gz"
+              VERIFIER_INTEGRITY="a+UQxsG7nnTGVAAN3ewKKd7SrsiGOndHqUVlnr20rdCOu81Y5olzlRy+66QCkCa/4aCCuf3vYYAL8RyiQlMseA=="
+              ;;
+            macos-aarch64|macos-x86_64)
+              VERIFIER_ARCHIVE="minisign-0.12-macos.zip"
+              VERIFIER_INTEGRITY="moE5Nb/dOOO9oheBu9IGoWPb7OuqJ/QiTLUw8tTmvBotm3RmoVjqLXEW90YoNTr64IaKVS2MoXnib0vTZzeaCQ=="
+              ;;
+            windows-x86_64)
+              VERIFIER_ARCHIVE="minisign-0.12-win64.zip"
+              VERIFIER_INTEGRITY="g2fWok5X9h729ISALsdva51FOJ6uSrXbDRJpazQ7uptGS3IdZQsM+mOMk+jsO3KVsbXI28BChNciovDJPxhXjA=="
+              ;;
+            *) exit 1 ;;
+          esac
+          export VERIFIER_ARCHIVE VERIFIER_INTEGRITY
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+            "https://github.com/jedisct1/minisign/releases/download/0.12/$VERIFIER_ARCHIVE" \
+            --output "$RUNNER_TEMP/minisign-verifier-download/$VERIFIER_ARCHIVE"
+          node <<'NODE'
+          const crypto = require("node:crypto");
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const archive = path.join(process.env.RUNNER_TEMP, "minisign-verifier-download", process.env.VERIFIER_ARCHIVE);
+          const actual = crypto.createHash("sha512").update(fs.readFileSync(archive)).digest("base64");
+          if (actual !== process.env.VERIFIER_INTEGRITY) throw new Error("Integrity mismatch for Minisign 0.12 verifier archive");
+          NODE
+          case "${{ matrix.artifact }}" in
+            linux-x86_64)
+              tar -xzf "$RUNNER_TEMP/minisign-verifier-download/$VERIFIER_ARCHIVE" -C minisign-verifier/extract minisign-linux/x86_64/minisign
+              cp minisign-verifier/extract/minisign-linux/x86_64/minisign minisign-verifier/minisign
+              ;;
+            macos-aarch64|macos-x86_64)
+              unzip -q "$RUNNER_TEMP/minisign-verifier-download/$VERIFIER_ARCHIVE" minisign -d minisign-verifier/extract
+              cp minisign-verifier/extract/minisign minisign-verifier/minisign
+              ;;
+            windows-x86_64)
+              tar -xf "$RUNNER_TEMP/minisign-verifier-download/$VERIFIER_ARCHIVE" -C minisign-verifier/extract minisign-win64/x86_64/minisign.exe
+              cp minisign-verifier/extract/minisign-win64/x86_64/minisign.exe minisign-verifier/minisign.exe
+              ;;
+          esac
+          rm -rf minisign-verifier/extract "$RUNNER_TEMP/minisign-verifier-download"
+          chmod +x minisign-verifier/minisign* || true
+          test -x minisign-verifier/minisign || test -f minisign-verifier/minisign.exe
 
       - name: Expand the constrained macOS app payload before credentials exist
         if: startsWith(matrix.artifact, 'macos-') && vars.APPLE_SIGNING_ENABLED == 'true'
@@ -473,13 +538,60 @@ jobs:
             test -s "$file.sig"
           done
 
+      - name: Cryptographically verify every updater signature with the exact tagged public key
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERIFIER="minisign-verifier/minisign"
+          if [ "${{ matrix.artifact }}" = "windows-x86_64" ]; then
+            VERIFIER="minisign-verifier/minisign.exe"
+          fi
+          test -f "$VERIFIER"
+          test -s release-output/TAURI_UPDATER_PUBLIC_KEY
+          node <<'NODE'
+          const fs = require("node:fs");
+          const encoded = fs.readFileSync("release-output/TAURI_UPDATER_PUBLIC_KEY", "utf8").trim();
+          const decoded = Buffer.from(encoded, "base64");
+          if (decoded.toString("base64") !== encoded) throw new Error("Updater public key carrier is not canonical base64");
+          fs.writeFileSync("minisign-verifier/updater.pub", decoded, { mode: 0o600 });
+          NODE
+          mapfile -d '' signatures < <(find release-output -maxdepth 1 -type f -name '*.sig' -print0 | sort -z)
+          case "${{ matrix.artifact }}" in
+            linux-x86_64) expected=3 ;;
+            windows-x86_64) expected=2 ;;
+            macos-aarch64|macos-x86_64) expected=1 ;;
+            *) exit 1 ;;
+          esac
+          if [ "${#signatures[@]}" -ne "$expected" ]; then
+            echo "Expected $expected updater signatures, found ${#signatures[@]}" >&2
+            exit 1
+          fi
+          for signature in "${signatures[@]}"; do
+            artifact="${signature%.sig}"
+            decoded_signature="minisign-verifier/$(basename "$signature").minisig"
+            test -f "$artifact"
+            SIGNATURE="$signature" DECODED_SIGNATURE="$decoded_signature" node <<'NODE'
+          const fs = require("node:fs");
+          const encoded = fs.readFileSync(process.env.SIGNATURE, "utf8").trim();
+          const decoded = Buffer.from(encoded, "base64");
+          if (decoded.toString("base64") !== encoded) throw new Error(`Updater signature is not canonical base64: ${process.env.SIGNATURE}`);
+          fs.writeFileSync(process.env.DECODED_SIGNATURE, decoded, { mode: 0o600 });
+          NODE
+            # This independently exercises the mismatch failure path before the real-key check.
+            if "$VERIFIER" -Vm "$artifact" -x "$decoded_signature" -P 'RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3' >/dev/null 2>&1; then
+              echo "Updater signature unexpectedly verified with the fixed wrong key: $artifact" >&2
+              exit 1
+            fi
+            "$VERIFIER" -Vm "$artifact" -x "$decoded_signature" -p minisign-verifier/updater.pub
+          done
+
       - name: Label unsigned platform channels
         if: (matrix.platform == 'windows-2025' && vars.WINDOWS_SIGNING_ENABLED != 'true') || (startsWith(matrix.artifact, 'macos-') && vars.APPLE_SIGNING_ENABLED != 'true')
         run: echo "::warning::${{ matrix.artifact }} is not OS code-signed/notarized; release notes will label this channel UNSIGNED. Tauri updater signatures remain mandatory."
 
-      - name: Remove signer tooling and unsigned-input manifest
+      - name: Remove signer/verifier tooling, public-key carrier, and unsigned-input manifest
         shell: bash
-        run: rm -rf tauri-signer release-output/UNSIGNED_SHA256SUMS macos-work
+        run: rm -rf tauri-signer minisign-verifier release-output/TAURI_UPDATER_PUBLIC_KEY release-output/UNSIGNED_SHA256SUMS macos-work
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -608,27 +720,84 @@ jobs:
     runs-on: ubuntu-22.04
     environment: release-staging
     permissions:
+      actions: read
       contents: write
     outputs:
       release_id: ${{ steps.release.outputs.result }}
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      # No checkout: a write-token job must never execute tag-controlled repository code.
+      - name: Bind the approved candidate artifact ID to its immutable digest
+        uses: actions/github-script@d746ffe35508b1917358783b479e04febd2b8f71 # v9.0.0
+        env:
+          CANDIDATE_ARTIFACT_ID: ${{ needs.assemble-release.outputs.candidate_artifact_id }}
+          CANDIDATE_DIGEST: ${{ needs.assemble-release.outputs.candidate_artifact_digest }}
+          EXPECTED_ARTIFACT_NAME: release-candidate-${{ needs.verify-release.outputs.tag_name }}
         with:
-          persist-credentials: false
-          ref: ${{ needs.verify-release.outputs.tag_sha }}
+          script: |
+            const artifactId = Number(process.env.CANDIDATE_ARTIFACT_ID);
+            const expectedDigest = process.env.CANDIDATE_DIGEST;
+            if (!Number.isSafeInteger(artifactId) || artifactId <= 0) throw new Error('Candidate artifact ID is invalid');
+            if (!/^[0-9a-f]{64}$/.test(expectedDigest)) throw new Error('Candidate artifact digest is invalid');
+            const artifact = (await github.rest.actions.getArtifact({ ...context.repo, artifact_id: artifactId })).data;
+            if (artifact.expired) throw new Error(`Candidate artifact ${artifactId} is expired`);
+            if (artifact.name !== process.env.EXPECTED_ARTIFACT_NAME) throw new Error(`Candidate artifact name mismatch: ${artifact.name}`);
+            if (artifact.digest !== `sha256:${expectedDigest}`) throw new Error(`Candidate artifact digest mismatch: ${artifact.digest}`);
+            if (artifact.workflow_run?.id !== context.runId) throw new Error(`Candidate artifact is from workflow run ${artifact.workflow_run?.id}, not ${context.runId}`);
       - name: Download this run's immutable candidate by artifact ID
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           artifact-ids: ${{ needs.assemble-release.outputs.candidate_artifact_id }}
           path: candidate
           digest-mismatch: error
-      - name: Verify immutable candidate
+      - name: Verify immutable candidate with fixed inline standard tooling
         env:
           CANDIDATE_DIGEST: ${{ needs.assemble-release.outputs.candidate_artifact_digest }}
         run: |
+          set -euo pipefail
           test -n "$CANDIDATE_DIGEST"
-          echo "Verified Actions artifact digest: $CANDIDATE_DIGEST"
-          node scripts/release-assets.mjs verify --directory candidate/release-assets
+          python3 - <<'PY'
+          import hashlib
+          import re
+          import stat
+          from pathlib import Path
+
+          candidate = Path("candidate")
+          top = {entry.name: entry for entry in candidate.iterdir()}
+          if set(top) != {"release-assets", "release-notes.md"}:
+              raise SystemExit(f"Unexpected candidate artifact contents: {sorted(top)}")
+          if not top["release-assets"].is_dir() or top["release-assets"].is_symlink():
+              raise SystemExit("Candidate release-assets is not a real directory")
+          notes_mode = top["release-notes.md"].lstat().st_mode
+          if not stat.S_ISREG(notes_mode) or top["release-notes.md"].is_symlink():
+              raise SystemExit("Candidate release notes are not a regular file")
+
+          root = top["release-assets"]
+          files = {}
+          for entry in root.iterdir():
+              mode = entry.lstat().st_mode
+              if not stat.S_ISREG(mode) or entry.is_symlink():
+                  raise SystemExit(f"Candidate contains a non-regular asset: {entry.name}")
+              if not re.fullmatch(r"[A-Za-z0-9@._+-]+", entry.name):
+                  raise SystemExit(f"Candidate contains an unsafe asset name: {entry.name}")
+              files[entry.name] = entry
+          manifest = files.get("SHA256SUMS")
+          if manifest is None:
+              raise SystemExit("Candidate has no SHA256SUMS")
+          sums = {}
+          for line in manifest.read_text(encoding="utf-8").splitlines():
+              match = re.fullmatch(r"([0-9a-f]{64})  ([A-Za-z0-9@._+-]+)", line)
+              if not match or match.group(2) in sums:
+                  raise SystemExit(f"Malformed or duplicate SHA256SUMS line: {line}")
+              sums[match.group(2)] = match.group(1)
+          expected = set(files) - {"SHA256SUMS"}
+          if set(sums) != expected:
+              raise SystemExit("SHA256SUMS does not cover the exact candidate asset set")
+          for name, digest in sums.items():
+              if hashlib.sha256(files[name].read_bytes()).hexdigest() != digest:
+                  raise SystemExit(f"Candidate checksum mismatch: {name}")
+          Path("/tmp/candidate-assets.list").write_text("".join(f"{name}\n" for name in sorted(files)), encoding="utf-8")
+          print(f"Verified {len(files)} immutable candidate assets")
+          PY
       - name: Create or update draft release only
         id: release
         uses: actions/github-script@d746ffe35508b1917358783b479e04febd2b8f71 # v9.0.0
@@ -697,22 +866,50 @@ jobs:
               await github.rest.repos.deleteReleaseAsset({ ...context.repo, asset_id: asset.id });
             }
             return release.id;
-      - name: Upload only the locally verified release set
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG_NAME: ${{ needs.verify-release.outputs.tag_name }}
-        run: gh release upload "$TAG_NAME" candidate/release-assets/* --clobber
-      - name: Re-download and bind staged draft bytes to the immutable candidate
+      - name: Upload only the fixed-tooling-verified immutable candidate bytes
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ needs.verify-release.outputs.tag_name }}
         run: |
+          set -euo pipefail
+          assets=()
+          while IFS= read -r name; do
+            assets+=("candidate/release-assets/$name")
+          done < /tmp/candidate-assets.list
+          test "${#assets[@]}" -gt 0
+          gh release upload "$TAG_NAME" "${assets[@]}" --clobber
+      - name: Re-download and byte-bind every staged draft asset to the immutable candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ needs.verify-release.outputs.tag_name }}
+        run: |
+          set -euo pipefail
           mkdir remote-assets
           gh release download "$TAG_NAME" --dir remote-assets
-          node scripts/release-assets.mjs verify --directory remote-assets
-          node scripts/release-assets.mjs compare \
-            --expected candidate/release-assets \
-            --actual remote-assets
+          python3 - candidate/release-assets remote-assets <<'PY'
+          import stat
+          import sys
+          from pathlib import Path
+
+          def regular_files(directory):
+              root = Path(directory)
+              result = {}
+              for entry in root.iterdir():
+                  mode = entry.lstat().st_mode
+                  if not stat.S_ISREG(mode) or entry.is_symlink():
+                      raise SystemExit(f"Non-regular release asset: {entry}")
+                  result[entry.name] = entry
+              return result
+
+          expected = regular_files(sys.argv[1])
+          actual = regular_files(sys.argv[2])
+          if set(expected) != set(actual):
+              raise SystemExit(f"Remote file set differs (expected {sorted(expected)}, actual {sorted(actual)})")
+          for name in sorted(expected):
+              if expected[name].read_bytes() != actual[name].read_bytes():
+                  raise SystemExit(f"Remote bytes differ from immutable candidate: {name}")
+          print(f"Byte-matched all {len(expected)} staged assets to the immutable candidate")
+          PY
 
   publish:
     name: Approve & Publish Release
@@ -723,20 +920,35 @@ jobs:
       name: production-release
       url: https://github.com/${{ github.repository }}/releases/tag/${{ needs.verify-release.outputs.tag_name }}
     permissions:
+      actions: read
       contents: write
       attestations: read
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      # No checkout: publication uses only fixed inline code, GitHub APIs, and immutable artifacts.
+      - name: Bind the approved candidate artifact ID to its immutable digest
+        uses: actions/github-script@d746ffe35508b1917358783b479e04febd2b8f71 # v9.0.0
+        env:
+          CANDIDATE_ARTIFACT_ID: ${{ needs.assemble-release.outputs.candidate_artifact_id }}
+          CANDIDATE_DIGEST: ${{ needs.assemble-release.outputs.candidate_artifact_digest }}
+          EXPECTED_ARTIFACT_NAME: release-candidate-${{ needs.verify-release.outputs.tag_name }}
         with:
-          persist-credentials: false
-          ref: ${{ needs.verify-release.outputs.tag_sha }}
+          script: |
+            const artifactId = Number(process.env.CANDIDATE_ARTIFACT_ID);
+            const expectedDigest = process.env.CANDIDATE_DIGEST;
+            if (!Number.isSafeInteger(artifactId) || artifactId <= 0) throw new Error('Candidate artifact ID is invalid');
+            if (!/^[0-9a-f]{64}$/.test(expectedDigest)) throw new Error('Candidate artifact digest is invalid');
+            const artifact = (await github.rest.actions.getArtifact({ ...context.repo, artifact_id: artifactId })).data;
+            if (artifact.expired) throw new Error(`Candidate artifact ${artifactId} is expired`);
+            if (artifact.name !== process.env.EXPECTED_ARTIFACT_NAME) throw new Error(`Candidate artifact name mismatch: ${artifact.name}`);
+            if (artifact.digest !== `sha256:${expectedDigest}`) throw new Error(`Candidate artifact digest mismatch: ${artifact.digest}`);
+            if (artifact.workflow_run?.id !== context.runId) throw new Error(`Candidate artifact is from workflow run ${artifact.workflow_run?.id}, not ${context.runId}`);
       - name: Download this run's immutable approved candidate by artifact ID
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           artifact-ids: ${{ needs.assemble-release.outputs.candidate_artifact_id }}
           path: candidate
           digest-mismatch: error
-      - name: Re-verify draft bytes and provenance immediately before publication
+      - name: Re-verify actual draft bytes and their provenance immediately before publication
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ needs.verify-release.outputs.tag_name }}
@@ -744,18 +956,77 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$CANDIDATE_DIGEST"
-          node scripts/release-assets.mjs verify --directory candidate/release-assets
+          python3 - <<'PY'
+          import hashlib
+          import re
+          import stat
+          from pathlib import Path
+
+          candidate = Path("candidate")
+          top = {entry.name: entry for entry in candidate.iterdir()}
+          if set(top) != {"release-assets", "release-notes.md"}:
+              raise SystemExit(f"Unexpected candidate artifact contents: {sorted(top)}")
+          if not top["release-assets"].is_dir() or top["release-assets"].is_symlink():
+              raise SystemExit("Candidate release-assets is not a real directory")
+          notes_mode = top["release-notes.md"].lstat().st_mode
+          if not stat.S_ISREG(notes_mode) or top["release-notes.md"].is_symlink():
+              raise SystemExit("Candidate release notes are not a regular file")
+          root = top["release-assets"]
+          files = {}
+          for entry in root.iterdir():
+              mode = entry.lstat().st_mode
+              if not stat.S_ISREG(mode) or entry.is_symlink():
+                  raise SystemExit(f"Candidate contains a non-regular asset: {entry.name}")
+              if not re.fullmatch(r"[A-Za-z0-9@._+-]+", entry.name):
+                  raise SystemExit(f"Candidate contains an unsafe asset name: {entry.name}")
+              files[entry.name] = entry
+          manifest = files.get("SHA256SUMS")
+          if manifest is None:
+              raise SystemExit("Candidate has no SHA256SUMS")
+          sums = {}
+          for line in manifest.read_text(encoding="utf-8").splitlines():
+              match = re.fullmatch(r"([0-9a-f]{64})  ([A-Za-z0-9@._+-]+)", line)
+              if not match or match.group(2) in sums:
+                  raise SystemExit(f"Malformed or duplicate SHA256SUMS line: {line}")
+              sums[match.group(2)] = match.group(1)
+          if set(sums) != set(files) - {"SHA256SUMS"}:
+              raise SystemExit("SHA256SUMS does not cover the exact candidate asset set")
+          for name, digest in sums.items():
+              if hashlib.sha256(files[name].read_bytes()).hexdigest() != digest:
+                  raise SystemExit(f"Candidate checksum mismatch: {name}")
+          Path("/tmp/candidate-assets.list").write_text("".join(f"{name}\n" for name in sorted(files)), encoding="utf-8")
+          print(f"Verified {len(files)} immutable candidate assets")
+          PY
           mkdir approved-assets
           gh release download "$TAG_NAME" --dir approved-assets
-          node scripts/release-assets.mjs verify --directory approved-assets
-          node scripts/release-assets.mjs compare \
-            --expected candidate/release-assets \
-            --actual approved-assets
-          for asset in candidate/release-assets/*; do
-            gh attestation verify "$asset" \
+          python3 - candidate/release-assets approved-assets <<'PY'
+          import stat
+          import sys
+          from pathlib import Path
+
+          def regular_files(directory):
+              result = {}
+              for entry in Path(directory).iterdir():
+                  mode = entry.lstat().st_mode
+                  if not stat.S_ISREG(mode) or entry.is_symlink():
+                      raise SystemExit(f"Non-regular release asset: {entry}")
+                  result[entry.name] = entry
+              return result
+
+          expected = regular_files(sys.argv[1])
+          actual = regular_files(sys.argv[2])
+          if set(expected) != set(actual):
+              raise SystemExit(f"Approved file set differs (expected {sorted(expected)}, actual {sorted(actual)})")
+          for name in sorted(expected):
+              if expected[name].read_bytes() != actual[name].read_bytes():
+                  raise SystemExit(f"Approved remote bytes differ from immutable candidate: {name}")
+          print(f"Byte-matched all {len(expected)} approved remote assets")
+          PY
+          while IFS= read -r name; do
+            gh attestation verify "approved-assets/$name" \
               --repo "$GITHUB_REPOSITORY" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
-          done
+          done < /tmp/candidate-assets.list
       - uses: actions/github-script@d746ffe35508b1917358783b479e04febd2b8f71 # v9.0.0
         env:
           RELEASE_ID: ${{ needs.stage-draft.outputs.release_id }}

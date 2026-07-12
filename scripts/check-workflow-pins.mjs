@@ -80,6 +80,41 @@ for (const [fragment, minimum, message] of [
     "updater signatures must be generated post-build by the pinned Tauri signer",
   ],
   [
+    "release-output/TAURI_UPDATER_PUBLIC_KEY",
+    3,
+    "the exact tagged updater public key must be checksum-carried into signing and then removed",
+  ],
+  [
+    '"src-tauri/tauri.conf.json"',
+    1,
+    "the updater public key carrier must be read from the immutable tagged Tauri configuration",
+  ],
+  [
+    '"$VERIFIER" -Vm "$artifact" -x "$decoded_signature" -p minisign-verifier/updater.pub',
+    1,
+    "every final updater signature must be cryptographically verified with the tagged public key",
+  ],
+  [
+    "Updater signature unexpectedly verified with the fixed wrong key",
+    1,
+    "updater verification must exercise and enforce the wrong-key failure invariant",
+  ],
+  [
+    "a+UQxsG7nnTGVAAN3ewKKd7SrsiGOndHqUVlnr20rdCOu81Y5olzlRy+66QCkCa/4aCCuf3vYYAL8RyiQlMseA==",
+    1,
+    "the Linux Minisign verifier archive must have a reviewed SHA-512 integrity pin",
+  ],
+  [
+    "moE5Nb/dOOO9oheBu9IGoWPb7OuqJ/QiTLUw8tTmvBotm3RmoVjqLXEW90YoNTr64IaKVS2MoXnib0vTZzeaCQ==",
+    1,
+    "the macOS Minisign verifier archive must have a reviewed SHA-512 integrity pin",
+  ],
+  [
+    "g2fWok5X9h729ISALsdva51FOJ6uSrXbDRJpazQ7uptGS3IdZQsM+mOMk+jsO3KVsbXI28BChNciovDJPxhXjA==",
+    1,
+    "the Windows Minisign verifier archive must have a reviewed SHA-512 integrity pin",
+  ],
+  [
     "bk3HemqvGRoy+5D/dVMUQHKMYLglD0jVnMm/0iGMH6ufZ+p8r14m6BpIixwij3PBvZdvORUp1YifTD8QxVZ1Nw==",
     1,
     "the independently fetched Tauri signer wrapper must have a reviewed SHA-512 integrity pin",
@@ -115,8 +150,31 @@ for (const [fragment, minimum, message] of [
     2,
     "candidate artifact digest mismatch must fail during staging and publication",
   ],
-  ["release-assets.mjs compare", 2, "staging and publication must compare exact candidate bytes"],
-  ["gh attestation verify", 1, "publication must verify candidate provenance"],
+  [
+    "github.rest.actions.getArtifact",
+    2,
+    "staging and publication must bind the exact candidate artifact ID to its API digest",
+  ],
+  [
+    "artifact.digest !== `sha256:${expectedDigest}`",
+    2,
+    "staging and publication must compare the upload digest with the API's canonical digest",
+  ],
+  [
+    "artifact.workflow_run?.id !== context.runId",
+    2,
+    "staging and publication must bind the candidate to the current workflow run",
+  ],
+  [
+    "python3 - candidate/release-assets",
+    2,
+    "staging and publication must compare the complete remote file set with fixed inline tooling",
+  ],
+  [
+    'gh attestation verify "approved-assets/$name"',
+    1,
+    "publication must verify provenance against actual re-downloaded remote assets",
+  ],
   [
     "github.rest.git.getRef",
     2,
@@ -147,8 +205,12 @@ function jobBlock(name) {
 
 const unsignedBuild = jobBlock("build-desktop-unsigned");
 const signingJob = jobBlock("sign-desktop");
+const stagingJob = jobBlock("stage-draft");
+const publicationJob = jobBlock("publish");
 if (!unsignedBuild) failures.push("release.yml: missing secretless build-desktop-unsigned job");
 if (!signingJob) failures.push("release.yml: missing protected sign-desktop job");
+if (!stagingJob) failures.push("release.yml: missing protected stage-draft job");
+if (!publicationJob) failures.push("release.yml: missing protected publish job");
 for (const [pattern, message] of [
   [/environment:\s*release-signing/, "unsigned build must not use the signing environment"],
   [/\$\{\{\s*secrets\./, "unsigned build must not reference secrets"],
@@ -164,6 +226,37 @@ for (const [pattern, message] of [
   [/tauri-apps\/tauri-action@/, "signing job must not use the repository-building Tauri action"],
 ]) {
   if (pattern.test(signingJob)) failures.push(`release.yml: ${message}`);
+}
+for (const [job, label] of [
+  [stagingJob, "staging"],
+  [publicationJob, "publication"],
+]) {
+  for (const [pattern, message] of [
+    [/actions\/checkout@/, `${label} write-token job must not checkout repository code`],
+    [/scripts\//, `${label} write-token job must not execute checked-out repository scripts`],
+    [
+      /release-assets\.mjs/,
+      `${label} write-token job must not invoke tag-controlled release tooling`,
+    ],
+  ]) {
+    if (pattern.test(job)) failures.push(`release.yml: ${message}`);
+  }
+  if (!/actions:\s*read/.test(job)) {
+    failures.push(`release.yml: ${label} must use explicit least-privilege actions: read`);
+  }
+  if (!/contents:\s*write/.test(job)) {
+    failures.push(
+      `release.yml: ${label} must retain explicit contents: write publication permission`,
+    );
+  }
+}
+if (!/approved-assets\/\$name/.test(publicationJob)) {
+  failures.push("release.yml: publication attestations must target re-downloaded approved assets");
+}
+if (/gh attestation verify\s+"?candidate\//.test(publicationJob)) {
+  failures.push(
+    "release.yml: publication must not verify provenance only against candidate copies",
+  );
 }
 
 const releaseConfig = JSON.parse(

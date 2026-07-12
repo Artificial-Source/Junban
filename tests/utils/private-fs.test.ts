@@ -75,7 +75,7 @@ describe("private filesystem helper", () => {
       const chmodSpy = vi.spyOn(fs, "fchmodSync");
       vi.spyOn(process, "geteuid").mockReturnValue(realEffectiveUid + 1);
 
-      expect(() => repairPrivateFileSync(file)).toThrow(/effective uid/i);
+      expect(() => repairPrivateFileSync(file)).toThrow(/root or effective uid|effective uid/i);
       expect(chmodSpy).not.toHaveBeenCalled();
       expect(mode(file)).toBe(0o644);
       expect(fs.readFileSync(file, "utf8")).toBe("keep");
@@ -182,6 +182,163 @@ describe("private filesystem helper", () => {
       expect(fs.readFileSync(file, "utf-8")).toBe("secret");
       expect(mode(privateChild)).toBe(0o700);
       expect(mode(file)).toBe(0o600);
+    },
+  );
+
+  it.skipIf(
+    process.platform === "win32" ||
+      typeof process.geteuid !== "function" ||
+      process.geteuid() !== 0,
+  )("rejects foreign-owned private ancestors even when they are not writable", () => {
+    const root = makeTempDir();
+    const foreign = path.join(root, "foreign");
+    const child = path.join(foreign, "private-child");
+    fs.mkdirSync(child, { recursive: true, mode: 0o700 });
+    fs.chownSync(foreign, 1, 1);
+    fs.chmodSync(foreign, 0o755);
+
+    expect(() => writePrivateFileSync(path.join(child, "secret.txt"), "secret")).toThrow(
+      /root or effective uid/i,
+    );
+    expect(fs.existsSync(path.join(child, "secret.txt"))).toBe(false);
+  });
+
+  it.skipIf(
+    process.platform === "win32" ||
+      typeof process.geteuid !== "function" ||
+      process.geteuid() !== 0,
+  )("does not trust a sticky writable ancestor owned by another uid", () => {
+    const root = makeTempDir();
+    const foreign = path.join(root, "foreign-sticky");
+    const child = path.join(foreign, "private-child");
+    fs.mkdirSync(child, { recursive: true, mode: 0o700 });
+    fs.chownSync(foreign, 1, 1);
+    fs.chmodSync(foreign, 0o1777);
+
+    expect(() => writePrivateFileSync(path.join(child, "secret.txt"), "secret")).toThrow(
+      /root or effective uid/i,
+    );
+    expect(fs.existsSync(path.join(child, "secret.txt"))).toBe(false);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "preserves shared file ownership and mode across atomic replacement",
+    () => {
+      const root = makeTempDir();
+      const file = path.join(root, "shared.txt");
+      fs.writeFileSync(file, "before", { mode: 0o664 });
+      fs.chmodSync(file, 0o2664);
+      const before = fs.statSync(file);
+
+      writePrivateFileSync(file, "after", { enforceMode: false });
+
+      const after = fs.statSync(file);
+      expect(fs.readFileSync(file, "utf8")).toBe("after");
+      expect(after.uid).toBe(before.uid);
+      expect(after.gid).toBe(before.gid);
+      expect(after.mode & 0o7777).toBe(before.mode & 0o7777);
+    },
+  );
+
+  it("continues after partial writes until every byte is staged", () => {
+    const root = makeTempDir();
+    const file = path.join(root, "partial.txt");
+    const originalWrite = fs.writeSync;
+    let injectPartial = true;
+    vi.spyOn(fs, "writeSync").mockImplementation((descriptor, buffer, offset, length, position) => {
+      if (injectPartial) {
+        injectPartial = false;
+        return originalWrite(descriptor, buffer, offset, Math.min(length, 2), position);
+      }
+      return originalWrite(descriptor, buffer, offset, length, position);
+    });
+
+    writePrivateFileSync(file, "complete replacement");
+    expect(fs.readFileSync(file, "utf8")).toBe("complete replacement");
+  });
+
+  it("keeps existing bytes when closing the staged replacement fails", () => {
+    const root = makeTempDir();
+    const file = path.join(root, "close-failure.txt");
+    fs.writeFileSync(file, "original");
+    const originalOpen = fs.openSync;
+    const originalClose = fs.closeSync;
+    let tempDescriptor: number | undefined;
+    let injected = false;
+    vi.spyOn(fs, "openSync").mockImplementation((target, flags, mode) => {
+      const descriptor = originalOpen(target, flags, mode);
+      if (String(target).includes(".junban-tmp-")) tempDescriptor = descriptor;
+      return descriptor;
+    });
+    vi.spyOn(fs, "closeSync").mockImplementation((descriptor) => {
+      if (!injected && descriptor === tempDescriptor) {
+        injected = true;
+        throw Object.assign(new Error("injected close failure"), { code: "EIO" });
+      }
+      return originalClose(descriptor);
+    });
+
+    expect(() => writePrivateFileSync(file, "replacement")).toThrow(/write file/i);
+    expect(fs.readFileSync(file, "utf8")).toBe("original");
+    expect(fs.readdirSync(root).filter((name) => name.includes(".junban-"))).toEqual([]);
+  });
+
+  it("keeps existing bytes and cleans its temp when rename fails", () => {
+    const root = makeTempDir();
+    const file = path.join(root, "settings.json");
+    fs.writeFileSync(file, "original");
+    vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
+      throw Object.assign(new Error("injected rename failure"), { code: "EIO" });
+    });
+
+    expect(() => writePrivateFileSync(file, "replacement")).toThrow(/write file/i);
+    expect(fs.readFileSync(file, "utf8")).toBe("original");
+    expect(fs.readdirSync(root).filter((name) => name.includes(".junban-"))).toEqual([]);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "restores existing bytes when the parent directory fsync fails",
+    () => {
+      const root = makeTempDir();
+      const file = path.join(root, "settings.json");
+      fs.writeFileSync(file, "original");
+      const originalFsync = fs.fsyncSync;
+      vi.spyOn(fs, "fsyncSync").mockImplementation((descriptor) => {
+        if (fs.fstatSync(descriptor).isDirectory()) {
+          throw Object.assign(new Error("injected directory fsync failure"), { code: "EIO" });
+        }
+        return originalFsync(descriptor);
+      });
+
+      expect(() => writePrivateFileSync(file, "replacement")).toThrow(/write file/i);
+      expect(fs.readFileSync(file, "utf8")).toBe("original");
+      expect(fs.readdirSync(root).filter((name) => name.includes(".junban-"))).toEqual([]);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "detects a destination symlink race without writing through it",
+    () => {
+      const root = makeTempDir();
+      const file = path.join(root, "private.txt");
+      const external = path.join(root, "external.txt");
+      fs.writeFileSync(file, "original");
+      fs.writeFileSync(external, "external");
+      const originalLstat = fs.lstatSync;
+      let raced = false;
+      vi.spyOn(fs, "lstatSync").mockImplementation((target, options) => {
+        if (!raced && String(target).includes(".junban-tmp-")) {
+          raced = true;
+          fs.rmSync(file);
+          fs.symlinkSync(external, file);
+        }
+        return originalLstat(target, options as never);
+      });
+
+      expect(() => writePrivateFileSync(file, "replacement")).toThrow(/changed/i);
+      expect(fs.readFileSync(external, "utf8")).toBe("external");
+      expect(fs.lstatSync(file).isSymbolicLink()).toBe(true);
+      expect(fs.readdirSync(root).filter((name) => name.includes(".junban-tmp-"))).toEqual([]);
     },
   );
 

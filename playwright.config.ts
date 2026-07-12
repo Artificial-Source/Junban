@@ -24,7 +24,12 @@ export default defineConfig({
     trace: "on-first-retry",
   },
   webServer: {
-    command: `E2E_MODE=true API_TOKEN=${E2E_API_TOKEN} DB_PATH=${JSON.stringify(E2E_DB_PATH)} pnpm dev:full`,
+    command: "pnpm dev:full",
+    env: {
+      E2E_MODE: "true",
+      API_TOKEN: E2E_API_TOKEN,
+      DB_PATH: E2E_DB_PATH,
+    },
     url: "http://localhost:5173",
     reuseExistingServer: false,
     timeout: 60_000,

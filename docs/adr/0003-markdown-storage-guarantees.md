@@ -34,17 +34,24 @@ the original live tree back.
 
 Legacy sibling `.transaction-*`, `.rollback-*`, `.restore-*`, and `.failed-*` names have no
 recovery authority and are neither scanned nor deleted. In shared-vault mode
-(`JUNBAN_MARKDOWN_PRIVATE=false`), a transaction publishes an unguessable sibling notice
-for cross-account crash detection, but the notice is only a non-destructive stop signal.
+(`JUNBAN_MARKDOWN_PRIVATE=false`), a transaction first acquires one fixed per-vault
+exclusive sibling lock before metadata capture, then publishes an unguessable sibling
+notice for cross-account crash detection. Overlapping Junban writers fail before their
+callbacks, and the lock is released last only after commit or rollback is verified. A
+crash, rollback failure, or ambiguous cleanup retains the lock/notice as a
+non-destructive stop signal.
 Junban does not automatically apply interrupted recovery state: startup fails so an
 operator can preserve and reconcile the shared live tree manually.
 
 ## Consequences
 
 - Markdown remains Node-only because browser paths do not have filesystem access.
-- The expected writer model is a single Junban process, not concurrent external editors
-  racing writes. Shared mode deliberately trades automatic crash repair for non-destructive
-  operator reconciliation.
+- Transactions serialize Junban processes with the per-vault lock; concurrent external
+  editors remain unsupported and can still race ordinary writes. Shared mode deliberately
+  trades automatic crash repair for non-destructive operator reconciliation.
+- Private and Markdown file replacement is copy-on-write at the file boundary: a complete,
+  metadata-adjusted, synced sibling is atomically renamed over the live path, so failures
+  before publication never truncate existing content.
 - Invalid duplicate IDs or dangling references are rejected during load/import rather than
   silently repaired.
 - Old sibling recovery artifacts may remain after an upgrade; operators should inspect and

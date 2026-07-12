@@ -103,21 +103,22 @@ function releaseAssetNames(version) {
   ].sort((a, b) => Buffer.from(a).compare(Buffer.from(b)));
 }
 
-function collectionSpec(input, platform, version) {
+function collectionSpec(input, platform, version, includeSignatures = true) {
   const root = (...segments) => path.join(input, ...segments);
   const item = (source, name = path.basename(source)) => ({ source, name });
+  const signedItem = (source, name = path.basename(source)) => [
+    item(source, name),
+    ...(includeSignatures ? [item(`${source}.sig`, `${name}.sig`)] : []),
+  ];
 
   if (platform === "linux-x86_64") {
     const appImage = `${PRODUCT_NAME}_${version}_amd64.AppImage`;
     const deb = `${PRODUCT_NAME}_${version}_amd64.deb`;
     const rpm = `${PRODUCT_NAME}-${version}-1.x86_64.rpm`;
     return [
-      item(root("release", "bundle", "appimage", appImage)),
-      item(root("release", "bundle", "appimage", `${appImage}.sig`)),
-      item(root("release", "bundle", "deb", deb)),
-      item(root("release", "bundle", "deb", `${deb}.sig`)),
-      item(root("release", "bundle", "rpm", rpm)),
-      item(root("release", "bundle", "rpm", `${rpm}.sig`)),
+      ...signedItem(root("release", "bundle", "appimage", appImage)),
+      ...signedItem(root("release", "bundle", "deb", deb)),
+      ...signedItem(root("release", "bundle", "rpm", rpm)),
     ];
   }
 
@@ -125,10 +126,8 @@ function collectionSpec(input, platform, version) {
     const msi = `${PRODUCT_NAME}_${version}_x64_en-US.msi`;
     const nsis = `${PRODUCT_NAME}_${version}_x64-setup.exe`;
     return [
-      item(root("release", "bundle", "msi", msi)),
-      item(root("release", "bundle", "msi", `${msi}.sig`)),
-      item(root("release", "bundle", "nsis", nsis)),
-      item(root("release", "bundle", "nsis", `${nsis}.sig`)),
+      ...signedItem(root("release", "bundle", "msi", msi)),
+      ...signedItem(root("release", "bundle", "nsis", nsis)),
     ];
   }
 
@@ -142,8 +141,7 @@ function collectionSpec(input, platform, version) {
     const updaterName = `${PRODUCT_NAME}_${version}_${mac.arch}.app.tar.gz`;
     return [
       item(path.join(bundle, "dmg", `${PRODUCT_NAME}_${version}_${mac.arch}.dmg`)),
-      item(updaterSource, updaterName),
-      item(`${updaterSource}.sig`, `${updaterName}.sig`),
+      ...signedItem(updaterSource, updaterName),
     ];
   }
 
@@ -271,6 +269,20 @@ function writeChecksums(directory) {
   fs.writeFileSync(path.join(directory, "SHA256SUMS"), content);
 }
 
+function sealUnsigned(directory) {
+  const manifestName = "UNSIGNED_SHA256SUMS";
+  const files = filesRecursively(directory)
+    .filter((file) => path.basename(file) !== manifestName)
+    .map((file) => path.relative(directory, file).split(path.sep).join("/"))
+    .sort((a, b) => Buffer.from(a).compare(Buffer.from(b)));
+  if (files.length === 0) fail("Unsigned artifact directory is empty");
+  const content = files
+    .map((name) => `${checksum(path.join(directory, name))}  ${name}\n`)
+    .join("");
+  fs.writeFileSync(path.join(directory, manifestName), content);
+  return files.length;
+}
+
 function validateUpdaterMetadata(directory, names, latest) {
   const platformKeys = Object.keys(latest.platforms ?? {}).sort();
   if (
@@ -389,16 +401,24 @@ function compareDirectories(expectedDirectory, actualDirectory) {
 function run() {
   const [command, ...rest] = process.argv.slice(2);
   const args = parseArgs(rest);
-  if (command === "collect") {
+  if (command === "collect" || command === "collect-unsigned") {
     const input = required(args, "input");
     const output = required(args, "output");
     const platform = requiredValue(args, "platform");
     const version = validateVersion(requiredValue(args, "version"));
-    const assets = collectionSpec(input, platform, version);
+    const unsigned = command === "collect-unsigned";
+    const assets = collectionSpec(input, platform, version, !unsigned);
     for (const asset of assets) assertRegularFile(asset.source);
     fs.rmSync(output, { recursive: true, force: true });
     copyFlat(assets, output);
-    console.log(`Collected ${assets.length} ${platform} desktop/updater artifacts.`);
+    console.log(
+      `Collected ${assets.length} ${platform} ${unsigned ? "unsigned " : ""}desktop/updater artifacts.`,
+    );
+    return;
+  }
+  if (command === "seal-unsigned") {
+    const files = sealUnsigned(required(args, "directory"));
+    console.log(`Checksum-sealed ${files} unsigned build inputs.`);
     return;
   }
   if (command === "stage") {
@@ -439,7 +459,9 @@ function run() {
     console.log(`Matched ${files} files byte-for-byte to the immutable release candidate.`);
     return;
   }
-  fail("Usage: release-assets.mjs <collect|stage|verify|compare> [options]");
+  fail(
+    "Usage: release-assets.mjs <collect|collect-unsigned|seal-unsigned|stage|verify|compare> [options]",
+  );
 }
 
 try {

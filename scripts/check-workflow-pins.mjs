@@ -65,6 +65,37 @@ for (const [fragment, minimum, message] of [
     "desktop signing jobs must use the protected release-signing environment",
   ],
   [
+    "name: unsigned-desktop-${{ matrix.artifact }}",
+    2,
+    "unsigned builds must be uploaded and downloaded as immutable same-run artifacts",
+  ],
+  [
+    "digest-mismatch: error",
+    3,
+    "unsigned builds plus staging and publication candidates must fail on artifact digest mismatch",
+  ],
+  [
+    "node tauri-signer/tauri.js signer sign",
+    1,
+    "updater signatures must be generated post-build by the pinned Tauri signer",
+  ],
+  [
+    "bk3HemqvGRoy+5D/dVMUQHKMYLglD0jVnMm/0iGMH6ufZ+p8r14m6BpIixwij3PBvZdvORUp1YifTD8QxVZ1Nw==",
+    1,
+    "the independently fetched Tauri signer wrapper must have a reviewed SHA-512 integrity pin",
+  ],
+  [
+    "Integrity mismatch for @tauri-apps/${entry.name}@${version}",
+    1,
+    "the independently fetched Tauri signer must fail closed on integrity mismatch",
+  ],
+  [
+    "--config src-tauri/tauri.release.conf.json",
+    1,
+    "release builds must apply the hook-disabled release configuration",
+  ],
+  ["--no-sign", 1, "unsigned desktop bundling must explicitly disable signing"],
+  [
     "environment: release-staging",
     1,
     "draft staging must use the protected release-staging environment",
@@ -107,9 +138,54 @@ for (const [fragment, minimum, message] of [
   if (count < minimum) failures.push(`release.yml: ${message}`);
 }
 
+function jobBlock(name) {
+  const match = releaseWorkflow.match(
+    new RegExp(`^  ${name}:\\n([\\s\\S]*?)(?=^  [a-zA-Z0-9_-]+:\\n|(?![\\s\\S]))`, "m"),
+  );
+  return match?.[0] ?? "";
+}
+
+const unsignedBuild = jobBlock("build-desktop-unsigned");
+const signingJob = jobBlock("sign-desktop");
+if (!unsignedBuild) failures.push("release.yml: missing secretless build-desktop-unsigned job");
+if (!signingJob) failures.push("release.yml: missing protected sign-desktop job");
+for (const [pattern, message] of [
+  [/environment:\s*release-signing/, "unsigned build must not use the signing environment"],
+  [/\$\{\{\s*secrets\./, "unsigned build must not reference secrets"],
+]) {
+  if (pattern.test(unsignedBuild)) failures.push(`release.yml: ${message}`);
+}
+for (const [pattern, message] of [
+  [/actions\/checkout@/, "signing job must not checkout repository code"],
+  [/pnpm\/action-setup@/, "signing job must not set up pnpm"],
+  [/\bpnpm\s+(?:install|build|exec)\b/, "signing job must not run package or build commands"],
+  [/\bcargo\b/, "signing job must not run Cargo"],
+  [/\btauri\s+(?:build|bundle)\b/, "signing job must not run Tauri build or bundle commands"],
+  [/tauri-apps\/tauri-action@/, "signing job must not use the repository-building Tauri action"],
+]) {
+  if (pattern.test(signingJob)) failures.push(`release.yml: ${message}`);
+}
+
+const releaseConfig = JSON.parse(
+  fs.readFileSync(path.join(root, "src-tauri", "tauri.release.conf.json"), "utf8"),
+);
+if (releaseConfig.build?.beforeBuildCommand !== "") {
+  failures.push("src-tauri/tauri.release.conf.json: beforeBuildCommand must be disabled");
+}
+if (releaseConfig.build?.beforeBundleCommand !== "") {
+  failures.push("src-tauri/tauri.release.conf.json: beforeBundleCommand must be disabled");
+}
+
 let inJobs = false;
 let currentJob = "";
+let currentStep = "";
 let currentJobUsesSigningEnvironment = false;
+const secretSteps = new Set([
+  "Sign and notarize the prebuilt app, then assemble final macOS payloads",
+  "Authenticode-sign only final prebuilt Windows installers",
+  "Verify Windows Authenticode signatures",
+  "Generate detached Tauri updater signatures after all OS byte changes",
+]);
 for (const [index, line] of releaseWorkflow.split(/\r?\n/).entries()) {
   if (line === "jobs:") {
     inJobs = true;
@@ -118,10 +194,13 @@ for (const [index, line] of releaseWorkflow.split(/\r?\n/).entries()) {
   const job = inJobs ? line.match(/^  ([a-zA-Z0-9_-]+):\s*$/) : null;
   if (job) {
     currentJob = job[1];
+    currentStep = "";
     currentJobUsesSigningEnvironment = false;
   }
+  const step = line.match(/^      - name:\s*(.+?)\s*$/);
+  if (step) currentStep = step[1];
   if (/^    environment: release-signing\s*$/.test(line)) currentJobUsesSigningEnvironment = true;
-  if (line.includes("${{ secrets.") && currentJob !== "build-desktop") {
+  if (line.includes("${{ secrets.") && currentJob !== "sign-desktop") {
     failures.push(
       `release.yml:${index + 1}: secret reference is outside the protected desktop signing job`,
     );
@@ -129,6 +208,11 @@ for (const [index, line] of releaseWorkflow.split(/\r?\n/).entries()) {
   if (line.includes("${{ secrets.") && !currentJobUsesSigningEnvironment) {
     failures.push(
       `release.yml:${index + 1}: signing secret is referenced before a protected environment is declared`,
+    );
+  }
+  if (line.includes("${{ secrets.") && !secretSteps.has(currentStep)) {
+    failures.push(
+      `release.yml:${index + 1}: signing secret is outside a narrowly audited signer step`,
     );
   }
 }

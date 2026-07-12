@@ -169,6 +169,38 @@ describe("release asset collection", () => {
     );
   });
 
+  it("collects and checksum-seals unsigned installers without accepting signatures", () => {
+    const root = temporaryDirectory();
+    const target = path.join(root, "target");
+    const output = path.join(root, "output");
+    const msi = `Junban_${VERSION}_x64_en-US.msi`;
+    const nsis = `Junban_${VERSION}_x64-setup.exe`;
+    writeSignedArtifact(path.join(target, "release", "bundle", "msi"), msi);
+    writeSignedArtifact(path.join(target, "release", "bundle", "nsis"), nsis);
+
+    expect(
+      run([
+        "collect-unsigned",
+        "--input",
+        target,
+        "--output",
+        output,
+        "--platform",
+        "windows-x86_64",
+        "--version",
+        VERSION,
+      ]).status,
+    ).toBe(0);
+    expect(fs.readdirSync(output).sort()).toEqual([msi, nsis].sort());
+
+    writeFile(path.join(output, "tauri-signer", "tauri.js"), "audited signer\n");
+    expect(run(["seal-unsigned", "--directory", output]).status).toBe(0);
+    const manifest = fs.readFileSync(path.join(output, "UNSIGNED_SHA256SUMS"), "utf8");
+    expect(manifest).toMatch(new RegExp(`^[0-9a-f]{64}  ${msi}$`, "m"));
+    expect(manifest).toMatch(/^[0-9a-f]{64}\x20{2}tauri-signer\/tauri\.js$/m);
+    expect(manifest).not.toContain(".sig");
+  });
+
   it("collects and architecture-labels actual macOS updater archives", () => {
     const root = temporaryDirectory();
     const target = path.join(root, "target");

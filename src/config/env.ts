@@ -42,6 +42,7 @@ const envSchema = z.object({
   API_ALLOWED_ORIGINS: z.string().default(""),
   API_ALLOWED_HOSTS: z.string().default(""),
   API_TOKEN: optionalSecretSchema,
+  API_LOCAL_DEV_SESSION: booleanStringSchema,
   API_ALLOW_UNAUTHENTICATED_LAN: booleanStringSchema,
   API_SERVE_FRONTEND: booleanStringSchema,
   FRONTEND_DIST_PATH: pathSchema.default("./dist"),

@@ -21,6 +21,7 @@ describe("loadEnv", () => {
     expect(env.MARKDOWN_PATH).toBe("./tasks/");
     expect(env.LOG_LEVEL).toBe("info");
     expect(env.PORT).toBe(5173);
+    expect(env.API_LOCAL_DEV_SESSION).toBe(false);
     expect(env.API_ALLOW_UNAUTHENTICATED_LAN).toBe(false);
     expect(env.DEFAULT_THEME).toBe("light");
     expect(env.NLP_LOCALE).toBe("en");
@@ -104,6 +105,14 @@ describe("loadEnv", () => {
   it("coerces PORT to number", () => {
     process.env.PORT = "3000";
     expect(loadEnv().PORT).toBe(3000);
+  });
+
+  it("coerces API_LOCAL_DEV_SESSION to boolean", () => {
+    process.env.API_LOCAL_DEV_SESSION = "true";
+    expect(loadEnv().API_LOCAL_DEV_SESSION).toBe(true);
+
+    process.env.API_LOCAL_DEV_SESSION = "0";
+    expect(loadEnv().API_LOCAL_DEV_SESSION).toBe(false);
   });
 
   it("coerces API_ALLOW_UNAUTHENTICATED_LAN to boolean", () => {

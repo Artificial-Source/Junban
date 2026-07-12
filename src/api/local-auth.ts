@@ -4,8 +4,17 @@ export const LOCAL_API_SESSION_PATH = "/api/session-token";
 export const LOCAL_API_SESSION_COOKIE = "junban_api_session";
 const LOCAL_API_SESSION_COOKIE_MAX_AGE_SECONDS = 24 * 60 * 60;
 
-export function createRuntimeApiToken(configuredToken: string | undefined): string {
-  return configuredToken ?? randomBytes(32).toString("base64url");
+export function createRuntimeApiToken(configuredToken: string | undefined): string;
+export function createRuntimeApiToken(
+  configuredToken: string | undefined,
+  runtimeSessionEnabled: boolean,
+): string | undefined;
+export function createRuntimeApiToken(
+  configuredToken: string | undefined,
+  runtimeSessionEnabled = true,
+): string | undefined {
+  if (configuredToken) return configuredToken;
+  return runtimeSessionEnabled ? randomBytes(32).toString("base64url") : undefined;
 }
 
 export function getBearerToken(header: string | undefined): string | undefined {
@@ -62,8 +71,10 @@ export function hasValidApiToken(
     "x-junban-token"?: string | string[];
     cookie?: string | string[];
   },
-  expectedToken: string,
+  expectedToken: string | undefined,
 ): boolean {
+  if (!expectedToken) return false;
+
   const authorization = firstHeader(headers.authorization);
   const junbanToken = firstHeader(headers["x-junban-token"]);
   const bearerToken = getBearerToken(authorization);
@@ -75,6 +86,10 @@ export function hasValidApiToken(
   );
 }
 
-export function getPublicAuthMode(configuredToken: string | undefined): "configured" | "runtime" {
-  return configuredToken ? "configured" : "runtime";
+export function getPublicAuthMode(
+  configuredToken: string | undefined,
+  runtimeSessionEnabled = true,
+): "configured" | "runtime" | "unavailable" {
+  if (configuredToken) return "configured";
+  return runtimeSessionEnabled ? "runtime" : "unavailable";
 }

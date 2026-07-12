@@ -1,6 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 
+const tauriMock = vi.hoisted(() => ({ isTauri: false }));
+
+vi.mock("../../../src/utils/tauri.js", () => ({
+  isTauri: () => tauriMock.isTauri,
+}));
+
 vi.mock("lucide-react", () => ({
   ChevronDown: (props: any) => <svg data-testid="chevron-down" {...props} />,
   ChevronUp: (props: any) => <svg data-testid="chevron-up" {...props} />,
@@ -59,6 +65,7 @@ import { DataTab } from "../../../src/ui/views/settings/DataTab.js";
 describe("DataTab", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    tauriMock.isTauri = false;
     mockGetStorageInfo.mockResolvedValue({ mode: "sqlite", path: "/data/junban.db" });
     mockExportAllData.mockResolvedValue({ tasks: [], projects: [], tags: [] });
     mockListProjects.mockResolvedValue([]);
@@ -86,6 +93,16 @@ describe("DataTab", () => {
     });
     expect(screen.getByText("Export CSV")).toBeDefined();
     expect(screen.getByText("Export Markdown")).toBeDefined();
+  });
+
+  it("hides arbitrary Remote Server configuration in packaged desktop builds", async () => {
+    tauriMock.isTauri = true;
+
+    render(<DataTab />);
+
+    expect(screen.queryByText("Remote server")).toBeNull();
+    expect(screen.queryByLabelText("Server URL")).toBeNull();
+    expect(screen.getByText(/Packaged desktop builds use local data only/)).toBeDefined();
   });
 
   it("renders import section", async () => {

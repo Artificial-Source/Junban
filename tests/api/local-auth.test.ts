@@ -14,10 +14,13 @@ describe("local API auth helpers", () => {
     expect(getPublicAuthMode("configured")).toBe("configured");
   });
 
-  it("generates a per-run token when API_TOKEN is absent", () => {
+  it("generates a per-run token only when runtime sessions are enabled", () => {
     const token = createRuntimeApiToken(undefined);
     expect(token).toHaveLength(43);
     expect(getPublicAuthMode(undefined)).toBe("runtime");
+
+    expect(createRuntimeApiToken(undefined, false)).toBeUndefined();
+    expect(getPublicAuthMode(undefined, false)).toBe("unavailable");
   });
 
   it("accepts bearer, x-junban-token, and HttpOnly session-cookie credentials", () => {

@@ -1,4 +1,11 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.hoisted(() => {
+  process.env.API_TOKEN = "vitest-server-token";
+  process.env.API_ALLOWED_HOSTS = "proxy.example";
+  process.env.API_ALLOWED_ORIGINS = "https://app.example";
+});
+
 import { app } from "../../src/server.js";
 import { clearDiagnosticsForTests, recordDiagnostic } from "../../src/utils/diagnostics.js";
 
@@ -8,19 +15,42 @@ describe("server error handler", () => {
   });
 
   it("maps malformed JSON request bodies to 400", async () => {
-    const session = await app.request("http://localhost/api/session-token", {
-      headers: { Host: "localhost" },
-    });
-    const cookie = session.headers.get("set-cookie")?.split(";", 1)[0] ?? "";
-
     const response = await app.request("http://localhost/api/ai/config", {
       method: "PUT",
-      headers: { "Content-Type": "application/json", Cookie: cookie, Host: "localhost" },
+      headers: {
+        Authorization: "Bearer vitest-server-token",
+        "Content-Type": "application/json",
+        Host: "localhost",
+      },
       body: "{",
     });
 
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toEqual({ error: "Invalid JSON in request body" });
+  });
+
+  it("allows configured external CORS origins without issuing a session credential", async () => {
+    const preflight = await app.request("http://proxy.example/api/tasks", {
+      method: "OPTIONS",
+      headers: {
+        Host: "proxy.example",
+        Origin: "https://app.example",
+        "Access-Control-Request-Method": "GET",
+      },
+    });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get("access-control-allow-origin")).toBe("https://app.example");
+
+    const session = await app.request("http://proxy.example/api/session-token", {
+      headers: { Host: "proxy.example", Origin: "https://app.example" },
+    });
+    expect(session.status).toBe(200);
+    expect(session.headers.get("set-cookie")).toBeNull();
+    await expect(session.json()).resolves.toEqual({
+      authMode: "configured",
+      token: null,
+      credential: "configured-token",
+    });
   });
 
   it("requires authentication on protected API routes in test mode", async () => {

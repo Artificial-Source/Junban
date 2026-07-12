@@ -57,7 +57,8 @@ The defaults work out of the box. Edit `.env` if you want to change:
 - `STORAGE_MODE` — `sqlite` (default) or `markdown`
 - `LOG_LEVEL` — `debug`, `info`, `warn`, `error`
 - `API_HOST` / `API_PORT` — standalone API bind address and port for server-backed use
-- `API_TOKEN` — bearer token for self-hosted/non-loopback API access; loopback source-run modes generate a per-run token delivered as an HttpOnly SameSite cookie when this is omitted
+- `API_TOKEN` — bearer token for standalone/self-hosted API access; without it, standalone operation cannot access protected routes unless the repository's explicit local-development session mode is active
+- `API_LOCAL_DEV_SESSION` — development-only standalone cookie bootstrap; leave unset because `pnpm dev:full` and E2E scripts opt in explicitly
 - `JUNBAN_SECRET_KEY` / `JUNBAN_SECRET_KEY_FILE` — optional protected key material for `enc:v2` AI credential encryption
 - `API_ALLOWED_ORIGINS` — comma-separated browser origins allowed to call the API directly
 - `API_ALLOWED_HOSTS` — comma-separated Host header names allowed for LAN/Tailnet/reverse-proxy access
@@ -106,7 +107,7 @@ pnpm share:client -- --url http://<tailnet-name-or-lan-ip>:4822
 pnpm dev
 ```
 
-`pnpm share:client` writes only `VITE_API_URL` and `VITE_USE_BACKEND=true` to `.env.local`. It does not write `VITE_API_TOKEN`. After the app loads, open Settings > Data > Server Connection and paste the access token printed by the host script. Packaged or already-running clients can skip the client helper and use Settings > Data directly.
+`pnpm share:client` writes only `VITE_API_URL` and `VITE_USE_BACKEND=true` to `.env.local`. It does not write `VITE_API_TOKEN`. After the source-run browser app loads, open Settings > Data > Server Connection and paste the access token printed by the host script. Arbitrary Remote Server client configuration is browser/source-run-only; packaged Tauri builds intentionally stay local-only rather than granting broad renderer network access.
 
 For one-port hosting, open `http://<tailnet-name-or-lan-ip>:4822`. For Tailscale, use the host's Tailnet IP or MagicDNS name. For a separate frontend origin, set `API_ALLOWED_ORIGINS` to that exact origin, for example `http://192.168.1.20:5173` or `http://junban.tailnet.ts.net:5173`. If clients reach the API with a LAN IP, MagicDNS name, or reverse-proxy hostname, that host must appear in `API_ALLOWED_HOSTS` so Host validation can distinguish expected private access from DNS-rebinding attempts.
 
@@ -117,6 +118,7 @@ Security model:
 - Prefer Tailscale, WireGuard, or private HTTPS. Plain HTTP on a LAN exposes task data and the bearer token to that network.
 - Treat the shared `API_TOKEN` as full administrator access, including plugin/admin API actions. Anyone with the token can read and modify Junban data.
 - Do not set `VITE_API_TOKEN` for Remote Server mode. Vite embeds it in frontend bundles, and static assets served by `API_SERVE_FRONTEND=true` are not authenticated. If it was ever set, remove it and run `pnpm build` again before serving the frontend.
+- `API_LOCAL_DEV_SESSION` is not a reverse-proxy authentication mode. It only works with the `dev` profile on a loopback bind and issues a cookie only to direct loopback requests with a loopback Host/origin and no `Forwarded`, `X-Forwarded-*`, or `X-Real-IP` headers.
 - `API_ALLOW_UNAUTHENTICATED_LAN=true` is retained only as a legacy environment knob and does not bypass authentication.
 - Do not expose `API_HOST=0.0.0.0` to the public internet without HTTPS, an `API_TOKEN`, and a reverse proxy or firewall policy.
 
@@ -165,9 +167,9 @@ pnpm cli delete <task-id>
 
 ```bash
 pnpm dev             # Start browser dev server under the isolated dev profile
-pnpm dev:full        # Start standalone API plus Vite frontend on localhost
+pnpm dev:full        # Start API + Vite on localhost with explicit dev-session bootstrap
 pnpm dev:lan         # Start standalone API plus Vite frontend on LAN interfaces
-pnpm server          # Start standalone API on localhost
+pnpm server          # Start standalone API on localhost (set API_TOKEN for protected routes)
 pnpm server:lan      # Start standalone API on LAN interfaces
 pnpm share:host      # Write Remote Server host env with API_TOKEN and allowed hosts
 pnpm share:host:start  # Start the configured one-port Remote Server host

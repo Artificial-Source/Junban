@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   getAllowedApiHosts,
   isAllowedHostHeader,
+  isLocalDevSessionRequest,
   isLoopbackAddress,
   isLoopbackHost,
   normalizeHostName,
@@ -9,6 +10,8 @@ import {
 } from "../../src/config/api-exposure.js";
 
 const baseEnv = {
+  JUNBAN_PROFILE: "daily" as const,
+  API_LOCAL_DEV_SESSION: false,
   API_ALLOWED_HOSTS: "",
   API_ALLOWED_ORIGINS: "",
 };
@@ -39,7 +42,7 @@ describe("API exposure validation", () => {
     expect(isLoopbackAddress(undefined)).toBe(false);
   });
 
-  it("allows loopback binds without a configured token because a per-run token is generated", () => {
+  it("allows loopback standalone binds without enabling credential bootstrap", () => {
     expect(() =>
       validateApiExposure({
         ...baseEnv,
@@ -48,6 +51,40 @@ describe("API exposure validation", () => {
         API_ALLOW_UNAUTHENTICATED_LAN: false,
       }),
     ).not.toThrow();
+  });
+
+  it("allows explicit local development sessions only with the dev profile and loopback bind", () => {
+    expect(() =>
+      validateApiExposure({
+        ...baseEnv,
+        JUNBAN_PROFILE: "dev",
+        API_LOCAL_DEV_SESSION: true,
+        API_HOST: "127.0.0.1",
+        API_TOKEN: undefined,
+        API_ALLOW_UNAUTHENTICATED_LAN: false,
+      }),
+    ).not.toThrow();
+
+    expect(() =>
+      validateApiExposure({
+        ...baseEnv,
+        API_LOCAL_DEV_SESSION: true,
+        API_HOST: "127.0.0.1",
+        API_TOKEN: undefined,
+        API_ALLOW_UNAUTHENTICATED_LAN: false,
+      }),
+    ).toThrow(/dev storage profile/);
+
+    expect(() =>
+      validateApiExposure({
+        ...baseEnv,
+        JUNBAN_PROFILE: "dev",
+        API_LOCAL_DEV_SESSION: true,
+        API_HOST: "0.0.0.0",
+        API_TOKEN: undefined,
+        API_ALLOW_UNAUTHENTICATED_LAN: false,
+      }),
+    ).toThrow(/loopback API_HOST/);
   });
 
   it("allows non-loopback binds with an explicit token", () => {
@@ -81,6 +118,57 @@ describe("API exposure validation", () => {
         API_ALLOW_UNAUTHENTICATED_LAN: false,
       }),
     ).toThrow(/Refusing to bind/);
+  });
+
+  it("accepts local dev session bootstrap only on direct loopback requests", () => {
+    const directRequest = {
+      remoteAddress: "127.0.0.1",
+      host: "localhost:4822",
+      origin: "http://localhost:5173",
+      headers: new Headers(),
+    };
+
+    expect(isLocalDevSessionRequest(directRequest)).toBe(true);
+    expect(isLocalDevSessionRequest({ ...directRequest, remoteAddress: "192.168.1.10" })).toBe(
+      false,
+    );
+  });
+
+  it("rejects reverse-proxy-equivalent local session requests even when external values are allowlisted", () => {
+    const proxyEnv = {
+      API_HOST: "127.0.0.1",
+      API_ALLOWED_HOSTS: "junban.example.com",
+      API_ALLOWED_ORIGINS: "https://app.example.com",
+    };
+    expect(isAllowedHostHeader("junban.example.com", proxyEnv)).toBe(true);
+    expect(getAllowedApiHosts(proxyEnv)).toContain("app.example.com");
+
+    const directRequest = {
+      remoteAddress: "127.0.0.1",
+      host: "localhost:4822",
+      origin: "http://localhost:5173",
+      headers: new Headers(),
+    };
+
+    // API_ALLOWED_HOSTS may allow this Host for token-authenticated requests,
+    // but it must never qualify for local credential bootstrap.
+    expect(isLocalDevSessionRequest({ ...directRequest, host: "junban.example.com" })).toBe(false);
+    // API_ALLOWED_ORIGINS may allow this browser origin for CORS, but not bootstrap.
+    expect(isLocalDevSessionRequest({ ...directRequest, origin: "https://app.example.com" })).toBe(
+      false,
+    );
+    expect(
+      isLocalDevSessionRequest({
+        ...directRequest,
+        headers: new Headers({ Forwarded: "for=203.0.113.10;proto=https" }),
+      }),
+    ).toBe(false);
+    expect(
+      isLocalDevSessionRequest({
+        ...directRequest,
+        headers: new Headers({ "X-Forwarded-For": "203.0.113.10" }),
+      }),
+    ).toBe(false);
   });
 
   it("builds allowed host names from loopback defaults, API host, explicit hosts, and origins", () => {

@@ -135,6 +135,14 @@ export const STORAGE_METHOD_CLASSIFICATIONS: StorageMethodClassifications = {
 
 type TransactionFrame = { changed: boolean };
 
+export interface MutationTrackingReservation {
+  markDirty(): void;
+}
+
+export interface MutationTrackingLifecycle {
+  reserveMutation(): MutationTrackingReservation;
+}
+
 function reportsStateChange(result: unknown): result is MutationResult {
   return (
     typeof result === "object" &&
@@ -147,20 +155,23 @@ function reportsStateChange(result: unknown): result is MutationResult {
 
 /**
  * Decorates IStorage so committed state changes dirty the durable sql.js image.
- * Reads are passed through. Writes are recorded only after they return
- * successfully, and transaction writes are coalesced until the outer commit.
+ * Reads are passed through. Every write and outer transaction reserves lifecycle
+ * acceptance before touching the backend, then successful changes are classified
+ * dirty after the write returns or the outer transaction commits.
  */
-export function createMutationTrackedStorage(storage: IStorage, markDirty: () => void): IStorage {
+export function createMutationTrackedStorage(
+  storage: IStorage,
+  lifecycle: MutationTrackingLifecycle,
+): IStorage {
   const wrappedMethods = new Map<keyof IStorage, StorageMethod>();
   const transactionFrames: TransactionFrame[] = [];
 
-  const recordStateChange = (): void => {
+  const recordTransactionStateChange = (): void => {
     const transaction = transactionFrames.at(-1);
-    if (transaction) {
-      transaction.changed = true;
-    } else {
-      markDirty();
+    if (!transaction) {
+      throw new Error("Transaction state change was recorded without an active transaction");
     }
+    transaction.changed = true;
   };
 
   return new Proxy(storage, {
@@ -179,13 +190,20 @@ export function createMutationTrackedStorage(storage: IStorage, markDirty: () =>
 
       const wrapped = (...args: unknown[]): unknown => {
         if (classification.kind === "write") {
+          const reservation = lifecycle.reserveMutation();
           const result = Reflect.apply(value, target, args) as unknown;
           if (classification.dirty === "success" || reportsStateChange(result)) {
-            recordStateChange();
+            if (transactionFrames.length > 0) {
+              recordTransactionStateChange();
+            } else {
+              reservation.markDirty();
+            }
           }
           return result;
         }
 
+        const outermost = transactionFrames.length === 0;
+        const reservation = outermost ? lifecycle.reserveMutation() : null;
         const frame: TransactionFrame = { changed: false };
         transactionFrames.push(frame);
         let result: unknown;
@@ -196,7 +214,11 @@ export function createMutationTrackedStorage(storage: IStorage, markDirty: () =>
           throw error;
         }
         transactionFrames.pop();
-        if (frame.changed) recordStateChange();
+        if (frame.changed) {
+          const parent = transactionFrames.at(-1);
+          if (parent) parent.changed = true;
+          else reservation?.markDirty();
+        }
         return result;
       };
       wrappedMethods.set(method, wrapped as StorageMethod);

@@ -103,9 +103,33 @@ describe("packaged Tauri direct-service persistence", () => {
     await disposeServices();
     tauriAppData.files.clear();
     window.localStorage.clear();
-    nativeLifecycle.invoke.mockClear();
+    nativeLifecycle.invoke.mockReset();
+    nativeLifecycle.invoke.mockResolvedValue(undefined);
     nativeLifecycle.shutdownHandler = null;
     vi.unstubAllGlobals();
+  });
+
+  it("reloads active plugins and resumes writes when native completion fails", async () => {
+    const services = await getServices();
+    const pomodoro = (await listPlugins()).find((plugin) => plugin.id === "pomodoro");
+    expect(pomodoro).toBeDefined();
+    await approvePluginPermissions("pomodoro", pomodoro!.permissions);
+
+    nativeLifecycle.invoke.mockImplementation(async (command: string) => {
+      if (command === "complete_shutdown") throw new Error("native completion failed");
+    });
+
+    await expect(requestApplicationShutdown("quit")).rejects.toThrow("native completion failed");
+    expect(nativeLifecycle.invoke).toHaveBeenCalledWith("cancel_shutdown");
+    expect((await listPlugins()).find((plugin) => plugin.id === "pomodoro")?.enabled).toBe(true);
+
+    const task = await createTask({
+      title: "Accepted after canceled native shutdown",
+      priority: 1,
+      dueTime: false,
+    });
+    await services.flush();
+    expect((await listTasks()).some((candidate) => candidate.id === task.id)).toBe(true);
   });
 
   it("restores representative state after acknowledged quit and runtime recreation", async () => {

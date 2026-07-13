@@ -530,11 +530,56 @@ describe("PluginLoader — coordinated transitions", () => {
     await Promise.all([first, repeated]);
     expect(loader.getLifecycleState(pluginId)).toBe("inactive");
 
-    loader.cancelShutdownPreparation();
-    await loader.load(pluginId);
+    await loader.cancelShutdownPreparation();
     expect(loader.getLifecycleState(pluginId)).toBe("active");
     await loader.dispose();
     expect(loader.getLifecycleState(pluginId)).toBe("disposed");
+  });
+
+  it("reports partial cancellation reloads while restoring transition acceptance", async () => {
+    let badLoads = 0;
+    class GoodPlugin extends Plugin {
+      async onLoad(): Promise<void> {}
+      async onUnload(): Promise<void> {}
+    }
+    class BadReloadPlugin extends Plugin {
+      async onLoad(): Promise<void> {
+        badLoads += 1;
+        if (badLoads > 1) throw new Error("reload failed");
+      }
+      async onUnload(): Promise<void> {}
+    }
+
+    const { loader, pluginId } = createTestLoader(GoodPlugin);
+    const badPluginId = "bad-plugin";
+    (loader as any).plugins.set(badPluginId, {
+      manifest: {
+        id: badPluginId,
+        name: "Bad Plugin",
+        version: "1.0.0",
+        author: "test",
+        description: "test",
+        main: "index.js",
+        permissions: [],
+      },
+      path: `/tmp/test-plugins/${badPluginId}`,
+      enabled: false,
+      builtin: true,
+    });
+    loader.setModuleLoader(async (specifier) => ({
+      default: specifier.includes(badPluginId) ? BadReloadPlugin : GoodPlugin,
+    }));
+
+    await Promise.all([loader.load(pluginId), loader.load(badPluginId)]);
+    await loader.prepareShutdown();
+    const first = loader.cancelShutdownPreparation();
+    const repeated = loader.cancelShutdownPreparation();
+    expect(repeated).toBe(first);
+    await expect(first).rejects.toThrow("partially restored");
+
+    expect(loader.get(pluginId)?.enabled).toBe(true);
+    expect(loader.get(badPluginId)?.enabled).toBe(false);
+    await expect(loader.load(pluginId)).resolves.toBeUndefined();
   });
 
   it("joins runtime disposal cleanup and rejects later transitions", async () => {

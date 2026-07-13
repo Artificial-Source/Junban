@@ -102,6 +102,10 @@ function invoke(storage: IStorage, method: keyof IStorage, ...args: unknown[]): 
   return (storage as unknown as CallableStorage)[method](...args);
 }
 
+function trackingLifecycle(markDirty: () => void) {
+  return { reserveMutation: vi.fn(() => ({ markDirty })) };
+}
+
 describe("mutation-tracked storage", () => {
   it("classifies every current IStorage method exactly once", () => {
     const classifiedReads = Object.entries(STORAGE_METHOD_CLASSIFICATIONS)
@@ -124,7 +128,10 @@ describe("mutation-tracked storage", () => {
 
   it("never marks any classified read and marks every successful classified write", () => {
     const markDirty = vi.fn();
-    const storage = createMutationTrackedStorage(createClassifiedTarget(1), markDirty);
+    const storage = createMutationTrackedStorage(
+      createClassifiedTarget(1),
+      trackingLifecycle(markDirty),
+    );
 
     for (const method of READ_METHODS) invoke(storage, method);
     expect(markDirty).not.toHaveBeenCalled();
@@ -135,7 +142,10 @@ describe("mutation-tracked storage", () => {
 
   it("does not mark MutationResult writes, including batches, when no rows changed", () => {
     const markDirty = vi.fn();
-    const storage = createMutationTrackedStorage(createClassifiedTarget(0), markDirty);
+    const storage = createMutationTrackedStorage(
+      createClassifiedTarget(0),
+      trackingLifecycle(markDirty),
+    );
 
     for (const [method, classification] of Object.entries(STORAGE_METHOD_CLASSIFICATIONS)) {
       if (classification.kind === "write" && classification.dirty === "changes") {
@@ -162,7 +172,7 @@ describe("mutation-tracked storage", () => {
       }),
     } as unknown as IStorage;
     const markDirty = vi.fn(() => calls.push("dirty"));
-    const storage = createMutationTrackedStorage(target, markDirty);
+    const storage = createMutationTrackedStorage(target, trackingLifecycle(markDirty));
 
     const result: "committed" = storage.runInTransaction(() => {
       storage.insertTask({} as never);
@@ -183,7 +193,7 @@ describe("mutation-tracked storage", () => {
       runInTransaction: vi.fn((operation: () => unknown) => operation()),
     } as unknown as IStorage;
     const markDirty = vi.fn();
-    const storage = createMutationTrackedStorage(target, markDirty);
+    const storage = createMutationTrackedStorage(target, trackingLifecycle(markDirty));
 
     storage.runInTransaction(() => undefined);
     storage.runInTransaction(() => storage.updateManyTasks([], {}));
@@ -203,7 +213,7 @@ describe("mutation-tracked storage", () => {
       runInTransaction: vi.fn((operation: () => unknown) => operation()),
     } as unknown as IStorage;
     const markDirty = vi.fn();
-    const storage = createMutationTrackedStorage(target, markDirty);
+    const storage = createMutationTrackedStorage(target, trackingLifecycle(markDirty));
 
     storage.runInTransaction(() => {
       expect(() =>
@@ -225,23 +235,25 @@ describe("mutation-tracked storage", () => {
       }),
     } as unknown as IStorage;
     const markDirty = vi.fn();
-    const storage = createMutationTrackedStorage(target, markDirty);
+    const storage = createMutationTrackedStorage(target, trackingLifecycle(markDirty));
 
     expect(() => storage.updateTask("missing", {})).toThrow("constraint failed");
     expect(markDirty).not.toHaveBeenCalled();
   });
 
-  it("propagates a dirty-mark failure after a successful backend write so persistence can retry", () => {
+  it("does not call a backend write or outer transaction when lifecycle preflight rejects", () => {
     const target = {
       insertTask: vi.fn(() => ({ changes: 1 })),
+      runInTransaction: vi.fn((operation: () => unknown) => operation()),
     } as unknown as IStorage;
-    const markDirty = vi.fn(() => {
+    const reserveMutation = vi.fn(() => {
       throw new Error("durability boundary closed");
     });
-    const storage = createMutationTrackedStorage(target, markDirty);
+    const storage = createMutationTrackedStorage(target, { reserveMutation });
 
     expect(() => storage.insertTask({} as never)).toThrow("durability boundary closed");
-    expect(target.insertTask).toHaveBeenCalledTimes(1);
-    expect(markDirty).toHaveBeenCalledTimes(1);
+    expect(() => storage.runInTransaction(() => undefined)).toThrow("durability boundary closed");
+    expect(target.insertTask).not.toHaveBeenCalled();
+    expect(target.runInTransaction).not.toHaveBeenCalled();
   });
 });

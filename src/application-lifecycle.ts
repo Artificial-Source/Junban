@@ -33,16 +33,29 @@ export interface ApplicationLifecycleOptions {
   cancelShutdownPreparation?: (action: ApplicationShutdownAction) => void | Promise<void>;
 }
 
+export interface ApplicationMutationReservation {
+  /** Classify the reserved operation as dirty after it succeeds. */
+  markDirty: () => void;
+}
+
+export interface ApplicationCleanupMutationCapability {
+  /** Reserve one unload-owned final storage/settings mutation while quiesced. */
+  reserveMutation: () => ApplicationMutationReservation;
+}
+
 export interface ApplicationLifecycleOwner {
   start: () => Promise<void>;
+  /** Reserve an accepted mutation before any backend write begins. */
+  reserveMutation: () => ApplicationMutationReservation;
+  /** Reserve and immediately classify a host-owned mutation as dirty. */
   markDirty: () => void;
   flush: () => Promise<void>;
   /** Block ordinary mutations without closing the persistence resource. */
   quiesce: () => void;
   /** Resume ordinary mutations after a canceled reversible shutdown. */
   resume: () => void;
-  /** Allow one synchronous unload-owned persistence mutation while quiesced. */
-  runCleanupMutation: <T>(operation: () => T) => T;
+  /** Narrow capability wired only to a plugin activation's unload facet. */
+  cleanupMutations: ApplicationCleanupMutationCapability;
   dispose: () => Promise<void>;
   requestShutdown: (action: ApplicationShutdownAction) => Promise<void>;
 }
@@ -128,7 +141,6 @@ export function createApplicationLifecycle(
   let stopped = false;
   let disposing = false;
   let quiescing = false;
-  let cleanupMutationDepth = 0;
   let started: Promise<void> | null = null;
   let disposePending: Promise<void> | null = null;
   let shutdownPending: Promise<void> | null = null;
@@ -218,12 +230,17 @@ export function createApplicationLifecycle(
         }
         await nativeBridge.completeNativeShutdown(action);
       } catch (error) {
+        let shutdownError = asError(error);
         try {
           await options.cancelShutdownPreparation?.(action);
         } catch (cancelPreparationError) {
           logger.error("Failed to restore runtime after canceled shutdown preparation", {
             error: String(cancelPreparationError),
           });
+          shutdownError = new AggregateError(
+            [shutdownError, asError(cancelPreparationError)],
+            "Shutdown failed and the runtime was only partially restored",
+          );
         }
         quiescing = false;
         armTimer();
@@ -231,12 +248,12 @@ export function createApplicationLifecycle(
           action === "restart"
             ? "Junban could not safely restart because shutdown preparation failed"
             : "Junban could not safely quit because shutdown preparation failed",
-          error,
+          shutdownError,
         );
         await nativeBridge?.cancelNativeShutdown().catch((cancelError: unknown) => {
           logger.error("Failed to cancel native shutdown request", { error: String(cancelError) });
         });
-        throw error;
+        throw shutdownError;
       }
     })().finally(() => {
       shutdownPending = null;
@@ -315,15 +332,33 @@ export function createApplicationLifecycle(
     return disposePending;
   };
 
+  const classifyDirty = (): void => {
+    dirtyRevision += 1;
+    armTimer(true);
+  };
+
+  const createReservation = (): ApplicationMutationReservation => {
+    let classified = false;
+    return {
+      markDirty: () => {
+        if (classified) return;
+        classified = true;
+        classifyDirty();
+      },
+    };
+  };
+
+  const reserveMutation = (): ApplicationMutationReservation => {
+    if (stopped || quiescing) {
+      throw new Error("The application runtime is shutting down and cannot accept mutations");
+    }
+    return createReservation();
+  };
+
   return {
     start,
-    markDirty: () => {
-      if (stopped || (quiescing && cleanupMutationDepth === 0)) {
-        throw new Error("The application runtime is shutting down and cannot accept mutations");
-      }
-      dirtyRevision += 1;
-      armTimer(true);
-    },
+    reserveMutation,
+    markDirty: () => reserveMutation().markDirty(),
     flush,
     quiesce: () => {
       if (stopped) throw new Error("Cannot quiesce a disposed application runtime");
@@ -335,13 +370,13 @@ export function createApplicationLifecycle(
       quiescing = false;
       armTimer();
     },
-    runCleanupMutation: <T>(operation: () => T): T => {
-      cleanupMutationDepth += 1;
-      try {
-        return operation();
-      } finally {
-        cleanupMutationDepth -= 1;
-      }
+    cleanupMutations: {
+      reserveMutation: () => {
+        if (stopped) {
+          throw new Error("The application runtime is shutting down and cannot accept mutations");
+        }
+        return createReservation();
+      },
     },
     dispose,
     requestShutdown,

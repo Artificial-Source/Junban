@@ -13,7 +13,10 @@ const logger = createLogger("plugin-settings");
 export class PluginSettingsManager {
   private cache: Map<string, Record<string, unknown>> = new Map();
 
-  constructor(private queries: IStorage) {}
+  constructor(
+    private queries: IStorage,
+    private cleanupQueries: IStorage = queries,
+  ) {}
 
   /** Get a setting value for a plugin, falling back to the manifest default. */
   get<T>(pluginId: string, settingId: string, definitions: SettingDefinition[]): T {
@@ -44,19 +47,29 @@ export class PluginSettingsManager {
     settingId: string,
     value: unknown,
   ): Promise<void> {
-    await this.writeValue(pluginId, settingId, value);
+    this.writeValue(pluginId, settingId, value, this.queries);
   }
 
-  private async writeValue(
+  /** Host-only unload capability; never exposed as a general plugin API. */
+  async setStorageValueForCleanup(
     pluginId: string,
     settingId: string,
     value: unknown,
   ): Promise<void> {
+    this.writeValue(pluginId, settingId, value, this.cleanupQueries);
+  }
+
+  private writeValue(
+    pluginId: string,
+    settingId: string,
+    value: unknown,
+    queries: IStorage,
+  ): void {
     logger.debug("Saving plugin setting", { pluginId, settingId });
     const stored = this.cache.get(pluginId) ?? {};
     stored[settingId] = value;
     this.cache.set(pluginId, stored);
-    this.persist(pluginId);
+    this.persist(pluginId, queries);
   }
 
   /**
@@ -78,15 +91,42 @@ export class PluginSettingsManager {
     }
 
     this.assertSettingValue(pluginId, definition, value);
-    await this.writeValue(pluginId, settingId, value);
+    this.writeValue(pluginId, settingId, value, this.queries);
+  }
+
+  /** Host-only manifest setting write used by the unload capability. */
+  async setSettingForCleanup(
+    pluginId: string,
+    settingId: string,
+    value: unknown,
+    definitions: SettingDefinition[],
+  ): Promise<void> {
+    const definition = definitions.find((candidate) => candidate.id === settingId);
+    if (!definition) {
+      throw new ValidationError(
+        `Invalid setting key "${settingId}" for plugin "${pluginId}". ` +
+          "Only manifest-defined settings can be updated.",
+      );
+    }
+    this.assertSettingValue(pluginId, definition, value);
+    this.writeValue(pluginId, settingId, value, this.cleanupQueries);
   }
 
   /** Delete a setting value for a plugin. */
   async delete(pluginId: string, settingId: string): Promise<void> {
+    this.deleteValue(pluginId, settingId, this.queries);
+  }
+
+  /** Host-only delete used by the unload capability. */
+  async deleteForCleanup(pluginId: string, settingId: string): Promise<void> {
+    this.deleteValue(pluginId, settingId, this.cleanupQueries);
+  }
+
+  private deleteValue(pluginId: string, settingId: string, queries: IStorage): void {
     const stored = this.cache.get(pluginId);
     if (stored) {
       delete stored[settingId];
-      this.persist(pluginId);
+      this.persist(pluginId, queries);
     }
   }
 
@@ -111,9 +151,9 @@ export class PluginSettingsManager {
     this.persist(pluginId);
   }
 
-  private persist(pluginId: string): void {
+  private persist(pluginId: string, queries: IStorage = this.queries): void {
     const stored = this.cache.get(pluginId) ?? {};
-    this.queries.savePluginSettings(pluginId, JSON.stringify(stored));
+    queries.savePluginSettings(pluginId, JSON.stringify(stored));
   }
 
   private assertSettingValue(

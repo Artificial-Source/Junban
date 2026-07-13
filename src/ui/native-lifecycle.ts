@@ -18,15 +18,17 @@ export interface RendererShutdownPreparationDetail {
 
 let shellLifecycle: ApplicationLifecycleOwner | null = null;
 let preparedDirectRuntime: {
-  cancelShutdownPreparation: () => void;
+  cancelShutdownPreparation: () => Promise<void>;
 } | null = null;
 
 async function prepareRendererShutdown(action: ApplicationShutdownAction): Promise<void> {
   if (useDirectServices()) {
     const { getServices } = await import("./api/direct-services.js");
     const services = await getServices();
-    await services.prepareShutdown(action);
+    // Retain the runtime before preparation so a failed final flush can still
+    // restore the exact plugin snapshot during native cancellation.
     preparedDirectRuntime = services;
+    await services.prepareShutdown(action);
     return;
   }
 
@@ -45,9 +47,13 @@ async function prepareRendererShutdown(action: ApplicationShutdownAction): Promi
   await Promise.all(pending);
 }
 
-function cancelRendererShutdownPreparation(): void {
-  preparedDirectRuntime?.cancelShutdownPreparation();
-  preparedDirectRuntime = null;
+async function cancelRendererShutdownPreparation(): Promise<void> {
+  const runtime = preparedDirectRuntime;
+  try {
+    await runtime?.cancelShutdownPreparation();
+  } finally {
+    preparedDirectRuntime = null;
+  }
 }
 
 function getShellLifecycle(): ApplicationLifecycleOwner {

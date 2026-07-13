@@ -273,7 +273,9 @@ describe("bootstrapWeb built-in plugins", () => {
     const first = services.prepareShutdown("quit");
     const repeated = services.prepareShutdown("restart");
     expect(repeated).toBe(first);
+    storage.setPluginPermissions.mockClear();
     expect(() => services.storage.setPluginPermissions("late", [])).toThrow("shutting down");
+    expect(storage.setPluginPermissions).not.toHaveBeenCalled();
     await Promise.all([first, repeated]);
 
     expect(onUnload).toHaveBeenCalledTimes(1);
@@ -286,6 +288,69 @@ describe("bootstrapWeb built-in plugins", () => {
     expect(ticks).toHaveBeenCalledTimes(2);
     services.eventBus.emit("task:create", {} as never);
     expect(callback).not.toHaveBeenCalled();
+  });
+
+  it("joins cancellation and reloads exactly the plugins active at preparation", async () => {
+    const activeLoad = vi.fn(async () => undefined);
+    const activeUnload = vi.fn(async () => undefined);
+    const inactiveLoad = vi.fn(async () => undefined);
+    vi.doMock("../../../src/plugins/builtin/registry.js", () => ({
+      BUILTIN_MANIFESTS: [
+        {
+          id: "active",
+          name: "Active",
+          version: "1.0.0",
+          author: "test",
+          description: "Active cancellation test plugin",
+          main: "index.js",
+          minJunbanVersion: "1.0.0",
+          permissions: ["commands"],
+          settings: [],
+        },
+        {
+          id: "inactive",
+          name: "Inactive",
+          version: "1.0.0",
+          author: "test",
+          description: "Inactive cancellation test plugin",
+          main: "index.js",
+          minJunbanVersion: "1.0.0",
+          permissions: ["commands"],
+          settings: [],
+        },
+      ],
+      BUILTIN_PLUGIN_LOADERS: {
+        active: async () => ({
+          default: class ActivePlugin {
+            onLoad = activeLoad;
+            onUnload = activeUnload;
+          },
+        }),
+        inactive: async () => ({
+          default: class InactivePlugin {
+            onLoad = inactiveLoad;
+            async onUnload() {}
+          },
+        }),
+      },
+    }));
+
+    const storage = createStorage();
+    const services = await bootstrapWithStorage(storage);
+    await services.approveBuiltinPlugin("active", ["commands"]);
+    await services.prepareShutdown("quit");
+
+    const first = services.cancelShutdownPreparation();
+    const repeated = services.cancelShutdownPreparation();
+    expect(repeated).toBe(first);
+    await Promise.all([first, repeated]);
+
+    expect(activeLoad).toHaveBeenCalledTimes(2);
+    expect(activeUnload).toHaveBeenCalledTimes(1);
+    expect(inactiveLoad).not.toHaveBeenCalled();
+    expect(services.builtinPlugins.find((plugin) => plugin.id === "active")?.enabled).toBe(true);
+    expect(services.builtinPlugins.find((plugin) => plugin.id === "inactive")?.enabled).toBe(false);
+    expect(() => services.storage.setPluginPermissions("accepted", [])).not.toThrow();
   });
 
   it("loads, unloads, and reloads a built-in plugin through approval and toggle actions", async () => {

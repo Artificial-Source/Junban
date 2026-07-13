@@ -78,7 +78,7 @@ describe("TaskItem", () => {
     const onToggle = vi.fn();
     render(<TaskItem {...defaultProps} onToggle={onToggle} />);
 
-    const btn = screen.getByLabelText("Complete task");
+    const btn = screen.getByLabelText("Complete task: My Task");
     fireEvent.click(btn);
     expect(onToggle).toHaveBeenCalledWith("t1");
   });
@@ -94,7 +94,7 @@ describe("TaskItem", () => {
   it("shows check mark for completed tasks", () => {
     const task = makeTask({ status: "completed" });
     render(<TaskItem {...defaultProps} task={task} />);
-    expect(screen.getByLabelText("Mark task incomplete")).toBeTruthy();
+    expect(screen.getByLabelText("Mark task incomplete: My Task")).toBeTruthy();
   });
 
   it("applies line-through for completed tasks", () => {
@@ -107,7 +107,7 @@ describe("TaskItem", () => {
   it("shows priority label in aria for priority tasks", () => {
     const task = makeTask({ priority: 1 });
     render(<TaskItem {...defaultProps} task={task} />);
-    expect(screen.getByLabelText("Complete task (Priority 1)")).toBeTruthy();
+    expect(screen.getByLabelText("Complete task: My Task (Priority 1)")).toBeTruthy();
   });
 
   it("shows due date when present", () => {
@@ -163,8 +163,54 @@ describe("TaskItem", () => {
 
   it("opens date picker when date button is clicked", () => {
     render(<TaskItem {...defaultProps} />);
-    const dateBtn = screen.getByLabelText("Set due date");
+    const dateBtn = screen.getByLabelText("Set due date for My Task");
     fireEvent.click(dateBtn);
     expect(screen.getByTestId("date-picker")).toBeTruthy();
+  });
+
+  it("uses a dedicated open button with sibling task actions", () => {
+    const { container } = render(
+      <TaskItem
+        {...defaultProps}
+        dragHandleProps={{ tabIndex: 0 }}
+        onToggleExpand={vi.fn()}
+        totalChildCount={2}
+      />,
+    );
+
+    const openButton = screen.getByRole("button", { name: "Task: My Task" });
+    expect(openButton).toContainElement(screen.getByText("My Task"));
+    expect(openButton).not.toContainElement(screen.getByLabelText("Complete task: My Task"));
+    expect(openButton).not.toContainElement(screen.getByLabelText("Edit task: My Task"));
+    expect(openButton).not.toContainElement(screen.getByLabelText("Set due date for My Task"));
+    expect(openButton).not.toContainElement(screen.getByLabelText("Reorder task My Task"));
+    expect(container.querySelector("button button")).toBeNull();
+  });
+
+  it("does not open details when a child action receives Space or Enter", () => {
+    const onSelect = vi.fn();
+    render(<TaskItem {...defaultProps} onSelect={onSelect} />);
+
+    const complete = screen.getByLabelText("Complete task: My Task");
+    fireEvent.keyDown(complete, { key: " " });
+    fireEvent.keyDown(complete, { key: "Enter" });
+
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("keeps compact task controls at least 24px and keyboard-reveals actions", () => {
+    render(<TaskItem {...defaultProps} dragHandleProps={{ tabIndex: 0 }} />);
+
+    for (const name of [
+      "Complete task: My Task",
+      "Edit task: My Task",
+      "Set due date for My Task",
+      "Reorder task My Task",
+    ]) {
+      expect(screen.getByRole("button", { name }).className).toMatch(/(?:h-6.*w-6|w-6.*h-6)/);
+    }
+    expect(screen.getByLabelText("Edit task: My Task").parentElement?.className).toContain(
+      "group-focus-within:opacity-100",
+    );
   });
 });

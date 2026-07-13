@@ -21,7 +21,8 @@ interface TaskItemProps {
     id: string,
     event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
   ) => void;
-  dragHandleProps?: Record<string, unknown>;
+  dragHandleProps?: React.ButtonHTMLAttributes<HTMLButtonElement>;
+  dragHandleRef?: React.Ref<HTMLButtonElement>;
   style?: React.CSSProperties;
   innerRef?: React.Ref<HTMLDivElement>;
   depth?: number;
@@ -47,6 +48,7 @@ export const TaskItem = React.memo(function TaskItem({
   showCheckbox,
   onMultiSelect,
   dragHandleProps,
+  dragHandleRef,
   style,
   innerRef,
   depth = 0,
@@ -63,6 +65,7 @@ export const TaskItem = React.memo(function TaskItem({
   const [animClass, setAnimClass] = useState("");
   const [showBurst, setShowBurst] = useState(false);
   const prevStatusRef = useRef(task.status);
+  const openButtonRef = useRef<HTMLButtonElement>(null);
   const reducedMotion = useReducedMotion();
 
   // Handle animation class and completion burst in a single effect (merged PERF-320)
@@ -97,13 +100,17 @@ export const TaskItem = React.memo(function TaskItem({
   const priority = task.priority ? getPriority(task.priority) : null;
   const isOverdue = task.dueDate && task.status === "pending" && task.dueDate.split("T")[0] < today;
 
-  const handleClick = (e: React.MouseEvent) => {
+  const handleOpenTask = (e: React.MouseEvent<HTMLButtonElement>) => {
     if (onMultiSelect && (e.ctrlKey || e.metaKey || e.shiftKey)) {
       e.preventDefault();
       onMultiSelect(task.id, { ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey });
       return;
     }
     onSelect(task.id);
+  };
+
+  const stopActionKeyPropagation = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter" || e.key === " ") e.stopPropagation();
   };
 
   const indentPadding = depth > 0 ? { paddingLeft: `${depth * 1.5 + 0.75}rem` } : undefined;
@@ -121,7 +128,7 @@ export const TaskItem = React.memo(function TaskItem({
 
   const rowClassName = getRowClassName(!!isMultiSelected, isSelected, task.status, task.priority);
   const checkboxClassName = [
-    "relative w-5 h-5 rounded-full border-2 flex-shrink-0 flex items-center justify-center",
+    "relative w-6 h-6 rounded-full border-2 flex-shrink-0 flex items-center justify-center",
     reducedMotion
       ? "transition-colors duration-200"
       : "transition-transform duration-150 hover:scale-110 active:scale-95",
@@ -131,7 +138,7 @@ export const TaskItem = React.memo(function TaskItem({
     task.status === "completed"
       ? "bg-success border-success"
       : showCheckbox && isMultiSelected
-        ? "bg-accent border-accent"
+        ? "bg-accent-action border-accent-action"
         : `${priorityColorClass} ${priorityHoverClass}`,
   ]
     .filter(Boolean)
@@ -141,21 +148,11 @@ export const TaskItem = React.memo(function TaskItem({
     <div
       ref={innerRef}
       style={{ ...style, ...indentPadding }}
-      role="button"
-      tabIndex={0}
-      aria-label={`Task: ${task.title}${depth > 0 ? ` (sub-task, level ${depth})` : ""}`}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onSelect(task.id);
-        }
-      }}
-      className={`group relative flex items-center gap-2 px-3 py-2 border-b border-border/30 cursor-pointer transition-all duration-150 ${animClass} ${rowClassName}`}
-      onClick={handleClick}
+      className={`group relative flex items-center gap-2 px-3 py-2 border-b border-border/30 transition-all duration-150 ${animClass} ${rowClassName}`}
       onContextMenu={(e) => {
-        if (onContextMenu) {
+        if (onContextMenu && openButtonRef.current) {
           e.preventDefault();
-          onContextMenu(task.id, { x: e.clientX, y: e.clientY }, e.currentTarget);
+          onContextMenu(task.id, { x: e.clientX, y: e.clientY }, openButtonRef.current);
         }
       }}
     >
@@ -170,12 +167,15 @@ export const TaskItem = React.memo(function TaskItem({
       {/* Expand/collapse toggle for parents */}
       {totalChildCount > 0 && onToggleExpand && (
         <button
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleExpand(task.id);
-          }}
-          aria-label={expanded ? "Collapse sub-tasks" : `Expand ${totalChildCount} sub-tasks`}
-          className="text-on-surface-muted hover:text-on-surface-secondary flex-shrink-0 -ml-1"
+          type="button"
+          onClick={() => onToggleExpand(task.id)}
+          onKeyDown={stopActionKeyPropagation}
+          aria-label={
+            expanded
+              ? `Collapse sub-tasks for ${task.title}`
+              : `Expand ${totalChildCount} sub-tasks for ${task.title}`
+          }
+          className="flex h-6 w-6 items-center justify-center rounded text-on-surface-muted hover:bg-surface-tertiary hover:text-on-surface-secondary flex-shrink-0 -ml-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
         >
           {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
         </button>
@@ -183,18 +183,25 @@ export const TaskItem = React.memo(function TaskItem({
 
       {/* Drag handle */}
       {dragHandleProps && (
-        <span
+        <button
+          type="button"
           {...dragHandleProps}
-          role="img"
-          aria-label="Drag to reorder"
-          className="cursor-grab text-on-surface-muted hover:text-on-surface-secondary select-none opacity-0 group-hover:opacity-100 transition-opacity duration-150"
+          ref={dragHandleRef}
+          onClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => {
+            stopActionKeyPropagation(e);
+            dragHandleProps.onKeyDown?.(e);
+          }}
+          aria-label={`Reorder task ${task.title}`}
+          className="flex h-6 w-6 items-center justify-center rounded cursor-grab text-on-surface-muted hover:bg-surface-tertiary hover:text-on-surface-secondary select-none opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 transition-opacity duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
         >
           <GripVertical size={16} />
-        </span>
+        </button>
       )}
 
       {/* Priority-colored circle (unified checkbox + completion) */}
       <button
+        type="button"
         onClick={(e) => {
           e.stopPropagation();
           if (showCheckbox && onMultiSelect) {
@@ -203,19 +210,20 @@ export const TaskItem = React.memo(function TaskItem({
             onToggle(task.id);
           }
         }}
+        onKeyDown={stopActionKeyPropagation}
         aria-label={
           showCheckbox
             ? isMultiSelected
-              ? "Deselect task"
-              : "Select task"
+              ? `Deselect task ${task.title}`
+              : `Select task ${task.title}`
             : task.status === "completed"
-              ? "Mark task incomplete"
-              : `Complete task${priority ? ` (${priority.label})` : ""}`
+              ? `Mark task incomplete: ${task.title}`
+              : `Complete task: ${task.title}${priority ? ` (${priority.label})` : ""}`
         }
-        className={checkboxClassName}
+        className={`${checkboxClassName} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action focus-visible:ring-offset-2 focus-visible:ring-offset-surface`}
       >
         {task.status === "completed" && (
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" className="text-white">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" className="text-surface">
             <path
               d="M5 13l4 4L19 7"
               stroke="currentColor"
@@ -227,7 +235,7 @@ export const TaskItem = React.memo(function TaskItem({
           </svg>
         )}
         {showCheckbox && isMultiSelected && task.status !== "completed" && (
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" className="text-white">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" className="text-surface">
             <path
               d="M5 13l4 4L19 7"
               stroke="currentColor"
@@ -242,19 +250,27 @@ export const TaskItem = React.memo(function TaskItem({
       </button>
       {priority && <span className="sr-only">{priority.label}</span>}
 
-      {/* Content area: title + metadata */}
-      <TaskItemContent
-        task={task}
-        isOverdue={!!isOverdue}
-        hasDuration={!!hasDuration}
-        formattedDuration={formattedDuration}
-        isBlocked={isBlocked}
-        totalChildCount={totalChildCount}
-        completedChildCount={completedChildCount}
-        expanded={expanded}
-      />
+      {/* Dedicated open-details target; all other task controls are siblings. */}
+      <button
+        ref={openButtonRef}
+        type="button"
+        aria-label={`Task: ${task.title}${depth > 0 ? ` (sub-task, level ${depth})` : ""}`}
+        onClick={handleOpenTask}
+        className="min-w-0 flex-1 self-stretch rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+      >
+        <TaskItemContent
+          task={task}
+          isOverdue={!!isOverdue}
+          hasDuration={!!hasDuration}
+          formattedDuration={formattedDuration}
+          isBlocked={isBlocked}
+          totalChildCount={totalChildCount}
+          completedChildCount={completedChildCount}
+          expanded={expanded}
+        />
+      </button>
 
-      {/* Hover action buttons */}
+      {/* Sibling edit/due-date actions. */}
       <TaskItemActions task={task} onSelect={onSelect} onUpdateDueDate={onUpdateDueDate} />
     </div>
   );

@@ -15,8 +15,11 @@ The same spec is part of `pnpm test:e2e:smoke`, so the existing Playwright smoke
 
 Current critical surfaces are:
 
-- a dedicated app-shell scan covering the skip link, desktop sidebar, and navigation outside `#main-content`
-- the Inbox `#main-content` region with one deterministic seeded task
+- a dedicated app-shell scan covering the skip link, desktop sidebar, named DnD handles, and navigation outside `#main-content`
+- the Inbox `#main-content` region with one deterministic seeded task, native list semantics, keyboard action isolation, focus-revealed controls, and 24px targets
+- the mobile navigation drawer on a 320x240 display at 200% zoom (160x120 effective CSS viewport), including scroll reachability of Settings
+- a runtime Light/Dark/Nord matrix covering every accent selectable in Appearance and onboarding
+- global OS/app reduced-motion behavior, including finite pulse/shimmer iteration and negligible transitions
 - the task-detail reminder date/time dialog at a 320px-wide, short viewport
 - the desktop Settings > Essentials path
 
@@ -26,7 +29,17 @@ The reminder date/time picker is a labeled modal dialog with a focus trap. It mo
 
 Reminder timestamps have **absolute-instant semantics**: Junban stores one canonical UTC ISO instant and converts that instant to the host's current local date, time, and offset whenever the editor opens. Changing the operating-system timezone therefore changes the displayed wall time but not the scheduled instant. The UTC offset is only chosen explicitly when a local wall time occurs twice during a daylight-saving transition. Custom due-date Apply results also carry their selected local wall-time fields, so local midnight remains untimed in non-UTC zones and non-midnight selections remain timed without inferring meaning from the serialized UTC suffix.
 
-Automated scans do not replace keyboard, screen-reader, zoom/reflow, contrast, reduced-motion, or platform assistive-technology review. Expand the gate by adding a small deterministic workflow, not by scanning every route in every smoke run.
+Automated scans do not replace screen-reader or platform assistive-technology review. The gate now directly exercises representative keyboard, zoom/reflow, contrast, and reduced-motion contracts, but manual review is still required for announcement quality, reading order, and platform behavior. Expand the gate by adding a small deterministic workflow, not by scanning every route in every smoke run.
+
+## Task and Shell Contracts
+
+- Task collections use native `ul`/`li` markup in base, animated, and virtualized paths.
+- A non-interactive task-row container owns visual state; a dedicated `Task: {title}` button opens details. Completion, edit, due date, expansion, and reorder are sibling controls with task-specific names.
+- Compact icon actions and DnD/New Project handles are at least 24 by 24 CSS pixels. Hover-hidden task actions also become visible through `group-focus-within`.
+- Sortable presentation wrappers never receive `tabIndex`, DnD attributes, or keyboard listeners. Keyboard DnD starts only from a named handle while the existing pointer/keyboard sensors remain active.
+- The expanded Sidebar owns constrained-height scrolling, and MobileDrawer clamps itself to the dynamic viewport so Workspace/Settings can be reached at high zoom.
+- Raw `--color-accent` is decorative. Accessible text, filled actions, boundaries, and focus indicators use theme-derived semantic accent tokens.
+- Both `.reduce-motion` and `prefers-reduced-motion: reduce` globally reduce durations/delays, force one animation iteration, and disable smooth scrolling.
 
 ## Temporary Finding Handling
 
@@ -34,14 +47,9 @@ The gate runs all configured WCAG-tagged axe rules. It does not disable rule cla
 
 Every fingerprint must be observed exactly once. A new node cannot replace a remediated node by preserving a shared class fragment or count: the new target is unexpected and the old fingerprint is stale, so both conditions fail the gate. Each scan attaches the complete axe result (including passes, incomplete checks, inapplicable rules, and violations) plus gate classification evidence.
 
-The app-shell scan has temporary node-level entries for **A11Y-001** only: the Add Task and selected Inbox contrast nodes, plus the undersized My Projects drag and New Project controls. The Inbox scan separately fingerprints the seeded task-list container and its exact offending task row/child controls.
+The former **A11Y-001** fingerprints for task-list children, nested task interactions, completion target size, sidebar drag/New Project target size, and accent contrast have been removed after remediation. They were not replaced with broader exceptions: app-shell and Inbox scans now run those rule classes with no known findings.
 
-The initial Settings scan also has temporary node-level entries for **A11Y-001** only:
-
-- five Settings selects that are not associated programmatically with their visible labels (`select-name`)
-- the existing selected Settings tab and segmented-control contrast (`color-contrast`)
-
-The test separately characterizes the missing Settings dialog role because axe cannot infer that a modal-looking surface should be a dialog. The Essentials delete-confirmation toggle is now named and exposes its pressed state, so its obsolete `button-name` fingerprint has been removed. Settings dialog/focus semantics, remaining control labeling/styling, and nested task/chat controls remain visible work for Milestone 5.
+The Settings scan retains only five exact **A11Y-001** `select-name` fingerprints for selects that are not associated programmatically with their visible labels. The former selected-tab and segmented-control contrast fingerprints were removed because semantic runtime accent roles resolve them globally. The test separately characterizes the missing Settings dialog role because axe cannot infer that a modal-looking surface should be a dialog. Settings dialog/focus semantics and the five remaining select labels stay explicit follow-up work.
 
 In CI, Playwright keeps the terminal `list` reporter and also writes an HTML report to `playwright-report/`. With the locked Playwright version, the full axe JSON attachments are embedded in the self-contained `playwright-report/index.html` and linked from each test result. The smoke job uploads that directory as the `playwright-report` artifact even when tests fail; a missing report now fails the artifact-upload step.
 

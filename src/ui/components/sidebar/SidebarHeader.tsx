@@ -18,7 +18,7 @@ export function SidebarHeader({
     typeof navigator !== "undefined" && /Mac|iPod|iPhone|iPad/.test(navigator.userAgent);
 
   return (
-    <div className={`py-4 ${collapsed ? "px-2" : "px-4"}`}>
+    <div className={`shrink-0 py-4 ${collapsed ? "px-2" : "px-4"}`}>
       <div className={`flex items-center ${collapsed ? "justify-center" : "justify-between"}`}>
         {!collapsed ? (
           <div className="flex items-center gap-2">
@@ -59,7 +59,7 @@ export function SidebarHeader({
       {onAddTask && (
         <button
           onClick={onAddTask}
-          className={`mt-3 w-full flex items-center rounded-lg bg-accent text-white font-medium text-sm transition-colors hover:bg-accent-hover motion-safe:transition-transform motion-safe:hover:scale-[1.02] motion-safe:active:scale-[0.98] ${
+          className={`mt-3 w-full flex items-center rounded-lg bg-accent-action text-on-accent-action font-medium text-sm transition-colors hover:bg-accent-action-hover motion-safe:transition-transform motion-safe:hover:scale-[1.02] motion-safe:active:scale-[0.98] ${
             collapsed ? "justify-center p-2" : "gap-2 px-3 py-2"
           }`}
         >

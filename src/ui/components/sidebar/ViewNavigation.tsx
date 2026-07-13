@@ -138,7 +138,7 @@ function ExpandedNavigation(props: ViewNavigationProps) {
               : () => onNavigate(item.id);
 
             return (
-              <SortableNavItem key={itemId} id={itemId}>
+              <SortableNavItem key={itemId} id={itemId} label={item.label}>
                 {renderNavButton(
                   item.id,
                   item.label,

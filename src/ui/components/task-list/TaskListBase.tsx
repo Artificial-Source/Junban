@@ -104,42 +104,44 @@ export function TaskListBase({
   }
 
   return (
-    <div role="list" aria-label="Tasks" className="space-y-0">
+    <ul aria-label="Tasks" className="space-y-0">
       {visibleTasks.map((entry) => {
         if (entry.showAddSubtask) {
           return (
-            <InlineAddSubtask
-              key={`add-subtask-${entry.task.id}`}
-              parentId={entry.task.id}
-              depth={entry.depth}
-              onAdd={onAddSubtask!}
-            />
+            <li key={`add-subtask-${entry.task.id}`}>
+              <InlineAddSubtask
+                parentId={entry.task.id}
+                depth={entry.depth}
+                onAdd={onAddSubtask!}
+              />
+            </li>
           );
         }
 
         const { task, depth } = entry;
         const stats = childStatsMap.get(task.id);
         return (
-          <TaskItem
-            key={task.id}
-            task={task}
-            onToggle={onToggle}
-            onSelect={onSelect}
-            isSelected={selectedTaskId === task.id}
-            isMultiSelected={selectedTaskIds?.has(task.id) ?? false}
-            showCheckbox={isMultiSelectActive}
-            onMultiSelect={onMultiSelect}
-            depth={depth}
-            completedChildCount={stats?.completed ?? 0}
-            totalChildCount={stats?.total ?? 0}
-            expanded={expandedIds.has(task.id)}
-            onToggleExpand={handleToggleExpand}
-            onUpdateDueDate={onUpdateDueDate}
-            onContextMenu={onContextMenu}
-            isBlocked={blockedTaskIds?.has(task.id)}
-          />
+          <li key={task.id}>
+            <TaskItem
+              task={task}
+              onToggle={onToggle}
+              onSelect={onSelect}
+              isSelected={selectedTaskId === task.id}
+              isMultiSelected={selectedTaskIds?.has(task.id) ?? false}
+              showCheckbox={isMultiSelectActive}
+              onMultiSelect={onMultiSelect}
+              depth={depth}
+              completedChildCount={stats?.completed ?? 0}
+              totalChildCount={stats?.total ?? 0}
+              expanded={expandedIds.has(task.id)}
+              onToggleExpand={handleToggleExpand}
+              onUpdateDueDate={onUpdateDueDate}
+              onContextMenu={onContextMenu}
+              isBlocked={blockedTaskIds?.has(task.id)}
+            />
+          </li>
         );
       })}
-    </div>
+    </ul>
   );
 }

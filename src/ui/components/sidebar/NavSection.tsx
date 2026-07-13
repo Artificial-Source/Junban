@@ -3,12 +3,17 @@ import { Plus, Star, Heart, Filter, type LucideIcon } from "lucide-react";
 import type { Project } from "../../../core/types.js";
 import type { PanelInfo, ViewInfo } from "../../api/plugins.js";
 import { PluginErrorBoundary } from "./PluginErrorBoundary.js";
-import { SortableSection, SectionHeader, renderNavButton } from "./SidebarPrimitives.js";
+import {
+  SortableSection,
+  SectionHeader,
+  renderNavButton,
+  type SidebarDragHandleProps,
+} from "./SidebarPrimitives.js";
 import { ProjectTree, ProjectButton } from "./ProjectTree.js";
 
 type SectionRenderer = (params: {
   id: string;
-  children: (dragHandleListeners: Record<string, unknown>) => ReactNode;
+  children: (dragHandleProps?: SidebarDragHandleProps) => ReactNode;
 }) => ReactNode;
 
 const defaultSectionRenderer: SectionRenderer = ({ id, children }) => (
@@ -121,7 +126,7 @@ export function renderSection(itemId: string, props: NavSectionRenderProps): Rea
             expanded={favoriteViewsExpanded}
             onToggle={() => setFavoriteViewsExpanded(!favoriteViewsExpanded)}
             trailing={<Heart size={11} className="text-on-surface-muted mr-1" />}
-            dragHandleListeners={dragListeners}
+            dragHandleProps={dragListeners}
           />
           {favoriteViewsExpanded && (
             <ul className="space-y-0.5">
@@ -156,7 +161,7 @@ export function renderSection(itemId: string, props: NavSectionRenderProps): Rea
             expanded={favoritesExpanded}
             onToggle={() => setFavoritesExpanded(!favoritesExpanded)}
             trailing={<Star size={11} className="text-on-surface-muted mr-1" />}
-            dragHandleListeners={dragListeners}
+            dragHandleProps={dragListeners}
           />
           {favoritesExpanded && (
             <ul className="space-y-0.5">
@@ -189,15 +194,17 @@ export function renderSection(itemId: string, props: NavSectionRenderProps): Rea
             trailing={
               onOpenProjectModal && projectsExpanded ? (
                 <button
+                  type="button"
                   onClick={onOpenProjectModal}
+                  aria-label="New project"
                   title="New project"
-                  className="p-0.5 rounded text-on-surface-muted hover:text-on-surface-secondary hover:bg-surface-tertiary transition-colors"
+                  className="flex h-6 w-6 items-center justify-center rounded text-on-surface-muted hover:text-on-surface-secondary hover:bg-surface-tertiary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
                 >
                   <Plus size={14} />
                 </button>
               ) : undefined
             }
-            dragHandleListeners={dragListeners}
+            dragHandleProps={dragListeners}
           />
           {projectsExpanded && (
             <ProjectTree
@@ -224,7 +231,7 @@ export function renderSection(itemId: string, props: NavSectionRenderProps): Rea
             label="My Views"
             expanded={filtersExpanded}
             onToggle={() => setFiltersExpanded(!filtersExpanded)}
-            dragHandleListeners={dragListeners}
+            dragHandleProps={dragListeners}
           />
           {filtersExpanded && (
             <ul className="space-y-0.5">
@@ -259,7 +266,7 @@ export function renderSection(itemId: string, props: NavSectionRenderProps): Rea
             label="Tools"
             expanded={toolsExpanded}
             onToggle={() => setToolsExpanded(!toolsExpanded)}
-            dragHandleListeners={dragListeners}
+            dragHandleProps={dragListeners}
           />
           {toolsExpanded && (
             <>

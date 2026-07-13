@@ -69,29 +69,32 @@ All themes define the same set of CSS custom properties (design tokens). The lig
 
 **Token Categories:**
 
-| Token | Purpose |
-|-------|---------|
-| `--color-surface` | Primary background |
-| `--color-surface-secondary` | Secondary background (sidebar, cards) |
-| `--color-surface-tertiary` | Tertiary background (inputs, hover states) |
-| `--color-on-surface` | Primary text color |
-| `--color-on-surface-secondary` | Secondary text color |
-| `--color-on-surface-muted` | Muted/disabled text |
-| `--color-border` | Border color (rgba for transparency) |
-| `--color-accent` | Primary accent color (buttons, links) |
-| `--color-accent-hover` | Accent hover state |
-| `--color-success` | Success color (green) |
-| `--color-warning` | Warning color (yellow/amber) |
-| `--color-error` | Error/danger color (red) |
-| `--color-priority-1` | P1 Urgent color |
-| `--color-priority-2` | P2 High color |
-| `--color-priority-3` | P3 Medium color |
-| `--color-priority-4` | P4 Low color |
-| `--color-glass` | Glass/frosted background |
-| `--color-glass-border` | Glass border |
-| `--radius-sm/md/lg` | Border radius values |
-| `--width-sidebar` | Sidebar width (16rem) |
-| `--height-bottom-nav` | Mobile bottom nav height (3.5rem) |
+| Token                                                           | Purpose                                                                  |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `--color-surface`                                               | Primary background                                                       |
+| `--color-surface-secondary`                                     | Secondary background (sidebar, cards)                                    |
+| `--color-surface-tertiary`                                      | Tertiary background (inputs, hover states)                               |
+| `--color-on-surface`                                            | Primary text color                                                       |
+| `--color-on-surface-secondary`                                  | Secondary text color                                                     |
+| `--color-on-surface-muted`                                      | Muted/disabled text                                                      |
+| `--color-border`                                                | Border color (rgba for transparency)                                     |
+| `--color-accent`                                                | User-selected decorative accent (tints, low-opacity progress/highlights) |
+| `--color-accent-hover`                                          | Raw decorative accent hover fallback                                     |
+| `--color-accent-action` / `--color-accent-action-hover`         | Contrast-safe filled-control colors derived from the selected accent hue |
+| `--color-accent-foreground` / `--color-accent-foreground-hover` | Contrast-safe accent text/icon colors for theme surfaces                 |
+| `--color-on-accent-action`                                      | Text/icon color for `--color-accent-action`                              |
+| `--color-success`                                               | Success color (green)                                                    |
+| `--color-warning`                                               | Warning color (yellow/amber)                                             |
+| `--color-error`                                                 | Error/danger color (red)                                                 |
+| `--color-priority-1`                                            | P1 Urgent color                                                          |
+| `--color-priority-2`                                            | P2 High color                                                            |
+| `--color-priority-3`                                            | P3 Medium color                                                          |
+| `--color-priority-4`                                            | P4 Low color                                                             |
+| `--color-glass`                                                 | Glass/frosted background                                                 |
+| `--color-glass-border`                                          | Glass border                                                             |
+| `--radius-sm/md/lg`                                             | Border radius values                                                     |
+| `--width-sidebar`                                               | Sidebar width (16rem)                                                    |
+| `--height-bottom-nav`                                           | Mobile bottom nav height (3.5rem)                                        |
 
 ---
 
@@ -101,9 +104,9 @@ All themes define the same set of CSS custom properties (design tokens). The lig
 - **Selector:** `@theme` (root-level defaults)
 - **Color Palette:**
   - Surface: whites and light grays (`#ffffff`, `#f5f5f7`, `#e8e8ed`)
-  - Text: dark grays (`#1d1d1f`, `#4b4b51`, `#6e6e73`) chosen to keep muted text above contrast thresholds on light surfaces
+  - Text: dark grays (`#1d1d1f`, `#515154`, `#5f5f64`) chosen to keep muted text above contrast thresholds on light surfaces
   - Border: `rgba(0, 0, 0, 0.08)` (subtle black)
-  - Accent: `#BF5AF2` (purple)
+  - Decorative accent: `#8A2BE2` (purple); semantic accent roles derive darker action/foreground variants
   - Success: `#28a745`, Warning: `#e6a817`, Error: `#dc3545`
 
 ---
@@ -114,9 +117,9 @@ All themes define the same set of CSS custom properties (design tokens). The lig
 - **Selector:** `.dark { ... }`
 - **Color Palette:**
   - Surface: near-blacks (`#0a0a0a`, `#141414`, `#1a1a1a`)
-  - Text: light grays (`#e8e8e8`, `#a0a0a0`, `#585858`)
+  - Text: light grays (`#e8e8e8`, `#c7c7c7`, `#a0a0a0`)
   - Border: `rgba(255, 255, 255, 0.08)` (subtle white)
-  - Accent: `#BF5AF2` (same purple as light)
+  - Decorative accent: `#BF5AF2` (purple); semantic accent roles derive lighter action/foreground variants
   - Success: `#30D158`, Warning: `#FFD60A`, Error: `#FF453A` (brighter for dark backgrounds)
 
 ---
@@ -129,24 +132,18 @@ All themes define the same set of CSS custom properties (design tokens). The lig
   - Surface: Nord polar night (`#2E3440`, `#3B4252`, `#434C5E`)
   - Text: Nord snow storm (`#ECEFF4`, `#D8DEE9`, `#B1BDD0`) chosen to keep muted text legible on Nord surfaces
   - Border: `rgba(216, 222, 233, 0.1)` (subtle snow)
-  - Accent: `#88C0D0` (Nord frost -- teal/cyan)
+  - Decorative accent: `#88C0D0` (Nord frost -- teal/cyan); semantic accent roles derive contrast-safe frost variants
   - Success: `#A3BE8C` (Nord aurora green), Warning: `#EBCB8B` (yellow), Error: `#BF616A` (red)
 
 ---
 
 ## Dynamic Accent Color
 
-The accent color can be overridden by the user via Settings > Appearance. The `SettingsContext` applies a custom accent color by directly setting CSS custom properties:
+The accent color can be overridden by the user via Settings > Appearance and during onboarding. Runtime customization still writes the selected hex value to `--color-accent`; that token is intentionally decorative and preserves the chosen hue in tints and progress/highlight treatments.
 
-```typescript
-document.documentElement.style.setProperty("--color-accent", color);
-document.documentElement.style.setProperty("--color-accent-hover", darkenColor(color, 0.08));
-```
+Each theme derives semantic action and foreground roles with relative OKLCH colors. Light fixes accessible roles to a dark lightness with white on-action text; Dark and Nord fix them to a light lightness with dark on-action text. Hue comes from `--color-accent`, so customization remains recognizable without placing an arbitrary selected hex directly under body text or button labels. Existing full `bg-accent`, `text-accent`, border, ring, and hover utility use is compatibility-routed to the semantic roles in `index.css`; new code should use `bg-accent-action`, `text-accent-foreground`, `text-on-accent-action`, and matching hover tokens explicitly.
 
-The `darkenColor` helper (in `SettingsContext.tsx`) converts hex to HSL, reduces lightness by the given amount, and converts back to hex. This ensures the hover state is always slightly darker than the base accent regardless of which color the user picks.
-
-The 8 preset accent colors come from `DEFAULT_PROJECT_COLORS` in `src/config/defaults.ts`:
-`#ef4444` (Red), `#f59e0b` (Amber), `#10b981` (Emerald), `#3b82f6` (Blue), `#8b5cf6` (Purple), `#ec4899` (Pink), `#06b6d4` (Cyan), `#84cc16` (Lime).
+Selectable colors are owned by `DEFAULT_PROJECT_COLORS` in `src/config/defaults.ts` and `ACCENT_COLORS` in onboarding. `tests/e2e/accessibility.spec.ts` resolves every selectable color at runtime across Light, Dark, and Nord and checks 4.5:1 foreground/on-action text and 3:1 action boundaries against all theme surfaces. `tests/ui/themes/contrast.test.ts` also protects token availability and built-in fallbacks.
 
 ---
 
@@ -172,7 +169,9 @@ The 8 preset accent colors come from `DEFAULT_PROJECT_COLORS` in `src/config/def
   - `.font-large` -- 18px base
   - Default is 16px
 - **Reduce Motion:**
-  - `.reduce-motion` -- sets `transition-duration: 0.01ms !important` and `animation-duration: 0.01ms !important` on all elements
+  - `.reduce-motion` applies the app preference globally to elements and pseudo-elements
+  - `@media (prefers-reduced-motion: reduce)` applies the same behavior for the OS preference without requiring the app setting
+  - both paths reduce animation/transition durations to `0.01ms`, remove delays, force one animation iteration (so shimmer/pulse cannot remain infinite), and disable smooth scrolling
 - **Entrance Animations (6):**
   - `fade-in` -- opacity 0 to 1
   - `slide-up-fade` -- translate Y + fade
@@ -183,4 +182,6 @@ The 8 preset accent colors come from `DEFAULT_PROJECT_COLORS` in `src/config/def
 
 ## 9+ remediation notes
 
-- Muted text tokens in light and dark themes are set to WCAG AA contrast against their primary surfaces. `tests/ui/themes/contrast.test.ts` protects the baseline for `--color-on-surface-muted`.
+- Muted text tokens in all built-in themes are set to WCAG AA contrast against each theme surface. `tests/ui/themes/contrast.test.ts` protects the baseline for `--color-on-surface-muted`.
+- Decorative and semantic accent roles are separate. Do not use raw `--color-accent` as text, a focus indicator, a control boundary, or a filled action background.
+- Runtime browser coverage protects every selectable accent in all built-in themes, not only the default static palette.

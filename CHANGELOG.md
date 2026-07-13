@@ -50,6 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Corrected SQLite foreign-key actions with migration `0010_equal_the_call`, added targeted indexes, and hardened native/web migration validation with post-migration foreign-key checks.
 - Made task/tag mutations atomic across SQLite/sql.js and improved Markdown rollback recovery so failed imports and interrupted restores do not leave orphaned tags or partial metadata.
 - Improved Markdown storage parity for recursive task deletion, relation and metadata persistence, tag/project cleanup, and task-template project delete behavior.
+- Made Markdown `_chat` and `_task_meta` filenames use injective full-ID tokens, with locked/journaled legacy migration and fail-closed case-fold ownership checks that preserve case-distinct IDs without overwriting existing data.
 - Fixed Vite dev plugin RPC parity for the built-in timeblocking plugin so `updateSlot` and `deleteSlot` behave like the Hono API route.
 - Improved modal/dialog focus management, route-change focus, mobile bottom-nav keyboard behavior, plugin safety dialog semantics, and theme contrast tokens.
 

@@ -56,6 +56,7 @@ import {
   loadAiMemories,
   validateLoadedIntegrity,
   finalizeMarkdownGenerationCache,
+  migrateLegacyMetadataPaths,
 } from "./markdown/persistence.js";
 
 const logger = createLogger("storage-md");
@@ -65,10 +66,12 @@ function createMarkdownIndexes(
   privateFiles: boolean,
   transaction?: MarkdownTransaction,
   previousGeneration?: MarkdownGenerationCache,
+  caseInsensitivePaths = process.platform === "win32" || process.platform === "darwin",
 ): MarkdownIndexes {
   return {
     basePath,
     privateFiles,
+    caseInsensitivePaths,
     transaction,
     generationCache: {
       generation: (previousGeneration?.generation ?? 0) + 1,
@@ -87,10 +90,12 @@ function createMarkdownIndexes(
     pluginSettingsMap: new Map(),
     pluginPermissions: new Map(),
     chatMessages: new Map(),
+    chatSessionPaths: new Map(),
     templateIndex: new Map(),
     sectionIndex: new Map(),
     taskCommentIndex: new Map(),
     taskActivityIndex: new Map(),
+    taskMetaPaths: new Map(),
     dailyStatIndex: new Map(),
     taskRelationList: [],
     aiMemoryIndex: new Map(),
@@ -114,6 +119,7 @@ function migrateLegacyMarkdownPaths(idx: MarkdownIndexes): void {
       taskOps.updateTask(idx, taskId, {});
     }
   }
+  migrateLegacyMetadataPaths(idx);
 }
 
 function loadMarkdownIndexes(
@@ -122,8 +128,15 @@ function loadMarkdownIndexes(
   transaction?: MarkdownTransaction,
   previousGeneration?: MarkdownGenerationCache,
   onRefreshMetrics?: (metrics: MarkdownRefreshMetrics) => void,
+  caseInsensitivePaths = process.platform === "win32" || process.platform === "darwin",
 ): MarkdownIndexes {
-  const idx = createMarkdownIndexes(basePath, privateFiles, transaction, previousGeneration);
+  const idx = createMarkdownIndexes(
+    basePath,
+    privateFiles,
+    transaction,
+    previousGeneration,
+    caseInsensitivePaths,
+  );
   prepareMarkdownStorage(idx);
   loadTags(idx);
   loadProjects(idx);
@@ -156,6 +169,8 @@ export type MarkdownBackendOptions = {
   onTransactionMetrics?: (metrics: MarkdownTransactionMetrics) => void;
   /** Reports recognized-file cache generations and changed-file parsing work. */
   onRefreshMetrics?: (metrics: MarkdownRefreshMetrics) => void;
+  /** Test/portability override; defaults to true on Windows and macOS. */
+  caseInsensitivePaths?: boolean;
 };
 
 export type { MarkdownRefreshMetrics } from "./markdown/types.js";
@@ -175,7 +190,13 @@ export class MarkdownBackend implements IStorage {
     privateFiles = true,
     private readonly options: MarkdownBackendOptions = {},
   ) {
-    this._idx = createMarkdownIndexes(basePath, privateFiles);
+    this._idx = createMarkdownIndexes(
+      basePath,
+      privateFiles,
+      undefined,
+      undefined,
+      options.caseInsensitivePaths,
+    );
   }
 
   /** Scan directory tree, parse all files, build in-memory indexes. */
@@ -192,6 +213,7 @@ export class MarkdownBackend implements IStorage {
         undefined,
         this._idx.generationCache,
         this.options.onRefreshMetrics,
+        this._idx.caseInsensitivePaths,
       );
     } catch (err) {
       throw new StorageError(
@@ -562,6 +584,7 @@ export class MarkdownBackend implements IStorage {
         transaction,
         current.generationCache,
         this.options.onRefreshMetrics,
+        current.caseInsensitivePaths,
       );
       this._idx = authoritative;
       authoritativeLoaded = true;
@@ -597,6 +620,7 @@ export class MarkdownBackend implements IStorage {
               undefined,
               this._idx.generationCache,
               this.options.onRefreshMetrics,
+              current.caseInsensitivePaths,
             )
           : current;
       } catch (rollbackError) {

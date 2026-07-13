@@ -270,6 +270,43 @@ export function defineStorageContract(
       expect(storage.listChatMessages("session-new")).toEqual([]);
     });
 
+    it("keeps case-distinct chat sessions and task metadata independent", () => {
+      for (const id of ["abc", "ABC"]) {
+        storage.insertTask(task({ id, title: `Case task ${id}` }));
+        storage.insertTaskComment({
+          id: `comment-${id}`,
+          taskId: id,
+          content: `Comment ${id}`,
+          createdAt: NOW,
+          updatedAt: NOW,
+        });
+        storage.insertTaskActivity({
+          id: `activity-${id}`,
+          taskId: id,
+          action: "created",
+          field: null,
+          oldValue: null,
+          newValue: null,
+          createdAt: NOW,
+        });
+        storage.insertChatMessage({
+          sessionId: id,
+          role: "user",
+          content: `Chat ${id}`,
+          toolCallId: null,
+          toolCalls: null,
+          createdAt: NOW,
+        });
+      }
+
+      expect(storage.listChatMessages("abc")[0].content).toBe("Chat abc");
+      expect(storage.listChatMessages("ABC")[0].content).toBe("Chat ABC");
+      expect(storage.listTaskComments("abc")[0].content).toBe("Comment abc");
+      expect(storage.listTaskComments("ABC")[0].content).toBe("Comment ABC");
+      expect(storage.listTaskActivity("abc")[0].id).toBe("activity-abc");
+      expect(storage.listTaskActivity("ABC")[0].id).toBe("activity-ABC");
+    });
+
     it("round-trips AI memory behavior", () => {
       storage.insertAiMemory(memory());
       expect(storage.listAiMemories()).toEqual([memory()]);

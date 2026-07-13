@@ -92,15 +92,15 @@ data/
 │   ├── pomodoro.yaml
 │   └── permissions.yaml
 ├── _chat/
-│   └── <sessionId>.yaml
+│   └── id-<full-session-id-token>.yaml
 └── _task_meta/
-    └── <taskId>.yaml
+    └── id-<full-task-id-token>.yaml
 ```
 
 Key design decisions:
 
 - In-memory indexes for reads; every mutating `IStorage` call enters one reentrant per-vault write coordinator, acquires an atomic cross-process lock, discovers authoritative recognized paths, and refreshes only changed/deleted cached file generations before writing
-- Task filenames and project directories combine a bounded readable slug with a lowercase base-32 encoding of the complete URL-safe record ID. The encoding is injective even on case-insensitive filesystems; destination ownership is checked before publication, and any occupied mismatch fails closed without overwriting bytes
+- Task filenames, project directories, chat-session files, and task-metadata files use a lowercase base-32 encoding of the complete URL-safe record ID (tasks/projects retain a bounded readable slug). The encoding is injective even on case-insensitive filesystems; destination ownership is checked before publication, and any occupied mismatch fails closed without overwriting bytes
 - YAML frontmatter keys sorted alphabetically for git-friendly diffs
 - Uses the `yaml` package (not `js-yaml`) for parsing
 - `markdown-utils.ts` handles YAML ↔ object conversion
@@ -108,7 +108,7 @@ Key design decisions:
 - Project deletion removes Junban task/metadata files but preserves unknown files, attachments, and nested `.git` state in the former project directory
 - Task/tag lookup helpers mirror the SQLite targeted-query surface so core services can keep the same optimized code paths across both backends
 - Duplicate task/project/tag IDs, duplicate non-null recurrence source identities, and dangling task-to-project, task-to-section, task-to-parent, or task-to-tag references are rejected during load/import instead of silently overwriting or dropping relationships
-- Metadata filenames for `_chat/<sessionId>.yaml` and `_task_meta/<taskId>.yaml` must be URL-safe ID segments; unsafe path segments are rejected before disk writes/deletes
+- `_chat/id-<full-session-id-token>.yaml` and `_task_meta/id-<full-task-id-token>.yaml` persist their owning IDs inside the YAML document. Unsafe IDs, duplicate ownership, and case-fold-equivalent occupied paths on Windows/macOS-like filesystems are rejected before disk writes/deletes
 - Task comment and activity metadata writes verify that the task exists first; empty task metadata files are removed so deleted comments do not reappear after reload
 
 ### Measured changed-file refresh and touched-path amplification
@@ -130,9 +130,11 @@ The four journal entries are the task's containing directory, task file, and tra
 
 ### Full-ID path migration
 
-Vaults created by earlier Milestone 3 builds may use `<title>-<last-six-id>.md` task filenames and slug-only project directories. Startup continues to load those recognized records by their persisted frontmatter rather than trusting the filename. The next successful coordinated write migrates paths that exactly match a legacy derivation: project metadata and owned task files move through the touched-path journal to full-ID canonical paths. Unknown attachments stay in the old project directory; after migration that directory has no `_project.yaml` and can be moved or removed manually when its retained files are no longer needed.
+Vaults created by earlier builds may use `<title>-<last-six-id>.md` task filenames, slug-only project directories, `_chat/<sessionId>.yaml`, and `_task_meta/<taskId>.yaml`. Startup continues to load these recognized records. Chat/task metadata accepts the legacy array/object documents and derives ownership from the exact legacy filename while validating row IDs; new documents record `sessionId` or `taskId` explicitly. The next successful coordinated write migrates paths that exactly match a legacy derivation to full-ID canonical paths.
 
-Migration never guesses ownership. An arbitrary noncanonical path remains loadable but is not automatically renamed. If a canonical task file or project directory is already occupied, its persisted ID must match the intended record; mismatches and unowned directories fail closed with existing bytes untouched. Resolve such conflicts by preserving both trees, inspecting frontmatter IDs, and choosing a unique correct owner before retrying. Markdown record IDs written through this backend must satisfy the existing 1–128 character URL-safe ID contract.
+Every migration runs only after the coordinator has acquired the vault lock and attached the touched-path recovery journal. The canonical destination, legacy source, containing directories, and atomic replacement artifacts are journaled before mutation, so an operation failure or authenticated private-vault crash recovery restores the legacy names and bytes. Unknown project attachments stay in the old project directory; after project migration that directory has no `_project.yaml` and can be moved or removed manually when its retained files are no longer needed.
+
+Migration never guesses ownership. An arbitrary noncanonical path remains loadable but is not automatically renamed. If a canonical task, project, chat-session, or task-metadata path is already occupied, its persisted ID must match the intended record; mismatches and unowned paths fail closed with existing bytes untouched. On Windows/macOS-like filesystems Junban also scans the owning metadata directory for case-fold-equivalent occupants before publishing. Thus legacy `abc.yaml` cannot be mistaken for owner `ABC`, while canonical `abc`/`ABC` encodings remain distinct. Case-sensitive Linux continues to load and transactionally migrate distinct legacy `abc.yaml` and `ABC.yaml` files. Resolve conflicts by preserving both records, inspecting persisted IDs, and choosing a unique correct owner before retrying. Markdown record IDs written through this backend must satisfy the existing 1–128 character URL-safe ID contract.
 
 ### Local file privacy and shared vaults
 

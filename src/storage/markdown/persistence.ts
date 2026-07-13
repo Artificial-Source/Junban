@@ -6,10 +6,12 @@ import YAML from "yaml";
 import { parseTaskFile } from "../markdown-utils.js";
 import { StorageError } from "../../core/errors.js";
 import { isSafeIdSegment } from "../../utils/safe-id.js";
-import { safeMetadataPath } from "./path-safety.js";
+import { assertSafeMarkdownId, legacyMetadataPath, safeMetadataPath } from "./path-safety.js";
 import {
   deleteMarkdownFile,
   ensureMarkdownDirectory,
+  preflightMarkdownPath,
+  preserveSharedMarkdownMetadata,
   writeMarkdownFile,
 } from "./private-persistence.js";
 import type {
@@ -103,6 +105,201 @@ function loadCachedParsed<T>(
   return parsed;
 }
 
+function metadataOwnerFromFilename(file: string): string | undefined {
+  const stem = file.endsWith(".yaml") ? file.slice(0, -".yaml".length) : file;
+  return isSafeIdSegment(stem) ? stem : undefined;
+}
+
+function metadataOwnerFromRows(
+  rows: unknown[],
+  field: "sessionId" | "taskId",
+  description: string,
+): string | undefined {
+  const owners = new Set<string>();
+  for (const row of rows) {
+    if (!row || typeof row !== "object") continue;
+    const value = (row as Record<string, unknown>)[field];
+    if (value === undefined || value === null) continue;
+    if (typeof value !== "string" || !isSafeIdSegment(value)) {
+      throw new StorageError(`${description} contains an invalid ${field}`);
+    }
+    owners.add(value);
+  }
+  if (owners.size > 1) {
+    throw new StorageError(`${description} contains multiple occupied owners`);
+  }
+  return owners.values().next().value;
+}
+
+function assertRowsOwnedBy(
+  rows: unknown[],
+  field: "sessionId" | "taskId",
+  owner: string,
+  description: string,
+): void {
+  const rowOwner = metadataOwnerFromRows(rows, field, description);
+  if (rowOwner && rowOwner !== owner) {
+    throw new StorageError(
+      `${description} ownership mismatch: persisted owner "${rowOwner}" does not match "${owner}"`,
+    );
+  }
+}
+
+function registerMetadataPath(
+  idx: MarkdownIndexes,
+  paths: Map<string, string>,
+  owner: string,
+  filePath: string,
+  description: string,
+): void {
+  assertSafeMarkdownId(owner, `${description} owner`);
+  const duplicate = paths.get(owner);
+  if (duplicate) {
+    throw new StorageError(
+      `${description} owner "${owner}" already occupies ${duplicate}; refusing duplicate ${filePath}`,
+    );
+  }
+  if (idx.caseInsensitivePaths) {
+    const foldedName = path.basename(filePath).toLowerCase();
+    for (const [occupiedOwner, occupiedPath] of paths) {
+      if (path.basename(occupiedPath).toLowerCase() === foldedName) {
+        throw new StorageError(
+          `${description} paths ${occupiedPath} and ${filePath} are case-fold-equivalent but have occupied owners "${occupiedOwner}" and "${owner}"`,
+        );
+      }
+    }
+  }
+  paths.set(owner, filePath);
+}
+
+function occupiedMetadataPath(
+  idx: MarkdownIndexes,
+  directory: string,
+  destinationPath: string,
+): string | undefined {
+  let names: string[];
+  try {
+    names = fs.readdirSync(directory);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+
+  const destinationName = path.basename(destinationPath);
+  const matches = names.filter((name) =>
+    idx.caseInsensitivePaths
+      ? name.toLowerCase() === destinationName.toLowerCase()
+      : name === destinationName,
+  );
+  if (matches.length > 1) {
+    throw new StorageError(
+      `Multiple case-fold-equivalent paths occupy metadata destination ${destinationPath}`,
+    );
+  }
+  return matches[0] ? path.join(directory, matches[0]) : undefined;
+}
+
+function assertMetadataDestinationOwned(
+  idx: MarkdownIndexes,
+  paths: Map<string, string>,
+  owner: string,
+  destinationPath: string,
+  description: string,
+): void {
+  const occupiedPath = occupiedMetadataPath(idx, path.dirname(destinationPath), destinationPath);
+  if (!occupiedPath) return;
+
+  const occupiedEntry = Array.from(paths.entries()).find(
+    ([, ownedPath]) => path.resolve(ownedPath) === path.resolve(occupiedPath),
+  );
+  if (!occupiedEntry || occupiedEntry[0] !== owner) {
+    throw new StorageError(
+      `${description} path ownership mismatch: "${owner}" cannot overwrite ${
+        occupiedEntry ? `owner "${occupiedEntry[0]}"` : "an unowned file"
+      } at ${occupiedPath}`,
+    );
+  }
+  if (path.resolve(occupiedPath) !== path.resolve(destinationPath)) {
+    throw new StorageError(
+      `${description} canonical path ${destinationPath} is occupied by case-fold-equivalent path ${occupiedPath}; refusing overwrite`,
+    );
+  }
+}
+
+function chatDocument(sessionId: string, messages: ChatMessageRow[]): string {
+  return YAML.stringify({ sessionId, messages });
+}
+
+function taskMetaDocument(
+  taskId: string,
+  comments: TaskCommentRow[],
+  activities: TaskActivityRow[],
+): string {
+  return YAML.stringify({ taskId, comments, activities });
+}
+
+function migrateLegacyMetadataFile(
+  idx: MarkdownIndexes,
+  paths: Map<string, string>,
+  owner: string,
+  sourcePath: string,
+  directory: string,
+  description: string,
+  content: string,
+): void {
+  const canonicalPath = safeMetadataPath(directory, owner, ".yaml", `${description} ID`);
+  if (path.resolve(sourcePath) === path.resolve(canonicalPath)) return;
+  const legacyPath = legacyMetadataPath(directory, owner, ".yaml", `${description} ID`);
+  if (path.resolve(sourcePath) !== path.resolve(legacyPath)) return;
+
+  assertMetadataDestinationOwned(idx, paths, owner, canonicalPath, description);
+  try {
+    preflightMarkdownPath(idx, sourcePath);
+    writeMarkdownFile(idx, canonicalPath, content);
+    preserveSharedMarkdownMetadata(idx, sourcePath, canonicalPath, true);
+    deleteMarkdownFile(idx, sourcePath);
+    paths.set(owner, canonicalPath);
+  } catch (error) {
+    throw new StorageError(
+      `migrate legacy ${description} metadata for "${owner}"`,
+      error instanceof Error ? error : undefined,
+    );
+  }
+}
+
+/** Migrate only exact legacy metadata derivations while the caller owns the vault lock/journal. */
+export function migrateLegacyMetadataPaths(idx: MarkdownIndexes): void {
+  const chatDirectory = path.join(idx.basePath, "_chat");
+  for (const [sessionId, sourcePath] of [...idx.chatSessionPaths]) {
+    migrateLegacyMetadataFile(
+      idx,
+      idx.chatSessionPaths,
+      sessionId,
+      sourcePath,
+      chatDirectory,
+      "chat session",
+      chatDocument(sessionId, idx.chatMessages.get(sessionId) ?? []),
+    );
+  }
+
+  const taskMetaDirectory = path.join(idx.basePath, "_task_meta");
+  for (const [taskId, sourcePath] of [...idx.taskMetaPaths]) {
+    migrateLegacyMetadataFile(
+      idx,
+      idx.taskMetaPaths,
+      taskId,
+      sourcePath,
+      taskMetaDirectory,
+      "task",
+      taskMetaDocument(
+        taskId,
+        idx.taskCommentIndex.get(taskId) ?? [],
+        idx.taskActivityIndex.get(taskId) ?? [],
+      ),
+    );
+  }
+}
+
 export function finalizeMarkdownGenerationCache(idx: MarkdownIndexes): MarkdownRefreshMetrics {
   const previous = idx.generationCache.previousFiles;
   let deletedFiles = 0;
@@ -168,14 +365,23 @@ export function persistPluginPermissions(idx: MarkdownIndexes): void {
 export function persistChatSession(idx: MarkdownIndexes, sessionId: string): void {
   const messages = idx.chatMessages.get(sessionId);
   if (!messages) return;
+  assertRowsOwnedBy(messages, "sessionId", sessionId, `Chat session "${sessionId}"`);
   const filePath = safeMetadataPath(
     path.join(idx.basePath, "_chat"),
     sessionId,
     ".yaml",
     "chat session ID",
   );
+  const currentPath = idx.chatSessionPaths.get(sessionId);
+  if (currentPath && path.resolve(currentPath) !== path.resolve(filePath)) {
+    throw new StorageError(
+      `Chat session path ownership mismatch: "${sessionId}" is loaded from noncanonical path ${currentPath}`,
+    );
+  }
+  assertMetadataDestinationOwned(idx, idx.chatSessionPaths, sessionId, filePath, "Chat session");
   try {
-    writeMarkdownFile(idx, filePath, YAML.stringify(messages));
+    writeMarkdownFile(idx, filePath, chatDocument(sessionId, messages));
+    idx.chatSessionPaths.set(sessionId, filePath);
   } catch (err) {
     throw new StorageError(`write ${filePath}`, err instanceof Error ? err : undefined);
   }
@@ -208,6 +414,7 @@ export function persistTaskMeta(idx: MarkdownIndexes, taskId: string): void {
   const activities = idx.taskActivityIndex.get(taskId) ?? [];
   const metaDir = path.join(idx.basePath, "_task_meta");
   const filePath = safeMetadataPath(metaDir, taskId, ".yaml", "task ID");
+  const currentPath = idx.taskMetaPaths.get(taskId);
   try {
     ensureMarkdownDirectory(idx, metaDir);
   } catch {
@@ -215,16 +422,27 @@ export function persistTaskMeta(idx: MarkdownIndexes, taskId: string): void {
   }
 
   if (comments.length === 0 && activities.length === 0) {
+    if (!currentPath) return;
     try {
-      deleteMarkdownFile(idx, filePath);
+      deleteMarkdownFile(idx, currentPath);
+      idx.taskMetaPaths.delete(taskId);
     } catch (err) {
-      throw new StorageError(`delete ${filePath}`, err instanceof Error ? err : undefined);
+      throw new StorageError(`delete ${currentPath}`, err instanceof Error ? err : undefined);
     }
     return;
   }
 
+  assertRowsOwnedBy(comments, "taskId", taskId, `Task metadata "${taskId}" comments`);
+  assertRowsOwnedBy(activities, "taskId", taskId, `Task metadata "${taskId}" activities`);
+  if (currentPath && path.resolve(currentPath) !== path.resolve(filePath)) {
+    throw new StorageError(
+      `Task metadata path ownership mismatch: "${taskId}" is loaded from noncanonical path ${currentPath}`,
+    );
+  }
+  assertMetadataDestinationOwned(idx, idx.taskMetaPaths, taskId, filePath, "Task metadata");
   try {
-    writeMarkdownFile(idx, filePath, YAML.stringify({ comments, activities }));
+    writeMarkdownFile(idx, filePath, taskMetaDocument(taskId, comments, activities));
+    idx.taskMetaPaths.set(taskId, filePath);
   } catch (err) {
     throw new StorageError(`write ${filePath}`, err instanceof Error ? err : undefined);
   }
@@ -450,18 +668,39 @@ export function loadChatData(idx: MarkdownIndexes): void {
 
   const files = fs.readdirSync(chatDir).filter((f) => f.endsWith(".yaml"));
   for (const file of files) {
-    const sessionId = file.replace(".yaml", "");
-    if (!isSafeIdSegment(sessionId)) continue;
     const filePath = path.join(chatDir, file);
-    const messages = loadCachedParsed(idx, filePath, `chat:${sessionId}`, (content) =>
+    const data = loadCachedParsed<unknown>(idx, filePath, `chat-file:${file}`, (content) =>
       YAML.parse(content),
     );
-    if (Array.isArray(messages)) {
-      idx.chatMessages.set(
-        sessionId,
-        (messages as ChatMessageRow[]).map((message) => ({ ...message })),
-      );
+    const documentOwner =
+      data && typeof data === "object" && !Array.isArray(data)
+        ? (data as Record<string, unknown>).sessionId
+        : undefined;
+    const messages = Array.isArray(data)
+      ? data
+      : data && typeof data === "object"
+        ? (data as Record<string, unknown>).messages
+        : undefined;
+    if (!Array.isArray(messages)) continue;
+
+    if (
+      documentOwner !== undefined &&
+      (typeof documentOwner !== "string" || !isSafeIdSegment(documentOwner))
+    ) {
+      throw new StorageError(`Chat metadata ${filePath} has an invalid session owner`);
     }
+    const rowOwner = metadataOwnerFromRows(messages, "sessionId", `Chat metadata ${filePath}`);
+    const sessionId =
+      (documentOwner as string | undefined) ?? metadataOwnerFromFilename(file) ?? rowOwner;
+    if (!sessionId) {
+      throw new StorageError(`Chat metadata ${filePath} has no safe occupied owner`);
+    }
+    assertRowsOwnedBy(messages, "sessionId", sessionId, `Chat metadata ${filePath}`);
+    registerMetadataPath(idx, idx.chatSessionPaths, sessionId, filePath, "Chat metadata");
+    idx.chatMessages.set(
+      sessionId,
+      (messages as ChatMessageRow[]).map((message) => ({ ...message })),
+    );
   }
 }
 
@@ -513,25 +752,53 @@ export function loadTaskMeta(idx: MarkdownIndexes): void {
 
   const files = fs.readdirSync(metaDir).filter((f) => f.endsWith(".yaml"));
   for (const file of files) {
-    const taskId = file.replace(".yaml", "");
-    if (!isSafeIdSegment(taskId)) continue;
     const filePath = path.join(metaDir, file);
-    const data = loadCachedParsed(idx, filePath, `task-meta:${taskId}`, (content) =>
-      YAML.parse(content),
+    const data = loadCachedParsed<Record<string, unknown>>(
+      idx,
+      filePath,
+      `task-meta-file:${file}`,
+      (content) => YAML.parse(content),
     );
-    if (data) {
-      if (Array.isArray(data.comments)) {
-        idx.taskCommentIndex.set(
-          taskId,
-          (data.comments as TaskCommentRow[]).map((comment) => ({ ...comment })),
-        );
-      }
-      if (Array.isArray(data.activities)) {
-        idx.taskActivityIndex.set(
-          taskId,
-          (data.activities as TaskActivityRow[]).map((activity) => ({ ...activity })),
-        );
-      }
+    if (!data || typeof data !== "object" || Array.isArray(data)) continue;
+    const comments = Array.isArray(data.comments) ? data.comments : [];
+    const activities = Array.isArray(data.activities) ? data.activities : [];
+    const documentOwner = data.taskId;
+    if (
+      documentOwner !== undefined &&
+      (typeof documentOwner !== "string" || !isSafeIdSegment(documentOwner))
+    ) {
+      throw new StorageError(`Task metadata ${filePath} has an invalid task owner`);
+    }
+    const commentOwner = metadataOwnerFromRows(
+      comments,
+      "taskId",
+      `Task metadata ${filePath} comments`,
+    );
+    const activityOwner = metadataOwnerFromRows(
+      activities,
+      "taskId",
+      `Task metadata ${filePath} activities`,
+    );
+    const taskId =
+      (documentOwner as string | undefined) ??
+      metadataOwnerFromFilename(file) ??
+      commentOwner ??
+      activityOwner;
+    if (!taskId) {
+      throw new StorageError(`Task metadata ${filePath} has no safe occupied owner`);
+    }
+    registerMetadataPath(idx, idx.taskMetaPaths, taskId, filePath, "Task metadata");
+    if (comments.length > 0) {
+      idx.taskCommentIndex.set(
+        taskId,
+        (comments as TaskCommentRow[]).map((comment) => ({ ...comment })),
+      );
+    }
+    if (activities.length > 0) {
+      idx.taskActivityIndex.set(
+        taskId,
+        (activities as TaskActivityRow[]).map((activity) => ({ ...activity })),
+      );
     }
   }
 }

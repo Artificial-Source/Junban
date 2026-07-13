@@ -85,6 +85,8 @@ export interface MarkdownGenerationCache {
 export interface MarkdownIndexes {
   basePath: string;
   privateFiles: boolean;
+  /** True on Windows/macOS-like filesystems; injectable so Linux tests can simulate collisions. */
+  caseInsensitivePaths: boolean;
   /** Active only while the outer reentrant Markdown write coordinator owns the vault lock. */
   transaction?: MarkdownTransaction;
   generationCache: MarkdownGenerationCache;
@@ -96,10 +98,12 @@ export interface MarkdownIndexes {
   pluginSettingsMap: Map<string, PluginSettingsRow>;
   pluginPermissions: Map<string, string[]>;
   chatMessages: Map<string, ChatMessageRow[]>; // sessionId -> messages
+  chatSessionPaths: Map<string, string>; // sessionId -> recognized owned file path
   templateIndex: Map<string, TemplateRow>;
   sectionIndex: Map<string, SectionRow>;
   taskCommentIndex: Map<string, TaskCommentRow[]>; // taskId -> comments
   taskActivityIndex: Map<string, TaskActivityRow[]>; // taskId -> activities
+  taskMetaPaths: Map<string, string>; // taskId -> recognized owned file path
   dailyStatIndex: Map<string, DailyStatRow>; // date -> stat
   taskRelationList: TaskRelationRow[];
   aiMemoryIndex: Map<string, AiMemoryRow>;

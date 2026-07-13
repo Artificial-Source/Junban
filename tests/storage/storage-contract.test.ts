@@ -34,7 +34,7 @@ defineStorageContract("Markdown", () => {
   process.env.XDG_STATE_HOME = state;
   process.env.LOCALAPPDATA = state;
 
-  const storage = new MarkdownBackend(root);
+  const storage = new MarkdownBackend(root, true, { caseInsensitivePaths: true });
   storage.initialize();
   return {
     storage,

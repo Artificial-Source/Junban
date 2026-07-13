@@ -1,7 +1,7 @@
 import path from "node:path";
 import YAML from "yaml";
 import { StorageError } from "../../core/errors.js";
-import { safeMetadataPath } from "./path-safety.js";
+import { assertSafeMarkdownId, safeMetadataPath } from "./path-safety.js";
 import { deleteMarkdownFile, writeMarkdownFile } from "./private-persistence.js";
 import type {
   TagRow,
@@ -139,19 +139,18 @@ export function insertChatMessage(idx: MarkdownIndexes, msg: ChatMessageRow): Mu
 }
 
 export function deleteChatSession(idx: MarkdownIndexes, sessionId: string): MutationResult {
-  const filePath = safeMetadataPath(
-    path.join(idx.basePath, "_chat"),
-    sessionId,
-    ".yaml",
-    "chat session ID",
-  );
+  assertSafeMarkdownId(sessionId, "chat session ID");
+  const filePath = idx.chatSessionPaths.get(sessionId);
   const changes = idx.chatMessages.get(sessionId)?.length ?? 0;
   idx.chatMessages.delete(sessionId);
 
-  try {
-    deleteMarkdownFile(idx, filePath);
-  } catch (err) {
-    throw new StorageError(`delete ${filePath}`, err instanceof Error ? err : undefined);
+  if (filePath) {
+    try {
+      deleteMarkdownFile(idx, filePath);
+      idx.chatSessionPaths.delete(sessionId);
+    } catch (err) {
+      throw new StorageError(`delete ${filePath}`, err instanceof Error ? err : undefined);
+    }
   }
   return { changes };
 }

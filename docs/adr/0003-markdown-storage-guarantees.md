@@ -48,11 +48,15 @@ non-destructive stop signal.
 Junban does not automatically apply interrupted recovery state: startup fails so an
 operator can preserve and reconcile the shared live tree manually.
 
-Task and project paths use a readable slug plus a lowercase, complete-ID encoding that is
-injective on case-insensitive filesystems. Persisted IDs, not slugs or suffixes, own record
-paths; an occupied destination with a different or absent owner is never overwritten.
-Recognized legacy suffix/slug paths remain loadable and migrate through the touched-path
-journal on the next successful write, while unknown project attachments remain in place.
+Every ID-derived task, project, chat-session, and task-metadata path uses a lowercase,
+complete-ID encoding that is injective on case-insensitive filesystems; task/project paths
+also retain a readable slug. Persisted IDs, not slugs, suffixes, or filename casing, own
+record paths. Before publication, Windows/macOS-like filesystems are checked for
+case-fold-equivalent occupants, and a destination with a different or absent owner is never
+overwritten. Recognized legacy suffix/slug/raw-ID paths remain loadable and migrate under
+the vault lock through the touched-path journal on the next successful write, while unknown
+project attachments remain in place. Case-sensitive Linux may retain distinct legacy names
+that differ only by case; both migrate to distinct encoded paths.
 
 Under the writer lock, a generation cache compares each recognized path's device/inode,
 size, mtime/ctime, and SHA-256. Unchanged files reuse immutable parsed values; metadata-
@@ -73,7 +77,8 @@ before invoking the write callback. Disk remains authoritative over the cache.
   still discovers recognized paths but reparses only changed file generations. Unknown
   attachments and `.git` objects are neither cached, journaled, nor deleted; project deletion
   or migration leaves a non-empty former project directory in place after removing owned metadata.
-- Invalid duplicate IDs, unknown persisted task tag names, dangling references, and occupied
-  canonical-path ownership mismatches are rejected rather than silently repaired or rewritten.
+- Invalid duplicate IDs, unknown persisted task tag names, dangling references, duplicate
+  metadata ownership, and exact or case-fold-equivalent canonical-path ownership mismatches
+  are rejected rather than silently repaired or rewritten.
 - Old sibling recovery artifacts may remain after an upgrade; operators should inspect and
   remove them only after confirming the live vault is complete.

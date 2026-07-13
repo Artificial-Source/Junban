@@ -4,7 +4,9 @@ import {
   serializeFrontmatter,
   parseTaskFile,
   serializeTaskFile,
+  idFromPathToken,
   idPathToken,
+  metadataFilename,
   projectDirectoryName,
   taskFilename,
   slugify,
@@ -121,6 +123,16 @@ describe("ID-derived Markdown paths", () => {
   it("stays distinct on case-insensitive filesystems", () => {
     expect(idPathToken("case-id")).not.toBe(idPathToken("CASE-ID"));
     expect(idPathToken("CASE-ID")).toMatch(/^[a-z0-9-]+$/);
+    expect(metadataFilename("abc")).not.toBe(metadataFilename("ABC"));
+    expect(metadataFilename("ABC")).toMatch(/^[a-z0-9-]+\.yaml$/);
+  });
+
+  it("round-trips only canonical complete-ID tokens", () => {
+    for (const id of ["abc", "ABC", "under_score", "dash-id", "a".repeat(128)]) {
+      expect(idFromPathToken(idPathToken(id))).toBe(id);
+    }
+    expect(idFromPathToken("id-not-base32!")).toBeUndefined();
+    expect(idFromPathToken("ID-C5H66")).toBeUndefined();
   });
 
   it("uses readable fallbacks and slugs", () => {

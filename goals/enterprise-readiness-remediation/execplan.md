@@ -63,7 +63,7 @@ The work is accepted only when all of the following are true:
 - [x] Milestone 1 — deterministic full E2E, packaged direct-runtime characterization, accessibility regression gate, and reviewed baseline fixes.
 - [x] Milestone 2 — security, privacy, and release trust hardening.
 - [x] Milestone 3 — runtime lifecycle, persistence, concurrency, and contract correctness.
-- [ ] Milestone 4 — durable reminders and native notifications.
+- [x] Milestone 4 — durable reminders and native notifications.
 - [ ] Milestone 5 — frontend correctness, accessibility, and resilient UX.
 - [ ] Milestone 6 — performance, footprint, and maintainability improvements.
 - [ ] Milestone 7 — cross-platform installation, CI, release, and supply-chain completion.
@@ -85,6 +85,8 @@ The work is accepted only when all of the following are true:
 - Milestone 3 review showed that retry safety must bind identity, payload fingerprint, in-flight execution, post-commit durability, and lifecycle reservation together. Applying only one layer can still duplicate provider/tool work or acknowledge the wrong mutation.
 - Markdown can remain safe and responsive without a watcher subsystem when writes use authenticated touched-path journals, physical-vault locking, and a measured 15,000-recognized-file ceiling. Larger vaults remain readable and have a dedicated verified Markdown-to-SQLite migration path.
 - Packaged sql.js durability requires native file and directory synchronization; browser filesystem APIs alone cannot honestly acknowledge power-loss-safe publication.
+- Durable notification delivery needs two independent identities: a globally leased owner and one canonical task/time occurrence. Review also showed that sleep-safe client authority must charge both request-start wall duration and active monotonic duration against the server-derived relative TTL; resume events alone are not an ordering boundary.
+- During final E2E validation, unrelated host container-network churn caused Chromium `ERR_NETWORK_CHANGED` for batches of same-origin Vite modules before React mounted. Retained traces distinguish this external dev-server navigation failure from product startup; configured retries passed, and every affected product spec passed repeatedly without retries once the network was stable.
 
 ## Decision Log with alternatives compared
 
@@ -153,6 +155,12 @@ Rejected: a watcher-based invalidation subsystem during the correctness mileston
 Chosen: pair stable request IDs with canonical payload fingerprints, bounded retained outcomes, shared in-flight execution, serialized session admission, and post-commit persistence acknowledgement across AI and direct operations.
 
 Rejected: adapter-only retries or generated identities hidden from callers. Those approaches can duplicate side effects, replay the wrong payload, or permanently consume retry-cache capacity.
+
+### D12 — Own reminder scheduling in shared storage
+
+Chosen: persist UTC occurrence identities and a 90-second global owner lease renewed every 30 seconds; wake a hidden Tauri renderer with a Rust-owned heartbeat; deliver immediate least-privilege native notifications; and use browser notifications only as a web fallback. Local authority fails closed on sleep, stale responses, settings refresh failures, ambiguous release, or lease-generation change.
+
+Rejected: rely on Tauri's desktop notification plugin as a scheduler or infer durable delivery from renderer timers. The pinned desktop plugin supports immediate show/permission operations but not the cross-platform durable schedule, action, or activation contract Junban needs.
 
 ## Outcomes & Retrospective
 
@@ -248,6 +256,8 @@ Completed evidence: runtime-owned direct persistence with pre-mutation lifecycle
 - Add fake-clock unit/integration tests and a Windows/macOS/Linux manual verification matrix.
 
 Exit: automated reminder invariants pass and native builds are ready for real-platform permission/delivery verification.
+
+Completed evidence: migrations `0012` and `0013` add durable occurrence, claim, retry, owner-lease, and retention state with SQLite/Markdown parity and full-fidelity migration. One fresh persisted settings snapshot governs each batch; claims and acknowledgements use stable retry identities; cancelled intents can be safely rearmed while delivered occurrences remain terminal; terminal audit history is bounded. Tauri uses pinned `tauri-plugin-notification` immediate delivery through main-window-only commands plus a Rust 30-second heartbeat; web falls back to Web Notifications, accessible actionable toasts, and sound. Shutdown drains accepted work and resolves ambiguous lease release before reacquisition. Date/time editing now uses explicit Apply/Cancel, local-wall-time conversion, DST gap rejection/overlap choice, default due-time offsets, and a responsive named dialog. Final integrated validation passed `pnpm check:ci` (321 files, 3,738 tests plus four safe skips, coverage, 18 E2E smoke tests, audits, and build), packaged-runtime tests, CLI/web builds, Rust check/test/strict Clippy/fmt/audit with 10 Rust tests and zero vulnerabilities, the 15,000-task Markdown/history benchmark (678.7 ms task and 650.3 ms lease-renewal medians), accessibility E2E 3/3, and the configured full Playwright suite 200/200 with one externally induced `ERR_NETWORK_CHANGED` retry. Retained no-retry traces showed only host network-interface churn before React mounted; all affected specs passed repeated no-retry isolation. Database, security, API, architecture, concurrency, lead, and accessibility findings were resolved; real Windows/macOS/Linux permission/banner behavior and native package activation remain `EXT-001`.
 
 ### Milestone 5 — Frontend correctness, accessibility, and resilient UX
 

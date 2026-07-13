@@ -97,6 +97,7 @@ function loadMarkdownIndexes(basePath: string, privateFiles: boolean): MarkdownI
 export class MarkdownBackend implements IStorage {
   private _idx: MarkdownIndexes;
   private poisonError: StorageError | undefined;
+  private writeDepth = 0;
 
   private get idx(): MarkdownIndexes {
     if (this.poisonError) throw this.poisonError;
@@ -152,27 +153,27 @@ export class MarkdownBackend implements IStorage {
   }
 
   insertTask(task: TaskRow): MutationResult {
-    return taskOps.insertTask(this.idx, task);
+    return this.coordinateWrite(() => taskOps.insertTask(this.idx, task));
   }
 
   insertTaskWithId(task: TaskRow): MutationResult {
-    return taskOps.insertTaskWithId(this.idx, task);
+    return this.coordinateWrite(() => taskOps.insertTaskWithId(this.idx, task));
   }
 
   updateTask(id: string, data: Partial<TaskRow>): MutationResult {
-    return taskOps.updateTask(this.idx, id, data);
+    return this.coordinateWrite(() => taskOps.updateTask(this.idx, id, data));
   }
 
   deleteTask(id: string): MutationResult {
-    return taskOps.deleteTask(this.idx, id);
+    return this.coordinateWrite(() => taskOps.deleteTask(this.idx, id));
   }
 
   deleteManyTasks(ids: string[]): MutationResult {
-    return taskOps.deleteManyTasks(this.idx, ids);
+    return this.coordinateWrite(() => taskOps.deleteManyTasks(this.idx, ids));
   }
 
   updateManyTasks(ids: string[], data: Partial<TaskRow>): MutationResult {
-    return taskOps.updateManyTasks(this.idx, ids, data);
+    return this.coordinateWrite(() => taskOps.updateManyTasks(this.idx, ids, data));
   }
 
   listTasksDueForReminder(beforeTime: string): TaskRow[] {
@@ -194,11 +195,11 @@ export class MarkdownBackend implements IStorage {
   }
 
   insertTaskTag(taskId: string, tagId: string): MutationResult {
-    return taskOps.insertTaskTag(this.idx, taskId, tagId);
+    return this.coordinateWrite(() => taskOps.insertTaskTag(this.idx, taskId, tagId));
   }
 
   deleteTaskTags(taskId: string): MutationResult {
-    return taskOps.deleteTaskTags(this.idx, taskId);
+    return this.coordinateWrite(() => taskOps.deleteTaskTags(this.idx, taskId));
   }
 
   listAllTaskTags(): TaskTagJoin[] {
@@ -206,7 +207,7 @@ export class MarkdownBackend implements IStorage {
   }
 
   deleteManyTaskTags(taskIds: string[]): MutationResult {
-    return taskOps.deleteManyTaskTags(this.idx, taskIds);
+    return this.coordinateWrite(() => taskOps.deleteManyTaskTags(this.idx, taskIds));
   }
 
   // ── Projects ──
@@ -224,15 +225,15 @@ export class MarkdownBackend implements IStorage {
   }
 
   insertProject(project: ProjectRow): MutationResult {
-    return projectOps.insertProject(this.idx, project);
+    return this.coordinateWrite(() => projectOps.insertProject(this.idx, project));
   }
 
   updateProject(id: string, data: Partial<ProjectRow>): MutationResult {
-    return projectOps.updateProject(this.idx, id, data);
+    return this.coordinateWrite(() => projectOps.updateProject(this.idx, id, data));
   }
 
   deleteProject(id: string): MutationResult {
-    return projectOps.deleteProject(this.idx, id);
+    return this.coordinateWrite(() => projectOps.deleteProject(this.idx, id));
   }
 
   // ── Tags ──
@@ -246,11 +247,11 @@ export class MarkdownBackend implements IStorage {
   }
 
   insertTag(tag: TagRow): MutationResult {
-    return metadataOps.insertTag(this.idx, tag);
+    return this.coordinateWrite(() => metadataOps.insertTag(this.idx, tag));
   }
 
   deleteTag(id: string): MutationResult {
-    return metadataOps.deleteTag(this.idx, id);
+    return this.coordinateWrite(() => metadataOps.deleteTag(this.idx, id));
   }
 
   // ── Plugin Settings ──
@@ -260,7 +261,7 @@ export class MarkdownBackend implements IStorage {
   }
 
   savePluginSettings(pluginId: string, settings: string): void {
-    metadataOps.savePluginSettings(this.idx, pluginId, settings);
+    this.coordinateWrite(() => metadataOps.savePluginSettings(this.idx, pluginId, settings));
   }
 
   // ── App Settings ──
@@ -274,11 +275,11 @@ export class MarkdownBackend implements IStorage {
   }
 
   setAppSetting(key: string, value: string): void {
-    metadataOps.setAppSetting(this.idx, key, value);
+    this.coordinateWrite(() => metadataOps.setAppSetting(this.idx, key, value));
   }
 
   deleteAppSetting(key: string): MutationResult {
-    return metadataOps.deleteAppSetting(this.idx, key);
+    return this.coordinateWrite(() => metadataOps.deleteAppSetting(this.idx, key));
   }
 
   // ── Chat Messages ──
@@ -288,11 +289,11 @@ export class MarkdownBackend implements IStorage {
   }
 
   insertChatMessage(msg: ChatMessageRow): MutationResult {
-    return metadataOps.insertChatMessage(this.idx, msg);
+    return this.coordinateWrite(() => metadataOps.insertChatMessage(this.idx, msg));
   }
 
   deleteChatSession(sessionId: string): MutationResult {
-    return metadataOps.deleteChatSession(this.idx, sessionId);
+    return this.coordinateWrite(() => metadataOps.deleteChatSession(this.idx, sessionId));
   }
 
   getLatestSessionId(): { sessionId: string } | undefined {
@@ -304,7 +305,7 @@ export class MarkdownBackend implements IStorage {
   }
 
   renameChatSession(sessionId: string, title: string): void {
-    metadataOps.renameChatSession(this.idx, sessionId, title);
+    this.coordinateWrite(() => metadataOps.renameChatSession(this.idx, sessionId, title));
   }
 
   // ── Plugin Permissions ──
@@ -314,11 +315,11 @@ export class MarkdownBackend implements IStorage {
   }
 
   setPluginPermissions(pluginId: string, permissions: string[]): void {
-    metadataOps.setPluginPermissions(this.idx, pluginId, permissions);
+    this.coordinateWrite(() => metadataOps.setPluginPermissions(this.idx, pluginId, permissions));
   }
 
   deletePluginPermissions(pluginId: string): MutationResult {
-    return metadataOps.deletePluginPermissions(this.idx, pluginId);
+    return this.coordinateWrite(() => metadataOps.deletePluginPermissions(this.idx, pluginId));
   }
 
   // ── Task Templates ──
@@ -332,15 +333,15 @@ export class MarkdownBackend implements IStorage {
   }
 
   insertTemplate(template: TemplateRow): MutationResult {
-    return metadataOps.insertTemplate(this.idx, template);
+    return this.coordinateWrite(() => metadataOps.insertTemplate(this.idx, template));
   }
 
   updateTemplate(id: string, data: Partial<TemplateRow>): MutationResult {
-    return metadataOps.updateTemplate(this.idx, id, data);
+    return this.coordinateWrite(() => metadataOps.updateTemplate(this.idx, id, data));
   }
 
   deleteTemplate(id: string): MutationResult {
-    return metadataOps.deleteTemplate(this.idx, id);
+    return this.coordinateWrite(() => metadataOps.deleteTemplate(this.idx, id));
   }
 
   // ── Sections ──
@@ -354,15 +355,15 @@ export class MarkdownBackend implements IStorage {
   }
 
   insertSection(section: SectionRow): MutationResult {
-    return metadataOps.insertSection(this.idx, section);
+    return this.coordinateWrite(() => metadataOps.insertSection(this.idx, section));
   }
 
   updateSection(id: string, data: Partial<SectionRow>): MutationResult {
-    return metadataOps.updateSection(this.idx, id, data);
+    return this.coordinateWrite(() => metadataOps.updateSection(this.idx, id, data));
   }
 
   deleteSection(id: string): MutationResult {
-    return metadataOps.deleteSection(this.idx, id);
+    return this.coordinateWrite(() => metadataOps.deleteSection(this.idx, id));
   }
 
   // ── Task Comments ──
@@ -372,15 +373,15 @@ export class MarkdownBackend implements IStorage {
   }
 
   insertTaskComment(comment: TaskCommentRow): MutationResult {
-    return metadataOps.insertTaskComment(this.idx, comment);
+    return this.coordinateWrite(() => metadataOps.insertTaskComment(this.idx, comment));
   }
 
   updateTaskComment(id: string, data: Partial<TaskCommentRow>): MutationResult {
-    return metadataOps.updateTaskComment(this.idx, id, data);
+    return this.coordinateWrite(() => metadataOps.updateTaskComment(this.idx, id, data));
   }
 
   deleteTaskComment(id: string): MutationResult {
-    return metadataOps.deleteTaskComment(this.idx, id);
+    return this.coordinateWrite(() => metadataOps.deleteTaskComment(this.idx, id));
   }
 
   // ── Task Activity ──
@@ -390,7 +391,7 @@ export class MarkdownBackend implements IStorage {
   }
 
   insertTaskActivity(activity: TaskActivityRow): MutationResult {
-    return metadataOps.insertTaskActivity(this.idx, activity);
+    return this.coordinateWrite(() => metadataOps.insertTaskActivity(this.idx, activity));
   }
 
   // ── Daily Stats ──
@@ -400,7 +401,7 @@ export class MarkdownBackend implements IStorage {
   }
 
   upsertDailyStat(stat: DailyStatRow): MutationResult {
-    return metadataOps.upsertDailyStat(this.idx, stat);
+    return this.coordinateWrite(() => metadataOps.upsertDailyStat(this.idx, stat));
   }
 
   listDailyStats(startDate: string, endDate: string): DailyStatRow[] {
@@ -418,15 +419,17 @@ export class MarkdownBackend implements IStorage {
   }
 
   insertTaskRelation(relation: TaskRelationRow): MutationResult {
-    return metadataOps.insertTaskRelation(this.idx, relation);
+    return this.coordinateWrite(() => metadataOps.insertTaskRelation(this.idx, relation));
   }
 
   deleteTaskRelation(taskId: string, relatedTaskId: string): MutationResult {
-    return metadataOps.deleteTaskRelation(this.idx, taskId, relatedTaskId);
+    return this.coordinateWrite(() =>
+      metadataOps.deleteTaskRelation(this.idx, taskId, relatedTaskId),
+    );
   }
 
   deleteAllTaskRelations(taskId: string): MutationResult {
-    return metadataOps.deleteAllTaskRelations(this.idx, taskId);
+    return this.coordinateWrite(() => metadataOps.deleteAllTaskRelations(this.idx, taskId));
   }
 
   // ── AI Memories ──
@@ -436,35 +439,62 @@ export class MarkdownBackend implements IStorage {
   }
 
   insertAiMemory(row: AiMemoryRow): void {
-    metadataOps.insertAiMemory(this.idx, row);
+    this.coordinateWrite(() => metadataOps.insertAiMemory(this.idx, row));
   }
 
   updateAiMemory(id: string, content: string, category: AiMemoryRow["category"]): void {
-    metadataOps.updateAiMemory(this.idx, id, content, category);
+    this.coordinateWrite(() => metadataOps.updateAiMemory(this.idx, id, content, category));
   }
 
   deleteAiMemory(id: string): MutationResult {
-    return metadataOps.deleteAiMemory(this.idx, id);
+    return this.coordinateWrite(() => metadataOps.deleteAiMemory(this.idx, id));
   }
 
   runInTransaction<T>(operation: () => T): T {
+    return this.coordinateWrite(operation);
+  }
+
+  /**
+   * Serializes every Markdown write through one synchronous, reentrant
+   * per-backend coordinator. The outer frame owns the cross-process vault lock,
+   * refresh, snapshot, and recovery transaction; mutations and composite
+   * transactions nested inside its callback reuse that frame.
+   */
+  private coordinateWrite<T>(operation: () => T): T {
+    if (this.writeDepth > 0) return operation();
+
     const current = this.idx;
-    const transaction = beginMarkdownTransaction(current.basePath, current.privateFiles);
+    let transaction;
+    try {
+      transaction = beginMarkdownTransaction(current.basePath, current.privateFiles);
+    } catch (error) {
+      if (error instanceof StorageError) throw error;
+      throw new StorageError(
+        `begin coordinated Markdown write for ${current.basePath}`,
+        error instanceof Error ? error : undefined,
+      );
+    }
     let snapshot: MarkdownIndexes | undefined;
 
     try {
-      // Transaction setup acquires the shared per-vault lock before returning.
-      // Rebuild every index from the locked, authoritative vault so a backend
-      // initialized before another writer cannot replay obsolete paths or
-      // overwrite newer project/task/metadata state from memory.
+      // Transaction setup acquires the per-vault lock before returning. Rebuild
+      // every index from the locked authoritative vault before snapshotting or
+      // invoking any mutation, including an ordinary one-method write.
       const authoritative = loadMarkdownIndexes(current.basePath, current.privateFiles);
       snapshot = structuredClone(authoritative) as MarkdownIndexes;
       this._idx = authoritative;
 
-      const result = operation();
+      this.writeDepth += 1;
+      let result: T;
+      try {
+        result = operation();
+      } finally {
+        this.writeDepth -= 1;
+      }
       commitMarkdownTransaction(transaction);
       return result;
     } catch (operationError) {
+      this.writeDepth = 0;
       if (snapshot) this._idx = snapshot;
       try {
         rollbackMarkdownTransaction(transaction, current.privateFiles);

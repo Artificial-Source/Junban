@@ -219,6 +219,29 @@ fn validate_native_reminder_payload(payload: &NativeReminderPayload) -> Result<(
     validate_bounded_text(&payload.title, "title", REMINDER_TITLE_MAX_CHARS)
 }
 
+fn native_notification_body(title: &str) -> String {
+    #[cfg(target_os = "linux")]
+    {
+        // Freedesktop bodies may be parsed as XML/Pango markup. The task title
+        // occupies a text node, so quotes remain literal without attribute escaping.
+        let mut escaped = String::with_capacity(title.len());
+        for character in title.chars() {
+            match character {
+                '&' => escaped.push_str("&amp;"),
+                '<' => escaped.push_str("&lt;"),
+                '>' => escaped.push_str("&gt;"),
+                _ => escaped.push(character),
+            }
+        }
+        escaped
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        title.to_owned()
+    }
+}
+
 fn require_main_window(window: &tauri::WebviewWindow) -> Result<(), String> {
     if window.label() != MAIN_WINDOW_LABEL {
         return Err("Only the main window may use native reminder delivery".into());
@@ -270,10 +293,11 @@ fn deliver_native_reminder(
 ) -> Result<NativeReminderDeliveryOutcome, String> {
     require_main_window(&window)?;
     validate_native_reminder_payload(&payload)?;
+    let body = native_notification_body(&payload.title);
     app.notification()
         .builder()
         .title("Junban Reminder")
-        .body(payload.title)
+        .body(body)
         .show()
         .map_err(|error| error.to_string())?;
     // Accepted means the desktop plugin accepted an immediate show request;
@@ -509,9 +533,9 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        validate_native_reminder_payload, NativeReminderPayload, ReminderHeartbeatState,
-        ShutdownAction, ShutdownRequestPayload, REMINDER_OCCURRENCE_ID_MAX_CHARS,
-        REMINDER_TASK_ID_MAX_CHARS, REMINDER_TITLE_MAX_CHARS,
+        native_notification_body, validate_native_reminder_payload, NativeReminderPayload,
+        ReminderHeartbeatState, ShutdownAction, ShutdownRequestPayload,
+        REMINDER_OCCURRENCE_ID_MAX_CHARS, REMINDER_TASK_ID_MAX_CHARS, REMINDER_TITLE_MAX_CHARS,
     };
 
     #[test]
@@ -574,6 +598,40 @@ mod tests {
         }))
         .expect_err("unknown native notification options must be rejected");
         assert!(error.to_string().contains("unknown field"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_native_notification_body_escapes_freedesktop_markup_payloads() {
+        for (title, expected) in [
+            (
+                "<a href=\"https://attacker.example\">open</a>",
+                "&lt;a href=\"https://attacker.example\"&gt;open&lt;/a&gt;",
+            ),
+            (
+                "<img src=\"file:///etc/passwd\" alt=\"task\"/>",
+                "&lt;img src=\"file:///etc/passwd\" alt=\"task\"/&gt;",
+            ),
+            (
+                "&lt;b&gt;entity text&lt;/b&gt; &amp; &#60;b&#62;",
+                "&amp;lt;b&amp;gt;entity text&amp;lt;/b&amp;gt; &amp;amp; &amp;#60;b&amp;#62;",
+            ),
+        ] {
+            assert_eq!(native_notification_body(title), expected);
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn non_linux_native_notification_body_is_not_markup_escaped() {
+        let title = "<a href=\"https://example.com\">R&D</a>";
+        assert_eq!(native_notification_body(title), title);
+    }
+
+    #[test]
+    fn native_notification_body_preserves_ordinary_unicode() {
+        let title = "Résumé — 東京で相談 👩‍💻 Привет";
+        assert_eq!(native_notification_body(title), title);
     }
 
     #[test]

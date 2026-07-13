@@ -71,7 +71,9 @@ describe("Tauri hardening configuration", () => {
     expect(rustEntry).toContain(".plugin(tauri_plugin_notification::init())");
     expect(rustEntry).toContain("NotificationExt");
     expect(rustEntry).toContain('.title("Junban Reminder")');
-    expect(rustEntry).toContain(".body(payload.title)");
+    expect(rustEntry).toContain("validate_native_reminder_payload(&payload)?;");
+    expect(rustEntry).toContain("let body = native_notification_body(&payload.title);");
+    expect(rustEntry).toContain(".body(body)");
     expect(rustEntry).not.toContain("payload.icon");
     expect(rustEntry).not.toContain("payload.sound");
     expect(rustEntry).not.toContain("payload.schedule");

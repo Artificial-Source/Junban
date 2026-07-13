@@ -13,6 +13,7 @@ import {
 import type { AiMutationOptions } from "../src/ai/durable-mutations.js";
 import { ValidationError } from "../src/core/errors.js";
 import { operationIdFromUrl } from "../src/application/operations.js";
+import { generateId } from "../src/utils/ids.js";
 
 function mutationOptions(req: IncomingMessage): AiMutationOptions {
   const raw = req.headers["idempotency-key"];
@@ -167,7 +168,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
           await parseBody(req, { allowEmpty: false }),
         );
         const services = await getServices();
-        requestId = mutationOptions(req).requestId;
+        requestId = mutationOptions(req).requestId ?? generateId();
         session = await services.aiChatService.startMessage(message, {
           voiceCall,
           focusedTaskId,

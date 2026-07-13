@@ -34,6 +34,10 @@ export interface ChatSessionActivationLease {
 export interface ChatSessionSwitchSnapshot {
   readonly lease: ChatSessionActivationLease;
   readonly rows: ChatMessageRow[];
+  readonly source: {
+    readonly session: ChatSession;
+    readonly generation: number;
+  } | null;
 }
 
 /** Application service for persisted chat-session metadata and active-session invalidation. */
@@ -142,28 +146,39 @@ export class ChatSessionService {
     sessionId: string,
   ): ChatSessionSwitchSnapshot {
     this.assertId(sessionId);
-    this.scheduleMemoryExtraction(manager.getSession());
+    const active = manager.getSession();
+    if (this.tombstones.has(sessionId)) {
+      throw new ConflictError(`Chat session "${sessionId}" was deleted during activation`);
+    }
     const lease = {
       sessionId,
       generation: this.generations.get(sessionId) ?? 0,
     };
     return {
       lease,
-      rows: this.tombstones.has(sessionId) ? [] : this.storage.listChatMessages(sessionId),
+      rows: this.storage.listChatMessages(sessionId),
+      source:
+        active && !this.tombstones.has(active.sessionId)
+          ? {
+              session: active,
+              generation: this.generations.get(active.sessionId) ?? 0,
+            }
+          : null,
     };
   }
 
   activate(
     manager: Pick<ChatManager, "setSession">,
     session: ChatSession,
-    lease: ChatSessionActivationLease,
+    snapshot: ChatSessionSwitchSnapshot,
   ): ChatMessage[] {
-    this.assertActivationLease(lease);
+    this.assertActivationLease(snapshot.lease);
     manager.setSession(session);
     this.eventBus?.emit("ai-session:change", {
       operation: "activate",
       sessionId: session.sessionId,
     });
+    this.scheduleLeasedMemoryExtraction(snapshot.source);
     return session.getMessages();
   }
 
@@ -328,14 +343,31 @@ export class ChatSessionService {
     }
   }
 
+  private scheduleLeasedMemoryExtraction(source: ChatSessionSwitchSnapshot["source"]): void {
+    if (
+      !source ||
+      source.generation !== (this.generations.get(source.session.sessionId) ?? 0) ||
+      this.tombstones.has(source.session.sessionId)
+    ) {
+      return;
+    }
+    this.scheduleMemoryExtraction(source.session);
+  }
+
   private scheduleMemoryExtraction(session: ChatSession | null): void {
     if (!session) return;
-    const work = this.backgroundWork.track(session.sessionId, () => session.extractMemories());
-    void work.catch((err: unknown) => {
-      logger.warn("Memory extraction failed", {
+    try {
+      const work = this.backgroundWork.track(session.sessionId, () => session.extractMemories());
+      void work.catch((err: unknown) => {
+        logger.warn("Memory extraction failed", {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
+    } catch (err) {
+      logger.warn("Memory extraction did not start", {
         error: err instanceof Error ? err.message : String(err),
       });
-    });
+    }
   }
 
   private assertId(sessionId: string): void {

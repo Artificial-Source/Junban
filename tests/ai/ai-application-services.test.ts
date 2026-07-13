@@ -513,6 +513,127 @@ describe("shared chat session factory", () => {
     expect(manager.getSession()?.sessionId).toBe("session-1");
   });
 
+  it("serializes concurrent switches and extracts the source only after one activation", async () => {
+    const services = createTestServices();
+    services.storage.setAppSetting("ai_provider", "openai");
+    services.storage.insertChatMessage({
+      sessionId: "target-session",
+      role: "user",
+      content: "target history",
+      toolCallId: null,
+      toolCalls: null,
+      createdAt: "2026-07-12T00:00:00.000Z",
+    });
+    const source = {
+      sessionId: "source-session",
+      getMessages: vi.fn(() => [{ role: "user" as const, content: "source history" }]),
+      extractMemories: vi.fn(async () => undefined),
+    } as unknown as ChatSession;
+    const manager = new ChatManager();
+    manager.setSession(source);
+    const tracker = new AiBackgroundWorkTracker();
+    const sessions = new ChatSessionService(services.storage, services.eventBus, {}, tracker);
+    const executor = {
+      getCapabilities: vi.fn(() => ({
+        streaming: false,
+        toolCalling: false,
+        vision: false,
+        structuredOutput: false,
+      })),
+      execute: vi.fn(),
+    };
+    const createExecutor = vi.fn(() => executor);
+    const activated = vi.fn();
+    services.eventBus.on("ai-session:change", activated);
+    const chat = new AiChatApplicationService({
+      storage: services.storage,
+      taskService: services.taskService,
+      projectService: services.projectService,
+      tagService: services.tagService,
+      statsService: {} as never,
+      aiMemoryService: services.aiMemoryService,
+      chatSessionService: sessions,
+      chatManager: manager,
+      aiProviderRegistry: { createExecutor } as never,
+      toolRegistry: new ToolRegistry(),
+    });
+
+    const [first, concurrent] = await Promise.all([
+      chat.switch("target-session"),
+      chat.switch("target-session"),
+    ]);
+    const replay = await chat.switch("target-session");
+    await tracker.drain();
+
+    expect(concurrent).toEqual(first);
+    expect(replay).toEqual(first);
+    expect(createExecutor).toHaveBeenCalledOnce();
+    expect(source.extractMemories).toHaveBeenCalledOnce();
+    expect(manager.getSession()?.sessionId).toBe("target-session");
+    expect(activated).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not extract or change the active session until a failed switch retry activates", async () => {
+    const services = createTestServices();
+    services.storage.setAppSetting("ai_provider", "openai");
+    services.storage.insertChatMessage({
+      sessionId: "retry-target",
+      role: "user",
+      content: "retry history",
+      toolCallId: null,
+      toolCalls: null,
+      createdAt: "2026-07-12T00:00:00.000Z",
+    });
+    const source = {
+      sessionId: "retry-source",
+      getMessages: vi.fn(() => []),
+      extractMemories: vi.fn(async () => undefined),
+    } as unknown as ChatSession;
+    const manager = new ChatManager();
+    manager.setSession(source);
+    const tracker = new AiBackgroundWorkTracker();
+    const sessions = new ChatSessionService(services.storage, services.eventBus, {}, tracker);
+    const executor = {
+      getCapabilities: vi.fn(() => ({
+        streaming: false,
+        toolCalling: false,
+        vision: false,
+        structuredOutput: false,
+      })),
+      execute: vi.fn(),
+    };
+    const createExecutor = vi
+      .fn()
+      .mockImplementationOnce(() => {
+        throw new Error("provider construction failed");
+      })
+      .mockReturnValue(executor);
+    const chat = new AiChatApplicationService({
+      storage: services.storage,
+      taskService: services.taskService,
+      projectService: services.projectService,
+      tagService: services.tagService,
+      statsService: {} as never,
+      aiMemoryService: services.aiMemoryService,
+      chatSessionService: sessions,
+      chatManager: manager,
+      aiProviderRegistry: { createExecutor } as never,
+      toolRegistry: new ToolRegistry(),
+    });
+
+    await expect(chat.switch("retry-target")).rejects.toThrow("provider construction failed");
+    expect(manager.getSession()).toBe(source);
+    expect(source.extractMemories).not.toHaveBeenCalled();
+
+    await expect(chat.switch("retry-target")).resolves.toEqual([
+      { role: "user", content: "retry history" },
+    ]);
+    await tracker.drain();
+    expect(manager.getSession()?.sessionId).toBe("retry-target");
+    expect(source.extractMemories).toHaveBeenCalledOnce();
+    expect(createExecutor).toHaveBeenCalledTimes(2);
+  });
+
   it("invalidates a delayed switch lease when the target session is deleted", async () => {
     const services = createTestServices();
     services.storage.setAppSetting("ai_provider", "openai");
@@ -663,6 +784,127 @@ describe("chat request durability and writer retirement", () => {
     ).toHaveLength(1);
   });
 
+  it("serializes distinct turn admission with provider context and mutating tools", async () => {
+    const services = createTestServices();
+    services.storage.setAppSetting("ai_provider", "openai");
+    const capturedUserTurns: string[][] = [];
+    const mutate = vi.fn(async (_args: unknown, context: { taskService: TaskService }) => {
+      await context.taskService.create({ title: "Created by r1" });
+      return JSON.stringify({ ok: true });
+    });
+    const registry = new ToolRegistry();
+    registry.register(
+      {
+        name: "mutate_r1",
+        description: "Mutate during the first turn",
+        parameters: { type: "object", properties: {} },
+      },
+      mutate as never,
+    );
+    let providerCall = 0;
+    const executor = {
+      getCapabilities: vi.fn(() => ({
+        streaming: false,
+        toolCalling: true,
+        vision: false,
+        structuredOutput: false,
+      })),
+      execute: vi.fn(
+        async (context: { request: { messages: { role: string; content: string }[] } }) => {
+          capturedUserTurns.push(
+            context.request.messages
+              .filter((message) => message.role === "user")
+              .map((message) => message.content),
+          );
+          providerCall += 1;
+          if (providerCall === 1) {
+            return {
+              mode: "complete" as const,
+              response: {
+                content: "",
+                toolCalls: [{ id: "r1-tool", name: "mutate_r1", arguments: "{}" }],
+              },
+            };
+          }
+          return {
+            mode: "complete" as const,
+            response: { content: providerCall === 2 ? "r1 complete" : "r2 complete" },
+          };
+        },
+      ),
+    };
+    const chat = new AiChatApplicationService({
+      storage: services.storage,
+      taskService: services.taskService,
+      projectService: services.projectService,
+      tagService: services.tagService,
+      statsService: {} as never,
+      aiMemoryService: services.aiMemoryService,
+      chatSessionService: new ChatSessionService(services.storage, services.eventBus),
+      chatManager: new ChatManager(),
+      aiProviderRegistry: { createExecutor: vi.fn(() => executor) } as never,
+      toolRegistry: registry,
+    });
+
+    const [sessionR1, sessionR2] = await Promise.all([
+      chat.startMessage("turn r1", { requestId: "r1" }),
+      chat.startMessage("turn r2", { requestId: "r2" }),
+    ]);
+    const consume = async (session: ChatSession, requestId: string) => {
+      for await (const _event of chat.run(session, requestId)) {
+        // Consume retained events from the one serialized execution.
+      }
+    };
+    await Promise.all([consume(sessionR1!, "r1"), consume(sessionR2!, "r2")]);
+
+    expect(capturedUserTurns).toEqual([["turn r1"], ["turn r1"], ["turn r1", "turn r2"]]);
+    expect(mutate).toHaveBeenCalledOnce();
+    expect(
+      (await services.taskService.list()).filter((task) => task.title === "Created by r1"),
+    ).toHaveLength(1);
+    expect(
+      services.storage
+        .listChatMessages(sessionR1!.sessionId)
+        .filter((message) => message.role === "user")
+        .map((message) => message.content),
+    ).toEqual(["turn r1", "turn r2"]);
+  });
+
+  it("treats identical direct starts without a request key as distinct turns", async () => {
+    const services = createTestServices();
+    services.storage.setAppSetting("ai_provider", "openai");
+    const executor = {
+      getCapabilities: vi.fn(() => ({
+        streaming: false,
+        toolCalling: false,
+        vision: false,
+        structuredOutput: false,
+      })),
+      execute: vi.fn(async () => ({
+        mode: "complete" as const,
+        response: { content: "ok" },
+      })),
+    };
+    const chat = new AiChatApplicationService({
+      storage: services.storage,
+      taskService: services.taskService,
+      projectService: services.projectService,
+      tagService: services.tagService,
+      statsService: {} as never,
+      aiMemoryService: services.aiMemoryService,
+      chatSessionService: new ChatSessionService(services.storage, services.eventBus),
+      chatManager: new ChatManager(),
+      aiProviderRegistry: { createExecutor: vi.fn(() => executor) } as never,
+      toolRegistry: new ToolRegistry(),
+    });
+
+    await Promise.all([chat.startMessage("same"), chat.startMessage("same")]);
+    await vi.waitFor(() => expect(executor.execute).toHaveBeenCalledTimes(2));
+    expect(
+      chat.getMessages().filter((message) => message.role === "user" && message.content === "same"),
+    ).toHaveLength(2);
+  });
+
   it("rejects changed chat payloads while retaining and bounding request identities", async () => {
     const services = createTestServices();
     services.storage.setAppSetting("ai_provider", "openai");
@@ -801,6 +1043,171 @@ describe("chat request durability and writer retirement", () => {
       { type: "done", data: "" },
     ]);
     expect(postCommit).toHaveBeenCalledTimes(4);
+  });
+
+  it("releases a failed initial flush reservation and reacquires acceptance on retry", async () => {
+    const services = createTestServices();
+    services.storage.setAppSetting("ai_provider", "openai");
+    const tracker = new AiBackgroundWorkTracker();
+    const postCommit = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new Error("initial flush failed"))
+      .mockResolvedValue(undefined);
+    const sessions = new ChatSessionService(
+      services.storage,
+      services.eventBus,
+      { postCommit },
+      tracker,
+    );
+    const executor = {
+      getCapabilities: vi.fn(() => ({
+        streaming: false,
+        toolCalling: false,
+        vision: false,
+        structuredOutput: false,
+      })),
+      execute: vi.fn(async () => ({
+        mode: "complete" as const,
+        response: { content: "retry completed" },
+      })),
+    };
+    const chat = new AiChatApplicationService({
+      storage: services.storage,
+      taskService: services.taskService,
+      projectService: services.projectService,
+      tagService: services.tagService,
+      statsService: {} as never,
+      aiMemoryService: services.aiMemoryService,
+      chatSessionService: sessions,
+      chatManager: new ChatManager(),
+      aiProviderRegistry: { createExecutor: vi.fn(() => executor) } as never,
+      toolRegistry: new ToolRegistry(),
+      postCommit,
+    });
+
+    await expect(chat.startMessage("retry me", { requestId: "failed-start" })).rejects.toThrow(
+      "initial flush failed",
+    );
+    await tracker.drain();
+    expect(tracker.pendingCount).toBe(0);
+    expect(executor.execute).not.toHaveBeenCalled();
+
+    // A later whole-image flush may persist the admitted user row, but it must
+    // not make the failed request look provider-complete.
+    const later = await chat.startMessage("later turn", { requestId: "later-start" });
+    for await (const _event of chat.run(later!, "later-start")) {
+      // Consume the interleaved successful turn.
+    }
+    expect(executor.execute).toHaveBeenCalledOnce();
+
+    tracker.quiesce();
+    const flushesBeforeRejectedRetry = postCommit.mock.calls.length;
+    await expect(chat.startMessage("retry me", { requestId: "failed-start" })).rejects.toThrow(
+      "preparing to shut down",
+    );
+    expect(postCommit).toHaveBeenCalledTimes(flushesBeforeRejectedRetry);
+
+    tracker.resume();
+    const session = await chat.startMessage("retry me", { requestId: "failed-start" });
+    for await (const _event of chat.run(session!, "failed-start")) {
+      // Consume the resumed execution.
+    }
+    await tracker.drain();
+
+    expect(executor.execute).toHaveBeenCalledTimes(2);
+    expect(
+      services.storage
+        .listChatMessages(session!.sessionId)
+        .filter((message) => message.role === "user" && message.content === "retry me"),
+    ).toHaveLength(1);
+    expect(tracker.pendingCount).toBe(0);
+  });
+
+  it("releases failed bind and add reservations before a clean retry", async () => {
+    const services = createTestServices();
+    services.storage.setAppSetting("ai_provider", "openai");
+    const tracker = new AiBackgroundWorkTracker();
+    const sessions = new ChatSessionService(services.storage, services.eventBus, {}, tracker);
+    const reserveForeground = sessions.reserveForeground.bind(sessions);
+    vi.spyOn(sessions, "reserveForeground")
+      .mockImplementationOnce((identity) => {
+        const reservation = tracker.reserve(`__foreground:${identity}`);
+        return {
+          bindScope: () => {
+            throw new Error("bind failed");
+          },
+          complete: reservation.complete,
+        };
+      })
+      .mockImplementation((identity) => reserveForeground(identity));
+    const insertMessage = services.storage.insertChatMessage.bind(services.storage);
+    vi.spyOn(services.storage, "insertChatMessage")
+      .mockImplementationOnce(() => {
+        throw new Error("add failed");
+      })
+      .mockImplementation(insertMessage);
+    const executor = {
+      getCapabilities: vi.fn(() => ({
+        streaming: false,
+        toolCalling: false,
+        vision: false,
+        structuredOutput: false,
+      })),
+      execute: vi.fn(async () => ({
+        mode: "complete" as const,
+        response: { content: "ok" },
+      })),
+    };
+    const chat = new AiChatApplicationService({
+      storage: services.storage,
+      taskService: services.taskService,
+      projectService: services.projectService,
+      tagService: services.tagService,
+      statsService: {} as never,
+      aiMemoryService: services.aiMemoryService,
+      chatSessionService: sessions,
+      chatManager: new ChatManager(),
+      aiProviderRegistry: { createExecutor: vi.fn(() => executor) } as never,
+      toolRegistry: new ToolRegistry(),
+    });
+
+    await expect(chat.startMessage("bind", { requestId: "bind-failure" })).rejects.toThrow(
+      "bind failed",
+    );
+    await tracker.drain();
+    expect(tracker.pendingCount).toBe(0);
+
+    await expect(chat.startMessage("add", { requestId: "add-failure" })).rejects.toThrow(
+      "add failed",
+    );
+    await tracker.drain();
+    expect(tracker.pendingCount).toBe(0);
+
+    const [bindSession, addSession] = await Promise.all([
+      chat.startMessage("bind", { requestId: "bind-failure" }),
+      chat.startMessage("add", { requestId: "add-failure" }),
+    ]);
+    await Promise.all([
+      (async () => {
+        for await (const _event of chat.run(bindSession!, "bind-failure")) {
+          // Consume the retried bind turn.
+        }
+      })(),
+      (async () => {
+        for await (const _event of chat.run(addSession!, "add-failure")) {
+          // Consume the retried add turn.
+        }
+      })(),
+    ]);
+    await tracker.drain();
+
+    expect(executor.execute).toHaveBeenCalledTimes(2);
+    expect(
+      services.storage
+        .listChatMessages(bindSession!.sessionId)
+        .filter((message) => message.role === "user")
+        .map((message) => message.content),
+    ).toEqual(["bind", "add"]);
   });
 
   it("lets an accepted foreground writer finish through shutdown drain while ordinary writes stay gated", async () => {

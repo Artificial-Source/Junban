@@ -43,7 +43,7 @@ Junban is a local-first application. By default, no data leaves the user's machi
 | AI tool calling          | Provider returns an unauthorized call  | Execute only tools in the effective advertised set; memory extraction gets a recall/save-only registry facade                                      |
 | Self-hosted API/frontend | Unauthorized task access over network  | Explicit bearer token for all protected routes, Host validation, explicit CORS; no network-derived credential bootstrap                            |
 | Sync (future)            | MITM, data tampering                   | TLS required, integrity checks                                                                                                                     |
-| Tauri desktop shell      | Overbroad filesystem/network reach     | App-owned data FS capability scope, no committed private updater key, explicit CSP connect-src allowlist                                           |
+| Tauri desktop shell      | Overbroad filesystem/network reach or native notification markup injection | App-owned data FS capability scope, no committed private updater key, explicit CSP connect-src allowlist; bounded task titles are XML/Pango-escaped at the Linux notification sink |
 
 ## AI Tool Authorization
 

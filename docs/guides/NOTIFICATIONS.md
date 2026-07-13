@@ -22,6 +22,8 @@ This is the initial support matrix; platform-specific banner appearance remains 
 
 The main window can call only three custom native commands: query notification status, request the plugin permission, and deliver a bounded `{ occurrenceId, taskId, title }` Junban reminder. Rust fixes the notification heading and sends an immediate `NotificationExt` `show()` request. The renderer cannot supply an arbitrary body, icon, sound, filesystem path, schedule, or action.
 
+Linux Freedesktop notification servers may parse bodies as XML/Pango markup. Rust therefore applies length and control-character validation to the original title first, then escapes `&`, `<`, and `>` once at the native notification sink. Hyperlink, image, and entity-shaped task titles consequently render as literal user text instead of active markup. Quotes remain text because the title is never inserted into a markup attribute. Windows and macOS receive the validated original title without this Linux-specific transformation.
+
 The current official Tauri v2 desktop plugin implementation applies immediate title/body/icon/sound fields. Junban does **not** claim native scheduled delivery, notification buttons/actions, or activation routing. A native `accepted` result means the plugin accepted the immediate request; it does not prove the OS rendered a banner. Desktop permission status also cannot detect Focus, Do Not Disturb, notification-center policy, or other external suppression.
 
 On Windows, install Junban before relying on native notifications. Development or portable executables may lack the app identity/Start-menu registration expected by Windows notification delivery.

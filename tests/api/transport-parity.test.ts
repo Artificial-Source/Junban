@@ -410,7 +410,7 @@ describe("application transport parity", () => {
     });
   });
 
-  it("preserves committed direct results while persistence is pending", async () => {
+  it("surfaces retained direct results while persistence is pending", async () => {
     const services = createServices();
     services.flush.mockRejectedValue(new Error("disk unavailable"));
     const response = await directRequest(services, {
@@ -428,8 +428,14 @@ describe("application transport parity", () => {
     expect(services.taskService.create).toHaveBeenCalledOnce();
     expect(services.flush).toHaveBeenCalledOnce();
     expect(response).toEqual({
-      status: 201,
-      body: { id: "task-1", title: "Parity task", status: "pending" },
+      status: 503,
+      body: {
+        error:
+          "Your change is pending because Junban could not save it to disk: disk unavailable. Check free disk space and file permissions, then retry; retrying will not duplicate the change.",
+        code: "POST_COMMIT_DURABILITY_FAILED",
+        committed: true,
+        retryable: true,
+      },
     });
   });
 
@@ -466,10 +472,12 @@ describe("application transport parity", () => {
     const operations = createDirectApplicationOperations(services as never);
     const mutation = { idempotencyKey: "create-task-request-2" };
 
-    const first = await operations.tasks.create({ title: "Parity task" }, mutation);
+    await expect(operations.tasks.create({ title: "Parity task" }, mutation)).rejects.toMatchObject(
+      { committed: true, retryable: true },
+    );
     const retry = await operations.tasks.create({ title: "Parity task" }, mutation);
 
-    expect(retry).toBe(first);
+    expect(retry).toEqual({ id: "task-1", title: "Parity task", status: "pending" });
     expect(services.taskService.create).toHaveBeenCalledOnce();
     expect(services.flush).toHaveBeenCalledTimes(2);
   });

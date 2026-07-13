@@ -1,4 +1,5 @@
 import type { Project } from "../../core/types.js";
+import type { ApplicationMutationOptions } from "../../application/operations.js";
 import {
   useDirectServices,
   BASE,
@@ -6,7 +7,7 @@ import {
   handleVoidResponse,
   apiFetch,
 } from "./helpers.js";
-import { getOperations } from "./direct-services.js";
+import { executeDirectOperationMutation, getOperations } from "./direct-services.js";
 
 export async function listTags(): Promise<{ id: string; name: string; color: string }[]> {
   if (useDirectServices()) return (await getOperations()).tags.list();
@@ -27,16 +28,24 @@ export async function createProject(
   parentId?: string | null,
   isFavorite?: boolean,
   viewStyle?: "list" | "board" | "calendar",
+  mutation?: ApplicationMutationOptions,
 ): Promise<Project> {
   if (useDirectServices()) {
-    return (await getOperations()).projects.create({
-      name,
-      color,
-      icon,
-      parentId,
-      isFavorite,
-      viewStyle,
-    });
+    return executeDirectOperationMutation(
+      (operations, retained) =>
+        operations.projects.create(
+          {
+            name,
+            color,
+            icon,
+            parentId,
+            isFavorite,
+            viewStyle,
+          },
+          retained,
+        ),
+      mutation,
+    );
   }
   const res = await apiFetch(`${BASE}/projects`, {
     method: "POST",
@@ -51,8 +60,14 @@ export async function updateProject(
   data: Partial<
     Pick<Project, "name" | "color" | "icon" | "archived" | "parentId" | "isFavorite" | "viewStyle">
   >,
+  mutation?: ApplicationMutationOptions,
 ): Promise<Project> {
-  if (useDirectServices()) return (await getOperations()).projects.update(id, data);
+  if (useDirectServices()) {
+    return executeDirectOperationMutation(
+      (operations, retained) => operations.projects.update(id, data, retained),
+      mutation,
+    );
+  }
   const res = await apiFetch(`${BASE}/projects/${encodeURIComponent(id)}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
@@ -61,8 +76,16 @@ export async function updateProject(
   return handleResponse<Project>(res);
 }
 
-export async function deleteProject(id: string): Promise<void> {
-  if (useDirectServices()) return (await getOperations()).projects.delete(id);
+export async function deleteProject(
+  id: string,
+  mutation?: ApplicationMutationOptions,
+): Promise<void> {
+  if (useDirectServices()) {
+    return executeDirectOperationMutation(
+      (operations, retained) => operations.projects.delete(id, retained),
+      mutation,
+    );
+  }
   await handleVoidResponse(
     await apiFetch(`${BASE}/projects/${encodeURIComponent(id)}`, {
       method: "DELETE",

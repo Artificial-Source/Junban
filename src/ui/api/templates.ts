@@ -4,6 +4,7 @@ import type {
   CreateTemplateInput,
   UpdateTemplateInput,
 } from "../../core/types.js";
+import type { ApplicationMutationOptions } from "../../application/operations.js";
 import {
   useDirectServices,
   BASE,
@@ -11,7 +12,7 @@ import {
   handleVoidResponse,
   apiFetch,
 } from "./helpers.js";
-import { getOperations } from "./direct-services.js";
+import { executeDirectOperationMutation, getOperations } from "./direct-services.js";
 
 export async function listTemplates(): Promise<TaskTemplate[]> {
   if (useDirectServices()) return (await getOperations()).templates.list();
@@ -19,8 +20,16 @@ export async function listTemplates(): Promise<TaskTemplate[]> {
   return handleResponse<TaskTemplate[]>(res);
 }
 
-export async function createTemplate(input: CreateTemplateInput): Promise<TaskTemplate> {
-  if (useDirectServices()) return (await getOperations()).templates.create(input);
+export async function createTemplate(
+  input: CreateTemplateInput,
+  mutation?: ApplicationMutationOptions,
+): Promise<TaskTemplate> {
+  if (useDirectServices()) {
+    return executeDirectOperationMutation(
+      (operations, retained) => operations.templates.create(input, retained),
+      mutation,
+    );
+  }
   const res = await apiFetch(`${BASE}/templates`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -32,8 +41,14 @@ export async function createTemplate(input: CreateTemplateInput): Promise<TaskTe
 export async function updateTemplate(
   id: string,
   input: UpdateTemplateInput,
+  mutation?: ApplicationMutationOptions,
 ): Promise<TaskTemplate> {
-  if (useDirectServices()) return (await getOperations()).templates.update(id, input);
+  if (useDirectServices()) {
+    return executeDirectOperationMutation(
+      (operations, retained) => operations.templates.update(id, input, retained),
+      mutation,
+    );
+  }
   const res = await apiFetch(`${BASE}/templates/${encodeURIComponent(id)}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
@@ -42,8 +57,16 @@ export async function updateTemplate(
   return handleResponse<TaskTemplate>(res);
 }
 
-export async function deleteTemplate(id: string): Promise<void> {
-  if (useDirectServices()) return (await getOperations()).templates.delete(id);
+export async function deleteTemplate(
+  id: string,
+  mutation?: ApplicationMutationOptions,
+): Promise<void> {
+  if (useDirectServices()) {
+    return executeDirectOperationMutation(
+      (operations, retained) => operations.templates.delete(id, retained),
+      mutation,
+    );
+  }
   await handleVoidResponse(
     await apiFetch(`${BASE}/templates/${encodeURIComponent(id)}`, { method: "DELETE" }),
   );
@@ -52,9 +75,14 @@ export async function deleteTemplate(id: string): Promise<void> {
 export async function instantiateTemplate(
   id: string,
   variables?: Record<string, string>,
+  mutation?: ApplicationMutationOptions,
 ): Promise<Task> {
   if (useDirectServices()) {
-    return (await getOperations()).templates.instantiate(id, { variables: variables ?? {} });
+    return executeDirectOperationMutation(
+      (operations, retained) =>
+        operations.templates.instantiate(id, { variables: variables ?? {} }, retained),
+      mutation,
+    );
   }
   const res = await apiFetch(`${BASE}/templates/${encodeURIComponent(id)}/instantiate`, {
     method: "POST",

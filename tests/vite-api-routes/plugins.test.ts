@@ -36,7 +36,10 @@ type Handler = (
   next: (err?: unknown) => void,
 ) => unknown;
 
-function createHarness(serviceOverrides: Record<string, unknown> = {}) {
+function createHarness(
+  serviceOverrides: Record<string, unknown> = {},
+  getServicesOverride?: () => Promise<never>,
+) {
   const handlers: Handler[] = [];
   const server = {
     middlewares: {
@@ -65,10 +68,14 @@ function createHarness(serviceOverrides: Record<string, unknown> = {}) {
     taskService: {
       list: vi.fn().mockResolvedValue([]),
     },
+    commandRegistry: {
+      get: vi.fn(),
+      execute: vi.fn(),
+    },
     ...serviceOverrides,
   };
 
-  registerPluginRoutes(server, async () => services as never);
+  registerPluginRoutes(server, getServicesOverride ?? (async () => services as never));
 
   return {
     services,
@@ -114,6 +121,61 @@ function createHarness(serviceOverrides: Record<string, unknown> = {}) {
 }
 
 describe("vite plugin routes", () => {
+  it("masks command-route bootstrap rejections with the canonical response", async () => {
+    const getServices = vi.fn(async () => {
+      throw new Error("secret bootstrap detail");
+    });
+    const { request } = createHarness({}, getServices);
+
+    const response = await request("POST", "/api/plugins/commands/start-timer");
+
+    expect(response).toEqual({
+      status: 500,
+      json: { error: "Internal server error", code: "INTERNAL_ERROR" },
+    });
+  });
+
+  it("preserves the plugin command success response", async () => {
+    const commandRegistry = {
+      get: vi.fn(() => ({ id: "start-timer" })),
+      execute: vi.fn(),
+    };
+    const { request } = createHarness({ commandRegistry });
+
+    const response = await request("POST", "/api/plugins/commands/start-timer");
+
+    expect(response).toEqual({ status: 200, json: { ok: true } });
+    expect(commandRegistry.execute).toHaveBeenCalledWith("start-timer");
+  });
+
+  it("preserves the missing plugin command response", async () => {
+    const { request } = createHarness();
+
+    const response = await request("POST", "/api/plugins/commands/missing");
+
+    expect(response).toEqual({
+      status: 404,
+      json: { error: 'Command "missing" not found' },
+    });
+  });
+
+  it("masks plugin command callback failures", async () => {
+    const commandRegistry = {
+      get: vi.fn(() => ({ id: "start-timer" })),
+      execute: vi.fn(() => {
+        throw new Error("secret callback detail");
+      }),
+    };
+    const { request } = createHarness({ commandRegistry });
+
+    const response = await request("POST", "/api/plugins/commands/start-timer");
+
+    expect(response).toEqual({
+      status: 500,
+      json: { error: "Internal server error", code: "INTERNAL_ERROR" },
+    });
+  });
+
   it("uses the configured local registry path for a successful empty store", async () => {
     const loadSpy = vi.spyOn(PluginRegistry.prototype, "loadLocal").mockResolvedValue([]);
     const { request } = createHarness();

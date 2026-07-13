@@ -16,8 +16,14 @@ function deferred<T>() {
 function mutationRequest(
   identity: string,
   execute: ApplicationMutationRequest<string>["execute"],
+  identityRetained = true,
 ): ApplicationMutationRequest<string> {
-  return { identity, operation: "tasks.create", execute };
+  return {
+    identity,
+    operation: "tasks.create",
+    execute,
+    identityRetained,
+  } as ApplicationMutationRequest<string>;
 }
 
 async function expectCommitted(
@@ -98,6 +104,70 @@ describe("direct mutation gateway retention", () => {
 
     await expectCommitted(gateway.execute(mutationRequest("blocked", blocked)), "blocked");
     expect(blocked).toHaveBeenCalledOnce();
+  });
+
+  it("recovers after generated-identity attempts exceed the limit during an outage", async () => {
+    let persistenceAvailable = false;
+    const flush = vi.fn(async () => {
+      if (!persistenceAvailable) throw new Error("disk unavailable");
+    });
+    const gateway = createDirectMutationGateway(flush, 3);
+    const operations = Array.from({ length: 10 }, (_, index) =>
+      vi.fn(async () => `generated-${index}`),
+    );
+    const events = vi.fn();
+
+    for (let index = 0; index < 3; index += 1) {
+      await expect(
+        gateway.execute(
+          mutationRequest(
+            `generated-${index}`,
+            async () => {
+              events(index);
+              return operations[index]();
+            },
+            false,
+          ),
+        ),
+      ).resolves.toMatchObject({ state: "committed-persistence-pending" });
+    }
+
+    for (let index = 3; index < operations.length; index += 1) {
+      await expect(
+        gateway.execute(
+          mutationRequest(
+            `generated-${index}`,
+            async () => {
+              events(index);
+              return operations[index]();
+            },
+            false,
+          ),
+        ),
+      ).resolves.toMatchObject({ state: "pre-commit-failure" });
+      expect(operations[index]).not.toHaveBeenCalled();
+    }
+
+    persistenceAvailable = true;
+    for (let index = 3; index < operations.length; index += 1) {
+      await expectCommitted(
+        gateway.execute(
+          mutationRequest(
+            `generated-${index}`,
+            async () => {
+              events(index);
+              return operations[index]();
+            },
+            false,
+          ),
+        ),
+        `generated-${index}`,
+      );
+    }
+
+    for (const operation of operations) expect(operation).toHaveBeenCalledOnce();
+    expect(events).toHaveBeenCalledTimes(operations.length);
+    expect(new Set(events.mock.calls.map(([index]) => index)).size).toBe(operations.length);
   });
 
   it("keeps thousands of interleaved fail, success, and retry outcomes duplicate-free", async () => {

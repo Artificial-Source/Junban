@@ -1,5 +1,6 @@
 import type { Task, CreateTaskInput, UpdateTaskInput } from "../../core/types.js";
 import type { ImportedTask, ImportResult } from "../../core/import.js";
+import type { ApplicationMutationOptions } from "../../application/operations.js";
 import {
   useDirectServices,
   BASE,
@@ -8,7 +9,7 @@ import {
   handleVoidResponse,
   apiFetch,
 } from "./helpers.js";
-import { getOperations } from "./direct-services.js";
+import { executeDirectOperationMutation, getOperations } from "./direct-services.js";
 
 export async function listTasks(params?: {
   search?: string;
@@ -27,8 +28,16 @@ export async function listTasks(params?: {
   );
 }
 
-export async function createTask(input: CreateTaskInput): Promise<Task> {
-  if (useDirectServices()) return (await getOperations()).tasks.create(input);
+export async function createTask(
+  input: CreateTaskInput,
+  mutation?: ApplicationMutationOptions,
+): Promise<Task> {
+  if (useDirectServices()) {
+    return executeDirectOperationMutation(
+      (operations, retained) => operations.tasks.create(input, retained),
+      mutation,
+    );
+  }
   return handleResponse<Task>(
     await apiFetch(`${BASE}/tasks`, {
       method: "POST",
@@ -38,15 +47,32 @@ export async function createTask(input: CreateTaskInput): Promise<Task> {
   );
 }
 
-export async function completeTask(id: string): Promise<Task> {
-  if (useDirectServices()) return (await getOperations()).tasks.complete(id);
+export async function completeTask(
+  id: string,
+  mutation?: ApplicationMutationOptions,
+): Promise<Task> {
+  if (useDirectServices()) {
+    return executeDirectOperationMutation(
+      (operations, retained) => operations.tasks.complete(id, retained),
+      mutation,
+    );
+  }
   return handleResponse<Task>(
     await apiFetch(`${BASE}/tasks/${encodeURIComponent(id)}/complete`, { method: "POST" }),
   );
 }
 
-export async function updateTask(id: string, input: UpdateTaskInput): Promise<Task> {
-  if (useDirectServices()) return (await getOperations()).tasks.update(id, input);
+export async function updateTask(
+  id: string,
+  input: UpdateTaskInput,
+  mutation?: ApplicationMutationOptions,
+): Promise<Task> {
+  if (useDirectServices()) {
+    return executeDirectOperationMutation(
+      (operations, retained) => operations.tasks.update(id, input, retained),
+      mutation,
+    );
+  }
   return handleResponse<Task>(
     await apiFetch(`${BASE}/tasks/${encodeURIComponent(id)}`, {
       method: "PATCH",
@@ -56,15 +82,28 @@ export async function updateTask(id: string, input: UpdateTaskInput): Promise<Ta
   );
 }
 
-export async function deleteTask(id: string): Promise<void> {
-  if (useDirectServices()) return (await getOperations()).tasks.delete(id);
+export async function deleteTask(id: string, mutation?: ApplicationMutationOptions): Promise<void> {
+  if (useDirectServices()) {
+    return executeDirectOperationMutation(
+      (operations, retained) => operations.tasks.delete(id, retained),
+      mutation,
+    );
+  }
   await handleVoidResponse(
     await apiFetch(`${BASE}/tasks/${encodeURIComponent(id)}`, { method: "DELETE" }),
   );
 }
 
-export async function restoreTask(task: Task): Promise<Task> {
-  if (useDirectServices()) return (await getOperations()).tasks.restore(task);
+export async function restoreTask(
+  task: Task,
+  mutation?: ApplicationMutationOptions,
+): Promise<Task> {
+  if (useDirectServices()) {
+    return executeDirectOperationMutation(
+      (operations, retained) => operations.tasks.restore(task, retained),
+      mutation,
+    );
+  }
   return handleResponse<Task>(
     await apiFetch(`${BASE}/tasks/restore`, {
       method: "POST",
@@ -74,8 +113,16 @@ export async function restoreTask(task: Task): Promise<Task> {
   );
 }
 
-export async function completeManyTasks(ids: string[]): Promise<Task[]> {
-  if (useDirectServices()) return (await getOperations()).tasks.bulkComplete({ ids });
+export async function completeManyTasks(
+  ids: string[],
+  mutation?: ApplicationMutationOptions,
+): Promise<Task[]> {
+  if (useDirectServices()) {
+    return executeDirectOperationMutation(
+      (operations, retained) => operations.tasks.bulkComplete({ ids }, retained),
+      mutation,
+    );
+  }
   return handleResponse<Task[]>(
     await apiFetch(`${BASE}/tasks/bulk/complete`, {
       method: "POST",
@@ -85,8 +132,16 @@ export async function completeManyTasks(ids: string[]): Promise<Task[]> {
   );
 }
 
-export async function deleteManyTasks(ids: string[]): Promise<void> {
-  if (useDirectServices()) return (await getOperations()).tasks.bulkDelete({ ids });
+export async function deleteManyTasks(
+  ids: string[],
+  mutation?: ApplicationMutationOptions,
+): Promise<void> {
+  if (useDirectServices()) {
+    return executeDirectOperationMutation(
+      (operations, retained) => operations.tasks.bulkDelete({ ids }, retained),
+      mutation,
+    );
+  }
   await handleVoidResponse(
     await apiFetch(`${BASE}/tasks/bulk/delete`, {
       method: "POST",
@@ -96,8 +151,17 @@ export async function deleteManyTasks(ids: string[]): Promise<void> {
   );
 }
 
-export async function updateManyTasks(ids: string[], changes: UpdateTaskInput): Promise<Task[]> {
-  if (useDirectServices()) return (await getOperations()).tasks.bulkUpdate({ ids, changes });
+export async function updateManyTasks(
+  ids: string[],
+  changes: UpdateTaskInput,
+  mutation?: ApplicationMutationOptions,
+): Promise<Task[]> {
+  if (useDirectServices()) {
+    return executeDirectOperationMutation(
+      (operations, retained) => operations.tasks.bulkUpdate({ ids, changes }, retained),
+      mutation,
+    );
+  }
   return handleResponse<Task[]>(
     await apiFetch(`${BASE}/tasks/bulk/update`, {
       method: "POST",
@@ -124,22 +188,43 @@ export async function getChildren(parentId: string): Promise<Task[]> {
   );
 }
 
-export async function indentTask(id: string): Promise<Task> {
-  if (useDirectServices()) return (await getOperations()).tasks.indent(id);
+export async function indentTask(id: string, mutation?: ApplicationMutationOptions): Promise<Task> {
+  if (useDirectServices()) {
+    return executeDirectOperationMutation(
+      (operations, retained) => operations.tasks.indent(id, retained),
+      mutation,
+    );
+  }
   return handleResponse<Task>(
     await apiFetch(`${BASE}/tasks/${encodeURIComponent(id)}/indent`, { method: "POST" }),
   );
 }
 
-export async function outdentTask(id: string): Promise<Task> {
-  if (useDirectServices()) return (await getOperations()).tasks.outdent(id);
+export async function outdentTask(
+  id: string,
+  mutation?: ApplicationMutationOptions,
+): Promise<Task> {
+  if (useDirectServices()) {
+    return executeDirectOperationMutation(
+      (operations, retained) => operations.tasks.outdent(id, retained),
+      mutation,
+    );
+  }
   return handleResponse<Task>(
     await apiFetch(`${BASE}/tasks/${encodeURIComponent(id)}/outdent`, { method: "POST" }),
   );
 }
 
-export async function reorderTasks(orderedIds: string[]): Promise<void> {
-  if (useDirectServices()) return (await getOperations()).tasks.reorder({ orderedIds });
+export async function reorderTasks(
+  orderedIds: string[],
+  mutation?: ApplicationMutationOptions,
+): Promise<void> {
+  if (useDirectServices()) {
+    return executeDirectOperationMutation(
+      (operations, retained) => operations.tasks.reorder({ orderedIds }, retained),
+      mutation,
+    );
+  }
   await handleVoidResponse(
     await apiFetch(`${BASE}/tasks/reorder`, {
       method: "POST",
@@ -149,9 +234,17 @@ export async function reorderTasks(orderedIds: string[]): Promise<void> {
   );
 }
 
-export async function importTasks(tasks: ImportedTask[]): Promise<ImportResult> {
+export async function importTasks(
+  tasks: ImportedTask[],
+  mutation?: ApplicationMutationOptions,
+): Promise<ImportResult> {
   if (!Array.isArray(tasks)) throw new Error("tasks must be an array");
-  if (useDirectServices()) return (await getOperations()).tasks.import({ tasks });
+  if (useDirectServices()) {
+    return executeDirectOperationMutation(
+      (operations, retained) => operations.tasks.import({ tasks }, retained),
+      mutation,
+    );
+  }
   return handleResponse<ImportResult>(
     await apiFetch(`${BASE}/tasks/import`, {
       method: "POST",
@@ -187,9 +280,14 @@ export async function addTaskRelation(
   taskId: string,
   relatedTaskId: string,
   type: "blocks" = "blocks",
+  mutation?: ApplicationMutationOptions,
 ): Promise<void> {
   if (useDirectServices()) {
-    return (await getOperations()).tasks.addRelation(taskId, { relatedTaskId, type });
+    return executeDirectOperationMutation(
+      (operations, retained) =>
+        operations.tasks.addRelation(taskId, { relatedTaskId, type }, retained),
+      mutation,
+    );
   }
   await handleVoidResponse(
     await apiFetch(`${BASE}/tasks/${encodeURIComponent(taskId)}/relations`, {
@@ -200,9 +298,16 @@ export async function addTaskRelation(
   );
 }
 
-export async function removeTaskRelation(taskId: string, relatedTaskId: string): Promise<void> {
+export async function removeTaskRelation(
+  taskId: string,
+  relatedTaskId: string,
+  mutation?: ApplicationMutationOptions,
+): Promise<void> {
   if (useDirectServices()) {
-    return (await getOperations()).tasks.removeRelation(taskId, relatedTaskId);
+    return executeDirectOperationMutation(
+      (operations, retained) => operations.tasks.removeRelation(taskId, relatedTaskId, retained),
+      mutation,
+    );
   }
   await handleVoidResponse(
     await apiFetch(

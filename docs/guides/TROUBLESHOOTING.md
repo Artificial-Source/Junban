@@ -66,7 +66,7 @@ For manual recovery, close Junban and copy the entire `ASF Junban` directory els
 
 `MARKDOWN_VAULT_CAPACITY_EXCEEDED` means the vault is above the supported 15,000 recognized-Junban-file ceiling or the requested write/import would cross it. The count includes task Markdown, project metadata, chat sessions, task comment/activity metadata, plugin files, and aggregate Junban metadata; attachments and `.git` files do not count. SQLite is uncapped.
 
-The error is non-destructive. The rejected transaction publishes no task events or partial record writes, and an already over-limit vault remains readable by the dedicated uncapped migration reader. Do not use Settings JSON export/import as a vault conversion: generic import is capped at 10,000 tasks and does not represent every storage category.
+The error is non-destructive. The rejected transaction publishes no task events or partial record writes. Reads, writes to existing recognized files, one-for-one file renames/moves, no-op deletions, and true deletions remain available at or above the ceiling; delete records to reduce usage when practical. Any operation that needs a new recognized path remains blocked, and no-op deletions do not create empty aggregate files. The dedicated migration reader is uncapped. Do not use Settings JSON export/import as a vault conversion: generic import is capped at 10,000 tasks and does not represent every storage category.
 
 Verified full-record migration:
 

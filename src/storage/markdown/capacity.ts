@@ -36,6 +36,8 @@ export interface MarkdownVaultCapacityInfo {
 export interface MarkdownCapacityStorage {
   getCapacityInfo(): MarkdownVaultCapacityInfo;
   preflightRecognizedFileCapacity(additionalFiles: number): void;
+  /** Exact authoritative-kind lookup used by composite write-set projections. */
+  hasRecognizedFileKind?(kind: string): boolean;
 }
 
 export function isMarkdownCapacityStorage(
@@ -68,7 +70,8 @@ export function markdownCapacityInfo(
     ceiling,
     remainingFiles: Math.max(0, ceiling - recognizedFiles),
     overLimit,
-    mutationsAllowed: !overLimit,
+    // Existing-path writes and deletions remain available even when over-limit.
+    mutationsAllowed: true,
     migrationCommand: MARKDOWN_CAPACITY_MIGRATION_COMMAND,
     migrationProcedure: MARKDOWN_CAPACITY_MIGRATION_PROCEDURE,
   };
@@ -83,7 +86,7 @@ export function assertMarkdownCapacity(
     throw new TypeError("additional recognized Markdown files must be a non-negative integer");
   }
   const projectedRecognizedFiles = recognizedFiles + additionalFiles;
-  if (recognizedFiles > ceiling || projectedRecognizedFiles > ceiling) {
+  if (additionalFiles > 0 && projectedRecognizedFiles > ceiling) {
     throw new MarkdownVaultCapacityError(recognizedFiles, ceiling, projectedRecognizedFiles);
   }
 }

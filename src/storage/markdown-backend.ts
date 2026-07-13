@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
-import { StorageError } from "../core/errors.js";
+import { MARKDOWN_VAULT_CAPACITY_ERROR_CODE, StorageError } from "../core/errors.js";
 import { createLogger } from "../utils/logger.js";
 import type {
   MarkdownGenerationCache,
@@ -56,6 +56,10 @@ import {
   markdownCapacityInfo,
   type MarkdownVaultCapacityInfo,
 } from "./markdown/capacity.js";
+import {
+  initializeMarkdownTransactionCapacity,
+  markdownTransactionRecognizedFiles,
+} from "./markdown/capacity-transaction.js";
 import type { StorageMigrationSnapshot } from "./migration-snapshot.js";
 import {
   loadTags,
@@ -77,11 +81,24 @@ import {
 
 const logger = createLogger("storage-md");
 
-function hasRecognizedKind(idx: MarkdownIndexes, kind: string): boolean {
-  for (const entry of idx.generationCache.files.values()) {
-    if (entry.kind === kind) return true;
+function findMarkdownCapacityError(error: unknown): unknown {
+  let candidate = error;
+  const seen = new Set<unknown>();
+  while (candidate && !seen.has(candidate)) {
+    seen.add(candidate);
+    if (
+      typeof candidate === "object" &&
+      "code" in candidate &&
+      candidate.code === MARKDOWN_VAULT_CAPACITY_ERROR_CODE
+    ) {
+      return candidate;
+    }
+    candidate =
+      typeof candidate === "object" && "cause" in candidate
+        ? (candidate as { cause?: unknown }).cause
+        : undefined;
   }
-  return false;
+  return undefined;
 }
 
 function createMarkdownIndexes(
@@ -204,7 +221,6 @@ export class MarkdownBackend implements IStorage {
   private _idx: MarkdownIndexes;
   private poisonError: StorageError | undefined;
   private writeDepth = 0;
-  private activeRecognizedFiles: number | undefined;
   private readonly recognizedFileCeiling: number;
 
   private get idx(): MarkdownIndexes {
@@ -348,9 +364,19 @@ export class MarkdownBackend implements IStorage {
     return markdownCapacityInfo(this.idx, this.recognizedFileCeiling);
   }
 
+  /** Query the current authoritative generation for exact composite projections. */
+  hasRecognizedFileKind(kind: string): boolean {
+    for (const entry of this.idx.generationCache.files.values()) {
+      if (entry.kind === kind) return true;
+    }
+    return false;
+  }
+
   /** Atomically preflight a composite operation after its outer transaction refresh. */
   preflightRecognizedFileCapacity(additionalFiles: number): void {
-    const recognizedFiles = this.activeRecognizedFiles ?? this.idx.generationCache.files.size;
+    const recognizedFiles =
+      markdownTransactionRecognizedFiles(this.idx.transaction) ??
+      this.idx.generationCache.files.size;
     assertMarkdownCapacity(recognizedFiles, this.recognizedFileCeiling, additionalFiles);
   }
 
@@ -426,11 +452,11 @@ export class MarkdownBackend implements IStorage {
   }
 
   insertTask(task: TaskRow): MutationResult {
-    return this.coordinateWrite(() => taskOps.insertTask(this.idx, task), 1);
+    return this.coordinateWrite(() => taskOps.insertTask(this.idx, task));
   }
 
   insertTaskWithId(task: TaskRow): MutationResult {
-    return this.coordinateWrite(() => taskOps.insertTaskWithId(this.idx, task), 1);
+    return this.coordinateWrite(() => taskOps.insertTaskWithId(this.idx, task));
   }
 
   updateTask(id: string, data: Partial<TaskRow>): MutationResult {
@@ -498,7 +524,7 @@ export class MarkdownBackend implements IStorage {
   }
 
   insertProject(project: ProjectRow): MutationResult {
-    return this.coordinateWrite(() => projectOps.insertProject(this.idx, project), 1);
+    return this.coordinateWrite(() => projectOps.insertProject(this.idx, project));
   }
 
   updateProject(id: string, data: Partial<ProjectRow>): MutationResult {
@@ -520,10 +546,7 @@ export class MarkdownBackend implements IStorage {
   }
 
   insertTag(tag: TagRow): MutationResult {
-    return this.coordinateWrite(
-      () => metadataOps.insertTag(this.idx, tag),
-      (idx) => (idx.tagIndex.size === 0 && !hasRecognizedKind(idx, "tags") ? 1 : 0),
-    );
+    return this.coordinateWrite(() => metadataOps.insertTag(this.idx, tag));
   }
 
   deleteTag(id: string): MutationResult {
@@ -537,11 +560,7 @@ export class MarkdownBackend implements IStorage {
   }
 
   savePluginSettings(pluginId: string, settings: string): void {
-    this.coordinateWrite(
-      () => metadataOps.savePluginSettings(this.idx, pluginId, settings),
-      (idx) =>
-        idx.pluginSettingsMap.has(pluginId) || hasRecognizedKind(idx, `plugin:${pluginId}`) ? 0 : 1,
-    );
+    this.coordinateWrite(() => metadataOps.savePluginSettings(this.idx, pluginId, settings));
   }
 
   // ── App Settings ──
@@ -555,10 +574,7 @@ export class MarkdownBackend implements IStorage {
   }
 
   setAppSetting(key: string, value: string): void {
-    this.coordinateWrite(
-      () => metadataOps.setAppSetting(this.idx, key, value),
-      (idx) => (idx.appSettings.size === 0 && !hasRecognizedKind(idx, "app-settings") ? 1 : 0),
-    );
+    this.coordinateWrite(() => metadataOps.setAppSetting(this.idx, key, value));
   }
 
   deleteAppSetting(key: string): MutationResult {
@@ -572,10 +588,7 @@ export class MarkdownBackend implements IStorage {
   }
 
   insertChatMessage(msg: ChatMessageRow): MutationResult {
-    return this.coordinateWrite(
-      () => metadataOps.insertChatMessage(this.idx, msg),
-      (idx) => (idx.chatMessages.has(msg.sessionId) ? 0 : 1),
-    );
+    return this.coordinateWrite(() => metadataOps.insertChatMessage(this.idx, msg));
   }
 
   deleteChatSession(sessionId: string): MutationResult {
@@ -601,11 +614,7 @@ export class MarkdownBackend implements IStorage {
   }
 
   setPluginPermissions(pluginId: string, permissions: string[]): void {
-    this.coordinateWrite(
-      () => metadataOps.setPluginPermissions(this.idx, pluginId, permissions),
-      (idx) =>
-        idx.pluginPermissions.size === 0 && !hasRecognizedKind(idx, "plugin-permissions") ? 1 : 0,
-    );
+    this.coordinateWrite(() => metadataOps.setPluginPermissions(this.idx, pluginId, permissions));
   }
 
   deletePluginPermissions(pluginId: string): MutationResult {
@@ -623,10 +632,7 @@ export class MarkdownBackend implements IStorage {
   }
 
   insertTemplate(template: TemplateRow): MutationResult {
-    return this.coordinateWrite(
-      () => metadataOps.insertTemplate(this.idx, template),
-      (idx) => (idx.templateIndex.size === 0 && !hasRecognizedKind(idx, "templates") ? 1 : 0),
-    );
+    return this.coordinateWrite(() => metadataOps.insertTemplate(this.idx, template));
   }
 
   updateTemplate(id: string, data: Partial<TemplateRow>): MutationResult {
@@ -648,10 +654,7 @@ export class MarkdownBackend implements IStorage {
   }
 
   insertSection(section: SectionRow): MutationResult {
-    return this.coordinateWrite(
-      () => metadataOps.insertSection(this.idx, section),
-      (idx) => (idx.sectionIndex.size === 0 && !hasRecognizedKind(idx, "sections") ? 1 : 0),
-    );
+    return this.coordinateWrite(() => metadataOps.insertSection(this.idx, section));
   }
 
   updateSection(id: string, data: Partial<SectionRow>): MutationResult {
@@ -669,10 +672,7 @@ export class MarkdownBackend implements IStorage {
   }
 
   insertTaskComment(comment: TaskCommentRow): MutationResult {
-    return this.coordinateWrite(
-      () => metadataOps.insertTaskComment(this.idx, comment),
-      (idx) => (idx.taskMetaPaths.has(comment.taskId) ? 0 : 1),
-    );
+    return this.coordinateWrite(() => metadataOps.insertTaskComment(this.idx, comment));
   }
 
   updateTaskComment(id: string, data: Partial<TaskCommentRow>): MutationResult {
@@ -690,10 +690,7 @@ export class MarkdownBackend implements IStorage {
   }
 
   insertTaskActivity(activity: TaskActivityRow): MutationResult {
-    return this.coordinateWrite(
-      () => metadataOps.insertTaskActivity(this.idx, activity),
-      (idx) => (idx.taskMetaPaths.has(activity.taskId) ? 0 : 1),
-    );
+    return this.coordinateWrite(() => metadataOps.insertTaskActivity(this.idx, activity));
   }
 
   // ── Daily Stats ──
@@ -703,10 +700,7 @@ export class MarkdownBackend implements IStorage {
   }
 
   upsertDailyStat(stat: DailyStatRow): MutationResult {
-    return this.coordinateWrite(
-      () => metadataOps.upsertDailyStat(this.idx, stat),
-      (idx) => (idx.dailyStatIndex.size === 0 && !hasRecognizedKind(idx, "daily-stats") ? 1 : 0),
-    );
+    return this.coordinateWrite(() => metadataOps.upsertDailyStat(this.idx, stat));
   }
 
   listDailyStats(startDate: string, endDate: string): DailyStatRow[] {
@@ -724,11 +718,7 @@ export class MarkdownBackend implements IStorage {
   }
 
   insertTaskRelation(relation: TaskRelationRow): MutationResult {
-    return this.coordinateWrite(
-      () => metadataOps.insertTaskRelation(this.idx, relation),
-      (idx) =>
-        idx.taskRelationList.length === 0 && !hasRecognizedKind(idx, "task-relations") ? 1 : 0,
-    );
+    return this.coordinateWrite(() => metadataOps.insertTaskRelation(this.idx, relation));
   }
 
   deleteTaskRelation(taskId: string, relatedTaskId: string): MutationResult {
@@ -748,10 +738,7 @@ export class MarkdownBackend implements IStorage {
   }
 
   insertAiMemory(row: AiMemoryRow): MutationResult {
-    return this.coordinateWrite(
-      () => metadataOps.insertAiMemory(this.idx, row),
-      (idx) => (idx.aiMemoryIndex.size === 0 && !hasRecognizedKind(idx, "ai-memories") ? 1 : 0),
-    );
+    return this.coordinateWrite(() => metadataOps.insertAiMemory(this.idx, row));
   }
 
   updateAiMemory(id: string, content: string, category: AiMemoryRow["category"]): MutationResult {
@@ -772,30 +759,12 @@ export class MarkdownBackend implements IStorage {
    * refresh and touched-path recovery journal; mutations and composite
    * transactions nested inside its callback reuse that frame.
    */
-  private coordinateWrite<T>(
-    operation: () => T,
-    projectedFileGrowth: number | ((idx: MarkdownIndexes) => number) = 0,
-  ): T {
+  private coordinateWrite<T>(operation: () => T): T {
     if (this.options.readOnly) {
       throw new StorageError("write read-only Markdown migration source");
     }
 
-    const reserveProjectedFiles = (): void => {
-      const additionalFiles =
-        typeof projectedFileGrowth === "function"
-          ? projectedFileGrowth(this.idx)
-          : projectedFileGrowth;
-      const recognizedFiles = this.activeRecognizedFiles ?? this.idx.generationCache.files.size;
-      assertMarkdownCapacity(recognizedFiles, this.recognizedFileCeiling, additionalFiles);
-      if (this.activeRecognizedFiles !== undefined) {
-        this.activeRecognizedFiles += additionalFiles;
-      }
-    };
-
-    if (this.writeDepth > 0) {
-      reserveProjectedFiles();
-      return operation();
-    }
+    if (this.writeDepth > 0) return operation();
 
     const current = this.idx;
     let transaction;
@@ -822,9 +791,12 @@ export class MarkdownBackend implements IStorage {
         this.options.onRefreshMetrics,
       );
       this._idx = authoritative;
-      this.activeRecognizedFiles = authoritative.generationCache.files.size;
-      assertMarkdownCapacity(this.activeRecognizedFiles, this.recognizedFileCeiling);
-      reserveProjectedFiles();
+      initializeMarkdownTransactionCapacity(
+        transaction,
+        authoritative.generationCache.files.keys(),
+        this.recognizedFileCeiling,
+        authoritative.caseInsensitivePaths,
+      );
       authoritativeLoaded = true;
       migrateLegacyMarkdownPaths(authoritative);
 
@@ -844,11 +816,9 @@ export class MarkdownBackend implements IStorage {
       this._idx.transaction = undefined;
       this._idx.vaultPath = transaction.vaultPath;
       this._idx.basePath = transaction.vaultPath.basePath;
-      this.activeRecognizedFiles = undefined;
       return result;
     } catch (operationError) {
       this.writeDepth = 0;
-      this.activeRecognizedFiles = undefined;
       try {
         rollbackMarkdownTransaction(transaction, current.privateFiles);
         // Rebuild from the restored vault instead of cloning every in-memory
@@ -879,7 +849,7 @@ export class MarkdownBackend implements IStorage {
         );
         throw this.poisonError;
       }
-      throw operationError;
+      throw findMarkdownCapacityError(operationError) ?? operationError;
     }
   }
 }

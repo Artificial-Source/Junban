@@ -8,6 +8,11 @@ import {
   writePrivateFileSync,
 } from "../../utils/private-fs.js";
 import {
+  releaseMarkdownRecognizedPath,
+  reserveMarkdownRecognizedPath,
+  reserveMarkdownRecognizedPathReplacement,
+} from "./capacity-transaction.js";
+import {
   assertMarkdownTransactionVaultPath,
   ensureMarkdownTransactionVaultRoot,
   journalMarkdownPath,
@@ -75,6 +80,15 @@ function journalParentDirectory(idx: MarkdownIndexes, targetPath: string): void 
 export function preflightMarkdownPath(idx: MarkdownIndexes, targetPath: string): void {
   journalParentDirectory(idx, targetPath);
   journalMarkdownPath(idx.transaction, targetPath);
+}
+
+/** Reserve a one-for-one recognized file move before creating its destination. */
+export function reserveMarkdownFileReplacement(
+  idx: MarkdownIndexes,
+  sourcePath: string,
+  destinationPath: string,
+): void {
+  reserveMarkdownRecognizedPathReplacement(idx.transaction, sourcePath, destinationPath);
 }
 
 /** Preserve shared-vault ownership/group/mode across a canonical path migration. */
@@ -147,6 +161,7 @@ export function ensureMarkdownDirectory(idx: MarkdownIndexes, directoryPath: str
 }
 
 export function writeMarkdownFile(idx: MarkdownIndexes, filePath: string, content: string): void {
+  reserveMarkdownRecognizedPath(idx.transaction, filePath);
   ensureMarkdownDirectory(idx, path.dirname(filePath));
   journalParentDirectory(idx, filePath);
   journalMarkdownPath(idx.transaction, filePath);
@@ -169,6 +184,7 @@ export function deleteMarkdownFile(idx: MarkdownIndexes, filePath: string): bool
   markMarkdownPathMutated(idx.transaction, filePath);
   if (idx.transaction) assertMarkdownTransactionVaultPath(idx.transaction);
   fs.unlinkSync(filePath);
+  releaseMarkdownRecognizedPath(idx.transaction, filePath);
   return true;
 }
 

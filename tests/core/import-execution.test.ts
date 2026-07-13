@@ -97,6 +97,32 @@ describe("importTasksWithRollback", () => {
     expect(created).not.toHaveBeenCalled();
   });
 
+  it("projects exact unique import paths for shared projects and an existing empty tag aggregate", async () => {
+    const vault = fs.mkdtempSync(path.join(os.tmpdir(), "junban-import-unique-capacity-"));
+    const state = fs.mkdtempSync(path.join(os.tmpdir(), "junban-import-unique-capacity-state-"));
+    temporaryPaths.push(vault, state);
+    vi.stubEnv("XDG_STATE_HOME", state);
+    vi.stubEnv("LOCALAPPDATA", state);
+    const seed = new MarkdownBackend(vault);
+    seed.initialize();
+    fs.writeFileSync(path.join(vault, "_tags.yaml"), "[]\n", { mode: 0o600 });
+
+    const storage = new MarkdownBackend(vault, true, { recognizedFileCeilingForTests: 4 });
+    storage.initialize();
+    const result = await importTasksWithRollback({ storage }, [
+      makeImportedTask({ title: "First", projectName: "Shared", tagNames: ["new-tag"] }),
+      makeImportedTask({ title: "Second", projectName: "Shared", tagNames: ["NEW-TAG"] }),
+    ]);
+
+    expect(result).toEqual({ imported: 2, errors: [] });
+    const reloaded = new MarkdownBackend(vault);
+    reloaded.initialize();
+    expect(reloaded.listTasks()).toHaveLength(2);
+    expect(reloaded.listProjects()).toHaveLength(1);
+    expect(reloaded.listTags()).toHaveLength(1);
+    expect(reloaded.getCapacityInfo().recognizedFiles).toBe(4);
+  });
+
   it("recognizes a separate-module capacity failure structurally and preserves canonical 409", async () => {
     const separateModuleError = new SeparateMarkdownCapacityError("separate module capacity");
     expect(separateModuleError).not.toBeInstanceOf(MarkdownVaultCapacityError);

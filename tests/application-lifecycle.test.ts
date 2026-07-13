@@ -12,6 +12,10 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+async function flushMicrotasks(): Promise<void> {
+  for (let index = 0; index < 10; index += 1) await Promise.resolve();
+}
+
 describe("application lifecycle persistence owner", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -134,13 +138,62 @@ describe("application lifecycle persistence owner", () => {
     await lifecycle.start();
     lifecycle.quiesce();
 
-    expect(() => lifecycle.markDirty()).toThrow("shutting down");
-    lifecycle.runCleanupMutation(() => lifecycle.markDirty());
+    expect(() => lifecycle.reserveMutation()).toThrow("shutting down");
+    lifecycle.cleanupMutations.reserveMutation().markDirty();
     await lifecycle.flush();
     expect(write).toHaveBeenCalledTimes(1);
 
     lifecycle.resume();
-    expect(() => lifecycle.markDirty()).not.toThrow();
+    expect(() => lifecycle.reserveMutation()).not.toThrow();
+  });
+
+  it("lets a pre-quiescence reservation classify success without reopening writes", async () => {
+    const write = vi.fn(async () => undefined);
+    const lifecycle = createApplicationLifecycle({ write, tauri: false });
+    await lifecycle.start();
+
+    const accepted = lifecycle.reserveMutation();
+    lifecycle.quiesce();
+    expect(() => lifecycle.reserveMutation()).toThrow("shutting down");
+    accepted.markDirty();
+    accepted.markDirty();
+
+    await lifecycle.flush();
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it("restores preparation before canceling a failed native command", async () => {
+    const restoreGate = deferred<void>();
+    const order: string[] = [];
+    const lifecycle = createApplicationLifecycle({
+      write: vi.fn(async () => undefined),
+      tauri: true,
+      listenForNativeShutdown: vi.fn(async () => () => undefined),
+      completeNativeShutdown: vi.fn(async () => {
+        order.push("complete");
+        throw new Error("native command failed");
+      }),
+      cancelShutdownPreparation: vi.fn(async () => {
+        order.push("restore");
+        await restoreGate.promise;
+        order.push("restored");
+      }),
+      cancelNativeShutdown: vi.fn(async () => {
+        order.push("cancel-native");
+      }),
+    });
+    await lifecycle.start();
+
+    const first = lifecycle.requestShutdown("quit");
+    const repeated = lifecycle.requestShutdown("quit");
+    expect(repeated).toBe(first);
+    await flushMicrotasks();
+    expect(order).toEqual(["complete", "restore"]);
+
+    restoreGate.resolve();
+    await expect(first).rejects.toThrow("native command failed");
+    expect(order).toEqual(["complete", "restore", "restored", "cancel-native"]);
+    expect(() => lifecycle.reserveMutation()).not.toThrow();
   });
 
   it("times out a hung flush and cancels the native shutdown", async () => {

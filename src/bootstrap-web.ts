@@ -90,8 +90,8 @@ export interface WebAppServices {
   flush: () => Promise<void>;
   /** Reversible plugin drain/unload plus final persistence boundary. */
   prepareShutdown: (action: ApplicationShutdownAction) => Promise<void>;
-  /** Resume this still-open runtime when native acknowledgment is canceled. */
-  cancelShutdownPreparation: () => void;
+  /** Reload the preparation snapshot before a native cancellation completes. */
+  cancelShutdownPreparation: () => Promise<void>;
 }
 
 interface WebServicesRuntime {
@@ -117,9 +117,10 @@ async function createWebServices(): Promise<WebServicesRuntime> {
       tauri: false,
     });
     await lifecycle.start();
+    const migrationReservation = lifecycle.reserveMutation();
     const migrationsChanged = runWebMigrations(sqlite);
     if (migrationsChanged && isTauri()) {
-      lifecycle.markDirty();
+      migrationReservation.markDirty();
       await lifecycle.flush().catch((err: unknown) => {
         logger.error("Failed to persist web SQLite migrations", { error: String(err) });
         recordDiagnostic(
@@ -132,12 +133,13 @@ async function createWebServices(): Promise<WebServicesRuntime> {
     }
     logger.info("Web SQLite initialized", { hasExistingData: !!existingData, migrationsChanged });
 
-    const storage: IStorage = createMutationTrackedStorage(
-      new SQLiteBackend(db, {
-        getRowsModified: () => sqlite.getRowsModified(),
-      }),
-      lifecycle.markDirty,
-    );
+    const storageBackend = new SQLiteBackend(db, {
+      getRowsModified: () => sqlite.getRowsModified(),
+    });
+    const storage: IStorage = createMutationTrackedStorage(storageBackend, lifecycle);
+    const cleanupStorage: IStorage = createMutationTrackedStorage(storageBackend, {
+      reserveMutation: lifecycle.cleanupMutations.reserveMutation,
+    });
     const tagService = new TagService(storage);
     const projectService = new ProjectService(storage);
     const eventBus = new EventBus();
@@ -145,7 +147,7 @@ async function createWebServices(): Promise<WebServicesRuntime> {
     const templateService = new TemplateService(storage, taskService);
     const sectionService = new SectionService(storage, eventBus);
     const statsService = new StatsService(storage);
-    const settingsManager = new PluginSettingsManager(storage);
+    const settingsManager = new PluginSettingsManager(storage, cleanupStorage);
     const commandRegistry = new CommandRegistry();
     const uiRegistry = new UIRegistry();
     const pluginToolRegistry = new ToolRegistry();
@@ -162,7 +164,9 @@ async function createWebServices(): Promise<WebServicesRuntime> {
     const pluginLifecycle = new PluginLifecycleCoordinator();
     let preparingShutdown = false;
     let shutdownPrepared = false;
+    let shutdownActivePluginIds: string[] | null = null;
     let shutdownPreparationPending: Promise<void> | null = null;
+    let shutdownCancellationPending: Promise<void> | null = null;
 
     const builtinPlugins: WebAppServices["builtinPlugins"] = BUILTIN_MANIFESTS.map((manifest) => ({
       id: manifest.id,
@@ -359,7 +363,6 @@ async function createWebServices(): Promise<WebServicesRuntime> {
               assertActive: () => {
                 assertPluginRuntimeCurrent(pluginId, runtimeGeneration);
               },
-              runCleanupWrite: lifecycle.runCleanupMutation,
             });
             pluginApiLifecycles.set(pluginId, apiLifecycle);
             const api = createPluginAPI({
@@ -442,9 +445,6 @@ async function createWebServices(): Promise<WebServicesRuntime> {
       }
     };
 
-    const runPermissionMutation = <T>(operation: () => T): T =>
-      preparingShutdown ? lifecycle.runCleanupMutation(operation) : operation();
-
     const loadBuiltinPlugin = (pluginId: string, propagateError = false): Promise<void> => {
       let runtimeGeneration = 0;
       return pluginLifecycle.transition(pluginId, {
@@ -502,7 +502,7 @@ async function createWebServices(): Promise<WebServicesRuntime> {
           if (builtinPlugin?.enabled) {
             await unloadBuiltinPluginRuntime(pluginId);
           }
-          runPermissionMutation(() => storage.setPluginPermissions(pluginId, approvedPermissions));
+          storage.setPluginPermissions(pluginId, approvedPermissions);
 
           try {
             await loadBuiltinPluginRuntime(pluginId, runtimeGeneration, true);
@@ -510,11 +510,9 @@ async function createWebServices(): Promise<WebServicesRuntime> {
             if (isLatestPermissionTransition(pluginId, generation)) {
               try {
                 if (previousPermissions === null) {
-                  runPermissionMutation(() => storage.deletePluginPermissions(pluginId));
+                  storage.deletePluginPermissions(pluginId);
                 } else {
-                  runPermissionMutation(() =>
-                    storage.setPluginPermissions(pluginId, previousPermissions),
-                  );
+                  storage.setPluginPermissions(pluginId, previousPermissions);
                 }
               } catch (rollbackError) {
                 logger.error(
@@ -559,7 +557,7 @@ async function createWebServices(): Promise<WebServicesRuntime> {
           generation = beginPermissionTransition(pluginId);
           await unloadBuiltinPluginRuntime(pluginId);
           if (!isLatestPermissionTransition(pluginId, generation)) return;
-          runPermissionMutation(() => storage.deletePluginPermissions(pluginId));
+          storage.deletePluginPermissions(pluginId);
         },
         successState: "inactive",
         failureState: "failed",
@@ -615,45 +613,82 @@ async function createWebServices(): Promise<WebServicesRuntime> {
     const prepareShutdown = (_action: ApplicationShutdownAction): Promise<void> => {
       if (shutdownPreparationPending) return shutdownPreparationPending;
       if (shutdownPrepared) return Promise.resolve();
+      if (shutdownCancellationPending) {
+        return shutdownCancellationPending.then(() => prepareShutdown(_action));
+      }
 
-      // Establish the mutation boundary synchronously. Internal permission
-      // rollback and the documented unload cleanup writes use the narrow
-      // cleanup mutation scope while accepted transitions drain.
+      // Snapshot only activations that were live at the synchronous acceptance
+      // boundary. A canceled native handshake restores this exact set.
       preparingShutdown = true;
+      shutdownActivePluginIds = builtinPlugins
+        .filter((plugin) => plugin.enabled)
+        .map((plugin) => plugin.id);
       lifecycle.quiesce();
       for (const plugin of builtinPlugins) invalidatePluginRuntime(plugin.id);
       shutdownPreparationPending = (async () => {
         const unloadResults = await Promise.allSettled(
-          builtinPlugins.map((plugin) => unloadBuiltinPlugin(plugin.id)),
+          shutdownActivePluginIds!.map((pluginId) => unloadBuiltinPlugin(pluginId)),
         );
         const unloadErrors = unloadResults.flatMap((result) =>
           result.status === "rejected" ? [result.reason] : [],
         );
+        await pluginLifecycle.drain();
         if (unloadErrors.length > 0) {
           throw new AggregateError(unloadErrors, "Plugin shutdown preparation failed");
         }
-        await pluginLifecycle.drain();
         // Include every unload-owned final state write before acknowledging native exit.
         await lifecycle.flush();
         shutdownPrepared = true;
-      })()
-        .catch((error: unknown) => {
-          preparingShutdown = false;
-          shutdownPrepared = false;
-          lifecycle.resume();
-          throw error;
-        })
-        .finally(() => {
-          shutdownPreparationPending = null;
-        });
+      })().finally(() => {
+        shutdownPreparationPending = null;
+      });
       return shutdownPreparationPending;
     };
 
-    const cancelShutdownPreparation = (): void => {
-      if (!preparingShutdown) return;
-      preparingShutdown = false;
-      shutdownPrepared = false;
-      lifecycle.resume();
+    const cancelShutdownPreparation = (): Promise<void> => {
+      if (shutdownCancellationPending) return shutdownCancellationPending;
+      if (!preparingShutdown && !shutdownPrepared && !shutdownPreparationPending) {
+        return Promise.resolve();
+      }
+
+      const activePluginIds = [...(shutdownActivePluginIds ?? [])];
+      const preparation = shutdownPreparationPending;
+      shutdownCancellationPending = (async () => {
+        await preparation?.catch(() => undefined);
+
+        // Loading hooks may persist normal state, so reopen storage acceptance
+        // before reactivation while transition acceptance remains blocked.
+        lifecycle.resume();
+        const reloadResults = await Promise.allSettled(
+          activePluginIds.map(async (pluginId) => {
+            const plugin = requireBuiltinPlugin(pluginId);
+            if (!plugin.enabled) await loadBuiltinPlugin(pluginId, true);
+            if (!plugin.enabled) {
+              throw new Error(
+                `Plugin "${pluginId}" did not reactivate after shutdown cancellation`,
+              );
+            }
+          }),
+        );
+        const reloadErrors = reloadResults.flatMap((result) =>
+          result.status === "rejected" ? [result.reason] : [],
+        );
+        if (reloadErrors.length > 0) {
+          throw new AggregateError(
+            reloadErrors,
+            "Shutdown cancellation only partially restored active plugins",
+          );
+        }
+      })().finally(() => {
+        // Acceptance is restored even if one plugin cannot reactivate; the
+        // AggregateError keeps that partial restoration visible to the shell.
+        lifecycle.resume();
+        preparingShutdown = false;
+        shutdownPrepared = false;
+        shutdownActivePluginIds = null;
+        shutdownCancellationPending = null;
+      });
+      return shutdownCancellationPending;
     };
 
     let disposed = false;

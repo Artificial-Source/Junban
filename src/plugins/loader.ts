@@ -81,7 +81,9 @@ export class PluginLoader {
   private lifecycle = new PluginLifecycleCoordinator();
   private preparing = false;
   private prepared = false;
+  private preparationActivePluginIds: string[] | null = null;
   private preparationPending: Promise<void> | null = null;
+  private cancellationPending: Promise<void> | null = null;
   private disposePending: Promise<void> | null = null;
   private disposing = false;
   private disposed = false;
@@ -1002,37 +1004,69 @@ export class PluginLoader {
   prepareShutdown(): Promise<void> {
     if (this.preparationPending) return this.preparationPending;
     if (this.prepared || this.disposed) return Promise.resolve();
+    if (this.cancellationPending) {
+      return this.cancellationPending.then(() => this.prepareShutdown());
+    }
 
     this.preparing = true;
+    this.preparationActivePluginIds = Array.from(this.plugins)
+      .filter(([, loaded]) => loaded.enabled)
+      .map(([pluginId]) => pluginId);
     for (const pluginId of this.plugins.keys()) this.invalidateRuntime(pluginId);
     this.preparationPending = (async () => {
       const unloadResults = await Promise.allSettled(
-        Array.from(this.plugins.keys(), (pluginId) => this.coordinateUnload(pluginId)),
+        this.preparationActivePluginIds!.map((pluginId) => this.coordinateUnload(pluginId)),
       );
       const unloadErrors = unloadResults.flatMap((result) =>
         result.status === "rejected" ? [result.reason] : [],
       );
+      await this.lifecycle.drain();
       if (unloadErrors.length > 0) {
         throw new AggregateError(unloadErrors, "Plugin shutdown preparation failed");
       }
-      await this.lifecycle.drain();
       this.prepared = true;
-    })()
-      .catch((error: unknown) => {
-        this.preparing = false;
-        throw error;
-      })
-      .finally(() => {
-        this.preparationPending = null;
-      });
+    })().finally(() => {
+      this.preparationPending = null;
+    });
     return this.preparationPending;
   }
 
-  /** Resume transition acceptance after a shell-level shutdown cancellation. */
-  cancelShutdownPreparation(): void {
-    if (this.disposed || this.disposing) return;
-    this.preparing = false;
-    this.prepared = false;
+  /** Reload the exact preparation snapshot before accepting transitions again. */
+  cancelShutdownPreparation(): Promise<void> {
+    if (this.cancellationPending) return this.cancellationPending;
+    if (this.disposed || this.disposing) return Promise.resolve();
+    if (!this.preparing && !this.prepared && !this.preparationPending) return Promise.resolve();
+
+    const activePluginIds = [...(this.preparationActivePluginIds ?? [])];
+    const preparation = this.preparationPending;
+    this.cancellationPending = (async () => {
+      await preparation?.catch(() => undefined);
+      const reloadResults = await Promise.allSettled(
+        activePluginIds.map(async (pluginId) => {
+          const plugin = this.plugins.get(pluginId);
+          if (!plugin) throw new Error(`Plugin "${pluginId}" disappeared during shutdown`);
+          if (!plugin.enabled) await this.coordinateLoad(pluginId, new Set());
+          if (!plugin.enabled) {
+            throw new Error(`Plugin "${pluginId}" did not reactivate after shutdown cancellation`);
+          }
+        }),
+      );
+      const reloadErrors = reloadResults.flatMap((result) =>
+        result.status === "rejected" ? [result.reason] : [],
+      );
+      if (reloadErrors.length > 0) {
+        throw new AggregateError(
+          reloadErrors,
+          "Shutdown cancellation only partially restored active plugins",
+        );
+      }
+    })().finally(() => {
+      this.preparing = false;
+      this.prepared = false;
+      this.preparationActivePluginIds = null;
+      this.cancellationPending = null;
+    });
+    return this.cancellationPending;
   }
 
   /** Permanently stop this runtime after reversible preparation succeeds. */

@@ -319,7 +319,7 @@ describe("application transport parity", () => {
       status: 409,
       body: {
         code: MARKDOWN_VAULT_CAPACITY_ERROR_CODE,
-        error: expect.stringMatching(/junban storage status.*SQLite/i),
+        error: expect.stringMatching(/junban storage migrate.*SQLite/i),
       },
     });
     expect(directServices.flush).not.toHaveBeenCalled();

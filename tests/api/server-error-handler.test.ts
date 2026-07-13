@@ -72,7 +72,7 @@ describe("server error handler", () => {
     expect(response.status).toBe(409);
     await expect(response.json()).resolves.toMatchObject({
       code: MARKDOWN_VAULT_CAPACITY_ERROR_CODE,
-      error: expect.stringMatching(/junban storage status.*SQLite/i),
+      error: expect.stringMatching(/junban storage migrate.*SQLite/i),
     });
   });
 

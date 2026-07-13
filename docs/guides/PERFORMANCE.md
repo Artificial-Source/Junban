@@ -99,7 +99,7 @@ The benchmark suite currently records and budgets:
 - settings open latency (`junban:settings-open`) below 500 ms
 - route transition latency (`junban:route-change`) below 250 ms
 
-Metrics are collected through a lightweight in-browser performance registry exposed as `window.__JUNBAN_PERF__`, backed by `src/utils/perf.ts`. The Playwright test attaches the raw JSON results to the test output so regressions are easier to inspect. CI runs `pnpm test:perf` as a dedicated Playwright performance-budget job.
+Metrics are collected through a lightweight in-browser performance registry exposed as `window.__JUNBAN_PERF__`, backed by `src/utils/perf.ts`. The Playwright test attaches the raw JSON results to the test output so regressions are easier to inspect. CI's pinned Ubuntu 22.04 performance job runs both `pnpm measure:markdown-transactions` (20-minute timeout with captured text artifact) and `pnpm test:perf`.
 
 ### Markdown changed-file refresh and transaction amplification
 
@@ -111,7 +111,7 @@ pnpm measure:markdown-transactions
 
 The script creates 100/500/1,000/5,000/15,000-task vaults plus unrelated attachments and `.git` objects, initializes the recognized-file generation cache, measures targeted and full-list reads, and performs three one-task updates at each size. The 15,000-file case is the supported Markdown ceiling. It exits nonzero if the ceiling is exceeded, a warmed update parses or hashes more than one changed file, targeted reads exceed 250 µs, full-list reads exceed 100 ms, median transaction latency exceeds 1,000 ms, latency growth exceeds `2 × sqrt(task-count growth)`, or touched journal state grows with vault size.
 
-The ceiling is total recognized Junban files, so project, chat, task-metadata, plugin, and aggregate metadata files consume capacity alongside task files. It is intentionally below the observed 20,000-task locked mutation (~783 ms); 50,000 tasks measured ~1.95 seconds and failed the 1,000 ms budget. SQLite is uncapped. See [Storage](../backend/STORAGE.md#supported-markdown-vault-size-and-lossless-migration) for migration and recovery steps.
+The ceiling is total recognized Junban files, so project, chat, task-metadata, plugin, and aggregate metadata files consume capacity alongside task files. It is intentionally below the observed 20,000-task locked mutation (~783 ms); 50,000 tasks measured ~1.95 seconds and failed the 1,000 ms budget. SQLite and the dedicated migration reader are uncapped. See [Storage](../backend/STORAGE.md#supported-markdown-vault-size-and-verified-sqlite-migration) for migration and recovery steps.
 
 Linux x64 / Node v22.22.2 evidence from 2026-07-13:
 

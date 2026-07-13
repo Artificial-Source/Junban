@@ -38,7 +38,7 @@ Validation notes:
 ### `import-execution.ts`
 
 **Path:** `src/core/import-execution.ts`
-**Purpose:** Validates an import, resolves or creates its projects/tags, inserts every task, and applies imported completion state in one synchronous storage transaction. Events are buffered until commit. Markdown imports preflight projected task files, new project metadata, and first-tag metadata against the locked authoritative recognized-file count before the first insert; capacity rejection remains a typed `MARKDOWN_VAULT_CAPACITY_EXCEEDED` transport failure. On any later write failure SQLite rolls back the SQL transaction and Markdown restores its transaction snapshot, so a retry begins from the unchanged pre-import state; compensating best-effort deletes are not used.
+**Purpose:** Validates a generic task import (maximum 10,000 rows), resolves or creates its projects/tags, inserts every task, and applies imported completion state in one synchronous storage transaction. This is not the Markdown vault migration path. Events are buffered until commit. Markdown imports preflight projected task files, new project metadata, and first-tag metadata against the locked authoritative recognized-file count before the first insert; capacity rejection is recognized structurally by stable `MARKDOWN_VAULT_CAPACITY_EXCEEDED` code across separate module instances and maps to canonical HTTP 409. On any later write failure SQLite rolls back the SQL transaction and Markdown restores its transaction snapshot, so a retry begins from the unchanged pre-import state; compensating best-effort deletes are not used.
 
 ---
 
@@ -271,7 +271,7 @@ Section delete and reorder use storage transactions so a thrown write cannot lea
 ### `import-execution.ts`
 
 **Path:** `src/core/import-execution.ts`
-**Purpose:** Executes task imports with rollback safety. Creates needed projects/tasks for the import batch and, on the first failure, rolls back tasks/projects created during that run before returning an error result.
+**Purpose:** Executes generic task imports in one storage transaction. Generic transport validation is capped at 10,000 task rows and is not the Markdown vault migration path. Markdown capacity failures are recognized structurally by stable error `code` across separate module instances and propagate to the canonical HTTP 409 mapping; other write failures return a rolled-back import result.
 **Key Exports:**
 
 - `importTasksWithRollback(services, importedTasks): Promise<ImportResult>`

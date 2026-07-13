@@ -336,7 +336,7 @@ describe("MarkdownBackend", () => {
         ceiling: 2,
         projectedRecognizedFiles: 3,
       });
-      expect((error as Error).message).toMatch(/junban storage status.*SQLite/i);
+      expect((error as Error).message).toMatch(/junban storage migrate.*SQLite/i);
       expect(fs.readdirSync(path.join(tmpDir, "inbox")).sort()).toEqual(before);
       expect(limited.getTask("capacity-over")).toHaveLength(0);
       expect(transactionArtifacts(tmpDir)).toEqual([]);

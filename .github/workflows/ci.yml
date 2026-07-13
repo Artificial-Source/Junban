@@ -85,8 +85,8 @@ jobs:
           retention-days: 7
 
   performance:
-    name: Playwright Performance Budgets
-    runs-on: ubuntu-latest
+    name: Browser & Markdown Storage Performance Budgets
+    runs-on: ubuntu-22.04
     needs: check
     permissions:
       contents: read
@@ -100,8 +100,20 @@ jobs:
           node-version: 22.22.2
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Measure Markdown transaction amplification
+        timeout-minutes: 20
+        run: |
+          mkdir -p performance-results
+          pnpm measure:markdown-transactions 2>&1 | tee performance-results/markdown-transactions.txt
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:perf
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: markdown-transaction-performance
+          path: performance-results/markdown-transactions.txt
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:

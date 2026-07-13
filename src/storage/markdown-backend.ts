@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { StorageError } from "../core/errors.js";
@@ -30,9 +31,16 @@ import type {
 import * as taskOps from "./markdown/task-ops.js";
 import * as projectOps from "./markdown/project-ops.js";
 import * as metadataOps from "./markdown/metadata-ops.js";
-import { prepareMarkdownStorage } from "./markdown/private-persistence.js";
+import {
+  prepareMarkdownStorage,
+  validateMarkdownStorageReadOnly,
+} from "./markdown/private-persistence.js";
 import { legacyTaskFilename, slugify } from "./markdown-utils.js";
-import { canonicalizeMarkdownVaultPath, type MarkdownVaultPath } from "./markdown/vault-path.js";
+import {
+  canonicalizeMarkdownVaultPath,
+  validateMarkdownVaultPath,
+  type MarkdownVaultPath,
+} from "./markdown/vault-path.js";
 import {
   beginMarkdownTransaction,
   commitMarkdownTransaction,
@@ -48,6 +56,7 @@ import {
   markdownCapacityInfo,
   type MarkdownVaultCapacityInfo,
 } from "./markdown/capacity.js";
+import type { StorageMigrationSnapshot } from "./migration-snapshot.js";
 import {
   loadTags,
   loadProjects,
@@ -142,9 +151,11 @@ function loadMarkdownIndexes(
   transaction?: MarkdownTransaction,
   previousGeneration?: MarkdownGenerationCache,
   onRefreshMetrics?: (metrics: MarkdownRefreshMetrics) => void,
+  readOnly = false,
 ): MarkdownIndexes {
   const idx = createMarkdownIndexes(vaultPath, privateFiles, transaction, previousGeneration);
-  prepareMarkdownStorage(idx);
+  if (readOnly) validateMarkdownStorageReadOnly(idx);
+  else prepareMarkdownStorage(idx);
   loadTags(idx);
   loadProjects(idx);
   loadTasks(idx);
@@ -183,6 +194,8 @@ export type MarkdownBackendOptions = {
   caseInsensitivePaths?: boolean;
   /** Internal regression-test override. It may only lower the supported production ceiling. */
   recognizedFileCeilingForTests?: number;
+  /** Dedicated migration reader: never recovers, creates, repairs, migrates, or writes source paths. */
+  readOnly?: boolean;
 };
 
 export type { MarkdownRefreshMetrics } from "./markdown/types.js";
@@ -223,7 +236,36 @@ export class MarkdownBackend implements IStorage {
   initialize(): void {
     const current = this._idx;
     const { privateFiles } = current;
-    logger.info("Initializing markdown backend", { basePath: current.basePath });
+    if (!this.options.readOnly) {
+      logger.info("Initializing markdown backend", { basePath: current.basePath });
+    }
+
+    if (this.options.readOnly) {
+      if (!current.vaultPath.rootIdentity) {
+        throw new StorageError(
+          `read Markdown migration source ${current.basePath}: vault does not exist`,
+        );
+      }
+      try {
+        const validatedVaultPath = validateMarkdownVaultPath(current.vaultPath);
+        this._idx = loadMarkdownIndexes(
+          validatedVaultPath,
+          privateFiles,
+          undefined,
+          current.generationCache,
+          this.options.onRefreshMetrics,
+          true,
+        );
+        this.poisonError = undefined;
+      } catch (err) {
+        throw new StorageError(
+          `read Markdown migration source ${current.basePath} without modification`,
+          err instanceof Error ? err : undefined,
+        );
+      }
+      return;
+    }
+
     const recoveredVaultPath = recoverMarkdownTransactions(current.vaultPath, privateFiles);
 
     // Existing shared Windows vaults remain readable, but Node cannot reproduce
@@ -310,6 +352,59 @@ export class MarkdownBackend implements IStorage {
   preflightRecognizedFileCapacity(additionalFiles: number): void {
     const recognizedFiles = this.activeRecognizedFiles ?? this.idx.generationCache.files.size;
     assertMarkdownCapacity(recognizedFiles, this.recognizedFileCeiling, additionalFiles);
+  }
+
+  /**
+   * Full migration-only snapshot. This intentionally bypasses list methods that
+   * need an owner key (comments, activities, permissions) but does not expose
+   * mutable index objects.
+   */
+  createMigrationSnapshot(): StorageMigrationSnapshot {
+    const idx = this.idx;
+    const chatMessages: ChatMessageRow[] = [];
+    const emptyChatSessions: string[] = [];
+    for (const [sessionId, messages] of idx.chatMessages) {
+      if (messages.length === 0) emptyChatSessions.push(sessionId);
+      else chatMessages.push(...messages.map((message) => ({ ...message })));
+    }
+
+    return {
+      tasks: taskOps.listTasks(idx).map((row) => ({ ...row })),
+      projects: Array.from(idx.projectIndex.values(), (entry) => ({ ...entry.row })),
+      tags: Array.from(idx.tagIndex.values(), (row) => ({ ...row })),
+      taskTags: Array.from(idx.taskTagIndex.entries()).flatMap(([taskId, tagIds]) =>
+        Array.from(tagIds, (tagId) => ({ taskId, tagId })),
+      ),
+      pluginSettings: Array.from(idx.pluginSettingsMap.values(), (row) => ({ ...row })),
+      appSettings: Array.from(idx.appSettings.values(), (row) => ({ ...row })),
+      chatMessages,
+      pluginPermissions: Array.from(idx.pluginPermissions, ([pluginId, permissions]) => ({
+        pluginId,
+        permissions: [...permissions],
+      })),
+      templates: Array.from(idx.templateIndex.values(), (row) => ({ ...row })),
+      sections: Array.from(idx.sectionIndex.values(), (row) => ({ ...row })),
+      taskComments: Array.from(idx.taskCommentIndex.values()).flatMap((rows) =>
+        rows.map((row) => ({ ...row })),
+      ),
+      taskActivity: Array.from(idx.taskActivityIndex.values()).flatMap((rows) =>
+        rows.map((row) => ({ ...row })),
+      ),
+      taskRelations: idx.taskRelationList.map((row) => ({ ...row })),
+      dailyStats: Array.from(idx.dailyStatIndex.values(), (row) => ({ ...row })),
+      aiMemories: Array.from(idx.aiMemoryIndex.values(), (row) => ({ ...row })),
+      emptyChatSessions,
+    };
+  }
+
+  /** Hash recognized source bytes and relative ownership, not filesystem timestamps. */
+  getRecognizedContentChecksum(): string {
+    const entries = Array.from(this.idx.generationCache.files, ([filePath, entry]) => ({
+      path: path.relative(this.idx.basePath, filePath).split(path.sep).join("/"),
+      kind: entry.kind,
+      sha256: entry.sha256,
+    })).sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
+    return createHash("sha256").update(JSON.stringify(entries)).digest("hex");
   }
 
   // ── Tasks ──
@@ -681,6 +776,10 @@ export class MarkdownBackend implements IStorage {
     operation: () => T,
     projectedFileGrowth: number | ((idx: MarkdownIndexes) => number) = 0,
   ): T {
+    if (this.options.readOnly) {
+      throw new StorageError("write read-only Markdown migration source");
+    }
+
     const reserveProjectedFiles = (): void => {
       const additionalFiles =
         typeof projectedFileGrowth === "function"

@@ -197,18 +197,11 @@ function collectKnownFiles(
   }
 }
 
-/**
- * Validate every recognized existing path before repairing any mode. A later
- * failure restores modes already changed by the batch helper, so startup cannot
- * partially lock collaborators out of a vault.
- */
-export function prepareMarkdownStorage(idx: MarkdownIndexes): void {
-  // Root creation is a canonical lock-bound operation, not part of the later
-  // batch mode repair. Keeping it outside that wrapper also preserves the
-  // actionable create-directory error from the filesystem boundary.
-  if (idx.transaction && !idx.transaction.vaultPath.rootIdentity) {
-    ensureMarkdownDirectory(idx, idx.basePath);
-  }
+/** Enumerate every recognized path subject to private/read-only validation. */
+function collectMarkdownStoragePathSpecs(idx: MarkdownIndexes): {
+  specs: PrivatePathSpec[];
+  requiredDirectories: string[];
+} {
   const specs: PrivatePathSpec[] = [{ path: idx.basePath, type: "directory", allowMissing: true }];
 
   for (const fileName of ROOT_METADATA_FILES) {
@@ -244,6 +237,32 @@ export function prepareMarkdownStorage(idx: MarkdownIndexes): void {
     }
   }
 
+  return {
+    specs,
+    requiredDirectories: [idx.basePath, inboxPath, projectsPath, pluginsPath, chatPath],
+  };
+}
+
+/** Validate recognized source paths without creating files or changing permissions. */
+export function validateMarkdownStorageReadOnly(idx: MarkdownIndexes): void {
+  const { specs } = collectMarkdownStoragePathSpecs(idx);
+  repairPrivatePathsSync(specs, { enforceMode: false });
+}
+
+/**
+ * Validate every recognized existing path before repairing any mode. A later
+ * failure restores modes already changed by the batch helper, so startup cannot
+ * partially lock collaborators out of a vault.
+ */
+export function prepareMarkdownStorage(idx: MarkdownIndexes): void {
+  // Root creation is a canonical lock-bound operation, not part of the later
+  // batch mode repair. Keeping it outside that wrapper also preserves the
+  // actionable create-directory error from the filesystem boundary.
+  if (idx.transaction && !idx.transaction.vaultPath.rootIdentity) {
+    ensureMarkdownDirectory(idx, idx.basePath);
+  }
+  const { specs, requiredDirectories } = collectMarkdownStoragePathSpecs(idx);
+
   if (idx.privateFiles && idx.transaction && !idx.transaction.preparingInitialLoad) {
     for (const spec of specs) {
       const stats = lstatIfPresent(spec.path);
@@ -258,8 +277,7 @@ export function prepareMarkdownStorage(idx: MarkdownIndexes): void {
   repairPrivatePathsSync(specs, {
     enforceMode: idx.privateFiles,
     operation: () => {
-      ensureMarkdownDirectory(idx, idx.basePath);
-      for (const directoryPath of [inboxPath, projectsPath, pluginsPath, chatPath]) {
+      for (const directoryPath of requiredDirectories) {
         ensureMarkdownDirectory(idx, directoryPath);
       }
     },

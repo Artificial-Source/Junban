@@ -1,6 +1,6 @@
 # CLI Module Documentation
 
-The `src/cli/` directory implements the Junban CLI companion tool. It uses Commander.js for command registration and shares the same core services as the UI through the `bootstrap()` function. Release builds also package the CLI as `junban-cli.tgz` for users who want the terminal client without installing the desktop app.
+The `src/cli/` directory implements the Junban CLI companion tool. It uses Commander.js for command registration. Task/status commands share core services through `bootstrap()`; dedicated storage migration and recovery commands deliberately avoid active-storage bootstrap so they can validate explicit paths before opening data. Release builds also package the CLI as `junban-cli.tgz` for users who want the terminal client without installing the desktop app.
 
 ---
 
@@ -11,7 +11,8 @@ The CLI registers commands first, then bootstraps the full application services 
 ```
 CLI Entry (index.ts)
   |-> Commander.js parses argv
-  |-> getServices() bootstraps storage + services when an action runs
+  |-> getServices() bootstraps storage + services only for active-storage actions
+  |-> Storage migration/recovery handlers operate on explicit paths without bootstrap
   |-> Dispatches to command handler
   |-> Handler uses services (taskService, projectService, etc.)
 ```
@@ -38,7 +39,8 @@ CLI Entry (index.ts)
 - `junban done <id>` -- complete a task
 - `junban edit <id>` -- edit a task
 - `junban delete <id>` -- delete a task
-- `junban storage status [--json]` -- report the active backend's current count and ceiling; Markdown output includes the lossless backup/export/SQLite migration procedure
+- `junban storage status [--json]` -- report the active backend's current count and ceiling; Markdown output points only to the dedicated migration command
+- `junban storage migrate --source <vault> (--destination <new.db> | --profile <daily|dev>) [--dry-run] [--json]` -- read an explicit Markdown source without modification and migrate every representable record to absent/new SQLite
 - `junban recovery list [--db <path>] [--json]` -- list retained SQLite migration snapshots plus any restore marker, ownership lock, and live/stale connection leases without bootstrapping application storage
 - `junban recovery restore <backup> [--db <path>] [--json]` -- explicitly restore one operator-selected snapshot through the locked, durable main/WAL/SHM protocol
 
@@ -52,9 +54,13 @@ Windows uses Node-supported path checks but inherits filesystem ACLs from the ch
 
 ## Storage capacity diagnostics
 
-`junban storage status` bootstraps the selected backend and reports its path and current size. Markdown output reports total recognized Junban files, the recognized task-file subset, the 15,000-file supported ceiling, remaining capacity, over-limit state, and the backup/export/SQLite migration procedure. `--json` emits the same fields for diagnostics tooling. SQLite reports its task count and `ceiling: null`/`uncapped: true`.
+`junban storage status` bootstraps the selected backend and reports its path and current size. Markdown output reports total recognized Junban files, the recognized task-file subset, the 15,000-file supported ceiling, remaining capacity, over-limit state, and the dedicated `junban storage migrate` command. `--json` emits the same fields for diagnostics tooling. SQLite reports its task count and `ceiling: null`/`uncapped: true`.
 
-An over-limit Markdown vault still bootstraps for reads and Settings > Data export, so this command remains available. It does not mutate records or attempt an automatic conversion. Back up the complete vault, export JSON while Markdown mode is active, select a new SQLite `DB_PATH`, import, verify counts and representative records, and retain the backup. Repository invocation is `pnpm cli storage status`; installed packages use `junban storage status`.
+Do not route vault conversion through Settings JSON import/export: generic import is capped at 10,000 tasks and omits storage categories. `storage migrate` does not bootstrap active storage. It requires an explicit source plus either an explicit absent/new SQLite path or an explicit `daily`/`dev` destination profile. It uses an uncapped read-only Markdown loader, a private sibling temp database, one copy transaction, full inventory/checksum/integrity/foreign-key validation, a final source-stability read, and atomic no-replace publication. Existing destination main/WAL/SHM files are refused; `--dry-run` creates none. `--json` emits the same source/destination counts, checksums, validation outcomes, synthesized metadata, and exact non-record boundaries as human output.
+
+Migrated categories are tasks/subtasks/recurrence identity, projects and hierarchy, tags and joins, sections, app and plugin settings, plugin permissions, chat messages and titles, templates, comments, activity history, dependencies, daily statistics, AI memories, and AI configuration stored in app settings. Existing IDs/timestamps are retained. Markdown messages with no numeric ID receive deterministic unused SQLite IDs; permission values receive a migration timestamp because Markdown has no permission timestamp. Empty chat documents have no standalone SQLite session row and are counted. Attachments, `.git`, unrecognized files, Markdown recovery/path layout, and filesystem metadata remain only in the unchanged source vault.
+
+Repository invocation is `pnpm cli -- storage migrate ...`; installed packages use `junban storage migrate ...`. Stop other writers and back up the complete vault first. `junban storage status` remains diagnostic only.
 
 ## SQLite recovery commands
 

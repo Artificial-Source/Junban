@@ -12,13 +12,14 @@ import type { MarkdownIndexes } from "./types.js";
  */
 export const MARKDOWN_RECOGNIZED_FILE_CEILING = 15_000;
 
-export const MARKDOWN_CAPACITY_STATUS_COMMAND = "junban storage status";
+export const MARKDOWN_CAPACITY_MIGRATION_COMMAND =
+  "junban storage migrate --source <vault> --destination <new-sqlite-path>";
 
 export const MARKDOWN_CAPACITY_MIGRATION_PROCEDURE = [
   "Stop other Junban processes and copy the entire Markdown vault to a separate backup location.",
-  "While still in Markdown mode, open Settings > Data and export Junban JSON; over-limit vault reads and exports remain enabled.",
-  "Keep the vault backup and exported JSON, set STORAGE_MODE=sqlite and DB_PATH to a new database path, then restart Junban.",
-  "Import the exported JSON in Settings > Data, verify task/project/tag counts and representative records, and retain the backup until verification is complete.",
+  `Preview the uncapped full-record migration with: ${MARKDOWN_CAPACITY_MIGRATION_COMMAND} --dry-run`,
+  `Migrate to an absent destination with: ${MARKDOWN_CAPACITY_MIGRATION_COMMAND}`,
+  "Start Junban with STORAGE_MODE=sqlite and DB_PATH set to the published destination; retain the source backup until verification is complete.",
 ] as const;
 
 export interface MarkdownVaultCapacityInfo {
@@ -28,7 +29,7 @@ export interface MarkdownVaultCapacityInfo {
   remainingFiles: number;
   overLimit: boolean;
   mutationsAllowed: boolean;
-  statusCommand: typeof MARKDOWN_CAPACITY_STATUS_COMMAND;
+  migrationCommand: typeof MARKDOWN_CAPACITY_MIGRATION_COMMAND;
   migrationProcedure: readonly string[];
 }
 
@@ -68,7 +69,7 @@ export function markdownCapacityInfo(
     remainingFiles: Math.max(0, ceiling - recognizedFiles),
     overLimit,
     mutationsAllowed: !overLimit,
-    statusCommand: MARKDOWN_CAPACITY_STATUS_COMMAND,
+    migrationCommand: MARKDOWN_CAPACITY_MIGRATION_COMMAND,
     migrationProcedure: MARKDOWN_CAPACITY_MIGRATION_PROCEDURE,
   };
 }

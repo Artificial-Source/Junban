@@ -10,7 +10,9 @@ import {
   MARKDOWN_VAULT_CAPACITY_ERROR_CODE,
   MarkdownVaultCapacityError,
 } from "../../src/core/errors.js";
+import { operationErrorEnvelope } from "../../src/api/operation-error.js";
 import { EventBus } from "../../src/core/event-bus.js";
+import { SeparateMarkdownCapacityError } from "../fixtures/separate-capacity-error.js";
 
 const temporaryPaths: string[] = [];
 
@@ -93,6 +95,32 @@ describe("importTasksWithRollback", () => {
     expect(storage.listTasks()).toEqual([]);
     expect(fs.readdirSync(path.join(vault, "inbox"))).toEqual([]);
     expect(created).not.toHaveBeenCalled();
+  });
+
+  it("recognizes a separate-module capacity failure structurally and preserves canonical 409", async () => {
+    const separateModuleError = new SeparateMarkdownCapacityError("separate module capacity");
+    expect(separateModuleError).not.toBeInstanceOf(MarkdownVaultCapacityError);
+    const storage = {
+      runInTransaction: () => {
+        throw separateModuleError;
+      },
+    } as never;
+
+    let thrown: unknown;
+    try {
+      await importTasksWithRollback({ storage }, [makeImportedTask()]);
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(thrown).toBe(separateModuleError);
+    expect(operationErrorEnvelope(thrown)).toEqual({
+      status: 409,
+      body: {
+        error: "separate module capacity",
+        code: MARKDOWN_VAULT_CAPACITY_ERROR_CODE,
+      },
+    });
   });
 
   it("rolls back all rows and emits no success events when a later write fails", async () => {

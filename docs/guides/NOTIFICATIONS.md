@@ -29,12 +29,12 @@ On Windows, install Junban before relying on native notifications. Development o
 ## Durable owner workflow
 
 - One client acquires a fixed 90-second global lease and renews it every 30 seconds.
-- Startup, native heartbeat, visible/online resume, and a fallback interval request a bounded due claim. Duplicate signals coalesce and never overlap one client's checks.
+- Startup, native heartbeat, visible/online resume, and a fallback interval request a bounded due claim. Duplicate signals coalesce and never overlap one client's checks. If a request loses its response after commit, the valid owner retry receives its still-active claimed rows first without another attempt increment, even when the retry carries a new transport idempotency key.
 - A lost or locally expired lease stops new claims. Unmount releases best effort, but backend expiry is authoritative after crashes, sleep, network loss, or abrupt process termination.
 - Each mutation carries a stable identity for that logical action through fetch and packaged direct-service adapters.
 - Before a channel runs, the worker fetches the current task and rejects an edited, cleared, completed, cancelled, deleted, or otherwise stale occurrence through the backend failure transition. Backend completion conditionally clears only the still-matching reminder timestamp.
 - Channel exceptions use backend bounded exponential retry. Permission denial or capability unavailability uses enabled fallbacks instead. Diagnostics contain runtime/status categories and counts, never task titles or reminder identifiers.
-- Normal retries and concurrent clients cannot reclaim a live claim. As with any OS/browser notification API, an abrupt process crash after the external channel accepts a banner but before Junban persists the delivered acknowledgement leaves a narrow at-least-once recovery window; the external channel and local database do not share a transaction.
+- Normal retries and concurrent clients cannot reclaim a live claim. Cancelled exact task/time rows can be reset to pending when that same intent is restored; delivered exact rows remain terminal and prevent redelivery. Terminal rows not needed for current intent are audit-only and are retained for at most 90 days, newest-first within 2,000 rows and 2 MiB; active and current-intent rows are exempt from compaction. As with any OS/browser notification API, an abrupt process crash after the external channel accepts a banner but before Junban persists the delivered acknowledgement leaves a narrow at-least-once recovery window; the external channel and local database do not share a transaction.
 
 ## User controls
 

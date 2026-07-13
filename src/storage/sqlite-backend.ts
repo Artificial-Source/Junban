@@ -1,4 +1,4 @@
-import { and, eq, lte, ne } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, lte, ne, sql } from "drizzle-orm";
 import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core";
 import * as schema from "../db/schema.js";
 import { createQueries } from "../db/queries.js";
@@ -38,6 +38,12 @@ import {
   reminderOccurrenceId,
   sanitizeReminderError,
 } from "./interface.js";
+import {
+  REMINDER_TERMINAL_AUDIT_MAX_BYTES,
+  REMINDER_TERMINAL_AUDIT_MAX_ROWS,
+  REMINDER_TERMINAL_AUDIT_RETENTION_MS,
+  selectReminderOccurrenceCompaction,
+} from "./reminder-retention.js";
 
 /**
  * Re-types createQueries() using IStorage row types so all per-method casts
@@ -261,6 +267,79 @@ export class SQLiteBackend implements IStorage {
     return this.db.transaction((tx) => operation(tx as ReminderDatabase));
   }
 
+  private compactReminderOccurrencesInDatabase(
+    database: ReminderDatabase,
+    now: string,
+    knownTasks?: ReadonlyMap<string, TaskRow>,
+  ): number {
+    const terminalStatuses: ReminderOccurrenceRow["status"][] = ["delivered", "cancelled"];
+    const summary = database
+      .select({
+        count: sql<number>`count(*)`,
+        oldest: sql<string | null>`min(${schema.reminderOccurrences.updatedAt})`,
+        bytes: sql<number>`coalesce(sum(
+          128 +
+          length(cast(${schema.reminderOccurrences.id} as blob)) +
+          length(cast(${schema.reminderOccurrences.taskId} as blob)) +
+          length(cast(${schema.reminderOccurrences.scheduledAt} as blob)) +
+          length(cast(${schema.reminderOccurrences.status} as blob)) +
+          coalesce(length(cast(${schema.reminderOccurrences.claimOwner} as blob)), 0) +
+          coalesce(length(cast(${schema.reminderOccurrences.claimExpiresAt} as blob)), 0) +
+          length(cast(${schema.reminderOccurrences.nextAttemptAt} as blob)) +
+          coalesce(length(cast(${schema.reminderOccurrences.deliveredAt} as blob)), 0) +
+          coalesce(length(cast(${schema.reminderOccurrences.deliveredChannel} as blob)), 0) +
+          coalesce(length(cast(${schema.reminderOccurrences.lastError} as blob)), 0) +
+          length(cast(${schema.reminderOccurrences.createdAt} as blob)) +
+          length(cast(${schema.reminderOccurrences.updatedAt} as blob))
+        ), 0)`,
+      })
+      .from(schema.reminderOccurrences)
+      .where(inArray(schema.reminderOccurrences.status, terminalStatuses))
+      .get();
+    const cutoff = new Date(Date.parse(now) - REMINDER_TERMINAL_AUDIT_RETENTION_MS).toISOString();
+    if (
+      Number(summary?.count ?? 0) <= REMINDER_TERMINAL_AUDIT_MAX_ROWS &&
+      Number(summary?.bytes ?? 0) <= REMINDER_TERMINAL_AUDIT_MAX_BYTES &&
+      (!summary?.oldest || summary.oldest >= cutoff)
+    ) {
+      return 0;
+    }
+
+    // Hydrate terminal rows only when the indexed aggregate says a policy boundary was crossed.
+    const terminal = database
+      .select()
+      .from(schema.reminderOccurrences)
+      .where(inArray(schema.reminderOccurrences.status, terminalStatuses))
+      .orderBy(desc(schema.reminderOccurrences.updatedAt), desc(schema.reminderOccurrences.id))
+      .all() as ReminderOccurrenceRow[];
+    const tasks =
+      knownTasks ??
+      new Map(
+        (database.select().from(schema.tasks).all() as TaskRow[]).map((task) => [task.id, task]),
+      );
+    const protectedIds = new Set<string>();
+    for (const task of tasks.values()) {
+      const scheduledAt = normalizedTaskReminder(task);
+      if (scheduledAt) protectedIds.add(reminderOccurrenceId(task.id, scheduledAt));
+    }
+    const removable = selectReminderOccurrenceCompaction(terminal, protectedIds, now);
+    let compacted = 0;
+    for (const id of removable) {
+      compacted += this.mutationChanges(
+        database
+          .delete(schema.reminderOccurrences)
+          .where(
+            and(
+              eq(schema.reminderOccurrences.id, id),
+              inArray(schema.reminderOccurrences.status, terminalStatuses),
+            ),
+          )
+          .run(),
+      );
+    }
+    return compacted;
+  }
+
   private reconcileReminderOccurrencesInDatabase(
     database: ReminderDatabase,
     nowInput: string,
@@ -268,12 +347,16 @@ export class SQLiteBackend implements IStorage {
     const now = normalizeReminderTimestamp(nowInput);
     const tasks = database.select().from(schema.tasks).all() as TaskRow[];
     const tasksById = new Map(tasks.map((task) => [task.id, task]));
+    // Delivered history is terminal and irrelevant to ordinary reconciliation. Cancelled history
+    // is bounded by compaction and is included so an exact task intent can be reactivated.
     const occurrences = database
       .select()
       .from(schema.reminderOccurrences)
+      .where(inArray(schema.reminderOccurrences.status, ["pending", "claimed", "cancelled"]))
       .all() as ReminderOccurrenceRow[];
     const occurrencesById = new Map(occurrences.map((occurrence) => [occurrence.id, occurrence]));
     let materialized = 0;
+    let reactivated = 0;
     let cancelled = 0;
     let releasedClaims = 0;
 
@@ -312,6 +395,46 @@ export class SQLiteBackend implements IStorage {
               updatedAt: now,
             });
           }
+        }
+        continue;
+      }
+
+      if (occurrence.status === "cancelled") {
+        const result = database
+          .update(schema.reminderOccurrences)
+          .set({
+            status: "pending",
+            claimOwner: null,
+            claimExpiresAt: null,
+            attempts: 0,
+            nextAttemptAt: occurrence.scheduledAt,
+            deliveredAt: null,
+            deliveredChannel: null,
+            lastError: null,
+            updatedAt: now,
+          })
+          .where(
+            and(
+              eq(schema.reminderOccurrences.id, occurrence.id),
+              eq(schema.reminderOccurrences.status, "cancelled"),
+            ),
+          )
+          .run();
+        const changed = this.mutationChanges(result);
+        reactivated += changed;
+        if (changed > 0) {
+          occurrencesById.set(occurrence.id, {
+            ...occurrence,
+            status: "pending",
+            claimOwner: null,
+            claimExpiresAt: null,
+            attempts: 0,
+            nextAttemptAt: occurrence.scheduledAt,
+            deliveredAt: null,
+            deliveredChannel: null,
+            lastError: null,
+            updatedAt: now,
+          });
         }
         continue;
       }
@@ -383,11 +506,14 @@ export class SQLiteBackend implements IStorage {
       if (changed > 0) occurrencesById.set(id, occurrence);
     }
 
+    const compacted = this.compactReminderOccurrencesInDatabase(database, now, tasksById);
     return {
-      changes: materialized + cancelled + releasedClaims,
+      changes: materialized + reactivated + cancelled + releasedClaims + compacted,
       materialized,
+      reactivated,
       cancelled,
       releasedClaims,
+      compacted,
     };
   }
 
@@ -526,6 +652,26 @@ export class SQLiteBackend implements IStorage {
       }
       const reconciled = this.reconcileReminderOccurrencesInDatabase(database, now);
 
+      // Recover a committed batch whose response was lost before claiming anything new. The
+      // owner/expiry index keeps this bounded lookup independent of terminal audit history.
+      const recovered = database
+        .select()
+        .from(schema.reminderOccurrences)
+        .where(
+          and(
+            eq(schema.reminderOccurrences.status, "claimed"),
+            eq(schema.reminderOccurrences.claimOwner, ownerId),
+            gt(schema.reminderOccurrences.claimExpiresAt, now),
+          ),
+        )
+        .orderBy(
+          schema.reminderOccurrences.nextAttemptAt,
+          schema.reminderOccurrences.scheduledAt,
+          schema.reminderOccurrences.id,
+        )
+        .limit(limit)
+        .all() as ReminderOccurrenceRow[];
+
       const candidates = database
         .select()
         .from(schema.reminderOccurrences)
@@ -541,7 +687,7 @@ export class SQLiteBackend implements IStorage {
           schema.reminderOccurrences.scheduledAt,
           schema.reminderOccurrences.id,
         )
-        .limit(limit)
+        .limit(limit - recovered.length)
         .all() as ReminderOccurrenceRow[];
 
       const claimed: ReminderOccurrenceRow[] = [];
@@ -578,7 +724,7 @@ export class SQLiteBackend implements IStorage {
       }
       return {
         changes: reconciled.changes + claimChanges,
-        occurrences: claimed.map(cloneOccurrence),
+        occurrences: [...recovered, ...claimed].map(cloneOccurrence),
       };
     });
   }
@@ -661,8 +807,9 @@ export class SQLiteBackend implements IStorage {
         }
       }
 
+      const compacted = this.compactReminderOccurrencesInDatabase(database, deliveredAt);
       return {
-        changes: occurrenceChanges + taskChanges,
+        changes: occurrenceChanges + taskChanges + compacted,
         occurrence: cloneOccurrence(delivered),
       };
     });
@@ -740,8 +887,10 @@ export class SQLiteBackend implements IStorage {
           ),
         )
         .run();
-      const changes = this.mutationChanges(result);
-      return { changes, occurrence: changes > 0 ? cloneOccurrence(next) : null };
+      const occurrenceChanges = this.mutationChanges(result);
+      if (occurrenceChanges < 1) return { changes: 0, occurrence: null };
+      const compacted = this.compactReminderOccurrencesInDatabase(database, failedAt);
+      return { changes: occurrenceChanges + compacted, occurrence: cloneOccurrence(next) };
     });
   }
 

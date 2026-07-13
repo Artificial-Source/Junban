@@ -16,7 +16,8 @@ import {
   sanitizeReminderError,
 } from "../interface.js";
 import type { MarkdownIndexes, TaskRow } from "./types.js";
-import { persistReminders } from "./persistence.js";
+import { selectReminderOccurrenceCompaction } from "../reminder-retention.js";
+import { persistReminderLease, persistReminders } from "./persistence.js";
 import { rewriteTaskFile } from "./task-ops.js";
 
 function cloneOccurrence(row: ReminderOccurrenceRow): ReminderOccurrenceRow {
@@ -66,7 +67,7 @@ export function acquireReminderDeliveryLease(
         createdAt: now,
         updatedAt: now,
       };
-  persistReminders(idx);
+  persistReminderLease(idx);
   return { changes: 1, lease: { ...idx.reminderDeliveryLease } };
 }
 
@@ -85,7 +86,7 @@ export function renewReminderDeliveryLease(
     return { changes: 0, lease: current ? { ...current } : null };
   }
   idx.reminderDeliveryLease = { ...current, expiresAt, updatedAt: now };
-  persistReminders(idx);
+  persistReminderLease(idx);
   return { changes: 1, lease: { ...idx.reminderDeliveryLease } };
 }
 
@@ -98,8 +99,27 @@ export function releaseReminderDeliveryLease(
     return { changes: 0 };
   }
   idx.reminderDeliveryLease = null;
-  persistReminders(idx);
+  persistReminderLease(idx);
   return { changes: 1 };
+}
+
+function currentReminderOccurrenceIds(idx: MarkdownIndexes): Set<string> {
+  const current = new Set<string>();
+  for (const entry of idx.taskIndex.values()) {
+    const scheduledAt = normalizedTaskReminder(entry.row);
+    if (scheduledAt) current.add(reminderOccurrenceId(entry.row.id, scheduledAt));
+  }
+  return current;
+}
+
+function compactReminderOccurrences(idx: MarkdownIndexes, now: string): number {
+  const removable = selectReminderOccurrenceCompaction(
+    idx.reminderOccurrenceIndex.values(),
+    currentReminderOccurrenceIds(idx),
+    now,
+  );
+  for (const id of removable) idx.reminderOccurrenceIndex.delete(id);
+  return removable.size;
 }
 
 export function reconcileReminderOccurrences(
@@ -108,6 +128,7 @@ export function reconcileReminderOccurrences(
 ): ReminderReconcileResult {
   const now = normalizeReminderTimestamp(nowInput);
   let materialized = 0;
+  let reactivated = 0;
   let cancelled = 0;
   let releasedClaims = 0;
 
@@ -127,6 +148,22 @@ export function reconcileReminderOccurrences(
         });
         cancelled += 1;
       }
+      continue;
+    }
+    if (occurrence.status === "cancelled") {
+      idx.reminderOccurrenceIndex.set(id, {
+        ...occurrence,
+        status: "pending",
+        claimOwner: null,
+        claimExpiresAt: null,
+        attempts: 0,
+        nextAttemptAt: occurrence.scheduledAt,
+        deliveredAt: null,
+        deliveredChannel: null,
+        lastError: null,
+        updatedAt: now,
+      });
+      reactivated += 1;
       continue;
     }
     if (
@@ -169,9 +206,10 @@ export function reconcileReminderOccurrences(
     materialized += 1;
   }
 
-  const changes = materialized + cancelled + releasedClaims;
+  const compacted = compactReminderOccurrences(idx, now);
+  const changes = materialized + reactivated + cancelled + releasedClaims + compacted;
   if (changes > 0) persistReminders(idx);
-  return { changes, materialized, cancelled, releasedClaims };
+  return { changes, materialized, reactivated, cancelled, releasedClaims, compacted };
 }
 
 export function claimDueReminderOccurrences(
@@ -194,6 +232,25 @@ export function claimDueReminderOccurrences(
   }
   const reconciled = reconcileReminderOccurrences(idx, now);
 
+  // A caller may have lost the response after its claim transaction committed. Return the same
+  // owner's unexpired rows first without extending them or incrementing attempts.
+  const recovered = Array.from(idx.reminderOccurrenceIndex.values())
+    .filter(
+      (occurrence) =>
+        occurrence.status === "claimed" &&
+        occurrence.claimOwner === ownerId &&
+        occurrence.claimExpiresAt !== null &&
+        occurrence.claimExpiresAt > now,
+    )
+    .sort(
+      (left, right) =>
+        left.nextAttemptAt.localeCompare(right.nextAttemptAt) ||
+        left.scheduledAt.localeCompare(right.scheduledAt) ||
+        left.id.localeCompare(right.id),
+    )
+    .slice(0, limit)
+    .map(cloneOccurrence);
+
   const candidates = Array.from(idx.reminderOccurrenceIndex.values())
     .filter(
       (occurrence) =>
@@ -207,7 +264,7 @@ export function claimDueReminderOccurrences(
         left.scheduledAt.localeCompare(right.scheduledAt) ||
         left.id.localeCompare(right.id),
     )
-    .slice(0, limit);
+    .slice(0, limit - recovered.length);
 
   const claimed = candidates.map((occurrence) => {
     const next: ReminderOccurrenceRow = {
@@ -222,7 +279,10 @@ export function claimDueReminderOccurrences(
     return cloneOccurrence(next);
   });
   if (claimed.length > 0) persistReminders(idx);
-  return { changes: reconciled.changes + claimed.length, occurrences: claimed };
+  return {
+    changes: reconciled.changes + claimed.length,
+    occurrences: [...recovered, ...claimed],
+  };
 }
 
 export function completeReminderOccurrence(
@@ -276,12 +336,13 @@ export function completeReminderOccurrence(
       taskChanges = 1;
     }
   }
+  const compacted = compactReminderOccurrences(idx, deliveredAt);
   persistReminders(idx);
   if (taskChanges > 0) {
     // The task row and occurrence aggregate are committed by one outer vault journal.
     rewriteTaskFile(idx, current.taskId);
   }
-  return { changes: 1 + taskChanges, occurrence: cloneOccurrence(delivered) };
+  return { changes: 1 + taskChanges + compacted, occurrence: cloneOccurrence(delivered) };
 }
 
 export function failReminderOccurrence(
@@ -336,8 +397,9 @@ export function failReminderOccurrence(
         updatedAt: failedAt,
       };
   idx.reminderOccurrenceIndex.set(occurrenceId, next);
+  const compacted = compactReminderOccurrences(idx, failedAt);
   persistReminders(idx);
-  return { changes: 1, occurrence: cloneOccurrence(next) };
+  return { changes: 1 + compacted, occurrence: cloneOccurrence(next) };
 }
 
 export function getReminderDeliveryDiagnostics(

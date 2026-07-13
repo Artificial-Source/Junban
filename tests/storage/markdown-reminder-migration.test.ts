@@ -9,6 +9,7 @@ import { MarkdownBackend } from "../../src/storage/markdown-backend.js";
 import { migrateMarkdownToSqlite } from "../../src/storage/markdown-to-sqlite-migration.js";
 import { SQLiteBackend } from "../../src/storage/sqlite-backend.js";
 import type { TaskRow } from "../../src/storage/interface.js";
+import { MARKDOWN_REMINDER_AGGREGATE_MAX_BYTES } from "../../src/storage/reminder-retention.js";
 
 const cleanupPaths: string[] = [];
 afterEach(() => {
@@ -44,7 +45,82 @@ function task(): TaskRow {
   };
 }
 
-describe("Markdown reminder aggregate migration and recovery", () => {
+describe("Markdown reminder aggregate migration and recovery", { timeout: 30_000 }, () => {
+  it("renews the constant-size lease without rewriting occurrence history", () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "junban-reminder-lease-split-"));
+    cleanupPaths.push(directory);
+    const metrics: Array<{ entries: number; payloadBytes: number; stateBytes: number }> = [];
+    const markdown = new MarkdownBackend(directory, true, {
+      onTransactionMetrics: (sample) => metrics.push(sample),
+    });
+    markdown.initialize();
+    markdown.insertTask(task());
+    markdown.reconcileReminderOccurrences("2026-07-13T10:01:00.000Z");
+    markdown.acquireReminderDeliveryLease(
+      "renewing-owner",
+      "2026-07-13T10:01:00.000Z",
+      "2026-07-13T10:02:30.000Z",
+    );
+
+    const historyPath = path.join(directory, "_reminders.yaml");
+    const leasePath = path.join(directory, "_reminder_lease.yaml");
+    const historyBefore = fs.readFileSync(historyPath);
+    metrics.length = 0;
+    markdown.renewReminderDeliveryLease(
+      "renewing-owner",
+      "2026-07-13T10:01:30.000Z",
+      "2026-07-13T10:03:00.000Z",
+    );
+
+    expect(fs.readFileSync(historyPath)).toEqual(historyBefore);
+    expect(fs.readFileSync(historyPath, "utf8")).toContain("version: 2");
+    expect(fs.readFileSync(historyPath, "utf8")).not.toContain("lease:");
+    expect(fs.readFileSync(leasePath, "utf8")).toContain("version: 1");
+    expect(metrics.at(-1)?.payloadBytes).toBeLessThan(historyBefore.byteLength);
+
+    const reloaded = new MarkdownBackend(directory);
+    reloaded.initialize();
+    expect(reloaded.getReminderDeliveryDiagnostics("2026-07-13T10:01:30.000Z").lease).toMatchObject(
+      {
+        ownerId: "renewing-owner",
+        expiresAt: "2026-07-13T10:03:00.000Z",
+      },
+    );
+  });
+
+  it("atomically splits a legacy aggregate lease on its next renewal", () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "junban-reminder-lease-legacy-"));
+    cleanupPaths.push(directory);
+    fs.writeFileSync(
+      path.join(directory, "_reminders.yaml"),
+      JSON.stringify({
+        version: 1,
+        lease: {
+          scope: "global",
+          ownerId: "legacy-owner",
+          expiresAt: "2026-07-13T10:02:30.000Z",
+          createdAt: "2026-07-13T10:01:00.000Z",
+          updatedAt: "2026-07-13T10:01:00.000Z",
+        },
+        occurrences: [],
+      }),
+      { mode: 0o600 },
+    );
+
+    const markdown = new MarkdownBackend(directory);
+    markdown.initialize();
+    markdown.renewReminderDeliveryLease(
+      "legacy-owner",
+      "2026-07-13T10:01:30.000Z",
+      "2026-07-13T10:03:00.000Z",
+    );
+
+    expect(fs.existsSync(path.join(directory, "_reminders.yaml"))).toBe(false);
+    expect(fs.readFileSync(path.join(directory, "_reminder_lease.yaml"), "utf8")).toContain(
+      "legacy-owner",
+    );
+  });
+
   it("migrates occurrence and live lease state to SQLite with full fidelity", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "junban-reminder-migration-"));
     cleanupPaths.push(directory);
@@ -82,6 +158,10 @@ describe("Markdown reminder aggregate migration and recovery", () => {
       sqliteIntegrity: "ok",
       foreignKeyViolations: 0,
     });
+    expect(report.source.inventory).toMatchObject({
+      reminderOccurrences: 1,
+      reminderDeliveryLeases: 1,
+    });
 
     const sqlite = new Database(destination, { readonly: true });
     try {
@@ -92,6 +172,17 @@ describe("Markdown reminder aggregate migration and recovery", () => {
     } finally {
       sqlite.close();
     }
+  });
+
+  it("rejects an oversized reminder aggregate before parsing or rewriting it", () => {
+    const vault = fs.mkdtempSync(path.join(os.tmpdir(), "junban-reminder-oversized-"));
+    cleanupPaths.push(vault);
+    const aggregatePath = path.join(vault, "_reminders.yaml");
+    fs.writeFileSync(aggregatePath, Buffer.alloc(MARKDOWN_REMINDER_AGGREGATE_MAX_BYTES + 1, 0x20));
+    const before = fs.statSync(aggregatePath).size;
+
+    expect(() => new MarkdownBackend(vault).initialize()).toThrow(/aggregate.*exceeds.*bytes/i);
+    expect(fs.statSync(aggregatePath).size).toBe(before);
   });
 
   it("fails closed on an invalid aggregate without rewriting recovery evidence", () => {

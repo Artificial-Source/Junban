@@ -341,13 +341,15 @@ export class TaskService {
     if (!existing) throw new NotFoundError("Task", id);
 
     const now = new Date().toISOString();
-    this.queries.updateTask(id, {
-      status: "pending",
-      completedAt: null,
-      updatedAt: now,
+    const uncompleted = this.runTaskMutation(() => {
+      this.queries.updateTask(id, {
+        status: "pending",
+        completedAt: null,
+        updatedAt: now,
+      });
+      this.queries.reconcileReminderOccurrences(now);
+      return this.hydrateTasks(this.queries.getTask(id), this.queries.getTaskTags(id))[0]!;
     });
-
-    const uncompleted = (await this.get(id))!;
     logger.debug("Task uncompleted", { id });
     this.eventBus?.emit("task:uncomplete", uncompleted);
 

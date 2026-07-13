@@ -15,6 +15,11 @@ import {
   normalizeReminderTimestamp,
   reminderOccurrenceId,
 } from "../interface.js";
+import {
+  MARKDOWN_REMINDER_AGGREGATE_MAX_BYTES,
+  MARKDOWN_REMINDER_AGGREGATE_MAX_ROWS,
+  MARKDOWN_REMINDER_LEASE_MAX_BYTES,
+} from "../reminder-retention.js";
 import { assertSafeMarkdownId, legacyMetadataPath, safeMetadataPath } from "./path-safety.js";
 import {
   deleteMarkdownFile,
@@ -111,15 +116,35 @@ const ReminderLeaseDocument = z
   })
   .strict();
 
-const RemindersAggregateDocument = z
+const LegacyRemindersAggregateDocument = z
   .object({
     version: z.literal(1),
     lease: ReminderLeaseDocument.nullable(),
-    occurrences: z.array(ReminderOccurrenceDocument),
+    occurrences: z.array(ReminderOccurrenceDocument).max(MARKDOWN_REMINDER_AGGREGATE_MAX_ROWS),
+  })
+  .strict();
+
+const RemindersAggregateDocument = z
+  .object({
+    version: z.literal(2),
+    occurrences: z.array(ReminderOccurrenceDocument).max(MARKDOWN_REMINDER_AGGREGATE_MAX_ROWS),
+  })
+  .strict();
+
+const LoadedRemindersAggregateDocument = z.union([
+  LegacyRemindersAggregateDocument,
+  RemindersAggregateDocument,
+]);
+
+const ReminderLeaseAggregateDocument = z
+  .object({
+    version: z.literal(1),
+    lease: ReminderLeaseDocument,
   })
   .strict();
 
 type RemindersAggregate = z.infer<typeof RemindersAggregateDocument>;
+type ReminderLeaseAggregate = z.infer<typeof ReminderLeaseAggregateDocument>;
 
 function sameFileGeneration(entry: MarkdownFileCacheEntry, stats: fs.Stats): boolean {
   return (
@@ -594,6 +619,26 @@ export function persistAiMemories(idx: MarkdownIndexes): void {
   }
 }
 
+function persistDedicatedReminderLease(idx: MarkdownIndexes): void {
+  const filePath = path.join(idx.basePath, "_reminder_lease.yaml");
+  if (!idx.reminderDeliveryLease) {
+    deleteMarkdownFile(idx, filePath);
+    return;
+  }
+  const document: ReminderLeaseAggregate = {
+    version: 1,
+    lease: { ...idx.reminderDeliveryLease },
+  };
+  ReminderLeaseAggregateDocument.parse(document);
+  const content = YAML.stringify(document);
+  if (Buffer.byteLength(content, "utf8") > MARKDOWN_REMINDER_LEASE_MAX_BYTES) {
+    throw new StorageError(
+      `Reminder lease state exceeds ${MARKDOWN_REMINDER_LEASE_MAX_BYTES} bytes`,
+    );
+  }
+  writeMarkdownFile(idx, filePath, content);
+}
+
 export function persistReminders(idx: MarkdownIndexes): void {
   const filePath = path.join(idx.basePath, "_reminders.yaml");
   const occurrences = Array.from(idx.reminderOccurrenceIndex.values()).sort(
@@ -601,18 +646,41 @@ export function persistReminders(idx: MarkdownIndexes): void {
       left.scheduledAt.localeCompare(right.scheduledAt) || left.id.localeCompare(right.id),
   );
   try {
-    if (!idx.reminderDeliveryLease && occurrences.length === 0) {
+    if (idx.legacyReminderLeaseInAggregate) {
+      persistDedicatedReminderLease(idx);
+      idx.legacyReminderLeaseInAggregate = false;
+    }
+    if (occurrences.length === 0) {
       deleteMarkdownFile(idx, filePath);
       return;
     }
     const document: RemindersAggregate = {
-      version: 1,
-      lease: idx.reminderDeliveryLease ? { ...idx.reminderDeliveryLease } : null,
+      version: 2,
       occurrences: occurrences.map((occurrence) => ({ ...occurrence })),
     };
-    // Validate our own write shape so storage bugs cannot publish an unreadable aggregate.
+    // Validate row count/state and final encoded bytes before publishing the aggregate.
     RemindersAggregateDocument.parse(document);
-    writeMarkdownFile(idx, filePath, YAML.stringify(document));
+    const content = YAML.stringify(document);
+    if (Buffer.byteLength(content, "utf8") > MARKDOWN_REMINDER_AGGREGATE_MAX_BYTES) {
+      throw new StorageError(
+        `Reminder aggregate exceeds ${MARKDOWN_REMINDER_AGGREGATE_MAX_BYTES} bytes`,
+      );
+    }
+    writeMarkdownFile(idx, filePath, content);
+  } catch (err) {
+    throw new StorageError(`write ${filePath}`, err instanceof Error ? err : undefined);
+  }
+}
+
+/** Persist only the constant-size owner lease; v1 aggregate state is split atomically once. */
+export function persistReminderLease(idx: MarkdownIndexes): void {
+  const filePath = path.join(idx.basePath, "_reminder_lease.yaml");
+  try {
+    persistDedicatedReminderLease(idx);
+    if (idx.legacyReminderLeaseInAggregate) {
+      idx.legacyReminderLeaseInAggregate = false;
+      persistReminders(idx);
+    }
   } catch (err) {
     throw new StorageError(`write ${filePath}`, err instanceof Error ? err : undefined);
   }
@@ -954,8 +1022,11 @@ export function loadTaskRelations(idx: MarkdownIndexes): void {
   }
 }
 
-export function loadReminders(idx: MarkdownIndexes): void {
-  const canonicalName = "_reminders.yaml";
+function assertCanonicalReminderStatePath(
+  idx: MarkdownIndexes,
+  canonicalName: string,
+  description: string,
+): string {
   const filePath = path.join(idx.basePath, canonicalName);
   if (idx.caseInsensitivePaths && fs.existsSync(idx.basePath)) {
     const occupants = fs
@@ -963,19 +1034,29 @@ export function loadReminders(idx: MarkdownIndexes): void {
       .filter((name) => name.toLowerCase() === canonicalName.toLowerCase());
     if (occupants.length > 1) {
       throw new StorageError(
-        `Multiple case-fold-equivalent paths occupy reminder aggregate ${filePath}`,
+        `Multiple case-fold-equivalent paths occupy ${description} ${filePath}`,
       );
     }
     if (occupants.length === 1 && occupants[0] !== canonicalName) {
       throw new StorageError(
-        `Reminder aggregate canonical path ${filePath} is occupied by case-fold-equivalent path ${path.join(idx.basePath, occupants[0])}`,
+        `${description} canonical path ${filePath} is occupied by case-fold-equivalent path ${path.join(idx.basePath, occupants[0])}`,
       );
     }
   }
+  return filePath;
+}
+
+export function loadReminders(idx: MarkdownIndexes): void {
+  const filePath = assertCanonicalReminderStatePath(idx, "_reminders.yaml", "reminder aggregate");
   if (!fs.existsSync(filePath)) return;
 
   const document = loadCachedParsed(idx, filePath, "reminders", (content) => {
-    const parsed = RemindersAggregateDocument.safeParse(YAML.parse(content));
+    if (Buffer.byteLength(content, "utf8") > MARKDOWN_REMINDER_AGGREGATE_MAX_BYTES) {
+      throw new StorageError(
+        `Reminder aggregate ${filePath} exceeds ${MARKDOWN_REMINDER_AGGREGATE_MAX_BYTES} bytes`,
+      );
+    }
+    const parsed = LoadedRemindersAggregateDocument.safeParse(YAML.parse(content));
     if (!parsed.success) {
       throw new StorageError(
         `Reminder aggregate ${filePath} failed validation: ${parsed.error.issues
@@ -1003,9 +1084,43 @@ export function loadReminders(idx: MarkdownIndexes): void {
       ...(occurrence as ReminderOccurrenceRow),
     });
   }
-  idx.reminderDeliveryLease = document.lease
-    ? ({ ...document.lease } as ReminderDeliveryLeaseRow)
-    : null;
+  if (document.version === 1) {
+    idx.reminderDeliveryLease = document.lease
+      ? ({ ...document.lease } as ReminderDeliveryLeaseRow)
+      : null;
+    idx.legacyReminderLeaseInAggregate = true;
+  }
+}
+
+export function loadReminderLease(idx: MarkdownIndexes): void {
+  const filePath = assertCanonicalReminderStatePath(
+    idx,
+    "_reminder_lease.yaml",
+    "reminder lease state",
+  );
+  if (!fs.existsSync(filePath)) return;
+  if (idx.legacyReminderLeaseInAggregate) {
+    throw new StorageError(
+      `Reminder lease is ambiguously present in both ${path.join(idx.basePath, "_reminders.yaml")} and ${filePath}`,
+    );
+  }
+  const document = loadCachedParsed(idx, filePath, "reminder-lease", (content) => {
+    if (Buffer.byteLength(content, "utf8") > MARKDOWN_REMINDER_LEASE_MAX_BYTES) {
+      throw new StorageError(
+        `Reminder lease state ${filePath} exceeds ${MARKDOWN_REMINDER_LEASE_MAX_BYTES} bytes`,
+      );
+    }
+    const parsed = ReminderLeaseAggregateDocument.safeParse(YAML.parse(content));
+    if (!parsed.success) {
+      throw new StorageError(
+        `Reminder lease state ${filePath} failed validation: ${parsed.error.issues
+          .map((issue) => issue.message)
+          .join("; ")}`,
+      );
+    }
+    return parsed.data;
+  });
+  idx.reminderDeliveryLease = { ...document.lease } as ReminderDeliveryLeaseRow;
 }
 
 export function validateLoadedIntegrity(idx: MarkdownIndexes): void {

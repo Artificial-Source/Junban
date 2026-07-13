@@ -109,21 +109,21 @@ Run the disposable storage measurement after changing Markdown persistence, path
 pnpm measure:markdown-transactions
 ```
 
-The script creates 100/500/1,000/5,000/15,000-task vaults plus unrelated attachments and `.git` objects, initializes the recognized-file generation cache, measures targeted and full-list reads, and performs three one-task updates at each size. The 15,000-file case is the supported Markdown ceiling. It exits nonzero if the ceiling is exceeded, a warmed update parses or hashes more than one changed file, targeted reads exceed 250 µs, full-list reads exceed 100 ms, median transaction latency exceeds 1,000 ms, latency growth exceeds `2 × sqrt(task-count growth)`, or touched journal state grows with vault size.
+The script creates 100/500/1,000/5,000/15,000-task vaults plus unrelated attachments and `.git` objects, the full 2,000-row retained terminal reminder history, and the dedicated owner-lease file. It initializes the recognized-file generation cache, measures targeted and full-list reads, performs three one-task updates, and performs three owner-lease renewals at 30-second intervals at each size. The 15,000-task stress case intentionally has two existing reminder files above the ordinary total recognized-file creator ceiling; both measured operations replace existing paths and remain supported. It exits nonzero if a renewal changes history bytes, journals more than four entries or more than lease-sized payload, either median task/renewal latency exceeds 1,000 ms, a warmed operation parses or hashes more than one changed file, targeted reads exceed 250 µs, full-list reads exceed 100 ms, task latency growth exceeds `2 × sqrt(task-count growth)`, or touched journal state grows with vault size.
 
 The ceiling is total recognized Junban files, so project, chat, task-metadata, plugin, and aggregate metadata files consume capacity alongside task files. It is intentionally below the observed 20,000-task locked mutation (~783 ms); 50,000 tasks measured ~1.95 seconds and failed the 1,000 ms budget. SQLite and the dedicated migration reader are uncapped. See [Storage](../backend/STORAGE.md#supported-markdown-vault-size-and-verified-sqlite-migration) for migration and recovery steps.
 
 Linux x64 / Node v22.22.2 evidence from 2026-07-13:
 
-|  Tasks | Parsed / hashed | Target read | List all |  Refresh | Transaction median / max | Journal state |
-| -----: | --------------: | ----------: | -------: | -------: | -----------------------: | ------------: |
-|    100 |           1 / 1 |      0.7 µs |   0.0 ms |   5.7 ms |           38.8 / 42.1 ms |       2,020 B |
-|    500 |           1 / 1 |      0.5 µs |   0.0 ms |  18.8 ms |           52.5 / 53.3 ms |       2,023 B |
-|  1,000 |           1 / 1 |      0.5 µs |   0.0 ms |  34.0 ms |           68.2 / 69.2 ms |       2,024 B |
-|  5,000 |           1 / 1 |      0.9 µs |   0.3 ms | 170.0 ms |         222.6 / 222.7 ms |       2,024 B |
-| 15,000 |           1 / 1 |      1.5 µs |   1.0 ms | 500.8 ms |         578.1 / 591.8 ms |       2,021 B |
+|  Tasks | Recognized | Parsed / hashed | Target / list read | Refresh | Task median / max | 30s renewal median | Task / lease payload | History rewrites |
+| -----: | ---------: | --------------: | -----------------: | ------: | ----------------: | -----------------: | -------------------: | ---------------: |
+|    100 |        102 |           1 / 1 |   0.7 µs / 0.0 ms |  6.3 ms |    39.8 / 42.7 ms |            51.9 ms |          465 / 187 B |                0 |
+|    500 |        502 |           1 / 1 |   0.5 µs / 0.0 ms | 21.6 ms |    63.0 / 64.4 ms |            62.4 ms |          465 / 187 B |                0 |
+|  1,000 |      1,002 |           1 / 1 |   0.5 µs / 0.0 ms | 37.3 ms |    73.6 / 92.6 ms |            75.8 ms |          465 / 187 B |                0 |
+|  5,000 |      5,002 |           1 / 1 |   1.1 µs / 0.3 ms | 175.0 ms |  226.4 / 227.5 ms |           230.2 ms |          465 / 187 B |                0 |
+| 15,000 |     15,002 |           1 / 1 |   5.5 µs / 2.6 ms | 566.0 ms |  676.1 / 705.7 ms |           711.9 ms |          465 / 187 B |                0 |
 
-At the supported ceiling, median end-to-end transaction latency is 578.1 ms (421.9 ms below budget), and parsing remains fixed at the one file changed by the preceding write. The 1,000 ms limit is intentional CI/cross-machine headroom, not a target to consume. Keep both the parse-count and latency-growth checks: bounded journal bytes alone does not prevent a full-vault reparse regression.
+At 15,000 tasks plus the two fixed reminder files, median task latency is 676.1 ms (323.9 ms below budget) and median renewal latency is 711.9 ms (288.1 ms below budget). Each renewal journals only the 187-byte lease and leaves the 807,149-byte history unchanged. The 1,000 ms limit is intentional CI/cross-machine headroom, not a target to consume. Keep parse-count, payload, and latency-growth checks: bounded journal state alone does not prevent a full-vault reparse or history-rewrite regression.
 
 ## Current Low-Risk Optimizations
 

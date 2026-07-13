@@ -199,7 +199,7 @@ Durable retry/audit rows use deterministic IDs derived from task ID plus normali
 | `updated_at`        | TEXT    | NOT NULL                                                                  |
 |                     |         | UNIQUE (`task_id`, `scheduled_at`) plus state-consistency CHECK constraints |
 
-Indexes cover unique task/time identity, due scans, expired claims, and task/status reconciliation.
+Indexes cover unique task/time identity, due scans, expired claims, owner-specific lost-response recovery, task/status reconciliation, and status/update-ordered terminal compaction. Terminal audit retention is shared with Markdown: eligible delivered/cancelled rows are kept for at most 90 days and bounded newest-first to 2,000 rows / 2 MiB, while pending/claimed and current-task-intent rows are never removed.
 
 ### `reminder_delivery_lease`
 
@@ -414,6 +414,7 @@ Packaged Tauri startup treats schema migration as an immediate durability bounda
 - `runWebMigrations()` imports the same migration, wraps migration statements in a transaction, and verifies full index/FK parity for sql.js databases rather than relying only on table/column presence.
 - Migration `0011_recurring_occurrence_identity` additively appends nullable `tasks.recurrence_source_id` and a partial unique index over non-null values. Existing rows remain byte-for-byte logical equivalents with `NULL` lineage; there is no backfill or task-table rebuild.
 - Migration `0012_durable_reminder_delivery` additively creates `reminder_occurrences` and the fixed-scope `reminder_delivery_lease`. It does not rewrite tasks or delete prior reminder values. Existing reminders are materialized deterministically by reconciliation/task mutation, so overdue reminders catch up after sleep/startup without a migration-time clock dependency. Node and sql.js migrators apply and verify the same tables/indexes.
+- Migration `0013_reminder_retention_indexes` additively creates the owner/claim and terminal/update indexes used by lost-response claim recovery and bounded audit compaction. It does not rewrite or eagerly delete rows during schema migration; the next ordinary reconciliation applies retention transactionally while preserving active/current-intent state.
 
 ### Migration backup location, retention, and rollback
 

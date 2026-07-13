@@ -33,6 +33,7 @@ const ROOT_METADATA_FILES = [
   "_task_relations.yaml",
   "_ai_memories.json",
   "_reminders.yaml",
+  "_reminder_lease.yaml",
 ] as const;
 
 type PrivatePathSpec = {

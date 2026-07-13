@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -29,6 +29,27 @@ import type { IStorage, TaskRow } from "../../src/storage/interface.js";
 
 const temporaryPaths: string[] = [];
 const now = "2026-07-13T12:00:00.000Z";
+
+async function waitForPath(targetPath: string, child: ChildProcess): Promise<void> {
+  const deadline = Date.now() + 15_000;
+  while (!fs.existsSync(targetPath)) {
+    if (child.exitCode !== null) {
+      throw new Error(`migration holder exited before acquiring cutover lock (${child.exitCode})`);
+    }
+    if (Date.now() >= deadline) throw new Error(`timed out waiting for ${targetPath}`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+async function childResult(child: ChildProcess): Promise<{ code: number | null; stderr: string }> {
+  let stderr = "";
+  child.stderr?.on("data", (chunk) => {
+    stderr += String(chunk);
+  });
+  const code =
+    child.exitCode ?? (await new Promise<number | null>((resolve) => child.once("exit", resolve)));
+  return { code, stderr };
+}
 
 function temporaryDirectory(prefix: string): string {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -282,6 +303,8 @@ describe("dedicated Markdown-to-SQLite migration", () => {
       taskRelations: 1,
       dailyStats: 1,
       aiMemories: 1,
+      reminderOccurrences: 0,
+      reminderDeliveryLeases: 0,
     });
     expect(report.synthesized).toEqual({
       chatMessageIds: 1,
@@ -571,6 +594,62 @@ describe("dedicated Markdown-to-SQLite migration", () => {
     expect(fs.existsSync(destination)).toBe(false);
   });
 
+  it.each([true, false])(
+    "holds the canonical %s source writer lock through multiprocess publication cutover",
+    async (privateFiles) => {
+      const root = temporaryDirectory("junban-storage-migrate-source-lock-");
+      const vault = path.join(root, "vault");
+      createCompleteMarkdownVault(vault);
+      const destination = path.join(root, "locked-cutover.db");
+      const readyPath = path.join(root, "migration-ready");
+      const releasePath = path.join(root, "migration-release");
+      const before = vaultState(vault);
+      const holder = spawn(
+        process.execPath,
+        [
+          "--import",
+          "tsx",
+          path.resolve("tests/fixtures/markdown-migration-lock-holder.ts"),
+          vault,
+          destination,
+          readyPath,
+          releasePath,
+          String(privateFiles),
+        ],
+        { env: process.env, stdio: ["ignore", "ignore", "pipe"] },
+      );
+
+      try {
+        await waitForPath(readyPath, holder);
+        const writer = spawnSync(
+          process.execPath,
+          [
+            "--import",
+            "tsx",
+            path.resolve("tests/fixtures/markdown-migration-racing-writer.ts"),
+            vault,
+            String(privateFiles),
+          ],
+          { env: process.env, encoding: "utf8" },
+        );
+        expect(writer.status, writer.stderr).toBe(73);
+        expect(writer.stderr).toMatch(
+          /already locked|write-lock state is unresolved|shared Markdown lock\/recovery notice/i,
+        );
+        expect(vaultState(vault)).toEqual(before);
+      } finally {
+        fs.writeFileSync(releasePath, "release", { mode: 0o600 });
+      }
+
+      const migrated = await childResult(holder);
+      expect(migrated.code, migrated.stderr).toBe(0);
+      expect(vaultState(vault)).toEqual(before);
+      const { sqlite, storage } = openDestination(destination);
+      expect(storage.getAppSetting("migration-race")).toBeUndefined();
+      sqlite.close();
+    },
+  );
+
   it("does not replace a destination that appears at the atomic publication boundary", () => {
     const root = temporaryDirectory("junban-storage-migrate-race-");
     const vault = path.join(root, "vault");
@@ -722,6 +801,8 @@ describe("dedicated Markdown-to-SQLite migration", () => {
         taskRelations: 1,
         dailyStats: 1,
         aiMemories: 1,
+        reminderOccurrences: 0,
+        reminderDeliveryLeases: 0,
       },
       inventoryMatch: true,
       checksumMatch: true,

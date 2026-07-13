@@ -11,6 +11,7 @@ import m0009 from "./migrations/0009_damp_retro_girl.sql?raw";
 import m0010 from "./migrations/0010_equal_the_call.sql?raw";
 import m0011 from "./migrations/0011_recurring_occurrence_identity.sql?raw";
 import m0012 from "./migrations/0012_durable_reminder_delivery.sql?raw";
+import m0013 from "./migrations/0013_reminder_retention_indexes.sql?raw";
 import type { Database } from "sql.js";
 import { assertSqliteForeignKeys, assertSqliteHealth } from "./sqlite-health.js";
 
@@ -129,6 +130,13 @@ const migrations: Migration[] = [
       indexExists(sqlite, "idx_reminder_occurrences_due") &&
       indexExists(sqlite, "idx_reminder_occurrences_claim_expiry") &&
       indexExists(sqlite, "idx_reminder_occurrences_task_status"),
+  },
+  {
+    id: "0013_reminder_retention_indexes",
+    sql: m0013,
+    isApplied: (sqlite) =>
+      indexExists(sqlite, "idx_reminder_occurrences_owner_claim") &&
+      indexExists(sqlite, "idx_reminder_occurrences_terminal_updated"),
   },
 ];
 

@@ -66,15 +66,13 @@ function copyMigrationsThrough0009(): string {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-migrations-"));
   fs.mkdirSync(path.join(tempDir, "meta"), { recursive: true });
   for (const entry of fs.readdirSync(migrationsFolder)) {
-    if (entry.startsWith("0010_") || entry.startsWith("0011_") || entry.startsWith("0012_"))
-      continue;
+    if (/^001[0-3]_/.test(entry)) continue;
     const source = path.join(migrationsFolder, entry);
     const dest = path.join(tempDir, entry);
     if (fs.statSync(source).isFile()) fs.copyFileSync(source, dest);
   }
   for (const entry of fs.readdirSync(path.join(migrationsFolder, "meta"))) {
-    if (entry.startsWith("0010_") || entry.startsWith("0011_") || entry.startsWith("0012_"))
-      continue;
+    if (/^001[0-3]_/.test(entry)) continue;
     if (entry === "_journal.json") {
       const journal = JSON.parse(
         fs.readFileSync(path.join(migrationsFolder, "meta", entry), "utf-8"),
@@ -83,7 +81,8 @@ function copyMigrationsThrough0009(): string {
         (migration) =>
           migration.tag !== "0010_equal_the_call" &&
           migration.tag !== "0011_recurring_occurrence_identity" &&
-          migration.tag !== "0012_durable_reminder_delivery",
+          migration.tag !== "0012_durable_reminder_delivery" &&
+          migration.tag !== "0013_reminder_retention_indexes",
       );
       fs.writeFileSync(path.join(tempDir, "meta", entry), JSON.stringify(journal, null, 2));
       continue;
@@ -114,6 +113,8 @@ describe("SQLite migrations", () => {
       expect(indexExists(sqlite, "idx_reminder_occurrences_due")).toBe(true);
       expect(indexExists(sqlite, "idx_reminder_occurrences_claim_expiry")).toBe(true);
       expect(indexExists(sqlite, "idx_reminder_occurrences_task_status")).toBe(true);
+      expect(indexExists(sqlite, "idx_reminder_occurrences_owner_claim")).toBe(true);
+      expect(indexExists(sqlite, "idx_reminder_occurrences_terminal_updated")).toBe(true);
       expect(
         sqlite
           .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")

@@ -11,9 +11,20 @@ import {
   REMINDER_OWNER_LEASE_DURATION_MS,
   ReminderDeliveryService,
 } from "../../src/core/reminder-delivery.js";
+import { TagService } from "../../src/core/tags.js";
+import { TaskService } from "../../src/core/tasks.js";
 import { MarkdownBackend } from "../../src/storage/markdown-backend.js";
 import { SQLiteBackend } from "../../src/storage/sqlite-backend.js";
-import type { IStorage, TaskRow } from "../../src/storage/interface.js";
+import {
+  reminderOccurrenceId,
+  type IStorage,
+  type ReminderOccurrenceRow,
+  type TaskRow,
+} from "../../src/storage/interface.js";
+import {
+  MARKDOWN_REMINDER_AGGREGATE_MAX_BYTES,
+  REMINDER_TERMINAL_AUDIT_MAX_ROWS,
+} from "../../src/storage/reminder-retention.js";
 
 const migrationsFolder = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -96,7 +107,7 @@ for (const [backend, createHarness] of [
   ["SQLite", sqliteHarness],
   ["Markdown", markdownHarness],
 ] as const) {
-  describe(`${backend} durable reminder delivery`, () => {
+  describe(`${backend} durable reminder delivery`, { timeout: 30_000 }, () => {
     it("allows owner takeover only at expiry and supports renew/release", () => {
       const { first, second } = createHarness();
       let now = START;
@@ -116,7 +127,7 @@ for (const [backend, createHarness] of [
       expect(ownerB.releaseOwner("owner-b").released).toBe(true);
     });
 
-    it("normalizes offset input and prevents concurrent duplicate claims", () => {
+    it("normalizes offset input and recovers the owner's committed claim response", () => {
       const { first, second } = createHarness();
       first.insertTask(task());
       const clock = () => new Date(START);
@@ -132,8 +143,25 @@ for (const [backend, createHarness] of [
         attempts: 1,
         status: "claimed",
       });
-      expect(racingClaim).toEqual([]);
+      expect(racingClaim).toEqual(firstClaim);
+      expect(racingClaim[0].attempts).toBe(1);
       expect(firstClaim[0].id).toBe("reminder-task@2026-11-01T05:30:00.000Z");
+    });
+
+    it("returns active owner claims before filling the remainder with new claims", () => {
+      const { first } = createHarness();
+      first.insertTask(task({ id: "first-due" }));
+      first.insertTask(task({ id: "second-due", remindAt: "2026-11-01T05:15:00.000Z" }));
+      const owner = new ReminderDeliveryService(first, { now: () => new Date(START) });
+      owner.acquireOwner("owner-a");
+
+      const committed = owner.claimDue("owner-a", 1).occurrences[0];
+      const recovered = owner.claimDue("owner-a", 2).occurrences;
+
+      expect(recovered).toHaveLength(2);
+      expect(recovered[0]).toEqual(committed);
+      expect(recovered.map((occurrence) => occurrence.attempts)).toEqual([1, 1]);
+      expect(new Set(recovered.map((occurrence) => occurrence.id)).size).toBe(2);
     });
 
     it("retries failures with bounded backoff and recovers a crashed claim", () => {
@@ -184,6 +212,58 @@ for (const [backend, createHarness] of [
         new ReminderDeliveryService(second, { now: clock }).claimDue("owner-a").occurrences,
       ).toEqual([]);
       expect(owner.diagnostics().counts.delivered).toBe(1);
+
+      first.updateTask("reminder-task", { remindAt: "2026-11-01T05:30:00.000Z" });
+      owner.reconcile();
+      expect(owner.diagnostics().occurrences).toEqual([
+        expect.objectContaining({ id: occurrence.id, status: "delivered" }),
+      ]);
+    });
+
+    it("reactivates exact cancelled intent with fresh retry state across task transitions", async () => {
+      const { first } = createHarness();
+      const tasks = new TaskService(first, new TagService(first));
+      const created = await tasks.create({
+        title: "Reactivated reminder",
+        tags: [],
+        remindAt: "2026-11-01T05:30:00.000Z",
+      });
+      const owner = new ReminderDeliveryService(first, { now: () => new Date(START) });
+      owner.acquireOwner("owner-a");
+      const initiallyClaimed = owner.claimDue("owner-a").occurrences[0];
+      owner.failed(initiallyClaimed.id, "owner-a", "transient failure");
+
+      await tasks.update(created.id, { remindAt: "2026-11-01T07:00:00.000Z" });
+      await tasks.update(created.id, { remindAt: "2026-11-01T05:30:00.000Z" });
+      let exact = owner
+        .diagnostics()
+        .occurrences.find((occurrence) => occurrence.id === initiallyClaimed.id)!;
+      expect(exact).toMatchObject({
+        status: "pending",
+        attempts: 0,
+        nextAttemptAt: "2026-11-01T05:30:00.000Z",
+        claimOwner: null,
+        claimExpiresAt: null,
+        lastError: null,
+      });
+
+      await tasks.complete(created.id, { createNextOccurrence: false });
+      expect(
+        owner.diagnostics().occurrences.find((occurrence) => occurrence.id === exact.id)?.status,
+      ).toBe("cancelled");
+      await tasks.uncomplete(created.id);
+      exact = owner.diagnostics().occurrences.find((occurrence) => occurrence.id === exact.id)!;
+      expect(exact).toMatchObject({ status: "pending", attempts: 0, lastError: null });
+
+      const snapshot = (await tasks.get(created.id))!;
+      await tasks.delete(created.id);
+      expect(
+        owner.diagnostics().occurrences.find((occurrence) => occurrence.id === exact.id)?.status,
+      ).toBe("cancelled");
+      await tasks.restoreTask(snapshot);
+      expect(
+        owner.diagnostics().occurrences.find((occurrence) => occurrence.id === exact.id),
+      ).toMatchObject({ status: "pending", attempts: 0, lastError: null });
     });
 
     it("cancels stale edits/deletes/completions and never clears an edited reminder", () => {
@@ -224,3 +304,108 @@ for (const [backend, createHarness] of [
     });
   });
 }
+
+function terminalHistoryRows(): ReminderOccurrenceRow[] {
+  const rows: ReminderOccurrenceRow[] = [];
+  for (let index = 0; index < REMINDER_TERMINAL_AUDIT_MAX_ROWS + 2; index += 1) {
+    const scheduledAt = new Date(
+      Date.parse("2025-01-01T00:00:00.000Z") + index * 60_000,
+    ).toISOString();
+    const taskId = `audit-${index}`;
+    rows.push({
+      id: reminderOccurrenceId(taskId, scheduledAt),
+      taskId,
+      scheduledAt,
+      status: "cancelled",
+      claimOwner: null,
+      claimExpiresAt: null,
+      attempts: 1,
+      nextAttemptAt: scheduledAt,
+      deliveredAt: null,
+      deliveredChannel: null,
+      lastError: "retained audit",
+      createdAt: scheduledAt,
+      updatedAt: index === 0 ? "2026-01-01T00:00:00.000Z" : "2026-10-31T00:00:00.000Z",
+    });
+  }
+  const scheduledAt = "2026-11-01T05:30:00.000Z";
+  rows.push({
+    id: reminderOccurrenceId("protected-intent", scheduledAt),
+    taskId: "protected-intent",
+    scheduledAt,
+    status: "delivered",
+    claimOwner: null,
+    claimExpiresAt: null,
+    attempts: 1,
+    nextAttemptAt: scheduledAt,
+    deliveredAt: "2026-10-31T12:00:00.000Z",
+    deliveredChannel: "desktop",
+    lastError: null,
+    createdAt: "2026-10-31T12:00:00.000Z",
+    updatedAt: "2026-10-31T12:00:00.000Z",
+  });
+  return rows;
+}
+
+describe("reminder terminal audit retention", { timeout: 30_000 }, () => {
+  it("compacts SQLite terminal audits by age/count while preserving current task intent", () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "junban-reminder-retention-sqlite-"));
+    const sqlite = new Database(path.join(directory, "junban.db"));
+    try {
+      sqlite.pragma("foreign_keys = ON");
+      const db = drizzle(sqlite, { schema });
+      migrate(db, { migrationsFolder });
+      const storage = new SQLiteBackend(db);
+      storage.insertTask(task({ id: "protected-intent" }));
+      const insert = sqlite.prepare(`
+        INSERT INTO reminder_occurrences (
+          id, task_id, scheduled_at, status, claim_owner, claim_expires_at, attempts,
+          next_attempt_at, delivered_at, delivered_channel, last_error, created_at, updated_at
+        ) VALUES (
+          @id, @taskId, @scheduledAt, @status, @claimOwner, @claimExpiresAt, @attempts,
+          @nextAttemptAt, @deliveredAt, @deliveredChannel, @lastError, @createdAt, @updatedAt
+        )
+      `);
+      sqlite.transaction((rows: ReminderOccurrenceRow[]) => {
+        for (const row of rows) insert.run(row);
+      })(terminalHistoryRows());
+
+      const result = storage.reconcileReminderOccurrences("2026-11-01T05:30:00.000Z");
+      const diagnostics = storage.getReminderDeliveryDiagnostics("2026-11-01T05:30:00.000Z");
+      expect(result.compacted).toBe(2);
+      expect(diagnostics.counts.cancelled).toBe(REMINDER_TERMINAL_AUDIT_MAX_ROWS);
+      expect(diagnostics.occurrences).toContainEqual(
+        expect.objectContaining({ taskId: "protected-intent", status: "delivered" }),
+      );
+    } finally {
+      sqlite.close();
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("compacts and byte-bounds Markdown history while preserving current task intent", () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "junban-reminder-retention-markdown-"));
+    cleanups.push(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const seed = new MarkdownBackend(directory);
+    seed.initialize();
+    seed.insertTask(task({ id: "protected-intent" }));
+    fs.writeFileSync(
+      path.join(directory, "_reminders.yaml"),
+      JSON.stringify({ version: 2, occurrences: terminalHistoryRows() }),
+      { mode: 0o600 },
+    );
+    const storage = new MarkdownBackend(directory);
+    storage.initialize();
+
+    const result = storage.reconcileReminderOccurrences("2026-11-01T05:30:00.000Z");
+    const diagnostics = storage.getReminderDeliveryDiagnostics("2026-11-01T05:30:00.000Z");
+    expect(result.compacted).toBe(2);
+    expect(diagnostics.counts.cancelled).toBe(REMINDER_TERMINAL_AUDIT_MAX_ROWS);
+    expect(diagnostics.occurrences).toContainEqual(
+      expect.objectContaining({ taskId: "protected-intent", status: "delivered" }),
+    );
+    expect(fs.statSync(path.join(directory, "_reminders.yaml")).size).toBeLessThanOrEqual(
+      MARKDOWN_REMINDER_AGGREGATE_MAX_BYTES,
+    );
+  });
+});

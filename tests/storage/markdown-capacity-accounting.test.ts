@@ -252,6 +252,18 @@ const creatorCases: CapacityCase[] = [
     create: (storage) => storage.insertAiMemory(memory("memory")),
     absentPath: (vault) => path.join(vault, "_ai_memories.json"),
   },
+  {
+    name: "reminder occurrence aggregate",
+    setup: (storage) => storage.insertTask({ ...task("reminder"), remindAt: now }),
+    create: (storage) => storage.reconcileReminderOccurrences(now),
+    absentPath: (vault) => path.join(vault, "_reminders.yaml"),
+  },
+  {
+    name: "reminder lease state",
+    create: (storage) =>
+      storage.acquireReminderDeliveryLease("capacity-owner", now, "2026-01-01T00:01:30.000Z"),
+    absentPath: (vault) => path.join(vault, "_reminder_lease.yaml"),
+  },
 ];
 
 const existingPathWriteCases: ExistingPathWriteCase[] = [
@@ -377,6 +389,17 @@ const existingPathWriteCases: ExistingPathWriteCase[] = [
     setup: (storage) => storage.insertAiMemory(memory("memory")),
     write: (storage) => storage.updateAiMemory("memory", "Updated", "preference"),
   },
+  {
+    name: "reminder lease state",
+    setup: (storage) =>
+      storage.acquireReminderDeliveryLease("capacity-owner", now, "2026-01-01T00:01:30.000Z"),
+    write: (storage) =>
+      storage.renewReminderDeliveryLease(
+        "capacity-owner",
+        "2026-01-01T00:00:30.000Z",
+        "2026-01-01T00:02:00.000Z",
+      ),
+  },
 ];
 
 const deletionCases: DeletionCase[] = [
@@ -464,6 +487,13 @@ const deletionCases: DeletionCase[] = [
     setup: (storage) => storage.insertAiMemory(memory("memory")),
     remove: (storage) => storage.deleteAiMemory("memory"),
     removedPath: (vault) => path.join(vault, "_ai_memories.json"),
+  },
+  {
+    name: "reminder lease state",
+    setup: (storage) =>
+      storage.acquireReminderDeliveryLease("capacity-owner", now, "2026-01-01T00:01:30.000Z"),
+    remove: (storage) => storage.releaseReminderDeliveryLease("capacity-owner"),
+    removedPath: (vault) => path.join(vault, "_reminder_lease.yaml"),
   },
 ];
 

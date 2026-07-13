@@ -536,6 +536,89 @@ describe("PluginLoader — coordinated transitions", () => {
     expect(loader.getLifecycleState(pluginId)).toBe("disposed");
   });
 
+  it("invalidates two queued approvals during shutdown and restores only the active snapshot", async () => {
+    const queuedLoadStarted = deferred<void>();
+    const queuedLoadGate = deferred<void>();
+    const registrations = new Map<string, string>();
+    let queuedLoads = 0;
+
+    class StablePlugin extends Plugin {
+      async onLoad(): Promise<void> {
+        this.app.commands.register({ id: "stable", name: "Stable", callback: () => {} });
+      }
+      async onUnload(): Promise<void> {}
+    }
+
+    class QueuedPlugin extends Plugin {
+      async onLoad(): Promise<void> {
+        queuedLoads += 1;
+        if (queuedLoads === 1) {
+          queuedLoadStarted.resolve();
+          await queuedLoadGate.promise;
+        }
+        this.app.commands.register({ id: `queued-${queuedLoads}`, name: "Queued", callback: () => {} });
+      }
+      async onUnload(): Promise<void> {}
+    }
+
+    const commandRegistry = {
+      register: vi.fn((command: { id: string; pluginId: string }) => {
+        registrations.set(command.id, command.pluginId);
+      }),
+      unregisterByPlugin: vi.fn((id: string) => {
+        for (const [commandId, owner] of registrations) {
+          if (owner === id) registrations.delete(commandId);
+        }
+      }),
+    } as any;
+    const { loader, pluginId } = createTestLoader(StablePlugin, { commandRegistry });
+    const queuedPluginId = "queued-plugin";
+    (loader as any).plugins.get(pluginId).manifest.permissions = ["commands"];
+    (loader as any).plugins.set(queuedPluginId, {
+      manifest: {
+        id: queuedPluginId,
+        name: "Queued Plugin",
+        version: "1.0.0",
+        author: "test",
+        description: "test",
+        main: "index.js",
+        permissions: ["commands", "storage"],
+      },
+      path: `/tmp/test-plugins/${queuedPluginId}`,
+      enabled: false,
+      builtin: true,
+    });
+    loader.setModuleLoader(async (specifier) => ({
+      default: specifier.includes(queuedPluginId) ? QueuedPlugin : StablePlugin,
+    }));
+
+    await loader.load(pluginId);
+    const firstApproval = loader.approveAndLoad(queuedPluginId, ["commands"]);
+    await queuedLoadStarted.promise;
+    const secondApproval = loader.approveAndLoad(queuedPluginId, ["commands", "storage"]);
+    const approvalResults = Promise.allSettled([firstApproval, secondApproval]);
+    const preparation = loader.prepareShutdown();
+    queuedLoadGate.resolve();
+
+    await expect(preparation).resolves.toBeUndefined();
+    expect(await approvalResults).toEqual([
+      expect.objectContaining({ status: "rejected" }),
+      expect.objectContaining({ status: "rejected" }),
+    ]);
+    expect(loader.get(pluginId)?.enabled).toBe(false);
+    expect(loader.get(pluginId)?.instance).toBeUndefined();
+    expect(loader.get(queuedPluginId)?.enabled).toBe(false);
+    expect(loader.get(queuedPluginId)?.instance).toBeUndefined();
+    expect(registrations.size).toBe(0);
+
+    await loader.cancelShutdownPreparation();
+    expect(loader.get(pluginId)?.enabled).toBe(true);
+    expect(loader.get(pluginId)?.instance).toBeDefined();
+    expect(loader.get(queuedPluginId)?.enabled).toBe(false);
+    expect(loader.get(queuedPluginId)?.instance).toBeUndefined();
+    expect([...registrations.keys()]).toEqual([`${pluginId}:stable`]);
+  });
+
   it("stays quiesced after a partial cancellation reload and retries the snapshot", async () => {
     let badLoads = 0;
     class GoodPlugin extends Plugin {

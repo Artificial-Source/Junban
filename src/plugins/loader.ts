@@ -437,16 +437,25 @@ export class PluginLoader {
     visited.add(pluginId);
   }
 
-  private coordinateLoad(pluginId: string, resolving: Set<string>): Promise<void> {
+  private coordinateLoad(
+    pluginId: string,
+    resolving: Set<string>,
+    reactivating = false,
+  ): Promise<void> {
     let runtimeGeneration = 0;
     return this.lifecycle.transition(pluginId, {
-      key: "load",
+      key: reactivating ? "reactivate" : "load",
       transitionState: "loading",
       onEnqueue: () => {
         runtimeGeneration = this.invalidateRuntime(pluginId);
       },
       run: () =>
-        this.loadWithDependencyResolution(pluginId, resolving, runtimeGeneration),
+        this.loadWithDependencyResolution(
+          pluginId,
+          resolving,
+          runtimeGeneration,
+          reactivating,
+        ),
       successState: () =>
         this.plugins.get(pluginId)?.enabled ? "active" : "inactive",
       failureState: "failed",
@@ -457,11 +466,13 @@ export class PluginLoader {
     pluginId: string,
     resolving: Set<string>,
     runtimeGeneration: number,
+    reactivating = false,
   ): Promise<void> {
     const loaded = this.plugins.get(pluginId);
     if (!loaded) {
       throw new NotFoundError("Plugin", pluginId);
     }
+    this.assertRuntimeCurrent(pluginId, runtimeGeneration, reactivating);
 
     if (loaded.enabled) {
       logger.warn(`Plugin "${pluginId}" is already loaded`);
@@ -481,9 +492,10 @@ export class PluginLoader {
         pluginId,
         loaded.manifest.dependencies,
         resolving,
+        reactivating,
       );
 
-      this.assertRuntimeCurrent(pluginId, runtimeGeneration);
+      this.assertRuntimeCurrent(pluginId, runtimeGeneration, reactivating);
       logger.info(`Loading plugin: ${pluginId}`);
 
       // Block community plugins unless the user explicitly enables trusted-only mode.
@@ -536,8 +548,9 @@ export class PluginLoader {
       // invalidate late continuation work immediately.
       const apiLifecycle = createPluginAPILifecycleController({
         assertActive: () => {
-          this.assertRuntimeCurrent(pluginId, runtimeGeneration);
+          this.assertRuntimeCurrent(pluginId, runtimeGeneration, reactivating);
         },
+        reactivating,
       });
       loaded.apiLifecycle = apiLifecycle;
       const api = createPluginAPI({
@@ -623,7 +636,7 @@ export class PluginLoader {
         }
 
         // A revoke/unload request may have arrived while onLoad was awaiting.
-        this.assertRuntimeCurrent(pluginId, runtimeGeneration);
+        this.assertRuntimeCurrent(pluginId, runtimeGeneration, reactivating);
         apiLifecycle.completeLoad();
 
         // Wire EventBus listeners to plugin task lifecycle hooks
@@ -654,6 +667,7 @@ export class PluginLoader {
     pluginId: string,
     dependencies: Record<string, string> | undefined,
     resolving: Set<string>,
+    reactivating: boolean,
   ): Promise<void> {
     if (!dependencies) {
       return;
@@ -687,7 +701,7 @@ export class PluginLoader {
       }
 
       if (!dependency.enabled) {
-        await this.coordinateLoad(dependencyId, resolving);
+        await this.coordinateLoad(dependencyId, resolving, reactivating);
       }
 
       if (!this.plugins.get(dependencyId)?.enabled) {
@@ -719,10 +733,15 @@ export class PluginLoader {
     return generation;
   }
 
-  private assertRuntimeCurrent(pluginId: string, generation: number): void {
+  private assertRuntimeCurrent(
+    pluginId: string,
+    generation: number,
+    reactivating = false,
+  ): void {
     if (
       this.runtimeGenerations.get(pluginId) !== generation ||
       !["loading", "active"].includes(this.lifecycle.getState(pluginId)) ||
+      (this.preparing && !reactivating) ||
       this.disposing ||
       this.disposed
     ) {
@@ -1025,13 +1044,25 @@ export class PluginLoader {
       .map(([pluginId]) => pluginId);
     for (const pluginId of this.plugins.keys()) this.invalidateRuntime(pluginId);
     const preparation = (async () => {
-      const unloadResults = await Promise.allSettled(
+      const snapshotUnloadResults = await Promise.allSettled(
         this.preparationActivePluginIds!.map((pluginId) => this.coordinateUnload(pluginId)),
       );
-      const unloadErrors = unloadResults.flatMap((result) =>
-        result.status === "rejected" ? [result.reason] : [],
+      await this.lifecycle.drain();
+
+      // A transition accepted before the synchronous shutdown boundary may not
+      // mint a valid activation afterward. Sweep defensively in case activation
+      // committed at the boundary before its invalidation became observable.
+      const postSnapshotActivePluginIds = Array.from(this.plugins)
+        .filter(([, loaded]) => loaded.enabled)
+        .map(([pluginId]) => pluginId);
+      const postSnapshotUnloadResults = await Promise.allSettled(
+        postSnapshotActivePluginIds.map((pluginId) => this.coordinateUnload(pluginId)),
       );
       await this.lifecycle.drain();
+
+      const unloadErrors = [...snapshotUnloadResults, ...postSnapshotUnloadResults].flatMap(
+        (result) => (result.status === "rejected" ? [result.reason] : []),
+      );
       if (unloadErrors.length > 0) {
         throw new AggregateError(unloadErrors, "Plugin shutdown preparation failed");
       }
@@ -1060,7 +1091,7 @@ export class PluginLoader {
         activePluginIds.map(async (pluginId) => {
           const plugin = this.plugins.get(pluginId);
           if (!plugin) throw new Error(`Plugin "${pluginId}" disappeared during shutdown`);
-          if (!plugin.enabled) await this.coordinateLoad(pluginId, new Set());
+          if (!plugin.enabled) await this.coordinateLoad(pluginId, new Set(), true);
           if (!plugin.enabled) {
             throw new Error(`Plugin "${pluginId}" did not reactivate after shutdown cancellation`);
           }

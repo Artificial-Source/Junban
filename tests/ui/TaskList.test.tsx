@@ -25,7 +25,7 @@ function createTask(overrides: Partial<Task> = {}): Task {
 }
 
 describe("TaskList", () => {
-  it("renders tasks", () => {
+  it("renders tasks in a native list", () => {
     const tasks = [
       createTask({ id: "1", title: "Task one" }),
       createTask({ id: "2", title: "Task two" }),
@@ -37,6 +37,10 @@ describe("TaskList", () => {
 
     expect(screen.getByText("Task one")).toBeInTheDocument();
     expect(screen.getByText("Task two")).toBeInTheDocument();
+    const list = screen.getByRole("list", { name: "Tasks" });
+    expect(list.tagName).toBe("UL");
+    expect(Array.from(list.children).every((child) => child.tagName === "LI")).toBe(true);
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
   });
 
   it("shows empty message when no tasks", () => {

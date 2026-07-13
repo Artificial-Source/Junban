@@ -73,7 +73,8 @@ const SortableTaskItem = React.memo(function SortableTaskItem({
   ) => void;
   isBlocked?: boolean;
 }) {
-  const { attributes, listeners, setNodeRef, transform, transition } = useSortable({ id: task.id });
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition } =
+    useSortable({ id: task.id });
 
   return (
     <TaskItem
@@ -85,6 +86,7 @@ const SortableTaskItem = React.memo(function SortableTaskItem({
       showCheckbox={showCheckbox}
       onMultiSelect={onMultiSelect}
       dragHandleProps={{ ...attributes, ...listeners }}
+      dragHandleRef={setActivatorNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
       innerRef={setNodeRef}
       depth={depth}
@@ -145,12 +147,11 @@ function VirtualizedTaskRows({
   return (
     <div
       ref={scrollContainerRef}
-      role="list"
-      aria-label="Tasks"
       className="overflow-auto"
       style={{ maxHeight: "calc(100vh - 200px)" }}
     >
-      <div
+      <ul
+        aria-label="Tasks"
         style={{
           height: `${virtualizer.getTotalSize()}px`,
           width: "100%",
@@ -163,7 +164,7 @@ function VirtualizedTaskRows({
 
           if (entry.showAddSubtask) {
             return (
-              <div
+              <li
                 key={`add-subtask-${entry.task.id}`}
                 data-index={virtualRow.index}
                 ref={virtualizer.measureElement}
@@ -180,7 +181,7 @@ function VirtualizedTaskRows({
                   depth={entry.depth}
                   onAdd={onAddSubtask!}
                 />
-              </div>
+              </li>
             );
           }
 
@@ -188,7 +189,7 @@ function VirtualizedTaskRows({
           const stats = childStatsMap.get(task.id);
 
           return (
-            <div
+            <li
               key={task.id}
               data-index={virtualRow.index}
               ref={virtualizer.measureElement}
@@ -217,10 +218,10 @@ function VirtualizedTaskRows({
                 onContextMenu={onContextMenu}
                 isBlocked={blockedTaskIds?.has(task.id)}
               />
-            </div>
+            </li>
           );
         })}
-      </div>
+      </ul>
     </div>
   );
 }
@@ -310,8 +311,7 @@ export function TaskListEnhanced(props: TaskListProps) {
                   onAddSubtask={props.onAddSubtask}
                 />
               ) : (
-                <motion.div
-                  role="list"
+                <motion.ul
                   aria-label="Tasks"
                   className="space-y-0"
                   variants={reducedMotion ? undefined : staggerContainer}
@@ -322,19 +322,20 @@ export function TaskListEnhanced(props: TaskListProps) {
                     {context.visibleTasks.map((entry) => {
                       if (entry.showAddSubtask) {
                         return (
-                          <InlineAddSubtask
-                            key={`add-subtask-${entry.task.id}`}
-                            parentId={entry.task.id}
-                            depth={entry.depth}
-                            onAdd={props.onAddSubtask!}
-                          />
+                          <li key={`add-subtask-${entry.task.id}`}>
+                            <InlineAddSubtask
+                              parentId={entry.task.id}
+                              depth={entry.depth}
+                              onAdd={props.onAddSubtask!}
+                            />
+                          </li>
                         );
                       }
 
                       const { task, depth } = entry;
                       const stats = context.childStatsMap.get(task.id);
                       return (
-                        <motion.div
+                        <motion.li
                           key={task.id}
                           variants={reducedMotion ? undefined : listItem}
                           initial={reducedMotion ? undefined : "initial"}
@@ -359,11 +360,11 @@ export function TaskListEnhanced(props: TaskListProps) {
                             onContextMenu={props.onContextMenu}
                             isBlocked={context.blockedTaskIds?.has(task.id)}
                           />
-                        </motion.div>
+                        </motion.li>
                       );
                     })}
                   </AnimatedPresence>
-                </motion.div>
+                </motion.ul>
               )}
             </SortableContext>
             <DragOverlay>

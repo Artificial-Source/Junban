@@ -43,9 +43,30 @@
     font-size: 112.5%;
   }
   .reduce-motion,
-  .reduce-motion * {
+  .reduce-motion::before,
+  .reduce-motion::after,
+  .reduce-motion *,
+  .reduce-motion *::before,
+  .reduce-motion *::after {
+    animation-delay: 0ms !important;
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-delay: 0ms !important;
     transition-duration: 0.01ms !important;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-delay: 0ms !important;
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      scroll-behavior: auto !important;
+      transition-delay: 0ms !important;
+      transition-duration: 0.01ms !important;
+    }
   }
 }
 
@@ -56,8 +77,41 @@
   .border-l-3 {
     border-left-width: 3px;
   }
-  .bg-accent.text-white {
-    color: var(--color-on-accent) !important;
+  /*
+   * Keep the user-selected accent for decorative tints while routing text,
+   * controls, borders, and focus indicators through contrast-safe derivatives.
+   * The compatibility selectors cover existing utility usage while components
+   * migrate to the explicit semantic tokens.
+   */
+  .bg-accent {
+    background-color: var(--color-accent-action) !important;
+  }
+  .bg-accent.text-white,
+  .bg-accent.text-on-accent,
+  .bg-accent .text-white {
+    color: var(--color-on-accent-action) !important;
+  }
+  .text-accent {
+    color: var(--color-accent-foreground) !important;
+  }
+  .border-accent {
+    border-color: var(--color-accent-action) !important;
+  }
+  .ring-accent {
+    --tw-ring-color: var(--color-accent-action) !important;
+  }
+  .hover\:bg-accent-hover:hover,
+  .hover\:bg-accent\/90:hover {
+    background-color: var(--color-accent-action-hover) !important;
+  }
+  .hover\:text-accent:hover,
+  .hover\:text-accent-hover:hover,
+  .group:hover .group-hover\:text-accent {
+    color: var(--color-accent-foreground-hover) !important;
+  }
+  .focus\:ring-accent:focus,
+  .focus-visible\:ring-accent:focus-visible {
+    --tw-ring-color: var(--color-accent-action) !important;
   }
   .bg-warning.text-white {
     color: var(--color-on-warning) !important;

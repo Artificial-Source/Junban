@@ -22,27 +22,22 @@
 
 ### TaskItem.tsx
 
-- **Path:** `src/ui/components/TaskItem.tsx` (291 lines)
-- **Purpose:** Renders a single task row with priority-colored completion circle, title, metadata line (due date, project, tags, recurrence), drag handle, and optional subtask expand toggle.
+- **Path:** `src/ui/components/TaskItem.tsx`
+- **Purpose:** Renders one task row with completion, a dedicated task-title/open control, metadata, optional expansion, due-date/edit actions, and an optional sortable handle.
 - **Key Exports:** `TaskItem` (wrapped in `React.memo`)
 - **Props:**
   - `task: Task` -- the task data
-  - `onComplete: (id: string) => void`
-  - `onDelete: (id: string) => void`
+  - `onToggle: (id: string) => void`
   - `onSelect: (id: string) => void`
-  - `onNavigateToTask?: (id: string) => void`
-  - `selected?: boolean`
-  - `highlighted?: boolean`
-  - `isMultiSelected?: boolean`
-  - `depth?: number` -- indentation level for subtask hierarchy
-  - `childCount?: number`
-  - `isExpanded?: boolean`
-  - `onToggleExpand?: (id: string) => void`
-  - `dragHandleProps?: object` -- from @dnd-kit for drag handle
-  - `projects?: Project[]`
-- **Key Dependencies:** `lucide-react` icons, `DatePicker.tsx` (inline date editing), `core/types.js`
-- **Used By:** `TaskList.tsx` (via `SortableTaskItem`), `FocusMode.tsx`
-- **Notes:** Priority colors map: p1=red, p2=amber, p3=accent, p4=muted. Overdue dates shown in red. Mobile-responsive -- hides drag handle on touch devices. Supports `onContextMenu` handler for right-click context menu integration.
+  - `isSelected: boolean`, `isMultiSelected?: boolean`, `showCheckbox?: boolean`
+  - `onMultiSelect?: (id, modifierState) => void`
+  - `depth?: number`, `completedChildCount?: number`, `totalChildCount?: number`
+  - `expanded?: boolean`, `onToggleExpand?: (id: string) => void`
+  - `dragHandleProps?`, `dragHandleRef?` -- dedicated `@dnd-kit` activator attributes/ref
+  - `onUpdateDueDate?`, `onContextMenu?`, `isBlocked?`
+- **Key Dependencies:** `lucide-react` icons, `DatePicker.tsx`, `TaskItemContent.tsx`, `TaskItemActions.tsx`, `core/types.js`
+- **Used By:** `TaskList.tsx` through the base and enhanced task-list implementations
+- **Notes:** The row container is non-interactive. Its `Task: {title}` button is the only open-details target; completion, edit, due-date, expand, and drag controls are sibling buttons with task-specific accessible names. Compact icon controls are at least 24 by 24 CSS pixels, stop Enter/Space propagation, expose focus-visible rings, and reveal hover actions with `group-focus-within`. The sortable path places keyboard/pointer listeners only on the named `Reorder task {title}` handle.
 
 ---
 
@@ -64,7 +59,7 @@
   - `onContextMenu?: (taskId: string, position: { x: number; y: number }) => void` -- right-click context menu handler, passed through to TaskItem
 - **Key Dependencies:** `task-list/TaskListBase.tsx`, `task-list/TaskListEnhanced.tsx`, `TaskItem.tsx`, `InlineAddSubtask.tsx`
 - **Used By:** `Inbox.tsx`, `Today.tsx`, `Upcoming.tsx`, `Project.tsx`, `Completed.tsx`
-- **Notes:** The base list handles tree flattening, expansion state, selection, inline subtask creation, due-date updates, and context menus without pulling drag/drop or virtualization code into the first render. When `onReorder` is provided, the enhanced list is preloaded during idle time and upgrades in place with drag-and-drop, drag overlay, framer-motion list transitions, and virtualization for long lists.
+- **Notes:** The base list handles tree flattening, expansion state, selection, inline subtask creation, due-date updates, and context menus without pulling drag/drop or virtualization code into the first render. Base, animated, and virtualized renderers all expose a native named `<ul>` whose direct rows are `<li>` elements. When `onReorder` is provided, the enhanced list is preloaded during idle time and upgrades in place with dedicated-handle drag-and-drop, a drag overlay, framer-motion list transitions, and virtualization for long lists.
 
 ---
 
@@ -212,7 +207,7 @@ Extension cards and `plugin-browser/PluginSettingsPanel.tsx` use the same contra
   - `selectedFilterId?: string | null`
 - **Key Dependencies:** `lucide-react`, `core/types.js`, `api/index.js` (PanelInfo, ViewInfo), `ProjectIcon.tsx`, `PluginIcon.tsx`
 - **Used By:** `App.tsx`
-- **Notes:** The core sidebar stays intentionally lean by default: built-in nav items cover Inbox, Today, Upcoming, and Filters & Labels. Advanced built-in experiences like Calendar, Stats, Someday, Completed, Cancelled, Matrix, and Quick Wins now appear only when their built-in plugin is enabled. Plugin views are grouped by slot via `useMemo`: `navigation` views render inline after built-in nav items (restricted to built-in plugins), `tools` views render in a collapsible "Tools" section between My Projects and Workspace, and `workspace` views render in the bottom Workspace section alongside AI Chat and Settings. Plugin view icon strings render through `PluginIcon.tsx`, so known tokens such as `timer`, `calendar-days`, and `bar-chart-3` render as Lucide icons while unknown custom emoji/text still render as text. Project icons use `ProjectIcon.tsx`, so known string tokens such as `rocket`, `briefcase`, and `home` render as Lucide icons while custom emoji still render as text. Collapsed mode shows only icons with hover tooltips (`CollapsedTooltip` internal component). Badge counts on Inbox and Today items. Project items show a mini progress bar (w-12 h-1) showing completed/total task ratio alongside the pending count. Old "Plugin Panels" and "Custom Views" sections were removed in favor of slot-based rendering.
+- **Notes:** The core sidebar stays intentionally lean by default: built-in nav items cover Inbox, Today, Upcoming, and Filters & Labels. Advanced built-in experiences appear only when their built-in plugin is enabled. Plugin views are grouped by navigation, tools, and workspace slots. Sortable item/section containers are presentation-only and never receive drag attributes or a tab stop; lazy DnD attaches pointer and keyboard activation to named 24px `Reorder …` buttons through `setActivatorNodeRef`. Section expand/collapse remains a separate action, and New project is a named 24px button. The expanded sidebar itself scrolls when height is constrained, keeping Workspace and Settings reachable. Collapsed mode shows icons with keyboard/hover tooltips. Badge counts and project progress remain available.
 
 ---
 
@@ -236,7 +231,7 @@ Extension cards and `plugin-browser/PluginSettingsPanel.tsx` use the same contra
 
 ### MobileDrawer.tsx
 
-- **Path:** `src/ui/components/MobileDrawer.tsx` (62 lines)
+- **Path:** `src/ui/components/MobileDrawer.tsx`
 - **Purpose:** Slide-in drawer overlay for mobile sidebar navigation. Wraps the Sidebar component.
 - **Key Exports:** `MobileDrawer`
 - **Props:**
@@ -245,7 +240,7 @@ Extension cards and `plugin-browser/PluginSettingsPanel.tsx` use the same contra
   - `children: ReactNode`
 - **Key Dependencies:** None (pure layout component)
 - **Used By:** `App.tsx`
-- **Notes:** Slides in from the left with a backdrop overlay. Closes on backdrop click. Uses `useFocusTrap` hook to trap focus within the drawer while open.
+- **Notes:** Slides in from the left with a backdrop overlay, closes on backdrop click/Escape, and uses `useFocusTrap` for focus containment/restoration. The panel is clamped to the dynamic viewport in both axes and hides only panel overflow; its full-height Sidebar owns vertical scrolling. This keeps Settings reachable in a 320x240 display at 200% zoom.
 
 ---
 
@@ -556,7 +551,7 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
 
 ### ChatTaskCard.tsx
 
-- **Path:** `src/ui/components/ChatTaskCard.tsx` (111 lines)
+- **Path:** `src/ui/components/ChatTaskCard.tsx`
 - **Purpose:** Compact task card rendered inline within AI chat messages when the AI creates, updates, or references a task. Shows task title, completion status, priority flag, due date, tags, and project.
 - **Key Exports:** `ChatTaskCard`
 - **Props:**
@@ -565,7 +560,7 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
   - `onComplete?: (taskId: string) => void`
 - **Key Dependencies:** `lucide-react` (CheckCircle2, Circle, Flag, Calendar)
 - **Used By:** `MessageBubble.tsx`
-- **Notes:** Clickable to navigate to task detail via `onClick`. Interactive completion checkbox via `onComplete` -- shows optimistic completion state. Priority flag uses color map: p1=error, p2=warning, p3=info, p4=muted. Displays tags as small colored dots with title tooltips. Shows project name with colored dot indicator. Uses `animate-scale-fade-in` entrance animation.
+- **Notes:** When supplied, open and completion callbacks render as separate sibling buttons rather than nested interactions. Both have task-specific accessible names, visible focus treatment, and at least 24px targets; completion keeps its optimistic state. Without a callback, the corresponding content is non-interactive. Priority uses the p1=error, p2=warning, p3=info, p4=muted map. Tags/project remain compact visual metadata. The entrance animation is globally suppressed under reduced motion.
 
 ---
 

@@ -8,9 +8,15 @@
   --color-on-surface-secondary: #515154;
   --color-on-surface-muted: #5f5f64;
   --color-border: rgba(0, 0, 0, 0.08);
+  /* User-selected decorative accent plus contrast-safe semantic derivatives. */
   --color-accent: #8a2be2;
   --color-accent-hover: #7620c2;
+  --color-accent-action: oklch(from var(--color-accent) 0.44 0.14 h);
+  --color-accent-action-hover: oklch(from var(--color-accent) 0.39 0.14 h);
+  --color-accent-foreground: oklch(from var(--color-accent) 0.42 0.14 h);
+  --color-accent-foreground-hover: oklch(from var(--color-accent) 0.36 0.14 h);
   --color-on-accent: #ffffff;
+  --color-on-accent-action: #ffffff;
   --color-success: #28a745;
   --color-warning: #e6a817;
   --color-on-warning: #1d1d1f;

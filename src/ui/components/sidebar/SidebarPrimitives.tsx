@@ -1,4 +1,9 @@
-import { type ReactNode, type MouseEvent as ReactMouseEvent } from "react";
+import {
+  type ButtonHTMLAttributes,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+  type Ref,
+} from "react";
 import {
   Inbox,
   CalendarDays,
@@ -62,8 +67,20 @@ export const NAV_FEATURE_MAP: Record<string, keyof GeneralSettings> = {
   "filters-labels": "feature_filters_labels",
 };
 
-export function SortableNavItem({ id, children }: { id: string; children: ReactNode }) {
-  // Startup-safe fallback wrapper. Drag listeners are injected by the lazy DnD path.
+export type SidebarDragHandleProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+  ref?: Ref<HTMLButtonElement>;
+};
+
+export function SortableNavItem({
+  id,
+  label: _label,
+  children,
+}: {
+  id: string;
+  label: string;
+  children: ReactNode;
+}) {
+  // Startup-safe fallback wrapper. Dedicated handles are added by the lazy DnD path.
   return (
     <div data-nav-id={id} role="presentation" style={{ opacity: 1 }}>
       {children}
@@ -76,11 +93,11 @@ export function SortableSection({
   children,
 }: {
   id: string;
-  children: (dragHandleListeners: Record<string, unknown>) => ReactNode;
+  children: (dragHandleProps?: SidebarDragHandleProps) => ReactNode;
 }) {
   return (
-    <div role="group" data-section-id={id}>
-      {children({})}
+    <div role="presentation" data-section-id={id}>
+      {children(undefined)}
     </div>
   );
 }
@@ -90,28 +107,30 @@ export function SectionHeader({
   expanded,
   onToggle,
   trailing,
-  dragHandleListeners,
+  dragHandleProps,
 }: {
   label: string;
   expanded: boolean;
   onToggle: () => void;
   trailing?: ReactNode;
-  dragHandleListeners?: Record<string, unknown>;
+  dragHandleProps?: SidebarDragHandleProps;
 }) {
   return (
     <div className="group/section flex items-center mt-5 mb-1 px-3">
-      {dragHandleListeners && (
+      {dragHandleProps && (
         <button
-          {...dragHandleListeners}
-          aria-label={`Drag ${label} section`}
-          className="p-0.5 -ml-1 mr-0.5 rounded text-on-surface-muted/0 group-hover/section:text-on-surface-muted hover:!text-on-surface-secondary cursor-grab transition-colors"
+          type="button"
+          {...dragHandleProps}
+          aria-label={`Reorder ${label} section`}
+          className="flex h-6 w-6 -ml-1 mr-0.5 items-center justify-center rounded text-on-surface-muted/0 group-hover/section:text-on-surface-muted group-focus-within/section:text-on-surface-muted hover:!text-on-surface-secondary cursor-grab transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
         >
           <GripVertical size={12} />
         </button>
       )}
       <button
+        type="button"
         onClick={onToggle}
-        className="flex items-center gap-1 text-[11px] font-semibold text-on-surface-muted uppercase tracking-wider text-left hover:text-on-surface-secondary transition-colors flex-1"
+        className="flex min-h-6 items-center gap-1 text-[11px] font-semibold text-on-surface-muted uppercase tracking-wider text-left hover:text-on-surface-secondary transition-colors flex-1"
       >
         {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
         {label}
@@ -140,7 +159,7 @@ export function renderNavButton(
         collapsed ? "justify-center" : "gap-3"
       } ${
         isActive
-          ? "bg-accent/10 text-accent font-medium"
+          ? "bg-accent/10 text-accent-foreground font-medium"
           : "text-on-surface-secondary hover:bg-surface-tertiary hover:text-on-surface"
       }`}
     >

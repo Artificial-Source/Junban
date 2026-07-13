@@ -47,6 +47,18 @@ describe("MobileDrawer", () => {
     expect(drawer.className).toContain("-translate-x-full");
   });
 
+  it("constrains the panel to the dynamic viewport and keeps child overflow available", () => {
+    render(
+      <MobileDrawer open={true} onClose={vi.fn()}>
+        <div className="h-full overflow-y-auto">Scrollable navigation</div>
+      </MobileDrawer>,
+    );
+
+    const drawer = screen.getByRole("dialog");
+    expect(drawer).toHaveClass("h-dvh", "max-h-dvh", "overflow-hidden");
+    expect(drawer.firstElementChild).toHaveClass("overflow-y-auto");
+  });
+
   it("calls onClose when backdrop is clicked", () => {
     const onClose = vi.fn();
     const { container } = render(

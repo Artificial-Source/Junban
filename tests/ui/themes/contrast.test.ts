@@ -27,11 +27,17 @@ function contrastRatio(foreground: string, background: string): number {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
-function readToken(file: string, token: string): string {
+function readTokenValue(file: string, token: string): string {
   const css = fs.readFileSync(path.join(process.cwd(), file), "utf-8");
-  const match = css.match(new RegExp(`${token}:\\s*(#[0-9a-fA-F]{6})`));
+  const match = css.match(new RegExp(`${token}:\\s*([^;]+)`));
   if (!match?.[1]) throw new Error(`Missing ${token}`);
-  return match[1];
+  return match[1].trim();
+}
+
+function readToken(file: string, token: string): string {
+  const value = readTokenValue(file, token);
+  if (!/^#[0-9a-fA-F]{6}$/.test(value)) throw new Error(`${token} is not a hex color`);
+  return value;
 }
 
 describe("theme contrast tokens", () => {
@@ -63,6 +69,25 @@ describe("theme contrast tokens", () => {
 
     expect(contrastRatio(accent, bg)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(onAccent, accent)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it.each([
+    ["light", "src/ui/themes/light.css"],
+    ["dark", "src/ui/themes/dark.css"],
+    ["nord", "src/ui/themes/nord.css"],
+  ])("defines decorative and contrast-safe accent roles in %s theme", (_theme, file) => {
+    for (const token of [
+      "--color-accent-action",
+      "--color-accent-action-hover",
+      "--color-accent-foreground",
+      "--color-accent-foreground-hover",
+    ]) {
+      const value = readTokenValue(file, token);
+      expect(value).toMatch(/^oklch\(from var\(--color-accent\)/);
+      expect(value).toMatch(/ h\)$/);
+    }
+
+    expect(readToken(file, "--color-on-accent-action")).toMatch(/^#/);
   });
 
   it.each([

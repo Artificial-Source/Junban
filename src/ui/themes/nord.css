@@ -10,7 +10,12 @@
   --color-border: rgba(216, 222, 233, 0.1);
   --color-accent: #88c0d0;
   --color-accent-hover: #81a1c1;
+  --color-accent-action: oklch(from var(--color-accent) 0.82 0.1 h);
+  --color-accent-action-hover: oklch(from var(--color-accent) 0.88 0.09 h);
+  --color-accent-foreground: oklch(from var(--color-accent) 0.84 0.1 h);
+  --color-accent-foreground-hover: oklch(from var(--color-accent) 0.9 0.08 h);
   --color-on-accent: #2e3440;
+  --color-on-accent-action: #2e3440;
   --color-success: #a3be8c;
   --color-warning: #ebcb8b;
   --color-on-warning: #2e3440;

@@ -33,38 +33,15 @@ export function ChatTaskCard({ task, onClick, onComplete }: ChatTaskCardProps) {
   const [completing, setCompleting] = useState(false);
   const isCompleted = task.status === "completed" || completing;
 
-  const handleComplete = useCallback(
-    (e: React.MouseEvent) => {
-      e.stopPropagation();
-      if (onComplete && task.id && !isCompleted) {
-        setCompleting(true);
-        onComplete(task.id);
-      }
-    },
-    [onComplete, task.id, isCompleted],
-  );
+  const handleComplete = useCallback(() => {
+    if (onComplete && task.id && !isCompleted) {
+      setCompleting(true);
+      onComplete(task.id);
+    }
+  }, [onComplete, task.id, isCompleted]);
 
-  return (
-    <button
-      onClick={() => onClick?.(task.id)}
-      className="w-full text-left px-3 py-2.5 rounded-xl border border-border bg-surface hover:bg-surface-secondary shadow-sm hover:shadow transition-all flex items-center gap-2.5 group animate-scale-fade-in"
-    >
-      {onComplete ? (
-        <span onClick={handleComplete} className="shrink-0 cursor-pointer">
-          {isCompleted ? (
-            <CheckCircle2 size={14} className="text-success" />
-          ) : (
-            <Circle
-              size={14}
-              className="text-on-surface-muted group-hover:text-accent transition-colors"
-            />
-          )}
-        </span>
-      ) : isCompleted ? (
-        <CheckCircle2 size={14} className="text-success shrink-0" />
-      ) : (
-        <Circle size={14} className="text-on-surface-muted shrink-0" />
-      )}
+  const content = (
+    <>
       <div className="flex-1 min-w-0">
         <span
           className={`text-xs truncate block ${
@@ -73,7 +50,6 @@ export function ChatTaskCard({ task, onClick, onComplete }: ChatTaskCardProps) {
         >
           {task.title}
         </span>
-        {/* Tags and project */}
         {((task.tags && task.tags.length > 0) || task.projectName) && (
           <div className="flex items-center gap-1 mt-0.5">
             {task.projectName && (
@@ -105,6 +81,40 @@ export function ChatTaskCard({ task, onClick, onComplete }: ChatTaskCardProps) {
           {task.dueDate.slice(0, 10)}
         </span>
       )}
-    </button>
+    </>
+  );
+
+  return (
+    <div className="w-full rounded-xl border border-border bg-surface shadow-sm transition-all flex items-center gap-1.5 group animate-scale-fade-in p-1.5 hover:bg-surface-secondary hover:shadow">
+      {onComplete ? (
+        <button
+          type="button"
+          onClick={handleComplete}
+          disabled={isCompleted}
+          aria-label={isCompleted ? `${task.title} completed` : `Complete task: ${task.title}`}
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-on-surface-muted transition-colors hover:bg-surface-tertiary hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action disabled:text-success"
+        >
+          {isCompleted ? <CheckCircle2 size={14} /> : <Circle size={14} />}
+        </button>
+      ) : (
+        <span
+          className={`flex h-6 w-6 shrink-0 items-center justify-center ${isCompleted ? "text-success" : "text-on-surface-muted"}`}
+        >
+          {isCompleted ? <CheckCircle2 size={14} /> : <Circle size={14} />}
+        </span>
+      )}
+      {onClick ? (
+        <button
+          type="button"
+          onClick={() => onClick(task.id)}
+          aria-label={`Open task: ${task.title}`}
+          className="flex min-h-6 min-w-0 flex-1 items-center gap-2 text-left rounded px-1 py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+        >
+          {content}
+        </button>
+      ) : (
+        <div className="flex min-h-6 min-w-0 flex-1 items-center gap-2 px-1 py-0.5">{content}</div>
+      )}
+    </div>
   );
 }

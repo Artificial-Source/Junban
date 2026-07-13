@@ -243,7 +243,7 @@ export function Sidebar({
   return (
     <aside
       aria-label="Main navigation"
-      className={`relative z-20 border-r border-border bg-surface-secondary flex flex-col transition-[width] duration-200 ease-out motion-reduce:transition-none ${collapsed ? "w-16 overflow-visible" : "w-sidebar"}`}
+      className={`relative z-20 h-full min-h-0 max-h-full max-w-full border-r border-border bg-surface-secondary flex flex-col transition-[width] duration-200 ease-out motion-reduce:transition-none ${collapsed ? "w-16 overflow-visible" : "w-sidebar overflow-y-auto overflow-x-hidden"}`}
     >
       <SidebarHeader
         collapsed={collapsed}
@@ -254,10 +254,10 @@ export function Sidebar({
 
       <nav
         aria-label="Views"
-        className={`flex-1 flex flex-col min-h-0 ${collapsed ? "px-2" : "px-3"}`}
+        className={`flex-1 shrink-0 flex flex-col ${collapsed ? "px-2" : "px-3"}`}
         onContextMenu={handleEmptySpaceContextMenu}
       >
-        <div className="flex-1 overflow-y-auto overflow-x-hidden scrollbar-hide space-y-0.5">
+        <div className="flex-1 shrink-0 scrollbar-hide space-y-0.5">
           <ViewNavigation
             collapsed={collapsed}
             currentView={currentView}

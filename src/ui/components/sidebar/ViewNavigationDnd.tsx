@@ -6,7 +6,7 @@ import {
   sortableKeyboardCoordinates,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
-import { SECTION_IDS, renderNavButton } from "./SidebarPrimitives.js";
+import { SECTION_IDS, renderNavButton, type SidebarDragHandleProps } from "./SidebarPrimitives.js";
 import { SortableNavItem, SortableSection } from "./SidebarSortable.js";
 import { renderSection } from "./NavSection.js";
 import type { ViewNavigationProps } from "./ViewNavigation.js";
@@ -81,7 +81,7 @@ export function ViewNavigationDnd({
       children,
     }: {
       id: string;
-      children: (dragHandleListeners: Record<string, unknown>) => ReactNode;
+      children: (dragHandleProps?: SidebarDragHandleProps) => ReactNode;
     }) => (
       <SortableSection key={id} id={id}>
         {(dragListeners) => children(dragListeners)}
@@ -106,7 +106,7 @@ export function ViewNavigationDnd({
               : () => onNavigate(item.id);
 
             return (
-              <SortableNavItem key={itemId} id={itemId}>
+              <SortableNavItem key={itemId} id={itemId} label={item.label}>
                 {renderNavButton(
                   item.id,
                   item.label,

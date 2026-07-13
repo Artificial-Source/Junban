@@ -101,6 +101,7 @@ vi.mock("@dnd-kit/utilities", () => ({
 }));
 
 import { Sidebar } from "../../../src/ui/components/Sidebar.js";
+import { SectionHeader } from "../../../src/ui/components/sidebar/SidebarPrimitives.js";
 import type { Project } from "../../../src/core/types.js";
 import type { ViewInfo } from "../../../src/ui/api/plugins.js";
 
@@ -607,13 +608,11 @@ describe("Sidebar", () => {
     expect(screen.getByText("My Views")).toBeTruthy();
   });
 
-  it("renders sections with drag handles", () => {
+  it("does not expose inert reorder handles before lazy DnD is ready", () => {
     mockSettings = { sidebar_favorite_views: "today" };
     const projects = [makeProject({ id: "p1", name: "Work" })];
     render(<Sidebar {...defaultProps} projects={projects} />);
-    // Should have drag handle buttons for sections
-    const dragHandles = screen.getAllByLabelText(/Drag .+ section/);
-    expect(dragHandles.length).toBeGreaterThanOrEqual(2); // Favorite Views + My Projects at least
+    expect(screen.queryByLabelText(/Reorder .+ section/)).toBeNull();
   });
 
   it("renders sections in stored order from sidebar_section_order", () => {
@@ -645,14 +644,34 @@ describe("Sidebar", () => {
     expect(favViewIdx).toBeLessThan(inboxIdx);
   });
 
-  it("individual nav items are draggable via SortableNavItem wrapper", () => {
+  it("sortable presentation wrappers are not focus stops", () => {
     render(<Sidebar {...defaultProps} />);
     screen.getByTestId("sortable-context");
-    // Each nav item is wrapped in a div (SortableNavItem) — check Inbox button has a parent div wrapper
     const inboxBtn = screen.getByText("Inbox").closest("button")!;
     const wrapper = inboxBtn.parentElement;
     expect(wrapper?.tagName).toBe("DIV");
-    // Wrapper should have the style from SortableNavItem (opacity)
     expect(wrapper?.style.opacity).toBe("1");
+    expect(wrapper).not.toHaveAttribute("tabindex");
+    expect(wrapper).toHaveAttribute("role", "presentation");
+  });
+
+  it("gives section reorder and New project controls 24px targets", () => {
+    render(
+      <>
+        <SectionHeader
+          label="My Projects"
+          expanded
+          onToggle={vi.fn()}
+          dragHandleProps={{ onKeyDown: vi.fn() }}
+        />
+        <Sidebar {...defaultProps} projects={[makeProject()]} onOpenProjectModal={vi.fn()} />
+      </>,
+    );
+
+    expect(screen.getByRole("button", { name: "Reorder My Projects section" })).toHaveClass(
+      "h-6",
+      "w-6",
+    );
+    expect(screen.getByRole("button", { name: "New project" })).toHaveClass("h-6", "w-6");
   });
 });

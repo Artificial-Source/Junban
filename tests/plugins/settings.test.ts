@@ -28,11 +28,12 @@ function createLifecycleTrackedManager() {
     reserveMutation: lifecycle.cleanupMutations.reserveMutation,
   });
 
-  return {
-    backend,
-    lifecycle,
-    manager: new PluginSettingsManager(storage, cleanupStorage),
-  };
+  const writers = PluginSettingsManager.createWithLifecycleWriters(
+    storage,
+    cleanupStorage,
+    cleanupStorage,
+  );
+  return { backend, lifecycle, ...writers };
 }
 
 describe("PluginSettingsManager", () => {
@@ -129,7 +130,7 @@ describe("PluginSettingsManager", () => {
   });
 
   it("does not leak a quiesce-rejected inactive-plugin setting through unload or reactivation writes", async () => {
-    const { backend, lifecycle, manager } = createLifecycleTrackedManager();
+    const { backend, lifecycle, manager, cleanupWriter } = createLifecycleTrackedManager();
     const pluginId = "inactive-plugin";
     backend.savePluginSettings(pluginId, JSON.stringify({ greeting: "persisted" }));
     await manager.load(pluginId);
@@ -144,7 +145,7 @@ describe("PluginSettingsManager", () => {
     expect(manager.getAll(pluginId)).toEqual({ greeting: "persisted" });
     expect(backend.loadPluginSettings(pluginId)?.settings).toBe(priorStorage);
 
-    await manager.setSettingForCleanup(pluginId, "enabled", false, DEFINITIONS);
+    await cleanupWriter.setSetting(pluginId, "enabled", false, DEFINITIONS);
     expect(manager.getAll(pluginId)).toEqual({ greeting: "persisted", enabled: false });
     expect(JSON.parse(backend.loadPluginSettings(pluginId)!.settings)).toEqual({
       greeting: "persisted",
@@ -162,7 +163,7 @@ describe("PluginSettingsManager", () => {
   });
 
   it("does not leak a quiesce-rejected delete through a later cleanup delete", async () => {
-    const { backend, lifecycle, manager } = createLifecycleTrackedManager();
+    const { backend, lifecycle, manager, cleanupWriter } = createLifecycleTrackedManager();
     const pluginId = "cleanup-delete-plugin";
     backend.savePluginSettings(
       pluginId,
@@ -179,7 +180,7 @@ describe("PluginSettingsManager", () => {
     expect(manager.getAll(pluginId)).toBe(priorCache);
     expect(backend.loadPluginSettings(pluginId)?.settings).toBe(priorStorage);
 
-    await manager.deleteForCleanup(pluginId, "greeting");
+    await cleanupWriter.delete(pluginId, "greeting");
     expect(manager.getAll(pluginId)).toEqual({ workMinutes: 30 });
     expect(JSON.parse(backend.loadPluginSettings(pluginId)!.settings)).toEqual({
       workMinutes: 30,
@@ -196,17 +197,21 @@ describe("PluginSettingsManager", () => {
         return { markDirty: () => undefined };
       },
     });
-    const manager = new PluginSettingsManager(backend, cleanupStorage);
+    const { manager, cleanupWriter } = PluginSettingsManager.createWithLifecycleWriters(
+      backend,
+      cleanupStorage,
+      cleanupStorage,
+    );
     const pluginId = "cleanup-failure-plugin";
     backend.savePluginSettings(pluginId, JSON.stringify({ keep: true, remove: true }));
     await manager.load(pluginId);
     const priorCache = manager.getAll(pluginId);
     const priorStorage = backend.loadPluginSettings(pluginId)?.settings;
 
-    await expect(
-      manager.setStorageValueForCleanup(pluginId, "rejected", true),
-    ).rejects.toThrow("cleanup reservation rejected");
-    await expect(manager.deleteForCleanup(pluginId, "keep")).rejects.toThrow(
+    await expect(cleanupWriter.setStorageValue(pluginId, "rejected", true)).rejects.toThrow(
+      "cleanup reservation rejected",
+    );
+    await expect(cleanupWriter.delete(pluginId, "keep")).rejects.toThrow(
       "cleanup reservation rejected",
     );
     expect(manager.getAll(pluginId)).toBe(priorCache);
@@ -214,7 +219,7 @@ describe("PluginSettingsManager", () => {
     expect(backend.loadPluginSettings(pluginId)?.settings).toBe(priorStorage);
 
     rejectCleanup = false;
-    await manager.setStorageValueForCleanup(pluginId, "accepted", true);
+    await cleanupWriter.setStorageValue(pluginId, "accepted", true);
     expect(manager.getAll(pluginId)).toEqual({ keep: true, remove: true, accepted: true });
     expect(JSON.parse(backend.loadPluginSettings(pluginId)!.settings)).toEqual({
       keep: true,

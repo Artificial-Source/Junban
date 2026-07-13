@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-durable-write-save-marker-temp"
+description = "Enables the durable_write_save_marker_temp command without any pre-configured scope."
+commands.allow = ["durable_write_save_marker_temp"]
+
+[[permission]]
+identifier = "deny-durable-write-save-marker-temp"
+description = "Denies the durable_write_save_marker_temp command without any pre-configured scope."
+commands.deny = ["durable_write_save_marker_temp"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-durable-write-migration-backup-temp"
+description = "Enables the durable_write_migration_backup_temp command without any pre-configured scope."
+commands.allow = ["durable_write_migration_backup_temp"]
+
+[[permission]]
+identifier = "deny-durable-write-migration-backup-temp"
+description = "Denies the durable_write_migration_backup_temp command without any pre-configured scope."
+commands.deny = ["durable_write_migration_backup_temp"]

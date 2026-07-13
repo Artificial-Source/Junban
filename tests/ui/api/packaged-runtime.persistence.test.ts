@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LLMExecutionContext, PipelineResult } from "../../../src/ai/core/context.js";
 import { DEFAULT_CAPABILITIES } from "../../../src/ai/core/capabilities.js";
 import type { LLMExecutor } from "../../../src/ai/provider/interface.js";
@@ -85,6 +85,74 @@ import {
   requestApplicationShutdown,
 } from "../../../src/ui/api/direct-services.js";
 
+const durableWritePaths: Record<string, string> = {
+  durable_write_database_temp: "ASF Junban/junban.db.tmp",
+  durable_write_save_marker_temp: "ASF Junban/junban.db.save-in-progress.json.tmp",
+  durable_write_migration_backup_temp: "ASF Junban/backups/junban.db.pre-migration.db.tmp",
+};
+
+const durableRenamePaths: Record<string, readonly [string, string]> = {
+  saveMarkerTempToMarker: [
+    "ASF Junban/junban.db.save-in-progress.json.tmp",
+    "ASF Junban/junban.db.save-in-progress.json",
+  ],
+  databaseToBackup: ["ASF Junban/junban.db", "ASF Junban/junban.db.bak"],
+  databaseTempToDatabase: ["ASF Junban/junban.db.tmp", "ASF Junban/junban.db"],
+  databaseBackupToDatabase: ["ASF Junban/junban.db.bak", "ASF Junban/junban.db"],
+  databaseToCorrupt: ["ASF Junban/junban.db", "ASF Junban/junban.db.corrupt"],
+  migrationBackupToPrevious: [
+    "ASF Junban/backups/junban.db.pre-migration.db",
+    "ASF Junban/backups/junban.db.pre-migration.db.previous",
+  ],
+  migrationBackupTempToBackup: [
+    "ASF Junban/backups/junban.db.pre-migration.db.tmp",
+    "ASF Junban/backups/junban.db.pre-migration.db",
+  ],
+  migrationBackupPreviousToBackup: [
+    "ASF Junban/backups/junban.db.pre-migration.db.previous",
+    "ASF Junban/backups/junban.db.pre-migration.db",
+  ],
+};
+
+const durableRemovePaths: Record<string, string> = {
+  databaseTemp: "ASF Junban/junban.db.tmp",
+  databaseBackup: "ASF Junban/junban.db.bak",
+  saveMarker: "ASF Junban/junban.db.save-in-progress.json",
+  saveMarkerTemp: "ASF Junban/junban.db.save-in-progress.json.tmp",
+  migrationBackupTemp: "ASF Junban/backups/junban.db.pre-migration.db.tmp",
+  migrationBackupPrevious: "ASF Junban/backups/junban.db.pre-migration.db.previous",
+};
+
+function installNativeInvokeImplementation(): void {
+  nativeLifecycle.invoke.mockImplementation(async (command: string, args?: unknown) => {
+    if (command === "durable_ensure_database_directory") {
+      await tauriAppData.mkdir();
+      return undefined;
+    }
+    const writePath = durableWritePaths[command];
+    if (writePath) {
+      await tauriAppData.writeFile(writePath, args as Uint8Array);
+      return undefined;
+    }
+    if (command === "durable_rename_database_artifact") {
+      const operation = (args as { operation: string }).operation;
+      const [source, destination] = durableRenamePaths[operation];
+      try {
+        await tauriAppData.rename(source, destination);
+        return { applied: true, durable: true, error: null };
+      } catch (error) {
+        return { applied: false, durable: false, error: String(error) };
+      }
+    }
+    if (command === "durable_remove_database_artifact") {
+      const artifact = (args as { artifact: string }).artifact;
+      await tauriAppData.remove(durableRemovePaths[artifact]);
+      return { applied: true, durable: true, error: null };
+    }
+    return undefined;
+  });
+}
+
 function createExecutor(response: string): LLMExecutor {
   return {
     getCapabilities: () => ({ ...DEFAULT_CAPABILITIES }),
@@ -99,12 +167,15 @@ function createExecutor(response: string): LLMExecutor {
 }
 
 describe("packaged Tauri direct-service persistence", () => {
+  beforeEach(() => {
+    installNativeInvokeImplementation();
+  });
+
   afterEach(async () => {
     await disposeServices();
     tauriAppData.files.clear();
     window.localStorage.clear();
     nativeLifecycle.invoke.mockReset();
-    nativeLifecycle.invoke.mockResolvedValue(undefined);
     nativeLifecycle.shutdownHandler = null;
     vi.unstubAllGlobals();
   });
@@ -115,8 +186,10 @@ describe("packaged Tauri direct-service persistence", () => {
     expect(pomodoro).toBeDefined();
     await approvePluginPermissions("pomodoro", pomodoro!.permissions);
 
-    nativeLifecycle.invoke.mockImplementation(async (command: string) => {
+    const defaultInvoke = nativeLifecycle.invoke.getMockImplementation()!;
+    nativeLifecycle.invoke.mockImplementation(async (command: string, args?: unknown) => {
       if (command === "complete_shutdown") throw new Error("native completion failed");
+      return defaultInvoke(command, args);
     });
 
     await expect(requestApplicationShutdown("quit")).rejects.toThrow("native completion failed");
@@ -193,12 +266,21 @@ describe("packaged Tauri direct-service persistence", () => {
     // The native process may exit only after the renderer acknowledges a durable flush.
     await requestApplicationShutdown("quit");
     expect(nativeLifecycle.invoke).toHaveBeenCalledWith("complete_shutdown", { action: "quit" });
+    const nativeCommands = nativeLifecycle.invoke.mock.calls.map(([command]) => command);
+    expect(nativeCommands.lastIndexOf("durable_write_database_temp")).toBeLessThan(
+      nativeCommands.lastIndexOf("durable_write_save_marker_temp"),
+    );
+    expect(nativeCommands.lastIndexOf("durable_write_save_marker_temp")).toBeLessThan(
+      nativeCommands.lastIndexOf("durable_rename_database_artifact"),
+    );
+    expect(nativeCommands.lastIndexOf("durable_rename_database_artifact")).toBeLessThan(
+      nativeCommands.lastIndexOf("complete_shutdown"),
+    );
     const persisted = tauriAppData.files.get("ASF Junban/junban.db");
     expect(persisted?.byteLength).toBeGreaterThan(0);
     expect(tauriAppData.writeFile).toHaveBeenCalledWith(
       "ASF Junban/junban.db.tmp",
       expect.any(Uint8Array),
-      { baseDir: "appData" },
     );
 
     await disposeServices();

@@ -1,3 +1,10 @@
+mod durable_persistence;
+
+use durable_persistence::{
+    durable_ensure_database_directory, durable_remove_database_artifact,
+    durable_rename_database_artifact, durable_write_database_temp,
+    durable_write_migration_backup_temp, durable_write_save_marker_temp,
+};
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 use tauri::{Emitter, Manager};
@@ -150,7 +157,13 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             complete_shutdown,
             cancel_shutdown,
-            renderer_ready_for_shutdown
+            renderer_ready_for_shutdown,
+            durable_ensure_database_directory,
+            durable_write_database_temp,
+            durable_write_save_marker_temp,
+            durable_write_migration_backup_temp,
+            durable_rename_database_artifact,
+            durable_remove_database_artifact
         ])
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_updater::Builder::new().build())

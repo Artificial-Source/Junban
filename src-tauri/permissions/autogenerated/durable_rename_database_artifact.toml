@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-durable-rename-database-artifact"
+description = "Enables the durable_rename_database_artifact command without any pre-configured scope."
+commands.allow = ["durable_rename_database_artifact"]
+
+[[permission]]
+identifier = "deny-durable-rename-database-artifact"
+description = "Denies the durable_rename_database_artifact command without any pre-configured scope."
+commands.deny = ["durable_rename_database_artifact"]

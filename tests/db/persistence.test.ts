@@ -10,6 +10,11 @@ const fsMocks = vi.hoisted(() => ({
   createWebDb: vi.fn(),
 }));
 
+const nativeMocks = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  tauri: true,
+}));
+
 vi.mock("@tauri-apps/plugin-fs", () => ({
   BaseDirectory: { AppData: "appData" },
   exists: fsMocks.exists,
@@ -20,8 +25,12 @@ vi.mock("@tauri-apps/plugin-fs", () => ({
   rename: fsMocks.rename,
 }));
 
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (...args: unknown[]) => nativeMocks.invoke(...args),
+}));
+
 vi.mock("../../src/utils/tauri.js", () => ({
-  isTauri: () => true,
+  isTauri: () => nativeMocks.tauri,
 }));
 
 vi.mock("../../src/db/client-web.js", () => ({
@@ -35,6 +44,34 @@ const CORRUPT_PATH = `${DB_PATH}.corrupt`;
 const SAVE_MARKER_PATH = `${DB_PATH}.save-in-progress.json`;
 const SAVE_MARKER_TEMP_PATH = `${SAVE_MARKER_PATH}.tmp`;
 const MIGRATION_BACKUP_PATH = "ASF Junban/backups/junban.db.pre-migration.db";
+const MIGRATION_BACKUP_TEMP_PATH = `${MIGRATION_BACKUP_PATH}.tmp`;
+const MIGRATION_BACKUP_PREVIOUS_PATH = `${MIGRATION_BACKUP_PATH}.previous`;
+
+const nativeWritePaths: Record<string, string> = {
+  durable_write_database_temp: TEMP_PATH,
+  durable_write_save_marker_temp: SAVE_MARKER_TEMP_PATH,
+  durable_write_migration_backup_temp: MIGRATION_BACKUP_TEMP_PATH,
+};
+
+const nativeRenamePaths: Record<string, readonly [string, string]> = {
+  saveMarkerTempToMarker: [SAVE_MARKER_TEMP_PATH, SAVE_MARKER_PATH],
+  databaseToBackup: [DB_PATH, BACKUP_PATH],
+  databaseTempToDatabase: [TEMP_PATH, DB_PATH],
+  databaseBackupToDatabase: [BACKUP_PATH, DB_PATH],
+  databaseToCorrupt: [DB_PATH, CORRUPT_PATH],
+  migrationBackupToPrevious: [MIGRATION_BACKUP_PATH, MIGRATION_BACKUP_PREVIOUS_PATH],
+  migrationBackupTempToBackup: [MIGRATION_BACKUP_TEMP_PATH, MIGRATION_BACKUP_PATH],
+  migrationBackupPreviousToBackup: [MIGRATION_BACKUP_PREVIOUS_PATH, MIGRATION_BACKUP_PATH],
+};
+
+const nativeRemovePaths: Record<string, string> = {
+  databaseTemp: TEMP_PATH,
+  databaseBackup: BACKUP_PATH,
+  saveMarker: SAVE_MARKER_PATH,
+  saveMarkerTemp: SAVE_MARKER_TEMP_PATH,
+  migrationBackupTemp: MIGRATION_BACKUP_TEMP_PATH,
+  migrationBackupPrevious: MIGRATION_BACKUP_PREVIOUS_PATH,
+};
 
 async function markerBytes(data: Uint8Array, hadFinal: boolean): Promise<Uint8Array> {
   const digest = await globalThis.crypto.subtle.digest("SHA-256", Uint8Array.from(data));
@@ -53,6 +90,51 @@ const tauriPaths = {
 
 describe("Tauri database persistence", () => {
   beforeEach(() => {
+    nativeMocks.tauri = true;
+    nativeMocks.invoke.mockReset();
+    nativeMocks.invoke.mockImplementation(async (command: string, args?: unknown) => {
+      if (command === "durable_ensure_database_directory") {
+        const directory = (args as { directory: string }).directory;
+        await fsMocks.mkdir(directory === "database" ? "ASF Junban" : "ASF Junban/backups", {
+          baseDir: "appData",
+          recursive: true,
+        });
+        return undefined;
+      }
+      const writePath = nativeWritePaths[command];
+      if (writePath) {
+        await fsMocks.writeFile(writePath, args, { baseDir: "appData" });
+        return undefined;
+      }
+      if (command === "durable_rename_database_artifact") {
+        const operation = (args as { operation: string }).operation;
+        const [source, destination] = nativeRenamePaths[operation];
+        try {
+          await fsMocks.rename(source, destination, tauriPaths);
+          return { applied: true, durable: true, error: null };
+        } catch (error) {
+          return {
+            applied: Boolean((error as Error & { applied?: boolean }).applied),
+            durable: false,
+            error: String(error),
+          };
+        }
+      }
+      if (command === "durable_remove_database_artifact") {
+        const artifact = (args as { artifact: string }).artifact;
+        try {
+          await fsMocks.remove(nativeRemovePaths[artifact], { baseDir: "appData" });
+          return { applied: true, durable: true, error: null };
+        } catch (error) {
+          return {
+            applied: Boolean((error as Error & { applied?: boolean }).applied),
+            durable: false,
+            error: String(error),
+          };
+        }
+      }
+      throw new Error(`Unexpected native command: ${command}`);
+    });
     fsMocks.exists.mockReset();
     fsMocks.readFile.mockReset();
     fsMocks.rename.mockReset();
@@ -334,6 +416,183 @@ describe("Tauri database persistence", () => {
     });
     expect(fsMocks.rename).toHaveBeenCalledWith(DB_PATH, BACKUP_PATH, tauriPaths);
     expect(fsMocks.rename).toHaveBeenCalledWith(BACKUP_PATH, DB_PATH, tauriPaths);
+  });
+
+  it("orders synced content, marker publication, image publication, and cleanup", async () => {
+    const { saveDbFile } = await import("../../src/db/persistence.js");
+    fsMocks.exists.mockResolvedValue(false);
+
+    await expect(saveDbFile(Uint8Array.of(1, 2, 3))).resolves.toBeUndefined();
+
+    expect(nativeMocks.invoke.mock.calls).toEqual([
+      ["durable_ensure_database_directory", { directory: "database" }],
+      ["durable_write_database_temp", Uint8Array.of(1, 2, 3)],
+      ["durable_write_save_marker_temp", expect.any(Uint8Array)],
+      ["durable_rename_database_artifact", { operation: "saveMarkerTempToMarker" }],
+      ["durable_rename_database_artifact", { operation: "databaseTempToDatabase" }],
+      ["durable_remove_database_artifact", { artifact: "saveMarker" }],
+    ]);
+  });
+
+  it("orders migration backup sync, rollover, publication, and cleanup", async () => {
+    const { saveDbMigrationBackup } = await import("../../src/db/persistence.js");
+    fsMocks.exists.mockImplementation(
+      async (pathName: string) => pathName === MIGRATION_BACKUP_PATH,
+    );
+
+    await expect(saveDbMigrationBackup(Uint8Array.of(1, 2, 3))).resolves.toBeUndefined();
+
+    expect(nativeMocks.invoke.mock.calls).toEqual([
+      ["durable_ensure_database_directory", { directory: "migrationBackups" }],
+      ["durable_write_migration_backup_temp", Uint8Array.of(1, 2, 3)],
+      ["durable_rename_database_artifact", { operation: "migrationBackupToPrevious" }],
+      ["durable_rename_database_artifact", { operation: "migrationBackupTempToBackup" }],
+      ["durable_remove_database_artifact", { artifact: "migrationBackupPrevious" }],
+    ]);
+  });
+
+  it("does not publish a marker when native staged-content sync fails", async () => {
+    const { saveDbFile } = await import("../../src/db/persistence.js");
+    const defaultInvoke = nativeMocks.invoke.getMockImplementation()!;
+    fsMocks.exists.mockResolvedValue(false);
+    nativeMocks.invoke.mockImplementation(async (command: string, args?: unknown) => {
+      if (command === "durable_write_database_temp") throw new Error("injected sync_all failure");
+      return defaultInvoke(command, args);
+    });
+
+    await expect(saveDbFile(Uint8Array.of(1, 2, 3))).rejects.toMatchObject({
+      publication: "pre-publication",
+    });
+    expect(nativeMocks.invoke).not.toHaveBeenCalledWith(
+      "durable_write_save_marker_temp",
+      expect.anything(),
+    );
+    expect(fsMocks.rename).not.toHaveBeenCalled();
+  });
+
+  it("does not move the live database when native marker sync fails", async () => {
+    const { saveDbFile } = await import("../../src/db/persistence.js");
+    const defaultInvoke = nativeMocks.invoke.getMockImplementation()!;
+    fsMocks.exists.mockResolvedValue(false);
+    nativeMocks.invoke.mockImplementation(async (command: string, args?: unknown) => {
+      if (command === "durable_write_save_marker_temp") {
+        throw new Error("injected marker sync_all failure");
+      }
+      return defaultInvoke(command, args);
+    });
+
+    await expect(saveDbFile(Uint8Array.of(1, 2, 3))).rejects.toMatchObject({
+      publication: "pre-publication",
+    });
+    expect(fsMocks.rename).not.toHaveBeenCalled();
+  });
+
+  it("classifies a published-but-unsynced native promotion as ambiguous", async () => {
+    const { saveDbFile } = await import("../../src/db/persistence.js");
+    fsMocks.exists.mockImplementation(async (pathName: string) => pathName === DB_PATH);
+    fsMocks.rename.mockImplementation(async (source: string, destination: string) => {
+      if (source === TEMP_PATH && destination === DB_PATH) {
+        throw Object.assign(new Error("injected parent directory sync failure"), {
+          applied: true,
+        });
+      }
+    });
+
+    await expect(saveDbFile(Uint8Array.of(7, 8, 9))).rejects.toMatchObject({
+      publication: "ambiguous",
+    });
+    expect(fsMocks.rename).not.toHaveBeenCalledWith(BACKUP_PATH, DB_PATH, tauriPaths);
+  });
+
+  it("characterizes every durable power-loss publication phase", async () => {
+    const { loadDbFile } = await import("../../src/db/persistence.js");
+    const prior = Uint8Array.of(4, 5, 6);
+    const current = Uint8Array.of(7, 8, 9);
+    const marker = await markerBytes(current, true);
+    const phases: Array<{
+      name: string;
+      entries: Array<readonly [string, Uint8Array]>;
+      expected: Uint8Array;
+      retained: string[];
+    }> = [
+      {
+        name: "staged content synced before marker publication",
+        entries: [
+          [DB_PATH, prior],
+          [TEMP_PATH, current],
+        ],
+        expected: prior,
+        retained: [DB_PATH, TEMP_PATH],
+      },
+      {
+        name: "marker durable before final quarantine",
+        entries: [
+          [DB_PATH, prior],
+          [TEMP_PATH, current],
+          [SAVE_MARKER_PATH, marker],
+        ],
+        expected: prior,
+        retained: [DB_PATH],
+      },
+      {
+        name: "prior final durable as backup before promotion",
+        entries: [
+          [TEMP_PATH, current],
+          [BACKUP_PATH, prior],
+          [SAVE_MARKER_PATH, marker],
+        ],
+        expected: current,
+        retained: [DB_PATH],
+      },
+      {
+        name: "current final durable before cleanup",
+        entries: [
+          [DB_PATH, current],
+          [BACKUP_PATH, prior],
+          [SAVE_MARKER_PATH, marker],
+        ],
+        expected: current,
+        retained: [DB_PATH],
+      },
+      {
+        name: "cleanup durable",
+        entries: [[DB_PATH, current]],
+        expected: current,
+        retained: [DB_PATH],
+      },
+    ];
+
+    for (const phase of phases) {
+      const files = new Map<string, Uint8Array>(phase.entries);
+      fsMocks.exists.mockImplementation(async (pathName: string) => files.has(pathName));
+      fsMocks.readFile.mockImplementation(async (pathName: string) => files.get(pathName)!);
+      fsMocks.rename.mockImplementation(async (source: string, destination: string) => {
+        const contents = files.get(source);
+        if (!contents) throw new Error(`missing ${source} during ${phase.name}`);
+        files.delete(source);
+        files.set(destination, contents);
+      });
+      fsMocks.remove.mockImplementation(async (pathName: string) => {
+        files.delete(pathName);
+      });
+
+      await expect(loadDbFile(), phase.name).resolves.toEqual(phase.expected);
+      expect([...files.keys()].sort(), phase.name).toEqual([...phase.retained].sort());
+    }
+  });
+
+  it("keeps non-Tauri publication explicitly on the best-effort filesystem path", async () => {
+    const { saveDbFile } = await import("../../src/db/persistence.js");
+    nativeMocks.tauri = false;
+    fsMocks.exists.mockResolvedValue(false);
+
+    await expect(saveDbFile(Uint8Array.of(1, 2, 3))).resolves.toBeUndefined();
+
+    expect(nativeMocks.invoke).not.toHaveBeenCalled();
+    expect(fsMocks.writeFile).toHaveBeenCalledWith(TEMP_PATH, Uint8Array.of(1, 2, 3), {
+      baseDir: "appData",
+    });
+    expect(fsMocks.rename).toHaveBeenCalledWith(TEMP_PATH, DB_PATH, tauriPaths);
   });
 
   it("refuses to silently replace an unreadable persisted database", async () => {

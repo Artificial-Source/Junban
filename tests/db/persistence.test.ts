@@ -281,6 +281,41 @@ describe("Tauri database persistence", () => {
     );
   });
 
+  it("recovers published cleanup metadata in-process before the next save", async () => {
+    const { saveDbFile } = await import("../../src/db/persistence.js");
+    const files = new Map<string, Uint8Array>([[DB_PATH, Uint8Array.of(9)]]);
+    let failPublishedCleanup = true;
+    fsMocks.exists.mockImplementation(async (pathName: string) => files.has(pathName));
+    fsMocks.readFile.mockImplementation(async (pathName: string) => files.get(pathName)!);
+    fsMocks.writeFile.mockImplementation(async (pathName: string, data: Uint8Array) => {
+      files.set(pathName, data);
+    });
+    fsMocks.rename.mockImplementation(async (source: string, destination: string) => {
+      const data = files.get(source);
+      if (!data) throw new Error(`missing ${source}`);
+      files.delete(source);
+      files.set(destination, data);
+    });
+    fsMocks.remove.mockImplementation(async (pathName: string) => {
+      if (pathName === BACKUP_PATH && failPublishedCleanup) {
+        failPublishedCleanup = false;
+        throw new Error("cleanup failed after publication");
+      }
+      files.delete(pathName);
+    });
+
+    await expect(saveDbFile(Uint8Array.of(1, 2, 3))).rejects.toMatchObject({
+      publication: "published",
+    });
+    expect(files.has(DB_PATH)).toBe(true);
+    expect(files.has(SAVE_MARKER_PATH)).toBe(true);
+
+    await expect(saveDbFile(Uint8Array.of(4, 5, 6))).resolves.toBeUndefined();
+    expect(files.get(DB_PATH)).toEqual(Uint8Array.of(4, 5, 6));
+    expect(files.has(BACKUP_PATH)).toBe(false);
+    expect(files.has(SAVE_MARKER_PATH)).toBe(false);
+  });
+
   it("restores the backup when temp promotion fails", async () => {
     const { saveDbFile } = await import("../../src/db/persistence.js");
     const promotionError = new Error("rename interrupted");

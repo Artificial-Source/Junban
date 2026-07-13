@@ -14,7 +14,12 @@ export interface ToolRegistryOptions {
   executionTimeoutMs?: number;
 }
 
-export class ToolRegistry {
+export interface ToolRegistryFacade {
+  getDefinitions(): ToolDefinition[];
+  execute(name: string, args: Record<string, unknown>, ctx: ToolContext): Promise<string>;
+}
+
+export class ToolRegistry implements ToolRegistryFacade {
   private tools = new Map<string, RegisteredTool>();
   private executionTimeoutMs: number;
 
@@ -58,6 +63,24 @@ export class ToolRegistry {
   /** Get a single registered tool by name. */
   get(name: string): RegisteredTool | undefined {
     return this.tools.get(name);
+  }
+
+  /**
+   * Return a deny-by-default facade. Both advertisement and execution are
+   * checked so a provider cannot invoke a registered but unadvertised tool.
+   */
+  restrict(allowedNames: ReadonlySet<string>): ToolRegistryFacade {
+    return {
+      getDefinitions: () =>
+        this.getDefinitions().filter((definition) => allowedNames.has(definition.name)),
+      execute: (name, args, ctx) => {
+        if (!allowedNames.has(name)) {
+          logger.warn("Unadvertised tool requested", { name });
+          throw new Error(`Tool "${name}" was not advertised for this AI request`);
+        }
+        return this.execute(name, args, ctx);
+      },
+    };
   }
 
   /** Check if a tool is registered. */

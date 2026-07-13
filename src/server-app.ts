@@ -361,7 +361,15 @@ export function createServerApplication({
 
     // Only expose specific error messages for client errors; hide internal details for 500s
     const clientMessage = status >= 500 ? "Internal server error" : message;
-    return c.json({ error: clientMessage }, status);
+    return c.json(
+      {
+        error: clientMessage,
+        ...(err instanceof ValidationError && err.details !== undefined
+          ? { details: err.details }
+          : {}),
+      },
+      status,
+    );
   });
 
   // POST /api/test-reset — restore canonical state for E2E tests only.

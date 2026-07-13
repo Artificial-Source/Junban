@@ -1,5 +1,6 @@
 // Re-export facade — all implementations live in ai/ submodules.
 
+export type { AiConfigUpdate } from "../../ai/configuration.js";
 export type {
   AIConfigInfo,
   AIChatMessage,

@@ -10,6 +10,7 @@ import {
 } from "react";
 import * as api from "../api/ai.js";
 import type { AIConfigInfo, AIChatMessage, ChatSessionInfo } from "../api/ai.js";
+import type { AiConfigUpdate } from "../../ai/configuration.js";
 import { useTaskContext } from "./TaskContext.js";
 import type { AIContextValue } from "./ai/ai-context-types.js";
 import { useAISendMessage } from "./ai/useAISendMessage.js";
@@ -32,6 +33,7 @@ export function AIProvider({ children }: { children: ReactNode }) {
   const [focusedTaskId, setFocusedTaskId] = useState<string | null>(null);
   const voiceCallActiveRef = useRef(false);
   const lastUserMessageRef = useRef<string>("");
+  const lastRequestIdRef = useRef<string>("");
   const mountedRef = useRef(true);
   const { refreshTasks } = useTaskContext();
 
@@ -112,6 +114,7 @@ export function AIProvider({ children }: { children: ReactNode }) {
   const { sendMessage, restoreMessages } = useAISendMessage({
     voiceCallActiveRef,
     lastUserMessageRef,
+    lastRequestIdRef,
     focusedTaskId,
     setMessages,
     setIsStreaming,
@@ -122,6 +125,7 @@ export function AIProvider({ children }: { children: ReactNode }) {
 
   const { retryLastMessage, editAndResend, regenerateLastResponse } = useAIMessageActions({
     lastUserMessageRef,
+    lastRequestIdRef,
     setMessages,
     sendMessage,
   });
@@ -146,14 +150,7 @@ export function AIProvider({ children }: { children: ReactNode }) {
   }, [refreshSessions]);
 
   const updateConfig = useCallback(
-    async (cfg: {
-      provider?: string;
-      apiKey?: string;
-      model?: string;
-      baseUrl?: string;
-      authType?: string;
-      oauthToken?: string;
-    }) => {
+    async (cfg: AiConfigUpdate) => {
       await api.updateAIConfig(cfg);
       await refreshConfig();
       setMessages([]);

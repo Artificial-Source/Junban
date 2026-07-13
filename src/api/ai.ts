@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { AppServices } from "../bootstrap.js";
 import type { ProviderRegistration } from "../ai/provider/registry.js";
@@ -11,6 +11,17 @@ import {
 } from "./ai-contracts.js";
 import { getSecureSetting } from "../storage/encrypted-settings.js";
 import { isAllowedAIBaseUrl } from "../ai/base-url-policy.js";
+import type { AiMutationOptions } from "../ai/durable-mutations.js";
+
+function mutationOptions(c: Context): AiMutationOptions {
+  const requestId = c.req.header("Idempotency-Key")?.trim();
+  return requestId ? { requestId } : {};
+}
+
+function mutationArgs(c: Context): [] | [AiMutationOptions] {
+  const options = mutationOptions(c);
+  return options.requestId ? [options] : [];
+}
 
 export function aiRoutes(services: AppServices): Hono {
   const app = new Hono();
@@ -38,7 +49,7 @@ export function aiRoutes(services: AppServices): Hono {
 
   // PUT /ai/config
   app.put("/config", async (c) => {
-    await services.aiConfigurationService.update(await c.req.json());
+    await services.aiConfigurationService.update(await c.req.json(), ...mutationArgs(c));
     return c.json({ ok: true });
   });
 
@@ -131,9 +142,11 @@ export function aiRoutes(services: AppServices): Hono {
     const { message, voiceCall, focusedTaskId } = parsed.data;
 
     try {
+      const requestId = mutationOptions(c).requestId;
       const session = await services.aiChatService.startMessage(message, {
         voiceCall,
         focusedTaskId,
+        requestId,
       });
       if (!session) {
         return streamSSE(c, async (stream) => {
@@ -148,7 +161,7 @@ export function aiRoutes(services: AppServices): Hono {
 
       return streamSSE(c, async (stream) => {
         try {
-          for await (const event of services.aiChatService.run(session)) {
+          for await (const event of services.aiChatService.run(session, requestId)) {
             await stream.writeSSE({ data: JSON.stringify(event) });
           }
         } catch (err: unknown) {
@@ -180,7 +193,7 @@ export function aiRoutes(services: AppServices): Hono {
 
   // POST /ai/clear
   app.post("/clear", async (c) => {
-    await services.aiChatService.clear();
+    await services.aiChatService.clear(...mutationArgs(c));
     return c.json({ ok: true });
   });
 
@@ -197,7 +210,7 @@ export function aiRoutes(services: AppServices): Hono {
   // PUT /ai/sessions/:id/title
   app.put("/sessions/:id/title", async (c) => {
     const sessionId = decodeURIComponent(c.req.param("id"));
-    await services.chatSessionService.rename(sessionId, await c.req.json());
+    await services.chatSessionService.rename(sessionId, await c.req.json(), ...mutationArgs(c));
     return c.json({ ok: true });
   });
 
@@ -210,7 +223,7 @@ export function aiRoutes(services: AppServices): Hono {
   // DELETE /ai/sessions/:id
   app.delete("/sessions/:id", async (c) => {
     const sessionId = decodeURIComponent(c.req.param("id"));
-    await services.aiChatService.delete(sessionId);
+    await services.aiChatService.delete(sessionId, ...mutationArgs(c));
     return c.json({ ok: true });
   });
 
@@ -222,14 +235,14 @@ export function aiRoutes(services: AppServices): Hono {
   // PUT /ai/memories/:id
   app.put("/memories/:id", async (c) => {
     const id = decodeURIComponent(c.req.param("id"));
-    await services.aiMemoryService.update(id, await c.req.json());
+    await services.aiMemoryService.update(id, await c.req.json(), ...mutationArgs(c));
     return c.json({ ok: true });
   });
 
   // DELETE /ai/memories/:id
   app.delete("/memories/:id", async (c) => {
     const id = decodeURIComponent(c.req.param("id"));
-    await services.aiMemoryService.delete(id);
+    await services.aiMemoryService.delete(id, ...mutationArgs(c));
     return c.json({ ok: true });
   });
 

@@ -2,12 +2,17 @@ import { z } from "zod";
 import type { ChatManager, ChatSession } from "./chat.js";
 import type { ChatMessage } from "./types.js";
 import type { EventBus } from "../core/event-bus.js";
-import { ValidationError } from "../core/errors.js";
+import { getPersistencePublicationState, ValidationError } from "../core/errors.js";
 import type { ChatMessageRow, ChatSessionInfo, IStorage } from "../storage/interface.js";
 import { createLogger } from "../utils/logger.js";
 import { getSafeIdSegmentDescription, isSafeIdSegment } from "../utils/safe-id.js";
 import { AiBackgroundWorkTracker } from "./background-work.js";
-import { DurableMutationCoordinator, type DurableMutationOptions } from "./durable-mutations.js";
+import {
+  aiMutationKey,
+  DurableMutationCoordinator,
+  type AiMutationOptions,
+  type DurableMutationOptions,
+} from "./durable-mutations.js";
 
 const logger = createLogger("chat-session-service");
 
@@ -23,7 +28,7 @@ type ManagedChatManager = Pick<ChatManager, "getSession" | "clearSession">;
 /** Application service for persisted chat-session metadata and active-session invalidation. */
 export class ChatSessionService {
   private readonly mutations: DurableMutationCoordinator;
-  private readonly postCommit?: () => Promise<void>;
+  private readonly writers = new Map<string, Set<ChatSession>>();
 
   constructor(
     private readonly storage: Pick<
@@ -42,7 +47,6 @@ export class ChatSessionService {
     options: DurableMutationOptions = {},
     private readonly backgroundWork = new AiBackgroundWorkTracker(),
   ) {
-    this.postCommit = options.postCommit;
     this.mutations = new DurableMutationCoordinator(options);
   }
 
@@ -50,13 +54,19 @@ export class ChatSessionService {
     return this.storage.listChatSessions();
   }
 
-  async rename(sessionId: string, input: unknown): Promise<ChatSessionMutationOutcome> {
+  async rename(
+    sessionId: string,
+    input: unknown,
+    options: AiMutationOptions = {},
+  ): Promise<ChatSessionMutationOutcome> {
     this.assertId(sessionId);
     const parsed = AiSessionTitleInput.safeParse(input);
-    if (!parsed.success) throw new ValidationError("Validation failed");
+    if (!parsed.success) {
+      throw new ValidationError("Validation failed", parsed.error.flatten());
+    }
 
     return this.mutations.run(
-      `rename:${sessionId}:${parsed.data.title}`,
+      aiMutationKey("rename", `${sessionId}:${parsed.data.title}`, options),
       () => {
         const outcome = this.storage.runInTransaction(() => {
           const exists = this.storage
@@ -72,18 +82,25 @@ export class ChatSessionService {
     );
   }
 
-  delete(sessionId: string, manager?: ManagedChatManager): Promise<ChatSessionMutationOutcome> {
+  delete(
+    sessionId: string,
+    manager?: ManagedChatManager,
+    options: AiMutationOptions = {},
+  ): Promise<ChatSessionMutationOutcome> {
     this.assertId(sessionId);
-    return this.deletePersistedSession(sessionId, "delete", manager);
+    return this.deletePersistedSession(sessionId, "delete", manager, options);
   }
 
-  async clearCurrent(manager: ManagedChatManager): Promise<ChatSessionMutationOutcome> {
+  async clearCurrent(
+    manager: ManagedChatManager,
+    options: AiMutationOptions = {},
+  ): Promise<ChatSessionMutationOutcome> {
     const current = manager.getSession();
     if (!current) {
       manager.clearSession();
       return { sessionId: "", changed: false };
     }
-    return this.deletePersistedSession(current.sessionId, "clear", manager);
+    return this.deletePersistedSession(current.sessionId, "clear", manager, options);
   }
 
   startNew(manager: Pick<ChatManager, "getSession" | "setSession">): { sessionId: "" } {
@@ -108,6 +125,22 @@ export class ChatSessionService {
     return session.getMessages();
   }
 
+  /** Register every session object that can still write for deletion retirement. */
+  registerWriter(session: ChatSession): () => void {
+    const scoped = this.writers.get(session.sessionId) ?? new Set<ChatSession>();
+    scoped.add(session);
+    this.writers.set(session.sessionId, scoped);
+    return () => {
+      scoped.delete(session);
+      if (scoped.size === 0) this.writers.delete(session.sessionId);
+    };
+  }
+
+  /** Track foreground streaming work through its final durability boundary. */
+  trackForeground(sessionId: string, operation: () => Promise<void>): Promise<void> {
+    return this.backgroundWork.track(sessionId, operation);
+  }
+
   retryPending(): Promise<void> {
     return this.mutations.retryPending();
   }
@@ -115,63 +148,87 @@ export class ChatSessionService {
   private deletePersistedSession(
     sessionId: string,
     operation: "delete" | "clear",
-    manager?: ManagedChatManager,
+    manager: ManagedChatManager | undefined,
+    options: AiMutationOptions,
   ): Promise<ChatSessionMutationOutcome> {
-    return this.mutations.exclusive(async () => {
-      const active = manager?.getSession();
-      const deletingActive = active?.sessionId === sessionId;
-      const releaseScope = this.backgroundWork.blockScope(sessionId);
-      let keepScopeBlocked = false;
+    const key = aiMutationKey(operation, sessionId, options);
+    let finalizeRetirement = (): void => undefined;
 
-      try {
-        if (deletingActive) await active.prepareForDeletion();
-        await this.backgroundWork.drain(sessionId);
-
-        const rows = this.storage.listChatMessages(sessionId).map((row) => ({ ...row }));
-        const titleKey = `chat_session_title:${sessionId}`;
-        const title = this.storage.getAppSetting(titleKey)?.value;
-        const outcome = this.storage.runInTransaction(() => {
-          const messagesDeleted = this.storage.deleteChatSession(sessionId).changes;
-          const titleDeleted = this.storage.deleteAppSetting(titleKey).changes;
-          return {
-            sessionId,
-            changed: messagesDeleted + titleDeleted > 0 || deletingActive,
-            storageChanged: messagesDeleted + titleDeleted > 0,
-          };
-        });
+    return this.mutations.run(
+      key,
+      async () => {
+        const active = manager?.getSession();
+        const deletingActive = active?.sessionId === sessionId;
+        const scopedWriters = new Set(this.writers.get(sessionId) ?? []);
+        if (deletingActive) scopedWriters.add(active);
+        const releaseScope = this.backgroundWork.blockScope(sessionId);
+        let finalized = false;
+        let released = false;
+        const release = (): void => {
+          if (released) return;
+          released = true;
+          releaseScope();
+        };
+        const cancelRetirement = (): void => {
+          for (const writer of scopedWriters) writer.cancelDeletion();
+          release();
+        };
+        finalizeRetirement = (): void => {
+          if (finalized) return;
+          finalized = true;
+          if (manager?.getSession()?.sessionId === sessionId) manager.clearSession();
+          // Session objects remain retired even after dropping our strong refs.
+          this.writers.delete(sessionId);
+        };
 
         try {
-          if (outcome.storageChanged) await this.postCommit?.();
-        } catch (error) {
-          // A failed sql.js export means the durable image still contains the
-          // session. Restore the in-memory image too, so a retained active
-          // session cannot later recreate only a fragment of deleted context.
-          this.storage.runInTransaction(() => {
-            for (const row of rows) this.storage.insertChatMessage(row);
-            if (title !== undefined) this.storage.setAppSetting(titleKey, title);
+          await Promise.all([...scopedWriters].map((writer) => writer.prepareForDeletion()));
+          // Includes extraction and every foreground stream through terminal flush.
+          await this.backgroundWork.drain(sessionId);
+
+          const rows = this.storage.listChatMessages(sessionId).map((row) => ({ ...row }));
+          const titleKey = `chat_session_title:${sessionId}`;
+          const title = this.storage.getAppSetting(titleKey)?.value;
+          const outcome = this.storage.runInTransaction(() => {
+            const messagesDeleted = this.storage.deleteChatSession(sessionId).changes;
+            const titleDeleted = this.storage.deleteAppSetting(titleKey).changes;
+            return {
+              sessionId,
+              changed: messagesDeleted + titleDeleted > 0 || scopedWriters.size > 0,
+              storageChanged: messagesDeleted + titleDeleted > 0,
+            };
           });
-          active?.cancelDeletion();
+
+          if (!outcome.changed) release();
+          return {
+            outcome: { sessionId, changed: outcome.changed },
+            changed: outcome.changed,
+            onPersistenceFailure: (error: unknown) => {
+              if (getPersistencePublicationState(error) !== "pre-publication") {
+                // Published or ambiguous deletion must never reactivate a writer.
+                finalizeRetirement();
+                return;
+              }
+              this.storage.runInTransaction(() => {
+                for (const row of rows) this.storage.insertChatMessage(row);
+                if (title !== undefined) this.storage.setAppSetting(titleKey, title);
+              });
+              cancelRetirement();
+              return "discard";
+            },
+          };
+        } catch (error) {
+          cancelRetirement();
           throw error;
         }
-
-        if (deletingActive && manager?.getSession()?.sessionId === sessionId) {
-          manager.clearSession();
-        }
+      },
+      (outcome) => {
+        finalizeRetirement();
         if (outcome.changed) {
           this.eventBus?.emit("ai-session:change", { operation, sessionId });
         }
-        // Keep a successful deletion tombstoned for this runtime. Any stale
-        // session reference is then unable to schedule extraction that would
-        // recreate the deleted session after commit.
-        keepScopeBlocked = true;
-        return { sessionId, changed: outcome.changed };
-      } catch (error) {
-        if (deletingActive) active.cancelDeletion();
-        throw error;
-      } finally {
-        if (!keepScopeBlocked) releaseScope();
-      }
-    });
+      },
+    );
   }
 
   private scheduleMemoryExtraction(session: ChatSession | null): void {

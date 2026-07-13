@@ -116,8 +116,7 @@ function AITabContent() {
         provider: "",
         apiKey: "",
         model: "",
-        baseUrl: "",
-        authType: "",
+        baseUrl: null,
         oauthToken: "",
       });
     }

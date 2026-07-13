@@ -15,7 +15,7 @@ The standalone fetch transport is composed by `createServerApplication()` in `sr
 
 The mode is determined by `useDirectServices()` from `helpers.ts`. Browser/source-run builds can select fetch mode through `VITE_API_URL`, a stored remote server URL, or `VITE_USE_BACKEND=true`, in that precedence order. An effective `VITE_API_URL` is environment-managed: Settings shows it as the active read-only Remote Server URL and does not offer a false local selection. Returning local requires removing the env value and restarting Vite. Every Tauri runtime hides and ignores arbitrary renderer-configured Remote Server endpoints. Production packaged Tauri stays on direct services, keeping its CSP narrow. `pnpm tauri:dev` sets `VITE_TAURI_DEV=true`, preserves `VITE_USE_BACKEND=true`, and is pinned to Vite's local proxy plus the isolated dev Hono profile rather than installed AppData. The desktop settings UI exposes only a token field for that fixed local backend; `API_TOKEN` is not bundled into renderer code.
 
-In default `pnpm dev` mode, Vite handles `/api/*` through `vite-api-plugin.ts`, which registers handlers from `vite-api-routes/`. When `VITE_USE_BACKEND=true`, the plugin is skipped and Vite proxies `/api` to the standalone Hono server instead. Task, project, tag, section, template, and stats adapters delegate to the typed operations in `src/application/operations.ts`; this is the contract source for shared Zod parsing, URL/ID decoding, service calls, typed application errors, and mutation outcomes. HTTP statuses and JSON envelopes are owned by the response mappers under `src/api/` and `vite-api-routes/`, not by transport-neutral operations. Hono and Vite remain separate route matchers. Vite resolves its lazy service graph inside canonical response handling, so bootstrap and migration failures also return the canonical masked JSON error. Packaged direct-service mutations use a runtime-scoped idempotent gateway around `WebAppServices.flush`. Settings, comments, AI sessions/memories, plugins, and voice retain their separately owned contracts. Standalone Hono composition and explicit authentication remain in `src/server-app.ts`; `src/server.ts` remains limited to executable lifecycle.
+In default `pnpm dev` mode, Vite handles `/api/*` through `vite-api-plugin.ts`, which registers handlers from `vite-api-routes/`. When `VITE_USE_BACKEND=true`, the plugin is skipped and Vite proxies `/api` to the standalone Hono server instead. Task, project, tag, section, template, and stats adapters delegate to the typed operations in `src/application/operations.ts`; this is the contract source for shared Zod parsing, URL/ID decoding, service calls, typed application errors, and mutation outcomes. HTTP statuses and JSON envelopes are owned by the response mappers under `src/api/` and `vite-api-routes/`, not by transport-neutral operations. Hono and Vite remain separate route matchers. Vite AI, settings, and comments handlers attach rejection handling synchronously because Connect does not consume returned promises; they resolve the lazy service graph inside the shared canonical mapper, so bootstrap/migration and handler failures terminate with masked `{ error, code, details? }` JSON rather than hanging or leaking internals. Packaged direct-service mutations use a runtime-scoped idempotent gateway around `WebAppServices.flush`. Plugins and voice retain their separately owned contracts. Standalone Hono composition and explicit authentication remain in `src/server-app.ts`; `src/server.ts` remains limited to executable lifecycle.
 
 ### Canonical operation errors
 
@@ -371,7 +371,7 @@ interface StorePluginInfo {
 - **Implementation modules:**
   - `ai/ai-types.ts` -- shared AI API interfaces
   - `ai/ai-providers.ts` -- provider listing, model discovery, and model load/unload
-  - `ai/ai-config.ts` -- current provider/model/base URL config
+  - `ai/ai-config.ts` -- current provider/model/base URL config using the shared inferred `AiConfigUpdate` contract
   - `ai/ai-chat.ts` -- chat messages and SSE streaming
   - `ai/ai-sessions.ts` -- multi-session chat management
   - `ai/ai-memories.ts` -- AI memory listing, update, and deletion
@@ -397,6 +397,8 @@ interface StorePluginInfo {
 | `updateAiMemory`       | `(id, content, category) => Promise<void>`                  | Update memory content/category                |
 | `deleteAiMemory`       | `(id) => Promise<void>`                                     | Delete one memory                             |
 | `deleteAllAiMemories`  | `() => Promise<void>`                                       | Delete all memories atomically in direct mode |
+
+- **Notes:** Mutating AI HTTP calls send a bounded `Idempotency-Key`, and direct calls pass the same generated identity into their application service. A UI retry of a failed chat keeps that identity, allowing the service to replay a retained stream without rerunning the provider or tools. Memory/session/configuration calls similarly retain committed outcomes until the initiating caller observes success. `AiConfigUpdate` is inferred from the shared Zod schema, including `baseUrl?: string | null` and `authType?: "api-key" | "oauth"`; adapters do not widen those fields to arbitrary strings.
 
 - **Key Interfaces:**
 

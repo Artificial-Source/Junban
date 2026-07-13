@@ -8,10 +8,12 @@ import {
   parseStreamError,
 } from "./ai-context-types.js";
 import { dispatchAIDataMutatedEvent } from "../ai-events.js";
+import { generateId } from "../../../utils/ids.js";
 
 interface UseAISendMessageParams {
   voiceCallActiveRef: MutableRefObject<boolean>;
   lastUserMessageRef: MutableRefObject<string>;
+  lastRequestIdRef: MutableRefObject<string>;
   focusedTaskId: string | null;
   setMessages: Dispatch<SetStateAction<AIChatMessage[]>>;
   setIsStreaming: Dispatch<SetStateAction<boolean>>;
@@ -21,13 +23,14 @@ interface UseAISendMessageParams {
 }
 
 interface UseAISendMessageReturn {
-  sendMessage: (text: string) => Promise<void>;
+  sendMessage: (text: string, requestId?: string) => Promise<void>;
   restoreMessages: () => Promise<void>;
 }
 
 export function useAISendMessage({
   voiceCallActiveRef,
   lastUserMessageRef,
+  lastRequestIdRef,
   focusedTaskId,
   setMessages,
   setIsStreaming,
@@ -36,8 +39,10 @@ export function useAISendMessage({
   refreshSessions,
 }: UseAISendMessageParams): UseAISendMessageReturn {
   const sendMessage = useCallback(
-    async (text: string) => {
+    async (text: string, retryRequestId?: string) => {
+      const requestId = retryRequestId ?? generateId();
       lastUserMessageRef.current = text;
+      lastRequestIdRef.current = requestId;
       setMessages((prev) => [...prev, { role: "user", content: text }]);
       setIsStreaming(true);
       let hadTaskMutation = false;
@@ -47,6 +52,7 @@ export function useAISendMessage({
         const stream = await api.sendChatMessage(text, {
           voiceCall: voiceCallActiveRef.current,
           focusedTaskId: focusedTaskId ?? undefined,
+          requestId,
         });
         if (!stream) {
           setIsStreaming(false);
@@ -214,6 +220,7 @@ export function useAISendMessage({
     [
       voiceCallActiveRef,
       lastUserMessageRef,
+      lastRequestIdRef,
       focusedTaskId,
       setMessages,
       setIsStreaming,

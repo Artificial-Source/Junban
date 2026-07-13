@@ -4,7 +4,12 @@ import { ValidationError } from "../core/errors.js";
 import type { AiMemoryRow, IStorage } from "../storage/interface.js";
 import { generateId } from "../utils/ids.js";
 import { getSafeIdSegmentDescription, isSafeIdSegment } from "../utils/safe-id.js";
-import { DurableMutationCoordinator, type DurableMutationOptions } from "./durable-mutations.js";
+import {
+  aiMutationKey,
+  DurableMutationCoordinator,
+  type AiMutationOptions,
+  type DurableMutationOptions,
+} from "./durable-mutations.js";
 
 export const AiMemoryCategory = z.enum([
   "preference",
@@ -52,10 +57,12 @@ export class AiMemoryService {
     return this.storage.listAiMemories();
   }
 
-  async create(input: unknown): Promise<AiMemoryRow> {
+  async create(input: unknown, options: AiMutationOptions = {}): Promise<AiMemoryRow> {
     const parsed = AiMemoryCreateInput.safeParse(input);
-    if (!parsed.success) throw new ValidationError("Validation failed");
-    const key = `create:${JSON.stringify(parsed.data)}`;
+    if (!parsed.success) {
+      throw new ValidationError("Validation failed", parsed.error.flatten());
+    }
+    const key = aiMutationKey("create", JSON.stringify(parsed.data), options);
 
     return this.mutations.run(
       key,
@@ -82,11 +89,17 @@ export class AiMemoryService {
     );
   }
 
-  async update(id: string, input: unknown): Promise<AiMemoryMutationOutcome> {
+  async update(
+    id: string,
+    input: unknown,
+    options: AiMutationOptions = {},
+  ): Promise<AiMemoryMutationOutcome> {
     this.assertId(id);
     const parsed = AiMemoryUpdateInput.safeParse(input);
-    if (!parsed.success) throw new ValidationError("Validation failed");
-    const key = `update:${id}:${JSON.stringify(parsed.data)}`;
+    if (!parsed.success) {
+      throw new ValidationError("Validation failed", parsed.error.flatten());
+    }
+    const key = aiMutationKey("update", `${id}:${JSON.stringify(parsed.data)}`, options);
 
     return this.mutations.run(
       key,
@@ -108,10 +121,10 @@ export class AiMemoryService {
     );
   }
 
-  async delete(id: string): Promise<AiMemoryMutationOutcome> {
+  async delete(id: string, options: AiMutationOptions = {}): Promise<AiMemoryMutationOutcome> {
     this.assertId(id);
     return this.mutations.run(
-      `delete:${id}`,
+      aiMutationKey("delete", id, options),
       () => {
         const outcome = this.storage.runInTransaction(() => {
           const memory =
@@ -126,9 +139,9 @@ export class AiMemoryService {
     );
   }
 
-  async deleteAll(): Promise<{ deleted: number }> {
+  async deleteAll(options: AiMutationOptions = {}): Promise<{ deleted: number }> {
     return this.mutations.run(
-      "delete-all",
+      aiMutationKey("delete-all", "all", options),
       () => {
         const outcome = this.storage.runInTransaction(() => {
           const memories = this.storage.listAiMemories();

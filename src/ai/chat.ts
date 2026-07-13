@@ -243,6 +243,8 @@ export class ChatSession {
     const allTools = this.toolRegistry.getDefinitions();
     let tools = isLocal ? allTools.filter((t) => LOCAL_PROVIDER_TOOLS.has(t.name)) : allTools;
     if (allowedTools) tools = tools.filter((tool) => allowedTools.has(tool.name));
+    const effectiveToolNames = new Set(tools.map((tool) => tool.name));
+    const effectiveRegistry = this.toolRegistry.restrict(effectiveToolNames);
     let maxIterations = 10;
     let lastToolSignature = "";
 
@@ -363,7 +365,7 @@ export class ChatSession {
       for (const tc of toolCalls) {
         try {
           const args = JSON.parse(tc.arguments);
-          const result = await this.toolRegistry.execute(tc.name, args, toolServices);
+          const result = await effectiveRegistry.execute(tc.name, args, toolServices);
 
           yield { type: "tool_result", data: JSON.stringify({ tool: tc.name, result }) };
 

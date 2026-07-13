@@ -13,9 +13,11 @@ import type { ProjectService } from "../core/projects.js";
 import type { StatsService } from "../core/stats.js";
 import type { TagService } from "../core/tags.js";
 import type { TaskService } from "../core/tasks.js";
+import { PostCommitDurabilityError, ValidationError } from "../core/errors.js";
 import { getSecureSetting } from "../storage/encrypted-settings.js";
 import type { IStorage } from "../storage/interface.js";
 import { getStoredBaseUrl } from "./configuration.js";
+import { aiRequestIdentity, type AiMutationOptions } from "./durable-mutations.js";
 
 export interface AiChatApplicationDependencies {
   storage: IStorage;
@@ -32,7 +34,7 @@ export interface AiChatApplicationDependencies {
   postCommit?: () => Promise<void>;
 }
 
-export interface StartChatOptions {
+export interface StartChatOptions extends AiMutationOptions {
   voiceCall?: boolean;
   focusedTaskId?: string;
 }
@@ -43,10 +45,31 @@ interface ProviderRuntime {
   executor: LLMExecutor;
 }
 
+interface ChatRequestRecord {
+  identity: string;
+  fingerprint: string;
+  session: ChatSession;
+  persisted: boolean;
+  runCompleted: boolean;
+  events: StreamEvent[];
+}
+
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>((resolvePromise) => {
+    resolve = resolvePromise;
+  });
+  return { promise, resolve };
+}
+
 /** Shared provider/session factory and complete chat start/switch use cases. */
 export class AiChatApplicationService {
   private readonly toolContext: ToolContext;
   private readonly backgroundToolContext: ToolContext;
+  private readonly requests = new Map<string, ChatRequestRecord>();
+  private readonly startInFlight = new Map<string, Promise<ChatSession | null>>();
+  private readonly requestQueue = new WeakMap<ChatSession, string[]>();
+  private flushTail: Promise<void> = Promise.resolve();
 
   constructor(private readonly services: AiChatApplicationDependencies) {
     this.toolContext = {
@@ -63,7 +86,38 @@ export class AiChatApplicationService {
     };
   }
 
-  async startMessage(message: string, options: StartChatOptions = {}): Promise<ChatSession | null> {
+  startMessage(message: string, options: StartChatOptions = {}): Promise<ChatSession | null> {
+    const fingerprint = JSON.stringify({
+      message,
+      voiceCall: options.voiceCall ?? false,
+      focusedTaskId: options.focusedTaskId ?? null,
+    });
+    // Legacy/internal callers get deterministic retry behavior while UI and
+    // transports supply a unique identity for distinct identical messages.
+    const identity = aiRequestIdentity(`legacy:${fingerprint}`, options);
+    const retained = this.requests.get(identity);
+    if (retained) {
+      this.assertMatchingRequest(retained, fingerprint);
+      return (async () => {
+        if (!retained.persisted) await this.flushChatWrites();
+        return retained.session;
+      })();
+    }
+    const pending = this.startInFlight.get(identity);
+    if (pending) return pending;
+
+    const start = this.startMessageOnce(identity, fingerprint, message, options);
+    this.startInFlight.set(identity, start);
+    void start.finally(() => this.startInFlight.delete(identity)).catch(() => undefined);
+    return start;
+  }
+
+  private async startMessageOnce(
+    identity: string,
+    fingerprint: string,
+    message: string,
+    options: StartChatOptions,
+  ): Promise<ChatSession | null> {
     const runtime = await this.resolveProviderRuntime();
     if (!runtime) return null;
 
@@ -86,23 +140,65 @@ export class AiChatApplicationService {
         providerName: runtime.providerName,
       },
     );
+    this.services.chatSessionService.registerWriter(session);
     session.addUserMessage(message);
-    await this.services.postCommit?.();
+
+    const record: ChatRequestRecord = {
+      identity,
+      fingerprint,
+      session,
+      persisted: false,
+      runCompleted: false,
+      events: [],
+    };
+    this.requests.set(identity, record);
+    const queue = this.requestQueue.get(session) ?? [];
+    queue.push(identity);
+    this.requestQueue.set(session, queue);
+    await this.flushChatWrites();
     return session;
   }
 
-  async *run(session: ChatSession): AsyncIterable<StreamEvent> {
-    let terminalFlushAttempted = false;
+  async *run(session: ChatSession, requestId?: string): AsyncIterable<StreamEvent> {
+    const record = this.resolveRunRecord(session, requestId);
+    const completion = deferred();
+    const tracked = this.services.chatSessionService.trackForeground(
+      session.sessionId,
+      () => completion.promise,
+    );
+
     try {
-      for await (const event of session.run()) {
-        if (event.type === "done" || event.type === "error") {
-          terminalFlushAttempted = true;
-          await this.services.postCommit?.();
+      if (record?.runCompleted) {
+        if (!record.persisted) await this.flushChatWrites();
+        for (const event of record.events) yield event;
+        this.acknowledgeChatRequest(record);
+        return;
+      }
+
+      if (record) record.persisted = false;
+      let terminal = false;
+      try {
+        for await (const event of session.run()) {
+          if (record) record.events.push(event);
+          if (event.type === "done" || event.type === "error") {
+            terminal = true;
+            if (record) {
+              record.runCompleted = true;
+              // Writes can occur after another request's whole-image flush, so
+              // the terminal boundary always marks this request dirty again.
+              record.persisted = false;
+            }
+            await this.flushChatWrites();
+          }
+          yield event;
         }
-        yield event;
+        if (terminal && record) this.acknowledgeChatRequest(record);
+      } finally {
+        if (!terminal) await this.flushChatWrites();
       }
     } finally {
-      if (!terminalFlushAttempted) await this.services.postCommit?.();
+      completion.resolve();
+      await tracked;
     }
   }
 
@@ -112,7 +208,7 @@ export class AiChatApplicationService {
     const runtime = await this.resolveProviderRuntime();
     if (!runtime) return null;
 
-    return this.services.chatManager.restoreSession(
+    const session = this.services.chatManager.restoreSession(
       runtime.executor,
       this.toolContext,
       this.services.storage,
@@ -123,6 +219,8 @@ export class AiChatApplicationService {
         providerName: runtime.providerName,
       },
     );
+    if (session) this.services.chatSessionService.registerWriter(session);
+    return session;
   }
 
   async switch(sessionId: string): Promise<ChatMessage[]> {
@@ -144,6 +242,7 @@ export class AiChatApplicationService {
       },
     );
     session.restoreMessages(deserializeChatMessages(rows));
+    this.services.chatSessionService.registerWriter(session);
     return this.services.chatSessionService.activate(this.services.chatManager, session);
   }
 
@@ -151,16 +250,71 @@ export class AiChatApplicationService {
     return this.services.chatSessionService.startNew(this.services.chatManager);
   }
 
-  clear(): Promise<import("./chat-sessions.js").ChatSessionMutationOutcome> {
-    return this.services.chatSessionService.clearCurrent(this.services.chatManager);
+  clear(
+    options: AiMutationOptions = {},
+  ): Promise<import("./chat-sessions.js").ChatSessionMutationOutcome> {
+    return this.services.chatSessionService.clearCurrent(this.services.chatManager, options);
   }
 
-  delete(sessionId: string): Promise<import("./chat-sessions.js").ChatSessionMutationOutcome> {
-    return this.services.chatSessionService.delete(sessionId, this.services.chatManager);
+  delete(
+    sessionId: string,
+    options: AiMutationOptions = {},
+  ): Promise<import("./chat-sessions.js").ChatSessionMutationOutcome> {
+    return this.services.chatSessionService.delete(sessionId, this.services.chatManager, options);
   }
 
   getMessages(): ChatMessage[] {
     return this.services.chatManager.getSession()?.getMessages() ?? [];
+  }
+
+  private resolveRunRecord(
+    session: ChatSession,
+    requestId: string | undefined,
+  ): ChatRequestRecord | undefined {
+    if (requestId?.trim()) {
+      const record = this.requests.get(requestId.trim());
+      if (!record || record.session !== session) {
+        throw new ValidationError("Unknown AI chat request identity");
+      }
+      const queue = this.requestQueue.get(session);
+      if (queue) {
+        const index = queue.indexOf(record.identity);
+        if (index >= 0) queue.splice(index, 1);
+      }
+      return record;
+    }
+
+    const queue = this.requestQueue.get(session);
+    while (queue?.length) {
+      const identity = queue.shift()!;
+      const record = this.requests.get(identity);
+      if (record) return record;
+    }
+    return undefined;
+  }
+
+  private acknowledgeChatRequest(record: ChatRequestRecord): void {
+    if (this.requests.get(record.identity) === record) this.requests.delete(record.identity);
+  }
+
+  private assertMatchingRequest(record: ChatRequestRecord, fingerprint: string): void {
+    if (record.fingerprint !== fingerprint) {
+      throw new ValidationError("AI request identity was reused with a different payload");
+    }
+  }
+
+  /** One successful whole-image flush settles every chat record, not just its caller. */
+  private flushChatWrites(): Promise<void> {
+    const flush = this.flushTail.then(async () => {
+      try {
+        await this.services.postCommit?.();
+      } catch (cause) {
+        throw new PostCommitDurabilityError(cause, () => this.flushChatWrites());
+      }
+      for (const record of this.requests.values()) record.persisted = true;
+    });
+    this.flushTail = flush.catch(() => undefined);
+    return flush;
   }
 
   private async resolveProviderRuntime(): Promise<ProviderRuntime | null> {

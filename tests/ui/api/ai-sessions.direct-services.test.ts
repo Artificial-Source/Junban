@@ -11,6 +11,7 @@ vi.mock("../../../src/ui/api/helpers.js", () => ({
 }));
 vi.mock("../../../src/ui/api/direct-services.js", () => ({
   getServices: () => mockGetServices(),
+  executeDirectMutation: (operation: () => Promise<unknown>) => operation(),
 }));
 
 import {
@@ -50,8 +51,15 @@ describe("ui/api AI session direct-service ownership", () => {
     await expect(createNewChatSession()).resolves.toBe("");
 
     expect(chatSessionService.list).toHaveBeenCalledOnce();
-    expect(chatSessionService.rename).toHaveBeenCalledWith("session-1", { title: "Renamed" });
-    expect(aiChatService.delete).toHaveBeenCalledWith("session-1");
+    expect(chatSessionService.rename).toHaveBeenCalledWith(
+      "session-1",
+      { title: "Renamed" },
+      expect.objectContaining({ requestId: expect.any(String) }),
+    );
+    expect(aiChatService.delete).toHaveBeenCalledWith(
+      "session-1",
+      expect.objectContaining({ requestId: expect.any(String) }),
+    );
     expect(aiChatService.switch).toHaveBeenCalledWith("session-1");
     expect(aiChatService.startNew).toHaveBeenCalledOnce();
   });

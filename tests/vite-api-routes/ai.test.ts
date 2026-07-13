@@ -16,7 +16,7 @@ type Handler = (
   next: (err?: unknown) => void,
 ) => unknown;
 
-function createHarness() {
+function createHarness(options: { bootstrapError?: Error } = {}) {
   const handlers: Handler[] = [];
   const settings = new Map<string, { value: string }>();
   const storage = {
@@ -76,7 +76,10 @@ function createHarness() {
     },
   } as never;
 
-  registerAIRoutes(server, async () => svc);
+  registerAIRoutes(server, async () => {
+    if (options.bootstrapError) throw options.bootstrapError;
+    return svc;
+  });
 
   async function request(method: string, url: string, body?: unknown, raw = false) {
     const chunks =
@@ -136,7 +139,7 @@ describe("vite AI routes", () => {
     });
 
     expect(response.status).toBe(400);
-    expect(response.json).toEqual({ error: "Invalid baseUrl" });
+    expect(response.json).toEqual({ error: "Invalid baseUrl", code: "VALIDATION_ERROR" });
     expect(svc.storage.setAppSetting).not.toHaveBeenCalled();
   });
 
@@ -146,7 +149,10 @@ describe("vite AI routes", () => {
     const response = await request("PUT", "/api/ai/config", "{", true);
 
     expect(response.status).toBe(400);
-    expect(response.json).toEqual({ error: "Invalid JSON in request body" });
+    expect(response.json).toEqual({
+      error: "Invalid JSON in request body",
+      code: "INVALID_JSON",
+    });
   });
 
   it("uses the same shared chat switch use case as Hono and direct mode", async () => {
@@ -164,7 +170,10 @@ describe("vite AI routes", () => {
     const response = await request("POST", "/api/ai/chat", { message: "" });
 
     expect(response.status).toBe(400);
-    expect(response.json).toMatchObject({ error: "Validation failed" });
+    expect(response.json).toMatchObject({
+      error: "Validation failed",
+      details: { fieldErrors: { message: expect.any(Array) }, formErrors: [] },
+    });
   });
 
   it("validates AI memory categories like Hono", async () => {
@@ -178,6 +187,21 @@ describe("vite AI routes", () => {
     expect(response.status).toBe(400);
     expect(response.json).toMatchObject({ error: "Validation failed" });
     expect(svc.storage.updateAiMemory).not.toHaveBeenCalled();
+  });
+
+  it("masks bootstrap failures and always terminates AI requests", async () => {
+    const { request } = createHarness({ bootstrapError: new Error("secret migration path") });
+
+    for (const [method, path] of [
+      ["GET", "/api/ai/providers"],
+      ["GET", "/api/ai/config"],
+      ["GET", "/api/ai/memories"],
+    ] as const) {
+      await expect(request(method, path)).resolves.toEqual({
+        status: 500,
+        json: { error: "Internal server error", code: "INTERNAL_ERROR" },
+      });
+    }
   });
 
   it("decodes encoded provider names when fetching models", async () => {

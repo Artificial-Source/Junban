@@ -16,6 +16,7 @@ vi.mock("../../../src/ui/api/helpers.js", () => ({
 
 vi.mock("../../../src/ui/api/direct-services.js", () => ({
   getServices: () => mockGetServices(),
+  executeDirectMutation: (operation: () => Promise<unknown>) => operation(),
 }));
 
 vi.mock("../../../src/storage/encrypted-settings.js", () => ({
@@ -102,7 +103,10 @@ describe("ui/api/ai direct services", () => {
     await updateAIConfig(update);
 
     expect(aiConfigurationService.read).toHaveBeenCalledOnce();
-    expect(aiConfigurationService.update).toHaveBeenCalledWith(update);
+    expect(aiConfigurationService.update).toHaveBeenCalledWith(
+      update,
+      expect.objectContaining({ requestId: expect.any(String) }),
+    );
   });
 
   it("propagates application-service config failures", async () => {
@@ -112,10 +116,14 @@ describe("ui/api/ai direct services", () => {
 
   it("uses the shared AI memory operation for direct updates", async () => {
     await updateAiMemory("memory-1", "remember this", "preference");
-    expect(aiMemoryService.update).toHaveBeenCalledWith("memory-1", {
-      content: "remember this",
-      category: "preference",
-    });
+    expect(aiMemoryService.update).toHaveBeenCalledWith(
+      "memory-1",
+      {
+        content: "remember this",
+        category: "preference",
+      },
+      expect.objectContaining({ requestId: expect.any(String) }),
+    );
   });
 
   it("propagates memory validation and durability failures", async () => {

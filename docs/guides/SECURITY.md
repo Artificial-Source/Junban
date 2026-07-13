@@ -40,9 +40,16 @@ Junban is a local-first application. By default, no data leaves the user's machi
 | SQLite database          | SQL injection                          | Drizzle ORM parameterized queries                                                                                                                  |
 | CLI arguments            | Command injection                      | Commander.js argument parsing, no shell exec                                                                                                       |
 | MCP stdio server         | Local process reads/writes all data    | Local-only stdio transport; treat MCP clients as fully trusted                                                                                     |
+| AI tool calling          | Provider returns an unauthorized call  | Execute only tools in the effective advertised set; memory extraction gets a recall/save-only registry facade                                      |
 | Self-hosted API/frontend | Unauthorized task access over network  | Explicit bearer token for all protected routes, Host validation, explicit CORS; no network-derived credential bootstrap                            |
 | Sync (future)            | MITM, data tampering                   | TLS required, integrity checks                                                                                                                     |
 | Tauri desktop shell      | Overbroad filesystem/network reach     | App-owned data FS capability scope, no committed private updater key, explicit CSP connect-src allowlist                                           |
+
+## AI Tool Authorization
+
+Provider output is untrusted control data. Registering a tool does not authorize it for every AI request: chat computes the effective tool set after provider/local-model restrictions, advertises only that set, and checks the same set again immediately before registry execution. A provider call for a registered but unadvertised tool is converted to a denied tool result and never reaches the executor.
+
+Background memory extraction is more restricted than interactive chat. It receives a deny-by-default registry facade containing only `recall_memories` and `save_memory`; `forget_memory`, task/project mutations, and plugin-contributed tools cannot execute from the extraction prompt. This is an authorization boundary, not merely prompt guidance.
 
 ## Plugin Runtime Trust Model
 

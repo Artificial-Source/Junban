@@ -1,14 +1,12 @@
-import {
-  PostCommitDurabilityError,
-  ValidationError,
-  postCommitDurabilityErrorBody,
-} from "../src/core/errors.js";
 import type { RouteRegistrar } from "./types.js";
-import { getBodyParseErrorStatus, parseBody } from "./types.js";
+import { parseBody } from "./types.js";
+import { sendCanonicalError, useCanonicalAsyncRoutes } from "./operation-response.js";
 
 export const registerSettingsRoutes: RouteRegistrar = (server, getServices) => {
+  const use = useCanonicalAsyncRoutes(server);
+
   // GET /api/settings — return all settings as a key-value object (sensitive keys excluded)
-  server.middlewares.use(async (req, res, next) => {
+  use(async (req, res, next) => {
     if (req.url !== "/api/settings" || req.method !== "GET") return next();
 
     const svc = await getServices();
@@ -17,7 +15,7 @@ export const registerSettingsRoutes: RouteRegistrar = (server, getServices) => {
   });
 
   // GET /api/settings/storage — storage mode info
-  server.middlewares.use(async (req, res, next) => {
+  use(async (req, res, next) => {
     if (req.url !== "/api/settings/storage" || req.method !== "GET") return next();
 
     const { env } = await getServices();
@@ -31,7 +29,7 @@ export const registerSettingsRoutes: RouteRegistrar = (server, getServices) => {
   });
 
   // GET/PUT /api/settings/:key — generic app settings
-  server.middlewares.use(async (req, res, next) => {
+  use(async (req, res, next) => {
     const match = req.url?.match(/^\/api\/settings\/([^/]+)$/);
     if (!match) return next();
 
@@ -54,22 +52,8 @@ export const registerSettingsRoutes: RouteRegistrar = (server, getServices) => {
       }
 
       next();
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Internal server error";
-      res.statusCode =
-        err instanceof ValidationError
-          ? 400
-          : err instanceof PostCommitDurabilityError
-            ? 503
-            : (getBodyParseErrorStatus(err) ?? 500);
-      res.setHeader("Content-Type", "application/json");
-      res.end(
-        JSON.stringify(
-          err instanceof PostCommitDurabilityError
-            ? postCommitDurabilityErrorBody(err)
-            : { error: message },
-        ),
-      );
+    } catch (error) {
+      sendCanonicalError(res, error);
     }
   });
 };

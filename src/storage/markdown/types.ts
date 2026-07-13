@@ -1,4 +1,5 @@
 import type { MarkdownTransaction } from "./recovery.js";
+import type { MarkdownVaultPath } from "./vault-path.js";
 import type {
   TaskRow,
   ProjectRow,
@@ -83,7 +84,10 @@ export interface MarkdownGenerationCache {
 
 /** All in-memory indexes used by the markdown backend. */
 export interface MarkdownIndexes {
+  /** Canonical real path used for all vault filesystem access. */
   basePath: string;
+  /** Physical identity retained across recovery and write-lock boundaries. */
+  vaultPath: MarkdownVaultPath;
   privateFiles: boolean;
   /** True on Windows/macOS-like filesystems; injectable so Linux tests can simulate collisions. */
   caseInsensitivePaths: boolean;

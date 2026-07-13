@@ -1,3 +1,4 @@
+import { useCallback, useState } from "react";
 import { api } from "../api/index.js";
 
 // ── Element types ──
@@ -118,7 +119,7 @@ function RenderElement({
   onCommand,
 }: {
   element: UIElement;
-  onCommand: (id: string) => void;
+  onCommand: (id: string) => Promise<void>;
 }) {
   switch (element.type) {
     case "text":
@@ -154,7 +155,7 @@ function RenderElement({
     case "button":
       return (
         <button
-          onClick={() => onCommand(element.commandId)}
+          onClick={() => void onCommand(element.commandId)}
           className={`px-4 py-2 rounded-lg text-sm transition-all ${buttonVariantClasses[element.variant ?? "secondary"]}`}
         >
           {element.label}
@@ -188,17 +189,26 @@ function RenderElement({
 
 interface StructuredContentRendererProps {
   content: StructuredContent;
-  onCommand?: (commandId: string) => void;
+  onCommand?: (commandId: string) => void | Promise<void>;
 }
 
 export function StructuredContentRenderer({ content, onCommand }: StructuredContentRendererProps) {
-  const handleCommand = async (commandId: string) => {
-    if (onCommand) {
-      onCommand(commandId);
-    } else {
-      await api.executePluginCommand(commandId);
-    }
-  };
+  const [failedCommandId, setFailedCommandId] = useState<string | null>(null);
+  const handleCommand = useCallback(
+    async (commandId: string) => {
+      setFailedCommandId(null);
+      try {
+        if (onCommand) {
+          await onCommand(commandId);
+        } else {
+          await api.executePluginCommand(commandId);
+        }
+      } catch {
+        setFailedCommandId(commandId);
+      }
+    },
+    [onCommand],
+  );
 
   const layoutClasses =
     content.layout === "center" ? "flex flex-col items-center gap-4" : "flex flex-col gap-3";
@@ -208,6 +218,22 @@ export function StructuredContentRenderer({ content, onCommand }: StructuredCont
       {content.elements.map((element, i) => (
         <RenderElement key={i} element={element} onCommand={handleCommand} />
       ))}
+      {failedCommandId && (
+        <div
+          role="alert"
+          aria-live="assertive"
+          className="flex items-center gap-2 rounded-lg border border-error/20 bg-error/10 px-3 py-2 text-sm text-error"
+        >
+          <span>Plugin command failed. Check the plugin and try again.</span>
+          <button
+            type="button"
+            className="rounded px-2 py-1 font-medium hover:bg-error/10"
+            onClick={() => void handleCommand(failedCommandId)}
+          >
+            Retry command
+          </button>
+        </div>
+      )}
     </div>
   );
 }

@@ -164,7 +164,9 @@ describe("vite plugin routes", () => {
 
   it("decodes command IDs exactly once and rejects malformed percent escapes", async () => {
     const commandRegistry = {
-      get: vi.fn((id: string) => (id === "timer%25literal" ? { id } : undefined)),
+      get: vi.fn((id: string) =>
+        id === "timer%25literal" || id === "plugin/command" ? { id } : undefined,
+      ),
       execute: vi.fn(),
     };
     const { request } = createHarness({ commandRegistry });
@@ -173,18 +175,22 @@ describe("vite plugin routes", () => {
     expect(encoded).toEqual({ status: 200, json: { ok: true } });
     expect(commandRegistry.execute).toHaveBeenCalledWith("timer%25literal");
 
+    const encodedSegment = await request("POST", "/api/plugins/commands/plugin%2Fcommand");
+    expect(encodedSegment).toEqual({ status: 200, json: { ok: true } });
+    expect(commandRegistry.execute).toHaveBeenCalledWith("plugin/command");
+
     const malformed = await request("POST", "/api/plugins/commands/timer%ZZ");
     expect(malformed).toEqual({
       status: 400,
       json: { error: "Invalid URL encoding", code: "INVALID_URL_ENCODING" },
     });
-    expect(commandRegistry.get).toHaveBeenCalledTimes(1);
+    expect(commandRegistry.get).toHaveBeenCalledTimes(2);
   });
 
-  it("masks plugin command callback failures", async () => {
+  it("awaits and masks async plugin command callback failures", async () => {
     const commandRegistry = {
       get: vi.fn(() => ({ id: "start-timer" })),
-      execute: vi.fn(() => {
+      execute: vi.fn(async () => {
         throw new Error("secret callback detail");
       }),
     };
@@ -196,6 +202,20 @@ describe("vite plugin routes", () => {
       status: 500,
       json: { error: "Internal server error", code: "INTERNAL_ERROR" },
     });
+  });
+
+  it("does not treat a trailing path segment as a command alias", async () => {
+    const commandRegistry = {
+      get: vi.fn(() => ({ id: "start-timer" })),
+      execute: vi.fn(),
+    };
+    const { request } = createHarness({ commandRegistry });
+
+    const response = await request("POST", "/api/plugins/commands/not-a-command/start-timer");
+
+    expect(response.json).toBeUndefined();
+    expect(commandRegistry.get).not.toHaveBeenCalled();
+    expect(commandRegistry.execute).not.toHaveBeenCalled();
   });
 
   it("uses the configured local registry path for a successful empty store", async () => {

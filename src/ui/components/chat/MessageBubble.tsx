@@ -34,6 +34,12 @@ function getErrorHint(category?: string, message?: string): string | null {
       return "The provider is having issues. Try again in a moment.";
     case "timeout":
       return "The response took too long. Try a simpler question or check the provider.";
+    case "conflict":
+      return "This retry key belongs to a different message. Send it again as a new message.";
+    case "persistence":
+      return "Check free disk space and file permissions, then retry the same message.";
+    case "lifecycle":
+      return "Junban is temporarily unavailable. Wait a moment, then retry.";
     default:
       return null;
   }
@@ -121,7 +127,11 @@ export const MessageBubble = memo(function MessageBubble({
   if (message.isError) {
     const hint = getErrorHint(message.errorCategory, message.content);
     return (
-      <div className="flex items-start gap-2 animate-message-enter">
+      <div
+        className="flex items-start gap-2 animate-message-enter"
+        role="alert"
+        aria-live="assertive"
+      >
         <div
           className="shrink-0 rounded-full bg-error/10 text-error flex items-center justify-center"
           style={{ width: avatarSize, height: avatarSize }}

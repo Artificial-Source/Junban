@@ -150,9 +150,9 @@
   - `setTemplateSelectorOpen: Dispatch<SetStateAction<boolean>>`
   - `projects: Project[]`
   - `pluginCommands: PluginCommandInfo[]`
-  - `executeCommand: (id: string) => void`
+  - `executeCommand: (id: string) => Promise<void>`
   - `setQuickAddOpen?: Dispatch<SetStateAction<boolean>>` -- optional
-- **Return Value:** `Array<{ id, name, callback }>` -- array of command objects (memoized)
+- **Return Value:** `Array<{ id, name, callback }>` -- memoized command objects; plugin callbacks return the execution promise so the palette can await and contain failures
 - **Key Dependencies:** `themeManager`
 - **Used By:** `App.tsx` (passed to `CommandPalette`)
 - **Notes:** Commands include: Go to Inbox/Today/Upcoming/Filters & Labels, Go to Settings (individual tabs like essentials, appearance, advanced, AI, extensions, templates, keyboard, data, about), Go to Extensions, Toggle Dark Mode, Switch to Light/Dark Theme, Toggle AI Chat, Enter Focus Mode, Quick Add Task, Create Task from Template, Go to Project (one per project), and all registered plugin commands. Plugin commands are dynamically added from the `pluginCommands` array.

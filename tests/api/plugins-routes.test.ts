@@ -183,10 +183,12 @@ describe("pluginRoutes commands", () => {
     });
   });
 
-  it("decodes IDs once and shares the canonical callback failure envelope", async () => {
+  it("decodes IDs once and awaits async callback failures in the canonical envelope", async () => {
     const commandRegistry = {
-      get: vi.fn((id: string) => (id === "timer%25literal" ? { id } : undefined)),
-      execute: vi.fn((id: string) => {
+      get: vi.fn((id: string) =>
+        id === "timer%25literal" || id === "plugin/command" ? { id } : undefined,
+      ),
+      execute: vi.fn(async (id: string) => {
         if (id === "timer%25literal") throw new Error("secret callback detail");
       }),
     };
@@ -203,6 +205,12 @@ describe("pluginRoutes commands", () => {
       code: "INTERNAL_ERROR",
     });
 
+    const encodedSegment = await app.request("http://localhost/plugins/commands/plugin%2Fcommand", {
+      method: "POST",
+    });
+    expect(encodedSegment.status).toBe(200);
+    expect(commandRegistry.execute).toHaveBeenCalledWith("plugin/command");
+
     const malformed = await app.request("http://localhost/plugins/commands/timer%ZZ", {
       method: "POST",
     });
@@ -211,6 +219,23 @@ describe("pluginRoutes commands", () => {
       error: "Invalid URL encoding",
       code: "INVALID_URL_ENCODING",
     });
+  });
+
+  it("does not treat a trailing path segment as a command alias", async () => {
+    const commandRegistry = {
+      get: vi.fn(() => ({ id: "start-timer" })),
+      execute: vi.fn(),
+    };
+    const { app } = makeApp({ commandRegistry });
+
+    const response = await app.request(
+      "http://localhost/plugins/commands/not-a-command/start-timer",
+      { method: "POST" },
+    );
+
+    expect(response.status).toBe(404);
+    expect(commandRegistry.get).not.toHaveBeenCalled();
+    expect(commandRegistry.execute).not.toHaveBeenCalled();
   });
 });
 

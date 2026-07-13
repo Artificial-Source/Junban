@@ -36,6 +36,7 @@ vi.mock("../../../src/ui/api/tasks.js", () => taskApiMocks);
 vi.mock("../../../src/ui/api/ai.js", () => aiApiMocks);
 import { TaskProvider } from "../../../src/ui/context/TaskContext.js";
 import { AIProvider, useAIContext } from "../../../src/ui/context/AIContext.js";
+import { ApiError } from "../../../src/ui/api/helpers.js";
 
 /** Helper to create a ReadableStream of SSE events from an array of event objects. */
 function createSSEStream(events: { type: string; data: string }[]): ReadableStream<Uint8Array> {
@@ -344,6 +345,63 @@ describe("AIContext", () => {
     expect(errorMsg).toBeDefined();
     expect(errorMsg.content).toBe("Network error");
     expect(errorMsg.errorCategory).toBe("network");
+  });
+
+  it.each([
+    {
+      error: new ApiError(
+        "AI request identity was reused with a different payload",
+        409,
+        undefined,
+        new Headers(),
+        "CONFLICT",
+      ),
+      category: "conflict",
+      retryable: false,
+    },
+    {
+      error: new ApiError(
+        "Your change is pending because Junban could not save it to disk",
+        503,
+        undefined,
+        new Headers(),
+        "POST_COMMIT_DURABILITY_FAILED",
+      ),
+      category: "persistence",
+      retryable: true,
+    },
+    {
+      error: new ApiError(
+        "The AI runtime is preparing to shut down",
+        503,
+        undefined,
+        new Headers(),
+        "INTERNAL_ERROR",
+      ),
+      category: "lifecycle",
+      retryable: true,
+    },
+  ])("maps fetch chat failures to $category UI errors", async ({ error, category, retryable }) => {
+    aiApiMocks.sendChatMessage.mockRejectedValue(error);
+    renderWithProviders();
+
+    await waitFor(() => {
+      expect(screen.getByTestId("config").textContent).not.toBe("null");
+    });
+    await act(async () => {
+      screen.getByTestId("send").click();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("streaming").textContent).toBe("false");
+    });
+
+    const messages = JSON.parse(screen.getByTestId("messages").textContent!);
+    const errorMsg = messages.find((message: any) => message.isError);
+    expect(errorMsg).toMatchObject({
+      content: error.message,
+      errorCategory: category,
+      retryable,
+    });
   });
 
   it("sendMessage processes tool_call events", async () => {

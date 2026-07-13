@@ -31,4 +31,33 @@ describe("vite plugin route initialization retry", () => {
 
     expect(loadAll).toHaveBeenCalledTimes(2);
   });
+
+  it("keeps plugin initialization isolated to each Vite server runtime", async () => {
+    const { createEnsurePlugins } = await import("../../vite-api-routes/plugins.js");
+    const firstLoadAll = vi.fn().mockResolvedValue(undefined);
+    const secondLoadAll = vi.fn().mockResolvedValue(undefined);
+    const firstServer = { ssrLoadModule: vi.fn() } as any;
+    const secondServer = { ssrLoadModule: vi.fn() } as any;
+
+    const firstEnsure = createEnsurePlugins(
+      firstServer,
+      async () =>
+        ({
+          pluginLoader: { setModuleLoader: vi.fn(), loadAll: firstLoadAll },
+        }) as any,
+    );
+    const secondEnsure = createEnsurePlugins(
+      secondServer,
+      async () =>
+        ({
+          pluginLoader: { setModuleLoader: vi.fn(), loadAll: secondLoadAll },
+        }) as any,
+    );
+
+    await Promise.all([firstEnsure(), secondEnsure()]);
+    await Promise.all([firstEnsure(), secondEnsure()]);
+
+    expect(firstLoadAll).toHaveBeenCalledOnce();
+    expect(secondLoadAll).toHaveBeenCalledOnce();
+  });
 });

@@ -1,4 +1,5 @@
 import type { AiConfigUpdate } from "../../../ai/configuration.js";
+import { ApiError } from "../../api/helpers.js";
 import type { AIConfigInfo, AIChatMessage, ChatSessionInfo } from "../../api/ai.js";
 
 export interface AIState {
@@ -60,11 +61,13 @@ export const DATA_MUTATING_TOOLS = new Set([
   "bulk_update_tasks",
 ]);
 
-export function parseStreamError(data: string): {
+export interface ChatUiError {
   message: string;
   category: string;
   retryable: boolean;
-} {
+}
+
+export function parseStreamError(data: string): ChatUiError {
   try {
     const parsed = JSON.parse(data);
     if (parsed && typeof parsed.message === "string" && typeof parsed.category === "string") {
@@ -78,4 +81,38 @@ export function parseStreamError(data: string): {
     // Plain string error (legacy format)
   }
   return { message: data, category: "unknown", retryable: true };
+}
+
+/** Map pre-stream HTTP failures onto the same UI contract used by SSE errors. */
+export function parseChatSendError(error: unknown): ChatUiError {
+  if (error instanceof ApiError) {
+    if (error.status === 409) {
+      return { message: error.message, category: "conflict", retryable: false };
+    }
+    if (error.code === "POST_COMMIT_DURABILITY_FAILED") {
+      return { message: error.message, category: "persistence", retryable: true };
+    }
+    if (error.status === 503) {
+      return { message: error.message, category: "lifecycle", retryable: true };
+    }
+    if (error.status === 401 || error.status === 403) {
+      return { message: error.message, category: "auth", retryable: false };
+    }
+    if (error.status === 429) {
+      return { message: error.message, category: "rate_limit", retryable: true };
+    }
+    if (error.status === 408) {
+      return { message: error.message, category: "timeout", retryable: true };
+    }
+    if (error.status >= 500) {
+      return { message: error.message, category: "server", retryable: true };
+    }
+    return { message: error.message, category: "unknown", retryable: false };
+  }
+
+  return {
+    message: error instanceof Error ? error.message : "Failed to send message",
+    category: "network",
+    retryable: true,
+  };
 }

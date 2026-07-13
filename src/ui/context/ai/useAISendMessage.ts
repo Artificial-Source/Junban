@@ -5,6 +5,7 @@ import {
   SAFETY_TIMEOUT_MS,
   TASK_MUTATING_TOOLS,
   DATA_MUTATING_TOOLS,
+  parseChatSendError,
   parseStreamError,
 } from "./ai-context-types.js";
 import { dispatchAIDataMutatedEvent } from "../ai-events.js";
@@ -192,15 +193,15 @@ export function useAISendMessage({
           clearTimeout(safetyTimer);
         }
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : "Failed to send message";
+        const { message, category, retryable } = parseChatSendError(err);
         setMessages((prev) => [
           ...prev,
           {
             role: "assistant",
-            content: msg,
+            content: message,
             isError: true,
-            errorCategory: "network",
-            retryable: true,
+            errorCategory: category,
+            retryable,
           },
         ]);
       } finally {

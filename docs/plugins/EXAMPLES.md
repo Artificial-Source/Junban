@@ -66,6 +66,7 @@ export default class HelloWorldPlugin {
 - Exporting a plain plugin class
 - Registering commands in `onLoad()`
 - Commands appear in the command palette (Ctrl+K)
+- Command callbacks can return `void` or `Promise<void>`; use `async`/`await` for API work so Junban can wait for completion and show failures
 
 **Permissions needed:** `commands` -- to register commands in the command palette.
 

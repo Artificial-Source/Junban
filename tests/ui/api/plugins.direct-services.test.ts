@@ -16,6 +16,7 @@ vi.mock("../../../src/ui/api/direct-services.js", () => ({
 import {
   DIRECT_PLUGIN_POLICIES,
   approvePluginPermissions,
+  executePluginCommand,
   getPluginSettings,
   listPlugins,
   revokePluginPermissions,
@@ -27,6 +28,9 @@ describe("ui/api/plugins direct-services settings path", () => {
   const mockSettingsManager = {
     getAll: vi.fn(),
     setSetting: vi.fn(),
+  };
+  const commandRegistry = {
+    execute: vi.fn(),
   };
 
   beforeEach(() => {
@@ -47,6 +51,7 @@ describe("ui/api/plugins direct-services settings path", () => {
         },
       ],
       settingsManager: mockSettingsManager,
+      commandRegistry,
     });
   });
 
@@ -102,6 +107,13 @@ describe("ui/api/plugins direct-services settings path", () => {
     } finally {
       delete DIRECT_PLUGIN_POLICIES["no-settings-permission"];
     }
+  });
+
+  it("awaits and propagates async direct-service command failures", async () => {
+    commandRegistry.execute.mockRejectedValueOnce(new Error("async command failed"));
+
+    await expect(executePluginCommand("plugin:async")).rejects.toThrow("async command failed");
+    expect(commandRegistry.execute).toHaveBeenCalledWith("plugin:async");
   });
 
   it("approve/revoke/toggle fail explicitly in direct-services mode", async () => {

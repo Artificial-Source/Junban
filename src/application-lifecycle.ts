@@ -38,8 +38,8 @@ export interface ApplicationMutationReservation {
   markDirty: () => void;
 }
 
-export interface ApplicationCleanupMutationCapability {
-  /** Reserve one unload-owned final storage/settings mutation while quiesced. */
+export interface ApplicationPluginLifecycleMutationCapability {
+  /** Reserve one host-authorized plugin storage/settings mutation while quiesced. */
   reserveMutation: () => ApplicationMutationReservation;
 }
 
@@ -55,7 +55,9 @@ export interface ApplicationLifecycleOwner {
   /** Resume ordinary mutations after a canceled reversible shutdown. */
   resume: () => void;
   /** Narrow capability wired only to a plugin activation's unload facet. */
-  cleanupMutations: ApplicationCleanupMutationCapability;
+  cleanupMutations: ApplicationPluginLifecycleMutationCapability;
+  /** Narrow capability wired only to onLoad during snapshot restoration. */
+  reactivationMutations: ApplicationPluginLifecycleMutationCapability;
   dispose: () => Promise<void>;
   requestShutdown: (action: ApplicationShutdownAction) => Promise<void>;
 }
@@ -231,8 +233,10 @@ export function createApplicationLifecycle(
         await nativeBridge.completeNativeShutdown(action);
       } catch (error) {
         let shutdownError = asError(error);
+        let restorationSucceeded = false;
         try {
           await options.cancelShutdownPreparation?.(action);
+          restorationSucceeded = true;
         } catch (cancelPreparationError) {
           logger.error("Failed to restore runtime after canceled shutdown preparation", {
             error: String(cancelPreparationError),
@@ -242,8 +246,10 @@ export function createApplicationLifecycle(
             "Shutdown failed and the runtime was only partially restored",
           );
         }
-        quiescing = false;
-        armTimer();
+        if (restorationSucceeded) {
+          quiescing = false;
+          armTimer();
+        }
         reportLifecycleFailure(
           action === "restart"
             ? "Junban could not safely restart because shutdown preparation failed"
@@ -371,6 +377,14 @@ export function createApplicationLifecycle(
       armTimer();
     },
     cleanupMutations: {
+      reserveMutation: () => {
+        if (stopped) {
+          throw new Error("The application runtime is shutting down and cannot accept mutations");
+        }
+        return createReservation();
+      },
+    },
+    reactivationMutations: {
       reserveMutation: () => {
         if (stopped) {
           throw new Error("The application runtime is shutting down and cannot accept mutations");

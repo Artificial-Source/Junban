@@ -140,6 +140,9 @@ async function createWebServices(): Promise<WebServicesRuntime> {
     const cleanupStorage: IStorage = createMutationTrackedStorage(storageBackend, {
       reserveMutation: lifecycle.cleanupMutations.reserveMutation,
     });
+    const reactivationStorage: IStorage = createMutationTrackedStorage(storageBackend, {
+      reserveMutation: lifecycle.reactivationMutations.reserveMutation,
+    });
     const tagService = new TagService(storage);
     const projectService = new ProjectService(storage);
     const eventBus = new EventBus();
@@ -147,7 +150,15 @@ async function createWebServices(): Promise<WebServicesRuntime> {
     const templateService = new TemplateService(storage, taskService);
     const sectionService = new SectionService(storage, eventBus);
     const statsService = new StatsService(storage);
-    const settingsManager = new PluginSettingsManager(storage, cleanupStorage);
+    const {
+      manager: settingsManager,
+      cleanupWriter: cleanupSettingsWriter,
+      reactivationWriter: reactivationSettingsWriter,
+    } = PluginSettingsManager.createWithLifecycleWriters(
+      storage,
+      cleanupStorage,
+      reactivationStorage,
+    );
     const commandRegistry = new CommandRegistry();
     const uiRegistry = new UIRegistry();
     const pluginToolRegistry = new ToolRegistry();
@@ -167,6 +178,7 @@ async function createWebServices(): Promise<WebServicesRuntime> {
     let shutdownActivePluginIds: string[] | null = null;
     let shutdownPreparationPending: Promise<void> | null = null;
     let shutdownCancellationPending: Promise<void> | null = null;
+    let shutdownRestorationRequired = false;
 
     const builtinPlugins: WebAppServices["builtinPlugins"] = BUILTIN_MANIFESTS.map((manifest) => ({
       id: manifest.id,
@@ -333,6 +345,7 @@ async function createWebServices(): Promise<WebServicesRuntime> {
       pluginId: string,
       runtimeGeneration: number,
       propagateError = false,
+      reactivating = false,
     ): Promise<void> => {
       const builtinPlugin = builtinPlugins.find((plugin) => plugin.id === pluginId);
       if (!builtinPlugin || builtinPlugin.enabled) {
@@ -363,6 +376,7 @@ async function createWebServices(): Promise<WebServicesRuntime> {
               assertActive: () => {
                 assertPluginRuntimeCurrent(pluginId, runtimeGeneration);
               },
+              reactivating,
             });
             pluginApiLifecycles.set(pluginId, apiLifecycle);
             const api = createPluginAPI({
@@ -373,6 +387,8 @@ async function createWebServices(): Promise<WebServicesRuntime> {
               tagService,
               eventBus,
               settingsManager,
+              cleanupSettingsWriter,
+              reactivationSettingsWriter,
               commandRegistry,
               uiRegistry,
               settingDefinitions: builtinPlugin.settings,
@@ -387,6 +403,8 @@ async function createWebServices(): Promise<WebServicesRuntime> {
             plugin.settings = api.settings;
             await runPluginHookWithTimeout(pluginId, () => plugin.onLoad(), PLUGIN_LOAD_TIMEOUT_MS);
             assertPluginRuntimeCurrent(pluginId, runtimeGeneration);
+            // End the quiescence bypass before any retained callback can run.
+            apiLifecycle.completeLoad();
             registerTaskHooks(pluginId, plugin, builtinPlugin.permissions);
             pluginInstances.set(pluginId, plugin);
             builtinPlugin.enabled = true;
@@ -445,15 +463,20 @@ async function createWebServices(): Promise<WebServicesRuntime> {
       }
     };
 
-    const loadBuiltinPlugin = (pluginId: string, propagateError = false): Promise<void> => {
+    const loadBuiltinPlugin = (
+      pluginId: string,
+      propagateError = false,
+      reactivating = false,
+    ): Promise<void> => {
       let runtimeGeneration = 0;
       return pluginLifecycle.transition(pluginId, {
-        key: "load",
+        key: reactivating ? "reactivate" : "load",
         transitionState: "loading",
         onEnqueue: () => {
           runtimeGeneration = invalidatePluginRuntime(pluginId);
         },
-        run: () => loadBuiltinPluginRuntime(pluginId, runtimeGeneration, propagateError),
+        run: () =>
+          loadBuiltinPluginRuntime(pluginId, runtimeGeneration, propagateError, reactivating),
         successState: () =>
           builtinPlugins.find((plugin) => plugin.id === pluginId)?.enabled ? "active" : "inactive",
         failureState: "failed",
@@ -612,20 +635,28 @@ async function createWebServices(): Promise<WebServicesRuntime> {
 
     const prepareShutdown = (_action: ApplicationShutdownAction): Promise<void> => {
       if (shutdownPreparationPending) return shutdownPreparationPending;
-      if (shutdownPrepared) return Promise.resolve();
       if (shutdownCancellationPending) {
         return shutdownCancellationPending.then(() => prepareShutdown(_action));
+      }
+      if (shutdownPrepared) return Promise.resolve();
+      if (shutdownRestorationRequired) {
+        return Promise.reject(
+          new Error(
+            "Shutdown cancellation restoration is incomplete; retry cancellation before shutdown",
+          ),
+        );
       }
 
       // Snapshot only activations that were live at the synchronous acceptance
       // boundary. A canceled native handshake restores this exact set.
       preparingShutdown = true;
+      shutdownRestorationRequired = false;
       shutdownActivePluginIds = builtinPlugins
         .filter((plugin) => plugin.enabled)
         .map((plugin) => plugin.id);
       lifecycle.quiesce();
       for (const plugin of builtinPlugins) invalidatePluginRuntime(plugin.id);
-      shutdownPreparationPending = (async () => {
+      const preparation = (async () => {
         const unloadResults = await Promise.allSettled(
           shutdownActivePluginIds!.map((pluginId) => unloadBuiltinPlugin(pluginId)),
         );
@@ -639,7 +670,11 @@ async function createWebServices(): Promise<WebServicesRuntime> {
         // Include every unload-owned final state write before acknowledging native exit.
         await lifecycle.flush();
         shutdownPrepared = true;
-      })().finally(() => {
+      })().catch((error: unknown) => {
+        shutdownRestorationRequired = true;
+        throw error;
+      });
+      shutdownPreparationPending = preparation.finally(() => {
         shutdownPreparationPending = null;
       });
       return shutdownPreparationPending;
@@ -653,16 +688,15 @@ async function createWebServices(): Promise<WebServicesRuntime> {
 
       const activePluginIds = [...(shutdownActivePluginIds ?? [])];
       const preparation = shutdownPreparationPending;
-      shutdownCancellationPending = (async () => {
+      const cancellation = (async () => {
         await preparation?.catch(() => undefined);
 
-        // Loading hooks may persist normal state, so reopen storage acceptance
-        // before reactivation while transition acceptance remains blocked.
-        lifecycle.resume();
+        // Ordinary storage remains quiesced. Only the API controller created
+        // for these onLoad calls can reach the reactivation write reservation.
         const reloadResults = await Promise.allSettled(
           activePluginIds.map(async (pluginId) => {
             const plugin = requireBuiltinPlugin(pluginId);
-            if (!plugin.enabled) await loadBuiltinPlugin(pluginId, true);
+            if (!plugin.enabled) await loadBuiltinPlugin(pluginId, true, true);
             if (!plugin.enabled) {
               throw new Error(
                 `Plugin "${pluginId}" did not reactivate after shutdown cancellation`,
@@ -674,18 +708,20 @@ async function createWebServices(): Promise<WebServicesRuntime> {
           result.status === "rejected" ? [result.reason] : [],
         );
         if (reloadErrors.length > 0) {
+          shutdownRestorationRequired = true;
           throw new AggregateError(
             reloadErrors,
             "Shutdown cancellation only partially restored active plugins",
           );
         }
-      })().finally(() => {
-        // Acceptance is restored even if one plugin cannot reactivate; the
-        // AggregateError keeps that partial restoration visible to the shell.
-        lifecycle.resume();
+
+        shutdownRestorationRequired = false;
         preparingShutdown = false;
         shutdownPrepared = false;
         shutdownActivePluginIds = null;
+        lifecycle.resume();
+      })();
+      shutdownCancellationPending = cancellation.finally(() => {
         shutdownCancellationPending = null;
       });
       return shutdownCancellationPending;

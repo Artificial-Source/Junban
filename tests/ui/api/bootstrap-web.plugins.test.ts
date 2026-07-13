@@ -353,6 +353,117 @@ describe("bootstrapWeb built-in plugins", () => {
     expect(() => services.storage.setPluginPermissions("accepted", [])).not.toThrow();
   });
 
+  it("keeps ordinary writes quiesced until a deferred reactivation onLoad settles", async () => {
+    const reactivationStarted = deferred<void>();
+    const reactivationGate = deferred<void>();
+    let loads = 0;
+    vi.doMock("../../../src/plugins/builtin/registry.js", () => ({
+      BUILTIN_MANIFESTS: [
+        {
+          id: "deferred-reactivation",
+          name: "Deferred reactivation",
+          version: "1.0.0",
+          author: "test",
+          description: "Deferred cancellation reactivation plugin",
+          main: "index.js",
+          minJunbanVersion: "1.0.0",
+          permissions: ["storage"],
+          settings: [],
+        },
+      ],
+      BUILTIN_PLUGIN_LOADERS: {
+        "deferred-reactivation": async () => ({
+          default: class DeferredReactivationPlugin {
+            app: any;
+
+            async onLoad() {
+              loads += 1;
+              if (loads !== 2) return;
+              await this.app.storage.set("reactivated", true);
+              reactivationStarted.resolve();
+              await reactivationGate.promise;
+            }
+
+            async onUnload() {}
+          },
+        }),
+      },
+    }));
+
+    const storage = createStorage();
+    const services = await bootstrapWithStorage(storage);
+    expect(services.settingsManager).not.toHaveProperty("setStorageValueForReactivation");
+    await services.approveBuiltinPlugin("deferred-reactivation", ["storage"]);
+    await services.prepareShutdown("quit");
+
+    const cancellation = services.cancelShutdownPreparation();
+    await reactivationStarted.promise;
+    storage.setPluginPermissions.mockClear();
+    expect(() => services.storage.setPluginPermissions("ordinary", [])).toThrow("shutting down");
+    expect(storage.setPluginPermissions).not.toHaveBeenCalled();
+    await expect(
+      services.settingsManager.setStorageValue("deferred-reactivation", "ordinary", true),
+    ).rejects.toThrow("shutting down");
+    expect(services.settingsManager.getAll("deferred-reactivation")).not.toHaveProperty("ordinary");
+
+    reactivationGate.resolve();
+    await cancellation;
+    expect(storage.loadPluginSettings("deferred-reactivation")).toMatchObject({
+      settings: JSON.stringify({ reactivated: true }),
+    });
+    expect(() => services.storage.setPluginPermissions("accepted", [])).not.toThrow();
+  });
+
+  it("stays quiesced after failed restoration and retries missing plugins", async () => {
+    let loads = 0;
+    vi.doMock("../../../src/plugins/builtin/registry.js", () => ({
+      BUILTIN_MANIFESTS: [
+        {
+          id: "retry-reactivation",
+          name: "Retry reactivation",
+          version: "1.0.0",
+          author: "test",
+          description: "Failed cancellation reactivation plugin",
+          main: "index.js",
+          minJunbanVersion: "1.0.0",
+          permissions: ["commands"],
+          settings: [],
+        },
+      ],
+      BUILTIN_PLUGIN_LOADERS: {
+        "retry-reactivation": async () => ({
+          default: class RetryReactivationPlugin {
+            async onLoad() {
+              loads += 1;
+              if (loads === 2) throw new Error("reactivation failed once");
+            }
+
+            async onUnload() {}
+          },
+        }),
+      },
+    }));
+
+    const storage = createStorage();
+    const services = await bootstrapWithStorage(storage);
+    await services.approveBuiltinPlugin("retry-reactivation", ["commands"]);
+    await services.prepareShutdown("quit");
+
+    await expect(services.cancelShutdownPreparation()).rejects.toThrow("partially restored");
+    expect(services.builtinPlugins[0].enabled).toBe(false);
+    storage.setPluginPermissions.mockClear();
+    expect(() => services.storage.setPluginPermissions("ordinary", [])).toThrow("shutting down");
+    expect(storage.setPluginPermissions).not.toHaveBeenCalled();
+    expect(() => services.approveBuiltinPlugin("retry-reactivation", ["commands"])).toThrow(
+      "preparing to shut down",
+    );
+
+    await expect(services.cancelShutdownPreparation()).resolves.toBeUndefined();
+    expect(loads).toBe(3);
+    expect(services.builtinPlugins[0].enabled).toBe(true);
+    expect(() => services.storage.setPluginPermissions("accepted", [])).not.toThrow();
+  });
+
   it("loads, unloads, and reloads a built-in plugin through approval and toggle actions", async () => {
     const storage = createStorage();
     const services = await bootstrapWithStorage(storage);

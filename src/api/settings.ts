@@ -1,18 +1,12 @@
 import { Hono } from "hono";
 import type { AppServices } from "../bootstrap.js";
-import {
-  isWritableSettingKey,
-  listSettingsForClient,
-  readSettingForClient,
-} from "../core/settings-policy.js";
+import { ValidationError } from "../core/errors.js";
 
 export function settingsRoutes(services: AppServices): Hono {
   const app = new Hono();
 
   // GET /settings — return all settings as a key-value object (sensitive keys excluded)
-  app.get("/", async (c) => {
-    return c.json(listSettingsForClient(services.storage.listAllAppSettings()));
-  });
+  app.get("/", async (c) => c.json(services.appSettingsService.listForClient()));
 
   // GET /settings/storage — storage mode info
   app.get("/storage", async (c) => {
@@ -26,22 +20,20 @@ export function settingsRoutes(services: AppServices): Hono {
   // GET /settings/:key
   app.get("/:key", async (c) => {
     const key = decodeURIComponent(c.req.param("key"));
-    const row = services.storage.getAppSetting(key);
-    return c.json({ value: readSettingForClient(key, row?.value) });
+    return c.json({ value: services.appSettingsService.getForClient(key) });
   });
 
   // PUT /settings/:key
   app.put("/:key", async (c) => {
     const key = decodeURIComponent(c.req.param("key"));
-    if (!isWritableSettingKey(key)) {
-      return c.json({ error: `Setting key "${key}" is not allowed` }, 400);
-    }
     const body = await c.req.json();
-    if (typeof body.value !== "string") {
-      return c.json({ error: "value must be a string" }, 400);
+    try {
+      services.appSettingsService.setForClient(key, body);
+      return c.json({ ok: true });
+    } catch (err) {
+      if (err instanceof ValidationError) return c.json({ error: err.message }, 400);
+      throw err;
     }
-    services.storage.setAppSetting(key, body.value);
-    return c.json({ ok: true });
   });
 
   return app;

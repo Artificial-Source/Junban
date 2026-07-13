@@ -1,5 +1,4 @@
-import { createTaskComment, updateTaskCommentContent } from "../../core/task-comments.js";
-import { CommentContentInput, type TaskComment, type TaskActivity } from "../../core/types.js";
+import type { TaskComment, TaskActivity } from "../../core/types.js";
 import {
   useDirectServices,
   BASE,
@@ -12,7 +11,7 @@ import { getServices } from "./direct-services.js";
 export async function listTaskComments(taskId: string): Promise<TaskComment[]> {
   if (useDirectServices()) {
     const svc = await getServices();
-    return svc.storage.listTaskComments(taskId);
+    return svc.taskCommentService.list(taskId);
   }
   const res = await apiFetch(`${BASE}/tasks/${taskId}/comments`);
   return handleResponse<TaskComment[]>(res);
@@ -20,11 +19,8 @@ export async function listTaskComments(taskId: string): Promise<TaskComment[]> {
 
 export async function addTaskComment(taskId: string, content: string): Promise<TaskComment> {
   if (useDirectServices()) {
-    const parsed = CommentContentInput.safeParse({ content });
-    if (!parsed.success) throw new Error("Validation failed");
     const svc = await getServices();
-    const comment = await createTaskComment(svc, taskId, parsed.data.content);
-    return comment;
+    return svc.taskCommentService.create(taskId, { content });
   }
   const res = await apiFetch(`${BASE}/tasks/${taskId}/comments`, {
     method: "POST",
@@ -36,10 +32,8 @@ export async function addTaskComment(taskId: string, content: string): Promise<T
 
 export async function updateTaskComment(commentId: string, content: string): Promise<void> {
   if (useDirectServices()) {
-    const parsed = CommentContentInput.safeParse({ content });
-    if (!parsed.success) throw new Error("Validation failed");
     const svc = await getServices();
-    updateTaskCommentContent(svc, commentId, parsed.data.content);
+    svc.taskCommentService.update(commentId, { content });
     return;
   }
   await handleVoidResponse(
@@ -54,7 +48,7 @@ export async function updateTaskComment(commentId: string, content: string): Pro
 export async function deleteTaskComment(commentId: string): Promise<void> {
   if (useDirectServices()) {
     const svc = await getServices();
-    svc.storage.deleteTaskComment(commentId);
+    svc.taskCommentService.delete(commentId);
     return;
   }
   await handleVoidResponse(await apiFetch(`${BASE}/comments/${commentId}`, { method: "DELETE" }));

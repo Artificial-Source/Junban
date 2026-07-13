@@ -17,6 +17,21 @@ export interface EventMap {
   "section:update": Section;
   "section:delete": Section;
   "section:reorder": string[];
+  /** Privacy-preserving invalidations emitted only after durable mutation commit. */
+  "setting:change": { key: string };
+  "comment:change": {
+    operation: "create" | "update" | "delete";
+    commentId: string;
+    taskId?: string;
+  };
+  "ai-session:change": {
+    operation: "rename" | "delete" | "clear" | "activate" | "new";
+    sessionId: string | null;
+  };
+  "ai-memory:change": {
+    operation: "create" | "update" | "delete" | "delete-all";
+    memoryId: string | null;
+  };
 }
 
 export type EventName = keyof EventMap;

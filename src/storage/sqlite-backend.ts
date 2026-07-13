@@ -129,8 +129,8 @@ interface StorageQueries {
 
   // ── AI Memories ──
   listAiMemories(): AiMemoryRow[];
-  insertAiMemory(row: AiMemoryRow): void;
-  updateAiMemory(id: string, content: string, category: AiMemoryRow["category"]): void;
+  insertAiMemory(row: AiMemoryRow): MutationResult;
+  updateAiMemory(id: string, content: string, category: AiMemoryRow["category"]): MutationResult;
   deleteAiMemory(id: string): MutationResult;
 }
 
@@ -469,12 +469,12 @@ export class SQLiteBackend implements IStorage {
     return this.q.listAiMemories();
   }
 
-  insertAiMemory(row: AiMemoryRow): void {
-    this.q.insertAiMemory(row);
+  insertAiMemory(row: AiMemoryRow): MutationResult {
+    return this.q.insertAiMemory(row);
   }
 
-  updateAiMemory(id: string, content: string, category: AiMemoryRow["category"]): void {
-    this.q.updateAiMemory(id, content, category);
+  updateAiMemory(id: string, content: string, category: AiMemoryRow["category"]): MutationResult {
+    return this.q.updateAiMemory(id, content, category);
   }
 
   deleteAiMemory(id: string): MutationResult {

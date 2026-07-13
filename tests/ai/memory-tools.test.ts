@@ -25,6 +25,7 @@ describe("memory-tools", () => {
       taskService: svc.taskService,
       projectService: svc.projectService,
       storage: svc.storage,
+      aiMemoryService: svc.aiMemoryService,
     };
   });
 
@@ -53,10 +54,10 @@ describe("memory-tools", () => {
       expect(result.category).toBe("preference");
     });
 
-    it("returns error when storage is not available", async () => {
-      const noStorageCtx = { ...ctx, storage: undefined };
-      const result = await exec(registry, "save_memory", { content: "test" }, noStorageCtx);
-      expect(result.error).toBe("Storage not available");
+    it("returns error when the application service is not available", async () => {
+      const noServiceCtx = { ...ctx, aiMemoryService: undefined };
+      const result = await exec(registry, "save_memory", { content: "test" }, noServiceCtx);
+      expect(result.error).toBe("AI memory service not available");
     });
   });
 
@@ -79,10 +80,10 @@ describe("memory-tools", () => {
       expect(result.memories[1].category).toBe("preference");
     });
 
-    it("returns error when storage is not available", async () => {
-      const noStorageCtx = { ...ctx, storage: undefined };
-      const result = await exec(registry, "recall_memories", {}, noStorageCtx);
-      expect(result.error).toBe("Storage not available");
+    it("returns error when the application service is not available", async () => {
+      const noServiceCtx = { ...ctx, aiMemoryService: undefined };
+      const result = await exec(registry, "recall_memories", {}, noServiceCtx);
+      expect(result.error).toBe("AI memory service not available");
     });
   });
 
@@ -102,10 +103,10 @@ describe("memory-tools", () => {
       expect(result.error).toBe("Memory not found");
     });
 
-    it("returns error when storage is not available", async () => {
-      const noStorageCtx = { ...ctx, storage: undefined };
-      const result = await exec(registry, "forget_memory", { memoryId: "x" }, noStorageCtx);
-      expect(result.error).toBe("Storage not available");
+    it("returns error when the application service is not available", async () => {
+      const noServiceCtx = { ...ctx, aiMemoryService: undefined };
+      const result = await exec(registry, "forget_memory", { memoryId: "x" }, noServiceCtx);
+      expect(result.error).toBe("AI memory service not available");
     });
   });
 

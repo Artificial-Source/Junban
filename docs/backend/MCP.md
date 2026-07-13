@@ -122,7 +122,7 @@ const today = await client.readResource({ uri: "junban://tasks/today" });
 **Purpose:** Factory that extracts a `ToolContext` from `AppServices`.
 **Key Exports:**
 
-- `createToolContext(services)` — returns `{ taskService, projectService, tagService, statsService }`
+- `createToolContext(services)` — returns task/project/tag/stats services, read-capable storage, and `aiMemoryService`. Memory tools therefore share the same validation, transaction, canonical outcome, and post-commit event behavior as Hono, Vite, and direct UI callers instead of mutating storage from MCP.
 
 ### `errors.ts`
 

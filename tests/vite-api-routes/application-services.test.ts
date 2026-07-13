@@ -1,0 +1,104 @@
+import { Readable } from "node:stream";
+import { describe, expect, it, vi } from "vitest";
+import { ValidationError } from "../../src/core/errors.js";
+import { registerCommentRoutes } from "../../vite-api-routes/comments.js";
+import { registerSettingsRoutes } from "../../vite-api-routes/settings.js";
+
+type Handler = (
+  req: Record<string, unknown>,
+  res: Record<string, unknown>,
+  next: (err?: unknown) => void,
+) => unknown;
+
+function createHarness() {
+  const handlers: Handler[] = [];
+  const appSettingsService = {
+    listForClient: vi.fn(() => ({ font_size: "16" })),
+    getForClient: vi.fn(() => "16"),
+    setForClient: vi.fn(),
+  };
+  const taskCommentService = {
+    list: vi.fn(() => []),
+    create: vi.fn(),
+    update: vi.fn(),
+    delete: vi.fn(),
+  };
+  const services = {
+    appSettingsService,
+    taskCommentService,
+    storage: { listTaskActivity: vi.fn(() => []) },
+    env: { STORAGE_MODE: "sqlite", DB_PATH: ":memory:", MARKDOWN_PATH: "" },
+  };
+  const server = {
+    middlewares: { use: vi.fn((handler: Handler) => handlers.push(handler)) },
+  } as never;
+  registerSettingsRoutes(server, async () => services);
+  registerCommentRoutes(server, async () => services);
+
+  async function request(method: string, url: string, body?: unknown) {
+    const req = Readable.from(
+      body === undefined ? [] : [Buffer.from(JSON.stringify(body))],
+    ) as Record<string, unknown>;
+    req.method = method;
+    req.url = url;
+    req.headers = { host: "localhost", "content-type": "application/json" };
+    let ended = false;
+    let text = "";
+    const res = {
+      statusCode: 200,
+      setHeader: vi.fn(),
+      end(chunk?: string | Buffer) {
+        ended = true;
+        if (chunk) text += chunk.toString();
+      },
+    } as Record<string, unknown>;
+
+    async function dispatch(index: number): Promise<void> {
+      if (ended || index >= handlers.length) return;
+      let nextPromise: Promise<void> | undefined;
+      const next = (err?: unknown) => {
+        if (err) throw err;
+        nextPromise = dispatch(index + 1);
+      };
+      await Promise.resolve(handlers[index](req, res, next));
+      if (nextPromise) await nextPromise;
+    }
+    await dispatch(0);
+    return { status: res.statusCode as number, json: text ? JSON.parse(text) : undefined };
+  }
+
+  return { request, appSettingsService, taskCommentService };
+}
+
+describe("Vite application-service adapter parity", () => {
+  it("delegates the same settings and comment outcomes as Hono", async () => {
+    const { request, appSettingsService, taskCommentService } = createHarness();
+    const setting = await request("PUT", "/api/settings/font_size", { value: "18" });
+    const comment = await request("PATCH", "/api/comments/comment-1", { content: "edited" });
+
+    expect(setting).toEqual({ status: 200, json: { ok: true } });
+    expect(comment).toEqual({ status: 200, json: { ok: true } });
+    expect(appSettingsService.setForClient).toHaveBeenCalledWith("font_size", { value: "18" });
+    expect(taskCommentService.update).toHaveBeenCalledWith("comment-1", {
+      content: "edited",
+    });
+  });
+
+  it("maps service validation and persistence failures without fallback writes", async () => {
+    const { request, appSettingsService, taskCommentService } = createHarness();
+    appSettingsService.setForClient.mockImplementationOnce(() => {
+      throw new ValidationError("value must be a string");
+    });
+    taskCommentService.update.mockImplementationOnce(() => {
+      throw new Error("persistence failed");
+    });
+
+    await expect(request("PUT", "/api/settings/font_size", { value: 18 })).resolves.toEqual({
+      status: 400,
+      json: { error: "value must be a string" },
+    });
+    await expect(
+      request("PATCH", "/api/comments/comment-1", { content: "edited" }),
+    ).resolves.toEqual({ status: 500, json: { error: "persistence failed" } });
+  });
+});

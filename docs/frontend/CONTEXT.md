@@ -92,7 +92,7 @@ This nesting order still matters because inner providers can depend on outer one
 - **Safety Timeout:** A 90-second safety timeout (`SAFETY_TIMEOUT_MS`) cancels the stream reader if no `done` event is received, preventing a stuck spinner.
 - **Key Dependencies:** `api` (getAIConfig, updateAIConfig, sendChatMessage, getChatMessages, clearChat, listChatSessions, createNewChatSession, switchChatSession, deleteChatSession, renameChatSession), `useTaskContext` (refreshTasks)
 - **Used By:** `AIChatPanel.tsx`, `AITab.tsx` (settings), `SessionHistory.tsx`, any component tracking `dataMutationCount`
-- **Notes:** Messages are loaded via `restoreMessages` to restore chat history across page refreshes (tool messages are filtered out). The `sendMessage` function handles the full SSE lifecycle: creates user message, opens stream, processes events per round (with `roundFinalized` tracking for multi-round tool use), and creates assistant messages. After the stream ends, a safety-net refresh fires if any mutations were detected. Sessions list is refreshed after every `sendMessage` completes (a new session may have been auto-created). The `isConfigured` check also handles plugin providers (names containing `:`). Initial config hydration is deferred with a shared idle-or-timeout startup scheduler to avoid the earliest startup window.
+- **Notes:** Messages are loaded via `restoreMessages` to restore chat history across page refreshes (tool messages are filtered out). The `sendMessage` function handles the full SSE lifecycle and refreshes sessions after completion. Session create/switch/rename/delete and memory mutations have transport parity because each API adapter delegates to the same bootstrapped `ChatSessionService`/`AiMemoryService`; contexts update React state from canonical API outcomes rather than performing storage saves or emitting events. The `isConfigured` check also handles plugin providers (names containing `:`). Initial config hydration is deferred with a shared idle-or-timeout startup scheduler to avoid the earliest startup window.
 - **Mounting:** This provider is no longer mounted at the app root. It is wrapped around AI surfaces on demand via `src/ui/context/AIFeatureProvider.tsx` and `src/ui/context/AIVoiceFeatureProviders.tsx`.
 
 ---
@@ -194,7 +194,7 @@ This nesting order still matters because inner providers can depend on outer one
 ## SettingsContext.tsx
 
 - **Path:** `src/ui/context/SettingsContext.tsx` (211 lines)
-- **Purpose:** General application settings management. Loads all settings on mount, persists changes to the API, and applies visual effects (accent color, density, font size, animations) immediately.
+- **Purpose:** General application settings management. Loads client-visible settings on mount, persists allowlisted changes through the transport-neutral `AppSettingsService` contract, and applies visual effects (accent color, density, font size, animations) immediately.
 - **Key Exports:**
   - `SettingsProvider` -- context provider component
   - `useGeneralSettings()` -- hook to consume the context

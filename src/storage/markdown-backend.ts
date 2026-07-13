@@ -438,12 +438,12 @@ export class MarkdownBackend implements IStorage {
     return metadataOps.listAiMemories(this.idx);
   }
 
-  insertAiMemory(row: AiMemoryRow): void {
-    this.coordinateWrite(() => metadataOps.insertAiMemory(this.idx, row));
+  insertAiMemory(row: AiMemoryRow): MutationResult {
+    return this.coordinateWrite(() => metadataOps.insertAiMemory(this.idx, row));
   }
 
-  updateAiMemory(id: string, content: string, category: AiMemoryRow["category"]): void {
-    this.coordinateWrite(() => metadataOps.updateAiMemory(this.idx, id, content, category));
+  updateAiMemory(id: string, content: string, category: AiMemoryRow["category"]): MutationResult {
+    return this.coordinateWrite(() => metadataOps.updateAiMemory(this.idx, id, content, category));
   }
 
   deleteAiMemory(id: string): MutationResult {

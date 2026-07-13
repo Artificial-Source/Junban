@@ -16,53 +16,38 @@ vi.mock("../../../src/ui/api/direct-services.js", () => ({
 import { getAllSettings, getAppSetting, setAppSetting } from "../../../src/ui/api/settings.js";
 
 describe("ui/api/settings direct-services parity", () => {
-  const mockStorage = {
-    listAllAppSettings: vi.fn(),
-    getAppSetting: vi.fn(),
-    setAppSetting: vi.fn(),
+  const appSettingsService = {
+    listForClient: vi.fn(),
+    getForClient: vi.fn(),
+    setForClient: vi.fn(),
   };
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mockGetServices.mockResolvedValue({
-      storage: mockStorage,
-    });
+    mockGetServices.mockResolvedValue({ appSettingsService });
   });
 
-  it("getAllSettings excludes sensitive keys in direct-services mode", async () => {
-    mockStorage.listAllAppSettings.mockReturnValue([
-      { key: "font_size", value: "16" },
-      { key: "ai_api_key", value: "sk-secret" },
-      { key: "oauth_token", value: "token-value" },
-    ]);
+  it("uses the privacy-filtered application service for reads", async () => {
+    appSettingsService.listForClient.mockReturnValue({ font_size: "16" });
+    appSettingsService.getForClient.mockReturnValue("[REDACTED]");
 
-    const settings = await getAllSettings();
-
-    expect(settings).toEqual({ font_size: "16" });
+    await expect(getAllSettings()).resolves.toEqual({ font_size: "16" });
+    await expect(getAppSetting("ai_api_key")).resolves.toBe("[REDACTED]");
+    expect(appSettingsService.getForClient).toHaveBeenCalledWith("ai_api_key");
   });
 
-  it("getAppSetting redacts sensitive values in direct-services mode", async () => {
-    mockStorage.getAppSetting.mockReturnValue({ key: "ai_api_key", value: "sk-secret" });
-
-    const value = await getAppSetting("ai_api_key");
-
-    expect(value).toBe("[REDACTED]");
-  });
-
-  it("setAppSetting enforces writable allowlist in direct-services mode", async () => {
+  it("delegates validation and persistence to the application service", async () => {
     await setAppSetting("font_size", "14");
-
-    expect(mockStorage.setAppSetting).toHaveBeenCalledWith("font_size", "14");
+    expect(appSettingsService.setForClient).toHaveBeenCalledWith("font_size", "14");
   });
 
-  it("setAppSetting rejects non-allowlisted keys in direct-services mode", async () => {
+  it("propagates canonical service failures without a fallback storage write", async () => {
+    appSettingsService.setForClient.mockImplementation(() => {
+      throw new Error('Setting key "ai_api_key" is not allowed');
+    });
+
     await expect(setAppSetting("ai_api_key", "sk-secret")).rejects.toThrow(
       'Setting key "ai_api_key" is not allowed',
     );
-    await expect(setAppSetting("community_plugins_enabled", "true")).rejects.toThrow(
-      'Setting key "community_plugins_enabled" is not allowed',
-    );
-
-    expect(mockStorage.setAppSetting).not.toHaveBeenCalled();
   });
 });

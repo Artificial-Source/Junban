@@ -59,6 +59,21 @@ describe("ui/api/ai direct-services updateAIConfig", () => {
   };
   const mockClearSession = vi.fn();
   const mockGetAIRuntime = vi.fn();
+  const appSettingsService = {
+    setRaw: vi.fn((key: string, value: string) => mockStorage.setAppSetting(key, value)),
+    deleteRaw: vi.fn((key: string) => mockStorage.deleteAppSetting(key)),
+  };
+  const chatSessionService = {
+    clearCurrent: vi.fn((manager: { clearSession: () => void }) => manager.clearSession()),
+  };
+  const aiMemoryService = {
+    update: vi.fn((id: string, input: { content: string; category: string }) => {
+      const categories = ["preference", "habit", "context", "instruction", "pattern"];
+      if (!input.content || !categories.includes(input.category))
+        throw new Error("Validation failed");
+      mockStorage.updateAiMemory(id, input.content, input.category);
+    }),
+  };
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -68,6 +83,9 @@ describe("ui/api/ai direct-services updateAIConfig", () => {
     mockLoadLMStudioModel.mockResolvedValue(undefined);
     mockGetServices.mockResolvedValue({
       storage: mockStorage,
+      appSettingsService,
+      chatSessionService,
+      aiMemoryService,
       getAIRuntime: mockGetAIRuntime,
     });
     mockStorage.getAppSetting.mockImplementation((key: string) => {
@@ -119,7 +137,8 @@ describe("ui/api/ai direct-services updateAIConfig", () => {
 
     await updateAIConfig({ provider: "anthropic" });
 
-    expect(mockClearSession).toHaveBeenCalledWith(mockStorage);
+    expect(chatSessionService.clearCurrent).toHaveBeenCalled();
+    expect(mockClearSession).toHaveBeenCalledWith();
   });
 
   it("writes API key and OAuth token via secure setting helper", async () => {

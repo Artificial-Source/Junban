@@ -1,8 +1,11 @@
 import { z } from "zod";
 import { isAllowedAIBaseUrl } from "../ai/base-url-policy.js";
 import { ValidationError } from "../core/errors.js";
+import type { AppSettingsService } from "../core/app-settings.js";
 import { getSecureSetting, setSecureSetting } from "../storage/encrypted-settings.js";
 import type { IStorage } from "../storage/interface.js";
+export { AiSessionTitleInput } from "../ai/chat-sessions.js";
+export { AiMemoryUpdateInput } from "../ai/memories.js";
 
 export const AiConfigInput = z.object({
   provider: z.string().min(1).optional(),
@@ -23,14 +26,6 @@ export const AiChatInput = z.object({
   voiceCall: z.boolean().optional(),
   focusedTaskId: z.string().optional(),
 });
-
-export const AiSessionTitleInput = z.object({ title: z.string().min(1).max(200) });
-
-export const AiMemoryUpdateInput = z.object({
-  content: z.string().min(1).max(10000),
-  category: z.enum(["preference", "habit", "context", "instruction", "pattern"]),
-});
-export type AiMemoryUpdate = z.infer<typeof AiMemoryUpdateInput>;
 
 export function normalizeBaseUrl(baseUrl: unknown): string | null {
   if (baseUrl == null) return null;
@@ -88,44 +83,39 @@ export async function readAiConfig(storage: IStorage): Promise<AiConfigInfo> {
 }
 
 export async function applyAiConfigUpdate(
-  storage: IStorage,
+  settings: Pick<AppSettingsService, "setRaw" | "deleteRaw">,
+  secureStorage: IStorage,
   config: AiConfigUpdate,
 ): Promise<void> {
   const normalizedBaseUrl =
     config.baseUrl !== undefined ? normalizeBaseUrl(config.baseUrl) : undefined;
 
-  if (config.provider) storage.setAppSetting("ai_provider", config.provider);
-  if (config.apiKey) await setSecureSetting(storage, "ai_api_key", config.apiKey);
+  if (config.provider) settings.setRaw("ai_provider", config.provider);
+  if (config.apiKey) await setSecureSetting(secureStorage, "ai_api_key", config.apiKey);
   if (config.model !== undefined) {
     if (config.model) {
-      storage.setAppSetting("ai_model", config.model);
+      settings.setRaw("ai_model", config.model);
     } else {
-      storage.deleteAppSetting("ai_model");
+      settings.deleteRaw("ai_model");
     }
   }
   if (normalizedBaseUrl !== undefined) {
     if (normalizedBaseUrl) {
-      storage.setAppSetting("ai_base_url", normalizedBaseUrl);
+      settings.setRaw("ai_base_url", normalizedBaseUrl);
     } else {
-      storage.deleteAppSetting("ai_base_url");
+      settings.deleteRaw("ai_base_url");
     }
   }
   if (config.authType !== undefined) {
     if (config.authType) {
-      storage.setAppSetting("ai_auth_type", config.authType);
+      settings.setRaw("ai_auth_type", config.authType);
     } else {
-      storage.deleteAppSetting("ai_auth_type");
+      settings.deleteRaw("ai_auth_type");
     }
   }
-  if (config.oauthToken) await setSecureSetting(storage, "ai_oauth_token", config.oauthToken);
-}
-
-export function applyAiMemoryUpdate(
-  storage: Pick<IStorage, "updateAiMemory">,
-  id: string,
-  update: AiMemoryUpdate,
-): void {
-  storage.updateAiMemory(id, update.content, update.category);
+  if (config.oauthToken) {
+    await setSecureSetting(secureStorage, "ai_oauth_token", config.oauthToken);
+  }
 }
 
 export function validationErrorBody(error: z.ZodError): { error: string; details: unknown } {

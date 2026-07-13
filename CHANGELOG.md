@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Centralized raw settings, task comments, AI chat-session metadata/invalidation, and AI memories in typed application services shared by Hono, Vite inline, packaged direct UI, AI tools, and MCP callers. Services now own validation, transaction boundaries, privacy-preserving canonical outcomes, and post-commit invalidation events; transport adapters no longer save or emit these mutations themselves.
 - **Breaking standalone authentication migration:** protected Hono and Vite-inline API routes now require an explicit `API_TOKEN`, including on loopback. `/api/session-token`, runtime-cookie bootstrap, `API_LOCAL_DEV_SESSION`, `API_ALLOW_UNAUTHENTICATED_LAN`, and client-side `VITE_API_TOKEN` support were removed; socket/Host/origin/forwarding metadata can no longer mint credentials through a local reverse proxy.
   - Browser/source developers set `API_TOKEN` in `.env` or the server shell and enter it at runtime under Settings > Data. Tauri dev is pinned to its local Hono dev backend and offers a token-only local backend control without accepting a renderer URL. LAN/self-hosted users must also add expected LAN IPs, MagicDNS names, or reverse-proxy hostnames to `API_ALLOWED_HOSTS` or `API_ALLOWED_ORIGINS`.
   - Security-relevant boolean environment variables now trim/case-normalize documented `true`/`false` values and reject malformed or undocumented values.

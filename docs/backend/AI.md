@@ -28,7 +28,9 @@ User chat or voice input -> chat session -> pipeline -> provider executor -> too
 
 ```text
 src/ai/
-  chat.ts                 Chat sessions and manager
+  chat.ts                 In-memory chat sessions, persistence, and manager
+  chat-sessions.ts        Persisted-session application service
+  memories.ts             AI-memory application service and schemas
   chat-prompts.ts         System-prompt construction and local-provider tool limits
   message-utils.ts        Message serialization helpers
   errors.ts               Provider error classification
@@ -84,8 +86,13 @@ Important behaviors in the current implementation:
 
 Related files:
 
+- `src/ai/chat-sessions.ts`
 - `src/ai/chat-prompts.ts`
 - `src/ai/message-utils.ts`
+
+`ChatSessionService` is the mutation boundary for session list metadata, title validation, composite message/title deletion, active-session clearing, new/switch invalidation, and canonical mutation outcomes. Hono, Vite inline, and direct UI adapters construct provider-specific sessions when needed but delegate persistence and `ChatManager` activation/invalidation to this service. Durable mutations complete before `ai-session:change` is emitted or an active session is cleared.
+
+`AiMemoryService` owns memory category/content/ID validation, create/update/delete/delete-all transactions, canonical row/change outcomes, and post-commit `ai-memory:change` invalidations. Memory tool calls receive this service in `ToolContext`; they no longer mutate `IStorage` directly. The same service is wired into Node, browser/Tauri, and MCP tool contexts.
 
 ## Provider Layer
 
@@ -174,7 +181,7 @@ Operational guardrails in `src/ai/tools/registry.ts`:
 
 Design rule:
 
-- AI tools should call shared domain services and use the same rules as the UI, API, CLI, and plugins
+- AI tools should call shared domain/application services and use the same validation, transaction, outcome, and event rules as the UI, API, CLI, MCP, and plugins. Raw storage remains available for read-heavy context gathering and chat-message persistence internals, not memory mutation tools.
 
 That keeps task/project mutations consistent regardless of how they were initiated.
 

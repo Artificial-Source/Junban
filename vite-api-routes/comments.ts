@@ -1,7 +1,6 @@
+import { NotFoundError, ValidationError } from "../src/core/errors.js";
 import type { RouteRegistrar } from "./types.js";
 import { getBodyParseErrorStatus, parseBody } from "./types.js";
-import { createTaskComment, updateTaskCommentContent } from "../src/core/task-comments.js";
-import { CommentContentInput } from "../src/core/types.js";
 
 export const registerCommentRoutes: RouteRegistrar = (server, getServices) => {
   // GET/POST /api/tasks/:id/comments, GET /api/tasks/:id/activity, PATCH/DELETE /api/comments/:id
@@ -13,7 +12,7 @@ export const registerCommentRoutes: RouteRegistrar = (server, getServices) => {
 
       if (req.method === "GET") {
         try {
-          const comments = svc.storage.listTaskComments(taskId);
+          const comments = svc.taskCommentService.list(taskId);
           res.setHeader("Content-Type", "application/json");
           res.end(JSON.stringify(comments));
         } catch (err: unknown) {
@@ -27,25 +26,18 @@ export const registerCommentRoutes: RouteRegistrar = (server, getServices) => {
 
       if (req.method === "POST") {
         try {
-          const parsed = CommentContentInput.safeParse(await parseBody(req));
-          if (!parsed.success) {
-            res.statusCode = 400;
-            res.setHeader("Content-Type", "application/json");
-            res.end(
-              JSON.stringify({ error: "Validation failed", details: parsed.error.flatten() }),
-            );
-            return;
-          }
-          const comment = await createTaskComment(svc, taskId, parsed.data.content);
+          const comment = await svc.taskCommentService.create(taskId, await parseBody(req));
           res.setHeader("Content-Type", "application/json");
           res.statusCode = 201;
           res.end(JSON.stringify(comment));
         } catch (err: unknown) {
           const message = err instanceof Error ? err.message : "Internal server error";
           res.statusCode =
-            err instanceof Error && err.name === "NotFoundError"
+            err instanceof NotFoundError
               ? 404
-              : (getBodyParseErrorStatus(err) ?? 500);
+              : err instanceof ValidationError
+                ? 400
+                : (getBodyParseErrorStatus(err) ?? 500);
           res.setHeader("Content-Type", "application/json");
           res.end(JSON.stringify({ error: message }));
         }
@@ -81,21 +73,13 @@ export const registerCommentRoutes: RouteRegistrar = (server, getServices) => {
 
       if (req.method === "PATCH") {
         try {
-          const parsed = CommentContentInput.safeParse(await parseBody(req));
-          if (!parsed.success) {
-            res.statusCode = 400;
-            res.setHeader("Content-Type", "application/json");
-            res.end(
-              JSON.stringify({ error: "Validation failed", details: parsed.error.flatten() }),
-            );
-            return;
-          }
-          updateTaskCommentContent(svc, commentId, parsed.data.content);
+          svc.taskCommentService.update(commentId, await parseBody(req));
           res.setHeader("Content-Type", "application/json");
           res.end(JSON.stringify({ ok: true }));
         } catch (err: unknown) {
           const message = err instanceof Error ? err.message : "Internal server error";
-          res.statusCode = getBodyParseErrorStatus(err) ?? 500;
+          res.statusCode =
+            err instanceof ValidationError ? 400 : (getBodyParseErrorStatus(err) ?? 500);
           res.setHeader("Content-Type", "application/json");
           res.end(JSON.stringify({ error: message }));
         }
@@ -104,7 +88,7 @@ export const registerCommentRoutes: RouteRegistrar = (server, getServices) => {
 
       if (req.method === "DELETE") {
         try {
-          svc.storage.deleteTaskComment(commentId);
+          svc.taskCommentService.delete(commentId);
           res.statusCode = 204;
           res.end();
         } catch (err: unknown) {

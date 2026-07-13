@@ -14,50 +14,56 @@ vi.mock("../../../src/ui/api/direct-services.js", () => ({
   getServices: () => mockGetServices(),
 }));
 
-import { addTaskComment, updateTaskComment } from "../../../src/ui/api/comments.js";
+import {
+  addTaskComment,
+  deleteTaskComment,
+  listTaskComments,
+  updateTaskComment,
+} from "../../../src/ui/api/comments.js";
 
 describe("ui/api/comments direct services", () => {
-  const storage = {
-    insertTaskComment: vi.fn(),
-    updateTaskComment: vi.fn(),
-    deleteTaskComment: vi.fn(),
-    listTaskComments: vi.fn(),
+  const taskCommentService = {
+    list: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    delete: vi.fn(),
   };
-  const taskService = { get: vi.fn() };
 
   beforeEach(() => {
     vi.clearAllMocks();
-    taskService.get.mockResolvedValue({ id: "task-1", title: "Task" });
-    mockGetServices.mockResolvedValue({ storage, taskService });
+    taskCommentService.list.mockReturnValue([]);
+    taskCommentService.create.mockResolvedValue({
+      id: "comment-1",
+      taskId: "task-1",
+      content: "hello",
+      createdAt: "now",
+      updatedAt: "now",
+    });
+    mockGetServices.mockResolvedValue({ taskCommentService });
   });
 
-  it("validates comment content before writing", async () => {
+  it("uses one application-service contract for direct CRUD", async () => {
+    await expect(listTaskComments("task-1")).resolves.toEqual([]);
+    await expect(addTaskComment("task-1", "hello")).resolves.toMatchObject({
+      id: "comment-1",
+      content: "hello",
+    });
+    await updateTaskComment("comment-1", "edited");
+    await deleteTaskComment("comment-1");
+
+    expect(taskCommentService.list).toHaveBeenCalledWith("task-1");
+    expect(taskCommentService.create).toHaveBeenCalledWith("task-1", { content: "hello" });
+    expect(taskCommentService.update).toHaveBeenCalledWith("comment-1", { content: "edited" });
+    expect(taskCommentService.delete).toHaveBeenCalledWith("comment-1");
+  });
+
+  it("propagates validation and persistence failures without adapter-side writes", async () => {
+    taskCommentService.create.mockRejectedValueOnce(new Error("Validation failed"));
+    taskCommentService.update.mockImplementationOnce(() => {
+      throw new Error("persistence failed");
+    });
+
     await expect(addTaskComment("task-1", "")).rejects.toThrow("Validation failed");
-
-    expect(taskService.get).not.toHaveBeenCalled();
-    expect(storage.insertTaskComment).not.toHaveBeenCalled();
-  });
-
-  it("checks task existence before creating a direct-service comment", async () => {
-    taskService.get.mockResolvedValue(null);
-
-    await expect(addTaskComment("missing-task", "hello")).rejects.toThrow(
-      "Task not found: missing-task",
-    );
-
-    expect(storage.insertTaskComment).not.toHaveBeenCalled();
-  });
-
-  it("uses the shared comment operation for direct-service creates", async () => {
-    const comment = await addTaskComment("task-1", "hello");
-
-    expect(comment).toMatchObject({ taskId: "task-1", content: "hello" });
-    expect(storage.insertTaskComment).toHaveBeenCalledWith(comment);
-  });
-
-  it("validates comment updates before writing", async () => {
-    await expect(updateTaskComment("comment-1", "")).rejects.toThrow("Validation failed");
-
-    expect(storage.updateTaskComment).not.toHaveBeenCalled();
+    await expect(updateTaskComment("comment-1", "edited")).rejects.toThrow("persistence failed");
   });
 });

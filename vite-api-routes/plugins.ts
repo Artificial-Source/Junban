@@ -455,7 +455,10 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
           return;
         }
       }
-      svc.storage.setAppSetting("community_plugins_enabled", enabled ? "true" : "false");
+      svc.appSettingsService.setRaw(
+        "community_plugins_enabled",
+        enabled ? "true" : "false",
+      );
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ ok: true, enabled }));
     } catch (err: unknown) {

@@ -32,12 +32,12 @@ export async function updateAIConfig(config: {
       throw new Error("Validation failed");
     }
     const svc = await getServices();
-    await applyAiConfigUpdate(svc.storage, parsed.data);
+    await applyAiConfigUpdate(svc.appSettingsService, svc.storage, parsed.data);
 
     // Persist config first so writes are durable even if later session work fails.
 
     const ai = await svc.getAIRuntime();
-    ai.chatManager.clearSession(svc.storage);
+    svc.chatSessionService.clearCurrent(ai.chatManager);
     return;
   }
   await handleVoidResponse(

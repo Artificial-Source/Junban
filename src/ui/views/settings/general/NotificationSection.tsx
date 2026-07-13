@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Bell } from "lucide-react";
 import { recordDiagnostic } from "../../../../utils/diagnostics.js";
 import { isTauri } from "../../../../utils/tauri.js";
@@ -8,9 +8,9 @@ import {
   requestNativeNotificationPermission,
   type NativeNotificationPermission,
 } from "../../../native-reminders.js";
+import { normalizeReminderOffset } from "../../../utils/local-wall-time.js";
 import { Toggle } from "../components.js";
 
-const VALID_OFFSETS = new Set(["0", "5", "15", "30", "60"] as const);
 type NotificationStatus = NotificationPermission | NativeNotificationPermission | "unsupported";
 
 function webPermission(): NotificationStatus {
@@ -22,6 +22,8 @@ export function NotificationSection() {
   const { settings, loaded, updateSetting } = useGeneralSettings();
   const browserEnabled = settings.notif_browser === "true";
   const toastEnabled = settings.notif_toast === "true";
+  const defaultOffset = normalizeReminderOffset(settings.notif_default_offset);
+  const offsetSelectId = useId();
   const [permissionStatus, setPermissionStatus] = useState<NotificationStatus>(() =>
     native ? "prompt" : webPermission(),
   );
@@ -99,8 +101,7 @@ export function NotificationSection() {
   };
 
   const handleOffsetChange = (value: string) => {
-    if (!VALID_OFFSETS.has(value as "0" | "5" | "15" | "30" | "60")) return;
-    updateSetting("notif_default_offset", value as "0" | "5" | "15" | "30" | "60");
+    updateSetting("notif_default_offset", normalizeReminderOffset(value));
   };
 
   if (!loaded) return null;
@@ -164,15 +165,12 @@ export function NotificationSection() {
         </div>
 
         <div>
-          <label
-            htmlFor="notification-default-offset"
-            className="block text-sm text-on-surface mb-1"
-          >
+          <label htmlFor={offsetSelectId} className="block text-sm text-on-surface mb-1">
             Default reminder offset
           </label>
           <select
-            id="notification-default-offset"
-            value={settings.notif_default_offset}
+            id={offsetSelectId}
+            value={defaultOffset}
             onChange={(event) => handleOffsetChange(event.target.value)}
             className="px-3 py-1.5 text-sm border border-border rounded-lg bg-surface text-on-surface"
           >

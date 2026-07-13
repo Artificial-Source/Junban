@@ -3,7 +3,13 @@ import {
   expectNoUnexpectedAxeViolations,
   type KnownAccessibilityFinding,
 } from "./accessibility.js";
-import { createTaskViaApi, navigateTo, openSettings, setupPage } from "./helpers.js";
+import {
+  createTaskViaApi,
+  navigateTo,
+  openSettings,
+  openTaskDetail,
+  setupPage,
+} from "./helpers.js";
 
 const TASK_ROW_HTML =
   '<div role="button" tabindex="0" aria-label="Task: Accessibility gate task" class="group relative flex items-center gap-2 px-3 py-2 border-b border-border/30 cursor-pointer transition-all duration-150  hover:bg-surface-secondary ">';
@@ -257,6 +263,43 @@ test.describe("critical workflow accessibility", () => {
 
     await navigateTo(page, "Today");
     await expect(main).toBeFocused();
+  });
+
+  test("reminder date/time dialog remains labeled and usable in a 320px viewport", async ({
+    page,
+  }, testInfo) => {
+    await createTaskViaApi(page, "Accessible reminder editor");
+    await page.reload();
+    await openTaskDetail(page, "Accessible reminder editor");
+
+    const trigger = page.getByRole("button", { name: "Set reminder" });
+    await trigger.click();
+    const picker = page.getByRole("dialog", { name: "Choose date and time" });
+    await expect(picker).toBeVisible();
+    await expect(picker.getByRole("group", { name: "Date", exact: true })).toBeVisible();
+    await expect(picker.getByLabel("Time")).toBeVisible();
+    await expect(picker.getByText(/^Time zone:/)).toBeVisible();
+    await expect(picker.locator('[data-date][aria-pressed="true"]')).toBeFocused();
+
+    await page.setViewportSize({ width: 320, height: 240 });
+    const pickerBox = await picker.boundingBox();
+    expect(pickerBox).not.toBeNull();
+    expect(pickerBox!.x).toBeGreaterThanOrEqual(0);
+    expect(pickerBox!.y).toBeGreaterThanOrEqual(0);
+    expect(pickerBox!.x + pickerBox!.width).toBeLessThanOrEqual(320);
+    expect(pickerBox!.y + pickerBox!.height).toBeLessThanOrEqual(240);
+    await expect(picker.getByRole("button", { name: "Cancel" })).toBeVisible();
+    await expect(picker.getByRole("button", { name: "Apply" })).toBeVisible();
+
+    await expectNoUnexpectedAxeViolations(page, testInfo, {
+      name: "reminder-date-time-picker",
+      include: '[data-testid="date-picker"]',
+      knownFindings: [],
+    });
+
+    await picker.getByRole("button", { name: "Cancel" }).click();
+    await expect(picker).not.toBeVisible();
+    await expect(trigger).toBeFocused();
   });
 
   test("Settings path gates new axe regressions while A11Y-001 remains explicit", async ({

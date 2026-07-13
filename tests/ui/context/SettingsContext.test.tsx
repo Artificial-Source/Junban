@@ -23,6 +23,7 @@ function TestConsumer() {
       <span data-testid="time-format">{settings.time_format}</span>
       <span data-testid="default-priority">{settings.default_priority}</span>
       <span data-testid="confirm-delete">{settings.confirm_delete}</span>
+      <span data-testid="notification-offset">{settings.notif_default_offset}</span>
       <span data-testid="start-view">{settings.start_view}</span>
       <span data-testid="week-start">{settings.week_start}</span>
       <span data-testid="notif-browser">{settings.notif_browser}</span>
@@ -83,6 +84,7 @@ describe("SettingsContext", () => {
     expect(screen.getByTestId("time-format").textContent).toBe("12h");
     expect(screen.getByTestId("default-priority").textContent).toBe("none");
     expect(screen.getByTestId("confirm-delete").textContent).toBe("true");
+    expect(screen.getByTestId("notification-offset").textContent).toBe("0");
     expect(screen.getByTestId("start-view").textContent).toBe("inbox");
     expect(screen.getByTestId("week-start").textContent).toBe("sunday");
   });
@@ -91,6 +93,7 @@ describe("SettingsContext", () => {
     settingsApiMocks.getAllSettings.mockResolvedValue({
       accent_color: "#ef4444",
       density: "compact",
+      notif_default_offset: "30",
       start_view: "today",
     });
 
@@ -106,6 +109,7 @@ describe("SettingsContext", () => {
 
     expect(screen.getByTestId("accent").textContent).toBe("#ef4444");
     expect(screen.getByTestId("density").textContent).toBe("compact");
+    expect(screen.getByTestId("notification-offset").textContent).toBe("30");
     expect(screen.getByTestId("start-view").textContent).toBe("today");
   });
 
@@ -126,6 +130,21 @@ describe("SettingsContext", () => {
     expect(screen.getByTestId("notif-browser").textContent).toBe("false");
     expect(screen.getByTestId("notif-toast").textContent).toBe("true");
     expect(screen.getByTestId("notif-offset").textContent).toBe("0");
+  });
+
+  it("normalizes an unsupported stored reminder offset", async () => {
+    settingsApiMocks.getAllSettings.mockResolvedValue({ notif_default_offset: "45" });
+
+    render(
+      <SettingsProvider>
+        <TestConsumer />
+      </SettingsProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("loaded").textContent).toBe("true");
+    });
+    expect(screen.getByTestId("notification-offset").textContent).toBe("0");
   });
 
   it("updateSetting persists to api and updates context", async () => {

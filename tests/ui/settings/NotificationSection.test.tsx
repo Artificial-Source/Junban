@@ -73,4 +73,22 @@ describe("NotificationSection", () => {
     ).toBeDisabled();
     expect(state.updateSetting).not.toHaveBeenCalledWith("notif_browser", "true");
   });
+
+  it("uses the labeled context offset and persists an allowed option", () => {
+    state.settings.notif_default_offset = "15";
+    render(<NotificationSection />);
+
+    const select = screen.getByLabelText("Default reminder offset");
+    expect(select).toHaveValue("15");
+    expect([...select.querySelectorAll("option")].map((option) => option.value)).toEqual([
+      "0",
+      "5",
+      "15",
+      "30",
+      "60",
+    ]);
+
+    fireEvent.change(select, { target: { value: "60" } });
+    expect(state.updateSetting).toHaveBeenCalledWith("notif_default_offset", "60");
+  });
 });

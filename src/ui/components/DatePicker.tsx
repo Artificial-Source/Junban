@@ -1,20 +1,46 @@
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback, useId, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useClickOutside } from "../hooks/useClickOutside.js";
+import { useFocusTrap } from "../hooks/useFocusTrap.js";
+import {
+  defaultReminderIso,
+  formatUtcOffset,
+  instantToLocalWallTime,
+  localDateValue,
+  localTimeValue,
+  parseLocalDateAndTime,
+  resolveLocalWallTime,
+  systemTimezoneOffset,
+  type TimezoneOffsetResolver,
+} from "../utils/local-wall-time.js";
 
 interface DatePickerProps {
   value: string | null;
   onChange: (date: string | null) => void;
   showTime?: boolean;
   onClose: () => void;
-  /** Ref to the trigger element for positioning the portal */
+  /** Initial absolute instant used only for a new date/time draft (`value` remains authoritative). */
+  defaultValue?: string;
+  /** Ref to the trigger element for positioning the portal and restoring focus. */
   triggerRef?: React.RefObject<HTMLElement | null>;
-  /** Fixed position for portal rendering without a trigger element (e.g. from context menu) */
+  /** Fixed position for portal rendering without a trigger element (e.g. from context menu). */
   fixedPosition?: { x: number; y: number };
+  /** Injectable host-timezone boundary for deterministic tests. */
+  offsetResolver?: TimezoneOffsetResolver;
+  /** Injectable accessible timezone name for deterministic tests. */
+  timezoneLabel?: string;
 }
 
-const DAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+const DAYS = [
+  { short: "Su", long: "Sunday" },
+  { short: "Mo", long: "Monday" },
+  { short: "Tu", long: "Tuesday" },
+  { short: "We", long: "Wednesday" },
+  { short: "Th", long: "Thursday" },
+  { short: "Fr", long: "Friday" },
+  { short: "Sa", long: "Saturday" },
+];
 
 function getMonthDays(year: number, month: number) {
   const first = new Date(year, month, 1);
@@ -24,14 +50,14 @@ function getMonthDays(year: number, month: number) {
 
   const cells: (number | null)[] = [];
   for (let i = 0; i < startDay; i++) cells.push(null);
-  for (let d = 1; d <= totalDays; d++) cells.push(d);
+  for (let day = 1; day <= totalDays; day++) cells.push(day);
   return cells;
 }
 
 function toDateStr(year: number, month: number, day: number): string {
-  const m = String(month + 1).padStart(2, "0");
-  const d = String(day).padStart(2, "0");
-  return `${year}-${m}-${d}`;
+  const paddedMonth = String(month + 1).padStart(2, "0");
+  const paddedDay = String(day).padStart(2, "0");
+  return `${year}-${paddedMonth}-${paddedDay}`;
 }
 
 function addDays(date: Date, days: number): Date {
@@ -40,218 +66,488 @@ function addDays(date: Date, days: number): Date {
   return result;
 }
 
+function addDaysToDateValue(dateValue: string, days: number): string {
+  const [year, month, day] = dateValue.split("-").map(Number);
+  const result = new Date(Date.UTC(year, month - 1, day + days));
+  return toDateStr(result.getUTCFullYear(), result.getUTCMonth(), result.getUTCDate());
+}
+
+function weekdayForDateValue(dateValue: string): number {
+  const [year, month, day] = dateValue.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+}
+
+function accessibleDayLabel(year: number, month: number, day: number): string {
+  return new Date(Date.UTC(year, month, day, 12)).toLocaleDateString(undefined, {
+    weekday: "long",
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+  });
+}
+
+function hostTimezoneLabel(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "Local time";
+  } catch {
+    return "Local time";
+  }
+}
+
+function initialDateTimeDraft(
+  value: string | null,
+  defaultValue: string | undefined,
+  offsetResolver: TimezoneOffsetResolver,
+) {
+  const source =
+    value ??
+    defaultValue ??
+    defaultReminderIso({
+      dueDate: null,
+      dueTime: false,
+      offsetSetting: "0",
+    });
+  let wallTime;
+  try {
+    wallTime = instantToLocalWallTime(source, offsetResolver);
+  } catch {
+    wallTime = instantToLocalWallTime(
+      defaultReminderIso({ dueDate: null, dueTime: false, offsetSetting: "0" }),
+      offsetResolver,
+    );
+  }
+  const resolution = resolveLocalWallTime(wallTime, offsetResolver);
+  const sourceMs = Date.parse(source);
+  const laterCandidate = resolution.candidates.at(-1);
+  return {
+    dateValue: localDateValue(wallTime),
+    timeValue: localTimeValue(wallTime),
+    disambiguation:
+      resolution.kind === "ambiguous" && laterCandidate?.instantMs === sourceMs
+        ? ("later" as const)
+        : ("earlier" as const),
+    wallTime,
+  };
+}
+
 export function DatePicker({
   value,
   onChange,
   showTime = false,
   onClose,
+  defaultValue,
   triggerRef,
   fixedPosition,
+  offsetResolver = systemTimezoneOffset,
+  timezoneLabel,
 }: DatePickerProps) {
-  const now = new Date();
-  const initialDate = value ? new Date(value) : now;
-  const [viewYear, setViewYear] = useState(initialDate.getFullYear());
-  const [viewMonth, setViewMonth] = useState(initialDate.getMonth());
-  const [timeValue, setTimeValue] = useState(value && showTime ? value.slice(11, 16) : "");
+  const [initialState] = useState(() => {
+    const now = new Date();
+    const dateTime = showTime ? initialDateTimeDraft(value, defaultValue, offsetResolver) : null;
+    return {
+      now,
+      dateTime,
+      legacyDate: value ? new Date(value) : now,
+    };
+  });
+  const initialWallTime = initialState.dateTime?.wallTime;
+  const [viewYear, setViewYear] = useState(
+    initialWallTime?.year ?? initialState.legacyDate.getFullYear(),
+  );
+  const [viewMonth, setViewMonth] = useState(
+    initialWallTime ? initialWallTime.month - 1 : initialState.legacyDate.getMonth(),
+  );
+  const [draftDate, setDraftDate] = useState<string | null>(
+    initialState.dateTime?.dateValue ?? null,
+  );
+  const [timeValue, setTimeValue] = useState(initialState.dateTime?.timeValue ?? "");
+  const [disambiguation, setDisambiguation] = useState<"earlier" | "later">(
+    initialState.dateTime?.disambiguation ?? "earlier",
+  );
   const ref = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
+  const titleId = useId();
+  const dateLabelId = useId();
+  const monthLabelId = useId();
+  const timeInputId = useId();
+  const timezoneId = useId();
+  const errorId = useId();
 
-  const selectedDateStr = value ? value.split("T")[0] : null;
+  const selectedDateStr = showTime ? draftDate : value ? value.split("T")[0] : null;
 
-  // Compute fixed position from trigger element or fixedPosition prop
-  useEffect(() => {
-    const pickerHeight = showTime ? 380 : 330;
-    const pickerWidth = 256; // w-64
+  const updatePosition = useCallback(() => {
+    if (fixedPosition == null && !triggerRef?.current) return;
+
+    const viewportPadding = 8;
+    const pickerWidth = Math.min(showTime ? 320 : 256, window.innerWidth - viewportPadding * 2);
+    const pickerHeight = Math.min(showTime ? 560 : 380, window.innerHeight - viewportPadding);
+    let top: number;
+    let left: number;
 
     if (fixedPosition) {
-      let top = fixedPosition.y;
-      if (top + pickerHeight > window.innerHeight) {
-        top = Math.max(4, window.innerHeight - pickerHeight - 4);
+      top = fixedPosition.y;
+      left = fixedPosition.x;
+    } else {
+      const rect = triggerRef!.current!.getBoundingClientRect();
+      top = rect.bottom + 4;
+      left = rect.left;
+      if (top + pickerHeight > window.innerHeight - viewportPadding) {
+        top = rect.top - pickerHeight - 4;
       }
-      let left = fixedPosition.x;
-      if (left + pickerWidth > window.innerWidth) {
-        left = Math.max(4, window.innerWidth - pickerWidth - 8);
-      }
-      setPosition({ top, left });
-      return;
     }
 
-    if (!triggerRef?.current) return;
-    const rect = triggerRef.current.getBoundingClientRect();
-    // Position above the trigger if it would overflow the viewport bottom
-    let top = rect.bottom + 4;
-    if (top + pickerHeight > window.innerHeight) {
-      top = rect.top - pickerHeight - 4;
-    }
-    // Clamp left so picker doesn't overflow right edge
-    let left = rect.left;
-    if (left + pickerWidth > window.innerWidth) {
-      left = window.innerWidth - pickerWidth - 8;
-    }
+    top = Math.max(4, Math.min(top, window.innerHeight - pickerHeight - 4));
+    left = Math.max(
+      viewportPadding,
+      Math.min(left, window.innerWidth - pickerWidth - viewportPadding),
+    );
     setPosition({ top, left });
-  }, [triggerRef, fixedPosition, showTime]);
+  }, [fixedPosition, showTime, triggerRef]);
 
-  // Close on click outside
-  useClickOutside(ref, onClose);
-
-  // Close on Escape
   useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    return () => window.removeEventListener("resize", updatePosition);
+  }, [updatePosition]);
+
+  useClickOutside(ref, onClose);
+  useFocusTrap(ref, true);
+
+  // Capture Escape before parent dialogs so dismissing the picker does not also close task detail.
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      onClose();
     };
-    document.addEventListener("keydown", handler);
-    return () => document.removeEventListener("keydown", handler);
+    window.addEventListener("keydown", handler, true);
+    return () => window.removeEventListener("keydown", handler, true);
   }, [onClose]);
 
   const prevMonth = () => {
     if (viewMonth === 0) {
-      setViewYear(viewYear - 1);
+      setViewYear((year) => year - 1);
       setViewMonth(11);
     } else {
-      setViewMonth(viewMonth - 1);
+      setViewMonth((month) => month - 1);
     }
   };
 
   const nextMonth = () => {
     if (viewMonth === 11) {
-      setViewYear(viewYear + 1);
+      setViewYear((year) => year + 1);
       setViewMonth(0);
     } else {
-      setViewMonth(viewMonth + 1);
+      setViewMonth((month) => month + 1);
     }
   };
+
+  const selectDraftDate = useCallback((dateValue: string | null) => {
+    setDraftDate(dateValue);
+    setDisambiguation("earlier");
+  }, []);
 
   const handleDateSelect = useCallback(
     (day: number) => {
       const dateStr = toDateStr(viewYear, viewMonth, day);
-      if (showTime && timeValue) {
-        onChange(`${dateStr}T${timeValue}:00`);
-      } else {
-        onChange(`${dateStr}T00:00:00`);
+      if (showTime) {
+        selectDraftDate(dateStr);
+        return;
       }
+      onChange(`${dateStr}T00:00:00`);
     },
-    [viewYear, viewMonth, showTime, timeValue, onChange],
+    [viewYear, viewMonth, showTime, selectDraftDate, onChange],
   );
 
-  const handleQuickOption = (date: Date | null) => {
-    if (!date) {
-      onChange(null);
+  const handleQuickOption = (dateValue: string | null) => {
+    if (showTime) {
+      selectDraftDate(dateValue);
+      if (dateValue) {
+        const [year, month] = dateValue.split("-").map(Number);
+        setViewYear(year);
+        setViewMonth(month - 1);
+      }
       return;
     }
-    const dateStr = toDateStr(date.getFullYear(), date.getMonth(), date.getDate());
-    onChange(`${dateStr}T00:00:00`);
+    onChange(dateValue ? `${dateValue}T00:00:00` : null);
+  };
+
+  const wallTime = useMemo(
+    () => (draftDate ? parseLocalDateAndTime(draftDate, timeValue) : null),
+    [draftDate, timeValue],
+  );
+  const resolution = useMemo(
+    () => (wallTime ? resolveLocalWallTime(wallTime, offsetResolver) : null),
+    [offsetResolver, wallTime],
+  );
+  const dateTimeError = useMemo(() => {
+    if (!showTime || draftDate === null) return null;
+    if (!wallTime) return "Enter a valid local time.";
+    if (resolution?.kind === "nonexistent") {
+      return "This local time does not exist because the clocks move forward. Choose another time.";
+    }
+    return null;
+  }, [draftDate, resolution, showTime, wallTime]);
+  const canApply = draftDate === null || (resolution != null && resolution.candidates.length > 0);
+  const chosenCandidate =
+    resolution?.candidates[
+      resolution.kind === "ambiguous" && disambiguation === "later"
+        ? resolution.candidates.length - 1
+        : 0
+    ];
+
+  const handleApply = () => {
+    if (!showTime || !canApply) return;
+    if (draftDate === null) {
+      onChange(null);
+      onClose();
+      return;
+    }
+    if (!chosenCandidate) return;
+    onChange(chosenCandidate.iso);
+    onClose();
   };
 
   const cells = getMonthDays(viewYear, viewMonth);
-  const today = toDateStr(now.getFullYear(), now.getMonth(), now.getDate());
+  const systemNow = initialState.now;
+  const systemToday = toDateStr(systemNow.getFullYear(), systemNow.getMonth(), systemNow.getDate());
+  const localNow = showTime
+    ? instantToLocalWallTime(systemNow, offsetResolver)
+    : {
+        year: systemNow.getFullYear(),
+        month: systemNow.getMonth() + 1,
+        day: systemNow.getDate(),
+        hour: systemNow.getHours(),
+        minute: systemNow.getMinutes(),
+      };
+  const today = showTime ? localDateValue(localNow) : systemToday;
+  const tomorrow = showTime
+    ? addDaysToDateValue(today, 1)
+    : (() => {
+        const date = addDays(systemNow, 1);
+        return toDateStr(date.getFullYear(), date.getMonth(), date.getDate());
+      })();
+  const nextWeek = showTime
+    ? addDaysToDateValue(today, 7 - weekdayForDateValue(today) + 1)
+    : (() => {
+        const date = addDays(systemNow, 7 - systemNow.getDay() + 1);
+        return toDateStr(date.getFullYear(), date.getMonth(), date.getDate());
+      })();
   const monthLabel = new Date(viewYear, viewMonth).toLocaleDateString(undefined, {
     month: "long",
     year: "numeric",
   });
-
-  const tomorrow = addDays(now, 1);
-  const nextWeek = addDays(now, 7 - now.getDay() + 1); // Next Monday
-
+  const resolvedTimezoneLabel = timezoneLabel ?? hostTimezoneLabel();
+  const timezoneOffset = chosenCandidate?.offsetMinutes ?? offsetResolver(systemNow.getTime());
+  const timezoneDescription = `${resolvedTimezoneLabel} (${formatUtcOffset(timezoneOffset)})`;
   const usePortal = fixedPosition != null || triggerRef != null;
 
   const picker = (
     <div
       ref={ref}
-      className={`${usePortal ? "fixed" : "absolute right-0 mt-1"} z-50 bg-surface border border-border rounded-lg shadow-lg p-3 w-64`}
+      role="dialog"
+      aria-modal="false"
+      aria-labelledby={titleId}
+      aria-describedby={showTime ? `${timezoneId}${dateTimeError ? ` ${errorId}` : ""}` : undefined}
+      data-testid="date-picker"
+      className={`${usePortal ? "fixed" : "absolute right-0 mt-1"} ${
+        showTime ? "flex w-80 flex-col overflow-hidden" : "w-64 overflow-y-auto overscroll-contain"
+      } z-50 max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-0.5rem)] rounded-lg border border-border bg-surface p-3 shadow-lg`}
       style={usePortal && position ? { top: position.top, left: position.left } : undefined}
     >
-      {/* Quick options */}
-      <div className="flex flex-wrap gap-1.5 mb-3">
-        <button
-          onClick={() => handleQuickOption(now)}
-          className="text-xs px-2 py-1 rounded-md bg-surface-secondary text-on-surface-secondary hover:bg-surface-tertiary transition-colors"
-        >
-          Today
-        </button>
-        <button
-          onClick={() => handleQuickOption(tomorrow)}
-          className="text-xs px-2 py-1 rounded-md bg-surface-secondary text-on-surface-secondary hover:bg-surface-tertiary transition-colors"
-        >
-          Tomorrow
-        </button>
-        <button
-          onClick={() => handleQuickOption(nextWeek)}
-          className="text-xs px-2 py-1 rounded-md bg-surface-secondary text-on-surface-secondary hover:bg-surface-tertiary transition-colors"
-        >
-          Next week
-        </button>
-        <button
-          onClick={() => handleQuickOption(null)}
-          className="text-xs px-2 py-1 rounded-md bg-surface-secondary text-on-surface-muted hover:bg-surface-tertiary transition-colors"
-        >
-          No date
-        </button>
-      </div>
+      <h2 id={titleId} className="sr-only">
+        {showTime ? "Choose date and time" : "Choose date"}
+      </h2>
 
-      {/* Month navigation */}
-      <div className="flex items-center justify-between mb-2">
-        <button
-          onClick={prevMonth}
-          className="p-1 rounded hover:bg-surface-secondary text-on-surface-muted hover:text-on-surface transition-colors"
-        >
-          <ChevronLeft size={14} />
-        </button>
-        <span className="text-sm font-medium text-on-surface">{monthLabel}</span>
-        <button
-          onClick={nextMonth}
-          className="p-1 rounded hover:bg-surface-secondary text-on-surface-muted hover:text-on-surface transition-colors"
-        >
-          <ChevronRight size={14} />
-        </button>
-      </div>
+      <div className={showTime ? "min-h-0 overflow-y-auto overscroll-contain" : undefined}>
+        <div role="group" className="mb-3 flex flex-wrap gap-1.5" aria-label="Quick date options">
+          <button
+            type="button"
+            data-autofocus={selectedDateStr ? undefined : ""}
+            onClick={() => handleQuickOption(today)}
+            className="min-h-9 rounded-md bg-surface-secondary px-2.5 py-1 text-xs text-on-surface-secondary transition-colors hover:bg-surface-tertiary"
+          >
+            Today
+          </button>
+          <button
+            type="button"
+            onClick={() => handleQuickOption(tomorrow)}
+            className="min-h-9 rounded-md bg-surface-secondary px-2.5 py-1 text-xs text-on-surface-secondary transition-colors hover:bg-surface-tertiary"
+          >
+            Tomorrow
+          </button>
+          <button
+            type="button"
+            onClick={() => handleQuickOption(nextWeek)}
+            className="min-h-9 rounded-md bg-surface-secondary px-2.5 py-1 text-xs text-on-surface-secondary transition-colors hover:bg-surface-tertiary"
+          >
+            Next week
+          </button>
+          <button
+            type="button"
+            onClick={() => handleQuickOption(null)}
+            className="min-h-9 rounded-md bg-surface-secondary px-2.5 py-1 text-xs text-on-surface-muted transition-colors hover:bg-surface-tertiary"
+          >
+            No date
+          </button>
+        </div>
 
-      {/* Day headers */}
-      <div className="grid grid-cols-7 gap-0.5 mb-1">
-        {DAYS.map((d) => (
-          <div key={d} className="text-center text-xs text-on-surface-muted font-medium py-0.5">
-            {d}
-          </div>
-        ))}
-      </div>
-
-      {/* Calendar grid */}
-      <div className="grid grid-cols-7 gap-0.5">
-        {cells.map((day, i) => {
-          if (day === null) {
-            return <div key={`empty-${i}`} />;
-          }
-          const dateStr = toDateStr(viewYear, viewMonth, day);
-          const isToday = dateStr === today;
-          const isSelected = dateStr === selectedDateStr;
-
-          return (
+        <div id={dateLabelId} className="mb-1 text-xs font-medium text-on-surface-muted">
+          Date
+        </div>
+        <div role="group" aria-labelledby={dateLabelId}>
+          <div className="mb-2 flex items-center justify-between">
             <button
-              key={day}
-              onClick={() => handleDateSelect(day)}
-              className={`text-xs w-8 h-8 rounded-md flex items-center justify-center transition-colors ${
-                isSelected
-                  ? "bg-accent text-white"
-                  : isToday
-                    ? "bg-accent/10 text-accent font-medium"
-                    : "text-on-surface hover:bg-surface-secondary"
-              }`}
+              type="button"
+              onClick={prevMonth}
+              aria-label="Previous month"
+              className="flex min-h-10 min-w-10 items-center justify-center rounded text-on-surface-muted transition-colors hover:bg-surface-secondary hover:text-on-surface"
             >
-              {day}
+              <ChevronLeft size={16} aria-hidden="true" />
             </button>
-          );
-        })}
+            <span
+              id={monthLabelId}
+              aria-live="polite"
+              className="text-sm font-medium text-on-surface"
+            >
+              {monthLabel}
+            </span>
+            <button
+              type="button"
+              onClick={nextMonth}
+              aria-label="Next month"
+              className="flex min-h-10 min-w-10 items-center justify-center rounded text-on-surface-muted transition-colors hover:bg-surface-secondary hover:text-on-surface"
+            >
+              <ChevronRight size={16} aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="mb-1 grid grid-cols-7 gap-0.5" aria-hidden="true">
+            {DAYS.map((day) => (
+              <div
+                key={day.short}
+                title={day.long}
+                className="py-0.5 text-center text-xs font-medium text-on-surface-muted"
+              >
+                {day.short}
+              </div>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-7 gap-0.5">
+            {cells.map((day, index) => {
+              if (day === null) return <div key={`empty-${index}`} aria-hidden="true" />;
+              const dateStr = toDateStr(viewYear, viewMonth, day);
+              const isToday = dateStr === today;
+              const isSelected = dateStr === selectedDateStr;
+
+              return (
+                <button
+                  type="button"
+                  key={day}
+                  data-date={dateStr}
+                  data-autofocus={isSelected ? "" : undefined}
+                  onClick={() => handleDateSelect(day)}
+                  aria-label={accessibleDayLabel(viewYear, viewMonth, day)}
+                  aria-pressed={isSelected}
+                  aria-current={isToday ? "date" : undefined}
+                  className={`flex h-9 w-9 items-center justify-center rounded-md text-xs transition-colors ${
+                    isSelected
+                      ? "bg-accent text-white"
+                      : isToday
+                        ? "bg-accent/10 font-medium text-accent"
+                        : "text-on-surface hover:bg-surface-secondary"
+                  }`}
+                >
+                  <span aria-hidden="true">{day}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {showTime && (
+          <>
+            <div className="mt-2 border-t border-border pt-2">
+              <label htmlFor={timeInputId} className="text-xs font-medium text-on-surface-muted">
+                Time
+              </label>
+              <input
+                id={timeInputId}
+                type="time"
+                value={timeValue}
+                onChange={(event) => {
+                  setTimeValue(event.target.value);
+                  setDisambiguation("earlier");
+                }}
+                aria-invalid={dateTimeError ? "true" : undefined}
+                aria-describedby={`${timezoneId}${dateTimeError ? ` ${errorId}` : ""}`}
+                className="mt-1 min-h-11 w-full rounded-md border border-border bg-surface-secondary px-2 py-1 text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-accent"
+              />
+            </div>
+
+            <p id={timezoneId} className="mt-2 text-xs text-on-surface-muted">
+              Time zone: {timezoneDescription}
+            </p>
+
+            {resolution?.kind === "ambiguous" && (
+              <fieldset className="mt-2 rounded-md border border-border p-2">
+                <legend className="px-1 text-xs font-medium text-on-surface">
+                  This time occurs twice. Choose an offset.
+                </legend>
+                <div className="mt-1 space-y-1">
+                  <label className="flex min-h-10 cursor-pointer items-center gap-2 text-xs text-on-surface">
+                    <input
+                      type="radio"
+                      name={`${timeInputId}-offset`}
+                      value="earlier"
+                      checked={disambiguation === "earlier"}
+                      onChange={() => setDisambiguation("earlier")}
+                    />
+                    Earlier ({formatUtcOffset(resolution.candidates[0].offsetMinutes)})
+                  </label>
+                  <label className="flex min-h-10 cursor-pointer items-center gap-2 text-xs text-on-surface">
+                    <input
+                      type="radio"
+                      name={`${timeInputId}-offset`}
+                      value="later"
+                      checked={disambiguation === "later"}
+                      onChange={() => setDisambiguation("later")}
+                    />
+                    Later ({formatUtcOffset(resolution.candidates.at(-1)!.offsetMinutes)})
+                  </label>
+                </div>
+              </fieldset>
+            )}
+
+            {dateTimeError && (
+              <p id={errorId} role="alert" className="mt-2 text-xs text-error">
+                {dateTimeError}
+              </p>
+            )}
+          </>
+        )}
       </div>
 
-      {/* Optional time input */}
       {showTime && (
-        <div className="mt-2 pt-2 border-t border-border">
-          <label className="text-xs text-on-surface-muted">Time</label>
-          <input
-            type="time"
-            value={timeValue}
-            onChange={(e) => setTimeValue(e.target.value)}
-            className="w-full mt-0.5 px-2 py-1 text-sm bg-surface-secondary border border-border rounded-md text-on-surface focus:outline-none focus:ring-1 focus:ring-accent"
-          />
+        <div className="-mx-3 -mb-3 mt-3 flex flex-shrink-0 justify-end gap-2 border-t border-border bg-surface px-3 py-3">
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-11 rounded-md px-3 text-sm text-on-surface-secondary hover:bg-surface-secondary"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={handleApply}
+            disabled={!canApply}
+            className="min-h-11 rounded-md bg-on-surface px-4 text-sm font-medium text-surface hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Apply
+          </button>
         </div>
       )}
     </div>

@@ -105,10 +105,9 @@ function canUseNativePayload(occurrence: ReminderOccurrenceRow, task: Task): boo
 
 /**
  * Convert a server-authored lease TTL into a conservative local monotonic
- * deadline. The request start (not response arrival) is used so transport time
- * is charged against the lease. Callers also apply that remaining relative
- * duration to response-local wall elapsed time; neither path compares a server
- * timestamp with the client wall clock.
+ * deadline. The request start (not response arrival) is used so active
+ * transport time is charged against the lease. Client and server wall-clock
+ * timestamps are never compared.
  */
 export function reminderLeaseMonotonicDeadline(
   lease: Pick<ReminderDeliveryLeaseRow, "updatedAt" | "expiresAt">,
@@ -130,23 +129,48 @@ export function reminderLeaseMonotonicDeadline(
   return Number.isFinite(deadline) && deadline > observedAt ? deadline : null;
 }
 
+interface ReminderLeaseRequestStart {
+  monotonic: number;
+  wall: number;
+}
+
 interface ReminderLeaseLocalValidity {
   deadline: number;
   observedWall: number;
   wallDuration: number;
 }
 
+function captureReminderLeaseRequestStart(): ReminderLeaseRequestStart {
+  // Read wall time first so a suspension between these reads is charged rather
+  // than allowing frozen monotonic time to hide it.
+  const wall = Date.now();
+  const monotonic = performance.now();
+  return { monotonic, wall };
+}
+
 function reminderLeaseLocalValidity(
   lease: Pick<ReminderDeliveryLeaseRow, "updatedAt" | "expiresAt">,
-  requestStartedAt: number,
+  requestStartedAt: ReminderLeaseRequestStart,
 ): ReminderLeaseLocalValidity | null {
   const observedAt = performance.now();
   const observedWall = Date.now();
-  const deadline = reminderLeaseMonotonicDeadline(lease, requestStartedAt, observedAt);
-  const wallDuration = deadline === null ? Number.NaN : deadline - observedAt;
+  const updatedAt = Date.parse(lease.updatedAt);
+  const expiresAt = Date.parse(lease.expiresAt);
+  const ttl = expiresAt - updatedAt;
+  const monotonicElapsed = observedAt - requestStartedAt.monotonic;
+  const wallElapsed = observedWall - requestStartedAt.wall;
+  const deadline = reminderLeaseMonotonicDeadline(lease, requestStartedAt.monotonic, observedAt);
+  const wallDuration = ttl - wallElapsed;
   if (
     deadline === null ||
+    !Number.isFinite(requestStartedAt.wall) ||
     !Number.isFinite(observedWall) ||
+    !Number.isFinite(monotonicElapsed) ||
+    monotonicElapsed < 0 ||
+    monotonicElapsed >= ttl ||
+    !Number.isFinite(wallElapsed) ||
+    wallElapsed < 0 ||
+    wallElapsed >= ttl ||
     !Number.isFinite(wallDuration) ||
     wallDuration <= 0
   ) {
@@ -542,7 +566,7 @@ export function useReminders({
 
     const applyLease = (
       result: Awaited<ReturnType<typeof acquireReminderOwner>>,
-      requestStartedAt: number,
+      requestStartedAt: ReminderLeaseRequestStart,
     ): boolean => {
       if (!result.acquired || result.lease?.ownerId !== ownerId) {
         loseLease(true);
@@ -576,7 +600,7 @@ export function useReminders({
         if (!mounted || paused) return false;
         const acquireKey = actionKey("acquire");
         const requestSignalSequence = authoritySignalSequence;
-        const requestStartedAt = performance.now();
+        const requestStartedAt = captureReminderLeaseRequestStart();
         const result = await acquireReminderOwner(ownerId, acquireKey);
         if (!mounted) {
           if (result.acquired && result.lease?.ownerId === ownerId) bestEffortRelease();
@@ -702,9 +726,9 @@ export function useReminders({
       if (!mounted || paused || !ownsLease || renewalInFlight) return;
       renewalInFlight = true;
       const generation = leaseGeneration;
-      const requestStartedAt = performance.now();
       try {
         if (!isActiveOwner(generation)) return;
+        const requestStartedAt = captureReminderLeaseRequestStart();
         const result = await renewReminderOwner(ownerId, actionKey("renew"));
         if (!isSameOwnerGeneration(generation)) return;
         if (!result.acquired || result.lease?.ownerId !== ownerId) {
@@ -716,6 +740,10 @@ export function useReminders({
           loseLease();
           return;
         }
+        // A legitimate backend renewal can outlive the prior local window while
+        // its response is in flight. Fail closed instead of reviving an expired
+        // generation; the next check must reacquire authoritatively.
+        if (!isActiveOwner(generation)) return;
         leaseDeadline = validity.deadline;
         leaseObservedWall = validity.observedWall;
         leaseWallDuration = validity.wallDuration;

@@ -5,6 +5,7 @@ import {
   getNodeMigrationBackupDirectory,
   getNodeRestoreLockPath,
   getNodeRestoreMarkerPath,
+  inspectNodeLiveConnectionLeases,
   listNodeMigrationBackups,
   restoreNodeMigrationBackup,
 } from "../../db/migration-backup.js";
@@ -24,11 +25,13 @@ export function listRecoveryBackups(options: RecoveryCommandOptions = {}): void 
   const backups = listNodeMigrationBackups(databasePath);
   const restoreMarkerPath = getNodeRestoreMarkerPath(databasePath);
   const restoreLockPath = getNodeRestoreLockPath(databasePath);
+  const connectionLeases = inspectNodeLiveConnectionLeases(databasePath);
   const result = {
     databasePath,
     backupDirectory,
     interruptedRestore: fs.existsSync(restoreMarkerPath) ? restoreMarkerPath : null,
     restoreLock: fs.existsSync(restoreLockPath) ? restoreLockPath : null,
+    connectionLeases,
     backups,
   };
 
@@ -47,6 +50,11 @@ export function listRecoveryBackups(options: RecoveryCommandOptions = {}): void 
   if (result.interruptedRestore) {
     console.log(
       `Interrupted restore marker: ${result.interruptedRestore} (startup will complete or roll it back only after restore ownership is resolved)`,
+    );
+  }
+  for (const lease of connectionLeases) {
+    console.log(
+      `Live connection lease: ${lease.leasePath} (pid=${lease.pid}, started=${lease.processStartedAt}, ${lease.live ? "live" : "stale"}: ${lease.reason})`,
     );
   }
   if (backups.length === 0) {

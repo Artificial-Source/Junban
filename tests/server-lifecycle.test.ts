@@ -77,6 +77,7 @@ describe("server runtime AI drain", () => {
       eventBus: {
         clear: vi.fn(() => order.push("events-clear")),
       },
+      closeStorage: vi.fn(() => order.push("storage-close")),
     } as unknown as AppServices);
 
     const disposal = runtime.dispose();
@@ -90,6 +91,7 @@ describe("server runtime AI drain", () => {
       "plugin-prepare",
       "plugin-dispose",
       "events-clear",
+      "storage-close",
     ]);
   });
 });

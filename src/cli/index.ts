@@ -11,6 +11,10 @@ function getServices(): AppServices {
   return services;
 }
 
+function closeServices(): void {
+  if (services) services.closeStorage();
+}
+
 program
   .name("junban")
   .description("ASF Junban — Task management from the terminal")
@@ -93,4 +97,8 @@ recovery
     restoreRecoveryBackup(backup, options);
   });
 
-program.parse();
+try {
+  await program.parseAsync();
+} finally {
+  closeServices();
+}

@@ -14,7 +14,11 @@ async function disposeServerServices(services: AppServices): Promise<void> {
     await services.pluginLoader.prepareShutdown();
     await services.pluginLoader.dispose();
   } finally {
-    services.eventBus.clear();
+    try {
+      services.eventBus.clear();
+    } finally {
+      services.closeStorage?.();
+    }
   }
 }
 

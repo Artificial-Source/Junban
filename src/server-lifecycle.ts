@@ -162,23 +162,34 @@ export function createServerProcessLifecycle({
         phase: "request-drain" | "runtime-disposal",
         timeoutMs: number,
         operation: () => Promise<void>,
-      ): Promise<void> => {
+      ): Promise<boolean> => {
         logger.info(`Server shutdown ${phase} started`, { timeoutMs });
         try {
           await withTimeout(operation(), phase, timeoutMs);
           logger.info(`Server shutdown ${phase} completed`);
+          return true;
         } catch (error) {
           errors.push(error);
           logger.error(`Server shutdown ${phase} failed: ${describeError(error)}`, {
             phase,
             timeoutMs,
           });
+          return false;
         }
       };
 
       try {
-        await runPhase("request-drain", budgets.requestDrainMs, () => closeServer(server));
-        await runPhase("runtime-disposal", budgets.runtimeDisposalMs, disposeRuntime);
+        const requestsDrained = await runPhase("request-drain", budgets.requestDrainMs, () =>
+          closeServer(server),
+        );
+        if (requestsDrained) {
+          await runPhase("runtime-disposal", budgets.runtimeDisposalMs, disposeRuntime);
+        } else {
+          logger.error(
+            "Request drain was not confirmed; forcing termination without disposing the shared runtime",
+            { phase: "request-drain" },
+          );
+        }
       } finally {
         clearTimeout(finalDeadline);
       }

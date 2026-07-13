@@ -6,6 +6,7 @@ import { generateId } from "../utils/ids.js";
 import { getSafeIdSegmentDescription, isSafeIdSegment } from "../utils/safe-id.js";
 import {
   aiMutationKey,
+  aiPayloadFingerprint,
   DurableMutationCoordinator,
   type AiMutationOptions,
   type DurableMutationOptions,
@@ -62,10 +63,12 @@ export class AiMemoryService {
     if (!parsed.success) {
       throw new ValidationError("Validation failed", parsed.error.flatten());
     }
-    const key = aiMutationKey("create", JSON.stringify(parsed.data), options);
+    const fingerprint = aiPayloadFingerprint(parsed.data);
+    const key = aiMutationKey("create", fingerprint, options);
 
     return this.mutations.run(
       key,
+      fingerprint,
       () => {
         const now = new Date().toISOString();
         const memory: AiMemoryRow = {
@@ -99,10 +102,12 @@ export class AiMemoryService {
     if (!parsed.success) {
       throw new ValidationError("Validation failed", parsed.error.flatten());
     }
-    const key = aiMutationKey("update", `${id}:${JSON.stringify(parsed.data)}`, options);
+    const fingerprint = aiPayloadFingerprint({ id, ...parsed.data });
+    const key = aiMutationKey("update", fingerprint, options);
 
     return this.mutations.run(
       key,
+      fingerprint,
       () => {
         const outcome = this.storage.runInTransaction(() => {
           const existing = this.storage.listAiMemories().find((memory) => memory.id === id);
@@ -125,6 +130,7 @@ export class AiMemoryService {
     this.assertId(id);
     return this.mutations.run(
       aiMutationKey("delete", id, options),
+      aiPayloadFingerprint({ id }),
       () => {
         const outcome = this.storage.runInTransaction(() => {
           const memory =
@@ -142,6 +148,7 @@ export class AiMemoryService {
   async deleteAll(options: AiMutationOptions = {}): Promise<{ deleted: number }> {
     return this.mutations.run(
       aiMutationKey("delete-all", "all", options),
+      aiPayloadFingerprint({ all: true }),
       () => {
         const outcome = this.storage.runInTransaction(() => {
           const memories = this.storage.listAiMemories();

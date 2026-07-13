@@ -126,6 +126,34 @@ describe("vite API security middleware", () => {
     const request = createHarness({ ...baseEnv, API_TOKEN: undefined });
 
     expect((await request("GET", "/api/health")).nextCalled).toBe(true);
-    expect((await request("OPTIONS", "/api/tasks")).nextCalled).toBe(true);
+    const preflight = await request("OPTIONS", "/api/tasks");
+    expect(preflight.nextCalled).toBe(false);
+    expect(preflight.status).toBe(204);
+  });
+
+  it("allows configured remote authenticated requests and idempotent mutation preflights", async () => {
+    const request = createHarness({
+      ...baseEnv,
+      API_ALLOWED_ORIGINS: "https://app.example",
+    });
+    const corsHeaders = {
+      origin: "https://app.example",
+      "access-control-request-method": "POST",
+      "access-control-request-headers": "Authorization, Idempotency-Key",
+    };
+
+    const preflight = await request("OPTIONS", "/api/ai/chat", corsHeaders);
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get("Access-Control-Allow-Origin")).toBe("https://app.example");
+    expect(preflight.headers.get("Access-Control-Allow-Headers")).toContain("Authorization");
+    expect(preflight.headers.get("Access-Control-Allow-Headers")).toContain("Idempotency-Key");
+
+    const authenticated = await request("POST", "/api/ai/chat", {
+      origin: "https://app.example",
+      authorization: "Bearer secret-token",
+      "idempotency-key": "chat-request-1",
+    });
+    expect(authenticated.nextCalled).toBe(true);
+    expect(authenticated.headers.get("Access-Control-Allow-Origin")).toBe("https://app.example");
   });
 });

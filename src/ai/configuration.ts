@@ -6,6 +6,7 @@ import { getSecureSetting, prepareSecureSettingValue } from "../storage/encrypte
 import type { IStorage } from "../storage/interface.js";
 import {
   aiMutationKey,
+  aiPayloadFingerprint,
   DurableMutationCoordinator,
   type AiMutationOptions,
   type DurableMutationOptions,
@@ -109,10 +110,12 @@ export class AiConfigurationService {
         ? {}
         : { baseUrl: normalizeBaseUrl(parsed.data.baseUrl) }),
     };
-    const key = aiMutationKey("config", JSON.stringify(normalized), options);
+    const fingerprint = aiPayloadFingerprint(normalized);
+    const key = aiMutationKey("config", fingerprint, options);
 
     return this.mutations.run(
       key,
+      fingerprint,
       async () => {
         // Secret preparation can be asynchronous in browsers. Complete every
         // validation/encryption step before opening the atomic settings write.

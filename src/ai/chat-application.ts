@@ -2,6 +2,7 @@ import { ChatSession, type ChatManager } from "./chat.js";
 import { gatherContext } from "./chat-context.js";
 import { buildSystemMessage } from "./chat-prompts.js";
 import type { ChatSessionService } from "./chat-sessions.js";
+import type { AiWorkReservation } from "./background-work.js";
 import { deserializeChatMessages } from "./message-utils.js";
 import type { LLMExecutor } from "./provider/interface.js";
 import type { LLMProviderRegistry } from "./provider/registry.js";
@@ -13,11 +14,31 @@ import type { ProjectService } from "../core/projects.js";
 import type { StatsService } from "../core/stats.js";
 import type { TagService } from "../core/tags.js";
 import type { TaskService } from "../core/tasks.js";
-import { PostCommitDurabilityError, ValidationError } from "../core/errors.js";
+import {
+  ConflictError,
+  POST_COMMIT_DURABILITY_ERROR_CODE,
+  PostCommitDurabilityError,
+  ValidationError,
+} from "../core/errors.js";
 import { getSecureSetting } from "../storage/encrypted-settings.js";
 import type { IStorage } from "../storage/interface.js";
 import { getStoredBaseUrl } from "./configuration.js";
-import { aiRequestIdentity, type AiMutationOptions } from "./durable-mutations.js";
+import {
+  aiPayloadFingerprint,
+  aiRequestIdentity,
+  type AiMutationOptions,
+} from "./durable-mutations.js";
+
+const DEFAULT_CHAT_REQUEST_RETENTION_LIMIT = 256;
+
+interface AiChatForegroundServices {
+  storage: IStorage;
+  taskService: TaskService;
+  projectService: ProjectService;
+  tagService: TagService;
+  statsService: StatsService;
+  aiMemoryService: AiMemoryService;
+}
 
 export interface AiChatApplicationDependencies {
   storage: IStorage;
@@ -27,11 +48,14 @@ export interface AiChatApplicationDependencies {
   statsService: StatsService;
   aiMemoryService: AiMemoryService;
   backgroundAiMemoryService?: AiMemoryService;
+  /** AI-only writer graph whose acceptance is guarded by foreground reservations. */
+  foregroundServices?: AiChatForegroundServices;
   chatSessionService: ChatSessionService;
   chatManager: ChatManager;
   aiProviderRegistry: LLMProviderRegistry;
   toolRegistry: ToolRegistry;
   postCommit?: () => Promise<void>;
+  requestRetentionLimit?: number;
 }
 
 export interface StartChatOptions extends AiMutationOptions {
@@ -48,18 +72,30 @@ interface ProviderRuntime {
 interface ChatRequestRecord {
   identity: string;
   fingerprint: string;
-  session: ChatSession;
+  session: ChatSession | null;
+  reservation: AiWorkReservation;
+  reservationCompleted: boolean;
+  start: Promise<ChatSession | null>;
+  startSettled: boolean;
+  startError?: unknown;
   persisted: boolean;
   runCompleted: boolean;
+  execution?: Promise<void>;
+  executionSettled: boolean;
+  executionError?: unknown;
   events: StreamEvent[];
+  publishedEventCount: number;
+  updateWaiters: Set<() => void>;
 }
 
-function deferred(): { promise: Promise<void>; resolve: () => void } {
-  let resolve!: () => void;
-  const promise = new Promise<void>((resolvePromise) => {
-    resolve = resolvePromise;
-  });
-  return { promise, resolve };
+function isPostCommitDurabilityError(error: unknown): boolean {
+  return (
+    error instanceof PostCommitDurabilityError ||
+    (typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      (error as { code?: unknown }).code === POST_COMMIT_DURABILITY_ERROR_CODE)
+  );
 }
 
 /** Shared provider/session factory and complete chat start/switch use cases. */
@@ -67,27 +103,33 @@ export class AiChatApplicationService {
   private readonly toolContext: ToolContext;
   private readonly backgroundToolContext: ToolContext;
   private readonly requests = new Map<string, ChatRequestRecord>();
-  private readonly startInFlight = new Map<string, Promise<ChatSession | null>>();
   private readonly requestQueue = new WeakMap<ChatSession, string[]>();
+  private readonly requestRetentionLimit: number;
   private flushTail: Promise<void> = Promise.resolve();
 
   constructor(private readonly services: AiChatApplicationDependencies) {
+    const foreground = services.foregroundServices ?? services;
     this.toolContext = {
-      taskService: services.taskService,
-      projectService: services.projectService,
-      tagService: services.tagService,
-      statsService: services.statsService,
-      storage: services.storage,
-      aiMemoryService: services.aiMemoryService,
+      taskService: foreground.taskService,
+      projectService: foreground.projectService,
+      tagService: foreground.tagService,
+      statsService: foreground.statsService,
+      storage: foreground.storage,
+      aiMemoryService: foreground.aiMemoryService,
     };
     this.backgroundToolContext = {
       ...this.toolContext,
-      aiMemoryService: services.backgroundAiMemoryService ?? services.aiMemoryService,
+      aiMemoryService: services.backgroundAiMemoryService ?? foreground.aiMemoryService,
     };
+    const retentionLimit = services.requestRetentionLimit ?? DEFAULT_CHAT_REQUEST_RETENTION_LIMIT;
+    if (!Number.isSafeInteger(retentionLimit) || retentionLimit < 1) {
+      throw new RangeError("AI chat request retention limit must be a positive safe integer");
+    }
+    this.requestRetentionLimit = retentionLimit;
   }
 
   startMessage(message: string, options: StartChatOptions = {}): Promise<ChatSession | null> {
-    const fingerprint = JSON.stringify({
+    const fingerprint = aiPayloadFingerprint({
       message,
       voiceCall: options.voiceCall ?? false,
       focusedTaskId: options.focusedTaskId ?? null,
@@ -97,29 +139,89 @@ export class AiChatApplicationService {
     const identity = aiRequestIdentity(`legacy:${fingerprint}`, options);
     const retained = this.requests.get(identity);
     if (retained) {
-      this.assertMatchingRequest(retained, fingerprint);
-      return (async () => {
-        if (!retained.persisted) await this.flushChatWrites();
-        return retained.session;
-      })();
+      try {
+        this.assertMatchingRequest(retained, fingerprint);
+      } catch (error) {
+        return Promise.reject(error);
+      }
+      this.touchRequest(retained);
+      if (retained.session) this.enqueueRun(retained.session, identity);
+      if (!retained.startSettled) return retained.start;
+      if (
+        retained.session &&
+        !retained.persisted &&
+        (!retained.execution || retained.executionSettled)
+      ) {
+        return this.retryChatPersistence(retained);
+      }
+      if (retained.startError) return Promise.reject(retained.startError);
+      return Promise.resolve(retained.session);
     }
-    const pending = this.startInFlight.get(identity);
-    if (pending) return pending;
 
-    const start = this.startMessageOnce(identity, fingerprint, message, options);
-    this.startInFlight.set(identity, start);
-    void start.finally(() => this.startInFlight.delete(identity)).catch(() => undefined);
+    if (!this.reserveRequestSlot()) {
+      return Promise.reject(
+        new ConflictError("AI chat retry cache is busy; retry after active requests complete"),
+      );
+    }
+
+    // Claim the fingerprint before lifecycle reservation/provider/context/tool
+    // or persistence work starts. Changed-payload duplicates now fail locally.
+    let reservation: AiWorkReservation;
+    try {
+      reservation = this.services.chatSessionService.reserveForeground(identity);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+
+    const record: ChatRequestRecord = {
+      identity,
+      fingerprint,
+      session: null,
+      reservation,
+      reservationCompleted: false,
+      start: Promise.resolve(null),
+      startSettled: false,
+      persisted: false,
+      runCompleted: false,
+      executionSettled: false,
+      events: [],
+      publishedEventCount: 0,
+      updateWaiters: new Set<() => void>(),
+    };
+    this.requests.set(identity, record);
+
+    const start = Promise.resolve().then(() => this.startMessageOnce(record, message, options));
+    record.start = start;
+    void start
+      .then(
+        () => {
+          record.startSettled = true;
+          record.startError = undefined;
+        },
+        (error: unknown) => {
+          record.startSettled = true;
+          record.startError = error;
+          if (!record.session) {
+            record.persisted = true;
+            this.completeReservation(record);
+          }
+        },
+      )
+      .finally(() => this.trimRequests());
     return start;
   }
 
   private async startMessageOnce(
-    identity: string,
-    fingerprint: string,
+    record: ChatRequestRecord,
     message: string,
     options: StartChatOptions,
   ): Promise<ChatSession | null> {
     const runtime = await this.resolveProviderRuntime();
-    if (!runtime) return null;
+    if (!runtime) {
+      record.persisted = true;
+      this.completeReservation(record);
+      return null;
+    }
 
     const isLocalProvider =
       runtime.providerName === "ollama" || runtime.providerName === "lmstudio";
@@ -132,7 +234,7 @@ export class AiChatApplicationService {
       runtime.executor,
       this.toolContext,
       {
-        queries: this.services.storage,
+        queries: this.toolContext.storage,
         contextBlock,
         backgroundServices: this.backgroundToolContext,
         toolRegistry: this.services.toolRegistry,
@@ -140,66 +242,37 @@ export class AiChatApplicationService {
         providerName: runtime.providerName,
       },
     );
+    session.setPersistenceStorage(this.toolContext.storage);
     this.services.chatSessionService.registerWriter(session);
+    record.reservation.bindScope(session.sessionId);
+    record.session = session;
+    this.enqueueRun(session, record.identity);
     session.addUserMessage(message);
-
-    const record: ChatRequestRecord = {
-      identity,
-      fingerprint,
-      session,
-      persisted: false,
-      runCompleted: false,
-      events: [],
-    };
-    this.requests.set(identity, record);
-    const queue = this.requestQueue.get(session) ?? [];
-    queue.push(identity);
-    this.requestQueue.set(session, queue);
+    record.persisted = false;
     await this.flushChatWrites();
     return session;
   }
 
   async *run(session: ChatSession, requestId?: string): AsyncIterable<StreamEvent> {
     const record = this.resolveRunRecord(session, requestId);
-    const completion = deferred();
-    const tracked = this.services.chatSessionService.trackForeground(
-      session.sessionId,
-      () => completion.promise,
-    );
+    if (!record) throw new ValidationError("Unknown AI chat request identity");
+    if (!record.execution) this.startExecution(record);
 
-    try {
-      if (record?.runCompleted) {
-        if (!record.persisted) await this.flushChatWrites();
-        for (const event of record.events) yield event;
-        this.acknowledgeChatRequest(record);
-        return;
+    let cursor = 0;
+    while (true) {
+      while (cursor < record.publishedEventCount) {
+        yield record.events[cursor++];
       }
-
-      if (record) record.persisted = false;
-      let terminal = false;
-      try {
-        for await (const event of session.run()) {
-          if (record) record.events.push(event);
-          if (event.type === "done" || event.type === "error") {
-            terminal = true;
-            if (record) {
-              record.runCompleted = true;
-              // Writes can occur after another request's whole-image flush, so
-              // the terminal boundary always marks this request dirty again.
-              record.persisted = false;
-            }
-            await this.flushChatWrites();
-          }
-          yield event;
-        }
-        if (terminal && record) this.acknowledgeChatRequest(record);
-      } finally {
-        if (!terminal) await this.flushChatWrites();
-      }
-    } finally {
-      completion.resolve();
-      await tracked;
+      if (record.executionSettled) break;
+      await this.waitForRequestUpdate(record);
     }
+
+    while (cursor < record.publishedEventCount) {
+      yield record.events[cursor++];
+    }
+    this.touchRequest(record);
+    this.trimRequests();
+    if (record.executionError) throw record.executionError;
   }
 
   async restoreLatest(): Promise<ChatSession | null> {
@@ -224,9 +297,12 @@ export class AiChatApplicationService {
   }
 
   async switch(sessionId: string): Promise<ChatMessage[]> {
-    const rows = this.services.chatSessionService.beginSwitch(this.services.chatManager, sessionId);
+    const snapshot = this.services.chatSessionService.beginSwitch(
+      this.services.chatManager,
+      sessionId,
+    );
     const runtime = await this.resolveProviderRuntime();
-    if (!runtime || rows.length === 0) return [];
+    if (!runtime || snapshot.rows.length === 0) return [];
 
     const session = new ChatSession(
       runtime.executor,
@@ -241,9 +317,13 @@ export class AiChatApplicationService {
         providerName: runtime.providerName,
       },
     );
-    session.restoreMessages(deserializeChatMessages(rows));
-    this.services.chatSessionService.registerWriter(session);
-    return this.services.chatSessionService.activate(this.services.chatManager, session);
+    session.restoreMessages(deserializeChatMessages(snapshot.rows));
+    this.services.chatSessionService.registerWriter(session, snapshot.lease);
+    return this.services.chatSessionService.activate(
+      this.services.chatManager,
+      session,
+      snapshot.lease,
+    );
   }
 
   startNew(): { sessionId: "" } {
@@ -265,6 +345,55 @@ export class AiChatApplicationService {
 
   getMessages(): ChatMessage[] {
     return this.services.chatManager.getSession()?.getMessages() ?? [];
+  }
+
+  private startExecution(record: ChatRequestRecord): void {
+    const execution = Promise.resolve().then(async () => {
+      let terminal = false;
+      try {
+        for await (const event of record.session!.run()) {
+          record.events.push(event);
+          if (event.type === "done" || event.type === "error") {
+            terminal = true;
+            record.runCompleted = true;
+            // Writes can occur after another request's whole-image flush, so
+            // every terminal boundary marks this request dirty again.
+            record.persisted = false;
+            await this.flushChatWrites();
+          }
+          record.publishedEventCount = record.events.length;
+          this.notifyRequestUpdate(record);
+        }
+        if (!terminal) {
+          record.runCompleted = true;
+          record.persisted = false;
+          await this.flushChatWrites();
+        }
+      } catch (error) {
+        record.runCompleted = true;
+        record.executionError = error;
+      } finally {
+        record.executionSettled = true;
+        this.completeReservation(record);
+        this.notifyRequestUpdate(record);
+        this.trimRequests();
+      }
+    });
+    record.execution = execution;
+    // Execution errors are retained on the record and observed by every stream
+    // consumer; never leave a detached rejection behind.
+    void execution.catch(() => undefined);
+  }
+
+  private async retryChatPersistence(record: ChatRequestRecord): Promise<ChatSession | null> {
+    await this.flushChatWrites();
+    record.startError = undefined;
+    if (isPostCommitDurabilityError(record.executionError)) record.executionError = undefined;
+    if (record.runCompleted) {
+      record.publishedEventCount = record.events.length;
+      this.notifyRequestUpdate(record);
+    }
+    return record.session;
   }
 
   private resolveRunRecord(
@@ -293,13 +422,63 @@ export class AiChatApplicationService {
     return undefined;
   }
 
-  private acknowledgeChatRequest(record: ChatRequestRecord): void {
-    if (this.requests.get(record.identity) === record) this.requests.delete(record.identity);
+  private enqueueRun(session: ChatSession, identity: string): void {
+    const queue = this.requestQueue.get(session) ?? [];
+    queue.push(identity);
+    this.requestQueue.set(session, queue);
+  }
+
+  private waitForRequestUpdate(record: ChatRequestRecord): Promise<void> {
+    if (record.executionSettled) return Promise.resolve();
+    return new Promise<void>((resolve) => record.updateWaiters.add(resolve));
+  }
+
+  private notifyRequestUpdate(record: ChatRequestRecord): void {
+    const waiters = [...record.updateWaiters];
+    record.updateWaiters.clear();
+    for (const resolve of waiters) resolve();
+  }
+
+  private completeReservation(record: ChatRequestRecord): void {
+    if (record.reservationCompleted) return;
+    record.reservationCompleted = true;
+    record.reservation.complete();
   }
 
   private assertMatchingRequest(record: ChatRequestRecord, fingerprint: string): void {
     if (record.fingerprint !== fingerprint) {
-      throw new ValidationError("AI request identity was reused with a different payload");
+      throw new ConflictError("AI request identity was reused with a different payload");
+    }
+  }
+
+  private touchRequest(record: ChatRequestRecord): void {
+    if (this.requests.get(record.identity) !== record) return;
+    this.requests.delete(record.identity);
+    this.requests.set(record.identity, record);
+  }
+
+  private reserveRequestSlot(): boolean {
+    if (this.requests.size < this.requestRetentionLimit) return true;
+    return this.evictOldestSettledRequest();
+  }
+
+  private evictOldestSettledRequest(): boolean {
+    for (const [identity, record] of this.requests) {
+      const settled =
+        record.startSettled &&
+        record.reservationCompleted &&
+        record.persisted &&
+        (!record.session || record.executionSettled);
+      if (!settled) continue;
+      this.requests.delete(identity);
+      return true;
+    }
+    return false;
+  }
+
+  private trimRequests(): void {
+    while (this.requests.size > this.requestRetentionLimit && this.evictOldestSettledRequest()) {
+      // Keep evicting deterministic oldest completed records.
     }
   }
 
@@ -311,7 +490,16 @@ export class AiChatApplicationService {
       } catch (cause) {
         throw new PostCommitDurabilityError(cause, () => this.flushChatWrites());
       }
-      for (const record of this.requests.values()) record.persisted = true;
+      for (const record of this.requests.values()) {
+        if (!record.session) continue;
+        record.persisted = true;
+        if (isPostCommitDurabilityError(record.startError)) record.startError = undefined;
+        if (record.runCompleted && isPostCommitDurabilityError(record.executionError)) {
+          record.executionError = undefined;
+          record.publishedEventCount = record.events.length;
+          this.notifyRequestUpdate(record);
+        }
+      }
     });
     this.flushTail = flush.catch(() => undefined);
     return flush;

@@ -66,7 +66,10 @@ describe("aiRoutes memory validation", () => {
     });
 
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toEqual({ error: "Validation failed" });
+    await expect(response.json()).resolves.toEqual({
+      error: "Validation failed",
+      code: "VALIDATION_ERROR",
+    });
     expect(services.aiMemoryService.update).toHaveBeenCalledWith("mem-1", {
       content: "Remember this",
       category: "server",
@@ -114,7 +117,44 @@ describe("aiRoutes chat validation", () => {
       body: JSON.stringify({ message: "" }),
     });
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toMatchObject({ error: "Validation failed" });
+    await expect(response.json()).resolves.toMatchObject({
+      error: "Validation failed",
+      code: "VALIDATION_ERROR",
+      details: { fieldErrors: { message: expect.any(Array) }, formErrors: [] },
+    });
+  });
+
+  it("maps malformed chat JSON through the canonical request contract", async () => {
+    const response = await makeApp(makeServices()).request("http://localhost/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{",
+    });
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      error: "Invalid JSON in request body",
+      code: "INVALID_JSON",
+    });
+  });
+
+  it("decodes session IDs exactly once and rejects malformed encoding canonically", async () => {
+    const services = makeServices();
+    const app = makeApp(services);
+    const encoded = await app.request("http://localhost/sessions/session%2525literal/switch", {
+      method: "POST",
+    });
+    expect(encoded.status).toBe(200);
+    expect(services.aiChatService.switch).toHaveBeenLastCalledWith("session%25literal");
+
+    const malformed = await app.request("http://localhost/sessions/session%ZZ/switch", {
+      method: "POST",
+    });
+    expect(malformed.status).toBe(400);
+    await expect(malformed.json()).resolves.toEqual({
+      error: "Invalid URL encoding",
+      code: "INVALID_URL_ENCODING",
+    });
   });
 });
 
@@ -128,10 +168,25 @@ describe("aiRoutes config baseUrl validation", () => {
       body: JSON.stringify({ baseUrl: "http://169.254.169.254/latest/meta-data" }),
     });
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toEqual({ error: "Invalid baseUrl" });
+    await expect(response.json()).resolves.toEqual({
+      error: "Invalid baseUrl",
+      code: "VALIDATION_ERROR",
+    });
     expect(services.aiConfigurationService.update).toHaveBeenCalledWith({
       baseUrl: "http://169.254.169.254/latest/meta-data",
     });
+  });
+
+  it("does not route a startsWith-compatible config typo to the mutation", async () => {
+    const services = makeServices();
+    const response = await makeApp(services).request("http://localhost/configuration", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider: "openai" }),
+    });
+
+    expect(response.status).toBe(404);
+    expect(services.aiConfigurationService.update).not.toHaveBeenCalled();
   });
 
   it("delegates config to the shared application service", async () => {

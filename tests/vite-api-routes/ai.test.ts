@@ -172,7 +172,31 @@ describe("vite AI routes", () => {
     expect(response.status).toBe(400);
     expect(response.json).toMatchObject({
       error: "Validation failed",
+      code: "VALIDATION_ERROR",
       details: { fieldErrors: { message: expect.any(Array) }, formErrors: [] },
+    });
+  });
+
+  it("uses exact config pathnames instead of mutating a startsWith-compatible typo", async () => {
+    const { request, svc } = createHarness();
+
+    const response = await request("PUT", "/api/ai/configuration", { provider: "openai" });
+
+    expect(response.json).toBeUndefined();
+    expect(svc.aiConfigurationService.update).not.toHaveBeenCalled();
+  });
+
+  it("decodes session IDs once and maps malformed URL encoding canonically", async () => {
+    const { request, svc } = createHarness();
+
+    const encoded = await request("POST", "/api/ai/sessions/session%2525literal/switch");
+    expect(encoded.status).toBe(200);
+    expect(svc.aiChatService.switch).toHaveBeenLastCalledWith("session%25literal");
+
+    const malformed = await request("POST", "/api/ai/sessions/session%ZZ/switch");
+    expect(malformed).toEqual({
+      status: 400,
+      json: { error: "Invalid URL encoding", code: "INVALID_URL_ENCODING" },
     });
   });
 

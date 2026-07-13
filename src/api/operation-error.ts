@@ -1,4 +1,8 @@
 import { normalizeOperationError, type OperationErrorCode } from "../application/operations.js";
+import {
+  POST_COMMIT_DURABILITY_ERROR_CODE,
+  type PostCommitDurabilityErrorBody,
+} from "../core/errors.js";
 
 export const OPERATION_ERROR_HTTP_STATUS = {
   VALIDATION_ERROR: 400,
@@ -20,9 +24,29 @@ export interface OperationErrorEnvelope {
 
 /** Map a transport-neutral operation failure onto the canonical HTTP contract. */
 export function operationErrorEnvelope(error: unknown): {
-  status: OperationErrorHttpStatus;
-  body: OperationErrorEnvelope;
+  status: OperationErrorHttpStatus | 503;
+  body: OperationErrorEnvelope | PostCommitDurabilityErrorBody;
 } {
+  if (
+    error !== null &&
+    typeof error === "object" &&
+    "code" in error &&
+    (error as { code?: unknown }).code === POST_COMMIT_DURABILITY_ERROR_CODE
+  ) {
+    return {
+      status: 503,
+      body: {
+        error:
+          "message" in error && typeof error.message === "string"
+            ? error.message
+            : "Database persistence is pending",
+        code: POST_COMMIT_DURABILITY_ERROR_CODE,
+        committed: true,
+        retryable: true,
+      },
+    };
+  }
+
   const normalized = normalizeOperationError(error);
   return {
     status: OPERATION_ERROR_HTTP_STATUS[normalized.code],

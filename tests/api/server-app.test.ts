@@ -183,11 +183,14 @@ describe("server application composition", () => {
       headers: {
         Host: "proxy.example",
         Origin: "https://app.example",
-        "Access-Control-Request-Method": "GET",
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "Authorization, Idempotency-Key",
       },
     });
     expect(preflight.status).toBe(204);
     expect(preflight.headers.get("access-control-allow-origin")).toBe("https://app.example");
+    expect(preflight.headers.get("access-control-allow-headers")).toContain("Authorization");
+    expect(preflight.headers.get("access-control-allow-headers")).toContain("Idempotency-Key");
   });
 
   it("preserves static frontend assets and SPA fallback outside /api", async () => {

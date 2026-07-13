@@ -210,7 +210,7 @@ Recommended controls:
 - Use `API_TOKEN` for every protected standalone or Vite-inline API path, including loopback development. Non-loopback binds also refuse startup without it.
 - Enter the token at runtime in Settings > Data. Do not put administrator credentials in client build variables or static assets.
 - Do not rely on `NODE_ENV=test` or `E2E_MODE=true` as an auth bypass. Test and E2E API routes still require the normal API credential; `/api/test-reset` is only registered in test/E2E mode and is additionally restricted to loopback clients.
-- Keep `API_ALLOWED_ORIGINS` narrow when browsers call the API directly from a separate frontend origin.
+- Keep `API_ALLOWED_ORIGINS` narrow when browsers call the API directly from a separate frontend origin. Standalone Hono and Vite-inline preflights allow authenticated idempotent browser mutations explicitly (`Authorization` and `Idempotency-Key`); no wildcard origin or credential bootstrap is implied.
 - Set `API_ALLOWED_HOSTS` for LAN IPs, Tailnet/MagicDNS names, or reverse-proxy hostnames that should pass Host-header validation.
 - Prefer Tailscale, WireGuard, or a private LAN over raw public exposure.
 - Use HTTPS at the reverse proxy for any non-private network.

@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { ChatSession, ChatManager } from "../../src/ai/chat.js";
 import type { LLMExecutor } from "../../src/ai/provider/interface.js";
 import type { LLMExecutionContext, PipelineResult } from "../../src/ai/core/context.js";
@@ -346,6 +346,79 @@ describe("ChatSession", () => {
     // Task should actually be created
     const tasks = await taskService.list();
     expect(tasks.some((t) => t.title === "Buy milk")).toBe(true);
+  });
+});
+
+describe("ChatSession tool allowlists", () => {
+  it("denies a provider tool call that was not effectively advertised", async () => {
+    const { taskService, projectService } = createTestServices();
+    const destructive = vi.fn(async () => "destroyed");
+    const registry = new ToolRegistry();
+    registry.register(
+      {
+        name: "plugin_destructive",
+        description: "Must not run",
+        parameters: { type: "object", properties: {} },
+      },
+      destructive,
+      "test-plugin",
+    );
+    const executor = createMockExecutor([
+      {
+        content: "",
+        toolCalls: [{ id: "unsafe", name: "plugin_destructive", arguments: "{}" }],
+      },
+      { content: "denied" },
+    ]);
+    const session = new ChatSession(
+      executor,
+      { taskService, projectService },
+      { role: "system", content: "system" },
+      { toolRegistry: registry, providerName: "ollama" },
+    );
+    session.addUserMessage("try it");
+
+    const events: StreamEvent[] = [];
+    for await (const event of session.run()) events.push(event);
+
+    expect(destructive).not.toHaveBeenCalled();
+    expect(events.find((event) => event.type === "tool_result")?.data).toContain(
+      "was not advertised",
+    );
+  });
+
+  it("gives memory extraction a facade that denies destructive and plugin tools", async () => {
+    const { taskService, projectService } = createTestServices();
+    const destructive = vi.fn(async () => "destroyed");
+    const registry = new ToolRegistry();
+    registry.register(
+      {
+        name: "plugin_destructive",
+        description: "Must not run during extraction",
+        parameters: { type: "object", properties: {} },
+      },
+      destructive,
+      "test-plugin",
+    );
+    const executor = createMockExecutor([
+      {
+        content: "",
+        toolCalls: [{ id: "unsafe", name: "plugin_destructive", arguments: "{}" }],
+      },
+      { content: "" },
+    ]);
+    const session = new ChatSession(
+      executor,
+      { taskService, projectService },
+      { role: "system", content: "system" },
+      { toolRegistry: registry },
+    );
+    session.addUserMessage("I prefer mornings");
+    session.addUserMessage("Remember it");
+
+    await session.extractMemories();
+
+    expect(destructive).not.toHaveBeenCalled();
   });
 });
 

@@ -178,11 +178,10 @@ export async function executeDirectMutation<T>(operation: () => Promise<T>): Pro
       const detail: DirectDurabilityFailureDetail = {
         message: error.message,
         retry: async () => {
-          if (error.retryDurability) {
-            await error.retryDurability();
-          } else {
-            await operation();
-          }
+          if (error.retryDurability) await error.retryDurability();
+          // Re-enter with the same closure/identity so the service returns and
+          // acknowledges its retained one-shot result without reapplying it.
+          await operation();
           window.dispatchEvent(new CustomEvent("junban:lifecycle-recovered"));
         },
       };

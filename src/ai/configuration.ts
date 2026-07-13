@@ -4,7 +4,12 @@ import type { EventBus } from "../core/event-bus.js";
 import { ValidationError } from "../core/errors.js";
 import { getSecureSetting, prepareSecureSettingValue } from "../storage/encrypted-settings.js";
 import type { IStorage } from "../storage/interface.js";
-import type { DurableMutationOptions } from "./durable-mutations.js";
+import {
+  aiMutationKey,
+  DurableMutationCoordinator,
+  type AiMutationOptions,
+  type DurableMutationOptions,
+} from "./durable-mutations.js";
 
 export const AiConfigInput = z.object({
   provider: z.string().min(1).optional(),
@@ -75,18 +80,16 @@ interface AiConfigurationServiceOptions extends DurableMutationOptions {
 
 /** Owns validation, secret preparation, atomic AI settings commit, and invalidation. */
 export class AiConfigurationService {
-  private readonly postCommit?: () => Promise<void>;
+  private readonly mutations: DurableMutationCoordinator;
   private readonly invalidateChat?: () => void;
   private readonly prepareSecret: (key: string, value: string) => Promise<string>;
-  private pendingInvalidation = false;
-  private tail: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly storage: IStorage,
     private readonly eventBus?: EventBus,
     options: AiConfigurationServiceOptions = {},
   ) {
-    this.postCommit = options.postCommit;
+    this.mutations = new DurableMutationCoordinator(options);
     this.invalidateChat = options.invalidateChat;
     this.prepareSecret = options.prepareSecret ?? prepareSecureSettingValue;
   }
@@ -95,59 +98,58 @@ export class AiConfigurationService {
     return readAiConfig(this.storage);
   }
 
-  update(input: unknown): Promise<void> {
+  update(input: unknown, options: AiMutationOptions = {}): Promise<void> {
     const parsed = AiConfigInput.safeParse(input);
-    if (!parsed.success) throw new ValidationError("Validation failed");
+    if (!parsed.success) {
+      throw new ValidationError("Validation failed", parsed.error.flatten());
+    }
     const normalized: AiConfigUpdate = {
       ...parsed.data,
       ...(parsed.data.baseUrl === undefined
         ? {}
         : { baseUrl: normalizeBaseUrl(parsed.data.baseUrl) }),
     };
+    const key = aiMutationKey("config", JSON.stringify(normalized), options);
 
-    return this.serialize(async () => {
-      // Secret preparation can be asynchronous in browsers. Complete every
-      // validation/encryption step before opening the atomic settings write.
-      const [apiKey, oauthToken] = await Promise.all([
-        normalized.apiKey
-          ? this.prepareSecret("ai_api_key", normalized.apiKey)
-          : Promise.resolve(undefined),
-        normalized.oauthToken
-          ? this.prepareSecret("ai_oauth_token", normalized.oauthToken)
-          : Promise.resolve(undefined),
-      ]);
+    return this.mutations.run(
+      key,
+      async () => {
+        // Secret preparation can be asynchronous in browsers. Complete every
+        // validation/encryption step before opening the atomic settings write.
+        const [apiKey, oauthToken] = await Promise.all([
+          normalized.apiKey
+            ? this.prepareSecret("ai_api_key", normalized.apiKey)
+            : Promise.resolve(undefined),
+          normalized.oauthToken
+            ? this.prepareSecret("ai_oauth_token", normalized.oauthToken)
+            : Promise.resolve(undefined),
+        ]);
 
-      this.storage.runInTransaction(() => {
-        if (normalized.provider !== undefined) {
-          this.storage.setAppSetting("ai_provider", normalized.provider);
-        }
-        if (apiKey !== undefined) this.storage.setAppSetting("ai_api_key", apiKey);
-        if (normalized.model !== undefined) {
-          if (normalized.model) this.storage.setAppSetting("ai_model", normalized.model);
-          else this.storage.deleteAppSetting("ai_model");
-        }
-        if (normalized.baseUrl !== undefined) {
-          if (normalized.baseUrl) this.storage.setAppSetting("ai_base_url", normalized.baseUrl);
-          else this.storage.deleteAppSetting("ai_base_url");
-        }
-        if (normalized.authType !== undefined) {
-          this.storage.setAppSetting("ai_auth_type", normalized.authType);
-        }
-        if (oauthToken !== undefined) this.storage.setAppSetting("ai_oauth_token", oauthToken);
-      });
+        this.storage.runInTransaction(() => {
+          if (normalized.provider !== undefined) {
+            this.storage.setAppSetting("ai_provider", normalized.provider);
+          }
+          if (apiKey !== undefined) this.storage.setAppSetting("ai_api_key", apiKey);
+          if (normalized.model !== undefined) {
+            if (normalized.model) this.storage.setAppSetting("ai_model", normalized.model);
+            else this.storage.deleteAppSetting("ai_model");
+          }
+          if (normalized.baseUrl !== undefined) {
+            if (normalized.baseUrl) this.storage.setAppSetting("ai_base_url", normalized.baseUrl);
+            else this.storage.deleteAppSetting("ai_base_url");
+          }
+          if (normalized.authType !== undefined) {
+            this.storage.setAppSetting("ai_auth_type", normalized.authType);
+          }
+          if (oauthToken !== undefined) this.storage.setAppSetting("ai_oauth_token", oauthToken);
+        });
 
-      this.pendingInvalidation = true;
-      await this.postCommit?.();
-      if (!this.pendingInvalidation) return;
-      this.pendingInvalidation = false;
-      this.invalidateChat?.();
-      this.eventBus?.emit("setting:change", { key: "ai_config" });
-    });
-  }
-
-  private serialize(operation: () => Promise<void>): Promise<void> {
-    const current = this.tail.then(operation);
-    this.tail = current.catch(() => undefined);
-    return current;
+        return { outcome: undefined, changed: Object.keys(normalized).length > 0 };
+      },
+      () => {
+        this.invalidateChat?.();
+        this.eventBus?.emit("setting:change", { key: "ai_config" });
+      },
+    );
   }
 }

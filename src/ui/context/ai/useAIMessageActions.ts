@@ -3,8 +3,9 @@ import type { AIChatMessage } from "../../api/ai.js";
 
 interface UseAIMessageActionsParams {
   lastUserMessageRef: MutableRefObject<string>;
+  lastRequestIdRef: MutableRefObject<string>;
   setMessages: Dispatch<SetStateAction<AIChatMessage[]>>;
-  sendMessage: (text: string) => Promise<void>;
+  sendMessage: (text: string, requestId?: string) => Promise<void>;
 }
 
 interface UseAIMessageActionsReturn {
@@ -15,6 +16,7 @@ interface UseAIMessageActionsReturn {
 
 export function useAIMessageActions({
   lastUserMessageRef,
+  lastRequestIdRef,
   setMessages,
   sendMessage,
 }: UseAIMessageActionsParams): UseAIMessageActionsReturn {
@@ -22,25 +24,21 @@ export function useAIMessageActions({
     const text = lastUserMessageRef.current;
     if (!text) return;
 
-    // Remove trailing error + user messages
+    // Remove every visible outcome from the failed attempt. A durability retry
+    // replays the retained stream without calling the provider or tools again.
     setMessages((prev) => {
       const copy = [...prev];
-      // Pop the error message
-      if (copy.length > 0 && copy[copy.length - 1]?.isError) {
-        copy.pop();
-      }
-      // Pop the user message that triggered it
-      if (copy.length > 0 && copy[copy.length - 1]?.role === "user") {
-        copy.pop();
-      }
+      if (copy.at(-1)?.isError) copy.pop();
+      while (copy.at(-1)?.role === "assistant" || copy.at(-1)?.role === "tool") copy.pop();
+      if (copy.at(-1)?.role === "user") copy.pop();
       return copy;
     });
 
-    // Re-send after state update settles
+    // Re-send with the same logical identity after state update settles.
     setTimeout(() => {
-      sendMessage(text);
+      sendMessage(text, lastRequestIdRef.current || undefined);
     }, 0);
-  }, [lastUserMessageRef, setMessages, sendMessage]);
+  }, [lastUserMessageRef, lastRequestIdRef, setMessages, sendMessage]);
 
   const editAndResend = useCallback(
     (messageIndex: number, newText: string) => {

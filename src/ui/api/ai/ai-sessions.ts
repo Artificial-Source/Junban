@@ -5,7 +5,8 @@ import {
   handleVoidResponse,
   apiFetch,
 } from "../helpers.js";
-import { getServices } from "../direct-services.js";
+import { executeDirectMutation, getServices } from "../direct-services.js";
+import { generateId } from "../../../utils/ids.js";
 import type { AIChatMessage, ChatSessionInfo } from "./ai-types.js";
 
 export async function listChatSessions(): Promise<ChatSessionInfo[]> {
@@ -18,29 +19,36 @@ export async function listChatSessions(): Promise<ChatSessionInfo[]> {
 }
 
 export async function renameChatSession(sessionId: string, title: string): Promise<void> {
+  const requestId = generateId();
   if (useDirectServices()) {
     const svc = await getServices();
-    await svc.chatSessionService.rename(sessionId, { title });
+    await executeDirectMutation(() =>
+      svc.chatSessionService.rename(sessionId, { title }, { requestId }),
+    );
     return;
   }
   await handleVoidResponse(
     await apiFetch(`${BASE}/ai/sessions/${encodeURIComponent(sessionId)}/title`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "Idempotency-Key": requestId },
       body: JSON.stringify({ title }),
     }),
   );
 }
 
 export async function deleteChatSession(sessionId: string): Promise<void> {
+  const requestId = generateId();
   if (useDirectServices()) {
     const svc = await getServices();
-    await (await svc.getAIChatService()).delete(sessionId);
+    await executeDirectMutation(() =>
+      svc.getAIChatService().then((chat) => chat.delete(sessionId, { requestId })),
+    );
     return;
   }
   await handleVoidResponse(
     await apiFetch(`${BASE}/ai/sessions/${encodeURIComponent(sessionId)}`, {
       method: "DELETE",
+      headers: { "Idempotency-Key": requestId },
     }),
   );
 }

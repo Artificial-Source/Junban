@@ -12,7 +12,10 @@ export class NotFoundError extends Error {
 export class ValidationError extends Error {
   readonly code = "VALIDATION_ERROR" as const;
 
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly details?: unknown,
+  ) {
     super(message);
     this.name = "ValidationError";
   }
@@ -33,6 +36,46 @@ export class StorageError extends Error {
     this.name = "StorageError";
     if (cause) this.cause = cause;
   }
+}
+
+export type PersistencePublicationState = "pre-publication" | "published" | "ambiguous";
+
+/**
+ * Classifies where a whole-image persistence attempt failed. Callers may roll
+ * back in-memory state only for `pre-publication`; unknown failures are
+ * deliberately treated as ambiguous.
+ */
+export class PersistenceBoundaryError extends Error {
+  constructor(
+    message: string,
+    readonly publication: PersistencePublicationState,
+    options: { cause?: unknown } = {},
+  ) {
+    super(message, options);
+    this.name = "PersistenceBoundaryError";
+  }
+}
+
+export function getPersistencePublicationState(error: unknown): PersistencePublicationState {
+  let candidate: unknown = error;
+  const seen = new Set<unknown>();
+  while (candidate && !seen.has(candidate)) {
+    seen.add(candidate);
+    if (
+      typeof candidate === "object" &&
+      "publication" in candidate &&
+      ["pre-publication", "published", "ambiguous"].includes(
+        String((candidate as { publication?: unknown }).publication),
+      )
+    ) {
+      return (candidate as { publication: PersistencePublicationState }).publication;
+    }
+    candidate =
+      typeof candidate === "object" && "cause" in candidate
+        ? (candidate as { cause?: unknown }).cause
+        : undefined;
+  }
+  return "ambiguous";
 }
 
 export const POST_COMMIT_DURABILITY_ERROR_CODE = "POST_COMMIT_DURABILITY_FAILED" as const;

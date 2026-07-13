@@ -10,6 +10,7 @@ import {
 import { isTauri } from "../utils/tauri.js";
 import { recordDiagnostic } from "../utils/diagnostics.js";
 import { createLogger } from "../utils/logger.js";
+import { PersistenceBoundaryError } from "../core/errors.js";
 
 const logger = createLogger("db-persistence");
 
@@ -378,66 +379,129 @@ export async function loadDbFile(): Promise<Uint8Array | null> {
   }
 }
 
-export async function saveDbFile(data: Uint8Array): Promise<void> {
-  await mkdir(DB_DIR, { baseDir: BaseDirectory.AppData, recursive: true });
-  if (await appDataExists(WEB_SAVE_MARKER_PATH)) {
-    throw new Error(
-      `Cannot save while "${WEB_SAVE_MARKER_PATH}" records an interrupted write; restart Junban to recover it`,
+async function recoverPublishedSaveCleanup(): Promise<boolean> {
+  const marker = await readWebSaveMarker();
+  if (!marker || !(await appDataExists(DB_PATH)) || (await appDataExists(DB_TEMP_PATH))) {
+    return false;
+  }
+
+  const finalData = await readAppDataFile(DB_PATH);
+  if (!(await matchesStagedGeneration(finalData, marker))) return false;
+
+  try {
+    if (await appDataExists(DB_BACKUP_PATH)) {
+      await remove(DB_BACKUP_PATH, { baseDir: BaseDirectory.AppData });
+    }
+    await clearWebSaveMarker();
+  } catch (cause) {
+    throw new PersistenceBoundaryError(
+      "The current sql.js image was published, but its recovery metadata could not be cleaned up",
+      "published",
+      { cause },
     );
   }
+  recordDiagnostic(
+    "storage",
+    "Completed in-process cleanup for a published current-generation sql.js save",
+    { retainedFinal: DB_PATH },
+    "warn",
+  );
+  return true;
+}
 
-  await remove(DB_TEMP_PATH, { baseDir: BaseDirectory.AppData }).catch(() => undefined);
-  await writeFile(DB_TEMP_PATH, data, {
-    baseDir: BaseDirectory.AppData,
-  });
-
-  const staleBackupExists = await appDataExists(DB_BACKUP_PATH);
-  if (staleBackupExists) {
-    try {
-      await remove(DB_BACKUP_PATH, { baseDir: BaseDirectory.AppData });
-    } catch (error) {
-      throw new Error(
-        `Failed to remove an unmarked stale sql.js backup before saving; the live database was left in place: ${String(error)}`,
-        { cause: error },
-      );
-    }
-  }
-
-  const finalExists = await appDataExists(DB_PATH);
-  await writeWebSaveMarker(await createWebSaveMarker(data, finalExists));
-
-  let finalQuarantined = false;
+export async function saveDbFile(data: Uint8Array): Promise<void> {
   try {
-    if (finalExists) {
-      await rename(DB_PATH, DB_BACKUP_PATH, {
+    await mkdir(DB_DIR, { baseDir: BaseDirectory.AppData, recursive: true });
+    if (await appDataExists(WEB_SAVE_MARKER_PATH)) {
+      if (!(await recoverPublishedSaveCleanup())) {
+        throw new PersistenceBoundaryError(
+          `Cannot save while "${WEB_SAVE_MARKER_PATH}" records an interrupted write; restart Junban to recover it`,
+          "ambiguous",
+        );
+      }
+    }
+
+    await remove(DB_TEMP_PATH, { baseDir: BaseDirectory.AppData }).catch(() => undefined);
+    await writeFile(DB_TEMP_PATH, data, {
+      baseDir: BaseDirectory.AppData,
+    });
+
+    const staleBackupExists = await appDataExists(DB_BACKUP_PATH);
+    if (staleBackupExists) {
+      try {
+        await remove(DB_BACKUP_PATH, { baseDir: BaseDirectory.AppData });
+      } catch (cause) {
+        throw new PersistenceBoundaryError(
+          `Failed to remove an unmarked stale sql.js backup before saving; the live database was left in place: ${String(cause)}`,
+          "pre-publication",
+          { cause },
+        );
+      }
+    }
+
+    const finalExists = await appDataExists(DB_PATH);
+    await writeWebSaveMarker(await createWebSaveMarker(data, finalExists));
+
+    let finalQuarantined = false;
+    let promotionAttempted = false;
+    try {
+      if (finalExists) {
+        await rename(DB_PATH, DB_BACKUP_PATH, {
+          oldPathBaseDir: BaseDirectory.AppData,
+          newPathBaseDir: BaseDirectory.AppData,
+        });
+        finalQuarantined = true;
+      }
+
+      promotionAttempted = true;
+      await rename(DB_TEMP_PATH, DB_PATH, {
         oldPathBaseDir: BaseDirectory.AppData,
         newPathBaseDir: BaseDirectory.AppData,
       });
-      finalQuarantined = true;
+    } catch (cause) {
+      let restoredBackup = false;
+      if (finalQuarantined) {
+        try {
+          await rename(DB_BACKUP_PATH, DB_PATH, {
+            oldPathBaseDir: BaseDirectory.AppData,
+            newPathBaseDir: BaseDirectory.AppData,
+          });
+          restoredBackup = true;
+          await remove(DB_TEMP_PATH, { baseDir: BaseDirectory.AppData }).catch(() => undefined);
+          await clearWebSaveMarker().catch(() => undefined);
+        } catch {
+          // Publication is ambiguous when restoration itself cannot be confirmed.
+        }
+      }
+      recordDiagnostic("storage", "Failed to promote persisted database temp file", {
+        error: String(cause),
+        restoredBackup,
+      });
+      throw new PersistenceBoundaryError(
+        cause instanceof Error ? cause.message : "Failed to promote persisted database temp file",
+        restoredBackup || !promotionAttempted ? "pre-publication" : "ambiguous",
+        { cause },
+      );
     }
 
-    await rename(DB_TEMP_PATH, DB_PATH, {
-      oldPathBaseDir: BaseDirectory.AppData,
-      newPathBaseDir: BaseDirectory.AppData,
-    });
-  } catch (err) {
-    recordDiagnostic("storage", "Failed to promote persisted database temp file", {
-      error: String(err),
-      restoredBackup: finalQuarantined,
-    });
-    if (finalQuarantined) {
-      await rename(DB_BACKUP_PATH, DB_PATH, {
-        oldPathBaseDir: BaseDirectory.AppData,
-        newPathBaseDir: BaseDirectory.AppData,
-      }).catch(() => undefined);
-      await remove(DB_TEMP_PATH, { baseDir: BaseDirectory.AppData }).catch(() => undefined);
-      await clearWebSaveMarker().catch(() => undefined);
+    try {
+      if (finalExists) {
+        await remove(DB_BACKUP_PATH, { baseDir: BaseDirectory.AppData });
+      }
+      await clearWebSaveMarker();
+    } catch (cause) {
+      throw new PersistenceBoundaryError(
+        "The current sql.js image was published, but backup/marker cleanup failed",
+        "published",
+        { cause },
+      );
     }
-    throw err;
+  } catch (error) {
+    if (error instanceof PersistenceBoundaryError) throw error;
+    throw new PersistenceBoundaryError(
+      error instanceof Error ? error.message : "Failed to prepare the sql.js image for publication",
+      "pre-publication",
+      { cause: error },
+    );
   }
-
-  if (finalExists) {
-    await remove(DB_BACKUP_PATH, { baseDir: BaseDirectory.AppData });
-  }
-  await clearWebSaveMarker();
 }

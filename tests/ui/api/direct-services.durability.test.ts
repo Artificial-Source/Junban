@@ -32,11 +32,12 @@ describe("direct mutation durability feedback", () => {
     }
   });
 
-  it("uses the service-owned durability retry without re-running the mutation", async () => {
+  it("uses the service-owned retry and re-enters to acknowledge its retained result", async () => {
     const retryDurability = vi.fn().mockResolvedValue(undefined);
     const operation = vi
       .fn<() => Promise<string>>()
-      .mockRejectedValue(new PostCommitDurabilityError(new Error("disk full"), retryDurability));
+      .mockRejectedValueOnce(new PostCommitDurabilityError(new Error("disk full"), retryDurability))
+      .mockResolvedValueOnce("retained result");
     let detail: DirectDurabilityFailureDetail | undefined;
     const listener = (event: Event) => {
       detail = (event as CustomEvent<DirectDurabilityFailureDetail>).detail;
@@ -49,7 +50,7 @@ describe("direct mutation durability feedback", () => {
       );
       await detail?.retry();
       expect(retryDurability).toHaveBeenCalledTimes(1);
-      expect(operation).toHaveBeenCalledTimes(1);
+      expect(operation).toHaveBeenCalledTimes(2);
     } finally {
       window.removeEventListener("junban:lifecycle-error", listener);
     }

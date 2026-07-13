@@ -7,6 +7,7 @@ import { AiMemoryService } from "../../src/ai/memories.js";
 import { ChatSessionService } from "../../src/ai/chat-sessions.js";
 import { registerMemoryTools } from "../../src/ai/tools/builtin/memory-tools.js";
 import { ToolRegistry } from "../../src/ai/tools/registry.js";
+import { PersistenceBoundaryError } from "../../src/core/errors.js";
 import { createTestServices } from "../integration/helpers.js";
 
 function deferred<T>() {
@@ -69,7 +70,7 @@ describe("durable AI application services", () => {
     const services = createTestServices();
     const postCommit = vi
       .fn<() => Promise<void>>()
-      .mockRejectedValueOnce(new Error("flush failed"))
+      .mockRejectedValueOnce(new PersistenceBoundaryError("flush failed", "pre-publication"))
       .mockResolvedValue(undefined);
     const listener = vi.fn();
     services.eventBus.on("ai-session:change", listener);
@@ -163,6 +164,119 @@ describe("durable AI application services", () => {
     expect(services.storage.getAppSetting("chat_session_title:session-1")?.value).toBe("Renamed");
   });
 
+  it("retains interleaved memory outcomes until the failed caller acknowledges them", async () => {
+    const services = createTestServices();
+    const postCommit = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new Error("flush A failed"))
+      .mockResolvedValue(undefined);
+    const listener = vi.fn();
+    services.eventBus.on("ai-memory:change", listener);
+    const memories = new AiMemoryService(services.storage, services.eventBus, { postCommit });
+    const inputA = { content: "Outcome A", category: "context" as const };
+    const inputB = { content: "Outcome B", category: "habit" as const };
+
+    await expect(memories.create(inputA, { requestId: "request-A" })).rejects.toThrow(
+      "flush A failed",
+    );
+    const resultB = await memories.create(inputB, { requestId: "request-B" });
+    const retriedA = await memories.create(inputA, { requestId: "request-A" });
+
+    expect(memories.list()).toHaveLength(2);
+    expect(retriedA.id).not.toBe(resultB.id);
+    expect(retriedA).toEqual(memories.list().find((memory) => memory.content === "Outcome A"));
+    expect(postCommit).toHaveBeenCalledTimes(2);
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not let an interleaved config retry overwrite newer committed settings", async () => {
+    const services = createTestServices();
+    const postCommit = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new Error("flush A failed"))
+      .mockResolvedValue(undefined);
+    const setSetting = vi.spyOn(services.storage, "setAppSetting");
+    const listener = vi.fn();
+    services.eventBus.on("setting:change", listener);
+    const config = new AiConfigurationService(services.storage, services.eventBus, { postCommit });
+
+    await expect(config.update({ provider: "openai" }, { requestId: "request-A" })).rejects.toThrow(
+      "flush A failed",
+    );
+    await config.update({ provider: "anthropic" }, { requestId: "request-B" });
+    await config.update({ provider: "openai" }, { requestId: "request-A" });
+
+    expect(services.storage.getAppSetting("ai_provider")?.value).toBe("anthropic");
+    expect(setSetting.mock.calls.filter(([key]) => key === "ai_provider")).toHaveLength(2);
+    expect(postCommit).toHaveBeenCalledTimes(2);
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not let an interleaved session retry replace a newer title", async () => {
+    const services = createTestServices();
+    services.storage.insertChatMessage({
+      sessionId: "session-1",
+      role: "user",
+      content: "hello",
+      toolCallId: null,
+      toolCalls: null,
+      createdAt: "2026-07-12T00:00:00.000Z",
+    });
+    const postCommit = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new Error("flush A failed"))
+      .mockResolvedValue(undefined);
+    const rename = vi.spyOn(services.storage, "renameChatSession");
+    const listener = vi.fn();
+    services.eventBus.on("ai-session:change", listener);
+    const sessions = new ChatSessionService(services.storage, services.eventBus, { postCommit });
+
+    await expect(
+      sessions.rename("session-1", { title: "Title A" }, { requestId: "request-A" }),
+    ).rejects.toThrow("flush A failed");
+    await sessions.rename("session-1", { title: "Title B" }, { requestId: "request-B" });
+    await sessions.rename("session-1", { title: "Title A" }, { requestId: "request-A" });
+
+    expect(services.storage.getAppSetting("chat_session_title:session-1")?.value).toBe("Title B");
+    expect(rename).toHaveBeenCalledTimes(2);
+    expect(postCommit).toHaveBeenCalledTimes(2);
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it("never reactivates a deletion after a published cleanup failure", async () => {
+    const services = createTestServices();
+    services.storage.insertChatMessage({
+      sessionId: "published-session",
+      role: "user",
+      content: "delete me",
+      toolCallId: null,
+      toolCalls: null,
+      createdAt: "2026-07-12T00:00:00.000Z",
+    });
+    const postCommit = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new PersistenceBoundaryError("cleanup failed", "published"))
+      .mockResolvedValue(undefined);
+    const deletionWrite = vi.spyOn(services.storage, "deleteChatSession");
+    const listener = vi.fn();
+    services.eventBus.on("ai-session:change", listener);
+    const sessions = new ChatSessionService(services.storage, services.eventBus, { postCommit });
+    const { manager, session } = activeManager("published-session");
+
+    await expect(
+      sessions.delete("published-session", manager as never, { requestId: "delete-A" }),
+    ).rejects.toThrow("cleanup failed");
+    expect(manager.getSession()).toBeNull();
+    expect(session.cancelDeletion).not.toHaveBeenCalled();
+    expect(services.storage.listChatMessages("published-session")).toEqual([]);
+
+    await expect(
+      sessions.delete("published-session", manager as never, { requestId: "delete-A" }),
+    ).resolves.toEqual({ sessionId: "published-session", changed: true });
+    expect(deletionWrite).toHaveBeenCalledTimes(1);
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
   it("prepares secrets before one atomic config transaction and emits one redacted invalidation", async () => {
     const services = createTestServices();
     services.storage.setAppSetting("ai_provider", "openai");
@@ -225,6 +339,24 @@ describe("durable AI application services", () => {
     await config.update({ provider: "openai", model: "gpt-test" });
     expect(invalidateChat).toHaveBeenCalledOnce();
     expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves flattened config validation details and supports null baseUrl", async () => {
+    const services = createTestServices();
+    services.storage.setAppSetting("ai_base_url", "https://api.openai.com/v1");
+    const config = new AiConfigurationService(services.storage, services.eventBus);
+
+    expect(() => config.update({ authType: "cookie" })).toThrowError(
+      expect.objectContaining({
+        message: "Validation failed",
+        details: {
+          fieldErrors: { authType: expect.any(Array) },
+          formErrors: [],
+        },
+      }),
+    );
+    await expect(config.update({ baseUrl: null })).resolves.toBeUndefined();
+    expect(services.storage.getAppSetting("ai_base_url")).toBeUndefined();
   });
 
   it("leaves provider settings unchanged when config preparation or commit fails", async () => {
@@ -309,6 +441,149 @@ describe("shared chat session factory", () => {
       oauthToken: "legacy-oauth-token",
     });
     expect(manager.getSession()?.sessionId).toBe("session-1");
+  });
+});
+
+describe("chat request durability and writer retirement", () => {
+  it("replays a retained stream without rerunning its provider or tools after interleaved success", async () => {
+    const services = createTestServices();
+    services.storage.setAppSetting("ai_provider", "openai");
+    const executeTool = vi.fn(async () => JSON.stringify({ ok: true }));
+    const registry = new ToolRegistry();
+    registry.register(
+      {
+        name: "record_action",
+        description: "Record one action",
+        parameters: { type: "object", properties: {} },
+      },
+      executeTool,
+    );
+    const executor = {
+      getCapabilities: vi.fn(() => ({
+        streaming: false,
+        toolCalling: true,
+        vision: false,
+        structuredOutput: false,
+      })),
+      execute: vi
+        .fn()
+        .mockResolvedValueOnce({
+          mode: "complete",
+          response: {
+            content: "",
+            toolCalls: [{ id: "call-A", name: "record_action", arguments: "{}" }],
+          },
+        })
+        .mockResolvedValue({ mode: "complete", response: { content: "response B" } }),
+    };
+    const postCommit = vi
+      .fn<() => Promise<void>>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("terminal flush A failed"))
+      .mockResolvedValue(undefined);
+    const manager = new ChatManager();
+    const sessionService = new ChatSessionService(services.storage, services.eventBus, {
+      postCommit,
+    });
+    const chat = new AiChatApplicationService({
+      storage: services.storage,
+      taskService: services.taskService,
+      projectService: services.projectService,
+      tagService: services.tagService,
+      statsService: {} as never,
+      aiMemoryService: services.aiMemoryService,
+      chatSessionService: sessionService,
+      chatManager: manager,
+      aiProviderRegistry: { createExecutor: vi.fn(() => executor) } as never,
+      toolRegistry: registry,
+      postCommit,
+    });
+
+    const sessionA = await chat.startMessage("message A", { requestId: "request-A" });
+    expect(sessionA).not.toBeNull();
+    const firstEvents: unknown[] = [];
+    await expect(
+      (async () => {
+        for await (const event of chat.run(sessionA!, "request-A")) firstEvents.push(event);
+      })(),
+    ).rejects.toThrow("terminal flush A failed");
+    expect(executeTool).toHaveBeenCalledOnce();
+
+    const sessionB = await chat.startMessage("message B", { requestId: "request-B" });
+    for await (const _event of chat.run(sessionB!, "request-B")) {
+      // Drain B so its successful whole-image flush settles A.
+    }
+    const providerCallsAfterB = executor.execute.mock.calls.length;
+
+    await expect(chat.startMessage("message A", { requestId: "request-A" })).resolves.toBe(
+      sessionA,
+    );
+    const replayed: unknown[] = [];
+    for await (const event of chat.run(sessionA!, "request-A")) replayed.push(event);
+
+    expect(executor.execute).toHaveBeenCalledTimes(providerCallsAfterB);
+    expect(executeTool).toHaveBeenCalledOnce();
+    expect(replayed).toEqual([
+      expect.objectContaining({ type: "tool_call" }),
+      expect.objectContaining({ type: "tool_result" }),
+      { type: "done", data: "" },
+    ]);
+    expect(postCommit).toHaveBeenCalledTimes(4);
+  });
+
+  it("drains a detached one-message foreground run before deleting and retires its writer", async () => {
+    const services = createTestServices();
+    services.storage.setAppSetting("ai_provider", "openai");
+    const gate = deferred<void>();
+    const executor = {
+      getCapabilities: vi.fn(() => ({
+        streaming: false,
+        toolCalling: false,
+        vision: false,
+        structuredOutput: false,
+      })),
+      execute: vi.fn(async () => {
+        await gate.promise;
+        return { mode: "complete" as const, response: { content: "finished" } };
+      }),
+    };
+    const manager = new ChatManager();
+    const sessionService = new ChatSessionService(services.storage, services.eventBus);
+    const chat = new AiChatApplicationService({
+      storage: services.storage,
+      taskService: services.taskService,
+      projectService: services.projectService,
+      tagService: services.tagService,
+      statsService: {} as never,
+      aiMemoryService: services.aiMemoryService,
+      chatSessionService: sessionService,
+      chatManager: manager,
+      aiProviderRegistry: { createExecutor: vi.fn(() => executor) } as never,
+      toolRegistry: new ToolRegistry(),
+    });
+
+    const session = await chat.startMessage("only message", { requestId: "foreground-A" });
+    expect(session).not.toBeNull();
+    chat.startNew();
+    const stream = (async () => {
+      for await (const _event of chat.run(session!, "foreground-A")) {
+        // Drain the foreground writer.
+      }
+    })();
+    await vi.waitFor(() => expect(executor.execute).toHaveBeenCalledOnce());
+
+    let deletionSettled = false;
+    const deletion = chat.delete(session!.sessionId, { requestId: "delete-A" }).then(() => {
+      deletionSettled = true;
+    });
+    await Promise.resolve();
+    expect(deletionSettled).toBe(false);
+
+    gate.resolve();
+    await stream;
+    await deletion;
+    expect(services.storage.listChatMessages(session!.sessionId)).toEqual([]);
+    expect(() => session!.addUserMessage("resurrect")).toThrow("being deleted");
   });
 });
 

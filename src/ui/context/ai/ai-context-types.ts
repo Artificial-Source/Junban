@@ -1,3 +1,4 @@
+import type { AiConfigUpdate } from "../../../ai/configuration.js";
 import type { AIConfigInfo, AIChatMessage, ChatSessionInfo } from "../../api/ai.js";
 
 export interface AIState {
@@ -11,14 +12,7 @@ export interface AIContextValue extends AIState {
   sendMessage: (text: string) => Promise<void>;
   clearChat: () => Promise<void>;
   restoreMessages: () => Promise<void>;
-  updateConfig: (config: {
-    provider?: string;
-    apiKey?: string;
-    model?: string;
-    baseUrl?: string;
-    authType?: string;
-    oauthToken?: string;
-  }) => Promise<void>;
+  updateConfig: (config: AiConfigUpdate) => Promise<void>;
   refreshConfig: () => Promise<void>;
   retryLastMessage: () => void;
   voiceCallActive: boolean;

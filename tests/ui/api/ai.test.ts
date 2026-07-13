@@ -205,7 +205,10 @@ describe("updateAIConfig", () => {
 
     expect(mockFetch).toHaveBeenCalledWith("/api/ai/config", {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": expect.any(String),
+      },
       body: JSON.stringify({ provider: "anthropic", apiKey: "sk-ant-xxx" }),
     });
   });
@@ -235,7 +238,10 @@ describe("sendChatMessage", () => {
 
     expect(mockFetch).toHaveBeenCalledWith("/api/ai/chat", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": expect.any(String),
+      },
       body: JSON.stringify({ message: "Hello AI", voiceCall: undefined }),
     });
     expect(result).toBe(mockBody);
@@ -306,6 +312,7 @@ describe("clearChat", () => {
 
     expect(mockFetch).toHaveBeenCalledWith("/api/ai/clear", {
       method: "POST",
+      headers: { "Idempotency-Key": expect.any(String) },
     });
   });
 
@@ -351,7 +358,10 @@ describe("renameChatSession", () => {
 
     expect(mockFetch).toHaveBeenCalledWith("/api/ai/sessions/s1/title", {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": expect.any(String),
+      },
       body: JSON.stringify({ title: "New Title" }),
     });
   });
@@ -387,6 +397,7 @@ describe("deleteChatSession", () => {
 
     expect(mockFetch).toHaveBeenCalledWith("/api/ai/sessions/s1", {
       method: "DELETE",
+      headers: { "Idempotency-Key": expect.any(String) },
     });
   });
 

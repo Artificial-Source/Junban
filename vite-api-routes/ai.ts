@@ -1,5 +1,5 @@
 import type { RouteRegistrar } from "./types.js";
-import { InvalidJsonBodyError, parseBody, RequestBodyTooLargeError } from "./types.js";
+import { parseBody } from "./types.js";
 import { DEFAULT_LMSTUDIO_BASE_URL } from "../src/config/defaults.js";
 import { getSecureSetting } from "../src/storage/encrypted-settings.js";
 import { isAllowedAIBaseUrl } from "../src/ai/base-url-policy.js";
@@ -9,7 +9,23 @@ import {
   getStoredBaseUrl,
   validationErrorBody,
 } from "../src/api/ai-contracts.js";
-import { ValidationError } from "../src/core/errors.js";
+import { sendCanonicalError, useCanonicalAsyncRoutes } from "./operation-response.js";
+import type { AiMutationOptions } from "../src/ai/durable-mutations.js";
+
+function mutationOptions(req: {
+  headers: Record<string, string | string[] | undefined>;
+}): AiMutationOptions {
+  const raw = req.headers["idempotency-key"];
+  const requestId = (Array.isArray(raw) ? raw[0] : raw)?.trim();
+  return requestId ? { requestId } : {};
+}
+
+function mutationArgs(req: {
+  headers: Record<string, string | string[] | undefined>;
+}): [] | [AiMutationOptions] {
+  const options = mutationOptions(req);
+  return options.requestId ? [options] : [];
+}
 
 function sendJson(
   res: {
@@ -25,28 +41,10 @@ function sendJson(
   res.end(JSON.stringify(body));
 }
 
-function routeErrorStatus(err: unknown, fallback = 500): number {
-  if (err instanceof ValidationError || err instanceof InvalidJsonBodyError) return 400;
-  if (err instanceof RequestBodyTooLargeError) return 413;
-  return fallback;
-}
-
-function sendRouteError(
-  res: {
-    statusCode: number;
-    setHeader: (name: string, value: string) => void;
-    end: (chunk: string) => void;
-  },
-  err: unknown,
-  fallbackMessage: string,
-): void {
-  const message = err instanceof Error ? err.message : fallbackMessage;
-  sendJson(res, routeErrorStatus(err), { error: message });
-}
-
 export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
+  const use = useCanonicalAsyncRoutes(server);
   // GET /api/ai/providers — list all registered AI providers
-  server.middlewares.use(async (req, res, next) => {
+  use(async (req, res, next) => {
     if (req.url !== "/api/ai/providers" || req.method !== "GET") return next();
 
     const svc = await getServices();
@@ -68,7 +66,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
   });
 
   // GET/PUT /api/ai/config
-  server.middlewares.use(async (req, res, next) => {
+  use(async (req, res, next) => {
     if (!req.url?.startsWith("/api/ai/config")) return next();
 
     const svc = await getServices();
@@ -80,11 +78,11 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
 
     if (req.method === "PUT") {
       try {
-        await svc.aiConfigurationService.update(await parseBody(req));
+        await svc.aiConfigurationService.update(await parseBody(req), ...mutationArgs(req));
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ ok: true }));
       } catch (err) {
-        sendRouteError(res, err, "Invalid AI config");
+        sendCanonicalError(res, err);
       }
       return;
     }
@@ -93,7 +91,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
   });
 
   // GET /api/ai/providers/:name/models — fetch available models for a provider
-  server.middlewares.use(async (req, res, next) => {
+  use(async (req, res, next) => {
     const modelsMatch = req.url?.match(/^\/api\/ai\/providers\/([^/]+)\/models(\?.*)?$/);
     if (!modelsMatch || req.method !== "GET") return next();
 
@@ -127,7 +125,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
   });
 
   // POST /api/ai/providers/:name/models/load — load a model (LM Studio)
-  server.middlewares.use(async (req, res, next) => {
+  use(async (req, res, next) => {
     const loadMatch = req.url?.match(/^\/api\/ai\/providers\/([^/]+)\/models\/load$/);
     if (!loadMatch || req.method !== "POST") return next();
 
@@ -161,15 +159,12 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ ok: true }));
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Failed to load model";
-      res.statusCode = routeErrorStatus(err);
-      res.setHeader("Content-Type", "application/json");
-      res.end(JSON.stringify({ error: message }));
+      sendCanonicalError(res, err);
     }
   });
 
   // POST /api/ai/chat — SSE streaming chat
-  server.middlewares.use(async (req, res, next) => {
+  use(async (req, res, next) => {
     if (req.url !== "/api/ai/chat" || req.method !== "POST") return next();
 
     const svc = await getServices();
@@ -184,14 +179,16 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
       }
       ({ message, voiceCall, focusedTaskId } = parsed.data);
     } catch (err) {
-      sendRouteError(res, err, "Invalid chat request");
+      sendCanonicalError(res, err);
       return;
     }
 
     try {
+      const requestId = mutationOptions(req).requestId;
       const session = await svc.aiChatService.startMessage(message, {
         voiceCall,
         focusedTaskId,
+        requestId,
       });
       if (!session) {
         res.setHeader("Content-Type", "text/event-stream");
@@ -207,7 +204,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
       res.setHeader("Content-Type", "text/event-stream");
       res.setHeader("Cache-Control", "no-cache");
       res.setHeader("Connection", "keep-alive");
-      for await (const event of svc.aiChatService.run(session)) {
+      for await (const event of svc.aiChatService.run(session, requestId)) {
         res.write(`data: ${JSON.stringify(event)}\n\n`);
       }
       res.end();
@@ -224,7 +221,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
   });
 
   // GET /api/ai/messages — current chat history (from memory or DB)
-  server.middlewares.use(async (req, res, next) => {
+  use(async (req, res, next) => {
     if (req.url !== "/api/ai/messages" || req.method !== "GET") return next();
 
     const svc = await getServices();
@@ -238,11 +235,11 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
   });
 
   // POST /api/ai/clear — reset chat session
-  server.middlewares.use(async (req, res, next) => {
+  use(async (req, res, next) => {
     if (req.url !== "/api/ai/clear" || req.method !== "POST") return next();
 
     const svc = await getServices();
-    await svc.aiChatService.clear();
+    await svc.aiChatService.clear(...mutationArgs(req));
     res.setHeader("Content-Type", "application/json");
     res.end(JSON.stringify({ ok: true }));
   });
@@ -250,7 +247,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
   // ── AI Session Endpoints ──────────────────────────
 
   // GET /api/ai/sessions — list all chat sessions
-  server.middlewares.use(async (req, res, next) => {
+  use(async (req, res, next) => {
     if (req.url !== "/api/ai/sessions" || req.method !== "GET") return next();
 
     const svc = await getServices();
@@ -259,7 +256,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
   });
 
   // POST /api/ai/sessions/new — start a new chat session
-  server.middlewares.use(async (req, res, next) => {
+  use(async (req, res, next) => {
     if (req.url !== "/api/ai/sessions/new" || req.method !== "POST") return next();
 
     const svc = await getServices();
@@ -268,21 +265,18 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
   });
 
   // AI session operations: rename, delete, switch, unload
-  server.middlewares.use(async (req, res, next) => {
+  use(async (req, res, next) => {
     // PUT /api/ai/sessions/:id/title — rename a session
     const titleMatch = req.url?.match(/^\/api\/ai\/sessions\/([^/]+)\/title$/);
     if (titleMatch && req.method === "PUT") {
       try {
         const svc = await getServices();
         const sessionId = decodeURIComponent(titleMatch[1]);
-        await svc.chatSessionService.rename(sessionId, await parseBody(req));
+        await svc.chatSessionService.rename(sessionId, await parseBody(req), ...mutationArgs(req));
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ ok: true }));
       } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : "Internal server error";
-        res.statusCode = routeErrorStatus(err);
-        res.setHeader("Content-Type", "application/json");
-        res.end(JSON.stringify({ error: message }));
+        sendCanonicalError(res, err);
       }
       return;
     }
@@ -297,10 +291,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify(messages));
       } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : "Internal server error";
-        res.statusCode = routeErrorStatus(err);
-        res.setHeader("Content-Type", "application/json");
-        res.end(JSON.stringify({ error: message }));
+        sendCanonicalError(res, err);
       }
       return;
     }
@@ -311,14 +302,11 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
       try {
         const svc = await getServices();
         const sessionId = decodeURIComponent(deleteMatch[1]);
-        await svc.aiChatService.delete(sessionId);
+        await svc.aiChatService.delete(sessionId, ...mutationArgs(req));
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ ok: true }));
       } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : "Internal server error";
-        res.statusCode = routeErrorStatus(err);
-        res.setHeader("Content-Type", "application/json");
-        res.end(JSON.stringify({ error: message }));
+        sendCanonicalError(res, err);
       }
       return;
     }
@@ -356,10 +344,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ ok: true }));
       } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : "Failed to unload model";
-        res.statusCode = routeErrorStatus(err);
-        res.setHeader("Content-Type", "application/json");
-        res.end(JSON.stringify({ error: message }));
+        sendCanonicalError(res, err);
       }
       return;
     }
@@ -370,7 +355,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
   // ── AI Memory Endpoints ──────────────────────────
 
   // GET /api/ai/memories — list all AI memories
-  server.middlewares.use(async (req, res, next) => {
+  use(async (req, res, next) => {
     if (req.url !== "/api/ai/memories" || req.method !== "GET") return next();
 
     const svc = await getServices();
@@ -379,21 +364,18 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
   });
 
   // AI memory operations: update, delete
-  server.middlewares.use(async (req, res, next) => {
+  use(async (req, res, next) => {
     // PUT /api/ai/memories/:id — update a memory
     const updateMatch = req.url?.match(/^\/api\/ai\/memories\/([^/]+)$/);
     if (updateMatch && req.method === "PUT") {
       try {
         const svc = await getServices();
         const id = decodeURIComponent(updateMatch[1]);
-        await svc.aiMemoryService.update(id, await parseBody(req));
+        await svc.aiMemoryService.update(id, await parseBody(req), ...mutationArgs(req));
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ ok: true }));
       } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : "Internal server error";
-        res.statusCode = routeErrorStatus(err);
-        res.setHeader("Content-Type", "application/json");
-        res.end(JSON.stringify({ error: message }));
+        sendCanonicalError(res, err);
       }
       return;
     }
@@ -404,14 +386,11 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
       try {
         const svc = await getServices();
         const id = decodeURIComponent(deleteMatch[1]);
-        await svc.aiMemoryService.delete(id);
+        await svc.aiMemoryService.delete(id, ...mutationArgs(req));
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ ok: true }));
       } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : "Internal server error";
-        res.statusCode = routeErrorStatus(err);
-        res.setHeader("Content-Type", "application/json");
-        res.end(JSON.stringify({ error: message }));
+        sendCanonicalError(res, err);
       }
       return;
     }

@@ -9,6 +9,7 @@ import { TagService } from "./core/tags.js";
 import { TemplateService } from "./core/templates.js";
 import { SectionService } from "./core/sections.js";
 import { StatsService } from "./core/stats.js";
+import { ReminderDeliveryService } from "./core/reminder-delivery.js";
 import { EventBus } from "./core/event-bus.js";
 import { AppSettingsService } from "./core/app-settings.js";
 import { TaskCommentService } from "./core/task-comments.js";
@@ -64,6 +65,7 @@ export interface AppServices {
   templateService: TemplateService;
   sectionService: SectionService;
   statsService: StatsService;
+  reminderDeliveryService: ReminderDeliveryService;
   appSettingsService: AppSettingsService;
   taskCommentService: TaskCommentService;
   aiMemoryService: AiMemoryService;
@@ -137,6 +139,7 @@ export function bootstrap(env: Env = loadEnv()): AppServices {
   const templateService = new TemplateService(storage, taskService);
   const sectionService = new SectionService(storage, eventBus);
   const statsService = new StatsService(storage);
+  const reminderDeliveryService = new ReminderDeliveryService(storage);
   const appSettingsService = new AppSettingsService(storage, { eventPublisher: eventBus });
   const taskCommentService = new TaskCommentService(storage, taskService, {
     eventPublisher: eventBus,
@@ -200,6 +203,7 @@ export function bootstrap(env: Env = loadEnv()): AppServices {
     templateService,
     sectionService,
     statsService,
+    reminderDeliveryService,
     appSettingsService,
     taskCommentService,
     aiMemoryService,

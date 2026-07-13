@@ -15,6 +15,7 @@ import {
 import { aiRoutes } from "../../src/api/ai.js";
 import { operationErrorEnvelope } from "../../src/api/operation-error.js";
 import { projectRoutes } from "../../src/api/projects.js";
+import { reminderRoutes } from "../../src/api/reminders.js";
 import { sectionRoutes } from "../../src/api/sections.js";
 import { statsRoutes } from "../../src/api/stats.js";
 import { tagRoutes } from "../../src/api/tags.js";
@@ -37,6 +38,7 @@ interface ContractRequest {
   path: string;
   body?: unknown;
   rawBody?: string;
+  idempotencyKey?: string;
   direct: (operations: ReturnType<typeof createDirectApplicationOperations>) => Promise<unknown>;
   successStatus?: number;
 }
@@ -79,6 +81,32 @@ function createServices() {
       getStats: vi.fn().mockResolvedValue([{ date: "2026-07-12", tasksCompleted: 1 }]),
       getToday: vi.fn(),
     },
+    reminderDeliveryService: {
+      acquireOwner: vi.fn((ownerId: string) => ({ acquired: true, lease: { ownerId } })),
+      renewOwner: vi.fn((ownerId: string) => ({ acquired: true, lease: { ownerId } })),
+      releaseOwner: vi.fn(() => ({ released: true })),
+      claimDue: vi.fn(() => ({
+        changes: 1,
+        occurrences: [{ id: "task%2Fone@2026-07-13T10:00:00.000Z", status: "claimed" }],
+      })),
+      delivered: vi.fn((id: string, _ownerId: string, channel: string) => ({
+        id,
+        status: "delivered",
+        deliveredChannel: channel,
+      })),
+      failed: vi.fn((id: string, _ownerId: string, error: string) => ({
+        id,
+        status: "pending",
+        lastError: error,
+      })),
+      diagnostics: vi.fn(() => ({
+        lease: null,
+        occurrences: [],
+        counts: { pending: 0, claimed: 0, delivered: 0, cancelled: 0 },
+        dueCount: 0,
+        nextDueAt: null,
+      })),
+    },
     aiConfigurationService: {
       read: vi.fn().mockResolvedValue({ provider: null, model: null, hasApiKey: false }),
       update: vi.fn().mockResolvedValue(undefined),
@@ -109,6 +137,7 @@ function createHonoRequest(services: Services) {
     return c.json(mapped.body, mapped.status);
   });
   app.route("/api/tasks", taskRoutes(services as never));
+  app.route("/api/reminders", reminderRoutes(services as never));
   app.route("/api/projects", projectRoutes(services as never));
   app.route("/api/tags", tagRoutes(services as never));
   app.route("/api/sections", sectionRoutes(services as never));
@@ -121,10 +150,14 @@ function createHonoRequest(services: Services) {
   app.all("/api", (c) => c.json(apiNotFound.body, apiNotFound.status));
   app.all("/api/*", (c) => c.json(apiNotFound.body, apiNotFound.status));
 
-  return async ({ method, path, body, rawBody }: ContractRequest): Promise<ContractResponse> => {
+  return async (request: ContractRequest): Promise<ContractResponse> => {
+    const { method, path, body, rawBody } = request;
     const response = await app.request(`http://localhost${path}`, {
       method,
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...(request.idempotencyKey ? { "Idempotency-Key": request.idempotencyKey } : {}),
+      },
       ...(rawBody !== undefined
         ? { body: rawBody }
         : body === undefined
@@ -148,7 +181,8 @@ function createViteRequest(services: Services, getServices = async () => service
   } as never;
   registerRoutes(server, getServices);
 
-  return async ({ method, path, body, rawBody }: ContractRequest): Promise<ContractResponse> => {
+  return async (request: ContractRequest): Promise<ContractResponse> => {
+    const { method, path, body, rawBody } = request;
     const req = Readable.from(
       rawBody !== undefined
         ? [Buffer.from(rawBody)]
@@ -158,7 +192,11 @@ function createViteRequest(services: Services, getServices = async () => service
     ) as Record<string, unknown>;
     req.method = method;
     req.url = path;
-    req.headers = { host: "localhost", "content-type": "application/json" };
+    req.headers = {
+      host: "localhost",
+      "content-type": "application/json",
+      ...(request.idempotencyKey ? { "idempotency-key": request.idempotencyKey } : {}),
+    };
 
     let ended = false;
     let text = "";
@@ -240,6 +278,51 @@ describe("application transport parity", () => {
     },
     {
       method: "POST",
+      path: "/api/reminders/owner/acquire",
+      body: { ownerId: "delivery-owner" },
+      direct: (operations) => operations.reminders.acquireOwner({ ownerId: "delivery-owner" }),
+    },
+    {
+      method: "POST",
+      path: "/api/reminders/owner/renew",
+      body: { ownerId: "delivery-owner" },
+      direct: (operations) => operations.reminders.renewOwner({ ownerId: "delivery-owner" }),
+    },
+    {
+      method: "POST",
+      path: "/api/reminders/owner/release",
+      body: { ownerId: "delivery-owner" },
+      direct: (operations) => operations.reminders.releaseOwner({ ownerId: "delivery-owner" }),
+    },
+    {
+      method: "POST",
+      path: "/api/reminders/claim",
+      body: { ownerId: "delivery-owner", limit: 10 },
+      direct: (operations) =>
+        operations.reminders.claimDue({ ownerId: "delivery-owner", limit: 10 }),
+    },
+    {
+      method: "POST",
+      path: "/api/reminders/task%252Fone%402026-07-13T10%3A00%3A00.000Z/delivered",
+      body: { ownerId: "delivery-owner", channel: "desktop" },
+      direct: (operations) =>
+        operations.reminders.delivered("task%2Fone@2026-07-13T10:00:00.000Z", {
+          ownerId: "delivery-owner",
+          channel: "desktop",
+        }),
+    },
+    {
+      method: "POST",
+      path: "/api/reminders/task%252Fone%402026-07-13T10%3A00%3A00.000Z/failed",
+      body: { ownerId: "delivery-owner", error: "temporary" },
+      direct: (operations) =>
+        operations.reminders.failed("task%2Fone@2026-07-13T10:00:00.000Z", {
+          ownerId: "delivery-owner",
+          error: "temporary",
+        }),
+    },
+    {
+      method: "POST",
       path: "/api/projects",
       body: { name: "Work" },
       successStatus: 201,
@@ -296,6 +379,51 @@ describe("application transport parity", () => {
       status: 400,
       body: { error: "Validation failed", code: "VALIDATION_ERROR" },
     });
+    expect(directServices.flush).not.toHaveBeenCalled();
+  });
+
+  it("replays identical reminder claims by idempotency key in every transport", async () => {
+    const request: ContractRequest = {
+      method: "POST",
+      path: "/api/reminders/claim",
+      body: { ownerId: "delivery-owner", limit: 10 },
+      idempotencyKey: "claim-request-1",
+      direct: (operations) =>
+        operations.reminders.claimDue(
+          { ownerId: "delivery-owner", limit: 10 },
+          { idempotencyKey: "claim-request-1" },
+        ),
+    };
+
+    const honoServices = createServices();
+    const honoRequest = createHonoRequest(honoServices);
+    expect(await honoRequest(request)).toEqual(await honoRequest(request));
+    expect(honoServices.reminderDeliveryService.claimDue).toHaveBeenCalledTimes(1);
+
+    const viteServices = createServices();
+    const viteRequest = createViteRequest(viteServices);
+    expect(await viteRequest(request)).toEqual(await viteRequest(request));
+    expect(viteServices.reminderDeliveryService.claimDue).toHaveBeenCalledTimes(1);
+
+    const directServices = createServices();
+    const operations = createDirectApplicationOperations(directServices as never);
+    expect(await request.direct(operations)).toEqual(await request.direct(operations));
+    expect(directServices.reminderDeliveryService.claimDue).toHaveBeenCalledTimes(1);
+  });
+
+  it("bounds reminder owner IDs before any transport reaches the service", async () => {
+    const ownerId = "x".repeat(129);
+    const { response, directServices } = await expectParity({
+      method: "POST",
+      path: "/api/reminders/owner/acquire",
+      body: { ownerId },
+      direct: (operations) => operations.reminders.acquireOwner({ ownerId }),
+    });
+    expect(response).toMatchObject({
+      status: 400,
+      body: { error: "Validation failed", code: "VALIDATION_ERROR" },
+    });
+    expect(directServices.reminderDeliveryService.acquireOwner).not.toHaveBeenCalled();
     expect(directServices.flush).not.toHaveBeenCalled();
   });
 

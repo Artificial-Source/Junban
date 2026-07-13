@@ -10,6 +10,7 @@ import m0008 from "./migrations/0008_sparkling_micromacro.sql?raw";
 import m0009 from "./migrations/0009_damp_retro_girl.sql?raw";
 import m0010 from "./migrations/0010_equal_the_call.sql?raw";
 import m0011 from "./migrations/0011_recurring_occurrence_identity.sql?raw";
+import m0012 from "./migrations/0012_durable_reminder_delivery.sql?raw";
 import type { Database } from "sql.js";
 import { assertSqliteForeignKeys, assertSqliteHealth } from "./sqlite-health.js";
 
@@ -117,6 +118,17 @@ const migrations: Migration[] = [
     isApplied: (sqlite) =>
       columnExists(sqlite, "tasks", "recurrence_source_id") &&
       indexExists(sqlite, "idx_tasks_recurrence_source_id"),
+  },
+  {
+    id: "0012_durable_reminder_delivery",
+    sql: m0012,
+    isApplied: (sqlite) =>
+      tableExists(sqlite, "reminder_occurrences") &&
+      tableExists(sqlite, "reminder_delivery_lease") &&
+      indexExists(sqlite, "idx_reminder_occurrences_task_scheduled") &&
+      indexExists(sqlite, "idx_reminder_occurrences_due") &&
+      indexExists(sqlite, "idx_reminder_occurrences_claim_expiry") &&
+      indexExists(sqlite, "idx_reminder_occurrences_task_status"),
   },
 ];
 

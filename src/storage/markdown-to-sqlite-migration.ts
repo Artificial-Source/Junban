@@ -550,6 +550,13 @@ function copySnapshotTransactionally(
     );
     insertRows(snapshot.dailyStats, (row) => void tx.insert(schema.dailyStats).values(row).run());
     insertRows(snapshot.aiMemories, (row) => void tx.insert(schema.aiMemories).values(row).run());
+    insertRows(
+      snapshot.reminderOccurrences,
+      (row) => void tx.insert(schema.reminderOccurrences).values(row).run(),
+    );
+    if (snapshot.reminderDeliveryLease) {
+      tx.insert(schema.reminderDeliveryLease).values(snapshot.reminderDeliveryLease).run();
+    }
   });
 }
 
@@ -601,6 +608,8 @@ function readSqliteMigrationSnapshot(db: MigrationDatabase): StorageMigrationSna
     taskRelations: db.select().from(schema.taskRelations).all(),
     dailyStats: db.select().from(schema.dailyStats).all(),
     aiMemories: db.select().from(schema.aiMemories).all(),
+    reminderOccurrences: db.select().from(schema.reminderOccurrences).all(),
+    reminderDeliveryLease: db.select().from(schema.reminderDeliveryLease).all()[0] ?? null,
     emptyChatSessions: [],
   };
 }

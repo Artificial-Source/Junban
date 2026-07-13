@@ -5,6 +5,7 @@ import { requestPathname } from "./types.js";
 import { sendCanonicalError } from "./operation-response.js";
 import { registerMiscRoutes } from "./misc.js";
 import { registerTaskRoutes } from "./tasks.js";
+import { registerReminderRoutes } from "./reminders.js";
 import { registerTemplateRoutes } from "./templates.js";
 import { registerTagRoutes } from "./tags.js";
 import { registerProjectRoutes } from "./projects.js";
@@ -23,6 +24,7 @@ import { registerVoiceRoutes } from "./voice.js";
 export function registerRoutes(server: ViteDevServer, getServices: GetServices): void {
   registerMiscRoutes(server, getServices);
   registerTaskRoutes(server, getServices);
+  registerReminderRoutes(server, getServices);
   registerTemplateRoutes(server, getServices);
   registerTagRoutes(server, getServices);
   registerProjectRoutes(server, getServices);

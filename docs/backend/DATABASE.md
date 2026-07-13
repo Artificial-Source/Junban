@@ -12,7 +12,7 @@ These guarantees cover the Node `better-sqlite3` path. Every file-backed cached 
 
 ## Database Schema
 
-Defined in `src/db/schema.ts` using Drizzle ORM. Fourteen tables:
+Defined in `src/db/schema.ts` using Drizzle ORM. Reminder delivery adds two durable coordination/audit tables alongside the existing application tables:
 
 ### `tasks`
 
@@ -178,6 +178,33 @@ Defined in `src/db/schema.ts` using Drizzle ORM. Fourteen tables:
 | `streak`          | INTEGER | NOT NULL, default 0 |
 | `created_at`      | TEXT    | NOT NULL            |
 
+### `reminder_occurrences`
+
+Durable retry/audit rows use deterministic IDs derived from task ID plus normalized UTC ISO milliseconds. There is no task foreign key: delivered and cancelled audit rows intentionally survive task deletion.
+
+| Column              | Type    | Constraints                                                               |
+| ------------------- | ------- | ------------------------------------------------------------------------- |
+| `id`                | TEXT    | PRIMARY KEY                                                               |
+| `task_id`           | TEXT    | NOT NULL                                                                  |
+| `scheduled_at`      | TEXT    | NOT NULL, normalized UTC ISO milliseconds                                 |
+| `status`            | TEXT    | pending / claimed / delivered / cancelled                                 |
+| `claim_owner`       | TEXT    | nullable; required only while claimed, maximum 128 characters             |
+| `claim_expires_at`  | TEXT    | nullable; required only while claimed                                     |
+| `attempts`          | INTEGER | NOT NULL, non-negative                                                     |
+| `next_attempt_at`   | TEXT    | NOT NULL                                                                  |
+| `delivered_at`      | TEXT    | nullable; required only when delivered                                    |
+| `delivered_channel` | TEXT    | nullable; required only when delivered, maximum 64 characters             |
+| `last_error`        | TEXT    | nullable, sanitized and bounded to 1,000 characters                       |
+| `created_at`        | TEXT    | NOT NULL                                                                  |
+| `updated_at`        | TEXT    | NOT NULL                                                                  |
+|                     |         | UNIQUE (`task_id`, `scheduled_at`) plus state-consistency CHECK constraints |
+
+Indexes cover unique task/time identity, due scans, expired claims, and task/status reconciliation.
+
+### `reminder_delivery_lease`
+
+One row coordinates the global delivery owner. `scope` is constrained to the literal `global`; owner IDs are bounded to 128 characters. `expires_at`, `created_at`, and `updated_at` use normalized UTC ISO milliseconds. Lease duration is a fixed runtime policy, not a setting.
+
 ---
 
 ## Database Files
@@ -186,8 +213,8 @@ Defined in `src/db/schema.ts` using Drizzle ORM. Fourteen tables:
 
 **Path:** `src/db/schema.ts`
 **Lines:** 139
-**Purpose:** Drizzle ORM table definitions. Source of truth for the database schema. All fourteen tables are defined here using `sqliteTable`.
-**Key Exports:** `tasks`, `projects`, `tags`, `taskTags`, `taskRelations`, `pluginSettings`, `appSettings`, `taskTemplates`, `chatMessages`, `sections`, `taskComments`, `taskActivity`, `aiMemories`, `dailyStats` (Drizzle table objects)
+**Purpose:** Drizzle ORM table definitions and constraints. Source of truth for the database schema.
+**Key Exports:** `tasks`, `projects`, `tags`, `taskTags`, `taskRelations`, `pluginSettings`, `appSettings`, `taskTemplates`, `chatMessages`, `sections`, `taskComments`, `taskActivity`, `aiMemories`, `dailyStats`, `reminderOccurrences`, `reminderDeliveryLease` (Drizzle table objects)
 **Key Dependencies:** `drizzle-orm/sqlite-core`
 **Used By:** `src/db/client.ts`, `src/db/client-web.ts`, `src/db/queries.ts`, `src/storage/sqlite-backend.ts`
 
@@ -291,7 +318,7 @@ Tauri tray/OS quit and updater restart use a shell-owned joined preparation: syn
 
 - Row types: `TaskRow`, `ProjectRow`, `TagRow`, `TaskTagJoin`, `PluginSettingsRow`, `AppSettingRow`, `ChatMessageRow`, `TemplateRow`, `SectionRow`, `TaskCommentRow`, `TaskActivityRow`, `DailyStatRow`
 - `MutationResult` -- `{ changes: number }`
-- `IStorage` -- the complete storage interface with methods for tasks (9 methods), task-tags (5), projects (6), tags (4), plugin settings (2), app settings (3), chat messages (6), plugin permissions (3), task templates (5), sections (5), task comments (4), task activity (2), daily stats (3)
+- `IStorage` -- the complete synchronous storage interface, including durable reminder lease/reconcile/claim/deliver/fail/diagnostic operations in addition to task and metadata groups
 
 **Key Dependencies:** None (pure types)
 **Used By:** Every service class in `src/core/`, `src/plugins/`, `src/ai/chat.ts`, `src/bootstrap.ts`, `src/bootstrap-web.ts`
@@ -386,6 +413,7 @@ Packaged Tauri startup treats schema migration as an immediate durability bounda
 - The same migration adds targeted indexes for task list/reminder hot paths, section lookups, comments, activity, chat sessions, tag reverse lookups, relation reverse lookups, and task-template project lookups.
 - `runWebMigrations()` imports the same migration, wraps migration statements in a transaction, and verifies full index/FK parity for sql.js databases rather than relying only on table/column presence.
 - Migration `0011_recurring_occurrence_identity` additively appends nullable `tasks.recurrence_source_id` and a partial unique index over non-null values. Existing rows remain byte-for-byte logical equivalents with `NULL` lineage; there is no backfill or task-table rebuild.
+- Migration `0012_durable_reminder_delivery` additively creates `reminder_occurrences` and the fixed-scope `reminder_delivery_lease`. It does not rewrite tasks or delete prior reminder values. Existing reminders are materialized deterministically by reconciliation/task mutation, so overdue reminders catch up after sleep/startup without a migration-time clock dependency. Node and sql.js migrators apply and verify the same tables/indexes.
 
 ### Migration backup location, retention, and rollback
 

@@ -66,13 +66,15 @@ function copyMigrationsThrough0009(): string {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-migrations-"));
   fs.mkdirSync(path.join(tempDir, "meta"), { recursive: true });
   for (const entry of fs.readdirSync(migrationsFolder)) {
-    if (entry.startsWith("0010_") || entry.startsWith("0011_")) continue;
+    if (entry.startsWith("0010_") || entry.startsWith("0011_") || entry.startsWith("0012_"))
+      continue;
     const source = path.join(migrationsFolder, entry);
     const dest = path.join(tempDir, entry);
     if (fs.statSync(source).isFile()) fs.copyFileSync(source, dest);
   }
   for (const entry of fs.readdirSync(path.join(migrationsFolder, "meta"))) {
-    if (entry.startsWith("0010_") || entry.startsWith("0011_")) continue;
+    if (entry.startsWith("0010_") || entry.startsWith("0011_") || entry.startsWith("0012_"))
+      continue;
     if (entry === "_journal.json") {
       const journal = JSON.parse(
         fs.readFileSync(path.join(migrationsFolder, "meta", entry), "utf-8"),
@@ -80,7 +82,8 @@ function copyMigrationsThrough0009(): string {
       journal.entries = journal.entries.filter(
         (migration) =>
           migration.tag !== "0010_equal_the_call" &&
-          migration.tag !== "0011_recurring_occurrence_identity",
+          migration.tag !== "0011_recurring_occurrence_identity" &&
+          migration.tag !== "0012_durable_reminder_delivery",
       );
       fs.writeFileSync(path.join(tempDir, "meta", entry), JSON.stringify(journal, null, 2));
       continue;
@@ -107,6 +110,15 @@ describe("SQLite migrations", () => {
       expect(indexExists(sqlite, "idx_task_relations_related_task_id")).toBe(true);
       expect(indexExists(sqlite, "idx_task_templates_project_id")).toBe(true);
       expect(indexExists(sqlite, "idx_tasks_recurrence_source_id")).toBe(true);
+      expect(indexExists(sqlite, "idx_reminder_occurrences_task_scheduled")).toBe(true);
+      expect(indexExists(sqlite, "idx_reminder_occurrences_due")).toBe(true);
+      expect(indexExists(sqlite, "idx_reminder_occurrences_claim_expiry")).toBe(true);
+      expect(indexExists(sqlite, "idx_reminder_occurrences_task_status")).toBe(true);
+      expect(
+        sqlite
+          .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")
+          .get("reminder_delivery_lease"),
+      ).toEqual({ name: "reminder_delivery_lease" });
       expect(
         sqlite.prepare("SELECT recurrence_source_id FROM tasks LIMIT 1").columns()[0]?.name,
       ).toBe("recurrence_source_id");

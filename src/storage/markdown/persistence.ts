@@ -3,9 +3,18 @@ import fs from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import YAML from "yaml";
+import { z } from "zod";
 import { parseTaskFile } from "../markdown-utils.js";
 import { StorageError } from "../../core/errors.js";
 import { isSafeIdSegment } from "../../utils/safe-id.js";
+import {
+  REMINDER_DELIVERY_CHANNEL_MAX_LENGTH,
+  REMINDER_ERROR_MAX_LENGTH,
+  REMINDER_OWNER_ID_MAX_LENGTH,
+  hasReminderControlCharacters,
+  normalizeReminderTimestamp,
+  reminderOccurrenceId,
+} from "../interface.js";
 import { assertSafeMarkdownId, legacyMetadataPath, safeMetadataPath } from "./path-safety.js";
 import {
   deleteMarkdownFile,
@@ -25,10 +34,92 @@ import type {
   DailyStatRow,
   TaskRelationRow,
   AiMemoryRow,
+  ReminderDeliveryLeaseRow,
+  ReminderOccurrenceRow,
   MarkdownFileCacheEntry,
   MarkdownIndexes,
   MarkdownRefreshMetrics,
 } from "./types.js";
+
+const CanonicalReminderTimestamp = z.string().refine((value) => {
+  try {
+    return normalizeReminderTimestamp(value) === value;
+  } catch {
+    return false;
+  }
+}, "Expected normalized UTC ISO milliseconds");
+
+const BoundedOwnerId = z
+  .string()
+  .min(1)
+  .max(REMINDER_OWNER_ID_MAX_LENGTH)
+  .refine((value) => !hasReminderControlCharacters(value));
+
+const ReminderOccurrenceDocument = z
+  .object({
+    id: z.string().min(1),
+    taskId: z.string().min(1),
+    scheduledAt: CanonicalReminderTimestamp,
+    status: z.enum(["pending", "claimed", "delivered", "cancelled"]),
+    claimOwner: BoundedOwnerId.nullable(),
+    claimExpiresAt: CanonicalReminderTimestamp.nullable(),
+    attempts: z.number().int().nonnegative(),
+    nextAttemptAt: CanonicalReminderTimestamp,
+    deliveredAt: CanonicalReminderTimestamp.nullable(),
+    deliveredChannel: z
+      .string()
+      .min(1)
+      .max(REMINDER_DELIVERY_CHANNEL_MAX_LENGTH)
+      .refine((value) => !hasReminderControlCharacters(value))
+      .nullable(),
+    lastError: z
+      .string()
+      .max(REMINDER_ERROR_MAX_LENGTH)
+      .refine((value) => !hasReminderControlCharacters(value))
+      .nullable(),
+    createdAt: CanonicalReminderTimestamp,
+    updatedAt: CanonicalReminderTimestamp,
+  })
+  .strict()
+  .superRefine((occurrence, context) => {
+    if (occurrence.id !== reminderOccurrenceId(occurrence.taskId, occurrence.scheduledAt)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, message: "Occurrence ID is not canonical" });
+    }
+    const claimed = occurrence.status === "claimed";
+    if (
+      claimed !== (occurrence.claimOwner !== null && occurrence.claimExpiresAt !== null) ||
+      (!claimed && (occurrence.claimOwner !== null || occurrence.claimExpiresAt !== null))
+    ) {
+      context.addIssue({ code: z.ZodIssueCode.custom, message: "Claim state is inconsistent" });
+    }
+    const delivered = occurrence.status === "delivered";
+    if (
+      delivered !== (occurrence.deliveredAt !== null && occurrence.deliveredChannel !== null) ||
+      (!delivered && (occurrence.deliveredAt !== null || occurrence.deliveredChannel !== null))
+    ) {
+      context.addIssue({ code: z.ZodIssueCode.custom, message: "Delivery state is inconsistent" });
+    }
+  });
+
+const ReminderLeaseDocument = z
+  .object({
+    scope: z.literal("global"),
+    ownerId: BoundedOwnerId,
+    expiresAt: CanonicalReminderTimestamp,
+    createdAt: CanonicalReminderTimestamp,
+    updatedAt: CanonicalReminderTimestamp,
+  })
+  .strict();
+
+const RemindersAggregateDocument = z
+  .object({
+    version: z.literal(1),
+    lease: ReminderLeaseDocument.nullable(),
+    occurrences: z.array(ReminderOccurrenceDocument),
+  })
+  .strict();
+
+type RemindersAggregate = z.infer<typeof RemindersAggregateDocument>;
 
 function sameFileGeneration(entry: MarkdownFileCacheEntry, stats: fs.Stats): boolean {
   return (
@@ -503,6 +594,30 @@ export function persistAiMemories(idx: MarkdownIndexes): void {
   }
 }
 
+export function persistReminders(idx: MarkdownIndexes): void {
+  const filePath = path.join(idx.basePath, "_reminders.yaml");
+  const occurrences = Array.from(idx.reminderOccurrenceIndex.values()).sort(
+    (left, right) =>
+      left.scheduledAt.localeCompare(right.scheduledAt) || left.id.localeCompare(right.id),
+  );
+  try {
+    if (!idx.reminderDeliveryLease && occurrences.length === 0) {
+      deleteMarkdownFile(idx, filePath);
+      return;
+    }
+    const document: RemindersAggregate = {
+      version: 1,
+      lease: idx.reminderDeliveryLease ? { ...idx.reminderDeliveryLease } : null,
+      occurrences: occurrences.map((occurrence) => ({ ...occurrence })),
+    };
+    // Validate our own write shape so storage bugs cannot publish an unreadable aggregate.
+    RemindersAggregateDocument.parse(document);
+    writeMarkdownFile(idx, filePath, YAML.stringify(document));
+  } catch (err) {
+    throw new StorageError(`write ${filePath}`, err instanceof Error ? err : undefined);
+  }
+}
+
 // ── Load helpers (read from disk into indexes) ──
 
 function assertUniqueLoadedValue(
@@ -837,6 +952,60 @@ export function loadTaskRelations(idx: MarkdownIndexes): void {
   if (Array.isArray(relations)) {
     idx.taskRelationList = (relations as TaskRelationRow[]).map((relation) => ({ ...relation }));
   }
+}
+
+export function loadReminders(idx: MarkdownIndexes): void {
+  const canonicalName = "_reminders.yaml";
+  const filePath = path.join(idx.basePath, canonicalName);
+  if (idx.caseInsensitivePaths && fs.existsSync(idx.basePath)) {
+    const occupants = fs
+      .readdirSync(idx.basePath)
+      .filter((name) => name.toLowerCase() === canonicalName.toLowerCase());
+    if (occupants.length > 1) {
+      throw new StorageError(
+        `Multiple case-fold-equivalent paths occupy reminder aggregate ${filePath}`,
+      );
+    }
+    if (occupants.length === 1 && occupants[0] !== canonicalName) {
+      throw new StorageError(
+        `Reminder aggregate canonical path ${filePath} is occupied by case-fold-equivalent path ${path.join(idx.basePath, occupants[0])}`,
+      );
+    }
+  }
+  if (!fs.existsSync(filePath)) return;
+
+  const document = loadCachedParsed(idx, filePath, "reminders", (content) => {
+    const parsed = RemindersAggregateDocument.safeParse(YAML.parse(content));
+    if (!parsed.success) {
+      throw new StorageError(
+        `Reminder aggregate ${filePath} failed validation: ${parsed.error.issues
+          .map((issue) => issue.message)
+          .join("; ")}`,
+      );
+    }
+    return parsed.data;
+  });
+  const occurrenceIds = new Set<string>();
+  const taskSchedules = new Set<string>();
+  for (const occurrence of document.occurrences) {
+    if (occurrenceIds.has(occurrence.id)) {
+      throw new StorageError(`Reminder occurrence "${occurrence.id}" is duplicated`);
+    }
+    const taskSchedule = `${occurrence.taskId}\u0000${occurrence.scheduledAt}`;
+    if (taskSchedules.has(taskSchedule)) {
+      throw new StorageError(
+        `Reminder occurrence for task "${occurrence.taskId}" at ${occurrence.scheduledAt} is duplicated`,
+      );
+    }
+    occurrenceIds.add(occurrence.id);
+    taskSchedules.add(taskSchedule);
+    idx.reminderOccurrenceIndex.set(occurrence.id, {
+      ...(occurrence as ReminderOccurrenceRow),
+    });
+  }
+  idx.reminderDeliveryLease = document.lease
+    ? ({ ...document.lease } as ReminderDeliveryLeaseRow)
+    : null;
 }
 
 export function validateLoadedIntegrity(idx: MarkdownIndexes): void {

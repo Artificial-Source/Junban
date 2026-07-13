@@ -42,6 +42,14 @@ function createLogger(): Logger {
   };
 }
 
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((resolvePromise) => {
+    resolve = resolvePromise;
+  });
+  return { promise, resolve };
+}
+
 afterEach(() => {
   vi.useRealTimers();
 });
@@ -136,7 +144,7 @@ describe("server process lifecycle", () => {
     expect(processTarget.listenerCount("unhandledRejection")).toBe(0);
   });
 
-  it("bounds request drain separately, continues runtime disposal, and logs the failed phase", async () => {
+  it("bounds request drain, skips runtime disposal, and logs forced termination", async () => {
     vi.useFakeTimers();
     const processTarget = new FakeProcessTarget();
     const logger = createLogger();
@@ -152,11 +160,75 @@ describe("server process lifecycle", () => {
     await vi.advanceTimersByTimeAsync(REQUEST_DRAIN_TIMEOUT_MS);
     await shutdown;
 
-    expect(disposeRuntime).toHaveBeenCalledTimes(1);
+    expect(disposeRuntime).not.toHaveBeenCalled();
     expect(processTarget.exit).toHaveBeenCalledWith(1);
     expect(logger.error).toHaveBeenCalledWith(
       expect.stringContaining("request-drain timed out"),
       expect.objectContaining({ phase: "request-drain", timeoutMs: REQUEST_DRAIN_TIMEOUT_MS }),
     );
+    expect(logger.error).toHaveBeenCalledWith(
+      "Request drain was not confirmed; forcing termination without disposing the shared runtime",
+      expect.objectContaining({ phase: "request-drain" }),
+    );
+  });
+
+  it("keeps plugin and event services alive while a slow active handler outlives drain", async () => {
+    vi.useFakeTimers();
+    const processTarget = new FakeProcessTarget();
+    const logger = createLogger();
+    const handlerGate = deferred<void>();
+    const preparePlugins = vi.fn(async () => undefined);
+    const disposePlugins = vi.fn(async () => undefined);
+    const clearEvents = vi.fn();
+    const runtime = createServerRuntime({
+      pluginLoader: { prepareShutdown: preparePlugins, dispose: disposePlugins },
+      eventBus: { clear: clearEvents },
+    } as unknown as AppServices);
+
+    let activeRequests = 0;
+    let drained: ((error?: Error) => void) | undefined;
+    const server = {
+      close: vi.fn((callback: (error?: Error) => void) => {
+        if (activeRequests === 0) callback();
+        else drained = callback;
+      }),
+    };
+    const serviceProbe = (): boolean =>
+      preparePlugins.mock.calls.length === 0 && clearEvents.mock.calls.length === 0;
+    const slowHandler = (async () => {
+      activeRequests += 1;
+      const servicesAvailableAtStart = serviceProbe();
+      await handlerGate.promise;
+      const servicesAvailableBeforeDrain = serviceProbe();
+      activeRequests -= 1;
+      drained?.();
+      return { servicesAvailableAtStart, servicesAvailableBeforeDrain };
+    })();
+
+    const lifecycle = createServerProcessLifecycle({
+      server,
+      disposeRuntime: runtime.dispose,
+      logger,
+      processTarget,
+    });
+    const shutdown = lifecycle.shutdown("SIGTERM");
+
+    await vi.advanceTimersByTimeAsync(REQUEST_DRAIN_TIMEOUT_MS);
+    await shutdown;
+
+    expect(activeRequests).toBe(1);
+    expect(preparePlugins).not.toHaveBeenCalled();
+    expect(disposePlugins).not.toHaveBeenCalled();
+    expect(clearEvents).not.toHaveBeenCalled();
+    expect(processTarget.exit).toHaveBeenCalledWith(1);
+
+    handlerGate.resolve();
+    await expect(slowHandler).resolves.toEqual({
+      servicesAvailableAtStart: true,
+      servicesAvailableBeforeDrain: true,
+    });
+    expect(activeRequests).toBe(0);
+    expect(preparePlugins).not.toHaveBeenCalled();
+    expect(clearEvents).not.toHaveBeenCalled();
   });
 });

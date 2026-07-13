@@ -178,8 +178,8 @@ The standalone backend is built on Hono with an explicit application/process bou
 
 - `src/server-app.ts` is the testable composition root. `createServerApplication()` receives parsed `Env` and a borrowed `AppServices` graph, creates isolated middleware state, mounts `src/api/` routes, serves optional frontend assets, and exposes idempotent app-local disposal. `createServerApp()` is the fetch-app convenience factory and retains the same `dispose()` handle on its returned Hono app. Neither factory unloads plugins or clears the shared event bus.
 - `src/server-runtime.ts` creates the explicit owned runtime handle around a bootstrapped service graph. Only the bootstrap/process owner retains and disposes this handle; its idempotent disposal permanently stops the plugin loader and then clears runtime event listeners.
-- `src/server-lifecycle.ts` owns independently removable process handlers and joins repeated signals behind one shutdown. It bounds request drain and runtime disposal as separate phases and keeps a final deadline beyond both phase budgets.
-- `src/server.ts` is the executable only. It loads and validates environment configuration before bootstrap, retains the owned runtime, loads plugins, listens, owns stdout/startup diagnostics and process handlers, and closes the listener before disposing the runtime during graceful shutdown.
+- `src/server-lifecycle.ts` owns independently removable process handlers and joins repeated signals behind one shutdown. It bounds request drain and runtime disposal as separate phases, permits disposal only after drain is confirmed, and keeps a final deadline beyond both phase budgets. A drain timeout forces a failure exit without tearing down shared services that active handlers may still hold.
+- `src/server.ts` is the executable only. It loads and validates environment configuration before bootstrap, retains the owned runtime, loads plugins, listens, owns stdout/startup diagnostics and process handlers, and closes the listener before disposing the runtime during a confirmed graceful shutdown.
 
 The application composition is responsible for:
 

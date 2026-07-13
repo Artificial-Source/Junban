@@ -49,11 +49,10 @@ async function prepareRendererShutdown(action: ApplicationShutdownAction): Promi
 
 async function cancelRendererShutdownPreparation(): Promise<void> {
   const runtime = preparedDirectRuntime;
-  try {
-    await runtime?.cancelShutdownPreparation();
-  } finally {
-    preparedDirectRuntime = null;
-  }
+  await runtime?.cancelShutdownPreparation();
+  // Retain the runtime after a failed restoration so the next cancellation
+  // attempt can retry the same active-plugin snapshot.
+  if (preparedDirectRuntime === runtime) preparedDirectRuntime = null;
 }
 
 function getShellLifecycle(): ApplicationLifecycleOwner {

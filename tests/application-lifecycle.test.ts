@@ -196,6 +196,31 @@ describe("application lifecycle persistence owner", () => {
     expect(() => lifecycle.reserveMutation()).not.toThrow();
   });
 
+  it("remains quiesced after failed restoration and resumes only after a retry succeeds", async () => {
+    const cancelPreparation = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new Error("restoration failed"))
+      .mockResolvedValue(undefined);
+    const lifecycle = createApplicationLifecycle({
+      write: vi.fn(async () => undefined),
+      tauri: true,
+      listenForNativeShutdown: vi.fn(async () => () => undefined),
+      completeNativeShutdown: vi.fn(async () => {
+        throw new Error("native command failed");
+      }),
+      cancelShutdownPreparation: cancelPreparation,
+      cancelNativeShutdown: vi.fn(async () => undefined),
+    });
+    await lifecycle.start();
+
+    await expect(lifecycle.requestShutdown("quit")).rejects.toThrow("partially restored");
+    expect(() => lifecycle.reserveMutation()).toThrow("shutting down");
+
+    await expect(lifecycle.requestShutdown("quit")).rejects.toThrow("native command failed");
+    expect(cancelPreparation).toHaveBeenCalledTimes(2);
+    expect(() => lifecycle.reserveMutation()).not.toThrow();
+  });
+
   it("times out a hung flush and cancels the native shutdown", async () => {
     const cancel = vi.fn(async () => undefined);
     const lifecycle = createApplicationLifecycle({

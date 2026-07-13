@@ -5,6 +5,17 @@ import { NotFoundError, ValidationError } from "../core/errors.js";
 
 const logger = createLogger("plugin-settings");
 
+export interface PluginSettingsMutationWriter {
+  setStorageValue(pluginId: string, settingId: string, value: unknown): Promise<void>;
+  setSetting(
+    pluginId: string,
+    settingId: string,
+    value: unknown,
+    definitions: SettingDefinition[],
+  ): Promise<void>;
+  delete(pluginId: string, settingId: string): Promise<void>;
+}
+
 /**
  * Per-plugin settings manager.
  * Stores settings in the database, keyed by plugin ID.
@@ -13,10 +24,42 @@ const logger = createLogger("plugin-settings");
 export class PluginSettingsManager {
   private cache: Map<string, Record<string, unknown>> = new Map();
 
-  constructor(
-    private queries: IStorage,
-    private cleanupQueries: IStorage = queries,
-  ) {}
+  constructor(private queries: IStorage) {}
+
+  /**
+   * Compose host-only writers without publishing their quiescence-bypassing
+   * storage handles on the manager exposed through WebAppServices.
+   */
+  static createWithLifecycleWriters(
+    queries: IStorage,
+    cleanupQueries: IStorage,
+    reactivationQueries: IStorage,
+  ): {
+    manager: PluginSettingsManager;
+    cleanupWriter: PluginSettingsMutationWriter;
+    reactivationWriter: PluginSettingsMutationWriter;
+  } {
+    const manager = new PluginSettingsManager(queries);
+    return {
+      manager,
+      cleanupWriter: manager.createMutationWriter(cleanupQueries),
+      reactivationWriter: manager.createMutationWriter(reactivationQueries),
+    };
+  }
+
+  private createMutationWriter(queries: IStorage): PluginSettingsMutationWriter {
+    return {
+      setStorageValue: async (pluginId, settingId, value) => {
+        this.writeValue(pluginId, settingId, value, queries);
+      },
+      setSetting: async (pluginId, settingId, value, definitions) => {
+        this.setSettingValue(pluginId, settingId, value, definitions, queries);
+      },
+      delete: async (pluginId, settingId) => {
+        this.deleteValue(pluginId, settingId, queries);
+      },
+    };
+  }
 
   /** Get a setting value for a plugin, falling back to the manifest default. */
   get<T>(pluginId: string, settingId: string, definitions: SettingDefinition[]): T {
@@ -50,15 +93,6 @@ export class PluginSettingsManager {
     this.writeValue(pluginId, settingId, value, this.queries);
   }
 
-  /** Host-only unload capability; never exposed as a general plugin API. */
-  async setStorageValueForCleanup(
-    pluginId: string,
-    settingId: string,
-    value: unknown,
-  ): Promise<void> {
-    this.writeValue(pluginId, settingId, value, this.cleanupQueries);
-  }
-
   private writeValue(
     pluginId: string,
     settingId: string,
@@ -66,10 +100,11 @@ export class PluginSettingsManager {
     queries: IStorage,
   ): void {
     logger.debug("Saving plugin setting", { pluginId, settingId });
-    const stored = this.cache.get(pluginId) ?? {};
-    stored[settingId] = value;
+    const stored = { ...(this.cache.get(pluginId) ?? {}), [settingId]: value };
+    // Reserve/persist before publishing the cache mutation so quiescence
+    // rejection leaves both durable and in-memory plugin state unchanged.
+    queries.savePluginSettings(pluginId, JSON.stringify(stored));
     this.cache.set(pluginId, stored);
-    this.persist(pluginId, queries);
   }
 
   /**
@@ -82,25 +117,16 @@ export class PluginSettingsManager {
     value: unknown,
     definitions: SettingDefinition[],
   ): Promise<void> {
-    const definition = definitions.find((d) => d.id === settingId);
-    if (!definition) {
-      throw new ValidationError(
-        `Invalid setting key "${settingId}" for plugin "${pluginId}". ` +
-          "Only manifest-defined settings can be updated.",
-      );
-    }
-
-    this.assertSettingValue(pluginId, definition, value);
-    this.writeValue(pluginId, settingId, value, this.queries);
+    this.setSettingValue(pluginId, settingId, value, definitions, this.queries);
   }
 
-  /** Host-only manifest setting write used by the unload capability. */
-  async setSettingForCleanup(
+  private setSettingValue(
     pluginId: string,
     settingId: string,
     value: unknown,
     definitions: SettingDefinition[],
-  ): Promise<void> {
+    queries: IStorage,
+  ): void {
     const definition = definitions.find((candidate) => candidate.id === settingId);
     if (!definition) {
       throw new ValidationError(
@@ -109,7 +135,7 @@ export class PluginSettingsManager {
       );
     }
     this.assertSettingValue(pluginId, definition, value);
-    this.writeValue(pluginId, settingId, value, this.cleanupQueries);
+    this.writeValue(pluginId, settingId, value, queries);
   }
 
   /** Delete a setting value for a plugin. */
@@ -117,17 +143,14 @@ export class PluginSettingsManager {
     this.deleteValue(pluginId, settingId, this.queries);
   }
 
-  /** Host-only delete used by the unload capability. */
-  async deleteForCleanup(pluginId: string, settingId: string): Promise<void> {
-    this.deleteValue(pluginId, settingId, this.cleanupQueries);
-  }
-
   private deleteValue(pluginId: string, settingId: string, queries: IStorage): void {
-    const stored = this.cache.get(pluginId);
-    if (stored) {
-      delete stored[settingId];
-      this.persist(pluginId, queries);
-    }
+    const current = this.cache.get(pluginId);
+    if (!current) return;
+
+    const stored = { ...current };
+    delete stored[settingId];
+    queries.savePluginSettings(pluginId, JSON.stringify(stored));
+    this.cache.set(pluginId, stored);
   }
 
   /** Get all setting keys for a plugin. */

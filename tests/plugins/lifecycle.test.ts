@@ -536,7 +536,7 @@ describe("PluginLoader — coordinated transitions", () => {
     expect(loader.getLifecycleState(pluginId)).toBe("disposed");
   });
 
-  it("reports partial cancellation reloads while restoring transition acceptance", async () => {
+  it("stays quiesced after a partial cancellation reload and retries the snapshot", async () => {
     let badLoads = 0;
     class GoodPlugin extends Plugin {
       async onLoad(): Promise<void> {}
@@ -545,7 +545,7 @@ describe("PluginLoader — coordinated transitions", () => {
     class BadReloadPlugin extends Plugin {
       async onLoad(): Promise<void> {
         badLoads += 1;
-        if (badLoads > 1) throw new Error("reload failed");
+        if (badLoads === 2) throw new Error("reload failed once");
       }
       async onUnload(): Promise<void> {}
     }
@@ -579,6 +579,12 @@ describe("PluginLoader — coordinated transitions", () => {
 
     expect(loader.get(pluginId)?.enabled).toBe(true);
     expect(loader.get(badPluginId)?.enabled).toBe(false);
+    await expect(loader.load(pluginId)).rejects.toThrow("preparing to shut down");
+
+    await expect(loader.cancelShutdownPreparation()).resolves.toBeUndefined();
+    expect(loader.get(pluginId)?.enabled).toBe(true);
+    expect(loader.get(badPluginId)?.enabled).toBe(true);
+    expect(badLoads).toBe(3);
     await expect(loader.load(pluginId)).resolves.toBeUndefined();
   });
 

@@ -84,6 +84,7 @@ export class PluginLoader {
   private preparationActivePluginIds: string[] | null = null;
   private preparationPending: Promise<void> | null = null;
   private cancellationPending: Promise<void> | null = null;
+  private restorationRequired = false;
   private disposePending: Promise<void> | null = null;
   private disposing = false;
   private disposed = false;
@@ -623,6 +624,7 @@ export class PluginLoader {
 
         // A revoke/unload request may have arrived while onLoad was awaiting.
         this.assertRuntimeCurrent(pluginId, runtimeGeneration);
+        apiLifecycle.completeLoad();
 
         // Wire EventBus listeners to plugin task lifecycle hooks
         this.registerTaskHooks(pluginId, instance, effectivePermissions);
@@ -1003,17 +1005,26 @@ export class PluginLoader {
    */
   prepareShutdown(): Promise<void> {
     if (this.preparationPending) return this.preparationPending;
-    if (this.prepared || this.disposed) return Promise.resolve();
+    if (this.disposed) return Promise.resolve();
     if (this.cancellationPending) {
       return this.cancellationPending.then(() => this.prepareShutdown());
     }
+    if (this.prepared) return Promise.resolve();
+    if (this.restorationRequired) {
+      return Promise.reject(
+        new Error(
+          "Shutdown cancellation restoration is incomplete; retry cancellation before shutdown",
+        ),
+      );
+    }
 
     this.preparing = true;
+    this.restorationRequired = false;
     this.preparationActivePluginIds = Array.from(this.plugins)
       .filter(([, loaded]) => loaded.enabled)
       .map(([pluginId]) => pluginId);
     for (const pluginId of this.plugins.keys()) this.invalidateRuntime(pluginId);
-    this.preparationPending = (async () => {
+    const preparation = (async () => {
       const unloadResults = await Promise.allSettled(
         this.preparationActivePluginIds!.map((pluginId) => this.coordinateUnload(pluginId)),
       );
@@ -1025,7 +1036,11 @@ export class PluginLoader {
         throw new AggregateError(unloadErrors, "Plugin shutdown preparation failed");
       }
       this.prepared = true;
-    })().finally(() => {
+    })().catch((error: unknown) => {
+      this.restorationRequired = true;
+      throw error;
+    });
+    this.preparationPending = preparation.finally(() => {
       this.preparationPending = null;
     });
     return this.preparationPending;
@@ -1039,7 +1054,7 @@ export class PluginLoader {
 
     const activePluginIds = [...(this.preparationActivePluginIds ?? [])];
     const preparation = this.preparationPending;
-    this.cancellationPending = (async () => {
+    const cancellation = (async () => {
       await preparation?.catch(() => undefined);
       const reloadResults = await Promise.allSettled(
         activePluginIds.map(async (pluginId) => {
@@ -1055,15 +1070,19 @@ export class PluginLoader {
         result.status === "rejected" ? [result.reason] : [],
       );
       if (reloadErrors.length > 0) {
+        this.restorationRequired = true;
         throw new AggregateError(
           reloadErrors,
           "Shutdown cancellation only partially restored active plugins",
         );
       }
-    })().finally(() => {
+
+      this.restorationRequired = false;
       this.preparing = false;
       this.prepared = false;
       this.preparationActivePluginIds = null;
+    })();
+    this.cancellationPending = cancellation.finally(() => {
       this.cancellationPending = null;
     });
     return this.cancellationPending;

@@ -16,7 +16,10 @@ import type { ProjectService } from "../core/projects.js";
 import type { TagService } from "../core/tags.js";
 import type { TaskFilter } from "../core/filters.js";
 import type { EventBus, EventName, EventCallback } from "../core/event-bus.js";
-import type { PluginSettingsManager } from "./settings.js";
+import type {
+  PluginSettingsManager,
+  PluginSettingsMutationWriter,
+} from "./settings.js";
 import type { CommandRegistry } from "./command-registry.js";
 import type { UIRegistry, ViewSlot, ViewContentType, PluginComponent } from "./ui-registry.js";
 import type { LLMProviderRegistry } from "../ai/provider/registry.js";
@@ -34,10 +37,15 @@ export const PLUGIN_API_STABILITY = "stable" as const;
 export interface PluginAPILifecycleGuard {
   assertActive(): void;
   runCleanup<T>(operation: () => T): T;
-  runCleanupWrite<T>(operation: () => T, cleanupOperation: () => T): T;
+  runLifecycleWrite<T>(
+    operation: () => T,
+    cleanupOperation: () => T,
+    reactivationOperation: () => T,
+  ): T;
 }
 
 export interface PluginAPILifecycleController extends PluginAPILifecycleGuard {
+  completeLoad(): void;
   beginUnload(): void;
   invalidate(): void;
 }
@@ -48,27 +56,41 @@ export interface PluginAPILifecycleController extends PluginAPILifecycleGuard {
  */
 export function createPluginAPILifecycleController(options?: {
   assertActive?: () => void;
+  reactivating?: boolean;
 }): PluginAPILifecycleController {
-  let phase: "active" | "unloading" | "invalid" = "active";
+  let phase: "reactivating" | "active" | "unloading" | "invalid" = options?.reactivating
+    ? "reactivating"
+    : "active";
   const lifecycleError = () => new Error("Plugin lifecycle activation is no longer current");
 
   return {
     assertActive: () => {
-      if (phase !== "active") throw lifecycleError();
+      if (phase !== "active" && phase !== "reactivating") throw lifecycleError();
       options?.assertActive?.();
     },
     runCleanup: <T>(operation: () => T): T => {
       if (phase === "invalid") throw lifecycleError();
-      if (phase === "active") options?.assertActive?.();
+      if (phase === "active" || phase === "reactivating") options?.assertActive?.();
       return operation();
     },
-    runCleanupWrite: <T>(operation: () => T, cleanupOperation: () => T): T => {
+    runLifecycleWrite: <T>(
+      operation: () => T,
+      cleanupOperation: () => T,
+      reactivationOperation: () => T,
+    ): T => {
       if (phase === "invalid") throw lifecycleError();
       if (phase === "active") {
         options?.assertActive?.();
         return operation();
       }
+      if (phase === "reactivating") {
+        options?.assertActive?.();
+        return reactivationOperation();
+      }
       return cleanupOperation();
+    },
+    completeLoad: () => {
+      if (phase === "reactivating") phase = "active";
     },
     beginUnload: () => {
       phase = "unloading";
@@ -87,6 +109,10 @@ export interface PluginAPIOptions {
   tagService: TagService;
   eventBus: EventBus;
   settingsManager: PluginSettingsManager;
+  /** Host-owned settings writer available only during onUnload. */
+  cleanupSettingsWriter?: PluginSettingsMutationWriter;
+  /** Host-owned settings writer available only during restored onLoad. */
+  reactivationSettingsWriter?: PluginSettingsMutationWriter;
   commandRegistry: CommandRegistry;
   uiRegistry: UIRegistry;
   settingDefinitions: SettingDefinition[];
@@ -124,11 +150,16 @@ function denied(pluginId: string, permission: Permission, method: string): (...a
   };
 }
 
+interface PluginLifecycleWriteOperations {
+  cleanup: CallableFunction;
+  reactivation: CallableFunction;
+}
+
 function lifecycleGuardedAPI<T extends object>(
   target: T,
   lifecycle: PluginAPILifecycleGuard,
   cleanupSafe: ReadonlySet<object>,
-  cleanupWrites: ReadonlyMap<CallableFunction, CallableFunction>,
+  lifecycleWrites: ReadonlyMap<CallableFunction, PluginLifecycleWriteOperations>,
   cache = new WeakMap<object, object>(),
 ): T {
   const cached = cache.get(target);
@@ -143,11 +174,12 @@ function lifecycleGuardedAPI<T extends object>(
         if (cleanupSafe.has(value)) {
           return lifecycle.runCleanup(() => Reflect.apply(value, target, args));
         }
-        const cleanupWrite = cleanupWrites.get(value);
-        if (cleanupWrite) {
-          return lifecycle.runCleanupWrite(
+        const lifecycleWrite = lifecycleWrites.get(value);
+        if (lifecycleWrite) {
+          return lifecycle.runLifecycleWrite(
             () => Reflect.apply(value, target, args),
-            () => Reflect.apply(cleanupWrite, target, args),
+            () => Reflect.apply(lifecycleWrite.cleanup, target, args),
+            () => Reflect.apply(lifecycleWrite.reactivation, target, args),
           );
         }
         lifecycle.assertActive();
@@ -158,7 +190,7 @@ function lifecycleGuardedAPI<T extends object>(
         value,
         lifecycle,
         cleanupSafe,
-        cleanupWrites,
+        lifecycleWrites,
         cache,
       );
     } else {
@@ -204,6 +236,8 @@ export function createPluginAPI(options: PluginAPIOptions) {
     tagService,
     eventBus,
     settingsManager,
+    cleanupSettingsWriter = settingsManager,
+    reactivationSettingsWriter = settingsManager,
     commandRegistry,
     uiRegistry,
     settingDefinitions,
@@ -553,28 +587,34 @@ export function createPluginAPI(options: PluginAPIOptions) {
   };
 
   const cleanupSafe = new Set<object>([api.events.off]);
-  const cleanupWrites = new Map<CallableFunction, CallableFunction>([
+  const lifecycleWrites = new Map<CallableFunction, PluginLifecycleWriteOperations>([
     [
       api.storage.set,
-      (key: string, value: unknown): Promise<void> =>
-        typeof settingsManager.setStorageValueForCleanup === "function"
-          ? settingsManager.setStorageValueForCleanup(pluginId, key, value)
-          : settingsManager.setStorageValue(pluginId, key, value),
+      {
+        cleanup: (key: string, value: unknown): Promise<void> =>
+          cleanupSettingsWriter.setStorageValue(pluginId, key, value),
+        reactivation: (key: string, value: unknown): Promise<void> =>
+          reactivationSettingsWriter.setStorageValue(pluginId, key, value),
+      },
     ],
     [
       api.storage.delete,
-      (key: string): Promise<void> =>
-        typeof settingsManager.deleteForCleanup === "function"
-          ? settingsManager.deleteForCleanup(pluginId, key)
-          : settingsManager.delete(pluginId, key),
+      {
+        cleanup: (key: string): Promise<void> =>
+          cleanupSettingsWriter.delete(pluginId, key),
+        reactivation: (key: string): Promise<void> =>
+          reactivationSettingsWriter.delete(pluginId, key),
+      },
     ],
     [
       api.settings.set,
-      (key: string, value: unknown): Promise<void> =>
-        typeof settingsManager.setSettingForCleanup === "function"
-          ? settingsManager.setSettingForCleanup(pluginId, key, value, settingDefinitions)
-          : settingsManager.setSetting(pluginId, key, value, settingDefinitions),
+      {
+        cleanup: (key: string, value: unknown): Promise<void> =>
+          cleanupSettingsWriter.setSetting(pluginId, key, value, settingDefinitions),
+        reactivation: (key: string, value: unknown): Promise<void> =>
+          reactivationSettingsWriter.setSetting(pluginId, key, value, settingDefinitions),
+      },
     ],
   ]);
-  return lifecycleGuardedAPI(api, lifecycle, cleanupSafe, cleanupWrites);
+  return lifecycleGuardedAPI(api, lifecycle, cleanupSafe, lifecycleWrites);
 }

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://raw.githubusercontent.com/tauri-apps/tauri/dev/crates/tauri-utils/schema/capability.json",
+  "identifier": "native-main",
+  "description": "Main-window-only shutdown handshake and fixed Junban database durability operations",
+  "windows": ["main"],
+  "permissions": [
+    "allow-complete-shutdown",
+    "allow-cancel-shutdown",
+    "allow-renderer-ready-for-shutdown",
+    "allow-durable-ensure-database-directory",
+    "allow-durable-write-database-temp",
+    "allow-durable-write-save-marker-temp",
+    "allow-durable-write-migration-backup-temp",
+    "allow-durable-rename-database-artifact",
+    "allow-durable-remove-database-artifact"
+  ]
+}

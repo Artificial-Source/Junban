@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-renderer-ready-for-shutdown"
+description = "Enables the renderer_ready_for_shutdown command without any pre-configured scope."
+commands.allow = ["renderer_ready_for_shutdown"]
+
+[[permission]]
+identifier = "deny-renderer-ready-for-shutdown"
+description = "Denies the renderer_ready_for_shutdown command without any pre-configured scope."
+commands.deny = ["renderer_ready_for_shutdown"]

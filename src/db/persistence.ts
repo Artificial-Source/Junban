@@ -7,6 +7,7 @@ import {
   rename,
   BaseDirectory,
 } from "@tauri-apps/plugin-fs";
+import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "../utils/tauri.js";
 import { recordDiagnostic } from "../utils/diagnostics.js";
 import { createLogger } from "../utils/logger.js";
@@ -29,6 +30,170 @@ export const WEB_MIGRATION_BACKUP_DIRECTORY = `${DB_DIR}/backups`;
 export const WEB_MIGRATION_BACKUP_PATH = `${WEB_MIGRATION_BACKUP_DIRECTORY}/${DB_FILE}.pre-migration.db`;
 const WEB_MIGRATION_BACKUP_TEMP_PATH = `${WEB_MIGRATION_BACKUP_PATH}.tmp`;
 const WEB_MIGRATION_BACKUP_PREVIOUS_PATH = `${WEB_MIGRATION_BACKUP_PATH}.previous`;
+
+type DurableDatabaseDirectory = "database" | "migrationBackups";
+type WritableDatabaseArtifact = "databaseTemp" | "saveMarkerTemp" | "migrationBackupTemp";
+type RemovableDatabaseArtifact =
+  | "databaseTemp"
+  | "databaseBackup"
+  | "saveMarker"
+  | "saveMarkerTemp"
+  | "migrationBackupTemp"
+  | "migrationBackupPrevious";
+type DatabaseRenameOperation =
+  | "saveMarkerTempToMarker"
+  | "databaseToBackup"
+  | "databaseTempToDatabase"
+  | "databaseBackupToDatabase"
+  | "databaseToCorrupt"
+  | "migrationBackupToPrevious"
+  | "migrationBackupTempToBackup"
+  | "migrationBackupPreviousToBackup";
+
+interface NamespaceMutationOutcome {
+  applied: boolean;
+  durable: boolean;
+  error: string | null;
+}
+
+const writableArtifactPaths: Record<WritableDatabaseArtifact, string> = {
+  databaseTemp: DB_TEMP_PATH,
+  saveMarkerTemp: WEB_SAVE_MARKER_TEMP_PATH,
+  migrationBackupTemp: WEB_MIGRATION_BACKUP_TEMP_PATH,
+};
+
+const removableArtifactPaths: Record<RemovableDatabaseArtifact, string> = {
+  databaseTemp: DB_TEMP_PATH,
+  databaseBackup: DB_BACKUP_PATH,
+  saveMarker: WEB_SAVE_MARKER_PATH,
+  saveMarkerTemp: WEB_SAVE_MARKER_TEMP_PATH,
+  migrationBackupTemp: WEB_MIGRATION_BACKUP_TEMP_PATH,
+  migrationBackupPrevious: WEB_MIGRATION_BACKUP_PREVIOUS_PATH,
+};
+
+const renameOperationPaths: Record<DatabaseRenameOperation, readonly [string, string]> = {
+  saveMarkerTempToMarker: [WEB_SAVE_MARKER_TEMP_PATH, WEB_SAVE_MARKER_PATH],
+  databaseToBackup: [DB_PATH, DB_BACKUP_PATH],
+  databaseTempToDatabase: [DB_TEMP_PATH, DB_PATH],
+  databaseBackupToDatabase: [DB_BACKUP_PATH, DB_PATH],
+  databaseToCorrupt: [DB_PATH, DB_CORRUPT_PATH],
+  migrationBackupToPrevious: [WEB_MIGRATION_BACKUP_PATH, WEB_MIGRATION_BACKUP_PREVIOUS_PATH],
+  migrationBackupTempToBackup: [WEB_MIGRATION_BACKUP_TEMP_PATH, WEB_MIGRATION_BACKUP_PATH],
+  migrationBackupPreviousToBackup: [WEB_MIGRATION_BACKUP_PREVIOUS_PATH, WEB_MIGRATION_BACKUP_PATH],
+};
+
+const nativeWriteCommands: Record<WritableDatabaseArtifact, string> = {
+  databaseTemp: "durable_write_database_temp",
+  saveMarkerTemp: "durable_write_save_marker_temp",
+  migrationBackupTemp: "durable_write_migration_backup_temp",
+};
+
+class NamespaceMutationError extends Error {
+  constructor(
+    message: string,
+    readonly applied: boolean,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+    this.name = "NamespaceMutationError";
+  }
+}
+
+function isNamespaceMutationOutcome(value: unknown): value is NamespaceMutationOutcome {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as Partial<NamespaceMutationOutcome>;
+  return (
+    typeof candidate.applied === "boolean" &&
+    typeof candidate.durable === "boolean" &&
+    (typeof candidate.error === "string" || candidate.error === null)
+  );
+}
+
+async function ensureDatabaseDirectory(directory: DurableDatabaseDirectory): Promise<void> {
+  if (isTauri()) {
+    await invoke("durable_ensure_database_directory", { directory });
+    return;
+  }
+  await mkdir(directory === "database" ? DB_DIR : WEB_MIGRATION_BACKUP_DIRECTORY, {
+    baseDir: BaseDirectory.AppData,
+    recursive: true,
+  });
+}
+
+async function writeDatabaseArtifact(
+  artifact: WritableDatabaseArtifact,
+  data: Uint8Array,
+): Promise<void> {
+  if (isTauri()) {
+    // Raw IPC avoids serializing a whole sql.js image as a JSON number array.
+    await invoke(nativeWriteCommands[artifact], data);
+    return;
+  }
+  await writeFile(writableArtifactPaths[artifact], data, { baseDir: BaseDirectory.AppData });
+}
+
+async function renameDatabaseArtifact(operation: DatabaseRenameOperation): Promise<void> {
+  if (isTauri()) {
+    let outcome: unknown;
+    try {
+      outcome = await invoke<NamespaceMutationOutcome>("durable_rename_database_artifact", {
+        operation,
+      });
+    } catch (cause) {
+      // A lost IPC response cannot prove whether the native operation ran.
+      throw new NamespaceMutationError(String(cause), true, { cause });
+    }
+    if (!isNamespaceMutationOutcome(outcome)) {
+      throw new NamespaceMutationError("Native database rename returned an invalid outcome", true);
+    }
+    if (!outcome.durable) {
+      throw new NamespaceMutationError(
+        outcome.error ?? "Native database rename did not reach stable storage",
+        outcome.applied,
+      );
+    }
+    return;
+  }
+
+  const [source, destination] = renameOperationPaths[operation];
+  try {
+    await rename(source, destination, {
+      oldPathBaseDir: BaseDirectory.AppData,
+      newPathBaseDir: BaseDirectory.AppData,
+    });
+  } catch (cause) {
+    throw new NamespaceMutationError(String(cause), false, { cause });
+  }
+}
+
+async function removeDatabaseArtifact(artifact: RemovableDatabaseArtifact): Promise<void> {
+  if (isTauri()) {
+    let outcome: unknown;
+    try {
+      outcome = await invoke<NamespaceMutationOutcome>("durable_remove_database_artifact", {
+        artifact,
+      });
+    } catch (cause) {
+      throw new NamespaceMutationError(String(cause), true, { cause });
+    }
+    if (!isNamespaceMutationOutcome(outcome)) {
+      throw new NamespaceMutationError("Native database removal returned an invalid outcome", true);
+    }
+    if (!outcome.durable) {
+      throw new NamespaceMutationError(
+        outcome.error ?? "Native database removal did not reach stable storage",
+        outcome.applied,
+      );
+    }
+    return;
+  }
+
+  try {
+    await remove(removableArtifactPaths[artifact], { baseDir: BaseDirectory.AppData });
+  } catch (cause) {
+    throw new NamespaceMutationError(String(cause), false, { cause });
+  }
+}
 
 interface WebSaveMarker {
   version: 1;
@@ -65,16 +230,11 @@ async function writeWebSaveMarker(marker: WebSaveMarker): Promise<void> {
       `An interrupted sql.js save marker remains at "${WEB_SAVE_MARKER_PATH}"; restart Junban so recovery can complete before writing again`,
     );
   }
-  await remove(WEB_SAVE_MARKER_TEMP_PATH, { baseDir: BaseDirectory.AppData }).catch(
-    () => undefined,
-  );
-  await writeFile(WEB_SAVE_MARKER_TEMP_PATH, new TextEncoder().encode(JSON.stringify(marker)), {
-    baseDir: BaseDirectory.AppData,
-  });
-  await rename(WEB_SAVE_MARKER_TEMP_PATH, WEB_SAVE_MARKER_PATH, {
-    oldPathBaseDir: BaseDirectory.AppData,
-    newPathBaseDir: BaseDirectory.AppData,
-  });
+  if (await appDataExists(WEB_SAVE_MARKER_TEMP_PATH)) {
+    await removeDatabaseArtifact("saveMarkerTemp");
+  }
+  await writeDatabaseArtifact("saveMarkerTemp", new TextEncoder().encode(JSON.stringify(marker)));
+  await renameDatabaseArtifact("saveMarkerTempToMarker");
 }
 
 async function readWebSaveMarker(): Promise<WebSaveMarker | null> {
@@ -132,7 +292,7 @@ async function readValidCandidate(pathName: string): Promise<Uint8Array | null> 
 }
 
 async function clearWebSaveMarker(): Promise<void> {
-  await remove(WEB_SAVE_MARKER_PATH, { baseDir: BaseDirectory.AppData });
+  await removeDatabaseArtifact("saveMarker");
 }
 
 async function quarantineFinalDatabase(reason: string): Promise<void> {
@@ -143,10 +303,7 @@ async function quarantineFinalDatabase(reason: string): Promise<void> {
   }
   logger.error("Quarantining invalid persisted database", { reason });
   recordDiagnostic("storage", "Quarantining invalid persisted database", { reason }, "error");
-  await rename(DB_PATH, DB_CORRUPT_PATH, {
-    oldPathBaseDir: BaseDirectory.AppData,
-    newPathBaseDir: BaseDirectory.AppData,
-  });
+  await renameDatabaseArtifact("databaseToCorrupt");
 }
 
 async function promoteEligibleRecoveryFile(
@@ -165,12 +322,11 @@ async function promoteEligibleRecoveryFile(
   if (hadInvalidFinal) {
     await quarantineFinalDatabase(reason);
   }
-  await rename(sourcePath, DB_PATH, {
-    oldPathBaseDir: BaseDirectory.AppData,
-    newPathBaseDir: BaseDirectory.AppData,
-  });
+  await renameDatabaseArtifact(
+    sourcePath === DB_BACKUP_PATH ? "databaseBackupToDatabase" : "databaseTempToDatabase",
+  );
   if (sourcePath !== DB_BACKUP_PATH && (await appDataExists(DB_BACKUP_PATH))) {
-    await remove(DB_BACKUP_PATH, { baseDir: BaseDirectory.AppData });
+    await removeDatabaseArtifact("databaseBackup");
   }
   await clearWebSaveMarker();
 }
@@ -189,37 +345,37 @@ export async function saveDbMigrationBackup(data: Uint8Array): Promise<void> {
   if (!(await validateSqliteBytes(data))) {
     throw new Error("Refusing to retain an invalid pre-migration SQLite image");
   }
-  await mkdir(WEB_MIGRATION_BACKUP_DIRECTORY, {
-    baseDir: BaseDirectory.AppData,
-    recursive: true,
-  });
-  await remove(WEB_MIGRATION_BACKUP_TEMP_PATH, { baseDir: BaseDirectory.AppData }).catch(
-    () => undefined,
-  );
-  await writeFile(WEB_MIGRATION_BACKUP_TEMP_PATH, data, { baseDir: BaseDirectory.AppData });
+  await ensureDatabaseDirectory("migrationBackups");
+  if (await appDataExists(WEB_MIGRATION_BACKUP_TEMP_PATH)) {
+    await removeDatabaseArtifact("migrationBackupTemp");
+  }
+  await writeDatabaseArtifact("migrationBackupTemp", data);
 
+  if (await appDataExists(WEB_MIGRATION_BACKUP_PREVIOUS_PATH)) {
+    // A .previous file can survive power loss between the two backup renames.
+    // The newly synced temp now protects the still-unmigrated live image.
+    await removeDatabaseArtifact("migrationBackupPrevious");
+  }
   const previousExists = await appDataExists(WEB_MIGRATION_BACKUP_PATH);
   if (previousExists) {
-    await remove(WEB_MIGRATION_BACKUP_PREVIOUS_PATH, {
-      baseDir: BaseDirectory.AppData,
-    }).catch(() => undefined);
-    await rename(WEB_MIGRATION_BACKUP_PATH, WEB_MIGRATION_BACKUP_PREVIOUS_PATH, {
-      oldPathBaseDir: BaseDirectory.AppData,
-      newPathBaseDir: BaseDirectory.AppData,
-    });
+    try {
+      await renameDatabaseArtifact("migrationBackupToPrevious");
+    } catch (error) {
+      if (error instanceof NamespaceMutationError && error.applied) {
+        await renameDatabaseArtifact("migrationBackupPreviousToBackup").catch(() => undefined);
+      }
+      throw new Error(
+        `Failed to prepare the previous pre-migration SQLite backup; migrations were not started: ${String(error)}`,
+        { cause: error },
+      );
+    }
   }
 
   try {
-    await rename(WEB_MIGRATION_BACKUP_TEMP_PATH, WEB_MIGRATION_BACKUP_PATH, {
-      oldPathBaseDir: BaseDirectory.AppData,
-      newPathBaseDir: BaseDirectory.AppData,
-    });
+    await renameDatabaseArtifact("migrationBackupTempToBackup");
   } catch (error) {
     if (previousExists) {
-      await rename(WEB_MIGRATION_BACKUP_PREVIOUS_PATH, WEB_MIGRATION_BACKUP_PATH, {
-        oldPathBaseDir: BaseDirectory.AppData,
-        newPathBaseDir: BaseDirectory.AppData,
-      }).catch(() => undefined);
+      await renameDatabaseArtifact("migrationBackupPreviousToBackup").catch(() => undefined);
     }
     throw new Error(
       `Failed to persist pre-migration SQLite backup; migrations were not started: ${String(error)}`,
@@ -228,9 +384,14 @@ export async function saveDbMigrationBackup(data: Uint8Array): Promise<void> {
   }
 
   if (previousExists) {
-    await remove(WEB_MIGRATION_BACKUP_PREVIOUS_PATH, {
-      baseDir: BaseDirectory.AppData,
-    }).catch(() => undefined);
+    try {
+      await removeDatabaseArtifact("migrationBackupPrevious");
+    } catch (error) {
+      throw new Error(
+        `The pre-migration SQLite backup was published, but previous-backup cleanup was not durable; migrations were not started: ${String(error)}`,
+        { cause: error },
+      );
+    }
   }
 }
 
@@ -285,7 +446,7 @@ export async function loadDbFile(): Promise<Uint8Array | null> {
               `The sql.js temp file does not match its current-generation save marker. Preserve the entire "${DB_DIR}" AppData directory for operator recovery.`,
             );
           }
-          await remove(DB_TEMP_PATH, { baseDir: BaseDirectory.AppData });
+          await removeDatabaseArtifact("databaseTemp");
           await clearWebSaveMarker();
           recordDiagnostic(
             "storage",
@@ -295,7 +456,7 @@ export async function loadDbFile(): Promise<Uint8Array | null> {
           );
         } else if (await matchesStagedGeneration(finalData, saveMarker)) {
           if (hadBackup) {
-            await remove(DB_BACKUP_PATH, { baseDir: BaseDirectory.AppData });
+            await removeDatabaseArtifact("databaseBackup");
           }
           await clearWebSaveMarker();
           recordDiagnostic(
@@ -390,7 +551,7 @@ async function recoverPublishedSaveCleanup(): Promise<boolean> {
 
   try {
     if (await appDataExists(DB_BACKUP_PATH)) {
-      await remove(DB_BACKUP_PATH, { baseDir: BaseDirectory.AppData });
+      await removeDatabaseArtifact("databaseBackup");
     }
     await clearWebSaveMarker();
   } catch (cause) {
@@ -409,9 +570,14 @@ async function recoverPublishedSaveCleanup(): Promise<boolean> {
   return true;
 }
 
+/**
+ * Publish a sql.js image. Packaged Tauri resolves only after native content and
+ * namespace durability barriers; the non-Tauri fallback provides logical
+ * temp/marker ordering but is necessarily best effort across power loss.
+ */
 export async function saveDbFile(data: Uint8Array): Promise<void> {
   try {
-    await mkdir(DB_DIR, { baseDir: BaseDirectory.AppData, recursive: true });
+    await ensureDatabaseDirectory("database");
     if (await appDataExists(WEB_SAVE_MARKER_PATH)) {
       if (!(await recoverPublishedSaveCleanup())) {
         throw new PersistenceBoundaryError(
@@ -421,15 +587,15 @@ export async function saveDbFile(data: Uint8Array): Promise<void> {
       }
     }
 
-    await remove(DB_TEMP_PATH, { baseDir: BaseDirectory.AppData }).catch(() => undefined);
-    await writeFile(DB_TEMP_PATH, data, {
-      baseDir: BaseDirectory.AppData,
-    });
+    if (await appDataExists(DB_TEMP_PATH)) {
+      await removeDatabaseArtifact("databaseTemp");
+    }
+    await writeDatabaseArtifact("databaseTemp", data);
 
     const staleBackupExists = await appDataExists(DB_BACKUP_PATH);
     if (staleBackupExists) {
       try {
-        await remove(DB_BACKUP_PATH, { baseDir: BaseDirectory.AppData });
+        await removeDatabaseArtifact("databaseBackup");
       } catch (cause) {
         throw new PersistenceBoundaryError(
           `Failed to remove an unmarked stale sql.js backup before saving; the live database was left in place: ${String(cause)}`,
@@ -443,31 +609,32 @@ export async function saveDbFile(data: Uint8Array): Promise<void> {
     await writeWebSaveMarker(await createWebSaveMarker(data, finalExists));
 
     let finalQuarantined = false;
-    let promotionAttempted = false;
+    let promotionApplied = false;
     try {
       if (finalExists) {
-        await rename(DB_PATH, DB_BACKUP_PATH, {
-          oldPathBaseDir: BaseDirectory.AppData,
-          newPathBaseDir: BaseDirectory.AppData,
-        });
-        finalQuarantined = true;
+        try {
+          await renameDatabaseArtifact("databaseToBackup");
+          finalQuarantined = true;
+        } catch (cause) {
+          finalQuarantined = cause instanceof NamespaceMutationError && cause.applied;
+          throw cause;
+        }
       }
 
-      promotionAttempted = true;
-      await rename(DB_TEMP_PATH, DB_PATH, {
-        oldPathBaseDir: BaseDirectory.AppData,
-        newPathBaseDir: BaseDirectory.AppData,
-      });
+      try {
+        await renameDatabaseArtifact("databaseTempToDatabase");
+        promotionApplied = true;
+      } catch (cause) {
+        promotionApplied = cause instanceof NamespaceMutationError && cause.applied;
+        throw cause;
+      }
     } catch (cause) {
       let restoredBackup = false;
-      if (finalQuarantined) {
+      if (finalQuarantined && !promotionApplied) {
         try {
-          await rename(DB_BACKUP_PATH, DB_PATH, {
-            oldPathBaseDir: BaseDirectory.AppData,
-            newPathBaseDir: BaseDirectory.AppData,
-          });
+          await renameDatabaseArtifact("databaseBackupToDatabase");
           restoredBackup = true;
-          await remove(DB_TEMP_PATH, { baseDir: BaseDirectory.AppData }).catch(() => undefined);
+          await removeDatabaseArtifact("databaseTemp").catch(() => undefined);
           await clearWebSaveMarker().catch(() => undefined);
         } catch {
           // Publication is ambiguous when restoration itself cannot be confirmed.
@@ -476,17 +643,20 @@ export async function saveDbFile(data: Uint8Array): Promise<void> {
       recordDiagnostic("storage", "Failed to promote persisted database temp file", {
         error: String(cause),
         restoredBackup,
+        promotionApplied,
       });
       throw new PersistenceBoundaryError(
         cause instanceof Error ? cause.message : "Failed to promote persisted database temp file",
-        restoredBackup || !promotionAttempted ? "pre-publication" : "ambiguous",
+        restoredBackup || (!finalQuarantined && !promotionApplied)
+          ? "pre-publication"
+          : "ambiguous",
         { cause },
       );
     }
 
     try {
       if (finalExists) {
-        await remove(DB_BACKUP_PATH, { baseDir: BaseDirectory.AppData });
+        await removeDatabaseArtifact("databaseBackup");
       }
       await clearWebSaveMarker();
     } catch (cause) {

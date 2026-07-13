@@ -27,6 +27,34 @@ describe("Tauri hardening configuration", () => {
     expect(allowedPaths.join("\n")).not.toMatch(/\$DOCUMENT|\$DOWNLOAD/);
   });
 
+  it("grants fixed native database durability commands only to the main window", () => {
+    const nativeCapability = readJson<{
+      windows: string[];
+      permissions: Array<string | object>;
+    }>("src-tauri/capabilities/native-main.json");
+    const buildScript = fs.readFileSync(path.join(process.cwd(), "src-tauri/build.rs"), "utf-8");
+    const rustDurability = fs.readFileSync(
+      path.join(process.cwd(), "src-tauri/src/durable_persistence.rs"),
+      "utf-8",
+    );
+
+    expect(nativeCapability.windows).toEqual(["main"]);
+    expect(nativeCapability.permissions).toEqual(
+      expect.arrayContaining([
+        "allow-durable-ensure-database-directory",
+        "allow-durable-write-database-temp",
+        "allow-durable-write-save-marker-temp",
+        "allow-durable-write-migration-backup-temp",
+        "allow-durable-rename-database-artifact",
+        "allow-durable-remove-database-artifact",
+      ]),
+    );
+    expect(buildScript).toContain("AppManifest::new().commands(APP_COMMANDS)");
+    expect(rustDurability).toContain("File::sync_all");
+    expect(rustDurability).toContain("database artifact path traversal is not allowed");
+    expect(rustDurability).not.toContain("path: String");
+  });
+
   it("routes quit and updater restart through a narrow acknowledged native handshake", () => {
     const packageJson = readJson<{ dependencies: Record<string, string> }>("package.json");
     const cargoToml = fs.readFileSync(path.join(process.cwd(), "src-tauri/Cargo.toml"), "utf-8");

@@ -13,6 +13,7 @@
     "tauriPluginFs": "2.5.1 (latest checked)",
     "tauriPluginUpdater": "2.10.1 (latest checked)",
     "tauriPluginGlobalShortcut": "2.3.2 (latest checked)",
+    "windowsSys": "target-only 0.61.2 for MoveFileExW(MOVEFILE_WRITE_THROUGH)",
     "anyhow": "transitive 1.0.102 -> patched 1.0.103; RUSTSEC-2026-0190 removed"
   },
   "warnings": [

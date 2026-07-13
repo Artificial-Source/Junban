@@ -55,6 +55,134 @@ function createHarness(kind: "sqlite" | "markdown"): {
 const backends = ["sqlite", "markdown"] as const;
 
 describe.each(backends)("%s composite write guarantees", (kind) => {
+  it("completes a batch with recurrences and cascades in one committed transaction", async () => {
+    const { storage, taskService, eventBus } = createHarness(kind);
+    const recurringParent = await taskService.create({
+      title: "Recurring parent",
+      recurrence: "daily",
+      dueDate: "2026-07-12T09:00:00.000Z",
+    });
+    const child = await taskService.create({ title: "Child", parentId: recurringParent.id });
+    const other = await taskService.create({ title: "Other" });
+    const createdIds: string[] = [];
+    const completedIds: string[] = [];
+    eventBus.on("task:create", (task) => createdIds.push(task.id));
+    eventBus.on("task:complete", (task) => completedIds.push(task.id));
+    const originalTransaction = storage.runInTransaction.bind(storage);
+    let transactionOpen = false;
+    vi.spyOn(storage, "runInTransaction").mockImplementation((operation) => {
+      transactionOpen = true;
+      try {
+        return originalTransaction(operation);
+      } finally {
+        transactionOpen = false;
+      }
+    });
+    const eventTransactionStates: boolean[] = [];
+    eventBus.on("task:create", () => eventTransactionStates.push(transactionOpen));
+    eventBus.on("task:complete", () => eventTransactionStates.push(transactionOpen));
+
+    const results = await taskService.completeMany([other.id, recurringParent.id, child.id]);
+
+    expect(results.map((task) => task.id)).toEqual([other.id, recurringParent.id, child.id]);
+    expect(results.every((task) => task.status === "completed")).toBe(true);
+    expect(storage.getTask(child.id)[0].status).toBe("completed");
+    expect(storage.getTaskByRecurrenceSourceId(recurringParent.id)).toHaveLength(1);
+    expect(createdIds).toEqual([expect.any(String)]);
+    expect(completedIds.sort()).toEqual([other.id, recurringParent.id, child.id].sort());
+    expect(eventTransactionStates.every((wasOpen) => !wasOpen)).toBe(true);
+    expect(storage.runInTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves duplicate positions while completing and emitting each task once", async () => {
+    const { taskService, eventBus } = createHarness(kind);
+    const first = await taskService.create({ title: "First" });
+    const second = await taskService.create({ title: "Second" });
+    const completedIds: string[] = [];
+    eventBus.on("task:complete", (task) => completedIds.push(task.id));
+
+    const requestedIds = [second.id, first.id, second.id];
+    const results = await taskService.completeMany(requestedIds);
+
+    expect(results.map((task) => task.id)).toEqual(requestedIds);
+    expect(results.every((task) => task.status === "completed")).toBe(true);
+    expect(completedIds.sort()).toEqual([first.id, second.id].sort());
+  });
+
+  it("rolls back all batch recurrence and cascade writes when a later item fails", async () => {
+    const { storage, taskService, eventBus, basePath } = createHarness(kind);
+    const recurringParent = await taskService.create({
+      title: "Recurring parent",
+      recurrence: "daily",
+      dueDate: "2026-07-12T09:00:00.000Z",
+    });
+    const child = await taskService.create({ title: "Child", parentId: recurringParent.id });
+    const later = await taskService.create({ title: "Injected failure" });
+    const originalUpdate = storage.updateTask.bind(storage);
+    const updateSpy = vi.spyOn(storage, "updateTask").mockImplementation((id, changes) => {
+      if (id === later.id) throw new Error("injected later batch failure");
+      return originalUpdate(id, changes);
+    });
+    const created = vi.fn();
+    const completed = vi.fn();
+    eventBus.on("task:create", created);
+    eventBus.on("task:complete", completed);
+
+    await expect(taskService.completeMany([recurringParent.id, later.id])).rejects.toThrow(
+      "injected later batch failure",
+    );
+
+    expect(storage.getTask(recurringParent.id)[0].status).toBe("pending");
+    expect(storage.getTask(child.id)[0].status).toBe("pending");
+    expect(storage.getTask(later.id)[0].status).toBe("pending");
+    expect(storage.getTaskByRecurrenceSourceId(recurringParent.id)).toHaveLength(0);
+    expect(created).not.toHaveBeenCalled();
+    expect(completed).not.toHaveBeenCalled();
+
+    if (basePath) {
+      const reloaded = new MarkdownBackend(basePath);
+      reloaded.initialize();
+      expect(reloaded.getTask(recurringParent.id)[0].status).toBe("pending");
+      expect(reloaded.getTask(child.id)[0].status).toBe("pending");
+      expect(reloaded.getTask(later.id)[0].status).toBe("pending");
+      expect(reloaded.getTaskByRecurrenceSourceId(recurringParent.id)).toHaveLength(0);
+    }
+
+    updateSpy.mockRestore();
+    const retried = await taskService.completeMany([recurringParent.id, later.id]);
+    expect(retried.map((task) => task.id)).toEqual([recurringParent.id, later.id]);
+  });
+
+  it("makes concurrent batch retries idempotent without changing return order", async () => {
+    const { storage, taskService, eventBus } = createHarness(kind);
+    const recurring = await taskService.create({
+      title: "Daily batch item",
+      recurrence: "daily",
+      dueDate: "2026-07-12T09:00:00.000Z",
+    });
+    const other = await taskService.create({ title: "Other batch item" });
+    const created = vi.fn();
+    const completed = vi.fn();
+    eventBus.on("task:create", created);
+    eventBus.on("task:complete", completed);
+    const requestedIds = [other.id, recurring.id, other.id];
+
+    const concurrentResults = await Promise.all([
+      taskService.completeMany(requestedIds),
+      taskService.completeMany(requestedIds),
+      taskService.completeMany(requestedIds),
+    ]);
+    const retried = await taskService.completeMany(requestedIds);
+
+    for (const result of [...concurrentResults, retried]) {
+      expect(result.map((task) => task.id)).toEqual(requestedIds);
+      expect(result.every((task) => task.status === "completed")).toBe(true);
+    }
+    expect(storage.getTaskByRecurrenceSourceId(recurring.id)).toHaveLength(1);
+    expect(created).toHaveBeenCalledTimes(1);
+    expect(completed).toHaveBeenCalledTimes(2);
+  });
+
   it("creates exactly one next occurrence across concurrent calls and retries", async () => {
     const { storage, taskService, eventBus } = createHarness(kind);
     const recurring = await taskService.create({

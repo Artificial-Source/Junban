@@ -1,5 +1,6 @@
+import { and, eq, lte, ne } from "drizzle-orm";
 import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core";
-import type * as schema from "../db/schema.js";
+import * as schema from "../db/schema.js";
 import { createQueries } from "../db/queries.js";
 import type {
   IStorage,
@@ -20,6 +21,22 @@ import type {
   TaskRelationRow,
   AiMemoryRow,
   MutationResult,
+  ReminderClaimMutationResult,
+  ReminderDeliveryDiagnostics,
+  ReminderDeliveryLeaseRow,
+  ReminderLeaseMutationResult,
+  ReminderOccurrenceMutationResult,
+  ReminderOccurrenceRow,
+  ReminderReconcileResult,
+} from "./interface.js";
+import {
+  REMINDER_DELIVERY_CHANNEL_MAX_LENGTH,
+  REMINDER_DELIVERY_LEASE_SCOPE,
+  REMINDER_OWNER_ID_MAX_LENGTH,
+  hasReminderControlCharacters,
+  normalizeReminderTimestamp,
+  reminderOccurrenceId,
+  sanitizeReminderError,
 } from "./interface.js";
 
 /**
@@ -142,8 +159,38 @@ type SQLiteBackendOptions = {
   getRowsModified?: () => number;
 };
 
+type ReminderDatabase = BaseSQLiteDatabase<"sync", unknown, typeof schema>;
+
+function cloneOccurrence(row: ReminderOccurrenceRow): ReminderOccurrenceRow {
+  return { ...row };
+}
+
+function cloneLease(row: ReminderDeliveryLeaseRow): ReminderDeliveryLeaseRow {
+  return { ...row };
+}
+
+function normalizedTaskReminder(task: TaskRow | undefined): string | null {
+  if (!task || task.status !== "pending" || !task.remindAt) return null;
+  try {
+    return normalizeReminderTimestamp(task.remindAt);
+  } catch {
+    return null;
+  }
+}
+
+function assertReminderOwner(ownerId: string): void {
+  if (
+    !ownerId ||
+    ownerId.length > REMINDER_OWNER_ID_MAX_LENGTH ||
+    hasReminderControlCharacters(ownerId)
+  ) {
+    throw new TypeError("Reminder delivery owner ID is invalid");
+  }
+}
+
 export class SQLiteBackend implements IStorage {
   private q: StorageQueries;
+  private activeTransactionDb: ReminderDatabase | undefined;
 
   constructor(
     private db: BaseSQLiteDatabase<"sync", unknown, typeof schema>,
@@ -200,6 +247,539 @@ export class SQLiteBackend implements IStorage {
 
   listTasksDueForReminder(beforeTime: string): TaskRow[] {
     return this.q.listTasksDueForReminder(beforeTime);
+  }
+
+  // ── Durable Reminder Delivery ──
+
+  private mutationChanges(result: unknown): number {
+    const changes = (result as { changes?: unknown } | undefined)?.changes;
+    return typeof changes === "number" ? changes : (this.options.getRowsModified?.() ?? 0);
+  }
+
+  private withReminderTransaction<T>(operation: (database: ReminderDatabase) => T): T {
+    if (this.activeTransactionDb) return operation(this.activeTransactionDb);
+    return this.db.transaction((tx) => operation(tx as ReminderDatabase));
+  }
+
+  private reconcileReminderOccurrencesInDatabase(
+    database: ReminderDatabase,
+    nowInput: string,
+  ): ReminderReconcileResult {
+    const now = normalizeReminderTimestamp(nowInput);
+    const tasks = database.select().from(schema.tasks).all() as TaskRow[];
+    const tasksById = new Map(tasks.map((task) => [task.id, task]));
+    const occurrences = database
+      .select()
+      .from(schema.reminderOccurrences)
+      .all() as ReminderOccurrenceRow[];
+    const occurrencesById = new Map(occurrences.map((occurrence) => [occurrence.id, occurrence]));
+    let materialized = 0;
+    let cancelled = 0;
+    let releasedClaims = 0;
+
+    for (const occurrence of occurrences) {
+      if (occurrence.status === "delivered") continue;
+      const reminder = normalizedTaskReminder(tasksById.get(occurrence.taskId));
+      if (reminder !== occurrence.scheduledAt) {
+        if (occurrence.status !== "cancelled") {
+          const result = database
+            .update(schema.reminderOccurrences)
+            .set({
+              status: "cancelled",
+              claimOwner: null,
+              claimExpiresAt: null,
+              deliveredAt: null,
+              deliveredChannel: null,
+              updatedAt: now,
+            })
+            .where(
+              and(
+                eq(schema.reminderOccurrences.id, occurrence.id),
+                ne(schema.reminderOccurrences.status, "delivered"),
+              ),
+            )
+            .run();
+          const changed = this.mutationChanges(result);
+          cancelled += changed;
+          if (changed > 0) {
+            occurrencesById.set(occurrence.id, {
+              ...occurrence,
+              status: "cancelled",
+              claimOwner: null,
+              claimExpiresAt: null,
+              deliveredAt: null,
+              deliveredChannel: null,
+              updatedAt: now,
+            });
+          }
+        }
+        continue;
+      }
+
+      if (
+        occurrence.status === "claimed" &&
+        occurrence.claimExpiresAt !== null &&
+        occurrence.claimExpiresAt <= now
+      ) {
+        const result = database
+          .update(schema.reminderOccurrences)
+          .set({
+            status: "pending",
+            claimOwner: null,
+            claimExpiresAt: null,
+            nextAttemptAt: now,
+            updatedAt: now,
+          })
+          .where(
+            and(
+              eq(schema.reminderOccurrences.id, occurrence.id),
+              eq(schema.reminderOccurrences.status, "claimed"),
+              lte(schema.reminderOccurrences.claimExpiresAt, now),
+            ),
+          )
+          .run();
+        const changed = this.mutationChanges(result);
+        releasedClaims += changed;
+        if (changed > 0) {
+          occurrencesById.set(occurrence.id, {
+            ...occurrence,
+            status: "pending",
+            claimOwner: null,
+            claimExpiresAt: null,
+            nextAttemptAt: now,
+            updatedAt: now,
+          });
+        }
+      }
+    }
+
+    for (const task of tasks) {
+      const scheduledAt = normalizedTaskReminder(task);
+      if (!scheduledAt) continue;
+      const id = reminderOccurrenceId(task.id, scheduledAt);
+      if (occurrencesById.has(id)) continue;
+      const occurrence: ReminderOccurrenceRow = {
+        id,
+        taskId: task.id,
+        scheduledAt,
+        status: "pending",
+        claimOwner: null,
+        claimExpiresAt: null,
+        attempts: 0,
+        nextAttemptAt: scheduledAt,
+        deliveredAt: null,
+        deliveredChannel: null,
+        lastError: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const result = database
+        .insert(schema.reminderOccurrences)
+        .values(occurrence)
+        .onConflictDoNothing()
+        .run();
+      const changed = this.mutationChanges(result);
+      materialized += changed;
+      if (changed > 0) occurrencesById.set(id, occurrence);
+    }
+
+    return {
+      changes: materialized + cancelled + releasedClaims,
+      materialized,
+      cancelled,
+      releasedClaims,
+    };
+  }
+
+  acquireReminderDeliveryLease(
+    ownerId: string,
+    nowInput: string,
+    expiresAtInput: string,
+  ): ReminderLeaseMutationResult {
+    assertReminderOwner(ownerId);
+    const now = normalizeReminderTimestamp(nowInput);
+    const expiresAt = normalizeReminderTimestamp(expiresAtInput);
+    if (expiresAt <= now) throw new RangeError("Reminder owner lease must expire in the future");
+
+    return this.withReminderTransaction((database) => {
+      const current = database
+        .select()
+        .from(schema.reminderDeliveryLease)
+        .where(eq(schema.reminderDeliveryLease.scope, REMINDER_DELIVERY_LEASE_SCOPE))
+        .get() as ReminderDeliveryLeaseRow | undefined;
+      if (current && current.ownerId !== ownerId && current.expiresAt > now) {
+        return { changes: 0, lease: cloneLease(current) };
+      }
+
+      if (!current) {
+        const lease: ReminderDeliveryLeaseRow = {
+          scope: REMINDER_DELIVERY_LEASE_SCOPE,
+          ownerId,
+          expiresAt,
+          createdAt: now,
+          updatedAt: now,
+        };
+        const result = database.insert(schema.reminderDeliveryLease).values(lease).run();
+        return { changes: this.mutationChanges(result), lease };
+      }
+
+      const result = database
+        .update(schema.reminderDeliveryLease)
+        .set({ ownerId, expiresAt, updatedAt: now })
+        .where(
+          and(
+            eq(schema.reminderDeliveryLease.scope, REMINDER_DELIVERY_LEASE_SCOPE),
+            eq(schema.reminderDeliveryLease.ownerId, current.ownerId),
+            eq(schema.reminderDeliveryLease.expiresAt, current.expiresAt),
+          ),
+        )
+        .run();
+      const changes = this.mutationChanges(result);
+      const lease = changes > 0 ? { ...current, ownerId, expiresAt, updatedAt: now } : current;
+      return { changes, lease: cloneLease(lease) };
+    });
+  }
+
+  renewReminderDeliveryLease(
+    ownerId: string,
+    nowInput: string,
+    expiresAtInput: string,
+  ): ReminderLeaseMutationResult {
+    assertReminderOwner(ownerId);
+    const now = normalizeReminderTimestamp(nowInput);
+    const expiresAt = normalizeReminderTimestamp(expiresAtInput);
+    if (expiresAt <= now) throw new RangeError("Reminder owner lease must expire in the future");
+
+    return this.withReminderTransaction((database) => {
+      const current = database
+        .select()
+        .from(schema.reminderDeliveryLease)
+        .where(eq(schema.reminderDeliveryLease.scope, REMINDER_DELIVERY_LEASE_SCOPE))
+        .get() as ReminderDeliveryLeaseRow | undefined;
+      if (!current || current.ownerId !== ownerId || current.expiresAt <= now) {
+        return { changes: 0, lease: current ? cloneLease(current) : null };
+      }
+      const result = database
+        .update(schema.reminderDeliveryLease)
+        .set({ expiresAt, updatedAt: now })
+        .where(
+          and(
+            eq(schema.reminderDeliveryLease.scope, REMINDER_DELIVERY_LEASE_SCOPE),
+            eq(schema.reminderDeliveryLease.ownerId, ownerId),
+            eq(schema.reminderDeliveryLease.expiresAt, current.expiresAt),
+          ),
+        )
+        .run();
+      const changes = this.mutationChanges(result);
+      return {
+        changes,
+        lease: cloneLease(changes > 0 ? { ...current, expiresAt, updatedAt: now } : current),
+      };
+    });
+  }
+
+  releaseReminderDeliveryLease(ownerId: string): MutationResult {
+    assertReminderOwner(ownerId);
+    return this.withReminderTransaction((database) => ({
+      changes: this.mutationChanges(
+        database
+          .delete(schema.reminderDeliveryLease)
+          .where(
+            and(
+              eq(schema.reminderDeliveryLease.scope, REMINDER_DELIVERY_LEASE_SCOPE),
+              eq(schema.reminderDeliveryLease.ownerId, ownerId),
+            ),
+          )
+          .run(),
+      ),
+    }));
+  }
+
+  reconcileReminderOccurrences(now: string): ReminderReconcileResult {
+    return this.withReminderTransaction((database) =>
+      this.reconcileReminderOccurrencesInDatabase(database, now),
+    );
+  }
+
+  claimDueReminderOccurrences(
+    ownerId: string,
+    nowInput: string,
+    claimExpiresAtInput: string,
+    limit: number,
+  ): ReminderClaimMutationResult {
+    assertReminderOwner(ownerId);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+      throw new RangeError("Reminder claim batch limit must be between 1 and 100");
+    }
+    const now = normalizeReminderTimestamp(nowInput);
+    const claimExpiresAt = normalizeReminderTimestamp(claimExpiresAtInput);
+    if (claimExpiresAt <= now) throw new RangeError("Reminder claim must expire in the future");
+
+    return this.withReminderTransaction((database) => {
+      const lease = database
+        .select()
+        .from(schema.reminderDeliveryLease)
+        .where(eq(schema.reminderDeliveryLease.scope, REMINDER_DELIVERY_LEASE_SCOPE))
+        .get() as ReminderDeliveryLeaseRow | undefined;
+      if (!lease || lease.ownerId !== ownerId || lease.expiresAt <= now) {
+        return { changes: 0, occurrences: [] };
+      }
+      const reconciled = this.reconcileReminderOccurrencesInDatabase(database, now);
+
+      const candidates = database
+        .select()
+        .from(schema.reminderOccurrences)
+        .where(
+          and(
+            eq(schema.reminderOccurrences.status, "pending"),
+            lte(schema.reminderOccurrences.nextAttemptAt, now),
+            lte(schema.reminderOccurrences.scheduledAt, now),
+          ),
+        )
+        .orderBy(
+          schema.reminderOccurrences.nextAttemptAt,
+          schema.reminderOccurrences.scheduledAt,
+          schema.reminderOccurrences.id,
+        )
+        .limit(limit)
+        .all() as ReminderOccurrenceRow[];
+
+      const claimed: ReminderOccurrenceRow[] = [];
+      let claimChanges = 0;
+      for (const candidate of candidates) {
+        const result = database
+          .update(schema.reminderOccurrences)
+          .set({
+            status: "claimed",
+            claimOwner: ownerId,
+            claimExpiresAt,
+            attempts: candidate.attempts + 1,
+            updatedAt: now,
+          })
+          .where(
+            and(
+              eq(schema.reminderOccurrences.id, candidate.id),
+              eq(schema.reminderOccurrences.status, "pending"),
+              lte(schema.reminderOccurrences.nextAttemptAt, now),
+            ),
+          )
+          .run();
+        const changes = this.mutationChanges(result);
+        if (changes < 1) continue;
+        claimChanges += changes;
+        claimed.push({
+          ...candidate,
+          status: "claimed",
+          claimOwner: ownerId,
+          claimExpiresAt,
+          attempts: candidate.attempts + 1,
+          updatedAt: now,
+        });
+      }
+      return {
+        changes: reconciled.changes + claimChanges,
+        occurrences: claimed.map(cloneOccurrence),
+      };
+    });
+  }
+
+  completeReminderOccurrence(
+    occurrenceId: string,
+    ownerId: string,
+    deliveredAtInput: string,
+    channel: string,
+  ): ReminderOccurrenceMutationResult {
+    assertReminderOwner(ownerId);
+    if (
+      !channel ||
+      channel.length > REMINDER_DELIVERY_CHANNEL_MAX_LENGTH ||
+      hasReminderControlCharacters(channel)
+    ) {
+      throw new TypeError("Reminder delivery channel is invalid");
+    }
+    const deliveredAt = normalizeReminderTimestamp(deliveredAtInput);
+
+    return this.withReminderTransaction((database) => {
+      const current = database
+        .select()
+        .from(schema.reminderOccurrences)
+        .where(eq(schema.reminderOccurrences.id, occurrenceId))
+        .get() as ReminderOccurrenceRow | undefined;
+      if (!current) return { changes: 0, occurrence: null };
+      if (current.status === "delivered") {
+        return { changes: 0, occurrence: cloneOccurrence(current) };
+      }
+      if (current.status !== "claimed" || current.claimOwner !== ownerId) {
+        return { changes: 0, occurrence: null };
+      }
+
+      const delivered: ReminderOccurrenceRow = {
+        ...current,
+        status: "delivered",
+        claimOwner: null,
+        claimExpiresAt: null,
+        deliveredAt,
+        deliveredChannel: channel,
+        lastError: null,
+        updatedAt: deliveredAt,
+      };
+      const occurrenceResult = database
+        .update(schema.reminderOccurrences)
+        .set(delivered)
+        .where(
+          and(
+            eq(schema.reminderOccurrences.id, occurrenceId),
+            eq(schema.reminderOccurrences.status, "claimed"),
+            eq(schema.reminderOccurrences.claimOwner, ownerId),
+          ),
+        )
+        .run();
+      const occurrenceChanges = this.mutationChanges(occurrenceResult);
+      if (occurrenceChanges < 1) return { changes: 0, occurrence: null };
+
+      let taskChanges = 0;
+      const task = database
+        .select()
+        .from(schema.tasks)
+        .where(eq(schema.tasks.id, current.taskId))
+        .get() as TaskRow | undefined;
+      if (task?.remindAt) {
+        let normalized: string | null = null;
+        try {
+          normalized = normalizeReminderTimestamp(task.remindAt);
+        } catch {
+          // Invalid legacy task values do not authorize clearing.
+        }
+        if (normalized === current.scheduledAt) {
+          taskChanges = this.mutationChanges(
+            database
+              .update(schema.tasks)
+              .set({ remindAt: null, updatedAt: deliveredAt })
+              .where(and(eq(schema.tasks.id, task.id), eq(schema.tasks.remindAt, task.remindAt)))
+              .run(),
+          );
+        }
+      }
+
+      return {
+        changes: occurrenceChanges + taskChanges,
+        occurrence: cloneOccurrence(delivered),
+      };
+    });
+  }
+
+  failReminderOccurrence(
+    occurrenceId: string,
+    ownerId: string,
+    failedAtInput: string,
+    retryAtInput: string,
+    error: string,
+  ): ReminderOccurrenceMutationResult {
+    assertReminderOwner(ownerId);
+    const failedAt = normalizeReminderTimestamp(failedAtInput);
+    const requestedRetryAt = normalizeReminderTimestamp(retryAtInput);
+    const maximumRetryAt = new Date(Date.parse(failedAt) + 60 * 60_000).toISOString();
+    const retryAt =
+      requestedRetryAt < failedAt
+        ? failedAt
+        : requestedRetryAt > maximumRetryAt
+          ? maximumRetryAt
+          : requestedRetryAt;
+    const boundedError = sanitizeReminderError(error) || null;
+
+    return this.withReminderTransaction((database) => {
+      const current = database
+        .select()
+        .from(schema.reminderOccurrences)
+        .where(eq(schema.reminderOccurrences.id, occurrenceId))
+        .get() as ReminderOccurrenceRow | undefined;
+      if (!current) return { changes: 0, occurrence: null };
+      if (current.status === "delivered") {
+        return { changes: 0, occurrence: cloneOccurrence(current) };
+      }
+      if (current.status !== "claimed" || current.claimOwner !== ownerId) {
+        return { changes: 0, occurrence: null };
+      }
+
+      const task = database
+        .select()
+        .from(schema.tasks)
+        .where(eq(schema.tasks.id, current.taskId))
+        .get() as TaskRow | undefined;
+      const stale = normalizedTaskReminder(task) !== current.scheduledAt;
+      const next: ReminderOccurrenceRow = stale
+        ? {
+            ...current,
+            status: "cancelled",
+            claimOwner: null,
+            claimExpiresAt: null,
+            deliveredAt: null,
+            deliveredChannel: null,
+            lastError: boundedError,
+            updatedAt: failedAt,
+          }
+        : {
+            ...current,
+            status: "pending",
+            claimOwner: null,
+            claimExpiresAt: null,
+            nextAttemptAt: retryAt,
+            deliveredAt: null,
+            deliveredChannel: null,
+            lastError: boundedError,
+            updatedAt: failedAt,
+          };
+      const result = database
+        .update(schema.reminderOccurrences)
+        .set(next)
+        .where(
+          and(
+            eq(schema.reminderOccurrences.id, occurrenceId),
+            eq(schema.reminderOccurrences.status, "claimed"),
+            eq(schema.reminderOccurrences.claimOwner, ownerId),
+          ),
+        )
+        .run();
+      const changes = this.mutationChanges(result);
+      return { changes, occurrence: changes > 0 ? cloneOccurrence(next) : null };
+    });
+  }
+
+  getReminderDeliveryDiagnostics(nowInput: string): ReminderDeliveryDiagnostics {
+    const now = normalizeReminderTimestamp(nowInput);
+    const lease = this.db
+      .select()
+      .from(schema.reminderDeliveryLease)
+      .where(eq(schema.reminderDeliveryLease.scope, REMINDER_DELIVERY_LEASE_SCOPE))
+      .get() as ReminderDeliveryLeaseRow | undefined;
+    const occurrences = (
+      this.db
+        .select()
+        .from(schema.reminderOccurrences)
+        .orderBy(schema.reminderOccurrences.scheduledAt, schema.reminderOccurrences.id)
+        .all() as ReminderOccurrenceRow[]
+    ).map(cloneOccurrence);
+    const counts = { pending: 0, claimed: 0, delivered: 0, cancelled: 0 };
+    let dueCount = 0;
+    let nextDueAt: string | null = null;
+    for (const occurrence of occurrences) {
+      counts[occurrence.status] += 1;
+      if (
+        occurrence.status === "pending" &&
+        occurrence.scheduledAt <= now &&
+        occurrence.nextAttemptAt <= now
+      ) {
+        dueCount += 1;
+      }
+      if (occurrence.status === "pending") {
+        const dueAt =
+          occurrence.nextAttemptAt > occurrence.scheduledAt
+            ? occurrence.nextAttemptAt
+            : occurrence.scheduledAt;
+        if (nextDueAt === null || dueAt < nextDueAt) nextDueAt = dueAt;
+      }
+    }
+    return { lease: lease ? cloneLease(lease) : null, occurrences, counts, dueCount, nextDueAt };
   }
 
   // ── Task-Tag Relations ──
@@ -483,15 +1063,16 @@ export class SQLiteBackend implements IStorage {
 
   runInTransaction<T>(operation: () => T): T {
     const previousQueries = this.q;
+    const previousTransactionDb = this.activeTransactionDb;
     return this.db.transaction((tx) => {
-      this.q = createQueries(
-        tx as BaseSQLiteDatabase<"sync", unknown, typeof schema>,
-        this.options,
-      ) as unknown as StorageQueries;
+      const transactionDb = tx as BaseSQLiteDatabase<"sync", unknown, typeof schema>;
+      this.q = createQueries(transactionDb, this.options) as unknown as StorageQueries;
+      this.activeTransactionDb = transactionDb;
       try {
         return operation();
       } finally {
         this.q = previousQueries;
+        this.activeTransactionDb = previousTransactionDb;
       }
     });
   }

@@ -195,6 +195,8 @@ Design rule:
 
 That keeps task/project mutations consistent regardless of how they were initiated.
 
+Reminder tools (`set_reminder`, `snooze_reminder`, `dismiss_reminder`) continue to mutate the task through `TaskService`. The task service now normalizes offset/DST input and atomically materializes/cancels durable occurrences, so AI-originated edits have the same delivery identity and audit semantics as API/direct edits. AI tools do not acquire the global delivery-owner lease, claim due work, or report channel delivery; those authenticated application operations are reserved for delivery runtimes. `list_reminders` remains a task-oriented planning query, not an occurrence claim.
+
 ### Built-in tool categories
 
 Built-in tools cover areas such as:

@@ -1,5 +1,6 @@
 import type { CreateTaskInput, UpdateTaskInput, Task, Tag } from "./types.js";
 import type { IStorage, TagRow, TaskRow, TaskTagJoin } from "../storage/interface.js";
+import { normalizeReminderTimestamp } from "../storage/interface.js";
 import type { TagService } from "./tags.js";
 import type { TaskFilter } from "./filters.js";
 import type { EventBus } from "./event-bus.js";
@@ -104,7 +105,7 @@ export class TaskService {
       recurrence: input.recurrence ?? null,
       recurrenceSourceId,
       parentId: input.parentId ?? null,
-      remindAt: input.remindAt ?? null,
+      remindAt: input.remindAt ? normalizeReminderTimestamp(input.remindAt) : null,
       estimatedMinutes: input.estimatedMinutes ?? null,
       actualMinutes: input.actualMinutes ?? null,
       deadline: input.deadline ?? null,
@@ -118,6 +119,7 @@ export class TaskService {
 
     this.queries.insertTask(row);
     for (const tag of tags) this.queries.insertTaskTag(id, tag.id);
+    if (row.remindAt) this.queries.reconcileReminderOccurrences(now);
     return { ...row, tags };
   }
 
@@ -182,9 +184,15 @@ export class TaskService {
 
     const now = new Date().toISOString();
     const { tags: tagNames, ...fields } = input;
+    const normalizedFields = {
+      ...fields,
+      ...(typeof fields.remindAt === "string"
+        ? { remindAt: normalizeReminderTimestamp(fields.remindAt) }
+        : {}),
+    };
 
     const updated = this.runTaskMutation(() => {
-      this.queries.updateTask(id, { ...fields, updatedAt: now });
+      this.queries.updateTask(id, { ...normalizedFields, updatedAt: now });
 
       if (tagNames !== undefined) {
         const resolvedTags = this.resolveTagsForMutation(tagNames);
@@ -194,13 +202,16 @@ export class TaskService {
         }
       }
 
+      if ("remindAt" in normalizedFields || "status" in normalizedFields) {
+        this.queries.reconcileReminderOccurrences(now);
+      }
       return this.hydrateTasks(this.queries.getTask(id), this.queries.getTaskTags(id))[0]!;
     });
-    logger.debug("Task updated", { id, fields: Object.keys(fields) });
-    this.eventBus?.emit("task:update", { task: updated, changes: fields });
+    logger.debug("Task updated", { id, fields: Object.keys(normalizedFields) });
+    this.eventBus?.emit("task:update", { task: updated, changes: normalizedFields });
 
     // Emit task:moved when projectId changes
-    if ("projectId" in fields && existing.projectId !== updated.projectId) {
+    if ("projectId" in normalizedFields && existing.projectId !== updated.projectId) {
       this.eventBus?.emit("task:moved", {
         task: updated,
         fromProjectId: existing.projectId,
@@ -209,7 +220,10 @@ export class TaskService {
     }
 
     // Emit task:estimated when estimatedMinutes changes
-    if ("estimatedMinutes" in fields && existing.estimatedMinutes !== updated.estimatedMinutes) {
+    if (
+      "estimatedMinutes" in normalizedFields &&
+      existing.estimatedMinutes !== updated.estimatedMinutes
+    ) {
       this.eventBus?.emit("task:estimated", {
         task: updated,
         previousMinutes: existing.estimatedMinutes,
@@ -315,6 +329,7 @@ export class TaskService {
       }
     }
 
+    this.queries.reconcileReminderOccurrences(now);
     const completed = this.hydrateTasks(this.queries.getTask(id), this.queries.getTaskTags(id))[0]!;
     logger.debug("Task completed", { id });
     events.push({ type: "complete", task: completed });
@@ -343,7 +358,9 @@ export class TaskService {
     const existing = await this.get(id);
     const result = this.runTaskMutation(() => {
       this.queries.deleteTaskTags(id);
-      return this.queries.deleteTask(id);
+      const deleted = this.queries.deleteTask(id);
+      if (deleted.changes > 0) this.queries.reconcileReminderOccurrences(new Date().toISOString());
+      return deleted;
     });
     const deleted = result.changes > 0;
     if (deleted && existing) {
@@ -380,7 +397,9 @@ export class TaskService {
     if (ids.length > 0) {
       this.runTaskMutation(() => {
         this.queries.deleteManyTaskTags(ids);
-        this.queries.deleteManyTasks(ids);
+        const deleted = this.queries.deleteManyTasks(ids);
+        if (deleted.changes > 0)
+          this.queries.reconcileReminderOccurrences(new Date().toISOString());
       });
     }
     for (const task of snapshots) {
@@ -394,10 +413,16 @@ export class TaskService {
     logger.debug("Updating batch", { count: ids.length, fields: Object.keys(changes) });
     const { tags: tagNames, ...fields } = changes;
     const now = new Date().toISOString();
+    const normalizedFields = {
+      ...fields,
+      ...(typeof fields.remindAt === "string"
+        ? { remindAt: normalizeReminderTimestamp(fields.remindAt) }
+        : {}),
+    };
 
     const results = this.runTaskMutation(() => {
-      if (Object.keys(fields).length > 0) {
-        this.queries.updateManyTasks(ids, { ...fields, updatedAt: now });
+      if (Object.keys(normalizedFields).length > 0) {
+        this.queries.updateManyTasks(ids, { ...normalizedFields, updatedAt: now });
       }
 
       if (tagNames !== undefined) {
@@ -410,12 +435,15 @@ export class TaskService {
         }
       }
 
+      if ("remindAt" in normalizedFields || "status" in normalizedFields) {
+        this.queries.reconcileReminderOccurrences(now);
+      }
       const rows = ids.flatMap((id) => this.queries.getTask(id));
       return this.hydrateTasks(rows, this.queries.getTaskTagsByTaskIds(ids));
     });
 
     for (const updated of results) {
-      this.eventBus?.emit("task:update", { task: updated, changes: fields });
+      this.eventBus?.emit("task:update", { task: updated, changes: normalizedFields });
     }
     return results;
   }
@@ -439,7 +467,7 @@ export class TaskService {
         recurrence: task.recurrence,
         recurrenceSourceId: task.recurrenceSourceId ?? null,
         parentId: task.parentId,
-        remindAt: task.remindAt,
+        remindAt: task.remindAt ? normalizeReminderTimestamp(task.remindAt) : null,
         estimatedMinutes: task.estimatedMinutes,
         actualMinutes: task.actualMinutes,
         deadline: task.deadline,
@@ -453,7 +481,12 @@ export class TaskService {
 
       const tags = this.resolveTagsForMutation(task.tags.map((tag) => tag.name));
       for (const tag of tags) this.queries.insertTaskTag(task.id, tag.id);
-      return { ...task, tags };
+      if (task.remindAt) this.queries.reconcileReminderOccurrences(new Date().toISOString());
+      return {
+        ...task,
+        remindAt: task.remindAt ? normalizeReminderTimestamp(task.remindAt) : null,
+        tags,
+      };
     });
 
     this.eventBus?.emit("task:create", restored);

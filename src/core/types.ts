@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { normalizeReminderTimestamp } from "../storage/interface.js";
 
 export const TaskStatus = z.enum(["pending", "completed", "cancelled"]);
 export type TaskStatus = z.infer<typeof TaskStatus>;
@@ -21,6 +22,11 @@ const DueDateString = z
     "Expected ISO datetime or YYYY-MM-DD date",
   );
 
+const ReminderDateTime = z
+  .string()
+  .datetime({ offset: true })
+  .transform((value) => normalizeReminderTimestamp(value));
+
 const TaskInputFields = {
   title: z.string().min(1).max(500),
   description: z.string().max(10000).nullable().optional(),
@@ -30,7 +36,7 @@ const TaskInputFields = {
   projectId: z.string().nullable().optional(),
   recurrence: z.string().nullable().optional(),
   parentId: z.string().nullable().optional(),
-  remindAt: z.string().datetime().nullable().optional(),
+  remindAt: ReminderDateTime.nullable().optional(),
   tags: z.array(z.string()).optional(),
   estimatedMinutes: z.number().int().min(1).nullable().optional(),
   actualMinutes: z.number().int().min(0).nullable().optional(),
@@ -94,7 +100,7 @@ export const RestoreTaskInput = z.object({
   recurrence: z.string().nullable(),
   recurrenceSourceId: z.string().nullable().optional(),
   parentId: z.string().nullable(),
-  remindAt: z.string().datetime().nullable(),
+  remindAt: ReminderDateTime.nullable(),
   estimatedMinutes: z.number().int().min(1).nullable(),
   actualMinutes: z.number().int().min(0).nullable(),
   deadline: z.string().datetime().nullable(),

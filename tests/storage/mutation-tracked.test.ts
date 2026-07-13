@@ -14,6 +14,7 @@ const READ_METHODS = [
   "getPluginPermissions",
   "getProject",
   "getProjectByName",
+  "getReminderDeliveryDiagnostics",
   "getSection",
   "getTagByName",
   "getTask",
@@ -43,6 +44,9 @@ const READ_METHODS = [
 ] as const;
 
 const WRITE_METHODS = [
+  "acquireReminderDeliveryLease",
+  "claimDueReminderOccurrences",
+  "completeReminderOccurrence",
   "deleteAiMemory",
   "deleteAllTaskRelations",
   "deleteAppSetting",
@@ -58,6 +62,7 @@ const WRITE_METHODS = [
   "deleteTaskRelation",
   "deleteTaskTags",
   "deleteTemplate",
+  "failReminderOccurrence",
   "insertAiMemory",
   "insertChatMessage",
   "insertProject",
@@ -70,7 +75,10 @@ const WRITE_METHODS = [
   "insertTaskTag",
   "insertTaskWithId",
   "insertTemplate",
+  "reconcileReminderOccurrences",
+  "releaseReminderDeliveryLease",
   "renameChatSession",
+  "renewReminderDeliveryLease",
   "savePluginSettings",
   "setAppSetting",
   "setPluginPermissions",

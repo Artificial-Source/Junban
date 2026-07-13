@@ -38,7 +38,18 @@ import type { StatsService } from "../core/stats.js";
 import type { TagService } from "../core/tags.js";
 import type { TaskService } from "../core/tasks.js";
 import type { TemplateService } from "../core/templates.js";
-import type { IStorage } from "../storage/interface.js";
+import {
+  ClaimDueRemindersInput,
+  CompleteReminderDeliveryInput,
+  FailReminderDeliveryInput,
+  ReminderOwnerInput,
+  type ReminderDeliveryService,
+} from "../core/reminder-delivery.js";
+import type {
+  IStorage,
+  ReminderDeliveryDiagnostics,
+  ReminderOccurrenceRow,
+} from "../storage/interface.js";
 
 export type OperationErrorCode =
   | DomainErrorCode
@@ -146,6 +157,89 @@ const DailyStatsInput = z
     path: ["endDate"],
   });
 
+const APPLICATION_MUTATION_REPLAY_CACHE_LIMIT = 512;
+
+/**
+ * Bounded process-local replay for authenticated HTTP mutations. Exact retries
+ * join/replay one committed result; changed payload reuse conflicts before work.
+ * Direct sql.js uses its stronger persistence-aware gateway instead.
+ */
+export function createApplicationMutationReplayGateway(
+  cacheLimit = APPLICATION_MUTATION_REPLAY_CACHE_LIMIT,
+): ApplicationMutationGateway {
+  if (!Number.isSafeInteger(cacheLimit) || cacheLimit < 1) {
+    throw new RangeError("Application mutation replay cache limit must be a positive integer");
+  }
+  type ReplayRecord = { fingerprint: string; value: unknown };
+  const completed = new Map<string, ReplayRecord>();
+  const inFlight = new Map<
+    string,
+    { fingerprint: string; outcome: Promise<ApplicationMutationOutcome<unknown>> }
+  >();
+  const keyFor = (request: ApplicationMutationRequest<unknown>): string =>
+    `${request.operation}\u0000${request.identity}`;
+  const conflict = <T>(request: ApplicationMutationRequest<T>): ApplicationMutationOutcome<T> => ({
+    state: "pre-commit-failure",
+    identity: request.identity,
+    error: new ConflictError("Application mutation identity was reused with a different payload"),
+  });
+  const touch = (key: string, record: ReplayRecord): void => {
+    completed.delete(key);
+    completed.set(key, record);
+  };
+  const trim = (): void => {
+    while (completed.size > cacheLimit) completed.delete(completed.keys().next().value!);
+  };
+
+  return {
+    async execute<T>(
+      request: ApplicationMutationRequest<T>,
+    ): Promise<ApplicationMutationOutcome<T>> {
+      if (request.identityRetained === false) {
+        try {
+          return { state: "committed", identity: request.identity, value: await request.execute() };
+        } catch (error) {
+          return { state: "pre-commit-failure", identity: request.identity, error };
+        }
+      }
+
+      const key = keyFor(request);
+      const prior = completed.get(key);
+      if (prior) {
+        if (prior.fingerprint !== request.fingerprint) return conflict(request);
+        touch(key, prior);
+        return { state: "committed", identity: request.identity, value: prior.value as T };
+      }
+      const pending = inFlight.get(key);
+      if (pending) {
+        if (pending.fingerprint !== request.fingerprint) return conflict(request);
+        return pending.outcome as Promise<ApplicationMutationOutcome<T>>;
+      }
+
+      const outcome = Promise.resolve().then(async (): Promise<ApplicationMutationOutcome<T>> => {
+        try {
+          const value = await request.execute();
+          completed.set(key, { fingerprint: request.fingerprint, value });
+          trim();
+          return { state: "committed", identity: request.identity, value };
+        } catch (error) {
+          return { state: "pre-commit-failure", identity: request.identity, error };
+        }
+      });
+      const active = {
+        fingerprint: request.fingerprint,
+        outcome: outcome as Promise<ApplicationMutationOutcome<unknown>>,
+      };
+      inFlight.set(key, active);
+      try {
+        return await outcome;
+      } finally {
+        if (inFlight.get(key) === active) inFlight.delete(key);
+      }
+    },
+  };
+}
+
 /** Decode one raw URL path segment without allowing malformed percent escapes. */
 export function decodeOperationId(rawId: string): string {
   let decoded: string;
@@ -250,6 +344,7 @@ export interface ApplicationOperationServices {
   templateService: TemplateService;
   sectionService: SectionService;
   statsService: StatsService;
+  reminderDeliveryService: ReminderDeliveryService;
   eventBus: EventBus;
   storage: IStorage;
 }
@@ -371,6 +466,41 @@ export interface ApplicationOperations {
     today(
       mutation?: ApplicationMutationOptions,
     ): Promise<Awaited<ReturnType<StatsService["getToday"]>>>;
+  };
+  reminders: {
+    acquireOwner(
+      input: unknown,
+      mutation?: ApplicationMutationOptions,
+    ): Promise<{
+      acquired: boolean;
+      lease: import("../storage/interface.js").ReminderDeliveryLeaseRow | null;
+    }>;
+    renewOwner(
+      input: unknown,
+      mutation?: ApplicationMutationOptions,
+    ): Promise<{
+      acquired: boolean;
+      lease: import("../storage/interface.js").ReminderDeliveryLeaseRow | null;
+    }>;
+    releaseOwner(
+      input: unknown,
+      mutation?: ApplicationMutationOptions,
+    ): Promise<{ released: boolean }>;
+    claimDue(
+      input: unknown,
+      mutation?: ApplicationMutationOptions,
+    ): Promise<ReminderOccurrenceRow[]>;
+    delivered(
+      occurrenceId: string,
+      input: unknown,
+      mutation?: ApplicationMutationOptions,
+    ): Promise<ReminderOccurrenceRow>;
+    failed(
+      occurrenceId: string,
+      input: unknown,
+      mutation?: ApplicationMutationOptions,
+    ): Promise<ReminderOccurrenceRow>;
+    diagnostics(): Promise<ReminderDeliveryDiagnostics>;
   };
 }
 
@@ -653,6 +783,48 @@ export function createApplicationOperations(
         }),
       today: (mutation) =>
         mutate("stats.today", null, mutation, () => services.statsService.getToday()),
+    },
+    reminders: {
+      acquireOwner: (input, mutation) =>
+        mutate("reminders.acquireOwner", input, mutation, async () => {
+          const parsed = parseInput(ReminderOwnerInput, input);
+          return services.reminderDeliveryService.acquireOwner(parsed.ownerId);
+        }),
+      renewOwner: (input, mutation) =>
+        mutate("reminders.renewOwner", input, mutation, async () => {
+          const parsed = parseInput(ReminderOwnerInput, input);
+          return services.reminderDeliveryService.renewOwner(parsed.ownerId);
+        }),
+      releaseOwner: (input, mutation) =>
+        mutate("reminders.releaseOwner", input, mutation, async () => {
+          const parsed = parseInput(ReminderOwnerInput, input);
+          return services.reminderDeliveryService.releaseOwner(parsed.ownerId);
+        }),
+      claimDue: (input, mutation) =>
+        mutate("reminders.claimDue", input, mutation, async () => {
+          const parsed = parseInput(ClaimDueRemindersInput, input);
+          return services.reminderDeliveryService.claimDue(parsed.ownerId, parsed.limit)
+            .occurrences;
+        }),
+      delivered: (occurrenceId, input, mutation) =>
+        mutate("reminders.delivered", { occurrenceId, input }, mutation, async () => {
+          const parsed = parseInput(CompleteReminderDeliveryInput, input);
+          return services.reminderDeliveryService.delivered(
+            id(occurrenceId),
+            parsed.ownerId,
+            parsed.channel,
+          );
+        }),
+      failed: (occurrenceId, input, mutation) =>
+        mutate("reminders.failed", { occurrenceId, input }, mutation, async () => {
+          const parsed = parseInput(FailReminderDeliveryInput, input);
+          return services.reminderDeliveryService.failed(
+            id(occurrenceId),
+            parsed.ownerId,
+            parsed.error,
+          );
+        }),
+      diagnostics: () => execute(async () => services.reminderDeliveryService.diagnostics()),
     },
   };
 }

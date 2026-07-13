@@ -13,7 +13,10 @@ import type {
   TaskRelationRow,
   TaskRow,
   TemplateRow,
+  ReminderDeliveryLeaseRow,
+  ReminderOccurrenceRow,
 } from "./interface.js";
+import { reminderOccurrenceId } from "./interface.js";
 
 export interface TaskTagMigrationRow {
   taskId: string;
@@ -42,6 +45,8 @@ export interface StorageMigrationSnapshot {
   taskRelations: TaskRelationRow[];
   dailyStats: DailyStatRow[];
   aiMemories: AiMemoryRow[];
+  reminderOccurrences: ReminderOccurrenceRow[];
+  reminderDeliveryLease: ReminderDeliveryLeaseRow | null;
   /** Markdown can contain a chat file with no messages; SQLite has no session table. */
   emptyChatSessions: string[];
 }
@@ -102,6 +107,10 @@ function cloneSnapshot(snapshot: StorageMigrationSnapshot): StorageMigrationSnap
     taskRelations: snapshot.taskRelations.map((row) => ({ ...row })),
     dailyStats: snapshot.dailyStats.map((row) => ({ ...row })),
     aiMemories: snapshot.aiMemories.map((row) => ({ ...row })),
+    reminderOccurrences: snapshot.reminderOccurrences.map((row) => ({ ...row })),
+    reminderDeliveryLease: snapshot.reminderDeliveryLease
+      ? { ...snapshot.reminderDeliveryLease }
+      : null,
     emptyChatSessions: [...snapshot.emptyChatSessions],
   };
 }
@@ -411,6 +420,39 @@ export function assertMigrationIntegrity(snapshot: StorageMigrationSnapshot): vo
     "AI memory",
     snapshot.aiMemories.map((row) => row.id),
   );
+  assertUnique(
+    "reminder occurrence",
+    snapshot.reminderOccurrences.map((row) => row.id),
+  );
+  assertUnique(
+    "task reminder occurrence",
+    snapshot.reminderOccurrences.map((row) => `${row.taskId}\0${row.scheduledAt}`),
+  );
+  for (const occurrence of snapshot.reminderOccurrences) {
+    if (occurrence.id !== reminderOccurrenceId(occurrence.taskId, occurrence.scheduledAt)) {
+      throw new Error(`Migration source has non-canonical reminder occurrence: ${occurrence.id}`);
+    }
+    const claimed = occurrence.status === "claimed";
+    if (
+      claimed !== (occurrence.claimOwner !== null && occurrence.claimExpiresAt !== null) ||
+      (!claimed && (occurrence.claimOwner !== null || occurrence.claimExpiresAt !== null))
+    ) {
+      throw new Error(`Migration source has inconsistent reminder claim: ${occurrence.id}`);
+    }
+    const delivered = occurrence.status === "delivered";
+    if (
+      delivered !== (occurrence.deliveredAt !== null && occurrence.deliveredChannel !== null) ||
+      (!delivered && (occurrence.deliveredAt !== null || occurrence.deliveredChannel !== null))
+    ) {
+      throw new Error(`Migration source has inconsistent reminder delivery: ${occurrence.id}`);
+    }
+  }
+  if (
+    snapshot.reminderDeliveryLease?.scope !== undefined &&
+    snapshot.reminderDeliveryLease.scope !== "global"
+  ) {
+    throw new Error("Migration source has invalid reminder delivery lease scope");
+  }
   assertUnique("empty chat session", snapshot.emptyChatSessions);
 
   const allowedChatRoles = new Set(["system", "user", "assistant", "tool"]);
@@ -530,6 +572,10 @@ function canonicalMigrationPayload(
     taskRelations: sortBy(snapshot.taskRelations, (row) => `${row.taskId}\0${row.relatedTaskId}`),
     dailyStats: sortBy(snapshot.dailyStats, (row) => row.id),
     aiMemories: sortBy(snapshot.aiMemories, (row) => row.id),
+    reminderOccurrences: sortBy(snapshot.reminderOccurrences, (row) => row.id),
+    reminderDeliveryLease: snapshot.reminderDeliveryLease
+      ? { ...snapshot.reminderDeliveryLease }
+      : null,
   };
 }
 

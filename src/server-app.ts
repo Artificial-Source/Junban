@@ -26,6 +26,7 @@ import { operationErrorEnvelope } from "./api/operation-error.js";
 import { createLogger, type Logger } from "./utils/logger.js";
 import { recordDiagnostic } from "./utils/diagnostics.js";
 import { taskRoutes } from "./api/tasks.js";
+import { reminderRoutes } from "./api/reminders.js";
 import { projectRoutes } from "./api/projects.js";
 import { tagRoutes } from "./api/tags.js";
 import { sectionRoutes } from "./api/sections.js";
@@ -199,7 +200,7 @@ export function createServerApplication({
   }
 
   function isConvergedOperationPath(pathName: string): boolean {
-    return ["tasks", "projects", "tags", "sections", "templates", "stats", "ai"].some(
+    return ["tasks", "reminders", "projects", "tags", "sections", "templates", "stats", "ai"].some(
       (domain) => pathName === `/api/${domain}` || pathName.startsWith(`/api/${domain}/`),
     );
   }
@@ -395,6 +396,7 @@ export function createServerApplication({
 
   // Mount route modules
   app.route("/api/tasks", taskRoutes(services));
+  app.route("/api/reminders", reminderRoutes(services));
   app.route("/api/projects", projectRoutes(services));
   app.route("/api/tags", tagRoutes(services));
   app.route("/api/sections", sectionRoutes(services));

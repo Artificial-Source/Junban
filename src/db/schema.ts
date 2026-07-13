@@ -5,6 +5,7 @@ import {
   primaryKey,
   index,
   uniqueIndex,
+  check,
   type AnySQLiteColumn,
 } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
@@ -221,3 +222,70 @@ export const dailyStats = sqliteTable("daily_stats", {
   streak: integer("streak").notNull().default(0),
   createdAt: text("created_at").notNull(),
 });
+
+export const reminderOccurrences = sqliteTable(
+  "reminder_occurrences",
+  {
+    id: text("id").primaryKey(),
+    taskId: text("task_id").notNull(),
+    scheduledAt: text("scheduled_at").notNull(),
+    status: text("status", { enum: ["pending", "claimed", "delivered", "cancelled"] })
+      .notNull()
+      .default("pending"),
+    claimOwner: text("claim_owner"),
+    claimExpiresAt: text("claim_expires_at"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: text("next_attempt_at").notNull(),
+    deliveredAt: text("delivered_at"),
+    deliveredChannel: text("delivered_channel"),
+    lastError: text("last_error"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_reminder_occurrences_task_scheduled").on(table.taskId, table.scheduledAt),
+    index("idx_reminder_occurrences_due").on(table.status, table.nextAttemptAt, table.scheduledAt),
+    index("idx_reminder_occurrences_claim_expiry").on(table.status, table.claimExpiresAt),
+    index("idx_reminder_occurrences_task_status").on(table.taskId, table.status),
+    check(
+      "reminder_occurrences_status",
+      sql`${table.status} IN ('pending', 'claimed', 'delivered', 'cancelled')`,
+    ),
+    check("reminder_occurrences_attempts", sql`${table.attempts} >= 0`),
+    check(
+      "reminder_occurrences_claim_state",
+      sql`(${table.status} = 'claimed' AND ${table.claimOwner} IS NOT NULL AND ${table.claimExpiresAt} IS NOT NULL) OR (${table.status} <> 'claimed' AND ${table.claimOwner} IS NULL AND ${table.claimExpiresAt} IS NULL)`,
+    ),
+    check(
+      "reminder_occurrences_delivery_state",
+      sql`(${table.status} = 'delivered' AND ${table.deliveredAt} IS NOT NULL AND ${table.deliveredChannel} IS NOT NULL) OR (${table.status} <> 'delivered' AND ${table.deliveredAt} IS NULL AND ${table.deliveredChannel} IS NULL)`,
+    ),
+    check(
+      "reminder_occurrences_owner_length",
+      sql`${table.claimOwner} IS NULL OR (length(${table.claimOwner}) BETWEEN 1 AND 128)`,
+    ),
+    check(
+      "reminder_occurrences_channel_length",
+      sql`${table.deliveredChannel} IS NULL OR (length(${table.deliveredChannel}) BETWEEN 1 AND 64)`,
+    ),
+    check(
+      "reminder_occurrences_error_length",
+      sql`${table.lastError} IS NULL OR length(${table.lastError}) <= 1000`,
+    ),
+  ],
+);
+
+export const reminderDeliveryLease = sqliteTable(
+  "reminder_delivery_lease",
+  {
+    scope: text("scope", { enum: ["global"] }).primaryKey(),
+    ownerId: text("owner_id").notNull(),
+    expiresAt: text("expires_at").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check("reminder_delivery_lease_scope", sql`${table.scope} = 'global'`),
+    check("reminder_delivery_lease_owner_length", sql`length(${table.ownerId}) BETWEEN 1 AND 128`),
+  ],
+);

@@ -154,9 +154,100 @@ export interface AiMemoryRow {
   updatedAt: string;
 }
 
+export const REMINDER_DELIVERY_LEASE_SCOPE = "global" as const;
+export const REMINDER_OWNER_ID_MAX_LENGTH = 128;
+export const REMINDER_DELIVERY_CHANNEL_MAX_LENGTH = 64;
+export const REMINDER_ERROR_MAX_LENGTH = 1000;
+
+export type ReminderOccurrenceStatus = "pending" | "claimed" | "delivered" | "cancelled";
+
+/** Durable audit and retry state for one task reminder time. */
+export interface ReminderOccurrenceRow {
+  id: string;
+  taskId: string;
+  scheduledAt: string;
+  status: ReminderOccurrenceStatus;
+  claimOwner: string | null;
+  claimExpiresAt: string | null;
+  attempts: number;
+  nextAttemptAt: string;
+  deliveredAt: string | null;
+  deliveredChannel: string | null;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** The single global delivery-owner lease. */
+export interface ReminderDeliveryLeaseRow {
+  scope: typeof REMINDER_DELIVERY_LEASE_SCOPE;
+  ownerId: string;
+  expiresAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 /** Result type for mutations that report affected row count. */
 export interface MutationResult {
   changes: number;
+}
+
+export interface ReminderLeaseMutationResult extends MutationResult {
+  lease: ReminderDeliveryLeaseRow | null;
+}
+
+export interface ReminderReconcileResult extends MutationResult {
+  materialized: number;
+  cancelled: number;
+  releasedClaims: number;
+}
+
+export interface ReminderClaimMutationResult extends MutationResult {
+  occurrences: ReminderOccurrenceRow[];
+}
+
+export interface ReminderOccurrenceMutationResult extends MutationResult {
+  occurrence: ReminderOccurrenceRow | null;
+}
+
+export interface ReminderDeliveryDiagnostics {
+  lease: ReminderDeliveryLeaseRow | null;
+  occurrences: ReminderOccurrenceRow[];
+  counts: Record<ReminderOccurrenceStatus, number>;
+  dueCount: number;
+  nextDueAt: string | null;
+}
+
+/** Parse an ISO datetime and return the canonical UTC millisecond identity form. */
+export function normalizeReminderTimestamp(value: string): string {
+  if (typeof value !== "string" || !value.includes("T") || !/(?:Z|[+-]\d{2}:\d{2})$/i.test(value)) {
+    throw new TypeError("Reminder timestamp must be an ISO 8601 datetime with a UTC offset");
+  }
+  const timestamp = Date.parse(value);
+  if (Number.isNaN(timestamp)) throw new TypeError("Reminder timestamp is invalid");
+  return new Date(timestamp).toISOString();
+}
+
+/** Collision-free deterministic identity for one task and normalized schedule. */
+export function reminderOccurrenceId(taskId: string, scheduledAt: string): string {
+  return `${encodeURIComponent(taskId)}@${normalizeReminderTimestamp(scheduledAt)}`;
+}
+
+export function hasReminderControlCharacters(value: string): boolean {
+  return Array.from(value).some((character) => {
+    const code = character.codePointAt(0) ?? 0;
+    return code <= 0x1f || (code >= 0x7f && code <= 0x9f);
+  });
+}
+
+/** Remove control characters, collapse whitespace, and cap persisted delivery errors. */
+export function sanitizeReminderError(value: string): string {
+  const withoutControls = Array.from(value, (character) => {
+    const code = character.codePointAt(0) ?? 0;
+    return code <= 0x1f || (code >= 0x7f && code <= 0x9f) ? " " : character;
+  }).join("");
+  const sanitized = withoutControls.replace(/\s+/g, " ").trim();
+  return Array.from(sanitized).slice(0, REMINDER_ERROR_MAX_LENGTH).join("");
 }
 
 /**
@@ -177,6 +268,40 @@ export interface IStorage {
   deleteManyTasks(ids: string[]): MutationResult;
   updateManyTasks(ids: string[], data: Partial<TaskRow>): MutationResult;
   listTasksDueForReminder(beforeTime: string): TaskRow[];
+
+  // ── Durable Reminder Delivery ──
+  acquireReminderDeliveryLease(
+    ownerId: string,
+    now: string,
+    expiresAt: string,
+  ): ReminderLeaseMutationResult;
+  renewReminderDeliveryLease(
+    ownerId: string,
+    now: string,
+    expiresAt: string,
+  ): ReminderLeaseMutationResult;
+  releaseReminderDeliveryLease(ownerId: string): MutationResult;
+  reconcileReminderOccurrences(now: string): ReminderReconcileResult;
+  claimDueReminderOccurrences(
+    ownerId: string,
+    now: string,
+    claimExpiresAt: string,
+    limit: number,
+  ): ReminderClaimMutationResult;
+  completeReminderOccurrence(
+    occurrenceId: string,
+    ownerId: string,
+    deliveredAt: string,
+    channel: string,
+  ): ReminderOccurrenceMutationResult;
+  failReminderOccurrence(
+    occurrenceId: string,
+    ownerId: string,
+    failedAt: string,
+    retryAt: string,
+    error: string,
+  ): ReminderOccurrenceMutationResult;
+  getReminderDeliveryDiagnostics(now: string): ReminderDeliveryDiagnostics;
 
   // ── Task-Tag Relations ──
   getTaskTags(taskId: string): TaskTagJoin[];

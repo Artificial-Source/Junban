@@ -15,6 +15,8 @@ import type {
   DailyStatRow,
   TaskRelationRow,
   AiMemoryRow,
+  ReminderDeliveryLeaseRow,
+  ReminderOccurrenceRow,
   MutationResult,
 } from "../interface.js";
 
@@ -33,6 +35,8 @@ export type {
   DailyStatRow,
   TaskRelationRow,
   AiMemoryRow,
+  ReminderDeliveryLeaseRow,
+  ReminderOccurrenceRow,
   MutationResult,
 };
 
@@ -111,6 +115,8 @@ export interface MarkdownIndexes {
   dailyStatIndex: Map<string, DailyStatRow>; // date -> stat
   taskRelationList: TaskRelationRow[];
   aiMemoryIndex: Map<string, AiMemoryRow>;
+  reminderOccurrenceIndex: Map<string, ReminderOccurrenceRow>;
+  reminderDeliveryLease: ReminderDeliveryLeaseRow | null;
 }
 
 export const OK: MutationResult = { changes: 1 };

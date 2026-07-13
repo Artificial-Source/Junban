@@ -27,10 +27,16 @@ import type {
   TaskRelationRow,
   AiMemoryRow,
   MutationResult,
+  ReminderClaimMutationResult,
+  ReminderDeliveryDiagnostics,
+  ReminderLeaseMutationResult,
+  ReminderOccurrenceMutationResult,
+  ReminderReconcileResult,
 } from "./interface.js";
 import * as taskOps from "./markdown/task-ops.js";
 import * as projectOps from "./markdown/project-ops.js";
 import * as metadataOps from "./markdown/metadata-ops.js";
+import * as reminderOps from "./markdown/reminder-ops.js";
 import {
   prepareMarkdownStorage,
   validateMarkdownStorageReadOnly,
@@ -74,6 +80,7 @@ import {
   loadTaskMeta,
   loadTaskRelations,
   loadAiMemories,
+  loadReminders,
   validateLoadedIntegrity,
   finalizeMarkdownGenerationCache,
   migrateLegacyMetadataPaths,
@@ -139,6 +146,8 @@ function createMarkdownIndexes(
     dailyStatIndex: new Map(),
     taskRelationList: [],
     aiMemoryIndex: new Map(),
+    reminderOccurrenceIndex: new Map(),
+    reminderDeliveryLease: null,
   };
 }
 
@@ -185,6 +194,7 @@ function loadMarkdownIndexes(
   loadTaskMeta(idx);
   loadTaskRelations(idx);
   loadAiMemories(idx);
+  loadReminders(idx);
   validateLoadedIntegrity(idx);
   const metrics = finalizeMarkdownGenerationCache(idx);
   try {
@@ -419,6 +429,8 @@ export class MarkdownBackend implements IStorage {
       taskRelations: idx.taskRelationList.map((row) => ({ ...row })),
       dailyStats: Array.from(idx.dailyStatIndex.values(), (row) => ({ ...row })),
       aiMemories: Array.from(idx.aiMemoryIndex.values(), (row) => ({ ...row })),
+      reminderOccurrences: Array.from(idx.reminderOccurrenceIndex.values(), (row) => ({ ...row })),
+      reminderDeliveryLease: idx.reminderDeliveryLease ? { ...idx.reminderDeliveryLease } : null,
       emptyChatSessions,
     };
   }
@@ -477,6 +489,74 @@ export class MarkdownBackend implements IStorage {
 
   listTasksDueForReminder(beforeTime: string): TaskRow[] {
     return taskOps.listTasksDueForReminder(this.idx, beforeTime);
+  }
+
+  // ── Durable Reminder Delivery ──
+
+  acquireReminderDeliveryLease(
+    ownerId: string,
+    now: string,
+    expiresAt: string,
+  ): ReminderLeaseMutationResult {
+    return this.coordinateWrite(() =>
+      reminderOps.acquireReminderDeliveryLease(this.idx, ownerId, now, expiresAt),
+    );
+  }
+
+  renewReminderDeliveryLease(
+    ownerId: string,
+    now: string,
+    expiresAt: string,
+  ): ReminderLeaseMutationResult {
+    return this.coordinateWrite(() =>
+      reminderOps.renewReminderDeliveryLease(this.idx, ownerId, now, expiresAt),
+    );
+  }
+
+  releaseReminderDeliveryLease(ownerId: string): MutationResult {
+    return this.coordinateWrite(() => reminderOps.releaseReminderDeliveryLease(this.idx, ownerId));
+  }
+
+  reconcileReminderOccurrences(now: string): ReminderReconcileResult {
+    return this.coordinateWrite(() => reminderOps.reconcileReminderOccurrences(this.idx, now));
+  }
+
+  claimDueReminderOccurrences(
+    ownerId: string,
+    now: string,
+    claimExpiresAt: string,
+    limit: number,
+  ): ReminderClaimMutationResult {
+    return this.coordinateWrite(() =>
+      reminderOps.claimDueReminderOccurrences(this.idx, ownerId, now, claimExpiresAt, limit),
+    );
+  }
+
+  completeReminderOccurrence(
+    occurrenceId: string,
+    ownerId: string,
+    deliveredAt: string,
+    channel: string,
+  ): ReminderOccurrenceMutationResult {
+    return this.coordinateWrite(() =>
+      reminderOps.completeReminderOccurrence(this.idx, occurrenceId, ownerId, deliveredAt, channel),
+    );
+  }
+
+  failReminderOccurrence(
+    occurrenceId: string,
+    ownerId: string,
+    failedAt: string,
+    retryAt: string,
+    error: string,
+  ): ReminderOccurrenceMutationResult {
+    return this.coordinateWrite(() =>
+      reminderOps.failReminderOccurrence(this.idx, occurrenceId, ownerId, failedAt, retryAt, error),
+    );
+  }
+
+  getReminderDeliveryDiagnostics(now: string): ReminderDeliveryDiagnostics {
+    return reminderOps.getReminderDeliveryDiagnostics(this.idx, now);
   }
 
   listTasksByParent(parentId: string): TaskRow[] {

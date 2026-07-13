@@ -136,7 +136,7 @@ const today = await client.readResource({ uri: "junban://tasks/today" });
 
 ## Tools
 
-All tools from `ToolRegistry` are exposed as MCP tools with identical names, descriptions, and parameters. See [AI.md](AI.md) for full tool documentation.
+All tools from `ToolRegistry` are exposed as MCP tools with identical names, descriptions, and parameters. See [AI.md](AI.md) for full tool documentation. MCP reminder tools edit/query task reminder intent through `TaskService`, which now normalizes and reconciles durable occurrences. The global delivery-owner lease and claim/delivered/failed protocol are intentionally not MCP tools: an AI client must not become a notification delivery worker merely by listing or snoozing reminders.
 
 | Category     | Tools                                                                                                                             |
 | ------------ | --------------------------------------------------------------------------------------------------------------------------------- |

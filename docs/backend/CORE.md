@@ -32,6 +32,22 @@ Performance notes:
 Validation notes:
 
 - Task `dueDate` accepts ISO datetimes or calendar-valid `YYYY-MM-DD` strings. Invalid date-only values such as impossible months or days are rejected before reaching storage.
+- Task `remindAt` accepts ISO datetimes with an explicit UTC offset (including DST offsets) and is normalized to UTC ISO milliseconds in both the shared schema and `TaskService` write boundary. Create, edit/snooze, status changes, completion/recurrence, restore, and delete reconcile durable occurrence state in the same storage transaction.
+
+---
+
+### `reminder-delivery.ts`
+
+**Path:** `src/core/reminder-delivery.ts`
+**Purpose:** Transport-neutral coordinator for durable reminder ownership, due claims, completion, bounded retry, and diagnostics.
+
+**Key exports:**
+
+- `ReminderDeliveryService` -- uses an injectable clock and delegates every atomic transition to `IStorage`
+- strict Zod inputs for owner acquire/renew/release, bounded due claim, delivered channel, and failure error
+- fixed runtime policy constants: 90-second owner/claim leases, 30-second owner renewal cadence, 20-item default/100-item maximum batches, and 30-second exponential retry capped at one hour
+
+`delivered()` is idempotent for an already delivered occurrence. `failed()` sanitizes errors before persistence. A stale owner/claim returns typed `CONFLICT` through application operations. The service is wired into Node and direct sql.js application graphs; it has no UI or delivery-channel implementation.
 
 ---
 

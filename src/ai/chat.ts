@@ -185,8 +185,10 @@ export class ChatSession {
     }
     logger.debug("User message added", { sessionId: this.sessionId, length: content.length });
     const msg: ChatMessage = { role: "user", content };
-    this.messages.push(msg);
+    // Publish to provider-visible memory only after persistence admission
+    // succeeds, so a failed add can be retried without duplicating the turn.
     this.persistMessage(msg);
+    this.messages.push(msg);
   }
 
   getMessages(): ChatMessage[] {

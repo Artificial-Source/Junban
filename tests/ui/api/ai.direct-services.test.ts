@@ -61,9 +61,12 @@ describe("ui/api/ai direct services", () => {
   const aiMemoryService = {
     update: vi.fn(),
   };
+  const chatSession = { sessionId: "direct-chat-session" };
   const aiChatService = {
-    startMessage: vi.fn(),
-    run: vi.fn(),
+    startMessage: vi.fn(async (_message: string, _options: { requestId?: string }) => chatSession),
+    run: vi.fn(async function* (_session: typeof chatSession, _requestId?: string) {
+      yield { type: "done" as const, data: "" };
+    }),
   };
 
   beforeEach(() => {
@@ -149,6 +152,22 @@ describe("ui/api/ai direct services", () => {
       "Invalid baseUrl",
     );
     expect(mockLoadLMStudioModel).not.toHaveBeenCalled();
+  });
+
+  it("uses distinct identities for intentional identical direct chat sends", async () => {
+    const [first, second] = await Promise.all([
+      sendChatMessage("intentional duplicate"),
+      sendChatMessage("intentional duplicate"),
+    ]);
+    await Promise.all([readStreamText(first), readStreamText(second)]);
+
+    const firstId = aiChatService.startMessage.mock.calls[0][1].requestId;
+    const secondId = aiChatService.startMessage.mock.calls[1][1].requestId;
+    expect(firstId).toEqual(expect.any(String));
+    expect(secondId).toEqual(expect.any(String));
+    expect(secondId).not.toBe(firstId);
+    expect(aiChatService.run).toHaveBeenCalledWith(chatSession, firstId);
+    expect(aiChatService.run).toHaveBeenCalledWith(chatSession, secondId);
   });
 
   it("returns shared chat-start failures in the direct SSE contract", async () => {

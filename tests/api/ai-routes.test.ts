@@ -29,10 +29,15 @@ function makeServices() {
       }
     }),
   };
+  const chatSession = { sessionId: "chat-session" };
   const aiChatService = {
     switch: vi.fn(async (sessionId: string) => [
       { role: "user" as const, content: `restored:${sessionId}` },
     ]),
+    startMessage: vi.fn(async (_message: string, _options: { requestId?: string }) => chatSession),
+    run: vi.fn(async function* () {
+      yield { type: "done" as const, data: "" };
+    }),
   };
   const aiMemoryService = {
     update: vi.fn((_id: string, input: { content: string; category: string }) => {
@@ -106,6 +111,48 @@ describe("aiRoutes chat validation", () => {
       { role: "user", content: "restored:session-1" },
     ]);
     expect(services.aiChatService.switch).toHaveBeenCalledWith("session-1");
+  });
+
+  it("assigns distinct server identities to identical chats without an idempotency header", async () => {
+    const services = makeServices();
+    const app = makeApp(services);
+    const request = () =>
+      app.request("http://localhost/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: "intentional duplicate" }),
+      });
+
+    const [first, second] = await Promise.all([request(), request()]);
+    await Promise.all([first.text(), second.text()]);
+
+    const firstId = services.aiChatService.startMessage.mock.calls[0][1].requestId;
+    const secondId = services.aiChatService.startMessage.mock.calls[1][1].requestId;
+    expect(firstId).toEqual(expect.any(String));
+    expect(secondId).toEqual(expect.any(String));
+    expect(secondId).not.toBe(firstId);
+    expect(services.aiChatService.run).toHaveBeenCalledWith(expect.anything(), firstId);
+    expect(services.aiChatService.run).toHaveBeenCalledWith(expect.anything(), secondId);
+  });
+
+  it("preserves an explicit idempotency key for chat retries", async () => {
+    const services = makeServices();
+    const response = await makeApp(services).request("http://localhost/chat", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": "chat-retry-1",
+      },
+      body: JSON.stringify({ message: "retry" }),
+    });
+    await response.text();
+
+    expect(services.aiChatService.startMessage).toHaveBeenCalledWith("retry", {
+      voiceCall: undefined,
+      focusedTaskId: undefined,
+      requestId: "chat-retry-1",
+    });
+    expect(services.aiChatService.run).toHaveBeenCalledWith(expect.anything(), "chat-retry-1");
   });
 
   it("uses shared validation error body for invalid chat requests", async () => {

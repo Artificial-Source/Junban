@@ -45,10 +45,15 @@ function createHarness(options: { bootstrapError?: Error } = {}) {
       }
     }),
   };
+  const chatSession = { sessionId: "chat-session" };
   const aiChatService = {
     switch: vi.fn(async (sessionId: string) => [
       { role: "user" as const, content: `restored:${sessionId}` },
     ]),
+    startMessage: vi.fn(async (_message: string, _options: { requestId?: string }) => chatSession),
+    run: vi.fn(async function* () {
+      yield { type: "done" as const, data: "" };
+    }),
   };
   const svc = {
     storage,
@@ -116,9 +121,15 @@ function createHarness(options: { bootstrapError?: Error } = {}) {
     }
 
     await dispatch(0);
+    let json: unknown;
+    try {
+      json = text ? (JSON.parse(text) as unknown) : undefined;
+    } catch {
+      json = undefined;
+    }
     return {
       status: res.statusCode as number,
-      json: text ? (JSON.parse(text) as unknown) : undefined,
+      json,
     };
   }
 
@@ -185,6 +196,23 @@ describe("vite AI routes", () => {
       status: 413,
       json: { error: "Request body too large", code: "PAYLOAD_TOO_LARGE" },
     });
+  });
+
+  it("assigns distinct server identities to identical chats without an idempotency header", async () => {
+    const { request, svc } = createHarness();
+
+    await Promise.all([
+      request("POST", "/api/ai/chat", { message: "intentional duplicate" }),
+      request("POST", "/api/ai/chat", { message: "intentional duplicate" }),
+    ]);
+
+    const firstId = svc.aiChatService.startMessage.mock.calls[0][1].requestId;
+    const secondId = svc.aiChatService.startMessage.mock.calls[1][1].requestId;
+    expect(firstId).toEqual(expect.any(String));
+    expect(secondId).toEqual(expect.any(String));
+    expect(secondId).not.toBe(firstId);
+    expect(svc.aiChatService.run).toHaveBeenCalledWith(expect.anything(), firstId);
+    expect(svc.aiChatService.run).toHaveBeenCalledWith(expect.anything(), secondId);
   });
 
   it("validates AI chat bodies like Hono", async () => {

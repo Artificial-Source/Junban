@@ -12,6 +12,7 @@ import { ValidationError } from "../core/errors.js";
 import { operationIdFromUrl } from "../application/operations.js";
 import { operationErrorEnvelope } from "./operation-error.js";
 import { operationJsonBody, operationResponse } from "./operation-response.js";
+import { generateId } from "../utils/ids.js";
 
 function mutationOptions(c: Context): AiMutationOptions {
   const requestId = c.req.header("Idempotency-Key")?.trim();
@@ -134,7 +135,7 @@ export function aiRoutes(services: AppServices): Hono {
     let requestId: string | undefined;
     try {
       const { message, voiceCall, focusedTaskId } = parseAiChat(await operationJsonBody(c));
-      requestId = mutationOptions(c).requestId;
+      requestId = mutationOptions(c).requestId ?? generateId();
       session = await services.aiChatService.startMessage(message, {
         voiceCall,
         focusedTaskId,

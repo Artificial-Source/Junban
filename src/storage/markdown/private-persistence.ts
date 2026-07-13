@@ -7,8 +7,12 @@ import {
   repairPrivatePathsSync,
   writePrivateFileSync,
 } from "../../utils/private-fs.js";
-import { journalMarkdownPath } from "./recovery.js";
+import { journalMarkdownPath, markMarkdownPathMutated } from "./recovery.js";
 import type { MarkdownIndexes } from "./types.js";
+
+const IS_POSIX = process.platform !== "win32";
+const NO_FOLLOW = IS_POSIX ? (fs.constants.O_NOFOLLOW ?? 0) : 0;
+const DIRECTORY_ONLY = IS_POSIX ? (fs.constants.O_DIRECTORY ?? 0) : 0;
 
 const ROOT_METADATA_FILES = [
   "_tags.yaml",
@@ -62,14 +66,60 @@ function journalParentDirectory(idx: MarkdownIndexes, targetPath: string): void 
   }
 }
 
+/** Validate and durably journal a path before a later multi-path mutation starts. */
+export function preflightMarkdownPath(idx: MarkdownIndexes, targetPath: string): void {
+  journalParentDirectory(idx, targetPath);
+  journalMarkdownPath(idx.transaction, targetPath);
+}
+
+/** Preserve shared-vault ownership/group/mode across a canonical path migration. */
+export function preserveSharedMarkdownMetadata(
+  idx: MarkdownIndexes,
+  sourcePath: string,
+  destinationPath: string,
+  preserveTimestamps: boolean,
+): void {
+  if (idx.privateFiles || !IS_POSIX) return;
+  const source = fs.lstatSync(sourcePath);
+  const destination = fs.lstatSync(destinationPath);
+  const sourceDirectory = source.isDirectory() && !source.isSymbolicLink();
+  const sourceFile = source.isFile() && !source.isSymbolicLink();
+  const typeMatches =
+    (sourceDirectory && destination.isDirectory() && !destination.isSymbolicLink()) ||
+    (sourceFile && destination.isFile() && !destination.isSymbolicLink());
+  if (!typeMatches) throw new Error(`cannot preserve Markdown metadata for ${destinationPath}`);
+
+  let descriptor: number | undefined;
+  try {
+    descriptor = fs.openSync(
+      destinationPath,
+      fs.constants.O_RDONLY | (sourceDirectory ? DIRECTORY_ONLY : 0) | NO_FOLLOW,
+    );
+    const opened = fs.fstatSync(descriptor);
+    if (opened.dev !== destination.dev || opened.ino !== destination.ino) {
+      throw new Error(`Markdown destination changed while preserving metadata: ${destinationPath}`);
+    }
+    if (opened.uid !== source.uid || opened.gid !== source.gid) {
+      fs.fchownSync(descriptor, source.uid, source.gid);
+    }
+    fs.fchmodSync(descriptor, source.mode & 0o7777);
+    if (preserveTimestamps) fs.futimesSync(descriptor, source.atime, source.mtime);
+    fs.fsyncSync(descriptor);
+  } finally {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
+  }
+}
+
 export function ensureMarkdownDirectory(idx: MarkdownIndexes, directoryPath: string): void {
   for (const candidate of directoryChain(idx.basePath, directoryPath)) {
     const stats = lstatIfPresent(candidate);
     if (!stats) {
       journalParentDirectory(idx, candidate);
       journalMarkdownPath(idx.transaction, candidate);
+      markMarkdownPathMutated(idx.transaction, candidate);
     } else if (idx.privateFiles && (stats.mode & 0o7777) !== PRIVATE_DIRECTORY_MODE) {
       journalMarkdownPath(idx.transaction, candidate);
+      markMarkdownPathMutated(idx.transaction, candidate);
     }
   }
   ensurePrivateDirectorySync(directoryPath, { enforceMode: idx.privateFiles });
@@ -79,10 +129,14 @@ export function writeMarkdownFile(idx: MarkdownIndexes, filePath: string, conten
   ensureMarkdownDirectory(idx, path.dirname(filePath));
   journalParentDirectory(idx, filePath);
   journalMarkdownPath(idx.transaction, filePath);
+  markMarkdownPathMutated(idx.transaction, filePath);
   writePrivateFileSync(filePath, content, {
     encoding: "utf-8",
     enforceMode: idx.privateFiles,
-    beforeTemporaryPath: (artifactPath) => journalMarkdownPath(idx.transaction, artifactPath),
+    beforeTemporaryPath: (artifactPath) => {
+      journalMarkdownPath(idx.transaction, artifactPath);
+      markMarkdownPathMutated(idx.transaction, artifactPath);
+    },
   });
 }
 
@@ -90,6 +144,7 @@ export function deleteMarkdownFile(idx: MarkdownIndexes, filePath: string): bool
   if (!lstatIfPresent(filePath)) return false;
   journalParentDirectory(idx, filePath);
   journalMarkdownPath(idx.transaction, filePath);
+  markMarkdownPathMutated(idx.transaction, filePath);
   fs.unlinkSync(filePath);
   return true;
 }
@@ -98,6 +153,7 @@ export function deleteMarkdownDirectory(idx: MarkdownIndexes, directoryPath: str
   if (!lstatIfPresent(directoryPath)) return false;
   journalParentDirectory(idx, directoryPath);
   journalMarkdownPath(idx.transaction, directoryPath);
+  markMarkdownPathMutated(idx.transaction, directoryPath);
   fs.rmdirSync(directoryPath);
   return true;
 }
@@ -164,6 +220,7 @@ export function prepareMarkdownStorage(idx: MarkdownIndexes): void {
       const expectedMode = spec.type === "directory" ? PRIVATE_DIRECTORY_MODE : PRIVATE_FILE_MODE;
       if (stats && (stats.mode & 0o7777) !== expectedMode) {
         journalMarkdownPath(idx.transaction, spec.path);
+        markMarkdownPathMutated(idx.transaction, spec.path);
       }
     }
   }

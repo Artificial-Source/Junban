@@ -173,6 +173,19 @@ export function defineStorageContract(
       expect(storage.getTask("task-1")).toEqual([]);
     });
 
+    it("keeps same-slug projects and same-title/suffix tasks distinct", () => {
+      storage.insertProject(project({ id: "project-cafe", name: "Café" }));
+      storage.insertProject(project({ id: "project-cafe-plain", name: "Cafe" }));
+      storage.insertTask(task({ id: "task-first-shared", title: "Same title" }));
+      storage.insertTask(task({ id: "task-second-shared", title: "Same title" }));
+
+      expect(storage.getProject("project-cafe")[0].name).toBe("Café");
+      expect(storage.getProject("project-cafe-plain")[0].name).toBe("Cafe");
+      expect(storage.getTask("task-first-shared")[0].id).toBe("task-first-shared");
+      expect(storage.getTask("task-second-shared")[0].id).toBe("task-second-shared");
+      expect(storage.listTasks()).toHaveLength(2);
+    });
+
     it("round-trips templates, app settings, and plugin state", () => {
       storage.insertProject(project());
       expect(storage.insertTemplate(template({ projectId: "project-1" })).changes).toBe(1);

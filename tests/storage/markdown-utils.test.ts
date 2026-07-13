@@ -4,6 +4,8 @@ import {
   serializeFrontmatter,
   parseTaskFile,
   serializeTaskFile,
+  idPathToken,
+  projectDirectoryName,
   taskFilename,
   slugify,
 } from "../../src/storage/markdown-utils.js";
@@ -104,21 +106,31 @@ describe("slugify", () => {
   });
 });
 
-describe("taskFilename", () => {
-  it("generates slug + last 6 of ID", () => {
-    expect(taskFilename("Buy groceries", "abc123def456")).toBe("buy-groceries-def456.md");
+describe("ID-derived Markdown paths", () => {
+  it("encodes the complete ID into a stable lowercase token", () => {
+    expect(idPathToken("abc123def456")).toBe("id-c5h66c9i6di6aphk6kr0");
+    expect(taskFilename("Buy groceries", "abc123def456")).toBe(
+      "buy-groceries--id-c5h66c9i6di6aphk6kr0.md",
+    );
   });
 
-  it("handles short IDs", () => {
-    expect(taskFilename("Test", "abc")).toBe("test-abc.md");
+  it("keeps IDs that share a legacy suffix collision-free", () => {
+    expect(taskFilename("Same", "first-shared")).not.toBe(taskFilename("Same", "second-shared"));
   });
 
-  it("uses 'untitled' for empty title", () => {
-    expect(taskFilename("", "abc123")).toBe("untitled-abc123.md");
+  it("stays distinct on case-insensitive filesystems", () => {
+    expect(idPathToken("case-id")).not.toBe(idPathToken("CASE-ID"));
+    expect(idPathToken("CASE-ID")).toMatch(/^[a-z0-9-]+$/);
   });
 
-  it("handles special chars in title", () => {
-    expect(taskFilename("Fix bug #42!", "abc123")).toBe("fix-bug-42-abc123.md");
+  it("uses readable fallbacks and slugs", () => {
+    expect(taskFilename("", "abc123")).toBe("untitled--id-c5h66c9i6c.md");
+    expect(taskFilename("Fix bug #42!", "abc123")).toBe("fix-bug-42--id-c5h66c9i6c.md");
+    expect(projectDirectoryName("Café", "project-1")).toContain("cafe--id-");
+  });
+
+  it("rejects IDs outside the supported URL-safe contract", () => {
+    expect(() => taskFilename("Unsafe", "../escape")).toThrow(/URL-safe/);
   });
 });
 

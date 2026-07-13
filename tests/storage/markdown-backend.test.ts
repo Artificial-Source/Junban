@@ -5,10 +5,24 @@ import path from "node:path";
 import os from "node:os";
 import { spawnSync } from "node:child_process";
 import { MarkdownBackend } from "../../src/storage/markdown-backend.js";
+import {
+  legacyTaskFilename,
+  projectDirectoryName,
+  taskFilename,
+} from "../../src/storage/markdown-utils.js";
 import { StorageError } from "../../src/core/errors.js";
 import type { TaskRow, ProjectRow, TagRow, TemplateRow } from "../../src/storage/interface.js";
 
 const now = "2025-01-01T00:00:00.000Z";
+const crashOperations = [
+  "create",
+  "update",
+  "delete",
+  "rename",
+  "metadata",
+  "rmdir",
+  ...(process.platform === "win32" ? [] : (["symlink"] as const)),
+] as const;
 const recoveryTransactionId = "a".repeat(64);
 const recoveryPromotionId = "b".repeat(64);
 
@@ -343,7 +357,7 @@ describe("MarkdownBackend", () => {
       expect(tasks[0].projectId).toBe("proj-1");
 
       // Verify file in project dir
-      const projectDir = path.join(tmpDir, "projects", "work");
+      const projectDir = path.join(tmpDir, "projects", projectDirectoryName("Work", "proj-1"));
       const files = fs.readdirSync(projectDir).filter((f) => f.endsWith(".md"));
       expect(files).toHaveLength(1);
     });
@@ -408,7 +422,7 @@ describe("MarkdownBackend", () => {
 
       // Now in project dir
       const projectFiles = fs
-        .readdirSync(path.join(tmpDir, "projects", "work"))
+        .readdirSync(path.join(tmpDir, "projects", projectDirectoryName("Work", "proj-1")))
         .filter((f) => f.endsWith(".md"));
       expect(projectFiles).toHaveLength(1);
 
@@ -507,6 +521,39 @@ describe("MarkdownBackend", () => {
         /already exists/,
       );
       expect(backend.getTask("dupe")[0].title).toBe("First");
+    });
+
+    it("keeps same-title tasks with colliding legacy suffixes in separate files", () => {
+      backend.insertTask(makeTask({ id: "first-shared", title: "Same title" }));
+      backend.insertTask(makeTask({ id: "second-shared", title: "Same title" }));
+
+      expect(
+        fs.readdirSync(path.join(tmpDir, "inbox")).filter((name) => name.endsWith(".md")),
+      ).toEqual(
+        [
+          taskFilename("Same title", "first-shared"),
+          taskFilename("Same title", "second-shared"),
+        ].sort(),
+      );
+      const reloaded = new MarkdownBackend(tmpDir);
+      reloaded.initialize();
+      expect(reloaded.getTask("first-shared")).toHaveLength(1);
+      expect(reloaded.getTask("second-shared")).toHaveLength(1);
+    });
+
+    it("fails closed instead of overwriting a task path owned by another ID", () => {
+      backend.insertTask(makeTask({ id: "foreign-owner", title: "Foreign" }));
+      const inboxPath = path.join(tmpDir, "inbox");
+      const foreignPath = path.join(inboxPath, taskFilename("Foreign", "foreign-owner"));
+      const occupiedPath = path.join(inboxPath, taskFilename("Target", "target-owner"));
+      fs.renameSync(foreignPath, occupiedPath);
+      const before = fs.readFileSync(occupiedPath);
+
+      expect(() => backend.insertTask(makeTask({ id: "target-owner", title: "Target" }))).toThrow(
+        /ownership mismatch/i,
+      );
+      expect(fs.readFileSync(occupiedPath)).toEqual(before);
+      expect(backend.getTask("target-owner")).toHaveLength(0);
     });
 
     it("rejects missing parent and section references like SQLite foreign keys", () => {
@@ -608,7 +655,7 @@ describe("MarkdownBackend", () => {
       backend.insertProject(makeProject());
       expect(backend.listProjects()).toHaveLength(1);
 
-      const projectDir = path.join(tmpDir, "projects", "work");
+      const projectDir = path.join(tmpDir, "projects", projectDirectoryName("Work", "proj-1"));
       expect(fs.existsSync(projectDir)).toBe(true);
       const metaPath = path.join(projectDir, "_project.yaml");
       expect(fs.existsSync(metaPath)).toBe(true);
@@ -646,6 +693,35 @@ describe("MarkdownBackend", () => {
       expect(() =>
         backend.insertProject(makeProject({ id: "proj-3", name: "Child", parentId: "missing" })),
       ).toThrow(/Parent project "missing" not found/);
+    });
+
+    it("keeps projects whose names have the same filesystem slug separate", () => {
+      backend.insertProject(makeProject({ id: "accented", name: "Café" }));
+      backend.insertProject(makeProject({ id: "plain", name: "Cafe" }));
+      const directories = fs.readdirSync(path.join(tmpDir, "projects")).sort();
+      expect(directories).toEqual(
+        [projectDirectoryName("Café", "accented"), projectDirectoryName("Cafe", "plain")].sort(),
+      );
+    });
+
+    it("fails closed instead of claiming an occupied project directory", () => {
+      const occupiedPath = path.join(
+        tmpDir,
+        "projects",
+        projectDirectoryName("Target", "target-project"),
+      );
+      fs.mkdirSync(occupiedPath, { mode: 0o700 });
+      fs.writeFileSync(
+        path.join(occupiedPath, "_project.yaml"),
+        "id: foreign-project\nname: Foreign\n",
+        { mode: 0o600 },
+      );
+      const before = fs.readFileSync(path.join(occupiedPath, "_project.yaml"));
+
+      expect(() =>
+        backend.insertProject(makeProject({ id: "target-project", name: "Target" })),
+      ).toThrow(/ownership mismatch/i);
+      expect(fs.readFileSync(path.join(occupiedPath, "_project.yaml"))).toEqual(before);
     });
 
     it("updates a project", () => {
@@ -1025,6 +1101,90 @@ describe("MarkdownBackend", () => {
   });
 
   describe("Persistence across initialize", () => {
+    it("loads legacy paths and migrates owned records on the next coordinated write", () => {
+      backend.insertProject(makeProject());
+      backend.insertTask(makeTask({ projectId: "proj-1" }));
+      const canonicalProjectPath = path.join(
+        tmpDir,
+        "projects",
+        projectDirectoryName("Work", "proj-1"),
+      );
+      const legacyProjectPath = path.join(tmpDir, "projects", "work");
+      fs.renameSync(canonicalProjectPath, legacyProjectPath);
+      const canonicalTaskPath = path.join(
+        legacyProjectPath,
+        taskFilename("Buy groceries", "task-abc123"),
+      );
+      const legacyTaskPath = path.join(
+        legacyProjectPath,
+        legacyTaskFilename("Buy groceries", "task-abc123"),
+      );
+      fs.renameSync(canonicalTaskPath, legacyTaskPath);
+      fs.writeFileSync(path.join(legacyProjectPath, "attachment.txt"), "keep me");
+
+      const migrating = new MarkdownBackend(tmpDir);
+      migrating.initialize();
+      expect(migrating.getTask("task-abc123")).toHaveLength(1);
+      migrating.setAppSetting("migration-trigger", "done");
+
+      expect(fs.existsSync(canonicalProjectPath)).toBe(true);
+      expect(
+        fs.existsSync(
+          path.join(canonicalProjectPath, taskFilename("Buy groceries", "task-abc123")),
+        ),
+      ).toBe(true);
+      expect(fs.existsSync(path.join(legacyProjectPath, "_project.yaml"))).toBe(false);
+      expect(fs.readFileSync(path.join(legacyProjectPath, "attachment.txt"), "utf-8")).toBe(
+        "keep me",
+      );
+    });
+
+    it("rolls a legacy-path migration back with the surrounding transaction", () => {
+      backend.insertTask(makeTask({ id: "legacy-rollback", title: "Legacy rollback" }));
+      const canonicalPath = path.join(
+        tmpDir,
+        "inbox",
+        taskFilename("Legacy rollback", "legacy-rollback"),
+      );
+      const legacyPath = path.join(
+        tmpDir,
+        "inbox",
+        legacyTaskFilename("Legacy rollback", "legacy-rollback"),
+      );
+      fs.renameSync(canonicalPath, legacyPath);
+
+      const migrating = new MarkdownBackend(tmpDir);
+      migrating.initialize();
+      expect(() =>
+        migrating.runInTransaction(() => {
+          throw new Error("abort migration");
+        }),
+      ).toThrow("abort migration");
+
+      expect(fs.existsSync(legacyPath)).toBe(true);
+      expect(fs.existsSync(canonicalPath)).toBe(false);
+      expect(migrating.getTask("legacy-rollback")).toHaveLength(1);
+    });
+
+    it("fails closed on unknown persisted task tags without changing frontmatter", () => {
+      backend.insertTask(makeTask());
+      const taskPath = path.join(tmpDir, "inbox", taskFilename("Buy groceries", "task-abc123"));
+      const edited = fs
+        .readFileSync(taskPath, "utf-8")
+        .replace("status: pending", "status: pending\ntags:\n  - external-only");
+      fs.writeFileSync(taskPath, edited);
+      const before = fs.readFileSync(taskPath);
+
+      expect(() => new MarkdownBackend(tmpDir).initialize()).toThrow(
+        /Unknown persisted tag name "external-only"/,
+      );
+      expect(() => backend.setAppSetting("must-not-write", "blocked")).toThrow(
+        /Unknown persisted tag name "external-only"/,
+      );
+      expect(fs.readFileSync(taskPath)).toEqual(before);
+      expect(fs.existsSync(path.join(tmpDir, "_settings.yaml"))).toBe(false);
+    });
+
     it("reloads tasks after re-initialization", () => {
       backend.insertTag(makeTag());
       backend.insertTask(makeTask());
@@ -1045,11 +1205,10 @@ describe("MarkdownBackend", () => {
       backend.insertSection({ id: "section-1", name: "Next", projectId: "proj-1", sortOrder: 0 });
       backend.insertTask(makeTask({ id: "child", title: "Child", projectId: "proj-1" }));
 
+      const projectDir = path.join(tmpDir, "projects", projectDirectoryName("Work", "proj-1"));
       const projectTaskPath = path.join(
-        tmpDir,
-        "projects",
-        "work",
-        fs.readdirSync(path.join(tmpDir, "projects", "work")).find((file) => file.endsWith(".md"))!,
+        projectDir,
+        fs.readdirSync(projectDir).find((file) => file.endsWith(".md"))!,
       );
       const original = fs.readFileSync(projectTaskPath, "utf-8");
       fs.writeFileSync(
@@ -1216,6 +1375,57 @@ describe("MarkdownBackend", () => {
     });
   });
 
+  describe("recognized-file generation cache", () => {
+    it("parses only changed task files while detecting external edits and deletes", () => {
+      const refreshes: Array<{
+        parsedFiles: number;
+        hashedFiles: number;
+        deletedFiles: number;
+        recognizedFiles: number;
+      }> = [];
+      const cachedPath = path.join(tmpDir, "generation-cache");
+      const cached = new MarkdownBackend(cachedPath, true, {
+        onRefreshMetrics: (metrics) => refreshes.push(metrics),
+      });
+      cached.initialize();
+      cached.runInTransaction(() => {
+        for (let index = 0; index < 20; index += 1) {
+          cached.insertTask(
+            makeTask({ id: `cached-${index}-shared`, title: `Cached task ${index}` }),
+          );
+        }
+      });
+      // Prime the cache with the newly committed generation.
+      cached.runInTransaction(() => undefined);
+
+      refreshes.length = 0;
+      cached.updateTask("cached-0-shared", { priority: 1 });
+      expect(refreshes.at(-1)).toMatchObject({ parsedFiles: 0, hashedFiles: 0 });
+
+      const externallyEditedPath = path.join(
+        cachedPath,
+        "inbox",
+        taskFilename("Cached task 1", "cached-1-shared"),
+      );
+      fs.writeFileSync(
+        externallyEditedPath,
+        fs.readFileSync(externallyEditedPath, "utf-8").replace("priority: null", "priority: 2"),
+      );
+
+      refreshes.length = 0;
+      cached.updateTask("cached-0-shared", { priority: 3 });
+      expect(refreshes.at(-1)).toMatchObject({ parsedFiles: 2, hashedFiles: 2 });
+      expect(cached.getTask("cached-1-shared")[0].priority).toBe(2);
+
+      fs.unlinkSync(externallyEditedPath);
+      refreshes.length = 0;
+      cached.updateTask("cached-0-shared", { priority: 2 });
+      expect(refreshes.at(-1)).toMatchObject({ parsedFiles: 1, deletedFiles: 1 });
+      expect(cached.getTask("cached-1-shared")).toEqual([]);
+      expect(refreshes.at(-1)!.recognizedFiles).toBe(19);
+    });
+  });
+
   describe("Markdown transaction rollback", () => {
     describe.each([
       { label: "private", privateFiles: true },
@@ -1368,9 +1578,11 @@ describe("MarkdownBackend", () => {
       expect(reloaded.getAppSetting("stale-setting")?.value).toBe("committed-second");
       expect(
         fs
-          .readdirSync(path.join(tmpDir, "projects", "work"))
+          .readdirSync(
+            path.join(tmpDir, "projects", projectDirectoryName("Renamed project", "proj-1")),
+          )
           .filter((name) => name.endsWith(".md")),
-      ).toEqual(["renamed-task-abc123.md"]);
+      ).toEqual([taskFilename("Renamed task", "task-abc123")]);
     });
 
     it("checks current task and recurrence identities before stale inserts and updates", () => {
@@ -1477,7 +1689,7 @@ describe("MarkdownBackend", () => {
           });
           expect(
             fs.readdirSync(path.join(tmpDir, "inbox")).filter((name) => name.endsWith(".md")),
-          ).toEqual(["failure-target-target.md"]);
+          ).toEqual([taskFilename("Failure target", "failure-target")]);
         }
         if (operation === "metadata") {
           expect(backend.getAppSetting("failure-key")?.value).toBe("original");
@@ -1485,13 +1697,19 @@ describe("MarkdownBackend", () => {
       },
     );
 
-    it.each(["create", "update", "delete", "rename", "metadata"] as const)(
+    it.each(crashOperations)(
       "recovers a crashed %s file operation from its durable journal",
       (operation) => {
-        if (operation !== "create" && operation !== "metadata") {
+        if (["update", "delete", "rename"].includes(operation)) {
           backend.insertTask(makeTask({ id: "crash-target", title: "Crash target" }));
         }
         if (operation === "metadata") backend.setAppSetting("crash-key", "original");
+        if (operation === "rmdir") {
+          backend.insertProject(makeProject({ id: "crash-project", name: "Crash project" }));
+        }
+        if (operation === "symlink") {
+          fs.symlinkSync("inbox", path.join(tmpDir, "crash-symlink"), "dir");
+        }
 
         const child = spawnSync(
           process.execPath,
@@ -1509,17 +1727,25 @@ describe("MarkdownBackend", () => {
         const recovered = new MarkdownBackend(tmpDir);
         recovered.initialize();
         expect(recovered.getTask("crash-created")).toHaveLength(0);
-        if (operation !== "create" && operation !== "metadata") {
+        if (["update", "delete", "rename"].includes(operation)) {
           expect(recovered.getTask("crash-target")[0]).toMatchObject({
             title: "Crash target",
             priority: null,
           });
           expect(
             fs.readdirSync(path.join(tmpDir, "inbox")).filter((name) => name.endsWith(".md")),
-          ).toEqual(["crash-target-target.md"]);
+          ).toEqual([taskFilename("Crash target", "crash-target")]);
         }
         if (operation === "metadata") {
           expect(recovered.getAppSetting("crash-key")?.value).toBe("original");
+        }
+        if (operation === "rmdir") {
+          expect(recovered.getProject("crash-project")).toHaveLength(1);
+        }
+        if (operation === "symlink") {
+          const linkPath = path.join(tmpDir, "crash-symlink");
+          expect(fs.lstatSync(linkPath).isSymbolicLink()).toBe(true);
+          expect(fs.readlinkSync(linkPath)).toBe("inbox");
         }
         expect(fs.existsSync(path.join(recoveryVaultPath(tmpDir), "write.lock"))).toBe(false);
         expect(transactionArtifacts(tmpDir)).toEqual([]);
@@ -1559,6 +1785,28 @@ describe("MarkdownBackend", () => {
       expect(fs.readFileSync(liveTaskPath, "utf-8")).toContain("priority: 3");
     });
 
+    it.skipIf(process.platform === "win32")(
+      "fsyncs mutated vault and recovery-state parents before releasing authority",
+      () => {
+        const syncedDirectories = new Set<string>();
+        const originalFsync = fs.fsyncSync;
+        const fsyncSpy = vi.spyOn(fs, "fsyncSync").mockImplementation((descriptor) => {
+          const stats = fs.fstatSync(descriptor);
+          if (stats.isDirectory()) syncedDirectories.add(`${stats.dev}:${stats.ino}`);
+          return originalFsync(descriptor);
+        });
+
+        backend.insertTask(makeTask({ id: "fsync-target", title: "Fsync target" }));
+        fsyncSpy.mockRestore();
+        const identity = (directoryPath: string): string => {
+          const stats = fs.statSync(directoryPath);
+          return `${stats.dev}:${stats.ino}`;
+        };
+        expect(syncedDirectories).toContain(identity(path.join(tmpDir, "inbox")));
+        expect(syncedDirectories).toContain(identity(recoveryVaultPath(tmpDir)));
+      },
+    );
+
     it("keeps journal bytes and entries bounded and excludes attachments and .git", () => {
       const metrics: Array<{ entries: number; payloadBytes: number; stateBytes: number }> = [];
       const measuredPath = path.join(tmpDir, "bounded-journal");
@@ -1597,7 +1845,11 @@ describe("MarkdownBackend", () => {
       measured.initialize();
       measured.insertProject(makeProject());
       measured.insertTask(makeTask({ projectId: "proj-1" }));
-      const projectPath = path.join(measuredPath, "projects", "work");
+      const projectPath = path.join(
+        measuredPath,
+        "projects",
+        projectDirectoryName("Work", "proj-1"),
+      );
       fs.mkdirSync(path.join(projectPath, ".git", "objects"), { recursive: true });
       fs.writeFileSync(path.join(projectPath, "attachment.bin"), Buffer.alloc(128_000, 1));
       fs.writeFileSync(path.join(projectPath, ".git", "objects", "keep"), Buffer.alloc(128_000, 2));
@@ -1881,6 +2133,46 @@ describe("MarkdownBackend", () => {
         fs.rmSync(snapshotPath, { recursive: true, force: true });
       }
     });
+
+    it.skipIf(process.platform === "win32")(
+      "preserves shared POSIX metadata across full-ID project and task path changes",
+      () => {
+        const sharedPath = path.join(tmpDir, "shared-path-metadata-vault");
+        const shared = new MarkdownBackend(sharedPath, false);
+        shared.initialize();
+        shared.insertProject(makeProject({ id: "shared-project", name: "Shared old" }));
+        shared.insertTask(
+          makeTask({
+            id: "shared-task",
+            title: "Shared task",
+            projectId: "shared-project",
+          }),
+        );
+        const oldProjectPath = path.join(
+          sharedPath,
+          "projects",
+          projectDirectoryName("Shared old", "shared-project"),
+        );
+        const oldMetaPath = path.join(oldProjectPath, "_project.yaml");
+        const oldTaskPath = path.join(oldProjectPath, taskFilename("Shared task", "shared-task"));
+        fs.chmodSync(oldProjectPath, 0o2770);
+        fs.chmodSync(oldMetaPath, 0o660);
+        fs.chmodSync(oldTaskPath, 0o660);
+
+        shared.updateProject("shared-project", { name: "Shared new" });
+        const newProjectPath = path.join(
+          sharedPath,
+          "projects",
+          projectDirectoryName("Shared new", "shared-project"),
+        );
+        expect(fs.statSync(newProjectPath).mode & 0o7777).toBe(0o2770);
+        expect(fs.statSync(path.join(newProjectPath, "_project.yaml")).mode & 0o7777).toBe(0o660);
+        expect(
+          fs.statSync(path.join(newProjectPath, taskFilename("Shared task", "shared-task"))).mode &
+            0o7777,
+        ).toBe(0o660);
+      },
+    );
 
     it.skipIf(process.platform === "win32")(
       "preserves nested shared POSIX metadata and verbatim symlinks during rollback",

@@ -1,6 +1,12 @@
+import path from "node:path";
+import { performance } from "node:perf_hooks";
 import { StorageError } from "../core/errors.js";
 import { createLogger } from "../utils/logger.js";
-import type { MarkdownIndexes } from "./markdown/types.js";
+import type {
+  MarkdownGenerationCache,
+  MarkdownIndexes,
+  MarkdownRefreshMetrics,
+} from "./markdown/types.js";
 import type {
   IStorage,
   TaskRow,
@@ -25,6 +31,7 @@ import * as taskOps from "./markdown/task-ops.js";
 import * as projectOps from "./markdown/project-ops.js";
 import * as metadataOps from "./markdown/metadata-ops.js";
 import { prepareMarkdownStorage } from "./markdown/private-persistence.js";
+import { legacyTaskFilename, slugify } from "./markdown-utils.js";
 import {
   beginMarkdownTransaction,
   commitMarkdownTransaction,
@@ -48,6 +55,7 @@ import {
   loadTaskRelations,
   loadAiMemories,
   validateLoadedIntegrity,
+  finalizeMarkdownGenerationCache,
 } from "./markdown/persistence.js";
 
 const logger = createLogger("storage-md");
@@ -56,11 +64,21 @@ function createMarkdownIndexes(
   basePath: string,
   privateFiles: boolean,
   transaction?: MarkdownTransaction,
+  previousGeneration?: MarkdownGenerationCache,
 ): MarkdownIndexes {
   return {
     basePath,
     privateFiles,
     transaction,
+    generationCache: {
+      generation: (previousGeneration?.generation ?? 0) + 1,
+      files: new Map(),
+      previousFiles: previousGeneration?.files,
+      startedAt: performance.now(),
+      parsedFiles: 0,
+      hashedFiles: 0,
+      cacheHits: 0,
+    },
     taskIndex: new Map(),
     projectIndex: new Map(),
     tagIndex: new Map(),
@@ -79,12 +97,33 @@ function createMarkdownIndexes(
   };
 }
 
+function migrateLegacyMarkdownPaths(idx: MarkdownIndexes): void {
+  for (const [projectId, entry] of [...idx.projectIndex]) {
+    const canonicalPath = projectOps.getCanonicalProjectPath(idx, entry.row);
+    const legacyDirectoryName = slugify(entry.row.name) || entry.row.id;
+    if (canonicalPath !== entry.dirPath && path.basename(entry.dirPath) === legacyDirectoryName) {
+      projectOps.updateProject(idx, projectId, {});
+    }
+  }
+  for (const [taskId, entry] of [...idx.taskIndex]) {
+    const canonicalPath = taskOps.getCanonicalTaskPath(idx, entry.row);
+    if (
+      canonicalPath !== entry.filePath &&
+      path.basename(entry.filePath) === legacyTaskFilename(entry.row.title, entry.row.id)
+    ) {
+      taskOps.updateTask(idx, taskId, {});
+    }
+  }
+}
+
 function loadMarkdownIndexes(
   basePath: string,
   privateFiles: boolean,
   transaction?: MarkdownTransaction,
+  previousGeneration?: MarkdownGenerationCache,
+  onRefreshMetrics?: (metrics: MarkdownRefreshMetrics) => void,
 ): MarkdownIndexes {
-  const idx = createMarkdownIndexes(basePath, privateFiles, transaction);
+  const idx = createMarkdownIndexes(basePath, privateFiles, transaction, previousGeneration);
   prepareMarkdownStorage(idx);
   loadTags(idx);
   loadProjects(idx);
@@ -99,6 +138,12 @@ function loadMarkdownIndexes(
   loadTaskRelations(idx);
   loadAiMemories(idx);
   validateLoadedIntegrity(idx);
+  const metrics = finalizeMarkdownGenerationCache(idx);
+  try {
+    onRefreshMetrics?.(metrics);
+  } catch {
+    // Diagnostics must never change storage semantics.
+  }
   return idx;
 }
 
@@ -109,7 +154,11 @@ function loadMarkdownIndexes(
 export type MarkdownBackendOptions = {
   /** Internal benchmark/diagnostic hook. Errors are ignored and never affect commits. */
   onTransactionMetrics?: (metrics: MarkdownTransactionMetrics) => void;
+  /** Reports recognized-file cache generations and changed-file parsing work. */
+  onRefreshMetrics?: (metrics: MarkdownRefreshMetrics) => void;
 };
+
+export type { MarkdownRefreshMetrics } from "./markdown/types.js";
 
 export class MarkdownBackend implements IStorage {
   private _idx: MarkdownIndexes;
@@ -137,7 +186,13 @@ export class MarkdownBackend implements IStorage {
 
     let idx: MarkdownIndexes;
     try {
-      idx = loadMarkdownIndexes(basePath, privateFiles);
+      idx = loadMarkdownIndexes(
+        basePath,
+        privateFiles,
+        undefined,
+        this._idx.generationCache,
+        this.options.onRefreshMetrics,
+      );
     } catch (err) {
       throw new StorageError(
         `prepare and load markdown storage ${basePath}`,
@@ -505,9 +560,12 @@ export class MarkdownBackend implements IStorage {
         current.basePath,
         current.privateFiles,
         transaction,
+        current.generationCache,
+        this.options.onRefreshMetrics,
       );
       this._idx = authoritative;
       authoritativeLoaded = true;
+      migrateLegacyMarkdownPaths(authoritative);
 
       this.writeDepth += 1;
       let result: T;
@@ -533,7 +591,13 @@ export class MarkdownBackend implements IStorage {
         // actually received the authoritative index; a failed refresh leaves
         // the prior read snapshot available and can be retried later.
         this._idx = authoritativeLoaded
-          ? loadMarkdownIndexes(current.basePath, current.privateFiles)
+          ? loadMarkdownIndexes(
+              current.basePath,
+              current.privateFiles,
+              undefined,
+              this._idx.generationCache,
+              this.options.onRefreshMetrics,
+            )
           : current;
       } catch (rollbackError) {
         const describe = (error: unknown): string =>

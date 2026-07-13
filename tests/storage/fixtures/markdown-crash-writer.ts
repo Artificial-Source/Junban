@@ -2,6 +2,10 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { MarkdownBackend } from "../../../src/storage/markdown-backend.js";
+import {
+  beginMarkdownTransaction,
+  journalMarkdownPath,
+} from "../../../src/storage/markdown/recovery.js";
 import type { TaskRow } from "../../../src/storage/interface.js";
 import { setDefaultLogLevel } from "../../../src/utils/logger.js";
 
@@ -41,6 +45,15 @@ if (!vaultPath || !operation) throw new Error("expected vault path and crash ope
 
 const storage = new MarkdownBackend(vaultPath);
 storage.initialize();
+
+if (operation === "symlink") {
+  const linkPath = path.join(vaultPath, "crash-symlink");
+  const transaction = beginMarkdownTransaction(vaultPath, true);
+  journalMarkdownPath(transaction, linkPath);
+  fs.unlinkSync(linkPath);
+  process.exit(86);
+}
+
 storage.runInTransaction(() => {
   switch (operation) {
     case "create":
@@ -57,6 +70,9 @@ storage.runInTransaction(() => {
       break;
     case "metadata":
       storage.setAppSetting("crash-key", "partial");
+      break;
+    case "rmdir":
+      storage.deleteProject("crash-project");
       break;
     default:
       throw new Error(`unsupported crash operation ${operation}`);
@@ -89,7 +105,10 @@ storage.runInTransaction(() => {
         (entry.relativePath.includes(".junban-tmp-") ||
           entry.relativePath.includes(".junban-old-")),
     );
-  if (!artifactEntry) throw new Error("crash fixture found no transaction-owned artifact entry");
+  if (!artifactEntry && operation !== "rmdir") {
+    throw new Error("crash fixture found no transaction-owned artifact entry");
+  }
+  if (!artifactEntry) process.exit(86);
   const artifactPath = path.resolve(vaultPath, ...artifactEntry.relativePath.split("/"));
   fs.writeFileSync(artifactPath, "interrupted atomic replacement artifact");
   process.exit(86);

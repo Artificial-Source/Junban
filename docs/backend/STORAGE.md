@@ -79,12 +79,12 @@ Recent performance-oriented additions:
 ```
 data/
 ├── inbox/
-│   ├── task-abc123.md
-│   └── task-def456.md
+│   ├── buy-groceries--id-<full-id-token>.md
+│   └── plan-trip--id-<full-id-token>.md
 ├── projects/
-│   └── my-project/
+│   └── my-project--id-<full-id-token>/
 │       ├── _project.yaml
-│       └── task-ghi789.md
+│       └── project-task--id-<full-id-token>.md
 ├── _tags.yaml
 ├── _settings.yaml
 ├── _templates.yaml
@@ -99,7 +99,8 @@ data/
 
 Key design decisions:
 
-- In-memory indexes for reads; every mutating `IStorage` call enters one reentrant per-vault write coordinator, acquires an atomic cross-process lock, rebuilds authoritative project, task, and metadata indexes from disk, and only then opens a touched-path journal or writes
+- In-memory indexes for reads; every mutating `IStorage` call enters one reentrant per-vault write coordinator, acquires an atomic cross-process lock, discovers authoritative recognized paths, and refreshes only changed/deleted cached file generations before writing
+- Task filenames and project directories combine a bounded readable slug with a lowercase base-32 encoding of the complete URL-safe record ID. The encoding is injective even on case-insensitive filesystems; destination ownership is checked before publication, and any occupied mismatch fails closed without overwriting bytes
 - YAML frontmatter keys sorted alphabetically for git-friendly diffs
 - Uses the `yaml` package (not `js-yaml`) for parsing
 - `markdown-utils.ts` handles YAML ↔ object conversion
@@ -110,19 +111,28 @@ Key design decisions:
 - Metadata filenames for `_chat/<sessionId>.yaml` and `_task_meta/<taskId>.yaml` must be URL-safe ID segments; unsafe path segments are rejected before disk writes/deletes
 - Task comment and activity metadata writes verify that the task exists first; empty task metadata files are removed so deleted comments do not reappear after reload
 
-### Measured touched-path transaction amplification
+### Measured changed-file refresh and touched-path amplification
 
-Outer Markdown writes use a write-ahead journal for only the paths they may mutate. Before the first create, update, delete, task path change, directory change, or metadata rewrite, Junban records the original object type, bytes or verbatim symlink target, mode/owner/group, timestamps, and containing-directory metadata. A hash-bound ready record is synced before the mutation begins. Repeated writes to the same path reuse its first entry. The authoritative stale-writer reload remains, but the former whole-tree copy and pre-write `structuredClone` are gone; rollback reloads indexes only after a failure.
+Outer Markdown writes use a write-ahead journal for only the paths they may mutate. Before the first create, update, delete, task path change, directory change, or metadata rewrite, Junban records the original object type, bytes or verbatim symlink target, mode/owner/group, timestamps, and containing-directory metadata. A hash-bound ready record is synced before the mutation begins. Repeated writes to the same path reuse its first entry.
 
-`pnpm measure:markdown-transactions` builds disposable 100/500/1,000-task vaults, adds unrelated 64 KiB attachments and `.git` data, renames/updates one task three times per size, and fails if journal entries or bytes grow with vault size. It never reads configured or development data. Evidence measured on 2026-07-13 with Node v22.22.2, Linux x64, Intel i9-10850K:
+Each recognized file also has a cache entry containing device/inode identity, size, mtime/ctime, SHA-256, parsed value, and cache generation. Under the cross-process lock Junban enumerates recognized paths to detect additions/deletes, reuses unchanged generations without reading or parsing them, hashes metadata-changed files, and reparses only files whose bytes changed. Index integrity is revalidated before the callback. The cache is never authoritative over disk.
 
-| Tasks | Vault files/bytes | Target bytes | Journal entries | Journal payload/state | State amplification |   Median |      Max |
-| ----: | ----------------: | -----------: | --------------: | --------------------: | ------------------: | -------: | -------: |
-|   100 |     102 / 177,617 |          465 |               4 |         476 / 1,927 B |                4.1x |  57.6 ms | 107.4 ms |
-|   500 |     502 / 365,117 |          465 |               4 |         476 / 1,926 B |                4.1x | 157.1 ms | 167.7 ms |
-| 1,000 |   1,002 / 599,492 |          465 |               4 |         476 / 1,927 B |                4.1x | 269.5 ms | 303.4 ms |
+`pnpm measure:markdown-transactions` builds disposable 100/500/1,000/5,000-task vaults, adds unrelated 64 KiB attachments and `.git` data, reads tasks, and updates one task three times per size. It fails unless at most one file is parsed/hashed per warmed single-task write, targeted/full-list reads stay below 250 µs/100 ms, journal state remains bounded, median transaction latency stays below 1,000 ms, and latency growth remains below `2 × sqrt(task-count growth)`. Evidence measured on 2026-07-13 with Node v22.22.2, Linux x64:
 
-The four entries are the task's containing directory, old task file, new task path, and the atomic replacement's transaction-owned temporary path. Journal payload stays at 476 bytes while the vault grows from 178 KiB to 599 KiB; unrelated attachments and `.git` objects are neither copied nor enumerated into recovery state. Timings remain environment-specific and still include the correctness-required stale-writer parse, so they are evidence rather than a CI latency budget.
+| Tasks | Recognized | Parsed / hashed | Single read | List all |  Refresh | Transaction median / max | Journal payload / state |
+| ----: | ---------: | --------------: | ----------: | -------: | -------: | -----------------------: | ----------------------: |
+|   100 |        100 |           1 / 1 |      0.6 µs |   0.0 ms |   7.4 ms |           42.5 / 48.0 ms |           465 / 2,019 B |
+|   500 |        500 |           1 / 1 |      0.5 µs |   0.0 ms |  21.5 ms |           56.6 / 57.5 ms |           465 / 2,023 B |
+| 1,000 |      1,000 |           1 / 1 |      0.5 µs |   0.0 ms |  37.9 ms |           73.3 / 76.0 ms |           465 / 2,021 B |
+| 5,000 |      5,000 |           1 / 1 |      0.8 µs |   0.3 ms | 182.9 ms |         231.7 / 236.4 ms |           465 / 2,021 B |
+
+The four journal entries are the task's containing directory, task file, and transaction-owned atomic-replacement siblings. Journal payload remains one 465-byte task while the task count grows 50x; median transaction latency grows about 5.5x. Unrelated attachments and `.git` objects are neither cached as recognized records nor copied into recovery state. Timing budgets intentionally retain generous cross-machine headroom.
+
+### Full-ID path migration
+
+Vaults created by earlier Milestone 3 builds may use `<title>-<last-six-id>.md` task filenames and slug-only project directories. Startup continues to load those recognized records by their persisted frontmatter rather than trusting the filename. The next successful coordinated write migrates paths that exactly match a legacy derivation: project metadata and owned task files move through the touched-path journal to full-ID canonical paths. Unknown attachments stay in the old project directory; after migration that directory has no `_project.yaml` and can be moved or removed manually when its retained files are no longer needed.
+
+Migration never guesses ownership. An arbitrary noncanonical path remains loadable but is not automatically renamed. If a canonical task file or project directory is already occupied, its persisted ID must match the intended record; mismatches and unowned directories fail closed with existing bytes untouched. Resolve such conflicts by preserving both trees, inspecting frontmatter IDs, and choosing a unique correct owner before retrying. Markdown record IDs written through this backend must satisfy the existing 1–128 character URL-safe ID contract.
 
 ### Local file privacy and shared vaults
 
@@ -138,13 +148,15 @@ Private Markdown transactions keep their marker and touched-path journal outside
 
 Startup consults only this provenance-bound state. Predictable sibling names from older releases, including `<vault>.transaction-*`, `<vault>.rollback-*`, `<vault>.restore-*`, and `<vault>.failed-*`, are inert: Junban does not promote or clean them. After upgrading, inspect any such legacy siblings manually, compare them with the live vault, preserve anything needed, and remove them only when the live data is confirmed complete.
 
-For each first touch, Junban writes any original regular-file bytes to a hashed payload, writes the exact path/type/metadata record, and atomically publishes a hash-bound ready record. Payload, records, ready record, and journal directory are synced before the vault mutation starts. Records use vault-relative paths that are revalidated against the marker-bound resolved root. Rollback replays ready entries in reverse, removes transaction-created paths, recreates deleted directories/files/symlinks, restores original bytes, ownership/group/modes/timestamps, and reapplies containing-directory metadata after child restoration. A partial record without a ready record is known to precede mutation and is ignored. The marker deletion and transaction-directory sync are the commit point.
+For each first touch, Junban writes any original regular-file bytes to a hashed payload, writes the exact path/type/metadata record, and atomically publishes a hash-bound ready record. Payload, records, ready record, journal directory, transaction-directory creation, and lock/notice parent entries are synced before the vault mutation starts. Records use vault-relative paths that are revalidated against the marker-bound resolved root. Rollback replays ready entries in reverse, precreates recorded parent directories, removes transaction-created paths, recreates deleted directories/files/symlinks, restores original bytes, ownership/group/modes/timestamps, and reapplies containing-directory metadata after child restoration. A partial record without a ready record is known to precede mutation and is ignored.
+
+Every mutation helper tracks the changed live path and every containing vault namespace parent, including the vault parent when the root is created or removed. Before commit removes the marker, Junban fsyncs surviving changed regular files/directories and all tracked parents; deletes, renames, symlink changes, and `rmdir` are made durable through their parent directories where Node/the filesystem exposes directory sync. Replay performs the same live-file and directory sync before deleting transaction authority. Transaction-directory, lock, and shared notice removal then sync their own state parents, with the lock removed last.
 
 Recovery format v2 therefore copies no untouched tree. New transactions do not create restore/failed-vault siblings. Version-1 authenticated full-tree state from the immediately preceding format remains recoverable for upgrade safety, but predictable legacy sibling names remain inert.
 
 If an in-process operation fails and its rollback also fails, the `MarkdownBackend` instance is poisoned. The thrown `StorageError` retains both the original operation error and rollback error in an `AggregateError`, and every subsequent read or write is rejected. A successful reinitialization must first complete authenticated recovery before the instance can serve operations again; restarting creates the normal recovery boundary. This prevents a later write from being acknowledged against an index that startup recovery would discard.
 
-Long-lived Markdown backends may have read indexes that predate another process's commit. Every mutating method therefore treats disk as authoritative. The synchronous coordinator first acquires the per-vault lock, creates authenticated empty recovery state, validates the current vault, and rebuilds fresh project, task, tag, and metadata indexes before invoking the mutation. `runInTransaction()` owns the outer frame; ordinary writes and nested `runInTransaction()` calls inside its callback reuse the active lock and journal rather than deadlocking or creating an independently recoverable inner write. Partial updates merge against the latest row and current file path, and uniqueness checks run against the refreshed task set. Overlapping backends fail before mutation and may retry after commit or rollback. Rollback retains exclusive ownership through replay and cleanup, then rebuilds in-memory indexes from restored disk instead of cloning the whole index before every successful write. Failed refreshes/mutations never publish events; core task events remain buffered until commit.
+Long-lived Markdown backends may have read indexes that predate another process's commit. Every mutating method therefore treats disk as authoritative. The synchronous coordinator first acquires the per-vault lock, creates authenticated empty recovery state, validates the current vault, and advances the recognized-file generation cache before invoking the mutation. Cross-process additions, edits, renames, and deletes are reflected from disk; only changed bytes are reparsed. `runInTransaction()` owns the outer frame; ordinary writes and nested `runInTransaction()` calls inside its callback reuse the active lock and journal rather than deadlocking or creating an independently recoverable inner write. Partial updates merge against the latest row and current file path, and uniqueness checks run against the refreshed task set. Overlapping backends fail before mutation and may retry after commit or rollback. Rollback retains exclusive ownership through replay and cleanup, then refreshes in-memory indexes from restored disk without reparsing unchanged generations. Failed refreshes/mutations never publish events; core task events remain buffered until commit.
 
 Private vault locks are exclusively created as authenticated `0600` files in the vault's hashed private recovery directory. A live owner causes another backend or process to fail closed. After a crash, startup accepts only the exact private lock schema and effective-user-owned recovery state, completes authenticated rollback when required, and removes the stale lock last. A malformed, replaced, foreign-owned, or ambiguous lock/recovery artifact is never used to select live data.
 

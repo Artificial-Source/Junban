@@ -1,6 +1,7 @@
 import path from "node:path";
 import YAML from "yaml";
-import { slugify } from "../markdown-utils.js";
+import fs from "node:fs";
+import { projectDirectoryName } from "../markdown-utils.js";
 import { StorageError } from "../../core/errors.js";
 import type { ProjectRow, MutationResult, MarkdownIndexes } from "./types.js";
 import { OK, NOOP } from "./types.js";
@@ -10,8 +11,74 @@ import {
   deleteMarkdownDirectory,
   deleteMarkdownFile,
   ensureMarkdownDirectory,
+  preflightMarkdownPath,
+  preserveSharedMarkdownMetadata,
   writeMarkdownFile,
 } from "./private-persistence.js";
+
+export function getCanonicalProjectPath(
+  idx: MarkdownIndexes,
+  project: Pick<ProjectRow, "id" | "name">,
+): string {
+  try {
+    return path.join(idx.basePath, "projects", projectDirectoryName(project.name, project.id));
+  } catch (error) {
+    throw new StorageError(
+      `derive Markdown path for project "${project.id}"`,
+      error instanceof Error ? error : undefined,
+    );
+  }
+}
+
+function assertProjectDestinationUnoccupied(dirPath: string, projectId: string): void {
+  let stats: fs.Stats;
+  try {
+    stats = fs.lstatSync(dirPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+  if (stats.isSymbolicLink() || !stats.isDirectory()) {
+    throw new StorageError(
+      `Project path for "${projectId}" is occupied by a non-directory: ${dirPath}`,
+    );
+  }
+  const metaPath = path.join(dirPath, "_project.yaml");
+  let persistedId = "";
+  try {
+    const metaStats = fs.lstatSync(metaPath);
+    if (metaStats.isSymbolicLink() || !metaStats.isFile()) throw new Error("not a regular file");
+    persistedId = String(YAML.parse(fs.readFileSync(metaPath, "utf-8"))?.id ?? "");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw new StorageError(
+        `verify occupied project path ownership for "${projectId}"`,
+        error instanceof Error ? error : undefined,
+      );
+    }
+  }
+  if (persistedId !== projectId) {
+    throw new StorageError(
+      `Project path ownership mismatch: "${projectId}" cannot overwrite ${persistedId ? `persisted project "${persistedId}"` : "an unowned directory"} at ${dirPath}`,
+    );
+  }
+  throw new StorageError(`Project path for "${projectId}" is already occupied at ${dirPath}`);
+}
+
+function projectMetadata(project: ProjectRow): Record<string, unknown> {
+  return {
+    id: project.id,
+    name: project.name,
+    color: project.color,
+    icon: project.icon,
+    parentId: project.parentId,
+    isFavorite: project.isFavorite,
+    viewStyle: project.viewStyle,
+    sortOrder: project.sortOrder,
+    archived: project.archived,
+    createdAt: project.createdAt,
+  };
+}
 
 export function listProjects(idx: MarkdownIndexes): ProjectRow[] {
   return Array.from(idx.projectIndex.values()).map((e) => e.row);
@@ -40,24 +107,16 @@ export function insertProject(idx: MarkdownIndexes, project: ProjectRow): Mutati
     throw new StorageError(`Parent project "${project.parentId}" not found`);
   }
 
-  const dirName = slugify(project.name) || project.id;
-  const dirPath = path.join(idx.basePath, "projects", dirName);
+  const dirPath = getCanonicalProjectPath(idx, project);
+  assertProjectDestinationUnoccupied(dirPath, project.id);
 
-  const meta: Record<string, unknown> = {
-    id: project.id,
-    name: project.name,
-    color: project.color,
-    icon: project.icon,
-    parentId: project.parentId,
-    isFavorite: project.isFavorite,
-    viewStyle: project.viewStyle,
-    sortOrder: project.sortOrder,
-    archived: project.archived,
-    createdAt: project.createdAt,
-  };
   try {
     ensureMarkdownDirectory(idx, dirPath);
-    writeMarkdownFile(idx, path.join(dirPath, "_project.yaml"), YAML.stringify(meta));
+    writeMarkdownFile(
+      idx,
+      path.join(dirPath, "_project.yaml"),
+      YAML.stringify(projectMetadata(project)),
+    );
   } catch (err) {
     throw new StorageError(`write project ${dirPath}`, err instanceof Error ? err : undefined);
   }
@@ -82,28 +141,61 @@ export function updateProject(
     throw new StorageError(`Parent project "${newRow.parentId}" not found`);
   }
 
-  const meta: Record<string, unknown> = {
-    id: newRow.id,
-    name: newRow.name,
-    color: newRow.color,
-    icon: newRow.icon,
-    parentId: newRow.parentId,
-    isFavorite: newRow.isFavorite,
-    viewStyle: newRow.viewStyle,
-    sortOrder: newRow.sortOrder,
-    archived: newRow.archived,
-    createdAt: newRow.createdAt,
-  };
+  const canonicalDirPath = getCanonicalProjectPath(idx, newRow);
+  const pathChanged = path.resolve(canonicalDirPath) !== path.resolve(entry.dirPath);
+  if (pathChanged) assertProjectDestinationUnoccupied(canonicalDirPath, id);
+
   try {
-    writeMarkdownFile(idx, path.join(entry.dirPath, "_project.yaml"), YAML.stringify(meta));
+    const priorMetaPath = path.join(entry.dirPath, "_project.yaml");
+    const canonicalMetaPath = path.join(canonicalDirPath, "_project.yaml");
+    if (pathChanged) {
+      // Shared ownership/group failures must be known before publishing a new
+      // directory or metadata file.
+      preflightMarkdownPath(idx, priorMetaPath);
+      preflightMarkdownPath(idx, entry.dirPath);
+    }
+    ensureMarkdownDirectory(idx, canonicalDirPath);
+    if (pathChanged) {
+      preserveSharedMarkdownMetadata(
+        idx,
+        entry.dirPath,
+        canonicalDirPath,
+        Object.keys(data).length === 0,
+      );
+    }
+    writeMarkdownFile(idx, canonicalMetaPath, YAML.stringify(projectMetadata(newRow)));
+    if (pathChanged) {
+      preserveSharedMarkdownMetadata(
+        idx,
+        priorMetaPath,
+        canonicalMetaPath,
+        Object.keys(data).length === 0,
+      );
+    }
+    idx.projectIndex.set(id, { row: newRow, dirPath: canonicalDirPath });
+
+    if (pathChanged) {
+      // Recompute every owned task path under the new project directory before
+      // retiring legacy metadata. Unknown attachments remain in the old folder.
+      for (const [taskId, taskEntry] of idx.taskIndex) {
+        if (taskEntry.row.projectId === id) updateTask(idx, taskId, {});
+      }
+      deleteMarkdownFile(idx, priorMetaPath);
+      try {
+        deleteMarkdownDirectory(idx, entry.dirPath);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== "ENOTEMPTY" && code !== "EEXIST") throw error;
+      }
+    }
   } catch (err) {
     throw new StorageError(
-      `write project ${entry.dirPath}`,
+      `write project ${canonicalDirPath}`,
       err instanceof Error ? err : undefined,
     );
   }
 
-  idx.projectIndex.set(id, { row: newRow, dirPath: entry.dirPath });
+  idx.projectIndex.set(id, { row: newRow, dirPath: canonicalDirPath });
   return OK;
 }
 

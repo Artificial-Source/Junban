@@ -628,12 +628,14 @@ function copyFileDescriptorSync(sourceDescriptor, destinationDescriptor, sourceS
  * @param {string} targetPath
  * @param {number} sourceDescriptor
  * @param {fs.Stats} sourceStats
+ * @param {((artifactPath: string) => void) | undefined} beforeTemporaryPath
  * @returns {{ path: string, stats: fs.Stats }}
  */
-function createPriorBackupSync(targetPath, sourceDescriptor, sourceStats) {
+function createPriorBackupSync(targetPath, sourceDescriptor, sourceStats, beforeTemporaryPath) {
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const candidatePath = unguessableSiblingPath(targetPath, "old");
     try {
+      beforeTemporaryPath?.(candidatePath);
       fs.linkSync(targetPath, candidatePath);
     } catch (error) {
       if (/** @type {NodeJS.ErrnoException} */ (error).code === "EEXIST") continue;
@@ -679,6 +681,7 @@ function createPriorBackupSync(targetPath, sourceDescriptor, sourceStats) {
     const candidatePath = unguessableSiblingPath(targetPath, "old");
     let descriptor;
     try {
+      beforeTemporaryPath?.(candidatePath);
       descriptor = fs.openSync(
         candidatePath,
         fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | NO_FOLLOW,
@@ -747,7 +750,7 @@ function createPriorBackupSync(targetPath, sourceDescriptor, sourceStats) {
  *
  * @param {string} filePath
  * @param {string | NodeJS.ArrayBufferView} data
- * @param {{ encoding?: BufferEncoding, enforceMode?: boolean }} [options]
+ * @param {{ encoding?: BufferEncoding, enforceMode?: boolean, beforeTemporaryPath?: (artifactPath: string) => void }} [options]
  * @returns {void}
  */
 export function writePrivateFileSync(filePath, data, options = {}) {
@@ -895,6 +898,7 @@ export function writePrivateFileSync(filePath, data, options = {}) {
     for (let attempt = 0; attempt < 5; attempt += 1) {
       tempPath = unguessableSiblingPath(targetPath);
       try {
+        options.beforeTemporaryPath?.(tempPath);
         tempDescriptor = fs.openSync(
           tempPath,
           fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | NO_FOLLOW,
@@ -956,7 +960,12 @@ export function writePrivateFileSync(filePath, data, options = {}) {
 
     if (originalPathStats && originalDescriptor !== undefined && openedOriginalStats) {
       assertStableParent();
-      const backup = createPriorBackupSync(targetPath, originalDescriptor, openedOriginalStats);
+      const backup = createPriorBackupSync(
+        targetPath,
+        originalDescriptor,
+        openedOriginalStats,
+        options.beforeTemporaryPath,
+      );
       backupPath = backup.path;
       backupStats = backup.stats;
       assertStableParent();

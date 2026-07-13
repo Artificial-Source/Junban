@@ -1,10 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
+  PRIVATE_DIRECTORY_MODE,
+  PRIVATE_FILE_MODE,
   ensurePrivateDirectorySync,
   repairPrivatePathsSync,
   writePrivateFileSync,
 } from "../../utils/private-fs.js";
+import { journalMarkdownPath } from "./recovery.js";
 import type { MarkdownIndexes } from "./types.js";
 
 const ROOT_METADATA_FILES = [
@@ -32,15 +35,71 @@ function lstatIfPresent(targetPath: string): fs.Stats | undefined {
   }
 }
 
+function directoryChain(basePath: string, directoryPath: string): string[] {
+  const resolvedBase = path.resolve(basePath);
+  const resolvedDirectory = path.resolve(directoryPath);
+  const relative = path.relative(resolvedBase, resolvedDirectory);
+  if (path.isAbsolute(relative) || relative === ".." || relative.startsWith(`..${path.sep}`)) {
+    throw new Error(`Markdown directory is outside the vault: ${resolvedDirectory}`);
+  }
+  const chain = [resolvedBase];
+  let current = resolvedBase;
+  for (const component of relative.split(path.sep).filter(Boolean)) {
+    current = path.join(current, component);
+    chain.push(current);
+  }
+  return chain;
+}
+
+function journalParentDirectory(idx: MarkdownIndexes, targetPath: string): void {
+  const parentPath = path.dirname(path.resolve(targetPath));
+  const relative = path.relative(path.resolve(idx.basePath), parentPath);
+  if (
+    relative === "" ||
+    (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`))
+  ) {
+    journalMarkdownPath(idx.transaction, parentPath);
+  }
+}
+
 export function ensureMarkdownDirectory(idx: MarkdownIndexes, directoryPath: string): void {
+  for (const candidate of directoryChain(idx.basePath, directoryPath)) {
+    const stats = lstatIfPresent(candidate);
+    if (!stats) {
+      journalParentDirectory(idx, candidate);
+      journalMarkdownPath(idx.transaction, candidate);
+    } else if (idx.privateFiles && (stats.mode & 0o7777) !== PRIVATE_DIRECTORY_MODE) {
+      journalMarkdownPath(idx.transaction, candidate);
+    }
+  }
   ensurePrivateDirectorySync(directoryPath, { enforceMode: idx.privateFiles });
 }
 
 export function writeMarkdownFile(idx: MarkdownIndexes, filePath: string, content: string): void {
+  ensureMarkdownDirectory(idx, path.dirname(filePath));
+  journalParentDirectory(idx, filePath);
+  journalMarkdownPath(idx.transaction, filePath);
   writePrivateFileSync(filePath, content, {
     encoding: "utf-8",
     enforceMode: idx.privateFiles,
+    beforeTemporaryPath: (artifactPath) => journalMarkdownPath(idx.transaction, artifactPath),
   });
+}
+
+export function deleteMarkdownFile(idx: MarkdownIndexes, filePath: string): boolean {
+  if (!lstatIfPresent(filePath)) return false;
+  journalParentDirectory(idx, filePath);
+  journalMarkdownPath(idx.transaction, filePath);
+  fs.unlinkSync(filePath);
+  return true;
+}
+
+export function deleteMarkdownDirectory(idx: MarkdownIndexes, directoryPath: string): boolean {
+  if (!lstatIfPresent(directoryPath)) return false;
+  journalParentDirectory(idx, directoryPath);
+  journalMarkdownPath(idx.transaction, directoryPath);
+  fs.rmdirSync(directoryPath);
+  return true;
 }
 
 function collectKnownFiles(
@@ -96,6 +155,16 @@ export function prepareMarkdownStorage(idx: MarkdownIndexes): void {
         projectPath,
         (name) => name === "_project.yaml" || name.endsWith(".md"),
       );
+    }
+  }
+
+  if (idx.privateFiles && idx.transaction) {
+    for (const spec of specs) {
+      const stats = lstatIfPresent(spec.path);
+      const expectedMode = spec.type === "directory" ? PRIVATE_DIRECTORY_MODE : PRIVATE_FILE_MODE;
+      if (stats && (stats.mode & 0o7777) !== expectedMode) {
+        journalMarkdownPath(idx.transaction, spec.path);
+      }
     }
   }
 

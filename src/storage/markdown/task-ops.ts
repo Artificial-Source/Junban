@@ -7,7 +7,11 @@ import type { TaskStorageFilter } from "../interface.js";
 import { persistTaskMeta, persistTaskRelations } from "./persistence.js";
 import { OK, NOOP } from "./types.js";
 import type { TaskTagJoin } from "../interface.js";
-import { ensureMarkdownDirectory, writeMarkdownFile } from "./private-persistence.js";
+import {
+  deleteMarkdownFile,
+  ensureMarkdownDirectory,
+  writeMarkdownFile,
+} from "./private-persistence.js";
 
 // ── Helpers ──
 
@@ -162,13 +166,13 @@ export function updateTask(
   // Only remove old file after the replacement has been safely written.
   if (requiresPathChange && newFilePath !== entry.filePath && fs.existsSync(entry.filePath)) {
     try {
-      fs.unlinkSync(entry.filePath);
+      deleteMarkdownFile(idx, entry.filePath);
     } catch (err) {
       // Best-effort cleanup to avoid leaving a duplicate path when delete fails.
       try {
-        if (fs.existsSync(newFilePath)) fs.unlinkSync(newFilePath);
+        deleteMarkdownFile(idx, newFilePath);
       } catch {
-        // Intentionally ignored: we still throw the original deletion failure.
+        // Intentionally ignored: the outer journal rollback remains authoritative.
       }
       throw new StorageError(`delete ${entry.filePath}`, err instanceof Error ? err : undefined);
     }
@@ -190,9 +194,7 @@ export function deleteTask(idx: MarkdownIndexes, id: string): MutationResult {
   }
 
   try {
-    if (fs.existsSync(entry.filePath)) {
-      fs.unlinkSync(entry.filePath);
-    }
+    deleteMarkdownFile(idx, entry.filePath);
   } catch (err) {
     throw new StorageError(`delete ${entry.filePath}`, err instanceof Error ? err : undefined);
   }

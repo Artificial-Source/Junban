@@ -28,8 +28,11 @@ import { prepareMarkdownStorage } from "./markdown/private-persistence.js";
 import {
   beginMarkdownTransaction,
   commitMarkdownTransaction,
+  getMarkdownTransactionMetrics,
   recoverMarkdownTransactions,
   rollbackMarkdownTransaction,
+  type MarkdownTransaction,
+  type MarkdownTransactionMetrics,
 } from "./markdown/recovery.js";
 import {
   loadTags,
@@ -49,10 +52,15 @@ import {
 
 const logger = createLogger("storage-md");
 
-function createMarkdownIndexes(basePath: string, privateFiles: boolean): MarkdownIndexes {
+function createMarkdownIndexes(
+  basePath: string,
+  privateFiles: boolean,
+  transaction?: MarkdownTransaction,
+): MarkdownIndexes {
   return {
     basePath,
     privateFiles,
+    transaction,
     taskIndex: new Map(),
     projectIndex: new Map(),
     tagIndex: new Map(),
@@ -71,8 +79,12 @@ function createMarkdownIndexes(basePath: string, privateFiles: boolean): Markdow
   };
 }
 
-function loadMarkdownIndexes(basePath: string, privateFiles: boolean): MarkdownIndexes {
-  const idx = createMarkdownIndexes(basePath, privateFiles);
+function loadMarkdownIndexes(
+  basePath: string,
+  privateFiles: boolean,
+  transaction?: MarkdownTransaction,
+): MarkdownIndexes {
+  const idx = createMarkdownIndexes(basePath, privateFiles, transaction);
   prepareMarkdownStorage(idx);
   loadTags(idx);
   loadProjects(idx);
@@ -94,6 +106,11 @@ function loadMarkdownIndexes(basePath: string, privateFiles: boolean): MarkdownI
  * Markdown storage backend — stores tasks as .md files with YAML frontmatter.
  * Reads are served from in-memory indexes; writes update both index and disk.
  */
+export type MarkdownBackendOptions = {
+  /** Internal benchmark/diagnostic hook. Errors are ignored and never affect commits. */
+  onTransactionMetrics?: (metrics: MarkdownTransactionMetrics) => void;
+};
+
 export class MarkdownBackend implements IStorage {
   private _idx: MarkdownIndexes;
   private poisonError: StorageError | undefined;
@@ -104,7 +121,11 @@ export class MarkdownBackend implements IStorage {
     return this._idx;
   }
 
-  constructor(basePath: string, privateFiles = true) {
+  constructor(
+    basePath: string,
+    privateFiles = true,
+    private readonly options: MarkdownBackendOptions = {},
+  ) {
     this._idx = createMarkdownIndexes(basePath, privateFiles);
   }
 
@@ -457,7 +478,7 @@ export class MarkdownBackend implements IStorage {
   /**
    * Serializes every Markdown write through one synchronous, reentrant
    * per-backend coordinator. The outer frame owns the cross-process vault lock,
-   * refresh, snapshot, and recovery transaction; mutations and composite
+   * refresh and touched-path recovery journal; mutations and composite
    * transactions nested inside its callback reuse that frame.
    */
   private coordinateWrite<T>(operation: () => T): T {
@@ -474,15 +495,19 @@ export class MarkdownBackend implements IStorage {
         error instanceof Error ? error : undefined,
       );
     }
-    let snapshot: MarkdownIndexes | undefined;
-
+    let authoritativeLoaded = false;
     try {
       // Transaction setup acquires the per-vault lock before returning. Rebuild
-      // every index from the locked authoritative vault before snapshotting or
-      // invoking any mutation, including an ordinary one-method write.
-      const authoritative = loadMarkdownIndexes(current.basePath, current.privateFiles);
-      snapshot = structuredClone(authoritative) as MarkdownIndexes;
+      // every index from the locked authoritative vault before invoking any
+      // mutation. The transaction is attached so low-level file operations can
+      // capture each original path lazily before its first change.
+      const authoritative = loadMarkdownIndexes(
+        current.basePath,
+        current.privateFiles,
+        transaction,
+      );
       this._idx = authoritative;
+      authoritativeLoaded = true;
 
       this.writeDepth += 1;
       let result: T;
@@ -491,13 +516,25 @@ export class MarkdownBackend implements IStorage {
       } finally {
         this.writeDepth -= 1;
       }
+      try {
+        this.options.onTransactionMetrics?.(getMarkdownTransactionMetrics(transaction));
+      } catch {
+        // Diagnostics must never change transaction semantics.
+      }
       commitMarkdownTransaction(transaction);
+      this._idx.transaction = undefined;
       return result;
     } catch (operationError) {
       this.writeDepth = 0;
-      if (snapshot) this._idx = snapshot;
       try {
         rollbackMarkdownTransaction(transaction, current.privateFiles);
+        // Rebuild from the restored vault instead of cloning every in-memory
+        // index before each write. This work is paid only after an operation
+        // actually received the authoritative index; a failed refresh leaves
+        // the prior read snapshot available and can be retried later.
+        this._idx = authoritativeLoaded
+          ? loadMarkdownIndexes(current.basePath, current.privateFiles)
+          : current;
       } catch (rollbackError) {
         const describe = (error: unknown): string =>
           error instanceof Error ? error.message : String(error);

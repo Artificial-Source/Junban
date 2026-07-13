@@ -101,6 +101,16 @@ The benchmark suite currently records and budgets:
 
 Metrics are collected through a lightweight in-browser performance registry exposed as `window.__JUNBAN_PERF__`, backed by `src/utils/perf.ts`. The Playwright test attaches the raw JSON results to the test output so regressions are easier to inspect. CI runs `pnpm test:perf` as a dedicated Playwright performance-budget job.
 
+### Markdown transaction amplification
+
+Run the disposable storage measurement after changing Markdown persistence or recovery:
+
+```bash
+pnpm measure:markdown-transactions
+```
+
+The script creates 100/500/1,000-task vaults plus unrelated attachments and `.git` objects, performs three one-task path-change updates at each size, prints journal entries/payload/state bytes and timings, and exits nonzero if recovery state grows with vault size. The 2026-07-13 Linux x64 baseline is 4 entries, 476 payload bytes, and 1,926-1,927 total journal bytes at every size (4.1x the 465-byte target task), with median latency of 57.6/157.1/269.5 ms. Timings include the stale-writer reload and are not a cross-machine CI budget; bounded entry/byte scaling is the regression contract.
+
 ## Current Low-Risk Optimizations
 
 The current startup path also includes a few small scheduling optimizations aimed at weaker machines:

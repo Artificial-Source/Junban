@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { spawnSync } from "node:child_process";
 import { MarkdownBackend } from "../../src/storage/markdown-backend.js";
 import { StorageError } from "../../src/core/errors.js";
 import type { TaskRow, ProjectRow, TagRow, TemplateRow } from "../../src/storage/interface.js";
@@ -108,6 +109,21 @@ function makeTag(overrides: Partial<TagRow> = {}): TagRow {
     color: "#ef4444",
     ...overrides,
   };
+}
+
+function transactionArtifacts(rootPath: string): string[] {
+  const artifacts: string[] = [];
+  const visit = (directoryPath: string): void => {
+    for (const entry of fs.readdirSync(directoryPath, { withFileTypes: true })) {
+      const entryPath = path.join(directoryPath, entry.name);
+      if (entry.isDirectory()) visit(entryPath);
+      else if (entry.name.includes(".junban-tmp-") || entry.name.includes(".junban-old-")) {
+        artifacts.push(entryPath);
+      }
+    }
+  };
+  visit(rootPath);
+  return artifacts;
 }
 
 function makeTemplate(overrides: Partial<TemplateRow> = {}): TemplateRow {
@@ -1422,23 +1438,195 @@ describe("MarkdownBackend", () => {
       ).toHaveLength(1);
     });
 
+    it.each(["create", "update", "delete", "rename", "metadata"] as const)(
+      "rolls back a failed %s file operation from only its touched paths",
+      (operation) => {
+        if (operation !== "create" && operation !== "metadata") {
+          backend.insertTask(makeTask({ id: "failure-target", title: "Failure target" }));
+        }
+        if (operation === "metadata") backend.setAppSetting("failure-key", "original");
+
+        expect(() =>
+          backend.runInTransaction(() => {
+            switch (operation) {
+              case "create":
+                backend.insertTask(makeTask({ id: "failure-created", title: "Created" }));
+                break;
+              case "update":
+                backend.updateTask("failure-target", { priority: 3 });
+                break;
+              case "delete":
+                backend.deleteTask("failure-target");
+                break;
+              case "rename":
+                backend.updateTask("failure-target", { title: "Failure renamed" });
+                break;
+              case "metadata":
+                backend.setAppSetting("failure-key", "partial");
+                break;
+            }
+            throw new Error(`injected ${operation} failure`);
+          }),
+        ).toThrow(`injected ${operation} failure`);
+
+        expect(backend.getTask("failure-created")).toHaveLength(0);
+        if (operation !== "create" && operation !== "metadata") {
+          expect(backend.getTask("failure-target")[0]).toMatchObject({
+            title: "Failure target",
+            priority: null,
+          });
+          expect(
+            fs.readdirSync(path.join(tmpDir, "inbox")).filter((name) => name.endsWith(".md")),
+          ).toEqual(["failure-target-target.md"]);
+        }
+        if (operation === "metadata") {
+          expect(backend.getAppSetting("failure-key")?.value).toBe("original");
+        }
+      },
+    );
+
+    it.each(["create", "update", "delete", "rename", "metadata"] as const)(
+      "recovers a crashed %s file operation from its durable journal",
+      (operation) => {
+        if (operation !== "create" && operation !== "metadata") {
+          backend.insertTask(makeTask({ id: "crash-target", title: "Crash target" }));
+        }
+        if (operation === "metadata") backend.setAppSetting("crash-key", "original");
+
+        const child = spawnSync(
+          process.execPath,
+          [
+            "--import",
+            "tsx",
+            path.resolve("tests/storage/fixtures/markdown-crash-writer.ts"),
+            tmpDir,
+            operation,
+          ],
+          { env: process.env, encoding: "utf-8" },
+        );
+        expect(child.status, child.stderr).toBe(86);
+
+        const recovered = new MarkdownBackend(tmpDir);
+        recovered.initialize();
+        expect(recovered.getTask("crash-created")).toHaveLength(0);
+        if (operation !== "create" && operation !== "metadata") {
+          expect(recovered.getTask("crash-target")[0]).toMatchObject({
+            title: "Crash target",
+            priority: null,
+          });
+          expect(
+            fs.readdirSync(path.join(tmpDir, "inbox")).filter((name) => name.endsWith(".md")),
+          ).toEqual(["crash-target-target.md"]);
+        }
+        if (operation === "metadata") {
+          expect(recovered.getAppSetting("crash-key")?.value).toBe("original");
+        }
+        expect(fs.existsSync(path.join(recoveryVaultPath(tmpDir), "write.lock"))).toBe(false);
+        expect(transactionArtifacts(tmpDir)).toEqual([]);
+      },
+    );
+
+    it("fails closed on a corrupted authenticated journal payload", () => {
+      backend.insertTask(makeTask({ id: "crash-target", title: "Crash target" }));
+      const child = spawnSync(
+        process.execPath,
+        [
+          "--import",
+          "tsx",
+          path.resolve("tests/storage/fixtures/markdown-crash-writer.ts"),
+          tmpDir,
+          "update",
+        ],
+        { env: process.env, encoding: "utf-8" },
+      );
+      expect(child.status, child.stderr).toBe(86);
+
+      const vaultState = recoveryVaultPath(tmpDir);
+      const transactionName = fs
+        .readdirSync(vaultState)
+        .find((name) => name.startsWith("transaction-"))!;
+      const entriesPath = path.join(vaultState, transactionName, "entries");
+      const payloadName = fs.readdirSync(entriesPath).find((name) => name.endsWith(".bin"))!;
+      fs.writeFileSync(path.join(entriesPath, payloadName), "tampered journal payload");
+
+      expect(() => new MarkdownBackend(tmpDir).initialize()).toThrow(/corrupted.*payload/i);
+      expect(fs.existsSync(path.join(vaultState, transactionName))).toBe(true);
+      const liveTaskPath = path.join(
+        tmpDir,
+        "inbox",
+        fs.readdirSync(path.join(tmpDir, "inbox")).find((name) => name.endsWith(".md"))!,
+      );
+      expect(fs.readFileSync(liveTaskPath, "utf-8")).toContain("priority: 3");
+    });
+
+    it("keeps journal bytes and entries bounded and excludes attachments and .git", () => {
+      const metrics: Array<{ entries: number; payloadBytes: number; stateBytes: number }> = [];
+      const measuredPath = path.join(tmpDir, "bounded-journal");
+      const measured = new MarkdownBackend(measuredPath, true, {
+        onTransactionMetrics: (sample) => metrics.push(sample),
+      });
+      measured.initialize();
+      measured.insertTask(makeTask({ id: "measured", title: "Measured" }));
+      fs.mkdirSync(path.join(measuredPath, "attachments"));
+      fs.writeFileSync(path.join(measuredPath, "attachments", "large.bin"), Buffer.alloc(128_000));
+      fs.mkdirSync(path.join(measuredPath, ".git", "objects"), { recursive: true });
+      fs.writeFileSync(
+        path.join(measuredPath, ".git", "objects", "large.bin"),
+        Buffer.alloc(128_000),
+      );
+
+      metrics.length = 0;
+      measured.updateTask("measured", { priority: 2 });
+
+      expect(metrics).toHaveLength(1);
+      expect(metrics[0]).toMatchObject({ entries: 4 });
+      expect(metrics[0].payloadBytes).toBeLessThan(1_000);
+      expect(metrics[0].stateBytes).toBeLessThan(4_000);
+      expect(fs.statSync(path.join(measuredPath, "attachments", "large.bin")).size).toBe(128_000);
+      expect(fs.statSync(path.join(measuredPath, ".git", "objects", "large.bin")).size).toBe(
+        128_000,
+      );
+    });
+
+    it("deletes project metadata without journaling or deleting unrelated project files", () => {
+      const metrics: Array<{ entries: number; payloadBytes: number; stateBytes: number }> = [];
+      const measuredPath = path.join(tmpDir, "project-attachments");
+      const measured = new MarkdownBackend(measuredPath, true, {
+        onTransactionMetrics: (sample) => metrics.push(sample),
+      });
+      measured.initialize();
+      measured.insertProject(makeProject());
+      measured.insertTask(makeTask({ projectId: "proj-1" }));
+      const projectPath = path.join(measuredPath, "projects", "work");
+      fs.mkdirSync(path.join(projectPath, ".git", "objects"), { recursive: true });
+      fs.writeFileSync(path.join(projectPath, "attachment.bin"), Buffer.alloc(128_000, 1));
+      fs.writeFileSync(path.join(projectPath, ".git", "objects", "keep"), Buffer.alloc(128_000, 2));
+
+      metrics.length = 0;
+      measured.deleteProject("proj-1");
+
+      expect(fs.statSync(path.join(projectPath, "attachment.bin")).size).toBe(128_000);
+      expect(fs.statSync(path.join(projectPath, ".git", "objects", "keep")).size).toBe(128_000);
+      expect(fs.existsSync(path.join(projectPath, "_project.yaml"))).toBe(false);
+      expect(metrics).toHaveLength(1);
+      expect(metrics[0].payloadBytes).toBeLessThan(10_000);
+      expect(metrics[0].stateBytes).toBeLessThan(20_000);
+    });
+
     it("poisons the backend after rollback failure and recovers safely after restart", () => {
       backend.insertTask(makeTask({ id: "committed", title: "Committed before failure" }));
-      const originalCopy = fs.cpSync;
-      const copySpy = vi.spyOn(fs, "cpSync").mockImplementation((source, destination, options) => {
-        if (
-          path.basename(String(source)) === "backup" &&
-          String(destination).includes(".junban-restore-")
-        ) {
-          throw new Error("injected rollback copy failure");
+      const originalRead = fs.readFileSync;
+      const readSpy = vi.spyOn(fs, "readFileSync").mockImplementation((target, options) => {
+        if (String(target).includes("markdown-recovery") && String(target).endsWith(".bin")) {
+          throw new Error("injected journal replay failure");
         }
-        return originalCopy(source, destination, options);
+        return originalRead(target, options as never);
       });
 
       let transactionFailure: unknown;
       try {
         backend.runInTransaction(() => {
-          backend.insertTask(makeTask({ id: "transient", title: "Transient write" }));
+          backend.updateTask("committed", { priority: 3 });
           throw new Error("original operation failure");
         });
       } catch (error) {
@@ -1451,7 +1639,7 @@ describe("MarkdownBackend", () => {
       expect(aggregate).toBeInstanceOf(AggregateError);
       expect((aggregate as AggregateError).errors).toEqual([
         expect.objectContaining({ message: "original operation failure" }),
-        expect.objectContaining({ message: "injected rollback copy failure" }),
+        expect.objectContaining({ message: "injected journal replay failure" }),
       ]);
 
       expect(() => backend.listTasks()).toThrow(/backend is poisoned/i);
@@ -1464,7 +1652,7 @@ describe("MarkdownBackend", () => {
           .some((name) => name.includes("must-not-be-acknowledged")),
       ).toBe(false);
 
-      copySpy.mockRestore();
+      readSpy.mockRestore();
       const restarted = new MarkdownBackend(tmpDir);
       restarted.initialize();
       expect(restarted.getTask("committed")).toHaveLength(1);
@@ -1737,9 +1925,7 @@ describe("MarkdownBackend", () => {
 
         expect(() =>
           shared.runInTransaction(() => {
-            shared.insertTask(makeTask({ id: "shared-transient", title: "Transient shared task" }));
-            fs.chmodSync(nestedPath, 0o777);
-            fs.chmodSync(nestedFile, 0o666);
+            shared.updateTask("shared-existing", { priority: 3 });
             throw new Error("shared mode rollback");
           }),
         ).toThrow(/shared mode rollback/);
@@ -1754,7 +1940,7 @@ describe("MarkdownBackend", () => {
           }).toEqual(before.get(targetPath));
         }
         expect(shared.getTask("shared-existing")).toHaveLength(1);
-        expect(shared.getTask("shared-transient")).toHaveLength(0);
+        expect(shared.getTask("shared-existing")[0].priority).toBeNull();
       },
     );
 
@@ -1762,33 +1948,33 @@ describe("MarkdownBackend", () => {
       process.platform === "win32" ||
         typeof process.geteuid !== "function" ||
         process.geteuid() !== 0,
-    )("preserves a nested non-default group during shared rollback", () => {
+    )("preserves a touched non-default group during shared rollback", () => {
       const sharedPath = path.join(tmpDir, "shared-group-vault");
       const shared = new MarkdownBackend(sharedPath, false);
       shared.initialize();
       shared.insertTask(makeTask({ id: "shared-existing", title: "Existing shared task" }));
-      const nestedPath = path.join(sharedPath, "group-owned");
-      const nestedFile = path.join(nestedPath, "data.txt");
-      fs.mkdirSync(nestedPath);
-      fs.writeFileSync(nestedFile, "group data");
+      const inboxPath = path.join(sharedPath, "inbox");
+      const taskPath = path.join(
+        inboxPath,
+        fs.readdirSync(inboxPath).find((name) => name.endsWith(".md"))!,
+      );
       const alternateGid = process.getegid!() === 1 ? 2 : 1;
-      fs.chownSync(nestedPath, process.geteuid!(), alternateGid);
-      fs.chownSync(nestedFile, process.geteuid!(), alternateGid);
-      fs.chmodSync(nestedPath, 0o2770);
-      fs.chmodSync(nestedFile, 0o660);
+      fs.chownSync(inboxPath, process.geteuid!(), alternateGid);
+      fs.chownSync(taskPath, process.geteuid!(), alternateGid);
+      fs.chmodSync(inboxPath, 0o2770);
+      fs.chmodSync(taskPath, 0o660);
 
       expect(() =>
         shared.runInTransaction(() => {
-          fs.chownSync(nestedPath, process.geteuid!(), process.getegid!());
-          fs.chownSync(nestedFile, process.geteuid!(), process.getegid!());
+          shared.updateTask("shared-existing", { priority: 3 });
           throw new Error("restore group");
         }),
       ).toThrow(/restore group/);
 
-      expect(fs.statSync(nestedPath).gid).toBe(alternateGid);
-      expect(fs.statSync(nestedPath).mode & 0o7777).toBe(0o2770);
-      expect(fs.statSync(nestedFile).gid).toBe(alternateGid);
-      expect(fs.statSync(nestedFile).mode & 0o7777).toBe(0o660);
+      expect(fs.statSync(inboxPath).gid).toBe(alternateGid);
+      expect(fs.statSync(inboxPath).mode & 0o7777).toBe(0o2770);
+      expect(fs.statSync(taskPath).gid).toBe(alternateGid);
+      expect(fs.statSync(taskPath).mode & 0o7777).toBe(0o660);
     });
 
     it.skipIf(process.platform === "win32" || typeof process.geteuid !== "function")(
@@ -1804,7 +1990,7 @@ describe("MarkdownBackend", () => {
         });
         vi.spyOn(process, "geteuid").mockReturnValue(process.geteuid!() + 1);
 
-        expect(() => shared.runInTransaction(operation)).toThrow(/effective user/i);
+        expect(() => shared.runInTransaction(operation)).toThrow(/effective (?:user|uid)/i);
         expect(operation).not.toHaveBeenCalled();
         expect(fs.statSync(sharedPath).mode & 0o7777).toBe(originalMode);
         vi.restoreAllMocks();

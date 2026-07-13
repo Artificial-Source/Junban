@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo } from "react";
+import { useState, useCallback, useMemo, useRef } from "react";
 import { useTaskContext } from "../context/TaskContext.js";
 import { useUndoContext } from "../context/UndoContext.js";
 import { useSoundEffect } from "./useSoundEffect.js";
@@ -14,8 +14,51 @@ import {
   createDeleteAction,
   createUpdateAction,
 } from "../../core/actions.js";
+import type { ApplicationMutationOptions } from "../../application/operations.js";
 import type { Task, CreateTaskInput, UpdateTaskInput } from "../../core/types.js";
-import { requireTaskMutationApplied } from "../task-mutations.js";
+import {
+  isTaskMutationApplied,
+  requireTaskMutationApplied,
+  type TaskMutationOutcome,
+} from "../task-mutations.js";
+
+interface ParsedCreateTask {
+  title: string;
+  priority: number | null;
+  tags: string[];
+  project: string | null;
+  dueDate: Date | null;
+  dueTime: boolean;
+  recurrence?: string | null;
+  estimatedMinutes?: number | null;
+  deadline?: Date | null;
+  isSomeday?: boolean;
+  dreadLevel?: number | null;
+}
+
+interface RetainedCreateInput {
+  fingerprint: string;
+  input: CreateTaskInput;
+  active: number;
+}
+
+const RETAINED_CREATE_INPUT_LIMIT = 512;
+
+function parsedCreateFingerprint(parsed: ParsedCreateTask): string {
+  return JSON.stringify([
+    parsed.title,
+    parsed.priority,
+    parsed.tags,
+    parsed.project,
+    parsed.dueDate?.toISOString() ?? null,
+    parsed.dueTime,
+    parsed.recurrence ?? null,
+    parsed.estimatedMinutes ?? null,
+    parsed.deadline?.toISOString() ?? null,
+    parsed.isSomeday ?? false,
+    parsed.dreadLevel ?? null,
+  ]);
+}
 
 export function useTaskHandlers(
   selectedProjectId: string | null,
@@ -26,6 +69,7 @@ export function useTaskHandlers(
   const { undoManager } = useUndoContext();
   const playSound = useSoundEffect();
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const retainedCreateInputsRef = useRef(new Map<string, RetainedCreateInput>());
 
   // O(1) task lookups instead of O(n) per lookup
   const taskMap = useMemo(() => new Map(state.tasks.map((t) => [t.id, t])), [state.tasks]);
@@ -61,41 +105,96 @@ export function useTaskHandlers(
     [completeTask, deleteTask, updateTask, createTask, restoreTask, refreshTasks],
   );
 
-  const handleCreateTask = async (parsed: {
-    title: string;
-    priority: number | null;
-    tags: string[];
-    project: string | null;
-    dueDate: Date | null;
-    dueTime: boolean;
-    recurrence?: string | null;
-    estimatedMinutes?: number | null;
-    deadline?: Date | null;
-    isSomeday?: boolean;
-    dreadLevel?: number | null;
-  }) => {
-    if (!parsed.title.trim()) return;
-    let projectId = selectedProjectId;
-    if (parsed.project && projects) {
-      const match = projects.find((p) => p.name.toLowerCase() === parsed.project!.toLowerCase());
-      if (match) projectId = match.id;
-    }
-    const outcome = await createTask({
-      title: parsed.title,
-      priority: parsed.priority,
-      dueDate: parsed.dueDate?.toISOString() ?? null,
-      dueTime: parsed.dueTime,
-      tags: parsed.tags,
-      projectId,
-      recurrence: parsed.recurrence ?? undefined,
-      estimatedMinutes: parsed.estimatedMinutes ?? undefined,
-      deadline: parsed.deadline?.toISOString() ?? undefined,
-      isSomeday: parsed.isSomeday ?? undefined,
-      dreadLevel: parsed.dreadLevel ?? undefined,
-    });
-    requireTaskMutationApplied(outcome);
-    playSound("create");
-  };
+  const handleCreateTask = useCallback(
+    async (
+      parsed: ParsedCreateTask,
+      mutation?: ApplicationMutationOptions,
+    ): Promise<TaskMutationOutcome<Task>> => {
+      if (!parsed.title.trim()) {
+        return {
+          state: "failed",
+          operation: "tasks.create",
+          committed: false,
+          code: "VALIDATION_ERROR",
+          message: "Task title is required",
+          retryable: false,
+        };
+      }
+      const retainedKey = mutation?.idempotencyKey;
+      const fingerprint = parsedCreateFingerprint(parsed);
+      let retained = retainedKey ? retainedCreateInputsRef.current.get(retainedKey) : undefined;
+
+      if (retained && retained.fingerprint !== fingerprint) {
+        return {
+          state: "failed",
+          operation: "tasks.create",
+          committed: false,
+          code: "CONFLICT",
+          message: "Task create identity was reused with changed input",
+          retryable: false,
+        };
+      }
+
+      if (!retained) {
+        let projectId = selectedProjectId;
+        if (parsed.project && projects) {
+          const match = projects.find(
+            (p) => p.name.toLowerCase() === parsed.project!.toLowerCase(),
+          );
+          if (match) projectId = match.id;
+        }
+        const input: CreateTaskInput = {
+          title: parsed.title,
+          priority: parsed.priority,
+          dueDate: parsed.dueDate?.toISOString() ?? null,
+          dueTime: parsed.dueTime,
+          tags: parsed.tags,
+          projectId,
+          recurrence: parsed.recurrence ?? undefined,
+          estimatedMinutes: parsed.estimatedMinutes ?? undefined,
+          deadline: parsed.deadline?.toISOString() ?? undefined,
+          isSomeday: parsed.isSomeday ?? undefined,
+          dreadLevel: parsed.dreadLevel ?? undefined,
+        };
+        retained = { fingerprint, input, active: 0 };
+
+        if (retainedKey) {
+          const records = retainedCreateInputsRef.current;
+          if (records.size >= RETAINED_CREATE_INPUT_LIMIT) {
+            const evictable = [...records].find(([, record]) => record.active === 0);
+            if (!evictable) {
+              return {
+                state: "failed",
+                operation: "tasks.create",
+                committed: false,
+                code: "CAPACITY_EXCEEDED",
+                message: "Too many task creates are active",
+                retryable: true,
+              };
+            }
+            records.delete(evictable[0]);
+          }
+          records.set(retainedKey, retained);
+        }
+      } else if (retainedKey) {
+        retainedCreateInputsRef.current.delete(retainedKey);
+        retainedCreateInputsRef.current.set(retainedKey, retained);
+      }
+
+      retained.active += 1;
+      try {
+        const outcome = mutation
+          ? await createTask(retained.input, mutation)
+          : await createTask(retained.input);
+        if (!mutation) requireTaskMutationApplied(outcome);
+        if (isTaskMutationApplied(outcome)) playSound("create");
+        return outcome;
+      } finally {
+        retained.active -= 1;
+      }
+    },
+    [createTask, playSound, projects, selectedProjectId],
+  );
 
   const handleToggleTask = async (id: string) => {
     const task = taskMap.get(id);

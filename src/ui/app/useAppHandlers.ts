@@ -6,16 +6,18 @@ import { addTaskComment, deleteTaskComment, updateTaskComment } from "../api/com
 import type { View } from "../hooks/useRouting.js";
 import type { SoundEvent } from "../../utils/sounds.js";
 import type { Task, UpdateTaskInput } from "../../core/types.js";
-import { isTauri } from "../../utils/tauri.js";
-import type { ParsedTaskInput } from "./ViewRenderer.js";
 import { ensureVoiceModeEnabledForChatLaunch } from "../context/voice-settings.js";
+import {
+  useQuickCaptureReceiver,
+  type QuickCaptureCreateTask,
+} from "../hooks/useQuickCaptureReceiver.js";
 
 interface UseAppHandlersParams {
   currentView: View;
   selectedProjectId: string | null;
   handleNavigate: (view: View | string, id?: string) => void;
   handleUpdateTask: (id: string, data: UpdateTaskInput) => void;
-  handleCreateTask: (data: ParsedTaskInput) => void;
+  handleCreateTask: QuickCaptureCreateTask;
   handleSelectTask: (id: string) => void;
   selectedTask: Task | null | undefined;
   showToast: (message: string, action?: { label: string; onClick: () => void }) => void;
@@ -58,6 +60,7 @@ export function useAppHandlers({
   tasks,
 }: UseAppHandlersParams) {
   const { createTask } = useTaskContext();
+  useQuickCaptureReceiver(handleCreateTask);
 
   // ── Project handlers ──
   const handleCreateProject = useCallback(
@@ -246,52 +249,6 @@ export function useAppHandlers({
     window.addEventListener("junban:open-task-detail", handler);
     return () => window.removeEventListener("junban:open-task-detail", handler);
   }, [handleSelectTask]);
-
-  // ── Listen for quick-capture-submit events from the capture window (Tauri) ──
-  useEffect(() => {
-    if (!isTauri()) return;
-
-    let unlisten: (() => void) | null = null;
-
-    async function setup() {
-      try {
-        const { listen } = await import("@tauri-apps/api/event");
-        unlisten = await listen<{
-          title: string;
-          priority: number | null;
-          tags: string[];
-          project: string | null;
-          dueDate: string | null;
-          dueTime: boolean;
-          recurrence: string | null;
-          estimatedMinutes: number | null;
-          deadline: string | null;
-          isSomeday: boolean;
-        }>("quick-capture-submit", (event) => {
-          const data = event.payload;
-          handleCreateTask({
-            title: data.title,
-            priority: data.priority,
-            tags: data.tags,
-            project: data.project,
-            dueDate: data.dueDate ? new Date(data.dueDate) : null,
-            dueTime: data.dueTime,
-            recurrence: data.recurrence,
-            estimatedMinutes: data.estimatedMinutes,
-            deadline: data.deadline ? new Date(data.deadline) : null,
-            isSomeday: data.isSomeday,
-          });
-        });
-      } catch {
-        // Degrade gracefully
-      }
-    }
-
-    setup();
-    return () => {
-      unlisten?.();
-    };
-  }, [handleCreateTask]);
 
   return {
     handleCreateProject,

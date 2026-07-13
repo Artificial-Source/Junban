@@ -113,6 +113,14 @@ vite-api-routes/     -- Inline /api route handlers used when VITE_USE_BACKEND is
 
 ---
 
+## Quick Capture mutation bridge
+
+`src/ui/quick-capture-protocol.ts` is the pure renderer-to-renderer contract for desktop Quick Capture. Canonical Tauri event names carry the protocol version (`junban://quick-capture/v1/request` and `/ack`), while both request and acknowledgement validators reject extra fields, malformed values, overlong IDs/strings/arrays, and invalid dates. The request contains only `{ requestId, task }`. Acknowledgements correlate that exact ID and distinguish durable success, a known applied commit whose persistence is still pending, and failed/unknown outcomes with bounded safe message and retry metadata.
+
+The capture webview listens for its targeted acknowledgement before `emitTo("main", ...)`. The main receiver validates before mutation, forwards `requestId` as the existing task API/direct-service `idempotencyKey`, awaits `TaskMutationOutcome`, and only then targets the acknowledgement back to `quick-capture`. Consequently concurrent duplicates join and completed duplicates replay through the existing Hono/Vite/direct mutation gateway; reusing the ID with changed task input returns `CONFLICT` before domain work. Known applied-persistence-pending results are never resubmitted by the capture window. Timeouts and unavailable listener/emit/window APIs retain the same draft and identity for safe replay instead of manufacturing optimistic success. IPC errors and acknowledgements contain no task text, persistence paths, fingerprints, or raw internal error messages.
+
+---
+
 ## Durable reminder delivery operations
 
 `src/api/reminders.ts` and `vite-api-routes/reminders.ts` expose the same authenticated typed application operations; packaged direct callers use `ApplicationOperations.reminders` without a transport-specific implementation.

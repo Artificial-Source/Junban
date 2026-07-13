@@ -87,6 +87,7 @@ describe("TaskInput", () => {
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
     expect(onSubmit).toHaveBeenCalledWith(
       expect.objectContaining({ title: "buy milk", dueDate: null }),
+      "buy milk",
     );
   });
 
@@ -170,6 +171,26 @@ describe("TaskInput", () => {
     });
 
     await waitFor(() => expect(input.value).toBe(""));
+  });
+
+  it("retains a controlled draft and reports the exact submitted value", async () => {
+    const onSubmit = vi.fn();
+    const onValueChange = vi.fn();
+    render(
+      <TaskInput onSubmit={onSubmit} value="controlled draft" onValueChange={onValueChange} />,
+    );
+
+    const input = screen.getByPlaceholderText(/add a task/i) as HTMLInputElement;
+    await act(async () => {
+      fireEvent.submit(input.closest("form")!);
+    });
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "controlled draft" }),
+      "controlled draft",
+    );
+    expect(input).toHaveValue("controlled draft");
   });
 
   it("renders custom placeholder", () => {

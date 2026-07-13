@@ -12,11 +12,13 @@
 - **Purpose:** Natural language task input field. Parses free-text into structured task data in real time using the NLP parser.
 - **Key Exports:** `TaskInput`
 - **Props:**
-  - `onAddTask: (input: CreateTaskInput) => void` -- callback fired with parsed task data on submit
-  - `defaultProjectId?: string` -- pre-selects a project for the created task
-- **Key Dependencies:** `parseTask` from `../../parser/task-parser.js`, `CreateTaskInput` from `../../core/types.js`
-- **Used By:** `Inbox.tsx`, `Today.tsx`, `Upcoming.tsx`, `Project.tsx`
-- **Notes:** Shows a live preview line below the input displaying parsed due date, priority, and tags. Submits on Enter, clears input on success. Preview tokens are styled as colored pill badges with icons (Flag for priority, Hash for tags, Calendar for date, FolderOpen for project, Repeat for recurrence).
+  - `onSubmit: (input: ParsedTask, submittedValue: string) => void` -- callback fired with parsed task data and the exact raw draft snapshot on submit
+  - `defaultDueDate?: Date` -- supplies a due date when parsing found none
+  - `value?`, `onValueChange?` -- optional controlled-input pair for owners that must retain a draft until an external acknowledgement
+  - `disabled?`, `inputAriaDescribedBy?` -- unresolved-state and feedback association controls
+- **Key Dependencies:** lazy `parseTask` from `../../parser/task-parser.js`, `SettingsContext` task defaults
+- **Used By:** `Inbox.tsx`, `Today.tsx`, `Upcoming.tsx`, `Project.tsx`, and `QuickCapture.tsx`
+- **Notes:** Shows a live preview line below the input displaying parsed due date, priority, and tags. Ordinary uncontrolled usage clears on submit. Controlled owners decide when clearing is safe; Quick Capture uses this mode so a draft remains visible until a durable main-window acknowledgement. Preview tokens are styled as colored pill badges with icons (Flag for priority, Hash for tags, Calendar for date, FolderOpen for project, Repeat for recurrence).
 
 ---
 

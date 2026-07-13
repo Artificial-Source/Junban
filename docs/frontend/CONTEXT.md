@@ -39,7 +39,7 @@ This nesting order still matters because inner providers can depend on outer one
   - `state.loading` -- whether a task read is active
   - `state.loadError` -- blocking initial-read error only
   - `state.refreshError` -- non-destructive later refresh/reconciliation error
-  - Task create/update/complete/delete/restore and bulk methods return `Promise<TaskMutationOutcome<T>>`, where `T` is the real API value (`Task`, `Task[]`, or `void`)
+  - Task create/update/complete/delete/restore and bulk methods return `Promise<TaskMutationOutcome<T>>`, where `T` is the real API value (`Task`, `Task[]`, or `void`); `createTask` also accepts the task API's optional retained `{ idempotencyKey }` mutation option
   - `refreshTasks(): Promise<TaskRefreshOutcome>` -- records the correct initial/later read state and retains existing tasks on failure
 - **Mutation outcome states:**
   - `durably-acknowledged` -- committed and durably acknowledged, with the actual returned value
@@ -48,7 +48,7 @@ This nesting order still matters because inner providers can depend on outer one
 - **Command helpers:** `isTaskMutationApplied`, `isTaskMutationDurablyAcknowledged`, and `requireTaskMutationApplied`. The last helper resolves both applied states but throws `TaskMutationCommandError` for `failed`, giving action/command bridges rejection semantics without inventing task values.
 - **Key Dependencies:** Typed task API functions and the saved diagnostics log.
 - **Used By:** Task views/handlers, bulk actions, feature-scoped AI refresh, plugins, and app state.
-- **Notes:** Mutation failures never enter initial-load state. A pending-persistence outcome performs only a read reconciliation; it never reissues the mutation, and the direct runtime keeps its lifecycle **Retry save** recovery visible. Recurring completions apply the exact completed value first, so a failed follow-up recurrence read remains a committed action and is reported through `refreshError`. `Map`/`Set` are used for efficient bulk reducer updates.
+- **Notes:** Mutation failures never enter initial-load state. A pending-persistence outcome performs only a read reconciliation; it never reissues the mutation, and the direct runtime keeps its lifecycle **Retry save** recovery visible. Quick Capture forwards its stable request identity through `createTask`, allowing HTTP/direct join and replay without a second domain create. Replayed task values upsert by task ID in the reducer rather than duplicating the local snapshot. Recurring completions apply the exact completed value first, so a failed follow-up recurrence read remains a committed action and is reported through `refreshError`. `Map`/`Set` are used for efficient bulk reducer updates.
 
 ---
 

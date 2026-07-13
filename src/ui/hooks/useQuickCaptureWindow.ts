@@ -16,7 +16,7 @@ async function getQuickCaptureWindow(): Promise<WebviewWindow | null> {
       url: "/quick-capture",
       title: "Quick Capture",
       width: 680,
-      height: 72,
+      height: 140,
       visible: false,
       decorations: false,
       alwaysOnTop: true,

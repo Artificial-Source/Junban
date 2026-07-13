@@ -37,7 +37,7 @@
   - `selectedTaskId: string | null`
   - `setSelectedTaskId: Dispatch<SetStateAction<string | null>>`
   - `selectedTask: Task | undefined` -- the full task object for the selected ID
-  - `handleCreateTask: (parsed: { title, priority, tags, project, dueDate, dueTime, recurrence? }) => Promise<void>`
+  - `handleCreateTask: (parsed, mutation?: { idempotencyKey? }) => Promise<TaskMutationOutcome<Task>>`
   - `handleToggleTask: (id: string) => Promise<void>`
   - `handleSelectTask: (id: string) => void`
   - `handleCloseDetail: () => void`
@@ -50,7 +50,7 @@
   - `handleReorder: (orderedIds: string[]) => Promise<void>`
 - **Key Dependencies:** `useTaskContext`, `useUndoContext`, `requireTaskMutationApplied`, `useSoundEffect`, and direct task APIs for indent/outdent/reorder/relation snapshots
 - **Used By:** `App.tsx` (provides handlers to all views)
-- **Notes:** The core-action adapter consumes real typed context outcomes; it no longer manufactures placeholder `Task` values. A durable acknowledgement or known committed-persistence-pending result counts as applied, while a failed outcome rejects the command. Undo entries, create/complete/delete sounds, and detail-selection clearing occur only after an applied result. Pending persistence is not described as durably saved and the handler never repeats that mutation. Direct indent/outdent/reorder errors reject instead of being silently swallowed. `handleCreateTask` accepts parsed task input, and `handleUpdateDueDate` converts date strings to ISO format.
+- **Notes:** The core-action adapter consumes real typed context outcomes; it no longer manufactures placeholder `Task` values. A durable acknowledgement or known committed-persistence-pending result counts as applied, while a failed outcome rejects an ordinary command. Undo entries, create/complete/delete sounds, and detail-selection clearing occur only after an applied result. Pending persistence is not described as durably saved and the handler never repeats that mutation. `handleCreateTask` accepts parsed task input and an optional retained application mutation key. For keyed capture calls it retains a bounded canonical parsed-input record plus the first resolved create input, so an exact retry remains identical even if the selected project or project-name lookup changes; changed parsed input conflicts before API work. The quick-capture receiver consumes the returned typed outcome directly; ordinary one-argument UI callers retain rejection semantics. Direct indent/outdent/reorder errors reject instead of being silently swallowed. `handleUpdateDueDate` converts date strings to ISO format.
 
 ---
 
@@ -161,10 +161,10 @@
 
 ## Tauri desktop hooks
 
-- **Paths:** `src/ui/hooks/useGlobalShortcut.ts`, `src/ui/hooks/useQuickCaptureWindow.ts`
-- **Purpose:** Desktop-only helpers for registering system-wide shortcuts and showing the quick-capture window.
-- **Key Exports:** `useGlobalShortcut`, `useQuickCaptureWindow`
-- **Notes:** Both hooks no-op outside Tauri. `useQuickCaptureWindow` creates the `quick-capture` webview lazily on first use, then centers, shows, and focuses it on later shortcut triggers.
+- **Paths:** `src/ui/hooks/useGlobalShortcut.ts`, `src/ui/hooks/useQuickCaptureWindow.ts`, `src/ui/hooks/useQuickCaptureReceiver.ts`
+- **Purpose:** Desktop-only helpers for registering system-wide shortcuts, showing the quick-capture window, and receiving its versioned task requests in the main webview.
+- **Key Exports:** `useGlobalShortcut`, `useQuickCaptureWindow`, `useQuickCaptureReceiver`
+- **Notes:** These hooks no-op outside Tauri. `useQuickCaptureWindow` creates the `quick-capture` webview lazily on first use, with enough height for accessible recovery feedback, then centers, shows, and focuses it on later shortcut triggers. `useQuickCaptureReceiver` strictly validates bounded request payloads, converts wire dates only after validation, calls the typed create handler with the request ID as `idempotencyKey`, awaits its durable/pending/failed outcome, and emits only a correlated targeted acknowledgement back to `quick-capture`. Duplicate requests therefore join/replay in the application mutation layer, while changed-payload reuse conflicts. A malformed request never reaches domain mutation; safe rejection text and acknowledgements never contain task content or internal errors. Async listener registration is fenced so a registration resolving after cleanup immediately unlistens, including StrictMode setup/cleanup cycles.
 
 ---
 

@@ -135,6 +135,97 @@ describe("useTaskHandlers", () => {
     expect(mockPlaySound).toHaveBeenCalledWith("create");
   });
 
+  it("handleCreateTask forwards a retained application mutation key and returns its typed outcome", async () => {
+    const expected = acknowledged({ id: "quick-captured" });
+    mockCreateTask.mockResolvedValueOnce(expected);
+    const { result } = renderHook(() => useTaskHandlers(null));
+    let outcome: unknown;
+
+    await act(async () => {
+      outcome = await result.current.handleCreateTask(
+        {
+          title: "Quick capture",
+          priority: null,
+          tags: [],
+          project: null,
+          dueDate: null,
+          dueTime: false,
+        },
+        { idempotencyKey: "quick_capture_request_1" },
+      );
+    });
+
+    expect(mockCreateTask).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Quick capture" }),
+      { idempotencyKey: "quick_capture_request_1" },
+    );
+    expect(outcome).toBe(expected);
+    expect(mockPlaySound).toHaveBeenCalledWith("create");
+  });
+
+  it("pins transformed create input across same-key replay when app selection changes", async () => {
+    const view = renderHook(({ selectedProjectId }) => useTaskHandlers(selectedProjectId), {
+      initialProps: { selectedProjectId: "p1" as string | null },
+    });
+    const parsed = {
+      title: "Pinned capture",
+      priority: null,
+      tags: [],
+      project: null,
+      dueDate: null,
+      dueTime: false,
+    };
+    const mutation = { idempotencyKey: "quick_capture_pinned" };
+
+    await act(async () => {
+      await view.result.current.handleCreateTask(parsed, mutation);
+    });
+    view.rerender({ selectedProjectId: "p2" });
+    await act(async () => {
+      await view.result.current.handleCreateTask(parsed, mutation);
+    });
+
+    expect(mockCreateTask).toHaveBeenCalledTimes(2);
+    expect(mockCreateTask.mock.calls[0]![0]).toEqual(expect.objectContaining({ projectId: "p1" }));
+    expect(mockCreateTask.mock.calls[1]![0]).toEqual(expect.objectContaining({ projectId: "p1" }));
+  });
+
+  it("rejects changed parsed input under the same retained create key before task API work", async () => {
+    const { result } = renderHook(() => useTaskHandlers(null));
+    const mutation = { idempotencyKey: "quick_capture_conflict" };
+    let conflict: unknown;
+
+    await act(async () => {
+      await result.current.handleCreateTask(
+        {
+          title: "Original capture",
+          priority: null,
+          tags: [],
+          project: null,
+          dueDate: null,
+          dueTime: false,
+        },
+        mutation,
+      );
+      conflict = await result.current.handleCreateTask(
+        {
+          title: "Changed capture",
+          priority: null,
+          tags: [],
+          project: null,
+          dueDate: null,
+          dueTime: false,
+        },
+        mutation,
+      );
+    });
+
+    expect(mockCreateTask).toHaveBeenCalledTimes(1);
+    expect(conflict).toEqual(
+      expect.objectContaining({ state: "failed", code: "CONFLICT", committed: false }),
+    );
+  });
+
   it("handleCreateTask matches project name to projectId", async () => {
     const projects = [
       { id: "p1", name: "Work" },

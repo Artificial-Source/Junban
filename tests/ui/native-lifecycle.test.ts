@@ -146,6 +146,37 @@ describe("renderer native lifecycle shell", () => {
     await vi.waitFor(() => expect(state.invoke).toHaveBeenCalledWith("cancel_shutdown"));
   });
 
+  it("cancels native shutdown when a renderer owner release remains ambiguous", async () => {
+    const cancellations: string[] = [];
+    const {
+      installNativeLifecycle,
+      RENDERER_SHUTDOWN_PREPARATION_EVENT,
+      RENDERER_SHUTDOWN_CANCELLATION_EVENT,
+    } = await import("../../src/ui/native-lifecycle.js");
+    window.addEventListener(
+      RENDERER_SHUTDOWN_PREPARATION_EVENT,
+      ((event: CustomEvent<{ waitUntil(promise: Promise<void>): void }>) => {
+        event.detail.waitUntil(Promise.reject(new Error("release outcome ambiguous")));
+      }) as EventListener,
+      { once: true },
+    );
+    window.addEventListener(
+      RENDERER_SHUTDOWN_CANCELLATION_EVENT,
+      ((event: CustomEvent<{ action: string; waitUntil(promise: Promise<void>): void }>) => {
+        cancellations.push(event.detail.action);
+        event.detail.waitUntil(Promise.resolve());
+      }) as EventListener,
+      { once: true },
+    );
+    await installNativeLifecycle();
+
+    state.handler?.({ payload: { action: "restart" } });
+    await vi.waitFor(() => expect(state.invoke).toHaveBeenCalledWith("cancel_shutdown"));
+
+    expect(cancellations).toEqual(["restart"]);
+    expect(state.invoke).not.toHaveBeenCalledWith("complete_shutdown", { action: "restart" });
+  });
+
   it("cancels visibly when direct runtime bootstrap fails instead of stranding quit", async () => {
     state.direct = true;
     state.getServices.mockRejectedValue(new Error("database unavailable"));

@@ -122,16 +122,44 @@ export const DEFAULT_SETTINGS: GeneralSettings = {
 };
 
 const SETTING_KEYS = Object.keys(DEFAULT_SETTINGS) as (keyof GeneralSettings)[];
-const BOOLEAN_NOTIFICATION_SETTINGS = new Set<keyof GeneralSettings>([
-  "notif_browser",
-  "notif_toast",
-]);
 const VALID_NOTIFICATION_OFFSETS = new Set(["0", "5", "15", "30", "60"]);
+const ENUM_SETTING_VALUES: Partial<Record<keyof GeneralSettings, ReadonlySet<string>>> = {
+  density: new Set(["compact", "default", "comfortable"]),
+  font_size: new Set(["small", "default", "large"]),
+  week_start: new Set(["sunday", "monday", "saturday"]),
+  date_format: new Set(["relative", "short", "long", "iso"]),
+  time_format: new Set(["12h", "24h"]),
+  default_priority: new Set(["none", "p1", "p2", "p3", "p4"]),
+  calendar_default_mode: new Set(["day", "week", "month"]),
+  font_family: new Set(["outfit", "inter", "system"]),
+};
 
 function isValidPersistedSetting(key: keyof GeneralSettings, value: string): boolean {
-  if (BOOLEAN_NOTIFICATION_SETTINGS.has(key)) return value === "true" || value === "false";
+  if (typeof value !== "string") return false;
+  const defaultValue = DEFAULT_SETTINGS[key];
+  if (defaultValue === "true" || defaultValue === "false") {
+    return value === "true" || value === "false";
+  }
   if (key === "notif_default_offset") return VALID_NOTIFICATION_OFFSETS.has(value);
-  return true;
+  if (key === "accent_color") return /^#[0-9a-f]{6}$/i.test(value);
+  if (key === "sound_volume") {
+    const volume = Number(value);
+    return Number.isFinite(volume) && volume >= 0 && volume <= 100;
+  }
+  return ENUM_SETTING_VALUES[key]?.has(value) ?? true;
+}
+
+function validatedPersistedSettings(allSettings: Record<string, string>): GeneralSettings {
+  const next = { ...DEFAULT_SETTINGS };
+  for (const key of SETTING_KEYS) {
+    if (key in allSettings && isValidPersistedSetting(key, allSettings[key])) {
+      (next as Record<keyof GeneralSettings, string>)[key] =
+        key === "notif_default_offset"
+          ? normalizeReminderOffset(allSettings[key])
+          : allSettings[key];
+    }
+  }
+  return next;
 }
 
 export type SettingsHydrationStatus = "loading" | "ready" | "error";
@@ -145,7 +173,8 @@ export interface SettingsContextValue {
   hydrationStatus: SettingsHydrationStatus;
   hydrationError: string | null;
   updateSetting: <K extends keyof GeneralSettings>(key: K, value: GeneralSettings[K]) => void;
-  refreshSettings: () => Promise<void>;
+  /** Fetch, validate, apply, and return one exact persisted snapshot. */
+  refreshSettings: () => Promise<GeneralSettings>;
 }
 
 const SettingsContext = createContext<SettingsContextValue>({
@@ -155,7 +184,7 @@ const SettingsContext = createContext<SettingsContextValue>({
   hydrationStatus: "loading",
   hydrationError: null,
   updateSetting: () => {},
-  refreshSettings: async () => {},
+  refreshSettings: async () => DEFAULT_SETTINGS,
 });
 
 /** Darken a hex color by reducing lightness in HSL space. */
@@ -231,6 +260,14 @@ function applyFontFamily(family: GeneralSettings["font_family"]) {
   document.documentElement.style.setProperty("--font-sans", fonts[family]);
 }
 
+function applyVisualSettings(settings: GeneralSettings): void {
+  applyAccentColor(settings.accent_color);
+  applyDensity(settings.density);
+  applyFontSize(settings.font_size);
+  applyReduceAnimations(settings.reduce_animations);
+  applyFontFamily(settings.font_family);
+}
+
 export function SettingsProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<GeneralSettings>(DEFAULT_SETTINGS);
   const [authoritativeSettings, setAuthoritativeSettings] = useState<GeneralSettings | null>(null);
@@ -238,61 +275,78 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const [hydrationStatus, setHydrationStatus] = useState<SettingsHydrationStatus>("loading");
   const [hydrationError, setHydrationError] = useState<string | null>(null);
   const loadSequence = useRef(0);
+  const localWriteSequence = useRef(0);
+  const writeTail = useRef<Promise<void> | null>(null);
 
-  const loadSettings = useCallback(async (shouldApply: () => boolean = () => true) => {
-    const sequence = ++loadSequence.current;
-    if (shouldApply()) {
-      setHydrationStatus("loading");
-      setHydrationError(null);
-    }
-    try {
-      const allSettings = await getAllSettings();
-      if (!shouldApply() || sequence !== loadSequence.current) return;
-      const next = { ...DEFAULT_SETTINGS };
-      for (const key of SETTING_KEYS) {
-        if (key in allSettings && isValidPersistedSetting(key, allSettings[key])) {
-          (next as Record<keyof GeneralSettings, string>)[key] =
-            key === "notif_default_offset"
-              ? normalizeReminderOffset(allSettings[key])
-              : allSettings[key];
-        }
+  const loadSettings = useCallback(
+    async (shouldApply: () => boolean = () => true): Promise<GeneralSettings> => {
+      const hydrationSequence = ++loadSequence.current;
+      if (shouldApply()) {
+        setHydrationStatus("loading");
+        setHydrationError(null);
       }
-      setSettings(next);
-      setAuthoritativeSettings(next);
-      applyAccentColor(next.accent_color);
-      applyDensity(next.density);
-      applyFontSize(next.font_size);
-      applyReduceAnimations(next.reduce_animations);
-      applyFontFamily(next.font_family);
-      setLoaded(true);
-      setHydrationStatus("ready");
-    } catch (err) {
-      if (!shouldApply() || sequence !== loadSequence.current) return;
-      const error = err instanceof Error ? err.message : String(err);
-      log.warn("Failed to load settings, using defaults", { error });
-      recordDiagnostic(
-        "settings",
-        "Persisted settings could not be hydrated; reminder delivery is paused",
-        { error },
-        "warn",
-      );
-      setSettings(DEFAULT_SETTINGS);
-      setAuthoritativeSettings(null);
-      applyAccentColor(DEFAULT_SETTINGS.accent_color);
-      applyDensity(DEFAULT_SETTINGS.density);
-      applyFontSize(DEFAULT_SETTINGS.font_size);
-      applyReduceAnimations(DEFAULT_SETTINGS.reduce_animations);
-      applyFontFamily(DEFAULT_SETTINGS.font_family);
-      setLoaded(true);
-      setHydrationError(error);
-      setHydrationStatus("error");
-    }
-  }, []);
+      try {
+        let next: GeneralSettings;
+        // A refresh starts only after already-requested writes settle. If a new
+        // local write starts while the read is in flight, discard that response
+        // and read again after the newer write. This keeps both UI and worker
+        // snapshots from moving behind acknowledged local state.
+        for (;;) {
+          const writeSequence = localWriteSequence.current;
+          await writeTail.current;
+          if (writeSequence !== localWriteSequence.current) continue;
+          try {
+            const allSettings = await getAllSettings();
+            if (writeSequence !== localWriteSequence.current) continue;
+            next = validatedPersistedSettings(allSettings);
+            break;
+          } catch (error) {
+            if (writeSequence !== localWriteSequence.current) continue;
+            throw error;
+          }
+        }
 
-  // Load all settings on mount via single batch fetch
+        // A superseded caller must not authorize work from an older response.
+        // The newest hydration alone may update state or return a worker-usable
+        // snapshot; stale sequences fail closed without changing the alert.
+        if (hydrationSequence !== loadSequence.current) {
+          throw new Error("Settings refresh was superseded by a newer request");
+        }
+        if (shouldApply()) {
+          setSettings(next);
+          setAuthoritativeSettings(next);
+          applyVisualSettings(next);
+          setLoaded(true);
+          setHydrationStatus("ready");
+        }
+        return next;
+      } catch (err) {
+        if (shouldApply() && hydrationSequence === loadSequence.current) {
+          const error = err instanceof Error ? err.message : String(err);
+          log.warn("Failed to load settings, using defaults", { error });
+          recordDiagnostic(
+            "settings",
+            "Persisted settings could not be hydrated; reminder delivery is paused",
+            { error },
+            "warn",
+          );
+          setSettings(DEFAULT_SETTINGS);
+          setAuthoritativeSettings(null);
+          applyVisualSettings(DEFAULT_SETTINGS);
+          setLoaded(true);
+          setHydrationError(error);
+          setHydrationStatus("error");
+        }
+        throw err;
+      }
+    },
+    [],
+  );
+
+  // Load all settings on mount via single batch fetch.
   useEffect(() => {
     let mounted = true;
-    void loadSettings(() => mounted);
+    void loadSettings(() => mounted).catch(() => undefined);
     return () => {
       mounted = false;
     };
@@ -300,6 +354,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
 
   const updateSetting = useCallback(
     <K extends keyof GeneralSettings>(key: K, value: GeneralSettings[K]) => {
+      localWriteSequence.current += 1;
       setSettings((prev) => {
         const next = { ...prev, [key]: value };
         if (key === "accent_color") applyAccentColor(value as string);
@@ -310,7 +365,20 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         if (key === "font_family") applyFontFamily(value as GeneralSettings["font_family"]);
         return next;
       });
-      setAppSetting(key, String(value))
+
+      // Serialize writes in invocation order. The first write still starts in
+      // the calling event; later writes join the retained tail, so a delayed
+      // older response cannot acknowledge over a newer value for the same key.
+      const prior = writeTail.current;
+      const persisted = prior
+        ? prior.then(() => setAppSetting(key, String(value)))
+        : setAppSetting(key, String(value));
+      const settled = persisted.catch(() => undefined);
+      writeTail.current = settled;
+      void settled.finally(() => {
+        if (writeTail.current === settled) writeTail.current = null;
+      });
+      void persisted
         .then(() => {
           // Delivery consumes only values acknowledged by persistence. A failed
           // optimistic UI update therefore cannot silently change its channels.
@@ -362,7 +430,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
           <button
             type="button"
             className="shrink-0 rounded bg-white/10 px-2 py-1 font-medium hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2"
-            onClick={() => void loadSettings()}
+            onClick={() => void loadSettings().catch(() => undefined)}
           >
             Retry settings
           </button>

@@ -39,6 +39,8 @@ export interface ReminderDeliverySettings {
   system: boolean;
   toast: boolean;
   sound: boolean;
+  /** Exact persisted volume associated with this batch, when sound is enabled. */
+  soundVolume?: number;
 }
 
 export interface ReminderTask {
@@ -47,16 +49,17 @@ export interface ReminderTask {
 }
 
 interface UseRemindersOptions {
-  settings: ReminderDeliverySettings;
+  /** Returns one freshly persisted, validated channel snapshot for each batch. */
+  refreshSettings: () => Promise<ReminderDeliverySettings>;
   onToast: (task: ReminderTask) => void | Promise<void>;
-  /** Resolves only after playback was accepted; rejects when playback fails. */
-  onSound: () => void | Promise<void>;
+  /** Resolves only after playback for this exact batch snapshot was accepted. */
+  onSound: (settings: ReminderDeliverySettings) => void | Promise<void>;
   onFeedback?: (message: string) => void;
   enabled?: boolean;
 }
 
 interface LatestOptions {
-  settings: ReminderDeliverySettings;
+  refreshSettings: UseRemindersOptions["refreshSettings"];
   onToast: UseRemindersOptions["onToast"];
   onSound: UseRemindersOptions["onSound"];
   onFeedback?: UseRemindersOptions["onFeedback"];
@@ -102,7 +105,9 @@ function canUseNativePayload(occurrence: ReminderOccurrenceRow, task: Task): boo
 /**
  * Convert a server-authored lease TTL into a conservative local monotonic
  * deadline. The request start (not response arrival) is used so transport time
- * is charged against the lease. Client wall-clock time is never involved.
+ * is charged against the lease. Callers also apply that remaining relative
+ * duration to response-local wall elapsed time; neither path compares a server
+ * timestamp with the client wall clock.
  */
 export function reminderLeaseMonotonicDeadline(
   lease: Pick<ReminderDeliveryLeaseRow, "updatedAt" | "expiresAt">,
@@ -124,6 +129,31 @@ export function reminderLeaseMonotonicDeadline(
   return Number.isFinite(deadline) && deadline > observedAt ? deadline : null;
 }
 
+interface ReminderLeaseLocalValidity {
+  deadline: number;
+  observedWall: number;
+  wallDuration: number;
+}
+
+function reminderLeaseLocalValidity(
+  lease: Pick<ReminderDeliveryLeaseRow, "updatedAt" | "expiresAt">,
+  requestStartedAt: number,
+): ReminderLeaseLocalValidity | null {
+  const observedAt = performance.now();
+  const observedWall = Date.now();
+  const deadline = reminderLeaseMonotonicDeadline(lease, requestStartedAt, observedAt);
+  const wallDuration = deadline === null ? Number.NaN : deadline - observedAt;
+  if (
+    deadline === null ||
+    !Number.isFinite(observedWall) ||
+    !Number.isFinite(wallDuration) ||
+    wallDuration <= 0
+  ) {
+    return null;
+  }
+  return { deadline, observedWall, wallDuration };
+}
+
 export function createReminderOwnerId(): string {
   const ownerId = `ui-reminder:${generateId()}`;
   if (ownerId.length > REMINDER_OWNER_ID_MAX_LENGTH) {
@@ -138,14 +168,14 @@ export function createReminderOwnerId(): string {
  * backend occurrence/lease state so sleep and hidden-window delays are safe.
  */
 export function useReminders({
-  settings,
+  refreshSettings,
   onToast,
   onSound,
   onFeedback,
   enabled = true,
 }: UseRemindersOptions): void {
-  const latest = useRef<LatestOptions>({ settings, onToast, onSound, onFeedback });
-  latest.current = { settings, onToast, onSound, onFeedback };
+  const latest = useRef<LatestOptions>({ refreshSettings, onToast, onSound, onFeedback });
+  latest.current = { refreshSettings, onToast, onSound, onFeedback };
   const ownerIdRef = useRef<string | null>(null);
   ownerIdRef.current ??= createReminderOwnerId();
   // Retain logical identities and accepted outcomes across effect restarts
@@ -154,7 +184,9 @@ export function useReminders({
   const actionSequenceRef = useRef(0);
   const pendingClaimKeyRef = useRef<string | null>(null);
   const pendingReleaseKeyRef = useRef<string | null>(null);
-  const releasePendingRef = useRef<Promise<void> | null>(null);
+  const releasePendingRef = useRef<Promise<
+    Awaited<ReturnType<typeof releaseReminderOwner>>
+  > | null>(null);
   const acceptedOccurrencesRef = useRef(new Map<string, AcceptedOccurrence>());
   const pendingFailureAcknowledgementsRef = useRef(
     new Map<string, PendingFailureAcknowledgement>(),
@@ -173,6 +205,9 @@ export function useReminders({
     let mayOwnLease = false;
     let leaseGeneration = 0;
     let leaseDeadline = 0;
+    let leaseObservedWall = 0;
+    let leaseWallDuration = 0;
+    let authoritySignalSequence = 0;
     let checkQueued = false;
     let checkPending: Promise<void> | null = null;
     let renewalInFlight = false;
@@ -190,7 +225,14 @@ export function useReminders({
       if (!ownsLease) return;
       ownsLease = false;
       leaseDeadline = 0;
+      leaseObservedWall = 0;
+      leaseWallDuration = 0;
       leaseGeneration += 1;
+    };
+
+    const invalidateLocalAuthority = (): void => {
+      authoritySignalSequence += 1;
+      loseLease();
     };
 
     const isSameOwnerGeneration = (generation: number): boolean =>
@@ -198,25 +240,45 @@ export function useReminders({
 
     const isActiveOwner = (generation: number): boolean => {
       if (!isSameOwnerGeneration(generation)) return false;
-      if (performance.now() < leaseDeadline) return true;
+      const monotonicNow = performance.now();
+      const wallNow = Date.now();
+      const wallElapsed = wallNow - leaseObservedWall;
+      if (
+        Number.isFinite(monotonicNow) &&
+        monotonicNow < leaseDeadline &&
+        Number.isFinite(wallElapsed) &&
+        wallElapsed >= 0 &&
+        wallElapsed < leaseWallDuration
+      ) {
+        return true;
+      }
       loseLease();
       return false;
     };
 
-    const bestEffortRelease = (): void => {
-      if (releasePendingRef.current) return;
+    const attemptPendingRelease = (): Promise<Awaited<ReturnType<typeof releaseReminderOwner>>> => {
+      if (releasePendingRef.current) return releasePendingRef.current;
       pendingReleaseKeyRef.current ??= actionKey("release");
       const releaseKey = pendingReleaseKeyRef.current;
-      const release = releaseReminderOwner(ownerId, releaseKey)
-        .then(() => {
-          if (pendingReleaseKeyRef.current === releaseKey) pendingReleaseKeyRef.current = null;
-        })
-        .catch(() => undefined);
+      const release = releaseReminderOwner(ownerId, releaseKey).then((outcome) => {
+        if (!outcome || typeof outcome.released !== "boolean") {
+          throw new Error("Reminder owner release returned an invalid result");
+        }
+        if (pendingReleaseKeyRef.current === releaseKey) {
+          pendingReleaseKeyRef.current = null;
+          loseLease(true);
+        }
+        return outcome;
+      });
       const tracked = release.finally(() => {
         if (releasePendingRef.current === tracked) releasePendingRef.current = null;
       });
       releasePendingRef.current = tracked;
-      void tracked;
+      return tracked;
+    };
+
+    const bestEffortRelease = (): void => {
+      void attemptPendingRelease().catch(() => undefined);
     };
 
     const emitFeedback = (generation: number, message: string): void => {
@@ -319,6 +381,7 @@ export function useReminders({
     const deliverOccurrence = async (
       occurrence: ReminderOccurrenceRow,
       generation: number,
+      batchSettings: ReminderDeliverySettings,
     ): Promise<void> => {
       const retained = acceptedOccurrences.get(occurrence.id);
       if (retained) {
@@ -357,7 +420,7 @@ export function useReminders({
         accepted = retainAcceptedChannel(occurrence, channel);
       };
 
-      if (current.settings.system) {
+      if (batchSettings.system) {
         attemptedChannels += 1;
         if (!isActiveOwner(generation)) return;
         if (isTauri()) {
@@ -411,7 +474,7 @@ export function useReminders({
         }
       }
 
-      if (current.settings.toast) {
+      if (batchSettings.toast) {
         attemptedChannels += 1;
         try {
           if (!isActiveOwner(generation)) return;
@@ -425,11 +488,11 @@ export function useReminders({
         }
       }
 
-      if (current.settings.sound) {
+      if (batchSettings.sound) {
         attemptedChannels += 1;
         try {
           if (!isActiveOwner(generation)) return;
-          await current.onSound();
+          await current.onSound(batchSettings);
           const stillActive = isActiveOwner(generation);
           accept("sound");
           if (!stillActive) return;
@@ -484,8 +547,8 @@ export function useReminders({
         loseLease(true);
         return false;
       }
-      const deadline = reminderLeaseMonotonicDeadline(result.lease, requestStartedAt);
-      if (deadline === null) {
+      const validity = reminderLeaseLocalValidity(result.lease, requestStartedAt);
+      if (!validity) {
         // The backend may still own a malformed/transport-delayed lease. Keep
         // mayOwnLease true so preparation explicitly releases it.
         mayOwnLease = true;
@@ -495,21 +558,34 @@ export function useReminders({
       ownsLease = true;
       mayOwnLease = true;
       leaseGeneration += 1;
-      leaseDeadline = deadline;
+      leaseDeadline = validity.deadline;
+      leaseObservedWall = validity.observedWall;
+      leaseWallDuration = validity.wallDuration;
       return true;
     };
 
     const acquire = async (): Promise<boolean> => {
       try {
-        // An effect restart reuses the logical owner. Join its prior best-effort
-        // release so that request cannot race and delete the newly acquired lease.
-        await releasePendingRef.current;
-        if (!mounted) return false;
+        // An effect restart or canceled shutdown reuses the logical owner. Any
+        // ambiguous release must first replay with its retained identity. Only
+        // an unambiguous response permits this owner to acquire again.
+        if (pendingReleaseKeyRef.current || releasePendingRef.current) {
+          await attemptPendingRelease();
+        }
+        if (!mounted || paused) return false;
         const acquireKey = actionKey("acquire");
+        const requestSignalSequence = authoritySignalSequence;
         const requestStartedAt = performance.now();
         const result = await acquireReminderOwner(ownerId, acquireKey);
         if (!mounted) {
           if (result.acquired && result.lease?.ownerId === ownerId) bestEffortRelease();
+          return false;
+        }
+        if (requestSignalSequence !== authoritySignalSequence) {
+          // The response may describe a pre-sleep acquisition whose delivery
+          // was delayed until after a resume signal. Treat it as potentially
+          // owned, but require one more backend round trip before any effect.
+          if (result.acquired && result.lease?.ownerId === ownerId) mayOwnLease = true;
           return false;
         }
         return applyLease(result, requestStartedAt);
@@ -542,10 +618,22 @@ export function useReminders({
 
     const checkOnce = async (): Promise<void> => {
       if (!mounted || paused) return;
+
+      let batchSettings: ReminderDeliverySettings;
+      try {
+        batchSettings = await latest.current.refreshSettings();
+      } catch {
+        // SettingsContext exposes the accessible failure alert and withholds its
+        // authority gate. Independently stop this batch before acquiring,
+        // claiming, or invoking an external channel.
+        return;
+      }
+      if (!mounted || paused) return;
+
       if (ownsLease && !isActiveOwner(leaseGeneration)) return;
       if (!ownsLease) {
         const acquired = await acquire();
-        if (!mounted || !acquired) return;
+        if (!mounted || paused || !acquired) return;
       }
       const generation = leaseGeneration;
       if (!isActiveOwner(generation)) return;
@@ -579,7 +667,7 @@ export function useReminders({
       pendingClaimKeyRef.current = null;
       for (const occurrence of occurrences) {
         if (!isActiveOwner(generation)) return;
-        await deliverOccurrence(occurrence, generation);
+        await deliverOccurrence(occurrence, generation, batchSettings);
         if (!isActiveOwner(generation)) return;
       }
     };
@@ -622,15 +710,17 @@ export function useReminders({
           loseLease(true);
           return;
         }
-        const deadline = reminderLeaseMonotonicDeadline(result.lease, requestStartedAt);
-        if (deadline === null) {
+        const validity = reminderLeaseLocalValidity(result.lease, requestStartedAt);
+        if (!validity) {
           loseLease();
           return;
         }
-        leaseDeadline = deadline;
+        leaseDeadline = validity.deadline;
+        leaseObservedWall = validity.observedWall;
+        leaseWallDuration = validity.wallDuration;
         triggerCheck();
       } catch {
-        if (mounted && ownsLease && performance.now() >= leaseDeadline) loseLease();
+        if (mounted && ownsLease) isActiveOwner(leaseGeneration);
         if (mounted) {
           recordDiagnostic(
             "reminders",
@@ -654,10 +744,9 @@ export function useReminders({
         let drainError: unknown;
         try {
           await checkPending;
-          if (!mounted) return;
           if (acceptedOccurrences.size > 0 || pendingFailureAcknowledgements.size > 0) {
             const generation = leaseGeneration;
-            if (!isActiveOwner(generation)) {
+            if (!mounted || !isActiveOwner(generation)) {
               throw new Error("Reminder delivery lost its owner before acknowledgement");
             }
             await retryPendingAcknowledgements(generation);
@@ -670,14 +759,9 @@ export function useReminders({
         }
 
         let releaseError: unknown;
-        if (mounted && mayOwnLease) {
-          pendingReleaseKeyRef.current ??= actionKey("release");
+        if (mayOwnLease || pendingReleaseKeyRef.current || releasePendingRef.current) {
           try {
-            await releaseReminderOwner(ownerId, pendingReleaseKeyRef.current);
-            if (mounted) {
-              pendingReleaseKeyRef.current = null;
-              loseLease(true);
-            }
+            await attemptPendingRelease();
           } catch (error) {
             releaseError = error;
             recordDiagnostic(
@@ -710,6 +794,14 @@ export function useReminders({
       const cancellation = (async () => {
         await preparation?.catch(() => undefined);
         if (!mounted) return;
+        // A lost release response is resolved with the same identity while the
+        // worker remains paused. Reacquisition cannot race an old release that
+        // might otherwise delete the newly acquired same-owner lease.
+        if (pendingReleaseKeyRef.current || releasePendingRef.current) {
+          await attemptPendingRelease();
+        }
+        if (!mounted) return;
+        invalidateLocalAuthority();
         paused = false;
         await runChecks();
       })();
@@ -729,11 +821,19 @@ export function useReminders({
       if (!detail || typeof detail.waitUntil !== "function") return;
       detail.waitUntil(cancelShutdownPreparation());
     };
-    const onVisibility = (): void => {
-      if (document.visibilityState === "visible") triggerCheck();
+    const triggerAuthoritativeCheck = (): void => {
+      if (!mounted || paused) return;
+      // Resume-like signals may be the first JavaScript execution after OS sleep
+      // while performance.now() was frozen. Invalidate synchronously so every
+      // continuation must obtain a fresh backend lease before another effect.
+      invalidateLocalAuthority();
+      triggerCheck();
     };
-    const onOnline = (): void => triggerCheck();
-    const onPageShow = (): void => triggerCheck();
+    const onVisibility = (): void => {
+      if (document.visibilityState === "visible") triggerAuthoritativeCheck();
+    };
+    const onOnline = (): void => triggerAuthoritativeCheck();
+    const onPageShow = (): void => triggerAuthoritativeCheck();
 
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("online", onOnline);
@@ -745,7 +845,7 @@ export function useReminders({
       REMINDER_OWNER_LEASE_RENEWAL_INTERVAL_MS,
     );
     const fallbackTimer = globalThis.setInterval(triggerCheck, REMINDER_FALLBACK_CHECK_INTERVAL_MS);
-    void listenForNativeReminderHeartbeats(() => triggerCheck()).then((unlisten) => {
+    void listenForNativeReminderHeartbeats(() => triggerAuthoritativeCheck()).then((unlisten) => {
       if (mounted) unlistenHeartbeat = unlisten;
       else unlisten();
     });

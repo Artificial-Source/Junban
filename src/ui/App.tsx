@@ -4,12 +4,12 @@ import { useTaskHandlers } from "./hooks/useTaskHandlers.js";
 import { useMultiSelect } from "./hooks/useMultiSelect.js";
 import { useBulkActions } from "./hooks/useBulkActions.js";
 import { useKeyboardNavigation } from "./hooks/useKeyboardNavigation.js";
-import { useReminders } from "./hooks/useReminders.js";
+import { useReminders, type ReminderDeliverySettings } from "./hooks/useReminders.js";
 import { useAppShortcuts } from "./hooks/useAppShortcuts.js";
 import { useAppCommands } from "./hooks/useAppCommands.js";
 import { BlockedTaskIdsContext } from "./context/BlockedTaskIdsContext.js";
 import type { AppState } from "./context/AppStateContext.js";
-import { useGeneralSettings } from "./context/SettingsContext.js";
+import { useGeneralSettings, type GeneralSettings } from "./context/SettingsContext.js";
 import type { SettingsTab } from "./views/Settings.js";
 import { shortcutManager } from "./shortcutManagerInstance.js";
 import { setAppSetting } from "./api/settings.js";
@@ -22,6 +22,20 @@ import { AppModals } from "./app/AppModals.js";
 import { activateReminderTask } from "./app/reminder-navigation.js";
 import { beginNamedPerfSpan, endNamedPerfSpan, markPerf } from "../utils/perf.js";
 import { playSound as playSoundRaw } from "../utils/sounds.js";
+
+function reminderDeliverySettingsFrom(snapshot: GeneralSettings): ReminderDeliverySettings {
+  const soundVolume = Number.parseInt(snapshot.sound_volume, 10);
+  return {
+    system: snapshot.notif_browser === "true",
+    toast: snapshot.notif_toast === "true",
+    sound:
+      snapshot.sound_enabled === "true" &&
+      snapshot.sound_reminder === "true" &&
+      Number.isFinite(soundVolume) &&
+      soundVolume > 0,
+    soundVolume: Number.isFinite(soundVolume) ? soundVolume : 0,
+  };
+}
 
 function AppContent() {
   useEffect(() => {
@@ -45,7 +59,8 @@ function AppContent() {
 
   // ── App state (data, UI state, computed values) ──
   const appState = useAppState(routing);
-  const { authoritativeSettings: reminderSettings } = useGeneralSettings();
+  const { authoritativeSettings: reminderSettings, refreshSettings: refreshGeneralSettings } =
+    useGeneralSettings();
   const {
     featureSettings,
     projects,
@@ -217,21 +232,16 @@ function AppContent() {
     [currentView, handleNavigate, handleSelectTask, showToast],
   );
   const handleReminderFeedback = useCallback((message: string) => showToast(message), [showToast]);
-  const reminderVolume = Number.parseInt(reminderSettings?.sound_volume ?? "0", 10);
+  const refreshReminderSettings = useCallback(
+    async () => reminderDeliverySettingsFrom(await refreshGeneralSettings()),
+    [refreshGeneralSettings],
+  );
   useReminders({
-    settings: {
-      system: reminderSettings?.notif_browser === "true",
-      toast: reminderSettings?.notif_toast === "true",
-      sound:
-        reminderSettings?.sound_enabled === "true" &&
-        reminderSettings.sound_reminder === "true" &&
-        Number.isFinite(reminderVolume) &&
-        reminderVolume > 0,
-    },
+    refreshSettings: refreshReminderSettings,
     onToast: handleReminderToast,
     // Unlike ordinary interaction sounds, reminder delivery must observe and
     // report AudioContext/playback rejection before acknowledging the channel.
-    onSound: () => playSoundRaw("reminder", reminderVolume / 100),
+    onSound: (batchSettings) => playSoundRaw("reminder", (batchSettings.soundVolume ?? 0) / 100),
     onFeedback: handleReminderFeedback,
     enabled: reminderSettings !== null,
   });

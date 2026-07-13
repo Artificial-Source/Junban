@@ -23,9 +23,10 @@ Performance notes:
 - `getChildren()` now uses backend-level parent queries instead of loading every task and filtering in memory.
 - `getDueReminders()` hydrates tags only for due reminder rows instead of scanning all task-tag joins.
 - `updateMany()` resolves shared tag names once per batch before applying tag assignments across tasks.
-- Task create/update/batch-update, completion with descendant cascade, restore, reorder, and destructive delete paths run through `IStorage.runInTransaction()` so SQLite and Markdown storage keep the same all-or-nothing behavior for composite mutations.
-- Completing a recurring task records the generated task's `recurrenceSourceId` and derives a stable next-occurrence task ID from the source ID. A completion transaction rechecks committed status and existing lineage before insertion, while storage enforces one generated child per source. Concurrent calls and retries therefore return the completed source without creating duplicate occurrences or duplicate success events.
-- Task create/complete/reorder events are emitted only after the containing storage transaction commits. Failed composite operations expose no success event.
+- Task create/update/batch-update, single and bulk completion with descendant cascades, restore, reorder, and destructive delete paths run through `IStorage.runInTransaction()` so SQLite and Markdown storage keep the same all-or-nothing behavior for composite mutations. `completeMany()` uses one transaction for the entire requested ID list, including every recurrence insertion and child cascade; a missing task or any later write failure rolls back the full batch.
+- `completeMany()` returns one task for every requested ID in input order. Duplicate IDs retain duplicate result positions, while only their first pending occurrence changes state or produces events. Retrying a committed batch, including concurrent retries, returns the same ordered completed state without duplicate recurrence tasks or success events.
+- Completing a recurring task records the generated task's `recurrenceSourceId` and derives a stable next-occurrence task ID from the source ID. A completion transaction rechecks committed status and existing lineage before insertion, while storage enforces one generated child per source.
+- Task create/complete/reorder events are buffered and emitted only after the containing storage transaction commits. Failed composite operations expose no success event.
 
 Validation notes:
 
@@ -63,7 +64,7 @@ Validation notes:
 - `ProjectService` -- class with methods: `create`, `list`, `get`, `getByName`, `getOrCreate`, `update`, `archive`, `delete`
   **Key Dependencies:**
 - `IStorage`, `generateId`, `createLogger`
-**Used By:**
+  **Used By:**
 - `src/bootstrap.ts`, `src/bootstrap-web.ts`, `src/cli/commands/add.ts`, `src/cli/commands/list.ts`, `src/ai/tools/builtin/project-crud.ts`, `src/ai/chat.ts`
 
 Delete operations run through `IStorage.runInTransaction()` because Markdown project deletion can rewrite multiple files/directories.
@@ -80,7 +81,7 @@ Delete operations run through `IStorage.runInTransaction()` because Markdown pro
 - `TagService` -- class with methods: `create`, `list`, `getByName`, `getOrCreate`, `delete`
   **Key Dependencies:**
 - `IStorage`, `generateId`, `createLogger`
-**Used By:**
+  **Used By:**
 - `src/core/tasks.ts`, `src/bootstrap.ts`, `src/bootstrap-web.ts`, `src/ai/tools/builtin/tag-crud.ts`
 
 Delete operations run through `IStorage.runInTransaction()` because Markdown tag deletion rewrites task metadata and tag indexes.

@@ -12,6 +12,8 @@ import { createLogger } from "../utils/logger.js";
 
 const logger = createLogger("tasks");
 
+type CompletionEvent = { type: "create" | "complete"; task: Task };
+
 /**
  * Task service — handles task CRUD operations.
  * This is the core of the application. Both UI and CLI use this module.
@@ -219,21 +221,25 @@ export class TaskService {
   }
 
   async complete(id: string, options: { createNextOccurrence?: boolean } = {}): Promise<Task> {
-    const events: Array<{ type: "create" | "complete"; task: Task }> = [];
+    const events: CompletionEvent[] = [];
     const completed = this.runTaskMutation(() => this.completeTaskRecord(id, options, events));
 
+    this.emitCompletionEvents(events);
+    return completed;
+  }
+
+  private emitCompletionEvents(events: CompletionEvent[]): void {
     // Storage transactions are the visibility boundary: listeners never observe
     // a completion or generated occurrence that was subsequently rolled back.
     for (const event of events) {
       this.eventBus?.emit(event.type === "create" ? "task:create" : "task:complete", event.task);
     }
-    return completed;
   }
 
   private completeTaskRecord(
     id: string,
     options: { createNextOccurrence?: boolean },
-    events: Array<{ type: "create" | "complete"; task: Task }>,
+    events: CompletionEvent[],
   ): Task {
     const rows = this.queries.getTask(id);
     if (rows.length === 0) throw new NotFoundError("Task", id);
@@ -347,13 +353,19 @@ export class TaskService {
     return deleted;
   }
 
-  /** Complete multiple tasks. Handles recurrence per-task. */
+  /**
+   * Complete multiple tasks atomically, including recurrence and child cascades.
+   * Duplicate IDs retain duplicate result positions but only the first pending
+   * occurrence transitions state or emits events; committed retries are no-ops.
+   */
   async completeMany(ids: string[]): Promise<Task[]> {
     logger.debug("Completing batch", { count: ids.length });
-    const results: Task[] = [];
-    for (const id of ids) {
-      results.push(await this.complete(id));
-    }
+    const events: CompletionEvent[] = [];
+    const results = this.runTaskMutation(() =>
+      ids.map((id) => this.completeTaskRecord(id, {}, events)),
+    );
+
+    this.emitCompletionEvents(events);
     return results;
   }
 

@@ -13,6 +13,7 @@ import {
   listNodeMigrationBackups,
   nodeMigrationRollbackCommand,
   restoreNodeMigrationBackup,
+  withNodeRestoreLock,
 } from "./migration-backup.js";
 
 const logger = createLogger("migrate");
@@ -93,9 +94,9 @@ function migrationFailure(
   );
 }
 
-export function runMigrations(
+function runMigrationsWithRestoreLock(
   db: BetterSQLite3Database<Record<string, unknown>>,
-  options: RunMigrationOptions = {},
+  options: RunMigrationOptions,
 ): RunMigrationResult {
   logger.info("Running database migrations");
   assertNodeSqliteIntegrity(db);
@@ -174,6 +175,15 @@ export function runMigrations(
   return { backupPath };
 }
 
+export function runMigrations(
+  db: BetterSQLite3Database<Record<string, unknown>>,
+  options: RunMigrationOptions = {},
+): RunMigrationResult {
+  const dbPath = options.databasePath;
+  if (!dbPath || dbPath === ":memory:") return runMigrationsWithRestoreLock(db, options);
+  return withNodeRestoreLock(dbPath, "migration", () => runMigrationsWithRestoreLock(db, options));
+}
+
 function argumentValue(args: string[], flag: string): string | undefined {
   const index = args.indexOf(flag);
   return index >= 0 ? args[index + 1] : undefined;
@@ -199,7 +209,9 @@ if (isMain) {
     });
   } else {
     const { getDb } = await import("./client.js");
-    const db = getDb(dbPath);
-    runMigrations(db, { databasePath: dbPath });
+    withNodeRestoreLock(dbPath, "startup", () => {
+      const db = getDb(dbPath);
+      runMigrations(db, { databasePath: dbPath });
+    });
   }
 }

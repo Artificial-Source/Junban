@@ -3,6 +3,7 @@ import path from "node:path";
 import { loadEnv } from "../../config/env.js";
 import {
   getNodeMigrationBackupDirectory,
+  getNodeRestoreLockPath,
   getNodeRestoreMarkerPath,
   listNodeMigrationBackups,
   restoreNodeMigrationBackup,
@@ -22,10 +23,12 @@ export function listRecoveryBackups(options: RecoveryCommandOptions = {}): void 
   const backupDirectory = getNodeMigrationBackupDirectory(databasePath);
   const backups = listNodeMigrationBackups(databasePath);
   const restoreMarkerPath = getNodeRestoreMarkerPath(databasePath);
+  const restoreLockPath = getNodeRestoreLockPath(databasePath);
   const result = {
     databasePath,
     backupDirectory,
     interruptedRestore: fs.existsSync(restoreMarkerPath) ? restoreMarkerPath : null,
+    restoreLock: fs.existsSync(restoreLockPath) ? restoreLockPath : null,
     backups,
   };
 
@@ -36,9 +39,14 @@ export function listRecoveryBackups(options: RecoveryCommandOptions = {}): void 
 
   console.log(`Database: ${databasePath}`);
   console.log(`Migration backups: ${backupDirectory}`);
+  if (result.restoreLock) {
+    console.log(
+      `Restore ownership lock: ${result.restoreLock} (startup will wait only briefly and recover only after proving the owner dead or stale)`,
+    );
+  }
   if (result.interruptedRestore) {
     console.log(
-      `Interrupted restore marker: ${result.interruptedRestore} (startup will complete or roll it back before opening SQLite)`,
+      `Interrupted restore marker: ${result.interruptedRestore} (startup will complete or roll it back only after restore ownership is resolved)`,
     );
   }
   if (backups.length === 0) {

@@ -10,7 +10,7 @@ import {
   repairPrivateFileSync,
   repairPrivateSqliteSidecarsSync,
 } from "../utils/private-fs.js";
-import { recoverInterruptedNodeRestore } from "./migration-backup.js";
+import { recoverInterruptedNodeRestore, withNodeRestoreLock } from "./migration-backup.js";
 
 const logger = createLogger("db");
 
@@ -38,9 +38,7 @@ function closeCurrentConnection(): void {
   }
 }
 
-export function getDb(dbPath: string): BetterSQLite3Database<typeof schema> {
-  const dbKey = normalizeDbPath(dbPath);
-
+function getDbWithRestoreLock(dbPath: string, dbKey: string): BetterSQLite3Database<typeof schema> {
   if (db && activeDbKey === dbKey) {
     return db;
   }
@@ -105,6 +103,11 @@ export function getDb(dbPath: string): BetterSQLite3Database<typeof schema> {
   logger.debug("Database pragmas configured (WAL, FK)");
 
   return db;
+}
+
+export function getDb(dbPath: string): BetterSQLite3Database<typeof schema> {
+  const dbKey = normalizeDbPath(dbPath);
+  return withNodeRestoreLock(dbKey, "startup", () => getDbWithRestoreLock(dbPath, dbKey));
 }
 
 /** Test-only helper to clear the module-level DB singleton safely. */

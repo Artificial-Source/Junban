@@ -4,7 +4,11 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { listRecoveryBackups, restoreRecoveryBackup } from "../../src/cli/commands/recovery.js";
-import { createNodeMigrationBackup } from "../../src/db/migration-backup.js";
+import {
+  createNodeMigrationBackup,
+  getNodeRestoreLockPath,
+  withNodeRestoreLock,
+} from "../../src/db/migration-backup.js";
 
 const tempDirs: string[] = [];
 
@@ -40,7 +44,20 @@ describe("CLI recovery commands", () => {
     expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toMatchObject({
       databasePath: path.resolve(dbPath),
       interruptedRestore: null,
+      restoreLock: null,
       backups: [backupPath],
+    });
+  });
+
+  it("reports an active restore ownership lock without bootstrapping storage", () => {
+    const { dbPath } = createRecoverableDatabase();
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+
+    withNodeRestoreLock(dbPath, "restore", () => {
+      listRecoveryBackups({ db: dbPath, json: true });
+      expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toMatchObject({
+        restoreLock: getNodeRestoreLockPath(dbPath),
+      });
     });
   });
 

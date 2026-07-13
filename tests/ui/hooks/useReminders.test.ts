@@ -344,6 +344,205 @@ describe("useReminders durable owner worker", () => {
     );
   });
 
+  it("rejects a pre-sleep acquisition response until a fresh backend acquisition succeeds", async () => {
+    let backendNow = Date.now();
+    const clock = () => new Date(backendNow);
+    const { storage, service } = realReminderBackend(clock);
+    const secondOwner = new ReminderDeliveryService(storage, { now: clock });
+    const staleAcquire = deferred<{ acquired: boolean; lease: ReturnType<typeof lease> | null }>();
+    const authoritativeAcquire = deferred<{
+      acquired: boolean;
+      lease: ReturnType<typeof lease> | null;
+    }>();
+    let staleResult: ReturnType<typeof service.acquireOwner> | null = null;
+    let authoritativeResult: ReturnType<typeof service.acquireOwner> | null = null;
+    vi.spyOn(performance, "now").mockReturnValue(42);
+    state.acquire
+      .mockImplementationOnce((ownerId: string) => {
+        staleResult = service.acquireOwner(ownerId);
+        return staleAcquire.promise;
+      })
+      .mockImplementationOnce((ownerId: string) => {
+        authoritativeResult = service.acquireOwner(ownerId);
+        return authoritativeAcquire.promise;
+      });
+    state.claim.mockResolvedValueOnce([occurrence()]);
+
+    const { onToast } = renderWorker({ system: false, toast: true, sound: false });
+    await flush();
+    expect(staleResult?.acquired).toBe(true);
+    expect(state.acquire).toHaveBeenCalledTimes(1);
+
+    backendNow += REMINDER_OWNER_LEASE_DURATION_MS + 1;
+    vi.setSystemTime(backendNow);
+    expect(secondOwner.acquireOwner("second-renderer").acquired).toBe(true);
+    staleAcquire.resolve(staleResult!);
+    await flush();
+
+    expect(state.acquire).toHaveBeenCalledTimes(1);
+    expect(state.claim).not.toHaveBeenCalled();
+    expect(onToast).not.toHaveBeenCalled();
+    expect(state.delivered).not.toHaveBeenCalled();
+
+    expect(secondOwner.releaseOwner("second-renderer").released).toBe(true);
+    window.dispatchEvent(new Event("pageshow"));
+    await flush();
+    expect(state.acquire).toHaveBeenCalledTimes(2);
+    expect(authoritativeResult?.acquired).toBe(true);
+    expect(state.claim).not.toHaveBeenCalled();
+
+    authoritativeAcquire.resolve(authoritativeResult!);
+    await flush();
+    expect(state.claim).toHaveBeenCalledTimes(1);
+    expect(onToast).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects an acquisition response when the request-local wall clock moved backward", async () => {
+    const pendingAcquire = deferred<{
+      acquired: boolean;
+      lease: ReturnType<typeof lease> | null;
+    }>();
+    vi.spyOn(performance, "now").mockReturnValue(42);
+    state.acquire.mockReturnValueOnce(pendingAcquire.promise);
+    renderWorker();
+    await flush();
+
+    const ownerId = state.acquire.mock.calls[0][0] as string;
+    vi.setSystemTime(Date.now() - 1);
+    pendingAcquire.resolve({
+      acquired: true,
+      lease: lease(ownerId, Date.parse("2040-01-01T00:00:00Z")),
+    });
+    await flush();
+
+    expect(state.acquire).toHaveBeenCalledTimes(1);
+    expect(state.claim).not.toHaveBeenCalled();
+  });
+
+  it("rejects a pre-sleep renewal response after takeover and reacquires authoritatively", async () => {
+    let backendNow = Date.now();
+    const clock = () => new Date(backendNow);
+    const { storage, service } = realReminderBackend(clock);
+    const secondOwner = new ReminderDeliveryService(storage, { now: clock });
+    const staleRenew = deferred<{ acquired: boolean; lease: ReturnType<typeof lease> | null }>();
+    const authoritativeAcquire = deferred<{
+      acquired: boolean;
+      lease: ReturnType<typeof lease> | null;
+    }>();
+    let renewalResult: ReturnType<typeof service.renewOwner> | null = null;
+    let authoritativeResult: ReturnType<typeof service.acquireOwner> | null = null;
+    let acquisitionCount = 0;
+    vi.spyOn(performance, "now").mockReturnValue(42);
+    state.acquire.mockImplementation((ownerId: string) => {
+      acquisitionCount += 1;
+      const result = service.acquireOwner(ownerId);
+      if (acquisitionCount === 1) return Promise.resolve(result);
+      authoritativeResult = result;
+      return authoritativeAcquire.promise;
+    });
+    state.renew.mockImplementationOnce((ownerId: string) => {
+      renewalResult = service.renewOwner(ownerId);
+      return staleRenew.promise;
+    });
+    state.claim.mockResolvedValue([]);
+
+    const { onToast } = renderWorker({ system: false, toast: true, sound: false });
+    await flush();
+    expect(state.claim).toHaveBeenCalledTimes(1);
+
+    backendNow += REMINDER_OWNER_LEASE_RENEWAL_INTERVAL_MS;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(REMINDER_OWNER_LEASE_RENEWAL_INTERVAL_MS);
+    });
+    expect(renewalResult?.acquired).toBe(true);
+
+    backendNow += REMINDER_OWNER_LEASE_DURATION_MS + 1;
+    vi.setSystemTime(backendNow);
+    expect(secondOwner.acquireOwner("second-renderer").acquired).toBe(true);
+    const claimsBeforeStaleResponse = state.claim.mock.calls.length;
+    state.claim.mockResolvedValueOnce([occurrence()]);
+    staleRenew.resolve(renewalResult!);
+    await flush();
+
+    expect(state.acquire).toHaveBeenCalledTimes(1);
+    expect(state.claim).toHaveBeenCalledTimes(claimsBeforeStaleResponse);
+    expect(onToast).not.toHaveBeenCalled();
+    expect(state.delivered).not.toHaveBeenCalled();
+
+    expect(secondOwner.releaseOwner("second-renderer").released).toBe(true);
+    window.dispatchEvent(new Event("pageshow"));
+    await flush();
+    expect(state.acquire).toHaveBeenCalledTimes(2);
+    expect(authoritativeResult?.acquired).toBe(true);
+    expect(state.claim).toHaveBeenCalledTimes(claimsBeforeStaleResponse);
+
+    authoritativeAcquire.resolve(authoritativeResult!);
+    await flush();
+    expect(state.claim).toHaveBeenCalledTimes(claimsBeforeStaleResponse + 1);
+    expect(onToast).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not revive an expired local generation from a legitimate renewal response", async () => {
+    let backendNow = Date.now();
+    const clock = () => new Date(backendNow);
+    const { service } = realReminderBackend(clock);
+    const pendingRenewal = deferred<{
+      acquired: boolean;
+      lease: ReturnType<typeof lease> | null;
+    }>();
+    const authoritativeAcquire = deferred<{
+      acquired: boolean;
+      lease: ReturnType<typeof lease> | null;
+    }>();
+    let renewalResult: ReturnType<typeof service.renewOwner> | null = null;
+    let authoritativeResult: ReturnType<typeof service.acquireOwner> | null = null;
+    let acquisitionCount = 0;
+    vi.spyOn(performance, "now").mockReturnValue(42);
+    state.acquire.mockImplementation((ownerId: string) => {
+      acquisitionCount += 1;
+      const result = service.acquireOwner(ownerId);
+      if (acquisitionCount === 1) return Promise.resolve(result);
+      authoritativeResult = result;
+      return authoritativeAcquire.promise;
+    });
+    state.renew.mockImplementationOnce((ownerId: string) => {
+      renewalResult = service.renewOwner(ownerId);
+      return pendingRenewal.promise;
+    });
+    state.claim.mockResolvedValue([]);
+
+    const { onToast } = renderWorker({ system: false, toast: true, sound: false });
+    await flush();
+
+    backendNow += REMINDER_OWNER_LEASE_RENEWAL_INTERVAL_MS;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(REMINDER_OWNER_LEASE_RENEWAL_INTERVAL_MS);
+    });
+    expect(renewalResult?.acquired).toBe(true);
+
+    backendNow += REMINDER_OWNER_LEASE_DURATION_MS - REMINDER_OWNER_LEASE_RENEWAL_INTERVAL_MS + 1;
+    vi.setSystemTime(backendNow);
+    expect(Date.parse(renewalResult!.lease!.expiresAt)).toBeGreaterThan(backendNow);
+    const claimsBeforeRenewalResponse = state.claim.mock.calls.length;
+    state.claim.mockResolvedValueOnce([occurrence()]);
+    pendingRenewal.resolve(renewalResult!);
+    await flush();
+
+    expect(state.claim).toHaveBeenCalledTimes(claimsBeforeRenewalResponse);
+    expect(onToast).not.toHaveBeenCalled();
+
+    window.dispatchEvent(new Event("pageshow"));
+    await flush();
+    expect(state.acquire).toHaveBeenCalledTimes(2);
+    expect(authoritativeResult?.acquired).toBe(true);
+    expect(state.claim).toHaveBeenCalledTimes(claimsBeforeRenewalResponse);
+
+    authoritativeAcquire.resolve(authoritativeResult!);
+    await flush();
+    expect(state.claim).toHaveBeenCalledTimes(claimsBeforeRenewalResponse + 1);
+    expect(onToast).toHaveBeenCalledTimes(1);
+  });
+
   it("uses native heartbeat while hidden and catches due work after a sleep-sized time jump", async () => {
     state.tauri = true;
     state.claim.mockResolvedValueOnce([]).mockResolvedValueOnce([occurrence()]);

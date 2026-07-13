@@ -12,6 +12,7 @@ This is the canonical documentation entry point for Junban contributors and AI a
 | Recover from storage errors | [`guides/TROUBLESHOOTING.md`](guides/TROUBLESHOOTING.md) |
 | Contribute safely           | [`guides/CONTRIBUTING.md`](guides/CONTRIBUTING.md)       |
 | Understand architecture     | [`guides/ARCHITECTURE.md`](guides/ARCHITECTURE.md)       |
+| Understand reminder delivery | [`guides/NOTIFICATIONS.md`](guides/NOTIFICATIONS.md)     |
 | Review architecture records | [`adr/README.md`](adr/README.md)                         |
 | Understand performance      | [`guides/PERFORMANCE.md`](guides/PERFORMANCE.md)         |
 | Run accessibility checks    | [`guides/ACCESSIBILITY.md`](guides/ACCESSIBILITY.md)     |

@@ -195,17 +195,19 @@
 
 ## useReminders.ts
 
-- **Path:** `src/ui/hooks/useReminders.ts` (52 lines)
-- **Purpose:** Polls for due task reminders and fires callbacks for each. Clears `remindAt` on fired tasks to prevent re-firing.
-- **Key Exports:** `useReminders`
+- **Path:** `src/ui/hooks/useReminders.ts`
+- **Purpose:** Owns one durable reminder delivery client: global lease acquisition/renewal/release, bounded due claims, current-task stale checks, channel delivery, and delivered/failed acknowledgements.
+- **Key Exports:** `useReminders`, `createReminderOwnerId`, `ReminderDeliverySettings`, `ReminderTask`
 - **Params:** (options object)
-  - `onReminder: (task: { id: string; title: string }) => void` -- callback when a reminder fires
-  - `enabled?: boolean` -- whether polling is active (default: `true`)
-  - `intervalMs?: number` -- polling interval in milliseconds (default: `30000`)
+  - `settings: { system, toast, sound }` -- validated effective channel settings
+  - `onToast(task)` -- accessible in-app reminder callback
+  - `onSound()` -- existing settings-aware reminder sound callback
+  - `onFeedback?(message)` -- accessible denied/unavailable/retry feedback without a success claim
+  - `enabled?: boolean` -- whether the worker is active (default: `true`)
 - **Return Value:** None (side effect only)
-- **Key Dependencies:** `api` (fetchDueReminders, updateTask)
+- **Key Dependencies:** typed reminder UI API, `getTask`, native reminder bridge, diagnostics
 - **Used By:** `App.tsx`
-- **Notes:** Uses `setInterval` with configurable polling interval. Tracks already-fired reminders by ID via a ref `Set` to avoid duplicates within the same session. After firing a reminder, calls `api.updateTask` to clear `remindAt` (errors silently caught as non-critical). Runs an initial check shortly after mount to keep startup/network contention lower.
+- **Notes:** One bounded owner ID receives a 90-second backend lease and renews every 30 seconds. Startup, native heartbeat, visible/online/page resume, and a 30-second fallback signal trigger checks; duplicate signals coalesce without overlapping claims. Lease loss or unmount invalidates stale async continuations, release is best effort, and backend expiry remains authoritative. A current pending task with exactly the claimed reminder timestamp is required before channels run. Tauri uses bounded Rust delivery as the system primary; web uses `Notification`. Denied/unavailable system delivery falls back to enabled toast/sound, all-disabled outcomes record `suppressed`, and channel exceptions call the bounded backend failure transition. No renderer mutation clears `remindAt`; backend delivered acknowledgement owns conditional stale-time clearing.
 
 ---
 

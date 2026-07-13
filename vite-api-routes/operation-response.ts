@@ -1,5 +1,10 @@
 import type { ServerResponse } from "node:http";
-import { operationErrorEnvelope } from "../src/application/operations.js";
+import {
+  createApplicationOperations,
+  type ApplicationOperations,
+} from "../src/application/operations.js";
+import { operationErrorEnvelope } from "../src/api/operation-error.js";
+import type { GetServices } from "./types.js";
 
 export function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.statusCode = status;
@@ -25,4 +30,18 @@ export async function operationResponse<T>(
     const { status, body } = operationErrorEnvelope(error);
     sendJson(res, status, body);
   }
+}
+
+/** Resolve Vite services inside canonical handling so bootstrap failures use the same envelope. */
+export function applicationOperationResponse<T>(
+  res: ServerResponse,
+  getServices: GetServices,
+  operation: (operations: ApplicationOperations) => Promise<T>,
+  successStatus = 200,
+): Promise<void> {
+  return operationResponse(
+    res,
+    async () => operation(createApplicationOperations(await getServices())),
+    successStatus,
+  );
 }

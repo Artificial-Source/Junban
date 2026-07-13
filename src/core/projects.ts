@@ -1,6 +1,7 @@
 import type { Project } from "./types.js";
 import type { IStorage } from "../storage/interface.js";
 import { generateId } from "../utils/ids.js";
+import { ConflictError } from "./errors.js";
 import { createLogger } from "../utils/logger.js";
 
 const logger = createLogger("projects");
@@ -13,16 +14,21 @@ export class ProjectService {
     name: string,
     opts?: {
       color?: string;
+      icon?: string | null;
       parentId?: string | null;
       isFavorite?: boolean;
       viewStyle?: "list" | "board" | "calendar";
     },
   ): Promise<Project> {
+    if (this.queries.getProjectByName(name).length > 0) {
+      throw new ConflictError(`Project already exists: ${name}`);
+    }
+
     const project: Project = {
       id: generateId(),
       name,
       color: opts?.color ?? "#3b82f6",
-      icon: null,
+      icon: opts?.icon ?? null,
       parentId: opts?.parentId ?? null,
       isFavorite: opts?.isFavorite ?? false,
       viewStyle: opts?.viewStyle ?? "list",
@@ -64,6 +70,12 @@ export class ProjectService {
       >
     >,
   ): Promise<Project | null> {
+    if (data.name !== undefined) {
+      const existing = this.queries.getProjectByName(data.name)[0];
+      if (existing && existing.id !== id) {
+        throw new ConflictError(`Project already exists: ${data.name}`);
+      }
+    }
     const result = this.queries.updateProject(id, data);
     if (result.changes === 0) return null;
     logger.debug("Project updated", { id, fields: Object.keys(data) });

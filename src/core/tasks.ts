@@ -6,7 +6,7 @@ import type { EventBus } from "./event-bus.js";
 import { filterTasks } from "./filters.js";
 import { sortByPriority } from "./priorities.js";
 import { generateId, getNextOccurrenceId } from "../utils/ids.js";
-import { NotFoundError, ValidationError } from "./errors.js";
+import { ConflictError, NotFoundError } from "./errors.js";
 import { getNextOccurrence } from "./recurrence.js";
 import { createLogger } from "../utils/logger.js";
 
@@ -423,6 +423,9 @@ export class TaskService {
   /** Restore a previously deleted task (for undo). */
   async restoreTask(task: Task): Promise<Task> {
     const restored = this.runTaskMutation(() => {
+      if (this.queries.getTask(task.id).length > 0) {
+        throw new ConflictError(`Task already exists: ${task.id}`);
+      }
       this.queries.insertTaskWithId({
         id: task.id,
         title: task.title,
@@ -555,7 +558,14 @@ export class TaskService {
 
     // Cycle detection: would relatedTaskId transitively block taskId?
     if (this.wouldCreateCycle(taskId, relatedTaskId)) {
-      throw new ValidationError("Cannot create relation: would create a cycle");
+      throw new ConflictError("Cannot create relation: would create a cycle");
+    }
+    if (
+      this.queries
+        .listTaskRelations()
+        .some((relation) => relation.taskId === taskId && relation.relatedTaskId === relatedTaskId)
+    ) {
+      throw new ConflictError("Task relation already exists");
     }
 
     this.queries.insertTaskRelation({ taskId, relatedTaskId, type });

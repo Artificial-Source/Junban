@@ -1,6 +1,5 @@
 import type { RouteRegistrar } from "./types.js";
-import { createApplicationOperations } from "../src/application/operations.js";
-import { operationResponse } from "./operation-response.js";
+import { applicationOperationResponse } from "./operation-response.js";
 
 export const registerStatsRoutes: RouteRegistrar = (server, getServices) => {
   server.middlewares.use(async (req, res, next) => {
@@ -11,10 +10,8 @@ export const registerStatsRoutes: RouteRegistrar = (server, getServices) => {
     ) {
       return next();
     }
-
-    const operations = createApplicationOperations(await getServices());
     if (url.pathname === "/api/stats/daily") {
-      await operationResponse(res, () =>
+      await applicationOperationResponse(res, getServices, (operations) =>
         operations.stats.daily({
           startDate: url.searchParams.get("startDate") ?? undefined,
           endDate: url.searchParams.get("endDate") ?? undefined,
@@ -23,7 +20,9 @@ export const registerStatsRoutes: RouteRegistrar = (server, getServices) => {
       return;
     }
     if (url.pathname === "/api/stats/today") {
-      await operationResponse(res, () => operations.stats.today());
+      await applicationOperationResponse(res, getServices, (operations) =>
+        operations.stats.today(),
+      );
       return;
     }
     next();

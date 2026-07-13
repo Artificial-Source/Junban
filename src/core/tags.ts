@@ -1,6 +1,7 @@
 import type { Tag } from "./types.js";
 import type { IStorage } from "../storage/interface.js";
 import { generateId } from "../utils/ids.js";
+import { ConflictError } from "./errors.js";
 import { createLogger } from "../utils/logger.js";
 
 const logger = createLogger("tags");
@@ -10,9 +11,13 @@ export class TagService {
   constructor(private queries: IStorage) {}
 
   async create(name: string, color?: string): Promise<Tag> {
+    const normalizedName = name.toLowerCase().trim();
+    if (this.queries.getTagByName(normalizedName).length > 0) {
+      throw new ConflictError(`Tag already exists: ${normalizedName}`);
+    }
     const tag: Tag = {
       id: generateId(),
-      name: name.toLowerCase().trim(),
+      name: normalizedName,
       color: color ?? "#6b7280",
     };
     this.queries.insertTag(tag);

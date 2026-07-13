@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { createTestServices } from "./helpers.js";
 import type { ProjectService } from "../../src/core/projects.js";
+import { ConflictError } from "../../src/core/errors.js";
 
 describe("ProjectService (integration)", () => {
   let projectService: ProjectService;
@@ -27,6 +28,11 @@ describe("ProjectService (integration)", () => {
 
       expect(project.name).toBe("Personal");
       expect(project.color).toBe("#22c55e");
+    });
+
+    it("raises a typed conflict for a duplicate name", async () => {
+      await projectService.create("Work");
+      await expect(projectService.create("Work")).rejects.toThrow(ConflictError);
     });
   });
 
@@ -133,6 +139,15 @@ describe("ProjectService (integration)", () => {
       expect(updated!.name).toBe("Updated Multi");
       expect(updated!.color).toBe("#a855f7");
       expect(updated!.archived).toBe(true);
+    });
+
+    it("raises a typed conflict when renaming to an existing name", async () => {
+      const first = await projectService.create("First");
+      await projectService.create("Second");
+
+      await expect(projectService.update(first.id, { name: "Second" })).rejects.toThrow(
+        ConflictError,
+      );
     });
 
     it("returns null for non-existent project", async () => {

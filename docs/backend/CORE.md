@@ -24,6 +24,7 @@ Performance notes:
 - `getDueReminders()` hydrates tags only for due reminder rows instead of scanning all task-tag joins.
 - `updateMany()` resolves shared tag names once per batch before applying tag assignments across tasks.
 - Task create/update/batch-update, single and bulk completion with descendant cascades, restore, reorder, and destructive delete paths run through `IStorage.runInTransaction()` so SQLite and Markdown storage keep the same all-or-nothing behavior for composite mutations. `completeMany()` uses one transaction for the entire requested ID list, including every recurrence insertion and child cascade; a missing task or any later write failure rolls back the full batch.
+- Restore collisions, duplicate task relations, and relation cycles raise typed `ConflictError` failures before storage-specific constraint text can leak into application contracts.
 - `completeMany()` returns one task for every requested ID in input order. Duplicate IDs retain duplicate result positions, while only their first pending occurrence changes state or produces events. Retrying a committed batch, including concurrent retries, returns the same ordered completed state without duplicate recurrence tasks or success events.
 - Completing a recurring task records the generated task's `recurrenceSourceId` and derives a stable next-occurrence task ID from the source ID. A completion transaction rechecks committed status and existing lineage before insertion, while storage enforces one generated child per source.
 - Task create/complete/reorder events are buffered and emitted only after the containing storage transaction commits. Failed composite operations expose no success event.
@@ -56,7 +57,7 @@ Validation notes:
 ### `projects.ts`
 
 **Path:** `src/core/projects.ts`
-**Lines:** 68
+**Lines:** 96
 **Purpose:** Manages project entities (task groupings). Provides CRUD operations plus a `getOrCreate` convenience method and project archiving.
 **Key Exports:**
 
@@ -66,14 +67,14 @@ Validation notes:
   **Used By:**
 - `src/bootstrap.ts`, `src/bootstrap-web.ts`, `src/cli/commands/add.ts`, `src/cli/commands/list.ts`, `src/ai/tools/builtin/project-crud.ts`, `src/ai/chat.ts`
 
-Delete operations run through `IStorage.runInTransaction()` because Markdown project deletion can rewrite multiple files/directories.
+Delete operations run through `IStorage.runInTransaction()` because Markdown project deletion can rewrite multiple files/directories. Project create/update detects duplicate names and raises typed `ConflictError` failures before backend-specific unique-constraint errors.
 
 ---
 
 ### `tags.ts`
 
 **Path:** `src/core/tags.ts`
-**Lines:** 43
+**Lines:** 48
 **Purpose:** Manages tag/label entities. Tags are automatically lowercased and trimmed. Provides `getOrCreate` for idempotent tag resolution.
 **Key Exports:**
 
@@ -83,7 +84,7 @@ Delete operations run through `IStorage.runInTransaction()` because Markdown pro
   **Used By:**
 - `src/core/tasks.ts`, `src/bootstrap.ts`, `src/bootstrap-web.ts`, `src/ai/tools/builtin/tag-crud.ts`
 
-Delete operations run through `IStorage.runInTransaction()` because Markdown tag deletion rewrites task metadata and tag indexes.
+Delete operations run through `IStorage.runInTransaction()` because Markdown tag deletion rewrites task metadata and tag indexes. Explicit tag creation normalizes and checks names first, raising typed `ConflictError` failures for duplicates.
 
 ---
 
@@ -105,7 +106,7 @@ Delete operations run through `IStorage.runInTransaction()` because Markdown tag
 ### `sections.ts`
 
 **Path:** `src/core/sections.ts`
-**Lines:** 105
+**Lines:** 108
 **Purpose:** Manages project sections (groups of tasks within a project). Sections allow users to organize tasks into logical groups (e.g., "To Do", "In Progress", "Done" for board view).
 **Key Exports:**
 
@@ -114,6 +115,8 @@ Delete operations run through `IStorage.runInTransaction()` because Markdown tag
 - `IStorage`, `EventBus`, `generateId`, `NotFoundError`, `createLogger`
   **Used By:**
 - `src/bootstrap.ts`, `src/bootstrap-web.ts`
+
+Section delete and reorder use storage transactions so a thrown write cannot leave partially cleared task links or partially updated sort orders, and events remain post-commit.
 
 ---
 
@@ -327,15 +330,19 @@ Delete operations run through `IStorage.runInTransaction()` because Markdown tag
 ### `errors.ts`
 
 **Path:** `src/core/errors.ts`
-**Lines:** 21
-**Purpose:** Custom error classes for domain-specific error handling: not found, validation, and storage errors.
+**Lines:** 36
+**Purpose:** Custom error classes and stable codes for domain-specific error handling: not found, validation, conflict, and storage errors.
 **Key Exports:**
 
-- `NotFoundError` -- thrown when an entity (task, project, template) is not found
-- `ValidationError` -- thrown for invalid input
+- `NotFoundError` -- typed `NOT_FOUND`, thrown when an entity (task, project, template) is not found
+- `ValidationError` -- typed `VALIDATION_ERROR`, thrown for invalid input
+- `ConflictError` -- typed `CONFLICT`, thrown for domain conflicts such as task-relation cycles
 - `StorageError` -- thrown for storage operation failures, wraps the cause
-  **Key Dependencies:** None
-  **Used By:**
+
+Transport adapters map these codes to HTTP when needed. Domain services and application operations do not infer conflict semantics from error-message text.
+**Key Dependencies:** None
+**Used By:**
+
 - `src/core/tasks.ts`, `src/core/templates.ts`, `src/storage/markdown-backend.ts`, `src/cli/commands/done.ts`, `src/cli/commands/edit.ts`
 
 ---

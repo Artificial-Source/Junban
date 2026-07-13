@@ -17,7 +17,8 @@ import {
 } from "./config/api-exposure.js";
 import type { Env } from "./config/env.js";
 import { NotFoundError, ValidationError } from "./core/errors.js";
-import { operationErrorEnvelope } from "./application/operations.js";
+import { RequestBodyTooLargeError } from "./application/operations.js";
+import { operationErrorEnvelope } from "./api/operation-error.js";
 import { createLogger, type Logger } from "./utils/logger.js";
 import { recordDiagnostic } from "./utils/diagnostics.js";
 import { taskRoutes } from "./api/tasks.js";
@@ -323,6 +324,20 @@ export function createServerApplication({
 
   // Global error handler
   app.onError((err, c) => {
+    if (isConvergedOperationPath(c.req.path)) {
+      const operationError =
+        err instanceof HTTPException && err.status === 413 ? new RequestBodyTooLargeError() : err;
+      const mapped = operationErrorEnvelope(operationError);
+      logger.error(`API error: ${mapped.body.error}`);
+      recordDiagnostic(
+        "api",
+        mapped.body.error,
+        { path: c.req.path, status: mapped.status },
+        mapped.status >= 500 ? "error" : "warn",
+      );
+      return c.json(mapped.body, mapped.status);
+    }
+
     let message = err instanceof Error ? err.message : "Internal server error";
     let status: ContentfulStatusCode = 500;
     if (err instanceof NotFoundError) {
@@ -335,8 +350,6 @@ export function createServerApplication({
     } else if (err instanceof HTTPException) {
       status = err.status;
       message = message || getHttpExceptionMessage(status);
-    } else if (message.includes("Invalid JSON") || message.includes("cycle")) {
-      status = 400;
     }
     logger.error(`API error: ${message}`);
     recordDiagnostic(
@@ -345,10 +358,6 @@ export function createServerApplication({
       { path: c.req.path, status },
       status >= 500 ? "error" : "warn",
     );
-    if (isConvergedOperationPath(c.req.path)) {
-      const mapped = operationErrorEnvelope(err);
-      return c.json(mapped.body, mapped.status);
-    }
 
     // Only expose specific error messages for client errors; hide internal details for 500s
     const clientMessage = status >= 500 ? "Internal server error" : message;

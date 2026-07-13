@@ -1,7 +1,7 @@
 import type { RouteRegistrar } from "./types.js";
 import { parseBody } from "./types.js";
-import { createApplicationOperations, operationIdFromUrl } from "../src/application/operations.js";
-import { operationResponse } from "./operation-response.js";
+import { operationIdFromUrl } from "../src/application/operations.js";
+import { applicationOperationResponse } from "./operation-response.js";
 
 export const registerSectionRoutes: RouteRegistrar = (server, getServices) => {
   server.middlewares.use(async (req, res, next) => {
@@ -9,10 +9,8 @@ export const registerSectionRoutes: RouteRegistrar = (server, getServices) => {
     if (url.pathname !== "/api/sections" && !url.pathname.startsWith("/api/sections/")) {
       return next();
     }
-
-    const operations = createApplicationOperations(await getServices());
     if (url.pathname === "/api/sections/reorder" && req.method === "POST") {
-      await operationResponse(res, async () => {
+      await applicationOperationResponse(res, getServices, async (operations) => {
         await operations.sections.reorder(await parseBody(req, { allowEmpty: false }));
         return { ok: true };
       });
@@ -21,15 +19,17 @@ export const registerSectionRoutes: RouteRegistrar = (server, getServices) => {
 
     if (url.pathname === "/api/sections") {
       if (req.method === "GET") {
-        await operationResponse(res, () =>
+        await applicationOperationResponse(res, getServices, (operations) =>
           operations.sections.list({ projectId: url.searchParams.get("projectId") ?? undefined }),
         );
         return;
       }
       if (req.method === "POST") {
-        await operationResponse(
+        await applicationOperationResponse(
           res,
-          async () => operations.sections.create(await parseBody(req, { allowEmpty: false })),
+          getServices,
+          async (operations) =>
+            operations.sections.create(await parseBody(req, { allowEmpty: false })),
           201,
         );
         return;
@@ -39,7 +39,7 @@ export const registerSectionRoutes: RouteRegistrar = (server, getServices) => {
 
     if (!/^\/api\/sections\/[^/]+$/.test(url.pathname)) return next();
     if (req.method === "PATCH") {
-      await operationResponse(res, async () =>
+      await applicationOperationResponse(res, getServices, async (operations) =>
         operations.sections.update(
           operationIdFromUrl(req.url!),
           await parseBody(req, { allowEmpty: false }),
@@ -48,9 +48,10 @@ export const registerSectionRoutes: RouteRegistrar = (server, getServices) => {
       return;
     }
     if (req.method === "DELETE") {
-      await operationResponse(
+      await applicationOperationResponse(
         res,
-        () => operations.sections.delete(operationIdFromUrl(req.url!)),
+        getServices,
+        (operations) => operations.sections.delete(operationIdFromUrl(req.url!)),
         204,
       );
       return;

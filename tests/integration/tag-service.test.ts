@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { createTestServices } from "./helpers.js";
 import type { TagService } from "../../src/core/tags.js";
+import { ConflictError } from "../../src/core/errors.js";
 
 describe("TagService (integration)", () => {
   let tagService: TagService;
@@ -30,6 +31,11 @@ describe("TagService (integration)", () => {
       const tag = await tagService.create("  URGENT  ");
 
       expect(tag.name).toBe("urgent");
+    });
+
+    it("raises a typed conflict for a normalized duplicate name", async () => {
+      await tagService.create("Urgent");
+      await expect(tagService.create(" urgent ")).rejects.toThrow(ConflictError);
     });
   });
 

@@ -1,7 +1,8 @@
 import type { ViteDevServer } from "vite";
 import type { GetServices } from "./types.js";
-import { getBodyParseErrorStatus, parseBody } from "./types.js";
+import { getBodyParseErrorStatus, parseBody, requestPathname } from "./types.js";
 import { ValidationError } from "../src/core/errors.js";
+import { executePluginCommand } from "../src/api/plugins.js";
 import { validateOutboundNetworkUrl } from "../src/plugins/network-policy.js";
 import { normalizeSha256Digest } from "../src/plugins/package-integrity.js";
 import {
@@ -23,7 +24,7 @@ import {
   validateLocalPluginConfirmation,
 } from "../src/plugins/route-policy.js";
 import { executeTimeblockingRpc } from "../src/plugins/timeblocking-rpc.js";
-import { useCanonicalAsyncRoutes } from "./operation-response.js";
+import { operationResponse, useCanonicalAsyncRoutes } from "./operation-response.js";
 
 // Plugin initialization lock — shared across all plugin routes
 let pluginInitPromise: Promise<void> | null = null;
@@ -60,7 +61,7 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
 
   // GET /api/plugins — list all discovered plugins
   server.middlewares.use(async (req, res, next) => {
-    if (req.url !== "/api/plugins" || req.method !== "GET") return next();
+    if (requestPathname(req) !== "/api/plugins" || req.method !== "GET") return next();
 
     try {
       const svc = await getServices();
@@ -91,7 +92,8 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
   // Plugin permissions: GET, approve, revoke
   server.middlewares.use(async (req, res, next) => {
     try {
-      const approveMatch = req.url?.match(/^\/api\/plugins\/([^/]+)\/permissions\/approve$/);
+      const pathname = requestPathname(req);
+      const approveMatch = pathname.match(/^\/api\/plugins\/([^/]+)\/permissions\/approve$/);
       if (approveMatch && req.method === "POST") {
         const pluginId = approveMatch[1];
         const svc = await getServices();
@@ -134,7 +136,7 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
         return;
       }
 
-      const revokeMatch = req.url?.match(/^\/api\/plugins\/([^/]+)\/permissions\/revoke$/);
+      const revokeMatch = pathname.match(/^\/api\/plugins\/([^/]+)\/permissions\/revoke$/);
       if (revokeMatch && req.method === "POST") {
         const pluginId = revokeMatch[1];
         const svc = await getServices();
@@ -145,7 +147,7 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
         return;
       }
 
-      const permMatch = req.url?.match(/^\/api\/plugins\/([^/]+)\/permissions$/);
+      const permMatch = pathname.match(/^\/api\/plugins\/([^/]+)\/permissions$/);
       if (permMatch && req.method === "GET") {
         const pluginId = permMatch[1];
         const svc = await getServices();
@@ -166,7 +168,7 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
 
   // GET/PUT /api/plugins/:id/settings
   server.middlewares.use(async (req, res, next) => {
-    const match = req.url?.match(/^\/api\/plugins\/([^/]+)\/settings$/);
+    const match = requestPathname(req).match(/^\/api\/plugins\/([^/]+)\/settings$/);
     if (!match) return next();
 
     try {
@@ -234,7 +236,7 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
 
   // GET /api/plugins/commands — list all registered commands
   server.middlewares.use(async (req, res, next) => {
-    if (req.url !== "/api/plugins/commands" || req.method !== "GET") return next();
+    if (requestPathname(req) !== "/api/plugins/commands" || req.method !== "GET") return next();
 
     try {
       const svc = await getServices();
@@ -257,28 +259,21 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
 
   // POST /api/plugins/commands/:id — execute a command
   use(async (req, res, next) => {
-    const match = req.url?.match(/^\/api\/plugins\/commands\/(.+)$/);
+    const match = requestPathname(req).match(/^\/api\/plugins\/commands\/(.+)$/);
     if (!match || req.method !== "POST") return next();
 
-    const svc = await getServices();
-    await ensurePlugins();
-    const commandId = decodeURIComponent(match[1]);
-    if (!svc.commandRegistry.get(commandId)) {
-      res.statusCode = 404;
-      res.setHeader("Content-Type", "application/json");
-      res.end(JSON.stringify({ error: `Command "${commandId}" not found` }));
-      return;
-    }
-
-    // Unknown callback failures flow to the canonical wrapper and are masked.
-    svc.commandRegistry.execute(commandId);
-    res.setHeader("Content-Type", "application/json");
-    res.end(JSON.stringify({ ok: true }));
+    await operationResponse(res, async () => {
+      const svc = await getServices();
+      await ensurePlugins();
+      executePluginCommand(svc.commandRegistry, req.url ?? requestPathname(req));
+      return { ok: true };
+    });
   });
 
   // GET /api/plugins/ui/status-bar
   server.middlewares.use(async (req, res, next) => {
-    if (req.url !== "/api/plugins/ui/status-bar" || req.method !== "GET") return next();
+    if (requestPathname(req) !== "/api/plugins/ui/status-bar" || req.method !== "GET")
+      return next();
 
     try {
       const svc = await getServices();
@@ -301,7 +296,7 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
 
   // POST /api/plugins/ui/status-bar/:id/click
   server.middlewares.use(async (req, res, next) => {
-    const match = req.url?.match(/^\/api\/plugins\/ui\/status-bar\/([^/]+)\/click$/);
+    const match = requestPathname(req).match(/^\/api\/plugins\/ui\/status-bar\/([^/]+)\/click$/);
     if (!match || req.method !== "POST") return next();
 
     try {
@@ -333,7 +328,7 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
 
   // GET /api/plugins/ui/panels
   server.middlewares.use(async (req, res, next) => {
-    if (req.url !== "/api/plugins/ui/panels" || req.method !== "GET") return next();
+    if (requestPathname(req) !== "/api/plugins/ui/panels" || req.method !== "GET") return next();
 
     try {
       const svc = await getServices();
@@ -358,9 +353,11 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
 
   // GET /api/plugins/ui/views and GET /api/plugins/ui/views/:id/content
   server.middlewares.use(async (req, res, next) => {
-    const contentMatch = req.url?.match(/^\/api\/plugins\/ui\/views\/([^/]+)\/content$/);
-    if (!contentMatch && (req.url !== "/api/plugins/ui/views" || req.method !== "GET"))
+    const pathname = requestPathname(req);
+    const contentMatch = pathname.match(/^\/api\/plugins\/ui\/views\/([^/]+)\/content$/);
+    if (!contentMatch && (pathname !== "/api/plugins/ui/views" || req.method !== "GET")) {
       return next();
+    }
 
     try {
       if (contentMatch && req.method === "GET") {
@@ -395,7 +392,9 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
 
   // POST /api/plugins/timeblocking/rpc — RPC bridge for timeblocking plugin store
   server.middlewares.use(async (req, res, next) => {
-    if (req.url !== "/api/plugins/timeblocking/rpc" || req.method !== "POST") return next();
+    if (requestPathname(req) !== "/api/plugins/timeblocking/rpc" || req.method !== "POST") {
+      return next();
+    }
 
     try {
       const svc = await getServices();
@@ -416,7 +415,7 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
 
   // GET /api/plugins/store — validate sources.json before exposing install metadata
   server.middlewares.use(async (req, res, next) => {
-    if (req.url !== "/api/plugins/store" || req.method !== "GET") return next();
+    if (requestPathname(req) !== "/api/plugins/store" || req.method !== "GET") return next();
 
     try {
       const svc = await getServices();
@@ -432,7 +431,9 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
 
   // POST /api/plugins/community-mode — enable/disable trusted community plugin mode
   server.middlewares.use(async (req, res, next) => {
-    if (req.url !== "/api/plugins/community-mode" || req.method !== "POST") return next();
+    if (requestPathname(req) !== "/api/plugins/community-mode" || req.method !== "POST") {
+      return next();
+    }
 
     try {
       const svc = await getServices();
@@ -472,7 +473,7 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
 
   // POST /api/plugins/install — install a plugin from URL
   server.middlewares.use(async (req, res, next) => {
-    if (req.url !== "/api/plugins/install" || req.method !== "POST") return next();
+    if (requestPathname(req) !== "/api/plugins/install" || req.method !== "POST") return next();
 
     try {
       const svc = await getServices();
@@ -554,7 +555,7 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
 
   // POST /api/plugins/:id/uninstall — uninstall a plugin
   server.middlewares.use(async (req, res, next) => {
-    const match = req.url?.match(/^\/api\/plugins\/([^/]+)\/uninstall$/);
+    const match = requestPathname(req).match(/^\/api\/plugins\/([^/]+)\/uninstall$/);
     if (!match || req.method !== "POST") return next();
 
     try {
@@ -592,7 +593,7 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
 
   // POST /api/plugins/:id/toggle — activate/deactivate a built-in extension
   server.middlewares.use(async (req, res, next) => {
-    const match = req.url?.match(/^\/api\/plugins\/([^/]+)\/toggle$/);
+    const match = requestPathname(req).match(/^\/api\/plugins\/([^/]+)\/toggle$/);
     if (!match || req.method !== "POST") return next();
 
     try {

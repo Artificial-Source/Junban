@@ -169,6 +169,79 @@ export function validateOperationId(id: string): string {
   return parseInput(NonEmptyId, id);
 }
 
+function canonicalPayloadSerialization(
+  value: unknown,
+  references = new Map<object, number>(),
+): string {
+  if (value === null) return "null";
+
+  switch (typeof value) {
+    case "undefined":
+      return "undefined";
+    case "boolean":
+      return `boolean:${value}`;
+    case "number":
+      if (Number.isNaN(value)) return "number:NaN";
+      if (value === Infinity) return "number:Infinity";
+      if (value === -Infinity) return "number:-Infinity";
+      if (Object.is(value, -0)) return "number:-0";
+      return `number:${value}`;
+    case "bigint":
+      return `bigint:${value}`;
+    case "string":
+      return `string:${JSON.stringify(value)}`;
+    case "symbol":
+      return `symbol:${JSON.stringify(value.description ?? "")}`;
+    case "function":
+      return `function:${JSON.stringify(value.name)}`;
+  }
+
+  const retainedReference = references.get(value);
+  if (retainedReference !== undefined) return `reference:${retainedReference}`;
+  references.set(value, references.size);
+
+  if (Array.isArray(value)) {
+    const entries = Array.from({ length: value.length }, (_, index) =>
+      Object.prototype.hasOwnProperty.call(value, index)
+        ? canonicalPayloadSerialization(value[index], references)
+        : "hole",
+    );
+    return `array:[${entries.join(",")}]`;
+  }
+  if (value instanceof Date) {
+    return `date:${Number.isNaN(value.getTime()) ? "invalid" : value.toISOString()}`;
+  }
+  if (ArrayBuffer.isView(value)) {
+    const bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    return `bytes:${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+  }
+  if (value instanceof ArrayBuffer) {
+    return `bytes:${Array.from(new Uint8Array(value), (byte) =>
+      byte.toString(16).padStart(2, "0"),
+    ).join("")}`;
+  }
+
+  const record = value as Record<string, unknown>;
+  const tag = Object.prototype.toString.call(value);
+  const entries = Object.keys(record)
+    .sort()
+    .map(
+      (key) => `${JSON.stringify(key)}:${canonicalPayloadSerialization(record[key], references)}`,
+    );
+  return `object:${tag}:{${entries.join(",")}}`;
+}
+
+/**
+ * Hash a stable, key-ordered representation of the raw mutation target/body.
+ * Only the digest crosses into retry records or errors, so request content is
+ * never retained or exposed while changed invalid inputs remain distinguishable.
+ */
+export async function applicationMutationFingerprint(payload: unknown): Promise<string> {
+  const encoded = new TextEncoder().encode(canonicalPayloadSerialization(payload));
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", encoded);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export interface ApplicationOperationServices {
   taskService: TaskService;
   projectService: ProjectService;
@@ -188,6 +261,8 @@ export interface ApplicationMutationOptions {
 export interface ApplicationMutationRequest<T> {
   identity: string;
   operation: string;
+  /** SHA-256 of the canonical raw target/body payload; never the payload itself. */
+  fingerprint: string;
   execute: () => Promise<T>;
   /** False only when no caller can repeat this generated identity. */
   identityRetained?: boolean;
@@ -330,6 +405,7 @@ export function createApplicationOperations(
 
   const mutate = async <T>(
     operationName: string,
+    payload: unknown,
     mutation: ApplicationMutationOptions | undefined,
     operation: () => Promise<T>,
   ): Promise<T> => {
@@ -337,6 +413,7 @@ export function createApplicationOperations(
     const request: ApplicationMutationRequest<T> = {
       identity: retainedIdentity || generateId(),
       operation: operationName,
+      fingerprint: await applicationMutationFingerprint(payload),
       execute: operation,
       identityRetained: Boolean(retainedIdentity),
     };
@@ -377,7 +454,7 @@ export function createApplicationOperations(
           return services.taskService.list(filter);
         }),
       create: (input, mutation) =>
-        mutate("tasks.create", mutation, () =>
+        mutate("tasks.create", input, mutation, () =>
           services.taskService.create(parseInput(CreateTaskInput, input)),
         ),
       get: (taskId) =>
@@ -387,26 +464,34 @@ export function createApplicationOperations(
           return task;
         }),
       update: (taskId, input, mutation) =>
-        mutate("tasks.update", mutation, () =>
+        mutate("tasks.update", { id: taskId, input }, mutation, () =>
           services.taskService.update(id(taskId), parseInput(UpdateTaskInput, input)),
         ),
       delete: (taskId, mutation) =>
-        mutate("tasks.delete", mutation, async () => {
+        mutate("tasks.delete", { id: taskId }, mutation, async () => {
           await services.taskService.delete(id(taskId));
         }),
       complete: (taskId, mutation) =>
-        mutate("tasks.complete", mutation, () => services.taskService.complete(id(taskId))),
+        mutate("tasks.complete", { id: taskId }, mutation, () =>
+          services.taskService.complete(id(taskId)),
+        ),
       uncomplete: (taskId, mutation) =>
-        mutate("tasks.uncomplete", mutation, () => services.taskService.uncomplete(id(taskId))),
+        mutate("tasks.uncomplete", { id: taskId }, mutation, () =>
+          services.taskService.uncomplete(id(taskId)),
+        ),
       indent: (taskId, mutation) =>
-        mutate("tasks.indent", mutation, () => services.taskService.indent(id(taskId))),
+        mutate("tasks.indent", { id: taskId }, mutation, () =>
+          services.taskService.indent(id(taskId)),
+        ),
       outdent: (taskId, mutation) =>
-        mutate("tasks.outdent", mutation, () => services.taskService.outdent(id(taskId))),
+        mutate("tasks.outdent", { id: taskId }, mutation, () =>
+          services.taskService.outdent(id(taskId)),
+        ),
       children: (taskId) => execute(() => services.taskService.getChildren(id(taskId))),
       tree: () => execute(() => services.taskService.listTree()),
       dueReminders: () => execute(() => services.taskService.getDueReminders()),
       restore: (input, mutation) =>
-        mutate("tasks.restore", mutation, async () => {
+        mutate("tasks.restore", input, mutation, async () => {
           const task = parseInput(RestoreTaskInput, input);
           if (await services.taskService.get(task.id)) {
             throw new ConflictError(`Task already exists: ${task.id}`);
@@ -414,27 +499,27 @@ export function createApplicationOperations(
           return services.taskService.restoreTask(task);
         }),
       bulkComplete: (input, mutation) =>
-        mutate("tasks.bulkComplete", mutation, () => {
+        mutate("tasks.bulkComplete", input, mutation, () => {
           const { ids } = parseInput(BulkTaskIdsInput, input, "Invalid task IDs");
           return services.taskService.completeMany(ids);
         }),
       bulkDelete: (input, mutation) =>
-        mutate("tasks.bulkDelete", mutation, async () => {
+        mutate("tasks.bulkDelete", input, mutation, async () => {
           const { ids } = parseInput(BulkTaskIdsInput, input, "Invalid task IDs");
           await services.taskService.deleteMany(ids);
         }),
       bulkUpdate: (input, mutation) =>
-        mutate("tasks.bulkUpdate", mutation, () => {
+        mutate("tasks.bulkUpdate", input, mutation, () => {
           const parsed = parseInput(BulkTaskUpdateInput, input);
           return services.taskService.updateMany(parsed.ids, parsed.changes);
         }),
       reorder: (input, mutation) =>
-        mutate("tasks.reorder", mutation, async () => {
+        mutate("tasks.reorder", input, mutation, async () => {
           const { orderedIds } = parseInput(ReorderInput, input, "Invalid reorder payload");
           await services.taskService.reorder(orderedIds);
         }),
       import: (input, mutation) =>
-        mutate("tasks.import", mutation, () => {
+        mutate("tasks.import", input, mutation, () => {
           if (
             typeof input !== "object" ||
             input === null ||
@@ -466,19 +551,19 @@ export function createApplicationOperations(
           return { blocks, blockedBy };
         }),
       addRelation: (taskId, input, mutation) =>
-        mutate("tasks.addRelation", mutation, async () => {
+        mutate("tasks.addRelation", { id: taskId, input }, mutation, async () => {
           const parsed = parseInput(AddTaskRelationInput, input, "Invalid relation payload");
           await services.taskService.addRelation(id(taskId), parsed.relatedTaskId, parsed.type);
         }),
       removeRelation: (taskId, relatedId, mutation) =>
-        mutate("tasks.removeRelation", mutation, async () => {
+        mutate("tasks.removeRelation", { id: taskId, relatedId }, mutation, async () => {
           await services.taskService.removeRelation(id(taskId), id(relatedId));
         }),
     },
     projects: {
       list: () => execute(() => services.projectService.list()),
       create: (input, mutation) =>
-        mutate("projects.create", mutation, async () => {
+        mutate("projects.create", input, mutation, async () => {
           const parsed = parseInput(CreateProjectInput, input);
           return services.projectService.create(parsed.name, {
             color: parsed.color || undefined,
@@ -489,7 +574,7 @@ export function createApplicationOperations(
           });
         }),
       update: (projectId, input, mutation) =>
-        mutate("projects.update", mutation, async () => {
+        mutate("projects.update", { id: projectId, input }, mutation, async () => {
           const resolvedId = id(projectId);
           const project = await services.projectService.update(
             resolvedId,
@@ -499,19 +584,19 @@ export function createApplicationOperations(
           return project;
         }),
       delete: (projectId, mutation) =>
-        mutate("projects.delete", mutation, async () => {
+        mutate("projects.delete", { id: projectId }, mutation, async () => {
           await services.projectService.delete(id(projectId));
         }),
     },
     tags: {
       list: () => execute(() => services.tagService.list()),
       create: (input, mutation) =>
-        mutate("tags.create", mutation, () => {
+        mutate("tags.create", input, mutation, () => {
           const parsed = parseInput(CreateTagInput, input);
           return services.tagService.create(parsed.name, parsed.color);
         }),
       delete: (tagId, mutation) =>
-        mutate("tags.delete", mutation, async () => {
+        mutate("tags.delete", { id: tagId }, mutation, async () => {
           await services.tagService.delete(id(tagId));
         }),
     },
@@ -522,19 +607,19 @@ export function createApplicationOperations(
           return services.sectionService.list(projectId);
         }),
       create: (input, mutation) =>
-        mutate("sections.create", mutation, () =>
+        mutate("sections.create", input, mutation, () =>
           services.sectionService.create(parseInput(CreateSectionInput, input)),
         ),
       update: (sectionId, input, mutation) =>
-        mutate("sections.update", mutation, () =>
+        mutate("sections.update", { id: sectionId, input }, mutation, () =>
           services.sectionService.update(id(sectionId), parseInput(UpdateSectionInput, input)),
         ),
       delete: (sectionId, mutation) =>
-        mutate("sections.delete", mutation, async () => {
+        mutate("sections.delete", { id: sectionId }, mutation, async () => {
           await services.sectionService.delete(id(sectionId));
         }),
       reorder: (input, mutation) =>
-        mutate("sections.reorder", mutation, async () => {
+        mutate("sections.reorder", input, mutation, async () => {
           const { orderedIds } = parseInput(ReorderInput, input);
           await services.sectionService.reorder(orderedIds);
         }),
@@ -542,19 +627,19 @@ export function createApplicationOperations(
     templates: {
       list: () => execute(() => services.templateService.list()),
       create: (input, mutation) =>
-        mutate("templates.create", mutation, () =>
+        mutate("templates.create", input, mutation, () =>
           services.templateService.create(parseInput(CreateTemplateInput, input)),
         ),
       update: (templateId, input, mutation) =>
-        mutate("templates.update", mutation, () =>
+        mutate("templates.update", { id: templateId, input }, mutation, () =>
           services.templateService.update(id(templateId), parseInput(UpdateTemplateInput, input)),
         ),
       delete: (templateId, mutation) =>
-        mutate("templates.delete", mutation, async () => {
+        mutate("templates.delete", { id: templateId }, mutation, async () => {
           await services.templateService.delete(id(templateId));
         }),
       instantiate: (templateId, input, mutation) =>
-        mutate("templates.instantiate", mutation, async () => {
+        mutate("templates.instantiate", { id: templateId, input }, mutation, async () => {
           const parsed = parseInput(InstantiateTemplateInput, input);
           return await services.templateService.instantiate(id(templateId), parsed.variables);
         }),
@@ -565,7 +650,8 @@ export function createApplicationOperations(
           const parsed = parseInput(DailyStatsInput, input);
           return services.statsService.getStats(parsed.startDate, parsed.endDate);
         }),
-      today: (mutation) => mutate("stats.today", mutation, () => services.statsService.getToday()),
+      today: (mutation) =>
+        mutate("stats.today", null, mutation, () => services.statsService.getToday()),
     },
   };
 }

@@ -1,5 +1,10 @@
 import type { RouteRegistrar } from "./types.js";
-import { InvalidJsonBodyError, parseBody, RequestBodyTooLargeError } from "./types.js";
+import {
+  InvalidJsonBodyError,
+  parseBody,
+  requestPathname,
+  RequestBodyTooLargeError,
+} from "./types.js";
 import {
   AUDIO_TOO_LARGE_ERROR,
   hasOversizedAudioContentLength,
@@ -23,7 +28,7 @@ function sendTooLarge(res: JsonResponder): void {
 export const registerVoiceRoutes: RouteRegistrar = (server, _getServices) => {
   // POST /api/voice/transcribe — proxy to Groq STT
   server.middlewares.use(async (req, res, next) => {
-    if (req.url !== "/api/voice/transcribe" || req.method !== "POST") return next();
+    if (requestPathname(req) !== "/api/voice/transcribe" || req.method !== "POST") return next();
 
     try {
       const apiKey = req.headers["x-api-key"] as string;
@@ -73,7 +78,7 @@ export const registerVoiceRoutes: RouteRegistrar = (server, _getServices) => {
 
   // POST /api/voice/synthesize — proxy to Groq TTS
   server.middlewares.use(async (req, res, next) => {
-    if (req.url !== "/api/voice/synthesize" || req.method !== "POST") return next();
+    if (requestPathname(req) !== "/api/voice/synthesize" || req.method !== "POST") return next();
 
     try {
       const apiKey = req.headers["x-api-key"] as string;
@@ -111,7 +116,12 @@ export const registerVoiceRoutes: RouteRegistrar = (server, _getServices) => {
       res.setHeader("Content-Type", "audio/wav");
       res.end(Buffer.from(audioBuffer));
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Synthesis proxy error";
+      const message =
+        err instanceof RequestBodyTooLargeError
+          ? AUDIO_TOO_LARGE_ERROR
+          : err instanceof Error
+            ? err.message
+            : "Synthesis proxy error";
       res.statusCode =
         err instanceof RequestBodyTooLargeError
           ? 413
@@ -125,7 +135,9 @@ export const registerVoiceRoutes: RouteRegistrar = (server, _getServices) => {
 
   // POST /api/voice/inworld-synthesize — streaming proxy to Inworld AI TTS
   server.middlewares.use(async (req, res, next) => {
-    if (req.url !== "/api/voice/inworld-synthesize" || req.method !== "POST") return next();
+    if (requestPathname(req) !== "/api/voice/inworld-synthesize" || req.method !== "POST") {
+      return next();
+    }
 
     try {
       const apiKey = req.headers["x-api-key"] as string;
@@ -201,7 +213,12 @@ export const registerVoiceRoutes: RouteRegistrar = (server, _getServices) => {
 
       res.end();
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Inworld synthesis proxy error";
+      const message =
+        err instanceof RequestBodyTooLargeError
+          ? AUDIO_TOO_LARGE_ERROR
+          : err instanceof Error
+            ? err.message
+            : "Inworld synthesis proxy error";
       if (!res.headersSent) {
         res.statusCode =
           err instanceof RequestBodyTooLargeError
@@ -217,7 +234,7 @@ export const registerVoiceRoutes: RouteRegistrar = (server, _getServices) => {
 
   // GET /api/voice/inworld-voices — proxy to Inworld AI voice list
   server.middlewares.use(async (req, res, next) => {
-    if (req.url !== "/api/voice/inworld-voices" || req.method !== "GET") return next();
+    if (requestPathname(req) !== "/api/voice/inworld-voices" || req.method !== "GET") return next();
 
     try {
       const apiKey = req.headers["x-api-key"] as string;

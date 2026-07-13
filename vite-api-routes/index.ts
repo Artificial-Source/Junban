@@ -1,5 +1,8 @@
 import type { ViteDevServer } from "vite";
+import { ApplicationOperationError } from "../src/application/operations.js";
 import type { GetServices } from "./types.js";
+import { requestPathname } from "./types.js";
+import { sendCanonicalError } from "./operation-response.js";
 import { registerMiscRoutes } from "./misc.js";
 import { registerTaskRoutes } from "./tasks.js";
 import { registerTemplateRoutes } from "./templates.js";
@@ -30,4 +33,11 @@ export function registerRoutes(server: ViteDevServer, getServices: GetServices):
   registerStatsRoutes(server, getServices);
   registerAIRoutes(server, getServices);
   registerVoiceRoutes(server, getServices);
+
+  // Reserve the complete API namespace so unknown requests never reach Vite's SPA fallback.
+  server.middlewares.use((req, res, next) => {
+    const pathname = requestPathname(req);
+    if (pathname !== "/api" && !pathname.startsWith("/api/")) return next();
+    sendCanonicalError(res, new ApplicationOperationError("NOT_FOUND", "Not found"));
+  });
 }

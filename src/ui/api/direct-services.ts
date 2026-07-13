@@ -1,6 +1,6 @@
 import type { WebAppServices } from "../../bootstrap-web.js";
 import type { ApplicationShutdownAction } from "../../application-lifecycle.js";
-import { PostCommitDurabilityError } from "../../core/errors.js";
+import { ConflictError, PostCommitDurabilityError } from "../../core/errors.js";
 import {
   createApplicationOperations,
   normalizeOperationError,
@@ -18,6 +18,7 @@ export type WebServices = WebAppServices;
 const DIRECT_MUTATION_CACHE_LIMIT = 512;
 
 interface DirectMutationRecord {
+  fingerprint: string;
   value: unknown;
   revision: number;
   persistenceError?: unknown;
@@ -58,7 +59,10 @@ export function createDirectMutationGateway(
   }
 
   const records = new Map<string, DirectMutationRecord>();
-  const inFlight = new Map<string, Promise<ApplicationMutationOutcome<unknown>>>();
+  const inFlight = new Map<
+    string,
+    { fingerprint: string; execution: Promise<ApplicationMutationOutcome<unknown>> }
+  >();
   let currentRevision = 0;
   let reservedRecordSlots = 0;
 
@@ -66,6 +70,14 @@ export function createDirectMutationGateway(
     records.delete(key);
     records.set(key, record);
   };
+
+  const payloadConflict = <T>(
+    request: ApplicationMutationRequest<T>,
+  ): ApplicationMutationOutcome<T> => ({
+    state: "pre-commit-failure",
+    identity: request.identity,
+    error: new ConflictError("Application mutation identity was reused with a different payload"),
+  });
 
   const evictOldestAcknowledged = (): boolean => {
     for (const [key, record] of records) {
@@ -152,14 +164,22 @@ export function createDirectMutationGateway(
       request: ApplicationMutationRequest<T>,
     ): Promise<ApplicationMutationOutcome<T>> {
       const key = mutationKey(request);
+      const retained = records.get(key);
+      if (retained && retained.fingerprint !== request.fingerprint) {
+        return payloadConflict(request);
+      }
       const pending = inFlight.get(key);
-      if (pending) return pending as Promise<ApplicationMutationOutcome<T>>;
+      if (pending) {
+        if (pending.fingerprint !== request.fingerprint) return payloadConflict(request);
+        return pending.execution as Promise<ApplicationMutationOutcome<T>>;
+      }
 
       // Defer execution by one microtask so the in-flight entry is installed
       // before either a new command or an acknowledged replay can settle.
       const execution = Promise.resolve().then(async (): Promise<ApplicationMutationOutcome<T>> => {
         const committed = records.get(key);
         if (committed) {
+          if (committed.fingerprint !== request.fingerprint) return payloadConflict(request);
           touch(key, committed);
           return resolvePersistence(request, committed);
         }
@@ -198,6 +218,7 @@ export function createDirectMutationGateway(
         // before crossing the fallible persistence boundary.
         reservedRecordSlots -= 1;
         const record: DirectMutationRecord = {
+          fingerprint: request.fingerprint,
           value,
           revision: ++currentRevision,
           persisted: false,
@@ -208,11 +229,15 @@ export function createDirectMutationGateway(
         return resolvePersistence(request, record);
       });
 
-      inFlight.set(key, execution as Promise<ApplicationMutationOutcome<unknown>>);
+      const active = {
+        fingerprint: request.fingerprint,
+        execution: execution as Promise<ApplicationMutationOutcome<unknown>>,
+      };
+      inFlight.set(key, active);
       try {
         return await execution;
       } finally {
-        if (inFlight.get(key) === execution) inFlight.delete(key);
+        if (inFlight.get(key) === active) inFlight.delete(key);
         trim();
       }
     },

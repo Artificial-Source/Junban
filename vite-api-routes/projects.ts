@@ -1,11 +1,11 @@
 import type { RouteRegistrar } from "./types.js";
-import { parseBody } from "./types.js";
+import { parseBody, requestUrl } from "./types.js";
 import { operationIdFromUrl } from "../src/application/operations.js";
 import { applicationOperationResponse } from "./operation-response.js";
 
 export const registerProjectRoutes: RouteRegistrar = (server, getServices) => {
   server.middlewares.use(async (req, res, next) => {
-    const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+    const url = requestUrl(req);
     if (url.pathname !== "/api/projects" && !/^\/api\/projects\/[^/]+$/.test(url.pathname)) {
       return next();
     }

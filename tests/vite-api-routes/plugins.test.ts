@@ -142,7 +142,10 @@ describe("vite plugin routes", () => {
     };
     const { request } = createHarness({ commandRegistry });
 
-    const response = await request("POST", "/api/plugins/commands/start-timer");
+    const response = await request(
+      "POST",
+      "/api/plugins/commands/start-timer?source=command-palette",
+    );
 
     expect(response).toEqual({ status: 200, json: { ok: true } });
     expect(commandRegistry.execute).toHaveBeenCalledWith("start-timer");
@@ -155,8 +158,27 @@ describe("vite plugin routes", () => {
 
     expect(response).toEqual({
       status: 404,
-      json: { error: 'Command "missing" not found' },
+      json: { error: 'Command "missing" not found', code: "NOT_FOUND" },
     });
+  });
+
+  it("decodes command IDs exactly once and rejects malformed percent escapes", async () => {
+    const commandRegistry = {
+      get: vi.fn((id: string) => (id === "timer%25literal" ? { id } : undefined)),
+      execute: vi.fn(),
+    };
+    const { request } = createHarness({ commandRegistry });
+
+    const encoded = await request("POST", "/api/plugins/commands/timer%2525literal");
+    expect(encoded).toEqual({ status: 200, json: { ok: true } });
+    expect(commandRegistry.execute).toHaveBeenCalledWith("timer%25literal");
+
+    const malformed = await request("POST", "/api/plugins/commands/timer%ZZ");
+    expect(malformed).toEqual({
+      status: 400,
+      json: { error: "Invalid URL encoding", code: "INVALID_URL_ENCODING" },
+    });
+    expect(commandRegistry.get).toHaveBeenCalledTimes(1);
   });
 
   it("masks plugin command callback failures", async () => {

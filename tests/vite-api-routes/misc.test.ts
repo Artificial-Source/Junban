@@ -97,11 +97,11 @@ describe("vite misc routes", () => {
     clearDiagnosticsForTests();
   });
 
-  it("keeps diagnostics off /api/health like the Hono route", async () => {
+  it("keeps diagnostics off /api/health and matches its parsed pathname with queries", async () => {
     recordDiagnostic("auth", "Rejected invalid token", undefined, "warn");
     const request = createHarness({});
 
-    const response = await request("GET", "/api/health");
+    const response = await request("GET", "/api/health?probe=ready");
 
     expect(response.status).toBe(200);
     expect(response.json).toEqual({ ok: true });

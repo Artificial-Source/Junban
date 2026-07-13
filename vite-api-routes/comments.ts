@@ -1,5 +1,5 @@
 import type { RouteRegistrar } from "./types.js";
-import { parseBody } from "./types.js";
+import { parseBody, requestPathname } from "./types.js";
 import { sendCanonicalError, useCanonicalAsyncRoutes } from "./operation-response.js";
 
 export const registerCommentRoutes: RouteRegistrar = (server, getServices) => {
@@ -7,7 +7,8 @@ export const registerCommentRoutes: RouteRegistrar = (server, getServices) => {
 
   // GET/POST /api/tasks/:id/comments, GET /api/tasks/:id/activity, PATCH/DELETE /api/comments/:id
   use(async (req, res, next) => {
-    const commentMatch = req.url?.match(/^\/api\/tasks\/([^/]+)\/comments$/);
+    const pathname = requestPathname(req);
+    const commentMatch = pathname.match(/^\/api\/tasks\/([^/]+)\/comments$/);
     if (commentMatch) {
       try {
         const taskId = decodeURIComponent(commentMatch[1]);
@@ -36,7 +37,7 @@ export const registerCommentRoutes: RouteRegistrar = (server, getServices) => {
     }
 
     // GET /api/tasks/:id/activity
-    const activityMatch = req.url?.match(/^\/api\/tasks\/([^/]+)\/activity$/);
+    const activityMatch = pathname.match(/^\/api\/tasks\/([^/]+)\/activity$/);
     if (activityMatch && req.method === "GET") {
       try {
         const taskId = decodeURIComponent(activityMatch[1]);
@@ -51,7 +52,7 @@ export const registerCommentRoutes: RouteRegistrar = (server, getServices) => {
     }
 
     // PATCH/DELETE /api/comments/:id
-    const singleCommentMatch = req.url?.match(/^\/api\/comments\/([^/]+)$/);
+    const singleCommentMatch = pathname.match(/^\/api\/comments\/([^/]+)$/);
     if (singleCommentMatch) {
       try {
         const commentId = decodeURIComponent(singleCommentMatch[1]);

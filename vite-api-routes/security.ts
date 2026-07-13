@@ -1,8 +1,9 @@
-import type { IncomingMessage, ServerResponse } from "node:http";
+import type { ServerResponse } from "node:http";
 import type { ViteDevServer } from "vite";
 import { isAllowedHostHeader } from "../src/config/api-exposure.js";
 import type { Env } from "../src/config/env.js";
 import { hasValidApiToken } from "../src/api/local-auth.js";
+import { requestPathname } from "./types.js";
 
 const REMOVED_LOCAL_SESSION_PATH = "/api/session-token";
 const CORS_ALLOW_METHODS = "GET,POST,PUT,PATCH,DELETE,OPTIONS";
@@ -20,15 +21,6 @@ function sendJson(
     res.setHeader(name, value);
   }
   res.end(JSON.stringify(body));
-}
-
-function getPathname(req: IncomingMessage): string {
-  const host = Array.isArray(req.headers.host) ? req.headers.host[0] : req.headers.host;
-  try {
-    return new URL(req.url ?? "/", `http://${host ?? "localhost"}`).pathname;
-  } catch {
-    return req.url?.split("?", 1)[0] ?? "/";
-  }
 }
 
 function isApiPath(pathname: string): boolean {
@@ -51,7 +43,7 @@ export function registerApiSecurityMiddleware(
   const allowedOrigins = configuredOrigins(env.API_ALLOWED_ORIGINS);
 
   server.middlewares.use((req, res, next) => {
-    const pathname = getPathname(req);
+    const pathname = requestPathname(req);
     if (!isApiPath(pathname)) return next();
 
     const host = Array.isArray(req.headers.host) ? req.headers.host[0] : req.headers.host;

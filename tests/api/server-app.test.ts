@@ -75,7 +75,7 @@ describe("server application composition", () => {
     expect(process.listenerCount("unhandledRejection")).toBe(before.unhandledRejection);
 
     for (const application of [first, second]) {
-      const health = await application.app.request("http://localhost/api/health", {
+      const health = await application.app.request("http://localhost/api/health?probe=ready", {
         headers: { Host: "localhost" },
       });
       expect(health.status).toBe(200);
@@ -138,6 +138,20 @@ describe("server application composition", () => {
     });
     expect(oversizedDefault.status).toBe(413);
     await expect(oversizedDefault.json()).resolves.toEqual({
+      error: "Request body too large",
+      code: "PAYLOAD_TOO_LARGE",
+    });
+
+    const oversizedAi = await app.request("http://localhost/api/ai/chat", {
+      method: "POST",
+      headers: {
+        ...authenticatedHeaders,
+        "Content-Length": String(10 * 1024 * 1024 + 1),
+      },
+      body: "{}",
+    });
+    expect(oversizedAi.status).toBe(413);
+    await expect(oversizedAi.json()).resolves.toEqual({
       error: "Request body too large",
       code: "PAYLOAD_TOO_LARGE",
     });
@@ -226,6 +240,10 @@ describe("server application composition", () => {
         },
       });
       expect(reservedApi.status).toBe(404);
+      await expect(reservedApi.json()).resolves.toEqual({
+        error: "Not found",
+        code: "NOT_FOUND",
+      });
     } finally {
       await fs.rm(frontendRoot, { force: true, recursive: true });
     }

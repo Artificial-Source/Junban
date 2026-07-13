@@ -1,6 +1,7 @@
 import { Readable } from "node:stream";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { registerAIRoutes } from "../../vite-api-routes/ai.js";
+import { DEFAULT_JSON_BODY_LIMIT_BYTES } from "../../vite-api-routes/types.js";
 import { ValidationError } from "../../src/core/errors.js";
 
 const modelDiscoveryMocks = vi.hoisted(() => ({
@@ -143,6 +144,16 @@ describe("vite AI routes", () => {
     expect(svc.storage.setAppSetting).not.toHaveBeenCalled();
   });
 
+  it("matches AI routes by parsed pathname when a query is present", async () => {
+    const { request, svc } = createHarness();
+
+    const response = await request("GET", "/api/ai/config?refresh=true");
+
+    expect(response.status).toBe(200);
+    expect(response.json).toEqual({ provider: null, model: null, baseUrl: null, hasApiKey: false });
+    expect(svc.aiConfigurationService.read).toHaveBeenCalledOnce();
+  });
+
   it("returns 400 for malformed config JSON", async () => {
     const { request } = createHarness();
 
@@ -162,6 +173,18 @@ describe("vite AI routes", () => {
     expect(response.status).toBe(200);
     expect(response.json).toEqual([{ role: "user", content: "restored:session-1" }]);
     expect(svc.aiChatService.switch).toHaveBeenCalledWith("session-1");
+  });
+
+  it("returns the canonical oversized-body envelope", async () => {
+    const { request } = createHarness();
+    const oversized = `{"message":"${"x".repeat(DEFAULT_JSON_BODY_LIMIT_BYTES)}"}`;
+
+    const response = await request("POST", "/api/ai/chat", oversized, true);
+
+    expect(response).toEqual({
+      status: 413,
+      json: { error: "Request body too large", code: "PAYLOAD_TOO_LARGE" },
+    });
   });
 
   it("validates AI chat bodies like Hono", async () => {

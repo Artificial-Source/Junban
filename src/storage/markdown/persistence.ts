@@ -5,7 +5,11 @@ import { parseTaskFile } from "../markdown-utils.js";
 import { StorageError } from "../../core/errors.js";
 import { isSafeIdSegment } from "../../utils/safe-id.js";
 import { safeMetadataPath } from "./path-safety.js";
-import { ensureMarkdownDirectory, writeMarkdownFile } from "./private-persistence.js";
+import {
+  deleteMarkdownFile,
+  ensureMarkdownDirectory,
+  writeMarkdownFile,
+} from "./private-persistence.js";
 import type {
   TagRow,
   ProjectRow,
@@ -111,7 +115,7 @@ export function persistTaskMeta(idx: MarkdownIndexes, taskId: string): void {
 
   if (comments.length === 0 && activities.length === 0) {
     try {
-      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      deleteMarkdownFile(idx, filePath);
     } catch (err) {
       throw new StorageError(`delete ${filePath}`, err instanceof Error ? err : undefined);
     }

@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
 import { slugify } from "../markdown-utils.js";
@@ -7,7 +6,12 @@ import type { ProjectRow, MutationResult, MarkdownIndexes } from "./types.js";
 import { OK, NOOP } from "./types.js";
 import { deleteSection } from "./metadata-ops.js";
 import { updateTask } from "./task-ops.js";
-import { ensureMarkdownDirectory, writeMarkdownFile } from "./private-persistence.js";
+import {
+  deleteMarkdownDirectory,
+  deleteMarkdownFile,
+  ensureMarkdownDirectory,
+  writeMarkdownFile,
+} from "./private-persistence.js";
 
 export function listProjects(idx: MarkdownIndexes): ProjectRow[] {
   return Array.from(idx.projectIndex.values()).map((e) => e.row);
@@ -133,10 +137,15 @@ export function deleteProject(idx: MarkdownIndexes, id: string): MutationResult 
     }
   }
 
-  // Remove project directory
+  // Remove only Junban-owned project metadata. Unknown attachments (including
+  // nested .git state) are deliberately left in place and never journaled.
   try {
-    if (fs.existsSync(entry.dirPath)) {
-      fs.rmSync(entry.dirPath, { recursive: true, force: true });
+    deleteMarkdownFile(idx, path.join(entry.dirPath, "_project.yaml"));
+    try {
+      deleteMarkdownDirectory(idx, entry.dirPath);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOTEMPTY" && code !== "EEXIST") throw error;
     }
   } catch (err) {
     throw new StorageError(

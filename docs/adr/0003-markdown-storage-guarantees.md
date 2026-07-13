@@ -25,17 +25,19 @@ semantics at the service boundary.
 Private Markdown recovery is authorized only by transaction state under the effective
 user's private application-state directory. The state directory, per-vault directory,
 random transaction directory, regular-file marker, marker schema, ownership, and POSIX
-`0700`/`0600` modes must all match before recovery can move the live vault. Markers bind a
-cryptographically random transaction and promotion identity to the resolved vault path.
-Restore trees are prepared beside the vault for same-filesystem promotion, but their exact
-unguessable names come only from the private marker and they must pass ownership, type, and
-mode checks. If promotion fails after the live vault is moved aside, recovery first renames
-the original live tree back.
+`0700`/`0600` modes must all match before recovery can touch the live vault. Markers bind a
+cryptographically random transaction identity to the resolved vault path. Version-2
+transactions journal each vault-relative path lazily before its first mutation: original
+bytes or symlink target, object type, owner/group/mode/timestamps, and containing-directory
+metadata. An entry becomes replayable only when its payload and record are synced and an
+atomic hash-bound ready record is synced. Marker removal plus directory sync is the commit
+point; otherwise ready entries replay in reverse. Version-1 authenticated tree snapshots
+remain recoverable only for upgrade compatibility.
 
 Legacy sibling `.transaction-*`, `.rollback-*`, `.restore-*`, and `.failed-*` names have no
 recovery authority and are neither scanned nor deleted. In shared-vault mode
 (`JUNBAN_MARKDOWN_PRIVATE=false`), a transaction first acquires one fixed per-vault
-exclusive sibling lock before metadata capture, then publishes an unguessable sibling
+exclusive sibling lock before journal setup, then publishes an unguessable sibling
 notice for cross-account crash detection. Overlapping Junban writers fail before their
 callbacks, and the lock is released last only after commit or rollback is verified. A
 crash, rollback failure, or ambiguous cleanup retains the lock/notice as a
@@ -52,6 +54,9 @@ operator can preserve and reconcile the shared live tree manually.
 - Private and Markdown file replacement is copy-on-write at the file boundary: a complete,
   metadata-adjusted, synced sibling is atomically renamed over the live path, so failures
   before publication never truncate existing content.
+- Transaction recovery work scales with touched Junban paths, not vault size. Unknown
+  attachments and `.git` objects are neither journaled nor deleted; project deletion leaves
+  a non-empty former project directory in place after removing Junban-owned metadata.
 - Invalid duplicate IDs or dangling references are rejected during load/import rather than
   silently repaired.
 - Old sibling recovery artifacts may remain after an upgrade; operators should inspect and

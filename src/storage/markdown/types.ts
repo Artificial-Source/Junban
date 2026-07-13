@@ -1,3 +1,4 @@
+import type { MarkdownTransaction } from "./recovery.js";
 import type {
   TaskRow,
   ProjectRow,
@@ -51,6 +52,8 @@ export interface ProjectEntry {
 export interface MarkdownIndexes {
   basePath: string;
   privateFiles: boolean;
+  /** Active only while the outer reentrant Markdown write coordinator owns the vault lock. */
+  transaction?: MarkdownTransaction;
   taskIndex: Map<string, TaskEntry>;
   projectIndex: Map<string, ProjectEntry>;
   tagIndex: Map<string, TagRow>;

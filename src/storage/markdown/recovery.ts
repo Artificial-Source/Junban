@@ -18,14 +18,22 @@ const TRANSACTION_PREFIX = "transaction-";
 const TRANSACTION_ID_PATTERN = /^[a-f0-9]{64}$/;
 const MARKER_FILE = "marker.json";
 const BACKUP_DIRECTORY = "backup";
-const RECOVERY_VERSION = 1;
+const JOURNAL_DIRECTORY = "entries";
+const LEGACY_RECOVERY_VERSION = 1;
+const RECOVERY_VERSION = 2;
 const PRIVATE_WRITE_LOCK_FILE = "write.lock";
+const JOURNAL_RECORD_PATTERN = /^(\d{8})\.json$/;
+const JOURNAL_BLOB_PATTERN = /^(\d{8})\.bin$/;
+const JOURNAL_READY_PATTERN = /^(\d{8})\.ready$/;
+const JOURNAL_READY_TEMP_PATTERN = /^\.(\d{8})\.ready\.junban-tmp-[a-f0-9]{64}$/;
 const IS_POSIX = process.platform !== "win32";
 const NO_FOLLOW = IS_POSIX ? (fs.constants.O_NOFOLLOW ?? 0) : 0;
 const DIRECTORY_ONLY = IS_POSIX ? (fs.constants.O_DIRECTORY ?? 0) : 0;
 
+type RecoveryVersion = typeof LEGACY_RECOVERY_VERSION | typeof RECOVERY_VERSION;
+
 type TransactionMarker = {
-  version: typeof RECOVERY_VERSION;
+  version: RecoveryVersion;
   transactionId: string;
   promotionId: string;
   basePath: string;
@@ -35,7 +43,7 @@ type TransactionMarker = {
 type PathIdentity = { dev: number; ino: number };
 
 type PrivateWriteLockMarker = {
-  version: typeof RECOVERY_VERSION;
+  version: RecoveryVersion;
   lockId: string;
   basePath: string;
   pid: number;
@@ -54,11 +62,33 @@ type SharedPathMetadata = {
   mtime: Date;
 };
 
+type JournalEntry = {
+  version: typeof RECOVERY_VERSION;
+  sequence: number;
+  relativePath: string;
+  originalType: "missing" | "directory" | "file" | "symlink";
+  mode?: number;
+  uid?: number;
+  gid?: number;
+  atimeMs?: number;
+  mtimeMs?: number;
+  size?: number;
+  sha256?: string;
+  linkTarget?: string;
+};
+
+export type MarkdownTransactionMetrics = {
+  entries: number;
+  payloadBytes: number;
+  stateBytes: number;
+};
+
 export type MarkdownTransaction = {
   marker: TransactionMarker;
   transactionPath: string;
   markerPath: string;
   backupPath: string;
+  journalPath: string;
   restorePath: string;
   failedPath: string;
   sharedNoticePath: string;
@@ -74,6 +104,9 @@ export type MarkdownTransaction = {
   privateLockId?: string;
   restoreIdentity?: PathIdentity;
   failedIdentity?: PathIdentity;
+  journaledPaths: Set<string>;
+  journalEntries: number;
+  journalPayloadBytes: number;
 };
 
 function stateHomePath(): string {
@@ -282,7 +315,7 @@ function parsePrivateWriteLock(basePath: string): {
   const exactKeys = ["basePath", "lockId", "pid", "version"];
   if (
     Object.keys(value).sort().join("\0") !== exactKeys.join("\0") ||
-    value.version !== RECOVERY_VERSION ||
+    (value.version !== LEGACY_RECOVERY_VERSION && value.version !== RECOVERY_VERSION) ||
     typeof value.lockId !== "string" ||
     !TRANSACTION_ID_PATTERN.test(value.lockId) ||
     typeof value.basePath !== "string" ||
@@ -418,86 +451,6 @@ function assertStorageParent(basePath: string, privateFiles: boolean): void {
   }
 }
 
-function captureSharedTreeMetadata(basePath: string): SharedPathMetadata[] {
-  if (!IS_POSIX) {
-    throw new StorageError(
-      `shared Markdown transactions are unavailable on Windows because inherited ACLs cannot be reproduced safely: ${basePath}`,
-    );
-  }
-
-  const effectiveUid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
-  const effectiveGid = typeof process.getegid === "function" ? process.getegid() : undefined;
-  const allowedGroups = new Set([
-    ...(typeof process.getgroups === "function" ? process.getgroups() : []),
-    ...(effectiveGid === undefined ? [] : [effectiveGid]),
-  ]);
-  const metadata: SharedPathMetadata[] = [];
-
-  const visit = (targetPath: string, relativePath: string): void => {
-    assertTrustedPathSync(targetPath, { requireTrustedParents: false });
-    const stats = fs.lstatSync(targetPath);
-    let type: SharedPathMetadata["type"];
-    let linkTarget: string | undefined;
-    if (stats.isSymbolicLink()) {
-      type = "symlink";
-      linkTarget = fs.readlinkSync(targetPath);
-    } else if (stats.isDirectory()) {
-      type = "directory";
-    } else if (stats.isFile()) {
-      type = "file";
-    } else {
-      throw new StorageError(`refuse unsupported shared Markdown object ${targetPath}`);
-    }
-
-    if (effectiveUid !== undefined && effectiveUid !== 0 && stats.uid !== effectiveUid) {
-      throw new StorageError(
-        `shared Markdown transaction cannot preserve ownership not held by the effective user for ${targetPath}`,
-      );
-    }
-    if (effectiveUid !== 0 && !allowedGroups.has(stats.gid)) {
-      throw new StorageError(
-        `shared Markdown transaction cannot preserve group ${stats.gid} for ${targetPath}`,
-      );
-    }
-
-    if (type !== "symlink") {
-      let descriptor: number | undefined;
-      try {
-        descriptor = fs.openSync(
-          targetPath,
-          fs.constants.O_RDONLY | (type === "directory" ? DIRECTORY_ONLY : 0) | NO_FOLLOW,
-        );
-        const opened = fs.fstatSync(descriptor);
-        if (opened.dev !== stats.dev || opened.ino !== stats.ino) {
-          throw new StorageError(`shared Markdown object changed while opening ${targetPath}`);
-        }
-      } finally {
-        if (descriptor !== undefined) fs.closeSync(descriptor);
-      }
-    }
-
-    metadata.push({
-      relativePath,
-      type,
-      mode: stats.mode & 0o7777,
-      uid: stats.uid,
-      gid: stats.gid,
-      linkTarget,
-      atime: stats.atime,
-      mtime: stats.mtime,
-    });
-
-    if (type === "directory") {
-      for (const entry of fs.readdirSync(targetPath).sort()) {
-        visit(path.join(targetPath, entry), path.join(relativePath, entry));
-      }
-    }
-  };
-
-  visit(basePath, ".");
-  return metadata;
-}
-
 function applySharedTreeMetadata(
   rootPath: string,
   metadata: SharedPathMetadata[],
@@ -602,6 +555,10 @@ function transactionFromMarker(
     transactionPath,
     markerPath: path.join(transactionPath, MARKER_FILE),
     backupPath: path.join(transactionPath, BACKUP_DIRECTORY),
+    journalPath: path.join(transactionPath, JOURNAL_DIRECTORY),
+    journaledPaths: new Set(),
+    journalEntries: 0,
+    journalPayloadBytes: 0,
     ...localPaths,
     ...runtimeMetadata,
   };
@@ -630,7 +587,7 @@ function parseMarker(transactionPath: string, expectedBasePath: string): Transac
     throw new StorageError(`refuse invalid Markdown recovery marker fields ${markerPath}`);
   }
   if (
-    value.version !== RECOVERY_VERSION ||
+    (value.version !== LEGACY_RECOVERY_VERSION && value.version !== RECOVERY_VERSION) ||
     typeof value.transactionId !== "string" ||
     !TRANSACTION_ID_PATTERN.test(value.transactionId) ||
     typeof value.promotionId !== "string" ||
@@ -649,16 +606,575 @@ function parseMarker(transactionPath: string, expectedBasePath: string): Transac
 }
 
 function assertExactTransactionContents(transaction: MarkdownTransaction): void {
-  const expected = transaction.marker.hadBasePath ? [BACKUP_DIRECTORY, MARKER_FILE] : [MARKER_FILE];
+  const expected =
+    transaction.marker.version === LEGACY_RECOVERY_VERSION
+      ? transaction.marker.hadBasePath
+        ? [BACKUP_DIRECTORY, MARKER_FILE]
+        : [MARKER_FILE]
+      : [JOURNAL_DIRECTORY, MARKER_FILE];
   const actual = fs.readdirSync(transaction.transactionPath).sort();
   if (actual.join("\0") !== expected.sort().join("\0")) {
     throw new StorageError(
       `refuse unexpected Markdown recovery transaction contents ${transaction.transactionPath}`,
     );
   }
-  if (transaction.marker.hadBasePath) {
+  if (transaction.marker.version === LEGACY_RECOVERY_VERSION && transaction.marker.hadBasePath) {
     assertPrivateDirectory(transaction.backupPath);
   }
+  if (transaction.marker.version === RECOVERY_VERSION) {
+    assertPrivateDirectory(transaction.journalPath);
+  }
+}
+
+function syncDirectory(directoryPath: string): void {
+  let descriptor: number | undefined;
+  try {
+    descriptor = fs.openSync(directoryPath, fs.constants.O_RDONLY | DIRECTORY_ONLY | NO_FOLLOW);
+    try {
+      fs.fsyncSync(descriptor);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "EINVAL" && code !== "ENOTSUP" && code !== "ENOSYS" && code !== "EBADF") {
+        throw error;
+      }
+    }
+  } finally {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
+  }
+}
+
+function writeExclusiveBytes(targetPath: string, content: Buffer): void {
+  assertTrustedPathSync(targetPath);
+  let descriptor: number | undefined;
+  try {
+    descriptor = fs.openSync(
+      targetPath,
+      fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | NO_FOLLOW,
+      PRIVATE_FILE_MODE,
+    );
+    const opened = fs.fstatSync(descriptor);
+    if (!opened.isFile()) throw new StorageError(`refuse non-file journal payload ${targetPath}`);
+    if (IS_POSIX) fs.fchmodSync(descriptor, PRIVATE_FILE_MODE);
+    fs.writeFileSync(descriptor, content);
+    fs.fsyncSync(descriptor);
+    const current = fs.lstatSync(targetPath);
+    if (
+      !current.isFile() ||
+      current.isSymbolicLink() ||
+      current.dev !== opened.dev ||
+      current.ino !== opened.ino
+    ) {
+      throw new StorageError(`journal payload changed while creating ${targetPath}`);
+    }
+  } finally {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
+  }
+}
+
+function journalRelativePath(basePath: string, targetPath: string): string {
+  const resolvedBasePath = path.resolve(basePath);
+  const resolvedTargetPath = path.resolve(targetPath);
+  const relative = path.relative(resolvedBasePath, resolvedTargetPath);
+  if (relative === "") return ".";
+  if (path.isAbsolute(relative) || relative === ".." || relative.startsWith(`..${path.sep}`)) {
+    throw new StorageError(`refuse to journal path outside Markdown vault ${resolvedTargetPath}`);
+  }
+  return relative.split(path.sep).join("/");
+}
+
+function journalTargetPath(basePath: string, relativePath: string): string {
+  if (relativePath === ".") return path.resolve(basePath);
+  if (
+    !relativePath ||
+    relativePath.includes("\\") ||
+    relativePath.startsWith("/") ||
+    relativePath
+      .split("/")
+      .some((component) => !component || component === "." || component === "..")
+  ) {
+    throw new StorageError(`refuse invalid Markdown journal path ${relativePath}`);
+  }
+  const targetPath = path.resolve(basePath, ...relativePath.split("/"));
+  if (journalRelativePath(basePath, targetPath) !== relativePath) {
+    throw new StorageError(`refuse mismatched Markdown journal path ${relativePath}`);
+  }
+  return targetPath;
+}
+
+function assertRestorableOwnership(targetPath: string, stats: fs.Stats): void {
+  if (!IS_POSIX || typeof process.geteuid !== "function" || process.geteuid() === 0) return;
+  const effectiveUid = process.geteuid();
+  const effectiveGid = typeof process.getegid === "function" ? process.getegid() : undefined;
+  const allowedGroups = new Set([
+    ...(typeof process.getgroups === "function" ? process.getgroups() : []),
+    ...(effectiveGid === undefined ? [] : [effectiveGid]),
+  ]);
+  if (stats.uid !== effectiveUid) {
+    throw new StorageError(
+      `Markdown transaction cannot preserve ownership not held by the effective user for ${targetPath}`,
+    );
+  }
+  if (!allowedGroups.has(stats.gid)) {
+    throw new StorageError(
+      `Markdown transaction cannot preserve group ${stats.gid} for ${targetPath}`,
+    );
+  }
+}
+
+function readStableFile(targetPath: string, pathStats: fs.Stats): Buffer {
+  let descriptor: number | undefined;
+  try {
+    descriptor = fs.openSync(targetPath, fs.constants.O_RDONLY | NO_FOLLOW);
+    const opened = fs.fstatSync(descriptor);
+    if (
+      !opened.isFile() ||
+      opened.dev !== pathStats.dev ||
+      opened.ino !== pathStats.ino ||
+      opened.size !== pathStats.size
+    ) {
+      throw new StorageError(`Markdown journal source changed while opening ${targetPath}`);
+    }
+    const content = fs.readFileSync(descriptor);
+    const after = fs.fstatSync(descriptor);
+    const current = fs.lstatSync(targetPath);
+    if (
+      after.dev !== opened.dev ||
+      after.ino !== opened.ino ||
+      after.size !== opened.size ||
+      after.mtimeMs !== opened.mtimeMs ||
+      after.ctimeMs !== opened.ctimeMs ||
+      current.isSymbolicLink() ||
+      !current.isFile() ||
+      current.dev !== opened.dev ||
+      current.ino !== opened.ino
+    ) {
+      throw new StorageError(`Markdown journal source changed while reading ${targetPath}`);
+    }
+    return content;
+  } finally {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
+  }
+}
+
+/**
+ * Durably records one vault path before its first mutation in the active outer
+ * transaction. A ready file is published only after the optional payload and
+ * record are synced; mutations may start only after that ready file and the
+ * journal directory are durable.
+ */
+export function journalMarkdownPath(
+  transaction: MarkdownTransaction | undefined,
+  targetPath: string,
+): void {
+  if (!transaction) return;
+  if (transaction.marker.version !== RECOVERY_VERSION) {
+    throw new StorageError(`cannot append to legacy Markdown recovery transaction`);
+  }
+  const relativePath = journalRelativePath(transaction.marker.basePath, targetPath);
+  if (transaction.journaledPaths.has(relativePath)) return;
+
+  assertPrivateDirectory(transaction.transactionPath);
+  assertPrivateDirectory(transaction.journalPath);
+  assertTrustedPathSync(path.resolve(targetPath), {
+    requireTrustedParents: transaction.privateLockId !== undefined,
+  });
+
+  const sequence = transaction.journalEntries;
+  const stem = String(sequence).padStart(8, "0");
+  const recordPath = path.join(transaction.journalPath, `${stem}.json`);
+  const blobPath = path.join(transaction.journalPath, `${stem}.bin`);
+  const readyPath = path.join(transaction.journalPath, `${stem}.ready`);
+  const stats = statsIfPresent(path.resolve(targetPath));
+  let entry: JournalEntry;
+  let payload: Buffer | undefined;
+
+  if (!stats) {
+    entry = { version: RECOVERY_VERSION, sequence, relativePath, originalType: "missing" };
+  } else {
+    assertRestorableOwnership(targetPath, stats);
+    const metadata = {
+      mode: stats.mode & 0o7777,
+      uid: stats.uid,
+      gid: stats.gid,
+      atimeMs: stats.atimeMs,
+      mtimeMs: stats.mtimeMs,
+    };
+    if (stats.isSymbolicLink()) {
+      entry = {
+        version: RECOVERY_VERSION,
+        sequence,
+        relativePath,
+        originalType: "symlink",
+        ...metadata,
+        linkTarget: fs.readlinkSync(targetPath),
+      };
+    } else if (stats.isDirectory()) {
+      entry = {
+        version: RECOVERY_VERSION,
+        sequence,
+        relativePath,
+        originalType: "directory",
+        ...metadata,
+      };
+    } else if (stats.isFile()) {
+      payload = readStableFile(targetPath, stats);
+      entry = {
+        version: RECOVERY_VERSION,
+        sequence,
+        relativePath,
+        originalType: "file",
+        ...metadata,
+        size: payload.byteLength,
+        sha256: createHash("sha256").update(payload).digest("hex"),
+      };
+    } else {
+      throw new StorageError(`refuse unsupported Markdown journal object ${targetPath}`);
+    }
+  }
+
+  if (stats) {
+    const current = fs.lstatSync(targetPath);
+    if (
+      current.dev !== stats.dev ||
+      current.ino !== stats.ino ||
+      current.mode !== stats.mode ||
+      (stats.isSymbolicLink() && fs.readlinkSync(targetPath) !== entry.linkTarget)
+    ) {
+      throw new StorageError(`Markdown journal source changed while capturing ${targetPath}`);
+    }
+  }
+
+  if (payload) writeExclusiveBytes(blobPath, payload);
+  const record = Buffer.from(JSON.stringify(entry), "utf-8");
+  writeExclusiveBytes(recordPath, record);
+  const ready = JSON.stringify({
+    version: RECOVERY_VERSION,
+    sequence,
+    recordSha256: createHash("sha256").update(record).digest("hex"),
+  });
+  writePrivateFileSync(readyPath, ready, { encoding: "utf-8" });
+  syncDirectory(transaction.journalPath);
+
+  transaction.journaledPaths.add(relativePath);
+  transaction.journalEntries += 1;
+  transaction.journalPayloadBytes += payload?.byteLength ?? 0;
+}
+
+function exactKeys(value: Record<string, unknown>, keys: string[]): boolean {
+  return Object.keys(value).sort().join("\0") === [...keys].sort().join("\0");
+}
+
+function parseJournalEntry(transaction: MarkdownTransaction, sequence: number): JournalEntry {
+  const stem = String(sequence).padStart(8, "0");
+  const recordPath = path.join(transaction.journalPath, `${stem}.json`);
+  const readyPath = path.join(transaction.journalPath, `${stem}.ready`);
+  assertPrivateFile(recordPath);
+  assertPrivateFile(readyPath);
+  const record = fs.readFileSync(recordPath);
+  let readyValue: unknown;
+  let entryValue: unknown;
+  try {
+    readyValue = JSON.parse(fs.readFileSync(readyPath, "utf-8"));
+    entryValue = JSON.parse(record.toString("utf-8"));
+  } catch (error) {
+    throw new StorageError(
+      `read Markdown journal entry ${stem}`,
+      error instanceof Error ? error : undefined,
+    );
+  }
+  if (!readyValue || typeof readyValue !== "object" || Array.isArray(readyValue)) {
+    throw new StorageError(`refuse invalid Markdown journal readiness record ${readyPath}`);
+  }
+  const ready = readyValue as Record<string, unknown>;
+  if (
+    !exactKeys(ready, ["recordSha256", "sequence", "version"]) ||
+    ready.version !== RECOVERY_VERSION ||
+    ready.sequence !== sequence ||
+    ready.recordSha256 !== createHash("sha256").update(record).digest("hex")
+  ) {
+    throw new StorageError(`refuse invalid Markdown journal readiness values ${readyPath}`);
+  }
+  if (!entryValue || typeof entryValue !== "object" || Array.isArray(entryValue)) {
+    throw new StorageError(`refuse invalid Markdown journal record ${recordPath}`);
+  }
+  const value = entryValue as Record<string, unknown>;
+  const originalType = value.originalType;
+  const common = ["originalType", "relativePath", "sequence", "version"];
+  const metadata = ["atimeMs", "gid", "mode", "mtimeMs", "uid"];
+  const expected =
+    originalType === "missing"
+      ? common
+      : originalType === "file"
+        ? [...common, ...metadata, "sha256", "size"]
+        : originalType === "symlink"
+          ? [...common, ...metadata, "linkTarget"]
+          : originalType === "directory"
+            ? [...common, ...metadata]
+            : [];
+  if (
+    expected.length === 0 ||
+    !exactKeys(value, expected) ||
+    value.version !== RECOVERY_VERSION ||
+    value.sequence !== sequence ||
+    typeof value.relativePath !== "string"
+  ) {
+    throw new StorageError(`refuse invalid Markdown journal values ${recordPath}`);
+  }
+  journalTargetPath(transaction.marker.basePath, value.relativePath);
+  if (originalType !== "missing") {
+    for (const key of metadata) {
+      if (typeof value[key] !== "number" || !Number.isFinite(value[key])) {
+        throw new StorageError(`refuse invalid Markdown journal metadata ${recordPath}`);
+      }
+    }
+  }
+  if (
+    (originalType === "file" &&
+      (typeof value.size !== "number" ||
+        !Number.isSafeInteger(value.size) ||
+        value.size < 0 ||
+        typeof value.sha256 !== "string" ||
+        !TRANSACTION_ID_PATTERN.test(value.sha256))) ||
+    (originalType === "symlink" && typeof value.linkTarget !== "string")
+  ) {
+    throw new StorageError(`refuse invalid Markdown journal payload metadata ${recordPath}`);
+  }
+  return value as JournalEntry;
+}
+
+function readyJournalSequences(transaction: MarkdownTransaction): number[] {
+  const entries = fs.readdirSync(transaction.journalPath).sort();
+  const readySequences = entries
+    .map((entry) => JOURNAL_READY_PATTERN.exec(entry))
+    .filter((match): match is RegExpExecArray => Boolean(match))
+    .map((match) => Number(match[1]));
+  const readySet = new Set(readySequences);
+  for (let sequence = 0; sequence < readySequences.length; sequence += 1) {
+    if (!readySet.has(sequence)) {
+      throw new StorageError(`refuse non-contiguous Markdown journal entries`);
+    }
+  }
+  const maximumReady = readySequences.at(-1) ?? -1;
+  for (const entry of entries) {
+    const match =
+      JOURNAL_RECORD_PATTERN.exec(entry) ??
+      JOURNAL_BLOB_PATTERN.exec(entry) ??
+      JOURNAL_READY_PATTERN.exec(entry) ??
+      JOURNAL_READY_TEMP_PATTERN.exec(entry);
+    if (!match) throw new StorageError(`refuse unexpected Markdown journal state ${entry}`);
+    const sequence = Number(match[1]);
+    // A crash before the ready publication can leave only the next record/blob.
+    if (sequence > maximumReady + 1) {
+      throw new StorageError(`refuse ambiguous Markdown journal sequence ${entry}`);
+    }
+  }
+  return readySequences;
+}
+
+function removeJournalTarget(targetPath: string, privateFiles: boolean): void {
+  assertTrustedPathSync(targetPath, { requireTrustedParents: privateFiles });
+  const stats = statsIfPresent(targetPath);
+  if (!stats) return;
+  if (stats.isDirectory() && !stats.isSymbolicLink()) {
+    fs.rmdirSync(targetPath);
+  } else {
+    fs.unlinkSync(targetPath);
+  }
+}
+
+function applyJournalMetadata(targetPath: string, entry: JournalEntry): void {
+  if (entry.originalType === "missing") return;
+  const stats = fs.lstatSync(targetPath);
+  if (!IS_POSIX) {
+    if (entry.originalType === "symlink" && fs.readlinkSync(targetPath) !== entry.linkTarget) {
+      throw new StorageError(`could not preserve Markdown journal symlink ${targetPath}`);
+    }
+    return;
+  }
+  if (entry.originalType === "symlink") {
+    if (stats.uid !== entry.uid || stats.gid !== entry.gid) {
+      fs.lchownSync(targetPath, entry.uid!, entry.gid!);
+    }
+    fs.lutimesSync(targetPath, entry.atimeMs! / 1000, entry.mtimeMs! / 1000);
+    const restored = fs.lstatSync(targetPath);
+    if (
+      !restored.isSymbolicLink() ||
+      restored.uid !== entry.uid ||
+      restored.gid !== entry.gid ||
+      (restored.mode & 0o7777) !== entry.mode ||
+      fs.readlinkSync(targetPath) !== entry.linkTarget
+    ) {
+      throw new StorageError(`could not preserve Markdown journal metadata ${targetPath}`);
+    }
+    return;
+  }
+  let descriptor: number | undefined;
+  try {
+    descriptor = fs.openSync(
+      targetPath,
+      fs.constants.O_RDONLY | (entry.originalType === "directory" ? DIRECTORY_ONLY : 0) | NO_FOLLOW,
+    );
+    if (stats.uid !== entry.uid || stats.gid !== entry.gid) {
+      fs.fchownSync(descriptor, entry.uid!, entry.gid!);
+    }
+    fs.fchmodSync(descriptor, entry.mode!);
+    fs.futimesSync(descriptor, entry.atimeMs! / 1000, entry.mtimeMs! / 1000);
+  } finally {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
+  }
+
+  const restored = fs.lstatSync(targetPath);
+  const typeMatches =
+    (entry.originalType === "directory" && restored.isDirectory() && !restored.isSymbolicLink()) ||
+    (entry.originalType === "file" && restored.isFile() && !restored.isSymbolicLink());
+  if (
+    !typeMatches ||
+    restored.uid !== entry.uid ||
+    restored.gid !== entry.gid ||
+    (restored.mode & 0o7777) !== entry.mode
+  ) {
+    throw new StorageError(`could not preserve Markdown journal metadata ${targetPath}`);
+  }
+}
+
+function restoreJournalFile(
+  transaction: MarkdownTransaction,
+  entry: JournalEntry,
+  targetPath: string,
+  payload: Buffer,
+  privateFiles: boolean,
+): void {
+  const restorePath = path.join(
+    path.dirname(targetPath),
+    `.${path.basename(targetPath)}.junban-recovery-${transaction.marker.transactionId}-${String(
+      entry.sequence,
+    ).padStart(8, "0")}`,
+  );
+  assertTrustedPathSync(restorePath, { requireTrustedParents: privateFiles });
+  const staleRestore = statsIfPresent(restorePath);
+  if (staleRestore) {
+    if (staleRestore.isDirectory() && !staleRestore.isSymbolicLink()) {
+      throw new StorageError(`refuse directory at Markdown journal restore path ${restorePath}`);
+    }
+    fs.unlinkSync(restorePath);
+  }
+
+  let descriptor: number | undefined;
+  let opened: fs.Stats | undefined;
+  try {
+    descriptor = fs.openSync(
+      restorePath,
+      fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | NO_FOLLOW,
+      PRIVATE_FILE_MODE,
+    );
+    opened = fs.fstatSync(descriptor);
+    if (!opened.isFile()) {
+      throw new StorageError(`refuse non-file Markdown journal restore ${restorePath}`);
+    }
+    fs.writeFileSync(descriptor, payload);
+    if (IS_POSIX) {
+      if (opened.uid !== entry.uid || opened.gid !== entry.gid) {
+        fs.fchownSync(descriptor, entry.uid!, entry.gid!);
+      }
+      fs.fchmodSync(descriptor, entry.mode!);
+      fs.futimesSync(descriptor, entry.atimeMs! / 1000, entry.mtimeMs! / 1000);
+    }
+    fs.fsyncSync(descriptor);
+  } finally {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
+  }
+  const prepared = fs.lstatSync(restorePath);
+  if (
+    !opened ||
+    prepared.isSymbolicLink() ||
+    !prepared.isFile() ||
+    prepared.dev !== opened.dev ||
+    prepared.ino !== opened.ino
+  ) {
+    throw new StorageError(`Markdown journal restore changed before publication ${restorePath}`);
+  }
+  fs.renameSync(restorePath, targetPath);
+  syncDirectory(path.dirname(targetPath));
+  applyJournalMetadata(targetPath, entry);
+}
+
+function replayJournal(transaction: MarkdownTransaction, privateFiles: boolean): void {
+  assertExactTransactionContents(transaction);
+  const sequences = readyJournalSequences(transaction);
+  const entries = sequences.map((sequence) => parseJournalEntry(transaction, sequence));
+  const payloads = new Map<number, Buffer>();
+  // Validate every original-byte payload before changing any live vault path.
+  // Corrupt authenticated state must fail closed with live data untouched.
+  for (const entry of entries) {
+    if (entry.originalType !== "file") continue;
+    const blobPath = path.join(
+      transaction.journalPath,
+      `${String(entry.sequence).padStart(8, "0")}.bin`,
+    );
+    assertPrivateFile(blobPath);
+    const payload = fs.readFileSync(blobPath);
+    if (
+      payload.byteLength !== entry.size ||
+      createHash("sha256").update(payload).digest("hex") !== entry.sha256
+    ) {
+      throw new StorageError(`refuse corrupted Markdown journal payload ${blobPath}`);
+    }
+    payloads.set(entry.sequence, payload);
+  }
+
+  const deferredDirectories: Array<{ targetPath: string; entry: JournalEntry }> = [];
+  for (const entry of [...entries].reverse()) {
+    const targetPath = journalTargetPath(transaction.marker.basePath, entry.relativePath);
+    if (entry.originalType === "missing") {
+      removeJournalTarget(targetPath, privateFiles);
+      continue;
+    }
+
+    if (entry.originalType === "directory") {
+      const current = statsIfPresent(targetPath);
+      if (current && (!current.isDirectory() || current.isSymbolicLink())) {
+        removeJournalTarget(targetPath, privateFiles);
+      }
+      if (!statsIfPresent(targetPath)) fs.mkdirSync(targetPath, { mode: entry.mode });
+      deferredDirectories.push({ targetPath, entry });
+      continue;
+    }
+
+    removeJournalTarget(targetPath, privateFiles);
+    if (entry.originalType === "symlink") {
+      fs.symlinkSync(entry.linkTarget!, targetPath);
+      applyJournalMetadata(targetPath, entry);
+      continue;
+    }
+
+    restoreJournalFile(transaction, entry, targetPath, payloads.get(entry.sequence)!, privateFiles);
+  }
+
+  deferredDirectories
+    .sort(
+      (left, right) =>
+        right.targetPath.split(path.sep).length - left.targetPath.split(path.sep).length,
+    )
+    .forEach(({ targetPath, entry }) => applyJournalMetadata(targetPath, entry));
+}
+
+export function getMarkdownTransactionMetrics(
+  transaction: MarkdownTransaction,
+): MarkdownTransactionMetrics {
+  let stateBytes = 0;
+  const visit = (directoryPath: string): void => {
+    for (const entry of fs.readdirSync(directoryPath, { withFileTypes: true })) {
+      const entryPath = path.join(directoryPath, entry.name);
+      if (entry.isDirectory()) visit(entryPath);
+      else if (entry.isFile()) stateBytes += fs.statSync(entryPath).size;
+    }
+  };
+  visit(transaction.transactionPath);
+  return {
+    entries: transaction.journalEntries,
+    payloadBytes: transaction.journalPayloadBytes,
+    stateBytes,
+  };
 }
 
 function assertTrustedLocalArtifact(
@@ -902,8 +1418,13 @@ function sharedRecoveryNotices(basePath: string): string[] {
 function isUnmarkedTransactionSafeToClean(transactionPath: string): boolean {
   const entries = fs.readdirSync(transactionPath).sort();
   if (entries.length === 0) return true;
-  if (entries.length !== 1 || entries[0] !== BACKUP_DIRECTORY) return false;
-  assertPrivateDirectory(path.join(transactionPath, BACKUP_DIRECTORY));
+  if (
+    entries.length !== 1 ||
+    (entries[0] !== BACKUP_DIRECTORY && entries[0] !== JOURNAL_DIRECTORY)
+  ) {
+    return false;
+  }
+  assertPrivateDirectory(path.join(transactionPath, entries[0]));
   return true;
 }
 
@@ -1007,9 +1528,13 @@ export function recoverMarkdownTransactions(basePath: string, privateFiles: bool
     if (marked.length > 0) {
       const transaction = marked[0];
       const message = "Shared Markdown vault requires manual crash recovery";
+      const recoveryPath =
+        transaction.marker.version === RECOVERY_VERSION
+          ? transaction.journalPath
+          : transaction.backupPath;
       logger.error(message, {
         basePath: resolvedBasePath,
-        backupPath: transaction.backupPath,
+        recoveryPath,
         failedPath: transaction.failedPath,
         restorePath: transaction.restorePath,
       });
@@ -1018,14 +1543,14 @@ export function recoverMarkdownTransactions(basePath: string, privateFiles: bool
         message,
         {
           basePath: resolvedBasePath,
-          backupPath: transaction.backupPath,
+          recoveryPath,
           failedPath: transaction.failedPath,
           restorePath: transaction.restorePath,
         },
         "error",
       );
       throw new StorageError(
-        `automatic recovery is disabled for shared Markdown vault ${resolvedBasePath}; preserve the live path and restore manually from ${transaction.backupPath}`,
+        `automatic recovery is disabled for shared Markdown vault ${resolvedBasePath}; preserve the live path and reconcile manually from ${recoveryPath}`,
       );
     }
     return;
@@ -1043,13 +1568,30 @@ export function recoverMarkdownTransactions(basePath: string, privateFiles: bool
   const transaction = marked[0];
   logger.warn("Recovering private Markdown vault from authenticated transaction state", {
     basePath: resolvedBasePath,
-    backupPath: transaction.backupPath,
+    recoveryPath:
+      transaction.marker.version === RECOVERY_VERSION
+        ? transaction.journalPath
+        : transaction.backupPath,
   });
   recordDiagnostic(
     "storage",
     "Recovering private Markdown vault from authenticated transaction state",
-    { basePath: resolvedBasePath, backupPath: transaction.backupPath },
+    {
+      basePath: resolvedBasePath,
+      recoveryPath:
+        transaction.marker.version === RECOVERY_VERSION
+          ? transaction.journalPath
+          : transaction.backupPath,
+    },
   );
+
+  if (transaction.marker.version === RECOVERY_VERSION) {
+    replayJournal(transaction, true);
+    assertPrivateDirectory(transaction.transactionPath);
+    fs.rmSync(transaction.transactionPath, { recursive: true, force: true });
+    removeStalePrivateLock();
+    return;
+  }
 
   if (!transaction.marker.hadBasePath) {
     if (statsIfPresent(resolvedBasePath)) {
@@ -1114,24 +1656,10 @@ export function beginMarkdownTransaction(
 
     const liveStats = assertLiveDirectory(resolvedBasePath, privateFiles);
     const hadBasePath = Boolean(liveStats);
-    let runtimeMetadata: Pick<
-      MarkdownTransaction,
-      "originalRootMode" | "originalRootUid" | "originalRootGid" | "sharedMetadata"
-    > = {};
-    if (!privateFiles && liveStats) {
-      const sharedMetadata = captureSharedTreeMetadata(resolvedBasePath);
-      const root = sharedMetadata.find((entry) => entry.relativePath === ".");
-      if (!root) {
-        throw new StorageError(
-          `shared Markdown transaction lacks root metadata ${resolvedBasePath}`,
-        );
-      }
-      runtimeMetadata = {
-        originalRootMode: root.mode,
-        originalRootUid: root.uid,
-        originalRootGid: root.gid,
-        sharedMetadata,
-      };
+    if (!privateFiles && process.platform === "win32" && liveStats) {
+      throw new StorageError(
+        `shared Markdown transactions are unavailable on Windows because inherited ACLs cannot be reproduced safely: ${resolvedBasePath}`,
+      );
     }
 
     const rootPath = recoveryRootPath();
@@ -1147,7 +1675,7 @@ export function beginMarkdownTransaction(
       basePath: resolvedBasePath,
       hadBasePath,
     };
-    transaction = transactionFromMarker(allocated.path, marker, runtimeMetadata);
+    transaction = transactionFromMarker(allocated.path, marker);
     if (acquiredSharedLock) transaction.sharedLockIdentity = acquiredSharedLock.identity;
     if (acquiredPrivateLock) {
       transaction.privateLockPath = acquiredPrivateLock.path;
@@ -1155,35 +1683,7 @@ export function beginMarkdownTransaction(
       transaction.privateLockId = acquiredPrivateLock.lockId;
     }
 
-    if (hadBasePath) {
-      assertTrustedPathSync(resolvedBasePath, { requireTrustedParents: privateFiles });
-      assertTrustedPathSync(transaction.backupPath);
-      fs.cpSync(resolvedBasePath, transaction.backupPath, {
-        recursive: true,
-        force: false,
-        errorOnExist: true,
-        dereference: false,
-        verbatimSymlinks: true,
-      });
-      preserveCopiedTreeModes(resolvedBasePath, transaction.backupPath);
-      const sourceAfterCopy = assertLiveDirectory(resolvedBasePath, privateFiles);
-      if (
-        !sourceAfterCopy ||
-        !liveStats ||
-        sourceAfterCopy.dev !== liveStats.dev ||
-        sourceAfterCopy.ino !== liveStats.ino
-      ) {
-        throw new StorageError(
-          `Markdown storage root changed while backing up ${resolvedBasePath}`,
-        );
-      }
-      assertTrustedPathSync(transaction.backupPath);
-      if (!privateFiles && transaction.sharedMetadata) {
-        applySharedTreeMetadata(transaction.backupPath, transaction.sharedMetadata, false);
-      }
-      if (IS_POSIX) fs.chmodSync(transaction.backupPath, PRIVATE_DIRECTORY_MODE);
-      assertPrivateDirectory(transaction.backupPath);
-    }
+    createAndValidatePrivateDirectory(transaction.journalPath);
     writePrivateFileSync(transaction.markerPath, JSON.stringify(marker), {
       encoding: "utf-8",
     });
@@ -1194,7 +1694,7 @@ export function beginMarkdownTransaction(
           version: RECOVERY_VERSION,
           transactionId: marker.transactionId,
           basePath: marker.basePath,
-          backupPath: transaction.backupPath,
+          recoveryPath: transaction.journalPath,
         }),
       );
     }
@@ -1250,6 +1750,7 @@ export function commitMarkdownTransaction(transaction: MarkdownTransaction): voi
   try {
     assertPrivateFile(transaction.markerPath);
     fs.rmSync(transaction.markerPath, { force: true });
+    syncDirectory(transaction.transactionPath);
     try {
       assertSharedNotice(transaction);
       assertSharedLock(transaction);
@@ -1280,6 +1781,11 @@ export function rollbackMarkdownTransaction(
 ): void {
   try {
     assertExactTransactionContents(transaction);
+    if (transaction.marker.version === RECOVERY_VERSION) {
+      replayJournal(transaction, privateFiles);
+      completeRollback(transaction, privateFiles);
+      return;
+    }
     if (transaction.marker.hadBasePath) {
       rollbackExistingVault(transaction, privateFiles);
       return;

@@ -48,6 +48,26 @@ describe("private filesystem helper", () => {
     }
   });
 
+  it("announces transaction-owned temporary paths before creating them", () => {
+    const root = makeTempDir();
+    const file = path.join(root, "tracked.txt");
+    fs.writeFileSync(file, "before");
+    const announced: string[] = [];
+
+    writePrivateFileSync(file, "after", {
+      beforeTemporaryPath: (artifactPath) => {
+        expect(fs.existsSync(artifactPath)).toBe(false);
+        announced.push(artifactPath);
+      },
+    });
+
+    expect(announced.length).toBeGreaterThanOrEqual(2);
+    expect(announced.some((artifactPath) => artifactPath.includes(".junban-tmp-"))).toBe(true);
+    expect(announced.some((artifactPath) => artifactPath.includes(".junban-old-"))).toBe(true);
+    expect(announced.every((artifactPath) => !fs.existsSync(artifactPath))).toBe(true);
+    expect(fs.readFileSync(file, "utf-8")).toBe("after");
+  });
+
   it("repairs existing owned paths without replacing their data", () => {
     const root = makeTempDir();
     const directory = path.join(root, "existing");

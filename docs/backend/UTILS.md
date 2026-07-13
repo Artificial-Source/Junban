@@ -197,6 +197,13 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 
 ---
 
+### `private-fs.js`
+
+**Path:** `src/utils/private-fs.js`
+**Purpose:** No-follow path validation, private mode repair, and durable same-directory atomic file replacement. Markdown transactions can provide an internal `beforeTemporaryPath` hook so each unguessable temp/prior-content sibling is durably registered as transaction-owned before creation; crash replay can then remove only authenticated touched artifacts.
+
+---
+
 ## Configuration (`src/config/`)
 
 ### `env.ts`

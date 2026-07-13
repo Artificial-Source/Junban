@@ -1,9 +1,8 @@
-import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
 import { StorageError } from "../../core/errors.js";
 import { safeMetadataPath } from "./path-safety.js";
-import { writeMarkdownFile } from "./private-persistence.js";
+import { deleteMarkdownFile, writeMarkdownFile } from "./private-persistence.js";
 import type {
   TagRow,
   TemplateRow,
@@ -150,9 +149,7 @@ export function deleteChatSession(idx: MarkdownIndexes, sessionId: string): Muta
   idx.chatMessages.delete(sessionId);
 
   try {
-    if (fs.existsSync(filePath)) {
-      fs.unlinkSync(filePath);
-    }
+    deleteMarkdownFile(idx, filePath);
   } catch (err) {
     throw new StorageError(`delete ${filePath}`, err instanceof Error ? err : undefined);
   }

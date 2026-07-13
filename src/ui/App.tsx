@@ -204,19 +204,32 @@ function AppContent() {
   });
 
   // ── Reminders ──
-  const handleReminder = useCallback(
+  const handleReminderToast = useCallback(
     (task: { id: string; title: string }) => {
-      if (typeof Notification !== "undefined" && Notification.permission === "granted")
-        new Notification("Junban Reminder", { body: task.title });
-      playSound("reminder");
       showToast(`Reminder: ${task.title}`, {
         label: "View",
         onClick: () => handleSelectTask(task.id),
       });
     },
-    [playSound, showToast, handleSelectTask],
+    [showToast, handleSelectTask],
   );
-  useReminders({ onReminder: handleReminder, enabled: true });
+  const handleReminderFeedback = useCallback((message: string) => showToast(message), [showToast]);
+  const reminderVolume = Number.parseInt(featureSettings.sound_volume, 10);
+  useReminders({
+    settings: {
+      system: featureSettings.notif_browser === "true",
+      toast: featureSettings.notif_toast === "true",
+      sound:
+        featureSettings.sound_enabled === "true" &&
+        featureSettings.sound_reminder === "true" &&
+        Number.isFinite(reminderVolume) &&
+        reminderVolume > 0,
+    },
+    onToast: handleReminderToast,
+    onSound: () => playSound("reminder"),
+    onFeedback: handleReminderFeedback,
+    enabled: true,
+  });
 
   // ── Shortcuts & Commands ──
   useAppShortcuts(

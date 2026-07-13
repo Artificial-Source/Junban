@@ -128,7 +128,9 @@ vite-api-routes/     -- Inline /api route handlers used when VITE_USE_BACKEND is
 
 Owner IDs are trimmed printable strings capped at 128 characters, channels at 64, failure request text at 10,000 before sanitization/persistence at 1,000, and claim limits at 100. Occurrence IDs are decoded exactly once; IDs containing an encoded task slash therefore remain canonical when the whole ID is URL-encoded. Mutations accept `Idempotency-Key`, preserve canonical error envelopes across Hono/Vite/direct paths, and rely on idempotent storage state transitions for retries. All HTTP routes retain normal API token/Host/CORS/body-limit middleware.
 
-The legacy `GET /api/tasks/reminders/due` remains a read-only compatibility query. It neither claims an occurrence nor clears `remindAt`; delivery workers must use the owner/claim/result protocol above. The current UI hook remains a separate legacy consumer until its delivery integration milestone.
+`src/ui/api/reminders.ts` is the typed delivery-worker adapter for every operation above. Fetch mode sends the same stable per-action `Idempotency-Key` and uses `keepalive` for best-effort release; packaged mode calls `ApplicationOperations.reminders` through the direct mutation/persistence gateway with that retained identity. `src/ui/native-reminders.ts` is deliberately separate: it validates the main-window native status/heartbeat responses and can submit only a bounded Junban reminder payload to the Rust command.
+
+The legacy `GET /api/tasks/reminders/due` remains a read-only compatibility query. It neither claims an occurrence nor clears `remindAt`; the UI delivery worker uses only the owner/claim/result protocol above.
 
 ---
 
@@ -141,6 +143,7 @@ The legacy `GET /api/tasks/reminders/due` remains a read-only compatibility quer
 | Function             | Signature                                                        | Description                                 |
 | -------------------- | ---------------------------------------------------------------- | ------------------------------------------- |
 | `listTasks`          | `(params?: { search?, projectId?, status? }) => Promise<Task[]>` | List all tasks with optional filters        |
+| `getTask`            | `(id) => Promise<Task>`                                          | Get one task for current-state validation   |
 | `createTask`         | `(input: CreateTaskInput) => Promise<Task>`                      | Create a new task                           |
 | `completeTask`       | `(id) => Promise<Task>`                                          | Mark task as completed                      |
 | `updateTask`         | `(id, input: UpdateTaskInput) => Promise<Task>`                  | Update task fields                          |

@@ -25,6 +25,9 @@ function TestConsumer() {
       <span data-testid="confirm-delete">{settings.confirm_delete}</span>
       <span data-testid="start-view">{settings.start_view}</span>
       <span data-testid="week-start">{settings.week_start}</span>
+      <span data-testid="notif-browser">{settings.notif_browser}</span>
+      <span data-testid="notif-toast">{settings.notif_toast}</span>
+      <span data-testid="notif-offset">{settings.notif_default_offset}</span>
       <button data-testid="set-accent" onClick={() => updateSetting("accent_color", "#ef4444")}>
         Set accent
       </button>
@@ -104,6 +107,25 @@ describe("SettingsContext", () => {
     expect(screen.getByTestId("accent").textContent).toBe("#ef4444");
     expect(screen.getByTestId("density").textContent).toBe("compact");
     expect(screen.getByTestId("start-view").textContent).toBe("today");
+  });
+
+  it("rejects malformed persisted notification settings", async () => {
+    settingsApiMocks.getAllSettings.mockResolvedValue({
+      notif_browser: "yes",
+      notif_toast: "1",
+      notif_default_offset: "999",
+    });
+
+    render(
+      <SettingsProvider>
+        <TestConsumer />
+      </SettingsProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId("loaded").textContent).toBe("true"));
+    expect(screen.getByTestId("notif-browser").textContent).toBe("false");
+    expect(screen.getByTestId("notif-toast").textContent).toBe("true");
+    expect(screen.getByTestId("notif-offset").textContent).toBe("0");
   });
 
   it("updateSetting persists to api and updates context", async () => {

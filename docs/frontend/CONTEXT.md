@@ -214,6 +214,8 @@ This nesting order still matters because inner providers can depend on outer one
   - `confirm_delete: "true" | "false"`
   - `start_view: "inbox" | "today" | "upcoming" | "ai-chat"`
   - `sound_enabled, sound_volume, sound_complete, sound_create, sound_delete, sound_reminder` -- sound settings
+  - `notif_browser, notif_toast: "true" | "false"` -- system-channel and accessible in-app reminder controls
+  - `notif_default_offset: "0" | "5" | "15" | "30" | "60"` -- validated reminder offset
   - `calendar_default_mode: "day" | "week" | "month"` -- default calendar view mode
   - `daily_capacity_minutes: string` -- daily work capacity in minutes (default "480" = 8h), shown in Today view capacity bar
 - **Visual Side Effects:** On setting change, immediately applies:
@@ -223,7 +225,7 @@ This nesting order still matters because inner providers can depend on outer one
   - `reduce_animations` -> toggles `reduce-motion` class on `<html>`
 - **Key Dependencies:** `api` (getAppSetting, setAppSetting)
 - **Used By:** `GeneralTab.tsx`, `AppearanceTab.tsx`, `DatePicker.tsx`, `useSoundEffect.ts`, `Today.tsx`, `Project.tsx`, and any component that reads user preferences
-- **Notes:** The provider loads settings via one batch fetch on mount, but no longer hides the whole app while waiting. Visual defaults come from `DEFAULT_SETTINGS` plus early theme/bootstrap work in `main.tsx`, then persisted settings replace them as soon as the fetch resolves. Updates remain visually immediate, but packaged direct persistence no longer reports durable success early: `setAppSetting` rejects a post-commit flush failure and `ApplicationLifecycleProvider` shows the retained safe retry action. All setting values are stored as strings in the backend. The `darkenColor` helper converts hex to HSL, reduces lightness, and converts back. The context is created with default values so `useGeneralSettings()` can be called without a provider (returns defaults).
+- **Notes:** The provider loads settings via one batch fetch on mount, but no longer hides the whole app while waiting. Visual defaults come from `DEFAULT_SETTINGS` plus early theme/bootstrap work in `main.tsx`, then persisted settings replace them as soon as the fetch resolves. Updates remain visually immediate, but packaged direct persistence no longer reports durable success early: `setAppSetting` rejects a post-commit flush failure and `ApplicationLifecycleProvider` shows the retained safe retry action. All setting values are stored as strings in the backend. Notification booleans and offsets are validated while loading; malformed persisted values retain defaults instead of silently enabling a channel or exposing an invalid option. The `darkenColor` helper converts hex to HSL, reduces lightness, and converts back. The context is created with default values so `useGeneralSettings()` can be called without a provider (returns defaults).
 
 ---
 

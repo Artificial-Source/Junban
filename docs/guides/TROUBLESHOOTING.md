@@ -92,6 +92,18 @@ An `ownership mismatch` or `case-fold-equivalent` error during full-ID path migr
 
 For `JUNBAN_MARKDOWN_PRIVATE=false`, an interrupted shared-vault notice/lock is intentionally a manual stop signal. Stop all writers, copy the live vault and the originating account's identified journal aside, inspect only the vault-relative paths named by ready records, then restore or merge with ACL-aware tools. Unrelated attachments and `.git` content are not journaled. Remove the shared notice, fixed lock, and transaction state only after verifying the live vault; never point one account at another account's private state or fabricate a recovery marker. See [Storage transaction recovery](../backend/STORAGE.md#transaction-recovery-and-rollback-guidance) for the full private/shared guarantees.
 
+## Reminder notification not shown
+
+First open **Settings > Advanced > Notifications** and read the runtime-specific permission status.
+
+- `notif_browser` controls the system channel. In Tauri this is the bounded native Rust path; in web builds it is the browser Notification API. `notif_toast` independently controls the accessible in-app reminder alert. Existing global/reminder sound toggles and volume control sound.
+- Permission denial or API unavailability is not treated as successful system delivery. Enabled toast/sound channels are used instead. If every channel is disabled, Junban intentionally consumes the occurrence as `suppressed` rather than retrying forever.
+- Closing a desktop window to the tray leaves the process and Rust 30-second heartbeat running. Sleep is caught up on the next tick. **Quit Junban** stops all channels until the next launch. Browser pages must remain open and may be throttled in the background; visibility and online resume trigger catch-up.
+- On Windows, install Junban before relying on native banners. Development/portable runs may lack app identity. On every desktop OS, an accepted plugin request cannot reveal whether Focus, Do Not Disturb, notification-center settings, or another OS policy suppressed the banner.
+- Native desktop delivery is immediate only. There are no native scheduled reminders, action buttons, or notification-click routing to troubleshoot. Use the in-app toast **View** action to open a task.
+
+If a channel throws, Junban records a privacy-safe `reminders` diagnostic and releases the occurrence through bounded backend retry. Settings > About > Error Logs should show status/runtime categories but never task titles or reminder IDs. Do not delete or edit reminder audit rows to force a retry; bring Junban online/running and let lease/claim expiry reconcile it. See [Reminder Notification Delivery](NOTIFICATIONS.md) for the matrix.
+
 ## Port already in use
 
 ```bash

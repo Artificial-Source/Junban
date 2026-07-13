@@ -25,6 +25,8 @@ Junban depends on native Node packages such as `better-sqlite3`. Prebuilt binari
 
 Rust and Tauri system libraries are only needed if you want to build the desktop app. The web UI runs without them. You do not need to install a global Tauri CLI; the repo uses the local `@tauri-apps/cli` package through `pnpm` scripts.
 
+Desktop reminder banners use the pinned Rust `tauri-plugin-notification` implementation. On Windows, install Junban through its installer before testing notifications; a development or portable executable may not have the app identity/Start-menu registration Windows expects. The native API submits immediate notifications only. Scheduled notifications, actions, and notification-click task routing are not part of the current desktop contract; the in-app toast **View** action opens the task while Junban is running. See [Reminder Notification Delivery](NOTIFICATIONS.md).
+
 ## Setup
 
 ### 1. Clone the Repository

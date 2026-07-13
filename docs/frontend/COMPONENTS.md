@@ -907,16 +907,17 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
 ### Toast.tsx
 
 - **Path:** `src/ui/components/Toast.tsx` (42 lines)
-- **Purpose:** Auto-dismissing toast notification with optional action button (used for undo).
+- **Purpose:** Auto-dismissing accessible alert with an optional action button (used for undo, reminder task opening, and delivery feedback).
 - **Key Exports:** `Toast`
 - **Props:**
   - `message: string`
-  - `action?: { label: string; onClick: () => void }`
+  - `actionLabel?: string`
+  - `onAction?: () => void`
   - `onDismiss: () => void`
-  - `duration?: number` -- milliseconds (default 4000)
+  - `duration?: number` -- milliseconds (default 5000)
 - **Key Dependencies:** None
 - **Used By:** `App.tsx` (via UndoContext)
-- **Notes:** Auto-dismisses after duration. Entrance animation with slide-up. Action button shown inline (e.g., "Undo" after task completion).
+- **Notes:** Uses `role="alert"` with assertive live-region semantics, auto-dismisses after duration, and exposes a labeled dismiss control. Reminder alerts supply a **View** action that opens the current task; denied/unavailable/retry feedback never claims system delivery succeeded.
 
 ---
 

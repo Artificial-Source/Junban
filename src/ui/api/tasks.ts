@@ -28,6 +28,11 @@ export async function listTasks(params?: {
   );
 }
 
+export async function getTask(id: string): Promise<Task> {
+  if (useDirectServices()) return (await getOperations()).tasks.get(id);
+  return handleResponse<Task>(await apiFetch(`${BASE}/tasks/${encodeURIComponent(id)}`));
+}
+
 export async function createTask(
   input: CreateTaskInput,
   mutation?: ApplicationMutationOptions,

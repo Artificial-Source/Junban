@@ -172,6 +172,14 @@ That means frontend changes should verify which execution path is active before 
 
 State is intentionally split across hooks and contexts instead of using a global third-party state library.
 
+### Reminder delivery ownership
+
+Reminder scheduling and duplicate prevention are backend state, not renderer timer state. `ReminderDeliveryService` delegates atomic global owner leases, occurrence claims, completion, stale cancellation, and bounded retries to the selected storage backend. `src/ui/api/reminders.ts` maps the same operations to authenticated fetch requests or packaged direct application operations with stable logical-action identities.
+
+`useReminders` is one lease client. It acquires a 90-second lease, renews every 30 seconds, and coalesces startup, fallback, visibility/online resume, and native-heartbeat signals into non-overlapping bounded claims. It verifies the current task/time before channels run and invalidates stale async continuations on owner loss or unmount. Renderer code never clears reminder intent directly.
+
+The Tauri shell owns a separate 30-second Rust thread that emits typed sequence/time heartbeats to the main webview even when close-to-tray hides it. This is a catch-up trigger, not native scheduling: suspension is reconciled on the next emitted tick, and full process exit stops delivery. The only native notification commands are main-window generated permissions for status, permission request, and an immediate fixed-heading notification with bounded occurrence/task/title input. Native acceptance cannot prove an OS banner escaped Focus/Do Not Disturb policy. See [Reminder Notification Delivery](NOTIFICATIONS.md).
+
 ## API Layer
 
 The standalone backend is built on Hono with an explicit application/process boundary:

@@ -29,6 +29,9 @@ export interface GeneralSettings {
   sound_create: "true" | "false";
   sound_delete: "true" | "false";
   sound_reminder: "true" | "false";
+  notif_browser: "true" | "false";
+  notif_toast: "true" | "false";
+  notif_default_offset: "0" | "5" | "15" | "30" | "60";
   calendar_default_mode: "day" | "week" | "month";
   font_family: "outfit" | "inter" | "system";
   feature_sections: "true" | "false";
@@ -79,6 +82,9 @@ export const DEFAULT_SETTINGS: GeneralSettings = {
   sound_create: "true",
   sound_delete: "true",
   sound_reminder: "true",
+  notif_browser: "false",
+  notif_toast: "true",
+  notif_default_offset: "0",
   calendar_default_mode: "week",
   font_family: "outfit",
   feature_sections: "true",
@@ -113,6 +119,17 @@ export const DEFAULT_SETTINGS: GeneralSettings = {
 };
 
 const SETTING_KEYS = Object.keys(DEFAULT_SETTINGS) as (keyof GeneralSettings)[];
+const BOOLEAN_NOTIFICATION_SETTINGS = new Set<keyof GeneralSettings>([
+  "notif_browser",
+  "notif_toast",
+]);
+const VALID_NOTIFICATION_OFFSETS = new Set(["0", "5", "15", "30", "60"]);
+
+function isValidPersistedSetting(key: keyof GeneralSettings, value: string): boolean {
+  if (BOOLEAN_NOTIFICATION_SETTINGS.has(key)) return value === "true" || value === "false";
+  if (key === "notif_default_offset") return VALID_NOTIFICATION_OFFSETS.has(value);
+  return true;
+}
 
 interface SettingsContextValue {
   settings: GeneralSettings;
@@ -211,7 +228,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       if (!shouldApply()) return;
       const next = { ...DEFAULT_SETTINGS };
       for (const key of SETTING_KEYS) {
-        if (key in allSettings) {
+        if (key in allSettings && isValidPersistedSetting(key, allSettings[key])) {
           (next as Record<keyof GeneralSettings, string>)[key] = allSettings[key];
         }
       }

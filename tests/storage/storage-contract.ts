@@ -111,8 +111,9 @@ function memory(overrides: Partial<AiMemoryRow> = {}): AiMemoryRow {
 export function defineStorageContract(
   backendName: string,
   createHarness: () => StorageContractHarness,
+  options: { testTimeout?: number } = {},
 ): void {
-  describe(`${backendName} storage contract`, () => {
+  describe(`${backendName} storage contract`, { timeout: options.testTimeout }, () => {
     let harness: StorageContractHarness;
     let storage: IStorage;
 

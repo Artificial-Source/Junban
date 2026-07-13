@@ -73,6 +73,17 @@ program
     await deleteTask(id, getServices(), options);
   });
 
+const storage = program.command("storage").description("Inspect the active storage backend");
+
+storage
+  .command("status")
+  .description("Report current size, Markdown ceiling, and lossless migration procedure")
+  .option("--json", "Output as JSON")
+  .action(async (options) => {
+    const { reportStorageStatus } = await import("./commands/storage.js");
+    reportStorageStatus(getServices(), options);
+  });
+
 const recovery = program
   .command("recovery")
   .description("List or explicitly restore retained SQLite migration snapshots");

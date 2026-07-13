@@ -12,6 +12,10 @@ import { bootstrap } from "../../src/bootstrap.js";
 import { loadEnv } from "../../src/config/env.js";
 import { resetDbConnectionForTests } from "../../src/db/client.js";
 import { createServerApplication } from "../../src/server-app.js";
+import {
+  MARKDOWN_VAULT_CAPACITY_ERROR_CODE,
+  MarkdownVaultCapacityError,
+} from "../../src/core/errors.js";
 import { createServerRuntime } from "../../src/server-runtime.js";
 import { clearDiagnosticsForTests, recordDiagnostic } from "../../src/utils/diagnostics.js";
 
@@ -47,6 +51,28 @@ describe("server error handler", () => {
     await expect(response.json()).resolves.toEqual({
       error: "Invalid JSON in request body",
       code: "INVALID_JSON",
+    });
+  });
+
+  it("preserves Markdown capacity errors on non-operation settings routes", async () => {
+    vi.spyOn(runtime.services.appSettingsService, "setForClient").mockRejectedValueOnce(
+      new MarkdownVaultCapacityError(15_000, 15_000, 15_001),
+    );
+
+    const response = await app.request("http://localhost/api/settings/theme", {
+      method: "PUT",
+      headers: {
+        Authorization: "Bearer vitest-server-token",
+        "Content-Type": "application/json",
+        Host: "localhost",
+      },
+      body: JSON.stringify({ value: "dark" }),
+    });
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toMatchObject({
+      code: MARKDOWN_VAULT_CAPACITY_ERROR_CODE,
+      error: expect.stringMatching(/junban storage status.*SQLite/i),
     });
   });
 

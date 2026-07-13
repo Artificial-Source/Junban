@@ -62,6 +62,21 @@ Before pending migrations Junban durably retains the pre-migration image; after 
 
 For manual recovery, close Junban and copy the entire `ASF Junban` directory elsewhere first. Restart once only to let a marked current-generation save finish or roll back. If the error says only the migration snapshot remains, inspect the copied snapshot and explicitly restore it with the Node recovery CLI by passing absolute paths to `backups/junban.db.pre-migration.db` and the AppData `junban.db`, for example `junban recovery restore <AppData>/ASF\ Junban/backups/junban.db.pre-migration.db --db <AppData>/ASF\ Junban/junban.db`. This is an intentional old-data rollback; reopen Junban to reapply pending migrations. If no candidate validates, preserve all files for analysis rather than deleting them. The Settings > About error log includes browser/Tauri storage and migration diagnostics when the UI can start.
 
+## Markdown vault capacity error
+
+`MARKDOWN_VAULT_CAPACITY_EXCEEDED` means the vault is above the supported 15,000 recognized-Junban-file ceiling or the requested write/import would cross it. The count includes task Markdown, project metadata, chat sessions, task comment/activity metadata, plugin files, and aggregate Junban metadata; attachments and `.git` files do not count. SQLite is uncapped.
+
+The error is non-destructive. The rejected transaction publishes no task events or partial record writes, and an already over-limit vault remains readable and exportable. Run `junban storage status` (source checkout: `pnpm cli storage status`) to see the current count, task-file subset, ceiling, and procedure. Do not delete arbitrary records or recovery state to reduce the count.
+
+Lossless recovery/migration:
+
+1. Stop every Junban process and copy the complete Markdown vault to a separate backup location.
+2. Restart in Markdown mode and use **Settings > Data > Export JSON**; reads and export are intentionally allowed over the limit.
+3. Keep both copies, configure `STORAGE_MODE=sqlite` and a new `DB_PATH`, then restart.
+4. Import the JSON, verify counts and representative task/project/tag content, and retain the original vault and export until verification is complete.
+
+The 15,000 total-file ceiling is conservative relative to measurement: 20,000 task files took about 783 ms for a locked mutation, while 50,000 took about 1.95 seconds and exceeded the 1,000 ms budget. Project/chat/metadata files consume the same ceiling so they cannot silently consume that headroom.
+
 ## Markdown transaction recovery
 
 Private Markdown recovery state is under `$XDG_STATE_HOME/junban/markdown-recovery/` (default `~/.local/state/junban/markdown-recovery/`) or `%LOCALAPPDATA%/junban/markdown-recovery/`. Its hash now identifies the canonical physical vault: an existing selection is native-realpathed, a missing vault is anchored to its real existing parent, and insensitive filesystems use a folded identity. Direct, symlink, and case-only aliases therefore consult one directory and one lock; case-distinct Linux paths remain separate. Current transactions contain a `marker.json` and `entries/` touched-path journal; each ready record is hash-bound to an optional original-byte payload. Do not rename, edit, or fabricate markers/entries. Junban accepts only provenance-bound, owner/mode-validated state, recreates recorded parent directories before reverse replay, fsyncs restored files and every changed namespace parent, removes the stale lock last, and otherwise fails closed. Preserve the entire hashed vault-state directory if automatic recovery reports a malformed/corrupt entry.

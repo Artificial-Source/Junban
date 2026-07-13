@@ -84,6 +84,7 @@ function hasOperationErrorCode(
     "NOT_FOUND",
     "VALIDATION_ERROR",
     "CONFLICT",
+    "MARKDOWN_VAULT_CAPACITY_EXCEEDED",
     "INVALID_JSON",
     "INVALID_URL_ENCODING",
     "PAYLOAD_TOO_LARGE",

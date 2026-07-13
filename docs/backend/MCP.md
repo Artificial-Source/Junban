@@ -191,8 +191,9 @@ Tool execution errors are caught and returned as MCP error content:
 | ----------------- | ------------------------------------------------------------------------------------- |
 | `NotFoundError`   | `{ isError: true, content: [{ type: "text", text: "Task not found: <id>" }] }`        |
 | `ValidationError` | `{ isError: true, content: [{ type: "text", text: "Validation error: <message>" }] }` |
-| `StorageError`    | `{ isError: true, content: [{ type: "text", text: "Storage error: <message>" }] }`    |
-| Other             | `{ isError: true, content: [{ type: "text", text: "Error: <message>" }] }`            |
+| `MarkdownVaultCapacityError` | `{ isError: true, content: [{ type: "text", text: "MARKDOWN_VAULT_CAPACITY_EXCEEDED: <actionable migration guidance>" }] }` |
+| `StorageError`                 | `{ isError: true, content: [{ type: "text", text: "Storage error: <message>" }] }`                                |
+| Other                          | `{ isError: true, content: [{ type: "text", text: "Error: <message>" }] }`                                        |
 
 ---
 

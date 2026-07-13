@@ -2,7 +2,12 @@ import { z } from "zod";
 import type { TaskFilter } from "../core/filters.js";
 import { importTasksWithRollback } from "../core/import-execution.js";
 import { ImportedTaskInput } from "../core/import.js";
-import { ConflictError, NotFoundError, type DomainErrorCode } from "../core/errors.js";
+import {
+  ConflictError,
+  NotFoundError,
+  PostCommitDurabilityError,
+  type DomainErrorCode,
+} from "../core/errors.js";
 import { generateId } from "../utils/ids.js";
 import {
   AddTaskRelationInput,
@@ -184,6 +189,8 @@ export interface ApplicationMutationRequest<T> {
   identity: string;
   operation: string;
   execute: () => Promise<T>;
+  /** False only when no caller can repeat this generated identity. */
+  identityRetained?: boolean;
 }
 
 export type ApplicationMutationOutcome<T> =
@@ -197,6 +204,8 @@ export type ApplicationMutationOutcome<T> =
       identity: string;
       value: T;
       persistenceError: unknown;
+      /** Retries only whole-image persistence and retains the result for caller replay. */
+      retryPersistence?: () => Promise<void>;
     }
   | {
       state: "pre-commit-failure";
@@ -216,6 +225,8 @@ export interface ApplicationMutationGateway {
 export interface ApplicationOperationOptions {
   mutationGateway?: ApplicationMutationGateway;
   onMutationOutcome?: (outcome: ApplicationMutationOutcome<unknown>) => void;
+  /** Reject retained direct requests rather than reporting false durable success. */
+  surfaceCommittedPersistencePending?: boolean;
 }
 
 export interface ApplicationOperations {
@@ -309,26 +320,51 @@ export function createApplicationOperations(
     },
   };
 
+  const observeMutation = (outcome: ApplicationMutationOutcome<unknown>): void => {
+    try {
+      options.onMutationOutcome?.(outcome);
+    } catch {
+      // Observability must not turn a committed mutation into an apparent failure.
+    }
+  };
+
   const mutate = async <T>(
     operationName: string,
     mutation: ApplicationMutationOptions | undefined,
     operation: () => Promise<T>,
-  ): Promise<T> =>
-    execute(async () => {
-      const identity = mutation?.idempotencyKey?.trim() || generateId();
-      const outcome = await mutationGateway.execute({
-        identity,
-        operation: operationName,
-        execute: operation,
-      });
-      try {
-        options.onMutationOutcome?.(outcome);
-      } catch {
-        // Observability must not turn a committed mutation into an apparent failure.
-      }
+  ): Promise<T> => {
+    const retainedIdentity = mutation?.idempotencyKey?.trim();
+    const request: ApplicationMutationRequest<T> = {
+      identity: retainedIdentity || generateId(),
+      operation: operationName,
+      execute: operation,
+      identityRetained: Boolean(retainedIdentity),
+    };
+
+    try {
+      const outcome = await mutationGateway.execute(request);
+      observeMutation(outcome);
       if (outcome.state === "pre-commit-failure") throw outcome.error;
+      if (
+        outcome.state === "committed-persistence-pending" &&
+        retainedIdentity &&
+        options.surfaceCommittedPersistencePending
+      ) {
+        const retryDurability = async (): Promise<void> => {
+          try {
+            await outcome.retryPersistence?.();
+          } catch (cause) {
+            throw new PostCommitDurabilityError(cause, retryDurability);
+          }
+        };
+        throw new PostCommitDurabilityError(outcome.persistenceError, retryDurability);
+      }
       return outcome.value;
-    });
+    } catch (error) {
+      if (error instanceof PostCommitDurabilityError) throw error;
+      throw normalizeOperationError(error);
+    }
+  };
 
   const id = (value: string): string => validateOperationId(value);
 

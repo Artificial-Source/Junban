@@ -5,11 +5,13 @@ import {
   createApplicationOperations,
   normalizeOperationError,
   type ApplicationMutationGateway,
+  type ApplicationMutationOptions,
   type ApplicationMutationOutcome,
   type ApplicationMutationRequest,
   type ApplicationOperations,
 } from "../../application/operations.js";
 import { recordDiagnostic } from "../../utils/diagnostics.js";
+import { generateId } from "../../utils/ids.js";
 
 export type WebServices = WebAppServices;
 
@@ -102,35 +104,46 @@ export function createDirectMutationGateway(
     trim();
   };
 
-  const retryPersistence = async <T>(
-    identity: string,
+  const attemptPersistence = async (record: DirectMutationRecord): Promise<void> => {
+    if (record.persisted) return;
+
+    // The lifecycle flush writes the complete sql.js image. Capture the
+    // gateway revision visible before it starts so one success acknowledges
+    // every retained mutation represented by that image, not just this key.
+    const flushRevision = currentRevision;
+    try {
+      await flush();
+      acknowledgeThrough(flushRevision);
+    } catch (persistenceError) {
+      // A newer overlapping whole-image flush may already have acknowledged
+      // this record while the older attempt was failing.
+      if (!record.persisted) record.persistenceError = persistenceError;
+    }
+  };
+
+  const resolvePersistence = async <T>(
+    request: ApplicationMutationRequest<T>,
     record: DirectMutationRecord,
   ): Promise<ApplicationMutationOutcome<T>> => {
-    if (!record.persisted) {
-      // The lifecycle flush writes the complete sql.js image. Capture the
-      // gateway revision visible before it starts so one success acknowledges
-      // every retained mutation represented by that image, not just this key.
-      const flushRevision = currentRevision;
-      try {
-        await flush();
-        acknowledgeThrough(flushRevision);
-      } catch (persistenceError) {
-        // A newer overlapping whole-image flush may already have acknowledged
-        // this record while the older attempt was failing.
-        if (!record.persisted) record.persistenceError = persistenceError;
-      }
-    }
+    await attemptPersistence(record);
 
     if (record.persisted) {
       record.replayRequired = false;
-      return { state: "committed", identity, value: record.value as T };
+      return { state: "committed", identity: request.identity, value: record.value as T };
     }
-    record.replayRequired = true;
+
+    // Direct gateway callers retain explicit identities by default. Shared
+    // operations opt generated identities out because no caller can replay them.
+    if (request.identityRetained !== false) record.replayRequired = true;
     return {
       state: "committed-persistence-pending",
-      identity,
+      identity: request.identity,
       value: record.value as T,
       persistenceError: record.persistenceError,
+      retryPersistence: async () => {
+        await attemptPersistence(record);
+        if (!record.persisted) throw record.persistenceError;
+      },
     };
   };
 
@@ -148,7 +161,7 @@ export function createDirectMutationGateway(
         const committed = records.get(key);
         if (committed) {
           touch(key, committed);
-          return retryPersistence<T>(request.identity, committed);
+          return resolvePersistence(request, committed);
         }
 
         if (!reserveRecordSlot()) {
@@ -192,7 +205,7 @@ export function createDirectMutationGateway(
         };
         records.set(key, record);
         trim();
-        return retryPersistence<T>(request.identity, record);
+        return resolvePersistence(request, record);
       });
 
       inFlight.set(key, execution as Promise<ApplicationMutationOutcome<unknown>>);
@@ -230,6 +243,7 @@ export function createDirectApplicationOperations(services: WebServices): Applic
   return createApplicationOperations(services, {
     mutationGateway: getMutationGateway(services),
     onMutationOutcome: reportPersistencePending,
+    surfaceCommittedPersistencePending: true,
   });
 }
 
@@ -240,6 +254,23 @@ export async function getOperations(): Promise<ApplicationOperations> {
   } catch (error) {
     throw normalizeOperationError(error);
   }
+}
+
+/**
+ * Run one public shared-operation mutation with an identity retained by its
+ * lifecycle retry closure. Distinct calls get distinct generated identities.
+ */
+export function executeDirectOperationMutation<T>(
+  operation: (
+    operations: ApplicationOperations,
+    mutation: ApplicationMutationOptions,
+  ) => Promise<T>,
+  mutation: ApplicationMutationOptions = {},
+): Promise<T> {
+  const retainedMutation = {
+    idempotencyKey: mutation.idempotencyKey?.trim() || generateId(),
+  };
+  return executeDirectMutation(async () => operation(await getOperations(), retainedMutation));
 }
 
 /** Report a committed-but-pending direct mutation and retain a safe retry action. */

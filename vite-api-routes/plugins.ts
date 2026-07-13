@@ -23,6 +23,7 @@ import {
   validateLocalPluginConfirmation,
 } from "../src/plugins/route-policy.js";
 import { executeTimeblockingRpc } from "../src/plugins/timeblocking-rpc.js";
+import { useCanonicalAsyncRoutes } from "./operation-response.js";
 
 // Plugin initialization lock — shared across all plugin routes
 let pluginInitPromise: Promise<void> | null = null;
@@ -55,6 +56,7 @@ export function createEnsurePlugins(server: ViteDevServer, getServices: GetServi
 
 export function registerPluginRoutes(server: ViteDevServer, getServices: GetServices) {
   const ensurePlugins = createEnsurePlugins(server, getServices);
+  const use = useCanonicalAsyncRoutes(server);
 
   // GET /api/plugins — list all discovered plugins
   server.middlewares.use(async (req, res, next) => {
@@ -254,22 +256,24 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
   });
 
   // POST /api/plugins/commands/:id — execute a command
-  server.middlewares.use(async (req, res, next) => {
+  use(async (req, res, next) => {
     const match = req.url?.match(/^\/api\/plugins\/commands\/(.+)$/);
     if (!match || req.method !== "POST") return next();
 
     const svc = await getServices();
     await ensurePlugins();
-    try {
-      svc.commandRegistry.execute(decodeURIComponent(match[1]));
-      res.setHeader("Content-Type", "application/json");
-      res.end(JSON.stringify({ ok: true }));
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } catch (err: any) {
+    const commandId = decodeURIComponent(match[1]);
+    if (!svc.commandRegistry.get(commandId)) {
       res.statusCode = 404;
       res.setHeader("Content-Type", "application/json");
-      res.end(JSON.stringify({ error: err.message }));
+      res.end(JSON.stringify({ error: `Command "${commandId}" not found` }));
+      return;
     }
+
+    // Unknown callback failures flow to the canonical wrapper and are masked.
+    svc.commandRegistry.execute(commandId);
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify({ ok: true }));
   });
 
   // GET /api/plugins/ui/status-bar

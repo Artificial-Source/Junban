@@ -89,6 +89,11 @@ export class ChatSession {
     this.messages.push(...msgs);
   }
 
+  /** Bind writes to the scoped storage accepted for the next foreground request. */
+  setPersistenceStorage(queries: IStorage | undefined): void {
+    this.queries = queries;
+  }
+
   /** Rough token estimate: ~4 chars per token for English text. */
   private estimateTokens(): number {
     return this.messages.reduce((sum, m) => sum + Math.ceil(m.content.length / 4), 0);

@@ -8,6 +8,12 @@ import { ChatSessionService } from "../../src/ai/chat-sessions.js";
 import { registerMemoryTools } from "../../src/ai/tools/builtin/memory-tools.js";
 import { ToolRegistry } from "../../src/ai/tools/registry.js";
 import { PersistenceBoundaryError } from "../../src/core/errors.js";
+import { createApplicationLifecycle } from "../../src/application-lifecycle.js";
+import { ProjectService } from "../../src/core/projects.js";
+import { StatsService } from "../../src/core/stats.js";
+import { TagService } from "../../src/core/tags.js";
+import { TaskService } from "../../src/core/tasks.js";
+import { createMutationTrackedStorage } from "../../src/storage/mutation-tracked.js";
 import { createTestServices } from "../integration/helpers.js";
 
 function deferred<T>() {
@@ -109,6 +115,70 @@ describe("durable AI application services", () => {
     expect(services.storage.listChatMessages("active-session")).toEqual([]);
     expect(manager.getSession()).toBeNull();
     expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it("fingerprints concurrent mutation identities and evicts only bounded completed outcomes", async () => {
+    const services = createTestServices();
+    const memories = new AiMemoryService(services.storage, services.eventBus, {
+      retentionLimit: 2,
+    });
+    const insert = vi.spyOn(services.storage, "insertAiMemory");
+    const firstInput = { content: "first", category: "context" as const };
+
+    const [first, duplicate] = await Promise.all([
+      memories.create(firstInput, { requestId: "shared-key" }),
+      memories.create(firstInput, { requestId: "shared-key" }),
+    ]);
+    expect(duplicate).toEqual(first);
+    await expect(memories.create(firstInput, { requestId: "shared-key" })).resolves.toEqual(first);
+    expect(insert).toHaveBeenCalledTimes(1);
+
+    await expect(
+      memories.create({ content: "changed", category: "habit" }, { requestId: "shared-key" }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(insert).toHaveBeenCalledTimes(1);
+
+    await memories.create({ content: "second" }, { requestId: "second-key" });
+    await memories.create({ content: "third" }, { requestId: "third-key" });
+    await expect(
+      memories.create({ content: "after eviction" }, { requestId: "shared-key" }),
+    ).resolves.toMatchObject({ content: "after eviction" });
+    expect(insert).toHaveBeenCalledTimes(4);
+  });
+
+  it("rejects changed config/session payloads before secret work or deletion tombstones", async () => {
+    const services = createTestServices();
+    const prepareSecret = vi.fn(async (_key: string, value: string) => `protected:${value}`);
+    const config = new AiConfigurationService(services.storage, services.eventBus, {
+      prepareSecret,
+    });
+    await config.update({ apiKey: "first-secret" }, { requestId: "config-key" });
+    await expect(
+      config.update({ apiKey: "changed-secret" }, { requestId: "config-key" }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(prepareSecret).toHaveBeenCalledTimes(1);
+
+    for (const sessionId of ["session-one", "session-two"]) {
+      services.storage.insertChatMessage({
+        sessionId,
+        role: "user",
+        content: sessionId,
+        toolCallId: null,
+        toolCalls: null,
+        createdAt: "2026-07-12T00:00:00.000Z",
+      });
+    }
+    const sessions = new ChatSessionService(services.storage, services.eventBus);
+    await sessions.delete("session-one", undefined, { requestId: "delete-key" });
+    await expect(
+      sessions.delete("session-two", undefined, { requestId: "delete-key" }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(services.storage.listChatMessages("session-two")).toHaveLength(1);
+
+    const writer = {
+      sessionId: "session-two",
+    } as ChatSession;
+    expect(() => sessions.registerWriter(writer)).not.toThrow();
   });
 
   it("retries a failed direct memory flush idempotently and invalidates once", async () => {
@@ -442,9 +512,211 @@ describe("shared chat session factory", () => {
     });
     expect(manager.getSession()?.sessionId).toBe("session-1");
   });
+
+  it("invalidates a delayed switch lease when the target session is deleted", async () => {
+    const services = createTestServices();
+    services.storage.setAppSetting("ai_provider", "openai");
+    services.storage.insertChatMessage({
+      sessionId: "delayed-session",
+      role: "user",
+      content: "must stay deleted",
+      toolCallId: null,
+      toolCalls: null,
+      createdAt: "2026-07-12T00:00:00.000Z",
+    });
+    const executor = {
+      getCapabilities: vi.fn(() => ({
+        streaming: false,
+        toolCalling: false,
+        vision: false,
+        structuredOutput: false,
+      })),
+      execute: vi.fn(),
+    };
+    const manager = new ChatManager();
+    const sessions = new ChatSessionService(services.storage, services.eventBus);
+    const chat = new AiChatApplicationService({
+      storage: services.storage,
+      taskService: services.taskService,
+      projectService: services.projectService,
+      tagService: services.tagService,
+      statsService: {} as never,
+      aiMemoryService: services.aiMemoryService,
+      chatSessionService: sessions,
+      chatManager: manager,
+      aiProviderRegistry: { createExecutor: vi.fn(() => executor) } as never,
+      toolRegistry: new ToolRegistry(),
+    });
+
+    const switching = chat.switch("delayed-session");
+    await chat.delete("delayed-session", { requestId: "delete-delayed" });
+
+    await expect(switching).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(manager.getSession()).toBeNull();
+    expect(services.storage.listChatMessages("delayed-session")).toEqual([]);
+    expect(() =>
+      sessions.registerWriter(
+        new ChatSession(
+          executor as never,
+          {
+            taskService: services.taskService,
+            projectService: services.projectService,
+          },
+          { role: "system", content: "system" },
+          {
+            sessionId: "delayed-session",
+            queries: services.storage,
+            toolRegistry: new ToolRegistry(),
+          },
+        ),
+      ),
+    ).toThrow("was deleted");
+  });
 });
 
 describe("chat request durability and writer retirement", () => {
+  it("joins concurrent duplicate streams behind one charged provider/tool execution", async () => {
+    const services = createTestServices();
+    services.storage.setAppSetting("ai_provider", "openai");
+    const providerGate = deferred<void>();
+    const mutate = vi.fn(
+      async (_args: unknown, context: { taskService: typeof services.taskService }) => {
+        await context.taskService.create({ title: "Created once" });
+        return JSON.stringify({ ok: true });
+      },
+    );
+    const registry = new ToolRegistry();
+    registry.register(
+      {
+        name: "mutate_once",
+        description: "Mutate once",
+        parameters: { type: "object", properties: {} },
+      },
+      mutate as never,
+    );
+    const executor = {
+      getCapabilities: vi.fn(() => ({
+        streaming: false,
+        toolCalling: true,
+        vision: false,
+        structuredOutput: false,
+      })),
+      execute: vi
+        .fn()
+        .mockImplementationOnce(async () => {
+          await providerGate.promise;
+          return {
+            mode: "complete" as const,
+            response: {
+              content: "",
+              toolCalls: [{ id: "call-1", name: "mutate_once", arguments: "{}" }],
+            },
+          };
+        })
+        .mockResolvedValue({
+          mode: "complete" as const,
+          response: { content: "finished" },
+        }),
+    };
+    const manager = new ChatManager();
+    const sessionService = new ChatSessionService(services.storage, services.eventBus);
+    const chat = new AiChatApplicationService({
+      storage: services.storage,
+      taskService: services.taskService,
+      projectService: services.projectService,
+      tagService: services.tagService,
+      statsService: {} as never,
+      aiMemoryService: services.aiMemoryService,
+      chatSessionService: sessionService,
+      chatManager: manager,
+      aiProviderRegistry: { createExecutor: vi.fn(() => executor) } as never,
+      toolRegistry: registry,
+    });
+
+    const [firstSession, duplicateSession] = await Promise.all([
+      chat.startMessage("do it", { requestId: "charged-request" }),
+      chat.startMessage("do it", { requestId: "charged-request" }),
+    ]);
+    expect(duplicateSession).toBe(firstSession);
+
+    const consume = async () => {
+      const events: unknown[] = [];
+      for await (const event of chat.run(firstSession!, "charged-request")) events.push(event);
+      return events;
+    };
+    const firstStream = consume();
+    const duplicateStream = consume();
+    await vi.waitFor(() => expect(executor.execute).toHaveBeenCalledTimes(1));
+    providerGate.resolve();
+
+    const [firstEvents, duplicateEvents] = await Promise.all([firstStream, duplicateStream]);
+    expect(duplicateEvents).toEqual(firstEvents);
+    expect(executor.execute).toHaveBeenCalledTimes(2);
+    expect(mutate).toHaveBeenCalledTimes(1);
+    expect(
+      (await services.taskService.list()).filter((task) => task.title === "Created once"),
+    ).toHaveLength(1);
+    expect(
+      services.storage
+        .listChatMessages(firstSession!.sessionId)
+        .filter((message) => message.role === "assistant" && message.content === "finished"),
+    ).toHaveLength(1);
+  });
+
+  it("rejects changed chat payloads while retaining and bounding request identities", async () => {
+    const services = createTestServices();
+    services.storage.setAppSetting("ai_provider", "openai");
+    const executor = {
+      getCapabilities: vi.fn(() => ({
+        streaming: false,
+        toolCalling: false,
+        vision: false,
+        structuredOutput: false,
+      })),
+      execute: vi.fn(async () => ({
+        mode: "complete" as const,
+        response: { content: "ok" },
+      })),
+    };
+    const manager = new ChatManager();
+    const sessionService = new ChatSessionService(services.storage, services.eventBus);
+    const chat = new AiChatApplicationService({
+      storage: services.storage,
+      taskService: services.taskService,
+      projectService: services.projectService,
+      tagService: services.tagService,
+      statsService: {} as never,
+      aiMemoryService: services.aiMemoryService,
+      chatSessionService: sessionService,
+      chatManager: manager,
+      aiProviderRegistry: { createExecutor: vi.fn(() => executor) } as never,
+      toolRegistry: new ToolRegistry(),
+      requestRetentionLimit: 1,
+    });
+
+    const firstStart = chat.startMessage("first", { requestId: "bounded-key" });
+    await expect(
+      chat.startMessage("changed too early", { requestId: "bounded-key" }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    const first = await firstStart;
+    for await (const _event of chat.run(first!, "bounded-key")) {
+      // Complete the retained first request.
+    }
+
+    const second = await chat.startMessage("second", { requestId: "second-key" });
+    for await (const _event of chat.run(second!, "second-key")) {
+      // Evicts the completed oldest request at the bounded capacity.
+    }
+
+    const reusedAfterEviction = await chat.startMessage("changed after eviction", {
+      requestId: "bounded-key",
+    });
+    for await (const _event of chat.run(reusedAfterEviction!, "bounded-key")) {
+      // Complete the newly accepted identity.
+    }
+    expect(executor.execute).toHaveBeenCalledTimes(3);
+  });
+
   it("replays a retained stream without rerunning its provider or tools after interleaved success", async () => {
     const services = createTestServices();
     services.storage.setAppSetting("ai_provider", "openai");
@@ -529,6 +801,130 @@ describe("chat request durability and writer retirement", () => {
       { type: "done", data: "" },
     ]);
     expect(postCommit).toHaveBeenCalledTimes(4);
+  });
+
+  it("lets an accepted foreground writer finish through shutdown drain while ordinary writes stay gated", async () => {
+    const services = createTestServices();
+    services.storage.setAppSetting("ai_provider", "openai");
+    const write = vi.fn(async () => undefined);
+    const lifecycle = createApplicationLifecycle({ write, tauri: false });
+    await lifecycle.start();
+    const normalStorage = createMutationTrackedStorage(services.storage, lifecycle);
+    const foregroundStorage = createMutationTrackedStorage(services.storage, {
+      reserveMutation: lifecycle.backgroundMutations.reserveMutation,
+    });
+    const foregroundTags = new TagService(foregroundStorage);
+    const foregroundProjects = new ProjectService(foregroundStorage);
+    const foregroundTasks = new TaskService(foregroundStorage, foregroundTags, services.eventBus);
+    const foregroundMemories = new AiMemoryService(foregroundStorage, services.eventBus, {
+      postCommit: lifecycle.flush,
+    });
+    const tracker = new AiBackgroundWorkTracker();
+    const sessions = new ChatSessionService(
+      normalStorage,
+      services.eventBus,
+      { postCommit: lifecycle.flush },
+      tracker,
+    );
+    const providerGate = deferred<void>();
+    const registry = new ToolRegistry();
+    registry.register(
+      {
+        name: "shutdown_mutation",
+        description: "Write after shutdown starts",
+        parameters: { type: "object", properties: {} },
+      },
+      async (_args, context) => {
+        const task = await context.taskService.create({ title: "Shutdown-safe mutation" });
+        return JSON.stringify({ id: task.id });
+      },
+    );
+    const executor = {
+      getCapabilities: vi.fn(() => ({
+        streaming: false,
+        toolCalling: true,
+        vision: false,
+        structuredOutput: false,
+      })),
+      execute: vi
+        .fn()
+        .mockImplementationOnce(async () => {
+          await providerGate.promise;
+          return {
+            mode: "complete" as const,
+            response: {
+              content: "",
+              toolCalls: [{ id: "shutdown-call", name: "shutdown_mutation", arguments: "{}" }],
+            },
+          };
+        })
+        .mockResolvedValue({
+          mode: "complete" as const,
+          response: { content: "persisted during drain" },
+        }),
+    };
+    const chat = new AiChatApplicationService({
+      storage: normalStorage,
+      taskService: services.taskService,
+      projectService: services.projectService,
+      tagService: services.tagService,
+      statsService: new StatsService(normalStorage),
+      aiMemoryService: services.aiMemoryService,
+      foregroundServices: {
+        storage: foregroundStorage,
+        taskService: foregroundTasks,
+        projectService: foregroundProjects,
+        tagService: foregroundTags,
+        statsService: new StatsService(foregroundStorage),
+        aiMemoryService: foregroundMemories,
+      },
+      chatSessionService: sessions,
+      chatManager: new ChatManager(),
+      aiProviderRegistry: { createExecutor: vi.fn(() => executor) } as never,
+      toolRegistry: registry,
+      postCommit: lifecycle.flush,
+    });
+
+    const session = await chat.startMessage("run during shutdown", {
+      requestId: "accepted-before-shutdown",
+    });
+    write.mockClear();
+    const stream = (async () => {
+      for await (const _event of chat.run(session!, "accepted-before-shutdown")) {
+        // Consume the one shared execution.
+      }
+    })();
+    await vi.waitFor(() => expect(executor.execute).toHaveBeenCalledTimes(1));
+
+    tracker.quiesce();
+    lifecycle.quiesce();
+    expect(() => normalStorage.setAppSetting("late", "blocked")).toThrow("shutting down");
+    await expect(
+      chat.startMessage("ordinary late work", { requestId: "late-request" }),
+    ).rejects.toThrow("preparing to shut down");
+    let drained = false;
+    const drain = tracker.drain().then(() => {
+      drained = true;
+    });
+    await Promise.resolve();
+    expect(drained).toBe(false);
+
+    providerGate.resolve();
+    await stream;
+    await drain;
+    expect(drained).toBe(true);
+    expect(write).toHaveBeenCalled();
+    expect(
+      (await foregroundTasks.list()).filter((task) => task.title === "Shutdown-safe mutation"),
+    ).toHaveLength(1);
+    expect(
+      services.storage
+        .listChatMessages(session!.sessionId)
+        .some((message) => message.content === "persisted during drain"),
+    ).toBe(true);
+
+    lifecycle.resume();
+    await lifecycle.dispose();
   });
 
   it("drains a detached one-message foreground run before deleting and retires its writer", async () => {
@@ -664,6 +1060,25 @@ describe("memory extraction isolation", () => {
 });
 
 describe("AI background work shutdown race", () => {
+  it("keeps a pre-quiescence scoped reservation drain-visible after late session binding", async () => {
+    const tracker = new AiBackgroundWorkTracker();
+    const reservation = tracker.reserve();
+    tracker.quiesce();
+    reservation.bindScope("accepted-session");
+    expect(() => tracker.reserve("ordinary-late-work")).toThrow("preparing to shut down");
+
+    let drained = false;
+    const drain = tracker.drain("accepted-session").then(() => {
+      drained = true;
+    });
+    await Promise.resolve();
+    expect(drained).toBe(false);
+
+    reservation.complete();
+    await drain;
+    expect(drained).toBe(true);
+  });
+
   it("quiesces registration, drains accepted writes, and resumes after cancellation", async () => {
     const tracker = new AiBackgroundWorkTracker();
     const gate = deferred<void>();

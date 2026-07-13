@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ValidationError } from "../core/errors.js";
 export {
   AiConfigInput,
   getStoredBaseUrl,
@@ -21,6 +22,21 @@ export const AiChatInput = z.object({
   focusedTaskId: z.string().optional(),
 });
 
-export function validationErrorBody(error: z.ZodError): { error: string; details: unknown } {
-  return { error: "Validation failed", details: error.flatten() };
+function parseAiInput<TSchema extends z.ZodTypeAny>(
+  schema: TSchema,
+  input: unknown,
+): z.output<TSchema> {
+  const parsed = schema.safeParse(input);
+  if (!parsed.success) {
+    throw new ValidationError("Validation failed", parsed.error.flatten());
+  }
+  return parsed.data;
+}
+
+export function parseAiModelAction(input: unknown): z.output<typeof AiModelActionInput> {
+  return parseAiInput(AiModelActionInput, input);
+}
+
+export function parseAiChat(input: unknown): z.output<typeof AiChatInput> {
+  return parseAiInput(AiChatInput, input);
 }

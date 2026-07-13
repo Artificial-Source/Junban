@@ -5,39 +5,7 @@ import {
   type ApplicationOperations,
 } from "../src/application/operations.js";
 import { operationErrorEnvelope } from "../src/api/operation-error.js";
-import {
-  POST_COMMIT_DURABILITY_ERROR_CODE,
-  type PostCommitDurabilityErrorBody,
-} from "../src/core/errors.js";
 import type { GetServices } from "./types.js";
-
-interface CanonicalErrorResponse {
-  status: number;
-  body: ReturnType<typeof operationErrorEnvelope>["body"] | PostCommitDurabilityErrorBody;
-}
-
-function canonicalErrorResponse(error: unknown): CanonicalErrorResponse {
-  if (
-    error !== null &&
-    typeof error === "object" &&
-    "code" in error &&
-    (error as { code?: unknown }).code === POST_COMMIT_DURABILITY_ERROR_CODE
-  ) {
-    return {
-      status: 503,
-      body: {
-        error:
-          "message" in error && typeof error.message === "string"
-            ? error.message
-            : "Database persistence is pending",
-        code: POST_COMMIT_DURABILITY_ERROR_CODE,
-        committed: true,
-        retryable: true,
-      },
-    };
-  }
-  return operationErrorEnvelope(error);
-}
 
 export function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.statusCode = status;
@@ -51,7 +19,7 @@ export function sendCanonicalError(res: ServerResponse, error: unknown): void {
     res.end();
     return;
   }
-  const { status, body } = canonicalErrorResponse(error);
+  const { status, body } = operationErrorEnvelope(error);
   sendJson(res, status, body);
 }
 

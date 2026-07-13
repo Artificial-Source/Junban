@@ -44,7 +44,10 @@ describe("server error handler", () => {
     });
 
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toEqual({ error: "Invalid JSON in request body" });
+    await expect(response.json()).resolves.toEqual({
+      error: "Invalid JSON in request body",
+      code: "INVALID_JSON",
+    });
   });
 
   it("allows configured external CORS origins without exposing session bootstrap", async () => {
@@ -53,11 +56,14 @@ describe("server error handler", () => {
       headers: {
         Host: "proxy.example",
         Origin: "https://app.example",
-        "Access-Control-Request-Method": "GET",
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "Authorization, Idempotency-Key",
       },
     });
     expect(preflight.status).toBe(204);
     expect(preflight.headers.get("access-control-allow-origin")).toBe("https://app.example");
+    expect(preflight.headers.get("access-control-allow-headers")).toContain("Authorization");
+    expect(preflight.headers.get("access-control-allow-headers")).toContain("Idempotency-Key");
 
     const unauthenticatedSession = await app.request("http://proxy.example/api/session-token", {
       headers: {

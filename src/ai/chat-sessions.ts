@@ -2,13 +2,14 @@ import { z } from "zod";
 import type { ChatManager, ChatSession } from "./chat.js";
 import type { ChatMessage } from "./types.js";
 import type { EventBus } from "../core/event-bus.js";
-import { getPersistencePublicationState, ValidationError } from "../core/errors.js";
+import { ConflictError, getPersistencePublicationState, ValidationError } from "../core/errors.js";
 import type { ChatMessageRow, ChatSessionInfo, IStorage } from "../storage/interface.js";
 import { createLogger } from "../utils/logger.js";
 import { getSafeIdSegmentDescription, isSafeIdSegment } from "../utils/safe-id.js";
-import { AiBackgroundWorkTracker } from "./background-work.js";
+import { AiBackgroundWorkTracker, type AiWorkReservation } from "./background-work.js";
 import {
   aiMutationKey,
+  aiPayloadFingerprint,
   DurableMutationCoordinator,
   type AiMutationOptions,
   type DurableMutationOptions,
@@ -25,10 +26,23 @@ export interface ChatSessionMutationOutcome {
 
 type ManagedChatManager = Pick<ChatManager, "getSession" | "clearSession">;
 
+export interface ChatSessionActivationLease {
+  readonly sessionId: string;
+  readonly generation: number;
+}
+
+export interface ChatSessionSwitchSnapshot {
+  readonly lease: ChatSessionActivationLease;
+  readonly rows: ChatMessageRow[];
+}
+
 /** Application service for persisted chat-session metadata and active-session invalidation. */
 export class ChatSessionService {
   private readonly mutations: DurableMutationCoordinator;
   private readonly writers = new Map<string, Set<ChatSession>>();
+  private readonly generations = new Map<string, number>();
+  private readonly tombstones = new Set<string>();
+  private readonly deletionClaims = new Map<string, number>();
 
   constructor(
     private readonly storage: Pick<
@@ -65,8 +79,10 @@ export class ChatSessionService {
       throw new ValidationError("Validation failed", parsed.error.flatten());
     }
 
+    const fingerprint = aiPayloadFingerprint({ sessionId, title: parsed.data.title });
     return this.mutations.run(
-      aiMutationKey("rename", `${sessionId}:${parsed.data.title}`, options),
+      aiMutationKey("rename", fingerprint, options),
+      fingerprint,
       () => {
         const outcome = this.storage.runInTransaction(() => {
           const exists = this.storage
@@ -97,8 +113,19 @@ export class ChatSessionService {
   ): Promise<ChatSessionMutationOutcome> {
     const current = manager.getSession();
     if (!current) {
-      manager.clearSession();
-      return { sessionId: "", changed: false };
+      const fingerprint = aiPayloadFingerprint({ operation: "clear", sessionId: null });
+      return this.mutations.run(
+        aiMutationKey("clear", "none", options),
+        fingerprint,
+        () => {
+          manager.clearSession();
+          return {
+            outcome: { sessionId: "", changed: false },
+            changed: false,
+          };
+        },
+        () => undefined,
+      );
     }
     return this.deletePersistedSession(current.sessionId, "clear", manager, options);
   }
@@ -110,13 +137,28 @@ export class ChatSessionService {
     return { sessionId: "" };
   }
 
-  beginSwitch(manager: Pick<ChatManager, "getSession">, sessionId: string): ChatMessageRow[] {
+  beginSwitch(
+    manager: Pick<ChatManager, "getSession">,
+    sessionId: string,
+  ): ChatSessionSwitchSnapshot {
     this.assertId(sessionId);
     this.scheduleMemoryExtraction(manager.getSession());
-    return this.storage.listChatMessages(sessionId);
+    const lease = {
+      sessionId,
+      generation: this.generations.get(sessionId) ?? 0,
+    };
+    return {
+      lease,
+      rows: this.tombstones.has(sessionId) ? [] : this.storage.listChatMessages(sessionId),
+    };
   }
 
-  activate(manager: Pick<ChatManager, "setSession">, session: ChatSession): ChatMessage[] {
+  activate(
+    manager: Pick<ChatManager, "setSession">,
+    session: ChatSession,
+    lease: ChatSessionActivationLease,
+  ): ChatMessage[] {
+    this.assertActivationLease(lease);
     manager.setSession(session);
     this.eventBus?.emit("ai-session:change", {
       operation: "activate",
@@ -126,7 +168,11 @@ export class ChatSessionService {
   }
 
   /** Register every session object that can still write for deletion retirement. */
-  registerWriter(session: ChatSession): () => void {
+  registerWriter(session: ChatSession, lease?: ChatSessionActivationLease): () => void {
+    if (lease) this.assertActivationLease(lease);
+    else if (this.tombstones.has(session.sessionId)) {
+      throw new ConflictError(`Chat session "${session.sessionId}" was deleted`);
+    }
     const scoped = this.writers.get(session.sessionId) ?? new Set<ChatSession>();
     scoped.add(session);
     this.writers.set(session.sessionId, scoped);
@@ -136,7 +182,12 @@ export class ChatSessionService {
     };
   }
 
-  /** Track foreground streaming work through its final durability boundary. */
+  /** Reserve foreground work before provider/context work and runtime quiescence can race. */
+  reserveForeground(requestIdentity: string): AiWorkReservation {
+    return this.backgroundWork.reserve(`__foreground:${requestIdentity}`);
+  }
+
+  /** Track detached/background work through its final durability boundary. */
   trackForeground(sessionId: string, operation: () => Promise<void>): Promise<void> {
     return this.backgroundWork.track(sessionId, operation);
   }
@@ -152,10 +203,19 @@ export class ChatSessionService {
     options: AiMutationOptions,
   ): Promise<ChatSessionMutationOutcome> {
     const key = aiMutationKey(operation, sessionId, options);
+    const fingerprint = aiPayloadFingerprint({ operation, sessionId });
+    let deletionGeneration = 0;
+    let deletionClaimReleased = false;
+    const finishDeletionClaim = (restore: boolean): void => {
+      if (deletionClaimReleased) return;
+      deletionClaimReleased = true;
+      this.finishDeletion(sessionId, deletionGeneration, restore);
+    };
     let finalizeRetirement = (): void => undefined;
 
     return this.mutations.run(
       key,
+      fingerprint,
       async () => {
         const active = manager?.getSession();
         const deletingActive = active?.sessionId === sessionId;
@@ -171,6 +231,7 @@ export class ChatSessionService {
         };
         const cancelRetirement = (): void => {
           for (const writer of scopedWriters) writer.cancelDeletion();
+          finishDeletionClaim(true);
           release();
         };
         finalizeRetirement = (): void => {
@@ -179,6 +240,7 @@ export class ChatSessionService {
           if (manager?.getSession()?.sessionId === sessionId) manager.clearSession();
           // Session objects remain retired even after dropping our strong refs.
           this.writers.delete(sessionId);
+          finishDeletionClaim(false);
         };
 
         try {
@@ -199,7 +261,10 @@ export class ChatSessionService {
             };
           });
 
-          if (!outcome.changed) release();
+          if (!outcome.changed) {
+            finishDeletionClaim(false);
+            release();
+          }
           return {
             outcome: { sessionId, changed: outcome.changed },
             changed: outcome.changed,
@@ -228,7 +293,39 @@ export class ChatSessionService {
           this.eventBus?.emit("ai-session:change", { operation, sessionId });
         }
       },
+      () => {
+        // The coordinator has synchronously claimed and fingerprinted this new
+        // identity. Only now may the tombstone invalidate pending switch leases.
+        deletionGeneration = this.beginDeletion(sessionId);
+      },
     );
+  }
+
+  private beginDeletion(sessionId: string): number {
+    this.deletionClaims.set(sessionId, (this.deletionClaims.get(sessionId) ?? 0) + 1);
+    if (this.tombstones.has(sessionId)) return this.generations.get(sessionId) ?? 0;
+    const generation = (this.generations.get(sessionId) ?? 0) + 1;
+    this.generations.set(sessionId, generation);
+    this.tombstones.add(sessionId);
+    return generation;
+  }
+
+  private finishDeletion(sessionId: string, generation: number, restore: boolean): void {
+    const remaining = Math.max(0, (this.deletionClaims.get(sessionId) ?? 1) - 1);
+    if (remaining === 0) this.deletionClaims.delete(sessionId);
+    else this.deletionClaims.set(sessionId, remaining);
+    if (restore && remaining === 0 && this.generations.get(sessionId) === generation) {
+      this.tombstones.delete(sessionId);
+    }
+  }
+
+  private assertActivationLease(lease: ChatSessionActivationLease): void {
+    if (
+      lease.generation !== (this.generations.get(lease.sessionId) ?? 0) ||
+      this.tombstones.has(lease.sessionId)
+    ) {
+      throw new ConflictError(`Chat session "${lease.sessionId}" was deleted during activation`);
+    }
   }
 
   private scheduleMemoryExtraction(session: ChatSession | null): void {

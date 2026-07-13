@@ -171,6 +171,9 @@ async function createWebServices(): Promise<WebServicesRuntime> {
     const backgroundStorage: IStorage = createMutationTrackedStorage(storageBackend, {
       reserveMutation: lifecycle.backgroundMutations.reserveMutation,
     });
+    const foregroundStorage: IStorage = createMutationTrackedStorage(storageBackend, {
+      reserveMutation: lifecycle.backgroundMutations.reserveMutation,
+    });
     const tagService = new TagService(storage);
     const projectService = new ProjectService(storage);
     const eventBus = new EventBus();
@@ -192,6 +195,18 @@ async function createWebServices(): Promise<WebServicesRuntime> {
     const aiMemoryService = new AiMemoryService(storage, eventBus, durableAiMutation);
     const backgroundAiMemoryService = new AiMemoryService(
       backgroundStorage,
+      eventBus,
+      durableAiMutation,
+    );
+    const foregroundTagService = new TagService(foregroundStorage);
+    const foregroundProjectService = new ProjectService(foregroundStorage);
+    const foregroundTaskService = new TaskService(
+      foregroundStorage,
+      foregroundTagService,
+      eventBus,
+    );
+    const foregroundAiMemoryService = new AiMemoryService(
+      foregroundStorage,
       eventBus,
       durableAiMutation,
     );
@@ -707,6 +722,14 @@ async function createWebServices(): Promise<WebServicesRuntime> {
         statsService,
         aiMemoryService,
         backgroundAiMemoryService,
+        foregroundServices: {
+          storage: foregroundStorage,
+          taskService: foregroundTaskService,
+          projectService: foregroundProjectService,
+          tagService: foregroundTagService,
+          statsService: new StatsService(foregroundStorage),
+          aiMemoryService: foregroundAiMemoryService,
+        },
         chatSessionService,
         chatManager: runtime.chatManager,
         aiProviderRegistry: runtime.aiProviderRegistry,

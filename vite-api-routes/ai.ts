@@ -1,337 +1,151 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
 import type { RouteRegistrar } from "./types.js";
 import { parseBody } from "./types.js";
 import { DEFAULT_LMSTUDIO_BASE_URL } from "../src/config/defaults.js";
 import { getSecureSetting } from "../src/storage/encrypted-settings.js";
 import { isAllowedAIBaseUrl } from "../src/ai/base-url-policy.js";
+import { getStoredBaseUrl, parseAiChat, parseAiModelAction } from "../src/api/ai-contracts.js";
 import {
-  AiChatInput,
-  AiModelActionInput,
-  getStoredBaseUrl,
-  validationErrorBody,
-} from "../src/api/ai-contracts.js";
-import { sendCanonicalError, useCanonicalAsyncRoutes } from "./operation-response.js";
+  operationResponse,
+  sendCanonicalError,
+  useCanonicalAsyncRoutes,
+} from "./operation-response.js";
 import type { AiMutationOptions } from "../src/ai/durable-mutations.js";
+import { ValidationError } from "../src/core/errors.js";
+import { operationIdFromUrl } from "../src/application/operations.js";
 
-function mutationOptions(req: {
-  headers: Record<string, string | string[] | undefined>;
-}): AiMutationOptions {
+function mutationOptions(req: IncomingMessage): AiMutationOptions {
   const raw = req.headers["idempotency-key"];
   const requestId = (Array.isArray(raw) ? raw[0] : raw)?.trim();
   return requestId ? { requestId } : {};
 }
 
-function mutationArgs(req: {
-  headers: Record<string, string | string[] | undefined>;
-}): [] | [AiMutationOptions] {
+function mutationArgs(req: IncomingMessage): [] | [AiMutationOptions] {
   const options = mutationOptions(req);
   return options.requestId ? [options] : [];
 }
 
-function sendJson(
-  res: {
-    statusCode: number;
-    setHeader: (name: string, value: string) => void;
-    end: (chunk: string) => void;
-  },
-  status: number,
-  body: unknown,
-): void {
-  res.statusCode = status;
-  res.setHeader("Content-Type", "application/json");
-  res.end(JSON.stringify(body));
+function requestUrl(req: IncomingMessage): URL {
+  const host = Array.isArray(req.headers.host) ? req.headers.host[0] : req.headers.host;
+  return new URL(req.url ?? "/", `http://${host ?? "localhost"}`);
+}
+
+function assertAllowedBaseUrl(baseUrl: string | undefined): void {
+  if (baseUrl && !isAllowedAIBaseUrl(baseUrl)) {
+    throw new ValidationError("Invalid baseUrl");
+  }
+}
+
+function setSseHeaders(res: ServerResponse): void {
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Connection", "keep-alive");
 }
 
 export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
   const use = useCanonicalAsyncRoutes(server);
-  // GET /api/ai/providers — list all registered AI providers
+
   use(async (req, res, next) => {
-    if (req.url !== "/api/ai/providers" || req.method !== "GET") return next();
+    const { pathname } = requestUrl(req);
+    if (pathname !== "/api/ai" && !pathname.startsWith("/api/ai/")) return next();
 
-    const svc = await getServices();
-    const registry = svc.aiProviderRegistry;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const providers = registry.getAll().map((r: any) => ({
-      name: r.plugin.name,
-      displayName: r.plugin.displayName,
-      needsApiKey: r.plugin.needsApiKey,
-      optionalApiKey: r.plugin.optionalApiKey ?? false,
-      supportsOAuth: r.plugin.supportsOAuth ?? false,
-      defaultModel: r.plugin.defaultModel,
-      defaultBaseUrl: r.plugin.defaultBaseUrl,
-      showBaseUrl: r.plugin.showBaseUrl ?? false,
-      pluginId: r.pluginId,
-    }));
-    res.setHeader("Content-Type", "application/json");
-    res.end(JSON.stringify(providers));
-  });
-
-  // GET/PUT /api/ai/config
-  use(async (req, res, next) => {
-    if (!req.url?.startsWith("/api/ai/config")) return next();
-
-    const svc = await getServices();
-
-    if (req.method === "GET") {
-      sendJson(res, 200, await svc.aiConfigurationService.read());
-      return;
-    }
-
-    if (req.method === "PUT") {
-      try {
-        await svc.aiConfigurationService.update(await parseBody(req), ...mutationArgs(req));
-        res.setHeader("Content-Type", "application/json");
-        res.end(JSON.stringify({ ok: true }));
-      } catch (err) {
-        sendCanonicalError(res, err);
-      }
-      return;
-    }
-
-    next();
-  });
-
-  // GET /api/ai/providers/:name/models — fetch available models for a provider
-  use(async (req, res, next) => {
-    const modelsMatch = req.url?.match(/^\/api\/ai\/providers\/([^/]+)\/models(\?.*)?$/);
-    if (!modelsMatch || req.method !== "GET") return next();
-
-    try {
-      const providerName = decodeURIComponent(modelsMatch[1]);
-      const svc = await getServices();
-      const url = new URL(req.url!, `http://${req.headers.host ?? "localhost"}`);
-      const baseUrlOverride = url.searchParams.get("baseUrl");
-
-      if (baseUrlOverride && !isAllowedAIBaseUrl(baseUrlOverride)) {
-        res.setHeader("Content-Type", "application/json");
-        res.end(JSON.stringify({ models: [] }));
-        return;
-      }
-
-      const apiKey = await getSecureSetting(svc.storage, "ai_api_key");
-      const storedBaseUrl = getStoredBaseUrl(svc);
-
-      const { fetchAvailableModels } = await import("../src/ai/model-discovery.js");
-      const models = await fetchAvailableModels(providerName, {
-        apiKey: apiKey ?? undefined,
-        baseUrl: baseUrlOverride || storedBaseUrl,
+    if (pathname === "/api/ai/providers" && req.method === "GET") {
+      await operationResponse(res, async () => {
+        const registry = (await getServices()).aiProviderRegistry;
+        return registry.getAll().map((registration) => ({
+          name: registration.plugin.name,
+          displayName: registration.plugin.displayName,
+          needsApiKey: registration.plugin.needsApiKey,
+          optionalApiKey: registration.plugin.optionalApiKey ?? false,
+          supportsOAuth: registration.plugin.supportsOAuth ?? false,
+          defaultModel: registration.plugin.defaultModel,
+          defaultBaseUrl: registration.plugin.defaultBaseUrl,
+          showBaseUrl: registration.plugin.showBaseUrl ?? false,
+          pluginId: registration.pluginId,
+        }));
       });
-
-      res.setHeader("Content-Type", "application/json");
-      res.end(JSON.stringify({ models }));
-    } catch {
-      res.setHeader("Content-Type", "application/json");
-      res.end(JSON.stringify({ models: [] }));
-    }
-  });
-
-  // POST /api/ai/providers/:name/models/load — load a model (LM Studio)
-  use(async (req, res, next) => {
-    const loadMatch = req.url?.match(/^\/api\/ai\/providers\/([^/]+)\/models\/load$/);
-    if (!loadMatch || req.method !== "POST") return next();
-
-    try {
-      const providerName = decodeURIComponent(loadMatch[1]);
-      const svc = await getServices();
-      const parsed = AiModelActionInput.safeParse(await parseBody(req));
-      if (!parsed.success) {
-        sendJson(res, 400, validationErrorBody(parsed.error));
-        return;
-      }
-      const { model: modelKey, baseUrl: baseUrlOverride } = parsed.data;
-
-      if (baseUrlOverride && !isAllowedAIBaseUrl(baseUrlOverride)) {
-        sendJson(res, 400, { error: "Invalid baseUrl" });
-        return;
-      }
-
-      const storedBaseUrl = getStoredBaseUrl(svc);
-      const apiKey = await getSecureSetting(svc.storage, "ai_api_key");
-
-      if (providerName === "lmstudio") {
-        const { loadLMStudioModel } = await import("../src/ai/model-discovery.js");
-        await loadLMStudioModel(
-          modelKey,
-          baseUrlOverride || storedBaseUrl || DEFAULT_LMSTUDIO_BASE_URL,
-          apiKey ?? undefined,
-        );
-      }
-
-      res.setHeader("Content-Type", "application/json");
-      res.end(JSON.stringify({ ok: true }));
-    } catch (err: unknown) {
-      sendCanonicalError(res, err);
-    }
-  });
-
-  // POST /api/ai/chat — SSE streaming chat
-  use(async (req, res, next) => {
-    if (req.url !== "/api/ai/chat" || req.method !== "POST") return next();
-
-    const svc = await getServices();
-    let message: string;
-    let voiceCall: boolean | undefined;
-    let focusedTaskId: string | undefined;
-    try {
-      const parsed = AiChatInput.safeParse(await parseBody(req));
-      if (!parsed.success) {
-        sendJson(res, 400, validationErrorBody(parsed.error));
-        return;
-      }
-      ({ message, voiceCall, focusedTaskId } = parsed.data);
-    } catch (err) {
-      sendCanonicalError(res, err);
       return;
     }
 
-    try {
-      const requestId = mutationOptions(req).requestId;
-      const session = await svc.aiChatService.startMessage(message, {
-        voiceCall,
-        focusedTaskId,
-        requestId,
+    if (pathname === "/api/ai/config" && req.method === "GET") {
+      await operationResponse(res, async () => (await getServices()).aiConfigurationService.read());
+      return;
+    }
+
+    if (pathname === "/api/ai/config" && req.method === "PUT") {
+      await operationResponse(res, async () => {
+        const services = await getServices();
+        await services.aiConfigurationService.update(
+          await parseBody(req, { allowEmpty: false }),
+          ...mutationArgs(req),
+        );
+        return { ok: true };
       });
-      if (!session) {
-        res.setHeader("Content-Type", "text/event-stream");
-        res.setHeader("Cache-Control", "no-cache");
-        res.setHeader("Connection", "keep-alive");
-        res.write(
-          `data: ${JSON.stringify({ type: "error", data: "No AI provider configured. Go to Settings to set one up." })}\n\n`,
+      return;
+    }
+
+    const modelsMatch = pathname.match(/^\/api\/ai\/providers\/[^/]+\/models$/);
+    if (modelsMatch && req.method === "GET") {
+      await operationResponse(res, async () => {
+        // Decode from the raw request URL exactly once in the shared contract.
+        const providerName = operationIdFromUrl(req.url ?? pathname, 1);
+        try {
+          const services = await getServices();
+          const baseUrlOverride = requestUrl(req).searchParams.get("baseUrl");
+          if (baseUrlOverride && !isAllowedAIBaseUrl(baseUrlOverride)) return { models: [] };
+
+          const apiKey = await getSecureSetting(services.storage, "ai_api_key");
+          const storedBaseUrl = getStoredBaseUrl(services);
+          const { fetchAvailableModels } = await import("../src/ai/model-discovery.js");
+          const models = await fetchAvailableModels(providerName, {
+            apiKey: apiKey ?? undefined,
+            baseUrl: baseUrlOverride || storedBaseUrl,
+          });
+          return { models };
+        } catch {
+          return { models: [] };
+        }
+      });
+      return;
+    }
+
+    const loadMatch = pathname.match(/^\/api\/ai\/providers\/[^/]+\/models\/load$/);
+    if (loadMatch && req.method === "POST") {
+      await operationResponse(res, async () => {
+        const providerName = operationIdFromUrl(req.url ?? pathname, 2);
+        const services = await getServices();
+        const { model: modelKey, baseUrl: baseUrlOverride } = parseAiModelAction(
+          await parseBody(req, { allowEmpty: false }),
         );
-        res.end();
-        return;
-      }
+        assertAllowedBaseUrl(baseUrlOverride);
 
-      res.setHeader("Content-Type", "text/event-stream");
-      res.setHeader("Cache-Control", "no-cache");
-      res.setHeader("Connection", "keep-alive");
-      for await (const event of svc.aiChatService.run(session, requestId)) {
-        res.write(`data: ${JSON.stringify(event)}\n\n`);
-      }
-      res.end();
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } catch (err: any) {
-      res.setHeader("Content-Type", "text/event-stream");
-      res.setHeader("Cache-Control", "no-cache");
-      res.setHeader("Connection", "keep-alive");
-      res.write(
-        `data: ${JSON.stringify({ type: "error", data: err.message ?? "Unknown error" })}\n\n`,
-      );
-      res.end();
-    }
-  });
-
-  // GET /api/ai/messages — current chat history (from memory or DB)
-  use(async (req, res, next) => {
-    if (req.url !== "/api/ai/messages" || req.method !== "GET") return next();
-
-    const svc = await getServices();
-    try {
-      await svc.aiChatService.restoreLatest();
-    } catch {
-      // A missing or temporarily unavailable provider does not make history fatal.
-    }
-    res.setHeader("Content-Type", "application/json");
-    res.end(JSON.stringify(svc.aiChatService.getMessages()));
-  });
-
-  // POST /api/ai/clear — reset chat session
-  use(async (req, res, next) => {
-    if (req.url !== "/api/ai/clear" || req.method !== "POST") return next();
-
-    const svc = await getServices();
-    await svc.aiChatService.clear(...mutationArgs(req));
-    res.setHeader("Content-Type", "application/json");
-    res.end(JSON.stringify({ ok: true }));
-  });
-
-  // ── AI Session Endpoints ──────────────────────────
-
-  // GET /api/ai/sessions — list all chat sessions
-  use(async (req, res, next) => {
-    if (req.url !== "/api/ai/sessions" || req.method !== "GET") return next();
-
-    const svc = await getServices();
-    res.setHeader("Content-Type", "application/json");
-    res.end(JSON.stringify(svc.chatSessionService.list()));
-  });
-
-  // POST /api/ai/sessions/new — start a new chat session
-  use(async (req, res, next) => {
-    if (req.url !== "/api/ai/sessions/new" || req.method !== "POST") return next();
-
-    const svc = await getServices();
-    res.setHeader("Content-Type", "application/json");
-    res.end(JSON.stringify(svc.aiChatService.startNew()));
-  });
-
-  // AI session operations: rename, delete, switch, unload
-  use(async (req, res, next) => {
-    // PUT /api/ai/sessions/:id/title — rename a session
-    const titleMatch = req.url?.match(/^\/api\/ai\/sessions\/([^/]+)\/title$/);
-    if (titleMatch && req.method === "PUT") {
-      try {
-        const svc = await getServices();
-        const sessionId = decodeURIComponent(titleMatch[1]);
-        await svc.chatSessionService.rename(sessionId, await parseBody(req), ...mutationArgs(req));
-        res.setHeader("Content-Type", "application/json");
-        res.end(JSON.stringify({ ok: true }));
-      } catch (err: unknown) {
-        sendCanonicalError(res, err);
-      }
+        const storedBaseUrl = getStoredBaseUrl(services);
+        const apiKey = await getSecureSetting(services.storage, "ai_api_key");
+        if (providerName === "lmstudio") {
+          const { loadLMStudioModel } = await import("../src/ai/model-discovery.js");
+          await loadLMStudioModel(
+            modelKey,
+            baseUrlOverride || storedBaseUrl || DEFAULT_LMSTUDIO_BASE_URL,
+            apiKey ?? undefined,
+          );
+        }
+        return { ok: true };
+      });
       return;
     }
 
-    // POST /api/ai/sessions/:id/switch — switch to a session
-    const switchMatch = req.url?.match(/^\/api\/ai\/sessions\/([^/]+)\/switch$/);
-    if (switchMatch && req.method === "POST") {
-      try {
-        const svc = await getServices();
-        const sessionId = decodeURIComponent(switchMatch[1]);
-        const messages = await svc.aiChatService.switch(sessionId);
-        res.setHeader("Content-Type", "application/json");
-        res.end(JSON.stringify(messages));
-      } catch (err: unknown) {
-        sendCanonicalError(res, err);
-      }
-      return;
-    }
-
-    // DELETE /api/ai/sessions/:id — delete a session
-    const deleteMatch = req.url?.match(/^\/api\/ai\/sessions\/([^/]+)$/);
-    if (deleteMatch && req.method === "DELETE") {
-      try {
-        const svc = await getServices();
-        const sessionId = decodeURIComponent(deleteMatch[1]);
-        await svc.aiChatService.delete(sessionId, ...mutationArgs(req));
-        res.setHeader("Content-Type", "application/json");
-        res.end(JSON.stringify({ ok: true }));
-      } catch (err: unknown) {
-        sendCanonicalError(res, err);
-      }
-      return;
-    }
-
-    // POST /api/ai/providers/:name/models/unload — unload a model
-    const unloadMatch = req.url?.match(/^\/api\/ai\/providers\/([^/]+)\/models\/unload$/);
+    const unloadMatch = pathname.match(/^\/api\/ai\/providers\/[^/]+\/models\/unload$/);
     if (unloadMatch && req.method === "POST") {
-      try {
-        const providerName = decodeURIComponent(unloadMatch[1]);
-        const svc = await getServices();
-        const parsed = AiModelActionInput.safeParse(await parseBody(req));
-        if (!parsed.success) {
-          sendJson(res, 400, validationErrorBody(parsed.error));
-          return;
-        }
-        const { model: modelKey, baseUrl: baseUrlOverride } = parsed.data;
+      await operationResponse(res, async () => {
+        const providerName = operationIdFromUrl(req.url ?? pathname, 2);
+        const services = await getServices();
+        const { model: modelKey, baseUrl: baseUrlOverride } = parseAiModelAction(
+          await parseBody(req, { allowEmpty: false }),
+        );
+        assertAllowedBaseUrl(baseUrlOverride);
 
-        if (baseUrlOverride && !isAllowedAIBaseUrl(baseUrlOverride)) {
-          sendJson(res, 400, { error: "Invalid baseUrl" });
-          return;
-        }
-
-        const storedBaseUrl = getStoredBaseUrl(svc);
-        const apiKey = await getSecureSetting(svc.storage, "ai_api_key");
-
+        const storedBaseUrl = getStoredBaseUrl(services);
+        const apiKey = await getSecureSetting(services.storage, "ai_api_key");
         if (providerName === "lmstudio") {
           const { unloadLMStudioModel } = await import("../src/ai/model-discovery.js");
           await unloadLMStudioModel(
@@ -340,61 +154,145 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
             apiKey ?? undefined,
           );
         }
-
-        res.setHeader("Content-Type", "application/json");
-        res.end(JSON.stringify({ ok: true }));
-      } catch (err: unknown) {
-        sendCanonicalError(res, err);
-      }
+        return { ok: true };
+      });
       return;
     }
 
-    next();
-  });
-
-  // ── AI Memory Endpoints ──────────────────────────
-
-  // GET /api/ai/memories — list all AI memories
-  use(async (req, res, next) => {
-    if (req.url !== "/api/ai/memories" || req.method !== "GET") return next();
-
-    const svc = await getServices();
-    res.setHeader("Content-Type", "application/json");
-    res.end(JSON.stringify(svc.aiMemoryService.list()));
-  });
-
-  // AI memory operations: update, delete
-  use(async (req, res, next) => {
-    // PUT /api/ai/memories/:id — update a memory
-    const updateMatch = req.url?.match(/^\/api\/ai\/memories\/([^/]+)$/);
-    if (updateMatch && req.method === "PUT") {
+    if (pathname === "/api/ai/chat" && req.method === "POST") {
+      let session;
+      let requestId: string | undefined;
       try {
-        const svc = await getServices();
-        const id = decodeURIComponent(updateMatch[1]);
-        await svc.aiMemoryService.update(id, await parseBody(req), ...mutationArgs(req));
-        res.setHeader("Content-Type", "application/json");
-        res.end(JSON.stringify({ ok: true }));
-      } catch (err: unknown) {
-        sendCanonicalError(res, err);
+        const { message, voiceCall, focusedTaskId } = parseAiChat(
+          await parseBody(req, { allowEmpty: false }),
+        );
+        const services = await getServices();
+        requestId = mutationOptions(req).requestId;
+        session = await services.aiChatService.startMessage(message, {
+          voiceCall,
+          focusedTaskId,
+          requestId,
+        });
+        if (!session) {
+          setSseHeaders(res);
+          res.write(
+            `data: ${JSON.stringify({ type: "error", data: "No AI provider configured. Go to Settings to set one up." })}\n\n`,
+          );
+          res.end();
+          return;
+        }
+
+        setSseHeaders(res);
+        try {
+          for await (const event of services.aiChatService.run(session, requestId)) {
+            res.write(`data: ${JSON.stringify(event)}\n\n`);
+          }
+          res.end();
+        } catch (error) {
+          const errorMsg = error instanceof Error ? error.message : "Unknown error";
+          res.write(`data: ${JSON.stringify({ type: "error", data: errorMsg })}\n\n`);
+          res.end();
+        }
+      } catch (error) {
+        sendCanonicalError(res, error);
       }
       return;
     }
 
-    // DELETE /api/ai/memories/:id — delete a memory
-    const deleteMatch = req.url?.match(/^\/api\/ai\/memories\/([^/]+)$/);
-    if (deleteMatch && req.method === "DELETE") {
-      try {
-        const svc = await getServices();
-        const id = decodeURIComponent(deleteMatch[1]);
-        await svc.aiMemoryService.delete(id, ...mutationArgs(req));
-        res.setHeader("Content-Type", "application/json");
-        res.end(JSON.stringify({ ok: true }));
-      } catch (err: unknown) {
-        sendCanonicalError(res, err);
-      }
+    if (pathname === "/api/ai/messages" && req.method === "GET") {
+      await operationResponse(res, async () => {
+        const services = await getServices();
+        try {
+          await services.aiChatService.restoreLatest();
+        } catch {
+          // A missing or temporarily unavailable provider does not make history fatal.
+        }
+        return services.aiChatService.getMessages();
+      });
       return;
     }
 
+    if (pathname === "/api/ai/clear" && req.method === "POST") {
+      await operationResponse(res, async () => {
+        await (await getServices()).aiChatService.clear(...mutationArgs(req));
+        return { ok: true };
+      });
+      return;
+    }
+
+    if (pathname === "/api/ai/sessions" && req.method === "GET") {
+      await operationResponse(res, async () => (await getServices()).chatSessionService.list());
+      return;
+    }
+
+    if (pathname === "/api/ai/sessions/new" && req.method === "POST") {
+      await operationResponse(res, async () => (await getServices()).aiChatService.startNew());
+      return;
+    }
+
+    const titleMatch = pathname.match(/^\/api\/ai\/sessions\/[^/]+\/title$/);
+    if (titleMatch && req.method === "PUT") {
+      await operationResponse(res, async () => {
+        const services = await getServices();
+        await services.chatSessionService.rename(
+          operationIdFromUrl(req.url ?? pathname, 1),
+          await parseBody(req, { allowEmpty: false }),
+          ...mutationArgs(req),
+        );
+        return { ok: true };
+      });
+      return;
+    }
+
+    const switchMatch = pathname.match(/^\/api\/ai\/sessions\/[^/]+\/switch$/);
+    if (switchMatch && req.method === "POST") {
+      await operationResponse(res, async () =>
+        (await getServices()).aiChatService.switch(operationIdFromUrl(req.url ?? pathname, 1)),
+      );
+      return;
+    }
+
+    const sessionMatch = pathname.match(/^\/api\/ai\/sessions\/[^/]+$/);
+    if (sessionMatch && req.method === "DELETE") {
+      await operationResponse(res, async () => {
+        await (
+          await getServices()
+        ).aiChatService.delete(operationIdFromUrl(req.url ?? pathname), ...mutationArgs(req));
+        return { ok: true };
+      });
+      return;
+    }
+
+    if (pathname === "/api/ai/memories" && req.method === "GET") {
+      await operationResponse(res, async () => (await getServices()).aiMemoryService.list());
+      return;
+    }
+
+    const memoryMatch = pathname.match(/^\/api\/ai\/memories\/[^/]+$/);
+    if (memoryMatch && req.method === "PUT") {
+      await operationResponse(res, async () => {
+        const services = await getServices();
+        await services.aiMemoryService.update(
+          operationIdFromUrl(req.url ?? pathname),
+          await parseBody(req, { allowEmpty: false }),
+          ...mutationArgs(req),
+        );
+        return { ok: true };
+      });
+      return;
+    }
+
+    if (memoryMatch && req.method === "DELETE") {
+      await operationResponse(res, async () => {
+        await (
+          await getServices()
+        ).aiMemoryService.delete(operationIdFromUrl(req.url ?? pathname), ...mutationArgs(req));
+        return { ok: true };
+      });
+      return;
+    }
+
+    // A miss must fall through without mutating a startsWith-compatible typo.
     next();
   });
 };

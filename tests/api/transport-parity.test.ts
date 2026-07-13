@@ -2,6 +2,7 @@ import { Readable } from "node:stream";
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import { ConflictError } from "../../src/core/errors.js";
+import { aiRoutes } from "../../src/api/ai.js";
 import { operationErrorEnvelope } from "../../src/api/operation-error.js";
 import { projectRoutes } from "../../src/api/projects.js";
 import { sectionRoutes } from "../../src/api/sections.js";
@@ -67,6 +68,16 @@ function createServices() {
       getStats: vi.fn().mockResolvedValue([{ date: "2026-07-12", tasksCompleted: 1 }]),
       getToday: vi.fn(),
     },
+    aiConfigurationService: {
+      read: vi.fn().mockResolvedValue({ provider: null, model: null, hasApiKey: false }),
+      update: vi.fn().mockResolvedValue(undefined),
+    },
+    aiChatService: {
+      switch: vi.fn(async (sessionId: string) => [{ role: "user", content: sessionId }]),
+    },
+    chatSessionService: {},
+    aiMemoryService: {},
+    aiProviderRegistry: { getAll: vi.fn(() => []) },
     storage: {},
     eventBus: {},
     flush: vi.fn().mockResolvedValue(undefined),
@@ -83,6 +94,7 @@ function createHonoRequest(services: Services) {
   app.route("/api/sections", sectionRoutes(services as never));
   app.route("/api/templates", templateRoutes(services as never));
   app.route("/api/stats", statsRoutes(services as never));
+  app.route("/api/ai", aiRoutes(services as never));
 
   return async ({ method, path, body, rawBody }: ContractRequest): Promise<ContractResponse> => {
     const response = await app.request(`http://localhost${path}`, {
@@ -311,6 +323,75 @@ describe("application transport parity", () => {
       status: 400,
       body: { error: "Invalid JSON in request body", code: "INVALID_JSON" },
     });
+  });
+
+  it.each([
+    {
+      method: "PUT",
+      path: "/api/ai/config",
+      rawBody: "{",
+      expected: {
+        status: 400,
+        body: { error: "Invalid JSON in request body", code: "INVALID_JSON" },
+      },
+    },
+    {
+      method: "POST",
+      path: "/api/ai/chat",
+      body: { message: "" },
+      expected: {
+        status: 400,
+        body: {
+          error: "Validation failed",
+          code: "VALIDATION_ERROR",
+          details: {
+            fieldErrors: { message: expect.any(Array) },
+            formErrors: [],
+          },
+        },
+      },
+    },
+    {
+      method: "POST",
+      path: "/api/ai/sessions/session%ZZ/switch",
+      expected: {
+        status: 400,
+        body: { error: "Invalid URL encoding", code: "INVALID_URL_ENCODING" },
+      },
+    },
+  ])("keeps Hono/Vite AI route errors in parity for $path", async (route) => {
+    const request: ContractRequest = {
+      method: route.method,
+      path: route.path,
+      ...(route.body === undefined ? {} : { body: route.body }),
+      ...(route.rawBody === undefined ? {} : { rawBody: route.rawBody }),
+      direct: () => Promise.resolve(undefined),
+    };
+    const responses = await Promise.all([
+      createHonoRequest(createServices())(request),
+      createViteRequest(createServices())(request),
+    ]);
+
+    expect(responses[1]).toEqual(responses[0]);
+    expect(responses[0]).toEqual(route.expected);
+  });
+
+  it("decodes Hono/Vite AI route identifiers exactly once", async () => {
+    const request: ContractRequest = {
+      method: "POST",
+      path: "/api/ai/sessions/session%2525literal/switch",
+      direct: () => Promise.resolve(undefined),
+    };
+    const honoServices = createServices();
+    const viteServices = createServices();
+    const responses = await Promise.all([
+      createHonoRequest(honoServices)(request),
+      createViteRequest(viteServices)(request),
+    ]);
+
+    expect(responses[1]).toEqual(responses[0]);
+    expect(honoServices.aiChatService.switch).toHaveBeenCalledWith("session%25literal");
+    expect(viteServices.aiChatService.switch).toHaveBeenCalledWith("session%25literal");
   });
 
   it("maps Vite service bootstrap failures through the canonical response", async () => {

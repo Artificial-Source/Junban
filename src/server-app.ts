@@ -298,7 +298,13 @@ export function createServerApplication({
     cors({
       origin: ALLOWED_ORIGINS,
       allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-      allowHeaders: ["Content-Type", "x-api-key", "x-junban-token", "Authorization"],
+      allowHeaders: [
+        "Content-Type",
+        "x-api-key",
+        "x-junban-token",
+        "Authorization",
+        "Idempotency-Key",
+      ],
     }),
   );
 

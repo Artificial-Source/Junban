@@ -7,6 +7,8 @@ import { ErrorBoundary } from "../components/ErrorBoundary.js";
 import type { SettingsTab } from "../views/settings/types.js";
 import type { ContextMenuItem } from "../components/ContextMenu.js";
 import type { Task, Project as ProjectType, UpdateTaskInput } from "../../core/types.js";
+import { useGeneralSettings } from "../context/SettingsContext.js";
+import { defaultReminderIso } from "../utils/local-wall-time.js";
 import type { ParsedTaskInput } from "./ViewRenderer.js";
 
 interface AppCommand {
@@ -190,6 +192,7 @@ export function AppModals({
   setCustomDatePicker,
   handleUpdateTask,
 }: AppModalsProps) {
+  const { settings } = useGeneralSettings();
   const modalFallback = null;
 
   return (
@@ -331,6 +334,15 @@ export function AppModals({
           return (
             <DatePicker
               value={currentValue}
+              defaultValue={
+                customDatePicker.mode === "reminder" && !pickerTask?.remindAt
+                  ? defaultReminderIso({
+                      dueDate: pickerTask?.dueDate,
+                      dueTime: pickerTask?.dueTime,
+                      offsetSetting: settings.notif_default_offset,
+                    })
+                  : undefined
+              }
               onChange={(date) => {
                 if (customDatePicker.mode === "dueDate") {
                   const dueTime = date ? !date.endsWith("T00:00:00") : false;

@@ -9,6 +9,7 @@ import {
 } from "react";
 import { getAllSettings, setAppSetting } from "../api/settings.js";
 import { createLogger } from "../../utils/logger.js";
+import { normalizeReminderOffset, type ReminderOffsetSetting } from "../utils/local-wall-time.js";
 
 const log = createLogger("settings");
 
@@ -29,6 +30,7 @@ export interface GeneralSettings {
   sound_create: "true" | "false";
   sound_delete: "true" | "false";
   sound_reminder: "true" | "false";
+  notif_default_offset: ReminderOffsetSetting;
   calendar_default_mode: "day" | "week" | "month";
   font_family: "outfit" | "inter" | "system";
   feature_sections: "true" | "false";
@@ -79,6 +81,7 @@ export const DEFAULT_SETTINGS: GeneralSettings = {
   sound_create: "true",
   sound_delete: "true",
   sound_reminder: "true",
+  notif_default_offset: "0",
   calendar_default_mode: "week",
   font_family: "outfit",
   feature_sections: "true",
@@ -212,7 +215,10 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       const next = { ...DEFAULT_SETTINGS };
       for (const key of SETTING_KEYS) {
         if (key in allSettings) {
-          (next as Record<keyof GeneralSettings, string>)[key] = allSettings[key];
+          (next as Record<keyof GeneralSettings, string>)[key] =
+            key === "notif_default_offset"
+              ? normalizeReminderOffset(allSettings[key])
+              : allSettings[key];
         }
       }
       setSettings(next);

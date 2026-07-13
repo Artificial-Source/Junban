@@ -3,6 +3,8 @@ import { Bell, Repeat, X } from "lucide-react";
 import type { Task, UpdateTaskInput } from "../../../core/types.js";
 import { DatePicker } from "../DatePicker.js";
 import { RecurrencePicker, formatRecurrenceLabel } from "../RecurrencePicker.js";
+import { useGeneralSettings } from "../../context/SettingsContext.js";
+import { defaultReminderIso } from "../../utils/local-wall-time.js";
 
 interface ReminderRecurrenceSectionProps {
   task: Task;
@@ -10,6 +12,7 @@ interface ReminderRecurrenceSectionProps {
 }
 
 export function ReminderRecurrenceSection({ task, onUpdate }: ReminderRecurrenceSectionProps) {
+  const { settings } = useGeneralSettings();
   const currentRemindAt = task.remindAt ?? null;
   const [showRemindAtPicker, setShowRemindAtPicker] = useState(false);
   const [showRecurrencePicker, setShowRecurrencePicker] = useState(false);
@@ -41,6 +44,9 @@ export function ReminderRecurrenceSection({ task, onUpdate }: ReminderRecurrence
         <button
           ref={reminderBtnRef}
           onClick={() => setShowRemindAtPicker((prev) => !prev)}
+          aria-label={currentRemindAt ? "Edit reminder" : "Set reminder"}
+          aria-haspopup="dialog"
+          aria-expanded={showRemindAtPicker}
           className="w-full rounded-xl px-2 py-2 text-left text-sm text-on-surface transition-colors hover:bg-surface-tertiary"
         >
           {currentRemindAt ? (
@@ -57,6 +63,7 @@ export function ReminderRecurrenceSection({ task, onUpdate }: ReminderRecurrence
         {currentRemindAt && (
           <button
             onClick={() => handleRemindAtChange(null)}
+            aria-label="Clear reminder"
             className="absolute top-0 right-0 text-on-surface-muted hover:text-on-surface transition-colors p-0.5"
             title="Clear reminder"
           >
@@ -66,6 +73,15 @@ export function ReminderRecurrenceSection({ task, onUpdate }: ReminderRecurrence
         {showRemindAtPicker && (
           <DatePicker
             value={currentRemindAt}
+            defaultValue={
+              currentRemindAt
+                ? undefined
+                : defaultReminderIso({
+                    dueDate: task.dueDate,
+                    dueTime: task.dueTime,
+                    offsetSetting: settings.notif_default_offset,
+                  })
+            }
             onChange={handleRemindAtChange}
             showTime={true}
             onClose={() => setShowRemindAtPicker(false)}

@@ -150,7 +150,7 @@
   - `onUpdate, onComplete, onDelete` -- callbacks
 - **Key Dependencies:** `DatePicker.tsx`, `RecurrencePicker.tsx`, `TagsInput.tsx`, `lucide-react`
 - **Used By:** `TaskDetailPanel.tsx`, `TaskPage.tsx`
-- **Notes:** Each metadata field is rendered as a clickable row that expands an inline editor. Reminder uses DatePicker with time enabled. Delete shows confirmation.
+- **Notes:** Each metadata field is rendered as a clickable row that expands an inline editor. Reminder uses DatePicker with time enabled; a new reminder starts at a timed due instant minus the validated notification offset, or at a rounded future local time when no timed due value exists. Existing reminder instants remain authoritative. Delete shows confirmation.
 
 ---
 
@@ -629,20 +629,19 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
 
 ### DatePicker.tsx
 
-- **Path:** `src/ui/components/DatePicker.tsx` (217 lines)
-- **Purpose:** Calendar date picker with quick-select options (Today, Tomorrow, Next week, No date), optional time input, and optional "Set reminder" shortcut button.
+- **Path:** `src/ui/components/DatePicker.tsx`
+- **Purpose:** Calendar picker with quick-select options (Today, Tomorrow, Next week, No date) and an optional local date/time editor.
 - **Key Exports:** `DatePicker`
 - **Props:**
-  - `selectedDate?: string` -- ISO date string
-  - `selectedTime?: string` -- HH:MM
-  - `reminderAt?: string` -- ISO datetime
-  - `onSelect: (date, time?) => void`
+  - `value: string | null` -- committed date or absolute ISO instant
+  - `onChange: (date: string | null) => void`
   - `onClose: () => void`
   - `showTime?: boolean`
-  - `onSetReminder?: (iso) => void`
-- **Key Dependencies:** None (fully custom calendar rendering)
-- **Used By:** `TaskItem.tsx`, `TaskMetadataSidebar.tsx`
-- **Notes:** Calendar renders full month grid. Navigation with left/right month arrows. Today highlighted. Week start respects general settings. Positioned absolutely relative to trigger element.
+  - `defaultValue?: string` -- initial absolute instant for a new date/time draft only
+  - `triggerRef?`, `fixedPosition?` -- portal positioning/focus restoration inputs
+- **Key Dependencies:** `ui/utils/local-wall-time.ts`, `useClickOutside.ts`, `useFocusTrap.ts`
+- **Used By:** task item date controls, task metadata, and context-menu custom date/reminder flows
+- **Notes:** Date-only mode retains immediate selection. Date/time mode is explicit draft/apply: date, time, and quick-option edits do not mutate the task until Apply; Cancel, Escape, and outside click discard them. Stored reminder values are absolute UTC instants, displayed and edited as the current local wall time. DST gaps block Apply, while repeated times require a deterministic earlier/later UTC-offset choice. The labeled non-modal dialog is focus-managed and viewport-clamped, with a scrollable calendar body and persistently visible action row in mobile landscape.
 
 ---
 

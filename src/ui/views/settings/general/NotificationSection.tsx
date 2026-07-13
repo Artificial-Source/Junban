@@ -1,28 +1,29 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useId } from "react";
 import { Bell } from "lucide-react";
 import { api } from "../../../api/index.js";
+import { useGeneralSettings } from "../../../context/SettingsContext.js";
+import { normalizeReminderOffset } from "../../../utils/local-wall-time.js";
 import { Toggle } from "../components.js";
 
 export function NotificationSection() {
+  const { settings, updateSetting } = useGeneralSettings();
+  const offsetSelectId = useId();
   const [browserEnabled, setBrowserEnabled] = useState(false);
   const [toastEnabled, setToastEnabled] = useState(true);
-  const [defaultOffset, setDefaultOffset] = useState("0");
+  const defaultOffset = normalizeReminderOffset(settings.notif_default_offset);
   const [permissionStatus, setPermissionStatus] = useState<NotificationPermission | "unsupported">(
     "Notification" in window ? Notification.permission : "unsupported",
   );
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
-    Promise.all([
-      api.getAppSetting("notif_browser"),
-      api.getAppSetting("notif_toast"),
-      api.getAppSetting("notif_default_offset"),
-    ]).then(([browser, toast, offset]) => {
-      if (browser !== null) setBrowserEnabled(browser === "true");
-      if (toast !== null) setToastEnabled(toast === "true");
-      if (offset !== null) setDefaultOffset(offset);
-      setLoaded(true);
-    });
+    Promise.all([api.getAppSetting("notif_browser"), api.getAppSetting("notif_toast")]).then(
+      ([browser, toast]) => {
+        if (browser !== null) setBrowserEnabled(browser === "true");
+        if (toast !== null) setToastEnabled(toast === "true");
+        setLoaded(true);
+      },
+    );
   }, []);
 
   const handleBrowserToggle = async () => {
@@ -42,9 +43,8 @@ export function NotificationSection() {
     await api.setAppSetting("notif_toast", String(next));
   };
 
-  const handleOffsetChange = async (value: string) => {
-    setDefaultOffset(value);
-    await api.setAppSetting("notif_default_offset", value);
+  const handleOffsetChange = (value: string) => {
+    updateSetting("notif_default_offset", normalizeReminderOffset(value));
   };
 
   if (!loaded) return null;
@@ -91,8 +91,11 @@ export function NotificationSection() {
         </div>
 
         <div>
-          <label className="block text-sm text-on-surface mb-1">Default reminder offset</label>
+          <label htmlFor={offsetSelectId} className="block text-sm text-on-surface mb-1">
+            Default reminder offset
+          </label>
           <select
+            id={offsetSelectId}
             value={defaultOffset}
             onChange={(e) => handleOffsetChange(e.target.value)}
             className="px-3 py-1.5 text-sm border border-border rounded-lg bg-surface text-on-surface"

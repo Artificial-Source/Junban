@@ -17,9 +17,14 @@ Current critical surfaces are:
 
 - a dedicated app-shell scan covering the skip link, desktop sidebar, and navigation outside `#main-content`
 - the Inbox `#main-content` region with one deterministic seeded task
+- the task-detail reminder date/time dialog at a 320px-wide, short viewport
 - the desktop Settings > Essentials path
 
 The tests also protect the skip link/main-landmark relationship and route focus. Focus trapping, restoration, names, and modal semantics for existing accessible dialogs remain covered by focused component tests such as `ConfirmDialog` and `TaskDetailPanel`.
+
+The reminder date/time picker uses a labeled non-modal dialog, moves focus into the calendar, restores trigger focus when it closes, and labels month navigation, calendar days, time, timezone, and repeated-time offset choices. Its Apply/Cancel row remains available in a scrollable, viewport-clamped surface at 320px and mobile-landscape heights. A nonexistent daylight-saving wall time is announced as an error and disables Apply; an ambiguous repeated time exposes explicit Earlier/Later choices with deterministic UTC-offset labels. Component tests cover these semantics and discard behavior for Cancel, Escape, and outside click.
+
+Reminder timestamps have **absolute-instant semantics**: Junban stores one canonical UTC ISO instant and converts that instant to the host's current local date, time, and offset whenever the editor opens. Changing the operating-system timezone therefore changes the displayed wall time but not the scheduled instant. The UTC offset is only chosen explicitly when a local wall time occurs twice during a daylight-saving transition.
 
 Automated scans do not replace keyboard, screen-reader, zoom/reflow, contrast, reduced-motion, or platform assistive-technology review. Expand the gate by adding a small deterministic workflow, not by scanning every route in every smoke run.
 

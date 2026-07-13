@@ -335,9 +335,9 @@ Tauri tray/OS quit and updater restart use a shell-owned joined preparation: syn
     <pluginId>.yaml   -- plugin settings
     permissions.yaml  -- plugin permissions
   _chat/
-    <sessionId>.yaml  -- chat history
+    id-<full-session-id-token>.yaml  -- owned chat history
   _task_meta/
-    <taskId>.yaml     -- comments and activity metadata
+    id-<full-task-id-token>.yaml     -- owned comments and activity metadata
 ```
 
 ---

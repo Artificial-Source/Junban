@@ -67,6 +67,36 @@ export function idPathToken(id: string): string {
   return `id-${encoded}`;
 }
 
+/** Decode a canonical full-ID token, rejecting malformed and non-canonical aliases. */
+export function idFromPathToken(token: string): string | undefined {
+  if (!token.startsWith("id-") || token.length === 3) return undefined;
+
+  let accumulator = 0;
+  let bits = 0;
+  const bytes: number[] = [];
+  for (const character of token.slice(3)) {
+    const value = BASE32_ALPHABET.indexOf(character);
+    if (value < 0) return undefined;
+    accumulator = (accumulator << 5) | value;
+    bits += 5;
+    while (bits >= 8) {
+      bits -= 8;
+      bytes.push((accumulator >>> bits) & 0xff);
+      accumulator &= (1 << bits) - 1;
+    }
+  }
+  if (accumulator !== 0) return undefined;
+
+  const id = Buffer.from(bytes).toString("utf-8");
+  if (!isSafeIdSegment(id) || idPathToken(id) !== token) return undefined;
+  return id;
+}
+
+/** Generate an injective, case-insensitive-filesystem-safe metadata filename. */
+export function metadataFilename(id: string, extension: ".yaml" | ".json" = ".yaml"): string {
+  return `${idPathToken(id)}${extension}`;
+}
+
 function canonicalSlug(value: string, fallback: string): string {
   return (slugify(value) || fallback).slice(0, CANONICAL_SLUG_LENGTH);
 }

@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { MarkdownBackend } from "../../src/storage/markdown-backend.js";
 import {
   legacyTaskFilename,
+  metadataFilename,
   projectDirectoryName,
   taskFilename,
 } from "../../src/storage/markdown-utils.js";
@@ -477,7 +478,7 @@ describe("MarkdownBackend", () => {
       expect(backend.listTaskActivity("child")).toHaveLength(0);
       expect(backend.listTaskRelations()).toHaveLength(0);
       expect(backend.getTask("related")).toHaveLength(1);
-      expect(fs.existsSync(path.join(tmpDir, "_task_meta", "child.yaml"))).toBe(false);
+      expect(fs.existsSync(path.join(tmpDir, "_task_meta", metadataFilename("child")))).toBe(false);
 
       const reloaded = new MarkdownBackend(tmpDir);
       reloaded.initialize();
@@ -917,7 +918,7 @@ describe("MarkdownBackend", () => {
       expect(messages[0].content).toBe("Hello");
 
       // Verify on disk
-      expect(fs.existsSync(path.join(tmpDir, "_chat", "s1.yaml"))).toBe(true);
+      expect(fs.existsSync(path.join(tmpDir, "_chat", metadataFilename("s1")))).toBe(true);
     });
 
     it("deletes a chat session", () => {
@@ -932,7 +933,31 @@ describe("MarkdownBackend", () => {
 
       backend.deleteChatSession("s1");
       expect(backend.listChatMessages("s1")).toHaveLength(0);
-      expect(fs.existsSync(path.join(tmpDir, "_chat", "s1.yaml"))).toBe(false);
+      expect(fs.existsSync(path.join(tmpDir, "_chat", metadataFilename("s1")))).toBe(false);
+    });
+
+    it("keeps abc and ABC sessions distinct on a simulated case-insensitive filesystem", () => {
+      const simulated = new MarkdownBackend(tmpDir, true, { caseInsensitivePaths: true });
+      simulated.initialize();
+      for (const sessionId of ["abc", "ABC"]) {
+        simulated.insertChatMessage({
+          sessionId,
+          role: "user",
+          content: `Message for ${sessionId}`,
+          toolCallId: null,
+          toolCalls: null,
+          createdAt: now,
+        });
+      }
+
+      const files = fs.readdirSync(path.join(tmpDir, "_chat")).sort();
+      expect(files).toEqual([metadataFilename("ABC"), metadataFilename("abc")].sort());
+      expect(files[0].toLowerCase()).not.toBe(files[1].toLowerCase());
+
+      const reloaded = new MarkdownBackend(tmpDir, true, { caseInsensitivePaths: true });
+      reloaded.initialize();
+      expect(reloaded.listChatMessages("abc")[0].content).toBe("Message for abc");
+      expect(reloaded.listChatMessages("ABC")[0].content).toBe("Message for ABC");
     });
 
     it("rejects unsafe chat session IDs", () => {
@@ -1021,7 +1046,9 @@ describe("MarkdownBackend", () => {
         }),
       ).toThrow(StorageError);
 
-      expect(fs.existsSync(path.join(tmpDir, "_task_meta", "missing-task.yaml"))).toBe(false);
+      expect(fs.existsSync(path.join(tmpDir, "_task_meta", metadataFilename("missing-task")))).toBe(
+        false,
+      );
     });
 
     it("removes task metadata files after the last comment is deleted", () => {
@@ -1034,12 +1061,36 @@ describe("MarkdownBackend", () => {
         updatedAt: now,
       });
 
-      const metaPath = path.join(tmpDir, "_task_meta", "task-abc123.yaml");
+      const metaPath = path.join(tmpDir, "_task_meta", metadataFilename("task-abc123"));
       expect(fs.existsSync(metaPath)).toBe(true);
 
       backend.deleteTaskComment("comment-1");
 
       expect(fs.existsSync(metaPath)).toBe(false);
+    });
+
+    it("keeps abc and ABC task metadata distinct on a simulated case-insensitive filesystem", () => {
+      const simulated = new MarkdownBackend(tmpDir, true, { caseInsensitivePaths: true });
+      simulated.initialize();
+      for (const taskId of ["abc", "ABC"]) {
+        simulated.insertTask(makeTask({ id: taskId, title: `Task ${taskId}` }));
+        simulated.insertTaskComment({
+          id: `comment-${taskId}`,
+          taskId,
+          content: `Comment for ${taskId}`,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+
+      const files = fs.readdirSync(path.join(tmpDir, "_task_meta")).sort();
+      expect(files).toEqual([metadataFilename("ABC"), metadataFilename("abc")].sort());
+      expect(files[0].toLowerCase()).not.toBe(files[1].toLowerCase());
+
+      const reloaded = new MarkdownBackend(tmpDir, true, { caseInsensitivePaths: true });
+      reloaded.initialize();
+      expect(reloaded.listTaskComments("abc")[0].content).toBe("Comment for abc");
+      expect(reloaded.listTaskComments("ABC")[0].content).toBe("Comment for ABC");
     });
   });
 
@@ -1067,7 +1118,7 @@ describe("MarkdownBackend", () => {
         createdAt: now,
       };
       backend.insertChatMessage(firstMessage);
-      const filePath = path.join(tmpDir, "_chat", "durable-chat.yaml");
+      const filePath = path.join(tmpDir, "_chat", metadataFilename("durable-chat"));
       const before = fs.readFileSync(filePath);
       vi.spyOn(fs, "fsyncSync").mockImplementationOnce(() => {
         throw Object.assign(new Error("injected fsync failure"), { code: "EIO" });
@@ -1137,6 +1188,243 @@ describe("MarkdownBackend", () => {
       expect(fs.readFileSync(path.join(legacyProjectPath, "attachment.txt"), "utf-8")).toBe(
         "keep me",
       );
+    });
+
+    it("loads and transactionally migrates legacy chat and task metadata paths", () => {
+      backend.insertTask(makeTask({ id: "abc", title: "Legacy metadata task" }));
+      backend.insertTaskComment({
+        id: "legacy-comment",
+        taskId: "abc",
+        content: "Legacy comment",
+        createdAt: now,
+        updatedAt: now,
+      });
+      backend.insertChatMessage({
+        sessionId: "abc",
+        role: "user",
+        content: "Legacy chat",
+        toolCallId: null,
+        toolCalls: null,
+        createdAt: now,
+      });
+
+      const legacyChatPath = path.join(tmpDir, "_chat", "abc.yaml");
+      const canonicalChatPath = path.join(tmpDir, "_chat", metadataFilename("abc"));
+      const legacyMetaPath = path.join(tmpDir, "_task_meta", "abc.yaml");
+      const canonicalMetaPath = path.join(tmpDir, "_task_meta", metadataFilename("abc"));
+      fs.renameSync(canonicalChatPath, legacyChatPath);
+      fs.renameSync(canonicalMetaPath, legacyMetaPath);
+
+      const migrating = new MarkdownBackend(tmpDir, true, { caseInsensitivePaths: true });
+      migrating.initialize();
+      expect(migrating.listChatMessages("abc")[0].content).toBe("Legacy chat");
+      expect(migrating.listTaskComments("abc")[0].content).toBe("Legacy comment");
+      migrating.setAppSetting("metadata-migration-trigger", "done");
+
+      expect(fs.existsSync(legacyChatPath)).toBe(false);
+      expect(fs.existsSync(legacyMetaPath)).toBe(false);
+      expect(fs.existsSync(canonicalChatPath)).toBe(true);
+      expect(fs.existsSync(canonicalMetaPath)).toBe(true);
+
+      migrating.insertTask(makeTask({ id: "ABC", title: "Case-distinct task" }));
+      migrating.insertTaskComment({
+        id: "case-comment",
+        taskId: "ABC",
+        content: "Case-distinct comment",
+        createdAt: now,
+        updatedAt: now,
+      });
+      migrating.insertChatMessage({
+        sessionId: "ABC",
+        role: "user",
+        content: "Case-distinct chat",
+        toolCallId: null,
+        toolCalls: null,
+        createdAt: now,
+      });
+      expect(migrating.listChatMessages("abc")[0].content).toBe("Legacy chat");
+      expect(migrating.listChatMessages("ABC")[0].content).toBe("Case-distinct chat");
+    });
+
+    it.skipIf(process.platform === "win32" || process.platform === "darwin")(
+      "preserves and migrates case-distinct legacy metadata files on case-sensitive Linux",
+      () => {
+        for (const id of ["abc", "ABC"]) {
+          backend.insertTask(makeTask({ id, title: `Linux task ${id}` }));
+          backend.insertTaskComment({
+            id: `linux-comment-${id}`,
+            taskId: id,
+            content: `Linux comment ${id}`,
+            createdAt: now,
+            updatedAt: now,
+          });
+          backend.insertChatMessage({
+            sessionId: id,
+            role: "user",
+            content: `Linux chat ${id}`,
+            toolCallId: null,
+            toolCalls: null,
+            createdAt: now,
+          });
+        }
+        for (const id of ["abc", "ABC"]) {
+          fs.renameSync(
+            path.join(tmpDir, "_chat", metadataFilename(id)),
+            path.join(tmpDir, "_chat", `${id}.yaml`),
+          );
+          fs.renameSync(
+            path.join(tmpDir, "_task_meta", metadataFilename(id)),
+            path.join(tmpDir, "_task_meta", `${id}.yaml`),
+          );
+        }
+
+        const linux = new MarkdownBackend(tmpDir, true, { caseInsensitivePaths: false });
+        linux.initialize();
+        expect(linux.listChatMessages("abc")[0].content).toBe("Linux chat abc");
+        expect(linux.listChatMessages("ABC")[0].content).toBe("Linux chat ABC");
+        linux.setAppSetting("linux-migration", "done");
+
+        for (const id of ["abc", "ABC"]) {
+          expect(fs.existsSync(path.join(tmpDir, "_chat", `${id}.yaml`))).toBe(false);
+          expect(fs.existsSync(path.join(tmpDir, "_task_meta", `${id}.yaml`))).toBe(false);
+          expect(fs.existsSync(path.join(tmpDir, "_chat", metadataFilename(id)))).toBe(true);
+          expect(fs.existsSync(path.join(tmpDir, "_task_meta", metadataFilename(id)))).toBe(true);
+        }
+      },
+    );
+
+    it.skipIf(process.platform === "win32" || process.platform === "darwin")(
+      "rejects simulated case-fold-equivalent legacy owners without changing either file",
+      () => {
+        for (const id of ["abc", "ABC"]) {
+          backend.insertChatMessage({
+            sessionId: id,
+            role: "user",
+            content: `Collision ${id}`,
+            toolCallId: null,
+            toolCalls: null,
+            createdAt: now,
+          });
+        }
+        for (const id of ["abc", "ABC"]) {
+          fs.renameSync(
+            path.join(tmpDir, "_chat", metadataFilename(id)),
+            path.join(tmpDir, "_chat", `${id}.yaml`),
+          );
+        }
+        const lowerBefore = fs.readFileSync(path.join(tmpDir, "_chat", "abc.yaml"));
+        const upperBefore = fs.readFileSync(path.join(tmpDir, "_chat", "ABC.yaml"));
+
+        expect(() =>
+          new MarkdownBackend(tmpDir, true, { caseInsensitivePaths: true }).initialize(),
+        ).toThrow(/case-fold-equivalent/i);
+        expect(fs.readFileSync(path.join(tmpDir, "_chat", "abc.yaml"))).toEqual(lowerBefore);
+        expect(fs.readFileSync(path.join(tmpDir, "_chat", "ABC.yaml"))).toEqual(upperBefore);
+      },
+    );
+
+    it("rejects case-fold-equivalent foreign metadata ownership before writes", () => {
+      backend.insertTask(makeTask({ id: "abc", title: "Lowercase owner" }));
+      backend.insertTask(makeTask({ id: "ABC", title: "Uppercase owner" }));
+      backend.insertTaskComment({
+        id: "foreign-comment",
+        taskId: "ABC",
+        content: "Do not overwrite",
+        createdAt: now,
+        updatedAt: now,
+      });
+      backend.insertChatMessage({
+        sessionId: "ABC",
+        role: "user",
+        content: "Do not overwrite",
+        toolCallId: null,
+        toolCalls: null,
+        createdAt: now,
+      });
+
+      const occupiedChatPath = path.join(tmpDir, "_chat", metadataFilename("abc").toUpperCase());
+      const occupiedMetaPath = path.join(
+        tmpDir,
+        "_task_meta",
+        metadataFilename("abc").toUpperCase(),
+      );
+      fs.renameSync(path.join(tmpDir, "_chat", metadataFilename("ABC")), occupiedChatPath);
+      fs.renameSync(path.join(tmpDir, "_task_meta", metadataFilename("ABC")), occupiedMetaPath);
+      const chatBefore = fs.readFileSync(occupiedChatPath);
+      const metaBefore = fs.readFileSync(occupiedMetaPath);
+
+      const simulated = new MarkdownBackend(tmpDir, true, { caseInsensitivePaths: true });
+      simulated.initialize();
+      expect(() =>
+        simulated.insertChatMessage({
+          sessionId: "abc",
+          role: "user",
+          content: "Must fail",
+          toolCallId: null,
+          toolCalls: null,
+          createdAt: now,
+        }),
+      ).toThrow(/ownership mismatch|occupied/i);
+      expect(() =>
+        simulated.insertTaskComment({
+          id: "lower-comment",
+          taskId: "abc",
+          content: "Must fail",
+          createdAt: now,
+          updatedAt: now,
+        }),
+      ).toThrow(/ownership mismatch|occupied/i);
+      expect(fs.readFileSync(occupiedChatPath)).toEqual(chatBefore);
+      expect(fs.readFileSync(occupiedMetaPath)).toEqual(metaBefore);
+      expect(fs.existsSync(path.join(tmpDir, "_chat", metadataFilename("abc")))).toBe(false);
+      expect(fs.existsSync(path.join(tmpDir, "_task_meta", metadataFilename("abc")))).toBe(false);
+    });
+
+    it("recovers legacy metadata migration after a process crash", () => {
+      backend.insertTask(makeTask({ id: "crash-meta", title: "Crash metadata" }));
+      backend.insertTaskComment({
+        id: "crash-comment",
+        taskId: "crash-meta",
+        content: "Original comment",
+        createdAt: now,
+        updatedAt: now,
+      });
+      backend.insertChatMessage({
+        sessionId: "crash-chat",
+        role: "user",
+        content: "Original chat",
+        toolCallId: null,
+        toolCalls: null,
+        createdAt: now,
+      });
+      const legacyChatPath = path.join(tmpDir, "_chat", "crash-chat.yaml");
+      const canonicalChatPath = path.join(tmpDir, "_chat", metadataFilename("crash-chat"));
+      const legacyMetaPath = path.join(tmpDir, "_task_meta", "crash-meta.yaml");
+      const canonicalMetaPath = path.join(tmpDir, "_task_meta", metadataFilename("crash-meta"));
+      fs.renameSync(canonicalChatPath, legacyChatPath);
+      fs.renameSync(canonicalMetaPath, legacyMetaPath);
+
+      const child = spawnSync(
+        process.execPath,
+        [
+          "--import",
+          "tsx",
+          path.resolve("tests/storage/fixtures/markdown-crash-writer.ts"),
+          tmpDir,
+          "metadata",
+        ],
+        { env: process.env, encoding: "utf-8" },
+      );
+      expect(child.status, child.stderr).toBe(86);
+
+      const recovered = new MarkdownBackend(tmpDir);
+      recovered.initialize();
+      expect(recovered.listChatMessages("crash-chat")[0].content).toBe("Original chat");
+      expect(recovered.listTaskComments("crash-meta")[0].content).toBe("Original comment");
+      expect(fs.existsSync(legacyChatPath)).toBe(true);
+      expect(fs.existsSync(legacyMetaPath)).toBe(true);
+      expect(fs.existsSync(canonicalChatPath)).toBe(false);
+      expect(fs.existsSync(canonicalMetaPath)).toBe(false);
     });
 
     it("rolls a legacy-path migration back with the surrounding transaction", () => {

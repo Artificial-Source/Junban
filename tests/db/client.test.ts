@@ -3,7 +3,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { sql } from "drizzle-orm";
+import Database from "better-sqlite3";
 import { getDb, resetDbConnectionForTests } from "../../src/db/client.js";
+import {
+  createNodeMigrationBackup,
+  getNodeRestoreMarkerPath,
+  restoreNodeMigrationBackup,
+} from "../../src/db/migration-backup.js";
 
 const tempDirs: string[] = [];
 
@@ -71,6 +77,36 @@ describe("db client singleton path handling", () => {
         expect(fs.statSync(file).mode & 0o777).toBe(0o600);
       }
     }
+  });
+
+  it("completes an interrupted restore before opening SQLite or replaying sidecars", () => {
+    const dbPath = makeTempDbPath("interrupted-restore.sqlite");
+    const sqlite = new Database(dbPath);
+    let backupPath = "";
+    try {
+      sqlite.exec(
+        "CREATE TABLE restore_test (value TEXT); INSERT INTO restore_test VALUES ('old')",
+      );
+      backupPath = createNodeMigrationBackup(sqlite, dbPath);
+      sqlite.exec("UPDATE restore_test SET value = 'new'");
+    } finally {
+      sqlite.close();
+    }
+    fs.writeFileSync(`${dbPath}-wal`, "stale wal");
+    fs.writeFileSync(`${dbPath}-shm`, "stale shm");
+
+    expect(() =>
+      restoreNodeMigrationBackup(dbPath, backupPath, {
+        afterPhase: (phase) => {
+          if (phase === "quarantined") throw new Error("injected process crash");
+        },
+      }),
+    ).toThrow("injected process crash");
+    expect(fs.existsSync(getNodeRestoreMarkerPath(dbPath))).toBe(true);
+
+    const db = getDb(dbPath);
+    expect(db.all(sql`SELECT value FROM restore_test`)).toEqual([{ value: "old" }]);
+    expect(fs.existsSync(getNodeRestoreMarkerPath(dbPath))).toBe(false);
   });
 
   it("diagnoses a corrupt database without replacing its bytes", () => {

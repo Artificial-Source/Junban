@@ -9,17 +9,23 @@ Node SQLite startup validates `PRAGMA integrity_check` before migrations. Open, 
 Migration backups are in `<DB directory>/backups/`, use the name `<database>.pre-migration.<UTC timestamp>.db`, and retain the newest three. They are self-contained consistent SQLite images; do not separately merge WAL/SHM files into them.
 
 ```bash
-# Use the exact DB_PATH from the failed process.
-pnpm db:migrate -- --list-backups --db /absolute/path/to/junban.db
+# Use the exact DB_PATH from the failed process. These commands do not open it as the live app DB.
+pnpm cli -- recovery list --db /absolute/path/to/junban.db
 
-# Stop every Junban process, then restore one listed backup.
-pnpm db:migrate -- --restore /absolute/path/to/backups/junban.db.pre-migration.<timestamp>.db --db /absolute/path/to/junban.db
+# Stop every Junban process, then explicitly select one listed snapshot.
+pnpm cli -- recovery restore /absolute/path/to/backups/junban.db.pre-migration.<timestamp>.db --db /absolute/path/to/junban.db
+
+# Installed CLI equivalents:
+junban recovery list --db /absolute/path/to/junban.db
+junban recovery restore /absolute/path/to/backups/junban.db.pre-migration.<timestamp>.db --db /absolute/path/to/junban.db
 
 # Re-run pending migrations only after verifying the restored database/path.
 pnpm db:migrate -- --db /absolute/path/to/junban.db
 ```
 
-Restore validates the selected backup, atomically replaces the database, removes stale `-wal`/`-shm` sidecars, and validates the result. If backup validation fails, preserve it and choose another snapshot; do not edit `__drizzle_migrations` or tables manually. If no backup exists, preserve `junban.db`, `junban.db-wal`, `junban.db-shm`, and `diagnostics.json` together and seek SQLite recovery assistance before any reset.
+Restore first validates and stages the selected image. It then writes a durable `<database>.restore-in-progress.json` marker, quarantines the main database plus any `-wal`/`-shm` sidecars as one recoverable set, publishes and validates the staged main image with no live sidecars, syncs file and directory state, and only then removes the quarantine and marker. Startup resolves an interrupted marked restore before `better-sqlite3` opens the database: early phases roll back the complete original set, while a fully quarantined/published valid image is completed. Do not delete or edit a restore marker/artifact; stale WAL replay is blocked rather than guessed through.
+
+If backup validation fails, preserve it and choose another snapshot; do not edit `__drizzle_migrations` or tables manually. If no backup exists, preserve `junban.db`, `junban.db-wal`, `junban.db-shm`, `junban.db.restore-in-progress.json`, restore artifacts, and `diagnostics.json` together and seek SQLite recovery assistance before any reset.
 
 A backup-creation error means repository migrations were not started. Fix the reported path, ownership, free-space, or I/O problem and retry; do not bypass the backup.
 
@@ -30,12 +36,15 @@ Packaged desktop data lives below the OS-managed AppData root for `com.asf.junba
 - `junban.db` — final image
 - `junban.db.tmp` — fully written candidate awaiting promotion
 - `junban.db.bak` — ordinary atomic-save rollback candidate
-- `backups/junban.db.pre-migration.db` — one retained pre-migration image
+- `junban.db.save-in-progress.json` — generation marker tying `.tmp`/`.bak` to the interrupted current save
+- `backups/junban.db.pre-migration.db` — one retained pre-migration image for explicit rollback only
 - `junban.db.corrupt` — quarantined invalid final image
 
-On startup Junban validates candidates in this order: final, temp, ordinary backup, retained migration backup. It refuses to create an empty replacement if persisted candidates exist but none validate. Before pending migrations it atomically retains the pre-migration image; after migration it immediately persists through temp/backup promotion. Backup, migration, or promotion failure aborts startup.
+Startup accepts a valid final image first. Automatic generic-corruption recovery may promote `.tmp` only when its size/SHA-256 matches the active save marker, or `.bak` only when that same marker proves it was created from the interrupted current save. Unmarked, mismatched, or stale ordinary artifacts are preserved and are not eligible. A retained pre-migration snapshot is never an automatic candidate: silently choosing it could roll back successful migrations and newer user data. If no eligible current-generation candidate remains, startup preserves every file and fails closed with explicit restore guidance instead of creating an empty database or silently applying an old snapshot.
 
-For manual recovery, close Junban and copy the entire `ASF Junban` directory elsewhere first. Prefer restarting once so built-in validation/recovery can select a valid candidate. If no candidate validates, preserve all files for analysis rather than deleting them. The Settings > About error log includes browser/Tauri storage and migration diagnostics when the UI can start.
+Before pending migrations Junban atomically retains the pre-migration image; after migration it immediately persists through marked temp/backup promotion. Backup, migration, or promotion failure aborts startup. An explicit browser/sql.js migration restore validates the retained image, publishes it through the same marked save path, and records a warning diagnostic that an older snapshot was intentionally selected.
+
+For manual recovery, close Junban and copy the entire `ASF Junban` directory elsewhere first. Restart once only to let a marked current-generation save finish or roll back. If the error says only the migration snapshot remains, inspect the copied snapshot and explicitly restore it with the Node recovery CLI by passing absolute paths to `backups/junban.db.pre-migration.db` and the AppData `junban.db`, for example `junban recovery restore <AppData>/ASF\ Junban/backups/junban.db.pre-migration.db --db <AppData>/ASF\ Junban/junban.db`. This is an intentional old-data rollback; reopen Junban to reapply pending migrations. If no candidate validates, preserve all files for analysis rather than deleting them. The Settings > About error log includes browser/Tauri storage and migration diagnostics when the UI can start.
 
 ## Markdown transaction recovery
 

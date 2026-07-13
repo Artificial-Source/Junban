@@ -85,7 +85,7 @@ pnpm db:migrate
 
 This privately creates the SQLite directory/database and runs all migrations for the active profile. With the default repo dev profile, that is `./data/dev/junban.db`. On POSIX the Node path enforces `0700` directories and `0600` database/WAL/SHM files even under umask `022`; existing owned paths are repaired. Do not pre-create the directory with broad modes.
 
-When an existing file has pending repository migrations, Junban first creates and validates a consistent snapshot under `<DB directory>/backups/` and retains the newest three. A backup failure aborts before migration. Use `pnpm db:migrate -- --list-backups --db /absolute/path/to/junban.db` to inspect them; see [Troubleshooting](TROUBLESHOOTING.md#sqlite-migration-or-startup-failure) before restoring.
+When an existing file has pending repository migrations, Junban first creates and validates a consistent snapshot under `<DB directory>/backups/` and retains the newest three. A backup failure aborts before migration. Use `pnpm cli -- recovery list --db /absolute/path/to/junban.db` to inspect them and `pnpm cli -- recovery restore <snapshot> --db /absolute/path/to/junban.db` only after stopping every process and copying the live database set. The marked restore protocol stages the selected image and moves main/WAL/SHM aside together so startup can complete or roll back a crash before SQLite opens. See [Troubleshooting](TROUBLESHOOTING.md#sqlite-migration-or-startup-failure) before restoring.
 
 ### 5. Run the Dev Server
 
@@ -207,6 +207,7 @@ pnpm check:full      # Run check:ci plus the performance e2e suite
 pnpm db:generate     # Generate a new migration after schema change
 pnpm db:migrate      # Apply migrations to the dev-profile database by default
 pnpm cli             # Run CLI companion against the dev-profile database
+pnpm cli -- recovery list --db /path/to/junban.db  # List snapshots without bootstrapping app storage
 pnpm mcp             # Start MCP server against the dev-profile database
 pnpm tauri:dev       # Run desktop app in dev mode with isolated dev-profile data
 pnpm tauri:build     # Build desktop app binary (requires Rust)

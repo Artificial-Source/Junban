@@ -11,9 +11,12 @@ import { runMigrations } from "../../src/db/migrate.js";
 import {
   createNodeMigrationBackup,
   getNodeMigrationBackupDirectory,
+  getNodeRestoreMarkerPath,
   listNodeMigrationBackups,
   NODE_MIGRATION_BACKUP_RETENTION,
+  recoverInterruptedNodeRestore,
   restoreNodeMigrationBackup,
+  type NodeRestorePhase,
 } from "../../src/db/migration-backup.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -294,6 +297,126 @@ describe("SQLite migrations", () => {
         expect(restored.prepare("SELECT value FROM data").get()).toEqual({ value: "original" });
       } finally {
         restored.close();
+      }
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it.each<NodeRestorePhase>(["prepared", "staged", "quarantined", "published", "validated"])(
+    "recovers an injected process crash after the %s restore phase",
+    (crashPhase) => {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), `junban-restore-${crashPhase}-`));
+      const dbPath = path.join(tempDir, "junban.db");
+      const sqlite = new Database(dbPath);
+      let backupPath = "";
+      try {
+        sqlite.exec(
+          "CREATE TABLE data (value TEXT NOT NULL); INSERT INTO data VALUES ('original')",
+        );
+        backupPath = createNodeMigrationBackup(sqlite, dbPath);
+        sqlite.exec("UPDATE data SET value = 'current'");
+      } finally {
+        sqlite.close();
+      }
+      fs.writeFileSync(`${dbPath}-wal`, `wal-${crashPhase}`);
+      fs.writeFileSync(`${dbPath}-shm`, `shm-${crashPhase}`);
+
+      try {
+        expect(() =>
+          restoreNodeMigrationBackup(dbPath, backupPath, {
+            afterPhase: (phase) => {
+              if (phase === crashPhase) throw new Error(`injected crash after ${phase}`);
+            },
+          }),
+        ).toThrow(`injected crash after ${crashPhase}`);
+        expect(fs.existsSync(getNodeRestoreMarkerPath(dbPath))).toBe(true);
+
+        const outcome = recoverInterruptedNodeRestore(dbPath);
+        const rolledBack = crashPhase === "prepared" || crashPhase === "staged";
+        expect(outcome).toBe(rolledBack ? "rolled-back" : "completed");
+        expect(fs.existsSync(getNodeRestoreMarkerPath(dbPath))).toBe(false);
+
+        if (rolledBack) {
+          expect(fs.readFileSync(`${dbPath}-wal`, "utf8")).toBe(`wal-${crashPhase}`);
+          expect(fs.readFileSync(`${dbPath}-shm`, "utf8")).toBe(`shm-${crashPhase}`);
+          fs.rmSync(`${dbPath}-wal`);
+          fs.rmSync(`${dbPath}-shm`);
+        } else {
+          expect(fs.existsSync(`${dbPath}-wal`)).toBe(false);
+          expect(fs.existsSync(`${dbPath}-shm`)).toBe(false);
+        }
+        const recovered = new Database(dbPath, { readonly: true });
+        try {
+          expect(recovered.prepare("SELECT value FROM data").get()).toEqual({
+            value: rolledBack ? "current" : "original",
+          });
+        } finally {
+          recovered.close();
+        }
+      } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("publishes a restored main image only after quarantining stale WAL/SHM sidecars", () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-restore-sidecars-"));
+    const dbPath = path.join(tempDir, "junban.db");
+    const sqlite = new Database(dbPath);
+    let backupPath = "";
+    try {
+      sqlite.exec("CREATE TABLE data (value TEXT NOT NULL); INSERT INTO data VALUES ('snapshot')");
+      backupPath = createNodeMigrationBackup(sqlite, dbPath);
+      sqlite.exec("UPDATE data SET value = 'newer'");
+    } finally {
+      sqlite.close();
+    }
+    fs.writeFileSync(`${dbPath}-wal`, "stale wal bytes");
+    fs.writeFileSync(`${dbPath}-shm`, "stale shm bytes");
+
+    try {
+      restoreNodeMigrationBackup(dbPath, backupPath);
+      expect(fs.existsSync(`${dbPath}-wal`)).toBe(false);
+      expect(fs.existsSync(`${dbPath}-shm`)).toBe(false);
+      expect(fs.existsSync(getNodeRestoreMarkerPath(dbPath))).toBe(false);
+      const restored = new Database(dbPath, { readonly: true });
+      try {
+        expect(restored.prepare("SELECT value FROM data").get()).toEqual({ value: "snapshot" });
+      } finally {
+        restored.close();
+      }
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects an invalid restore source before changing the live database set", () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-invalid-restore-"));
+    const dbPath = path.join(tempDir, "junban.db");
+    const backupPath = path.join(tempDir, "invalid-backup.db");
+    const sqlite = new Database(dbPath);
+    try {
+      sqlite.exec("CREATE TABLE data (value TEXT NOT NULL); INSERT INTO data VALUES ('live')");
+    } finally {
+      sqlite.close();
+    }
+    fs.writeFileSync(`${dbPath}-wal`, "live wal");
+    fs.writeFileSync(`${dbPath}-shm`, "live shm");
+    fs.writeFileSync(backupPath, "not sqlite");
+
+    try {
+      expect(() => restoreNodeMigrationBackup(dbPath, backupPath)).toThrow();
+      expect(fs.existsSync(getNodeRestoreMarkerPath(dbPath))).toBe(false);
+      expect(fs.readFileSync(`${dbPath}-wal`, "utf8")).toBe("live wal");
+      expect(fs.readFileSync(`${dbPath}-shm`, "utf8")).toBe("live shm");
+      fs.rmSync(`${dbPath}-wal`);
+      fs.rmSync(`${dbPath}-shm`);
+      const live = new Database(dbPath, { readonly: true });
+      try {
+        expect(live.prepare("SELECT value FROM data").get()).toEqual({ value: "live" });
+      } finally {
+        live.close();
       }
     } finally {
       fs.rmSync(tempDir, { recursive: true, force: true });

@@ -69,4 +69,28 @@ program
     await deleteTask(id, getServices(), options);
   });
 
+const recovery = program
+  .command("recovery")
+  .description("List or explicitly restore retained SQLite migration snapshots");
+
+recovery
+  .command("list")
+  .description("List retained migration snapshots without opening the database")
+  .option("--db <path>", "Database path (defaults to DB_PATH)")
+  .option("--json", "Output as JSON")
+  .action(async (options) => {
+    const { listRecoveryBackups } = await import("./commands/recovery.js");
+    listRecoveryBackups(options);
+  });
+
+recovery
+  .command("restore <backup>")
+  .description("Explicitly restore a selected migration snapshot")
+  .option("--db <path>", "Database path (defaults to DB_PATH)")
+  .option("--json", "Output as JSON")
+  .action(async (backup: string, options) => {
+    const { restoreRecoveryBackup } = await import("./commands/recovery.js");
+    restoreRecoveryBackup(backup, options);
+  });
+
 program.parse();

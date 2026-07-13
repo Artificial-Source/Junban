@@ -38,6 +38,8 @@ CLI Entry (index.ts)
 - `junban done <id>` -- complete a task
 - `junban edit <id>` -- edit a task
 - `junban delete <id>` -- delete a task
+- `junban recovery list [--db <path>] [--json]` -- list retained SQLite migration snapshots and any interrupted restore marker without bootstrapping application storage
+- `junban recovery restore <backup> [--db <path>] [--json]` -- explicitly restore one operator-selected snapshot through the durable main/WAL/SHM protocol
 
 ---
 
@@ -46,6 +48,12 @@ CLI Entry (index.ts)
 Task commands bootstrap the same hardened Node storage path as the server and MCP process. On POSIX, the CLI creates/repairs the SQLite parent as `0700`, the database and WAL/SHM files as `0600`, and generated diagnostics/key files as `0600`. Markdown mode applies `0700`/`0600` to recognized Junban-owned roots and files unless `JUNBAN_MARKDOWN_PRIVATE=false` is explicitly selected for an externally managed shared vault. Sensitive final-path and ancestor symlinks are rejected, as are non-sticky group/other-writable private-path ancestors; sticky temporary roots remain supported. Existing data is not deleted when permission repair fails; correct ownership/permissions or choose a dedicated per-user path and retry.
 
 Windows uses Node-supported path checks but inherits filesystem ACLs from the chosen directory; POSIX modes are not an NTFS ACL control. The CLI does not invoke platform shell permission commands.
+
+## SQLite recovery commands
+
+Recovery commands are intentionally separate from task commands and do not call `bootstrap()`. `recovery list` resolves the selected database path, reports the retained snapshots under its `backups/` directory, and reports a durable restore marker if startup still needs to resolve one. `recovery restore` requires an explicit snapshot path; it validates the source, stages it beside the target, quarantines the existing main database and WAL/SHM sidecars as one recoverable set, publishes and syncs the new main image with no live sidecars, validates it, and then clears protocol state. Stop all Junban processes and copy the database set before use.
+
+Repository invocation uses `pnpm cli -- recovery ...`; installed packages use `junban recovery ...`. Retained pre-migration images are never generic-corruption candidates because they may contain older schema and user data. Choosing one through `recovery restore` is an explicit rollback, after which normal startup reapplies pending migrations.
 
 ## Packaging
 

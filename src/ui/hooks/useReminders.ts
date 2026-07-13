@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import type { Task } from "../../core/types.js";
 import {
   REMINDER_OWNER_ID_MAX_LENGTH,
+  type ReminderDeliveryLeaseRow,
   type ReminderOccurrenceRow,
 } from "../../storage/interface.js";
 import { recordDiagnostic } from "../../utils/diagnostics.js";
@@ -16,6 +17,11 @@ import {
   renewReminderOwner,
 } from "../api/reminders.js";
 import { getTask } from "../api/tasks.js";
+import {
+  RENDERER_SHUTDOWN_CANCELLATION_EVENT,
+  RENDERER_SHUTDOWN_PREPARATION_EVENT,
+  type RendererShutdownPreparationDetail,
+} from "../native-lifecycle.js";
 import {
   deliverNativeReminder,
   getNativeNotificationStatus,
@@ -43,6 +49,7 @@ export interface ReminderTask {
 interface UseRemindersOptions {
   settings: ReminderDeliverySettings;
   onToast: (task: ReminderTask) => void | Promise<void>;
+  /** Resolves only after playback was accepted; rejects when playback fails. */
   onSound: () => void | Promise<void>;
   onFeedback?: (message: string) => void;
   enabled?: boolean;
@@ -53,6 +60,18 @@ interface LatestOptions {
   onToast: UseRemindersOptions["onToast"];
   onSound: UseRemindersOptions["onSound"];
   onFeedback?: UseRemindersOptions["onFeedback"];
+}
+
+interface AcceptedOccurrence {
+  occurrenceId: string;
+  channels: string[];
+  acknowledgementKey: string;
+}
+
+interface PendingFailureAcknowledgement {
+  occurrence: ReminderOccurrenceRow;
+  reason: string;
+  acknowledgementKey: string;
 }
 
 function isCurrentOccurrence(task: Task, occurrence: ReminderOccurrenceRow): boolean {
@@ -80,6 +99,31 @@ function canUseNativePayload(occurrence: ReminderOccurrenceRow, task: Task): boo
   );
 }
 
+/**
+ * Convert a server-authored lease TTL into a conservative local monotonic
+ * deadline. The request start (not response arrival) is used so transport time
+ * is charged against the lease. Client wall-clock time is never involved.
+ */
+export function reminderLeaseMonotonicDeadline(
+  lease: Pick<ReminderDeliveryLeaseRow, "updatedAt" | "expiresAt">,
+  requestStartedAt: number,
+  observedAt = performance.now(),
+): number | null {
+  const updatedAt = Date.parse(lease.updatedAt);
+  const expiresAt = Date.parse(lease.expiresAt);
+  const ttl = expiresAt - updatedAt;
+  if (
+    !Number.isFinite(requestStartedAt) ||
+    !Number.isFinite(observedAt) ||
+    !Number.isFinite(ttl) ||
+    ttl <= 0
+  ) {
+    return null;
+  }
+  const deadline = requestStartedAt + ttl;
+  return Number.isFinite(deadline) && deadline > observedAt ? deadline : null;
+}
+
 export function createReminderOwnerId(): string {
   const ownerId = `ui-reminder:${generateId()}`;
   if (ownerId.length > REMINDER_OWNER_ID_MAX_LENGTH) {
@@ -104,56 +148,171 @@ export function useReminders({
   latest.current = { settings, onToast, onSound, onFeedback };
   const ownerIdRef = useRef<string | null>(null);
   ownerIdRef.current ??= createReminderOwnerId();
+  // Retain logical identities and accepted outcomes across effect restarts
+  // (for example, settings authority temporarily becoming unavailable). They
+  // intentionally disappear only when this renderer process/hook is replaced.
+  const actionSequenceRef = useRef(0);
+  const pendingClaimKeyRef = useRef<string | null>(null);
+  const pendingReleaseKeyRef = useRef<string | null>(null);
+  const releasePendingRef = useRef<Promise<void> | null>(null);
+  const acceptedOccurrencesRef = useRef(new Map<string, AcceptedOccurrence>());
+  const pendingFailureAcknowledgementsRef = useRef(
+    new Map<string, PendingFailureAcknowledgement>(),
+  );
 
   useEffect(() => {
     if (!enabled) return;
 
     const ownerId = ownerIdRef.current!;
     let mounted = true;
+    let paused = false;
     let ownsLease = false;
+    // A conservative local deadline may pass while the backend still regards
+    // this owner as live. Retain that possibility until a backend response or
+    // explicit release proves otherwise, so native preparation still releases.
+    let mayOwnLease = false;
     let leaseGeneration = 0;
-    let leaseExpiresAt = 0;
-    let checking = false;
+    let leaseDeadline = 0;
     let checkQueued = false;
+    let checkPending: Promise<void> | null = null;
     let renewalInFlight = false;
-    let actionSequence = 0;
+    let preparationPending: Promise<void> | null = null;
+    let cancellationPending: Promise<void> | null = null;
     let unlistenHeartbeat: (() => void) | null = null;
+    const acceptedOccurrences = acceptedOccurrencesRef.current;
+    const pendingFailureAcknowledgements = pendingFailureAcknowledgementsRef.current;
 
     const actionKey = (action: string): string =>
-      `${ownerId}:${action}:${(actionSequence += 1).toString(36)}`;
+      `${ownerId}:${action}:${(actionSequenceRef.current += 1).toString(36)}`;
 
-    const loseLease = (): void => {
+    const loseLease = (backendConfirmed = false): void => {
+      if (backendConfirmed) mayOwnLease = false;
       if (!ownsLease) return;
       ownsLease = false;
-      leaseExpiresAt = 0;
+      leaseDeadline = 0;
       leaseGeneration += 1;
     };
 
     const isSameOwnerGeneration = (generation: number): boolean =>
       mounted && ownsLease && generation === leaseGeneration;
 
-    const isActiveOwner = (generation: number): boolean =>
-      isSameOwnerGeneration(generation) && Date.now() < leaseExpiresAt;
+    const isActiveOwner = (generation: number): boolean => {
+      if (!isSameOwnerGeneration(generation)) return false;
+      if (performance.now() < leaseDeadline) return true;
+      loseLease();
+      return false;
+    };
 
     const bestEffortRelease = (): void => {
-      void releaseReminderOwner(ownerId, actionKey("release")).catch(() => undefined);
+      if (releasePendingRef.current) return;
+      pendingReleaseKeyRef.current ??= actionKey("release");
+      const releaseKey = pendingReleaseKeyRef.current;
+      const release = releaseReminderOwner(ownerId, releaseKey)
+        .then(() => {
+          if (pendingReleaseKeyRef.current === releaseKey) pendingReleaseKeyRef.current = null;
+        })
+        .catch(() => undefined);
+      const tracked = release.finally(() => {
+        if (releasePendingRef.current === tracked) releasePendingRef.current = null;
+      });
+      releasePendingRef.current = tracked;
+      void tracked;
+    };
+
+    const emitFeedback = (generation: number, message: string): void => {
+      if (!isActiveOwner(generation)) return;
+      latest.current.onFeedback?.(message);
     };
 
     const failOccurrence = async (
       occurrence: ReminderOccurrenceRow,
       generation: number,
       reason: string,
-    ): Promise<void> => {
-      if (!isActiveOwner(generation)) return;
+    ): Promise<boolean> => {
+      if (!isActiveOwner(generation)) return false;
+      let pending = pendingFailureAcknowledgements.get(occurrence.id);
+      if (!pending) {
+        pending = {
+          occurrence,
+          reason,
+          acknowledgementKey: actionKey("failed"),
+        };
+        pendingFailureAcknowledgements.set(occurrence.id, pending);
+      }
       try {
-        await markReminderFailed(occurrence.id, ownerId, reason, actionKey("failed"));
-      } catch {
-        recordDiagnostic(
-          "reminders",
-          "Reminder failure state could not be recorded; claim expiry remains authoritative",
-          { ownerActive: isActiveOwner(generation) },
-          "warn",
+        if (!isActiveOwner(generation)) return false;
+        await markReminderFailed(
+          occurrence.id,
+          ownerId,
+          pending.reason,
+          pending.acknowledgementKey,
         );
+        if (!isActiveOwner(generation)) return false;
+        pendingFailureAcknowledgements.delete(occurrence.id);
+        return true;
+      } catch {
+        if (isActiveOwner(generation)) {
+          recordDiagnostic(
+            "reminders",
+            "Reminder failure state could not be recorded; claim expiry remains authoritative",
+            { ownerActive: true },
+            "warn",
+          );
+        }
+        return false;
+      }
+    };
+
+    const retainAcceptedChannel = (
+      occurrence: ReminderOccurrenceRow,
+      channel: string,
+    ): AcceptedOccurrence => {
+      let accepted = acceptedOccurrences.get(occurrence.id);
+      if (!accepted) {
+        accepted = {
+          occurrenceId: occurrence.id,
+          channels: [],
+          acknowledgementKey: actionKey("delivered"),
+        };
+        acceptedOccurrences.set(occurrence.id, accepted);
+      }
+      if (!accepted.channels.includes(channel)) accepted.channels.push(channel);
+      return accepted;
+    };
+
+    const acknowledgeAccepted = async (
+      accepted: AcceptedOccurrence,
+      generation: number,
+    ): Promise<boolean> => {
+      if (!isActiveOwner(generation)) return false;
+      const channel = accepted.channels.join("+");
+      try {
+        if (!isActiveOwner(generation)) return false;
+        await markReminderDelivered(
+          accepted.occurrenceId,
+          ownerId,
+          channel,
+          accepted.acknowledgementKey,
+        );
+        if (!isActiveOwner(generation)) return false;
+        acceptedOccurrences.delete(accepted.occurrenceId);
+        return true;
+      } catch {
+        if (isActiveOwner(generation)) {
+          emitFeedback(
+            generation,
+            "Junban could not confirm reminder delivery. It will retry only the acknowledgement.",
+          );
+          if (isActiveOwner(generation)) {
+            recordDiagnostic(
+              "reminders",
+              "Reminder delivery acknowledgement failed; accepted channels will not repeat",
+              { runtime: isTauri() ? "tauri" : "web" },
+              "warn",
+            );
+          }
+        }
+        return false;
       }
     };
 
@@ -161,227 +320,415 @@ export function useReminders({
       occurrence: ReminderOccurrenceRow,
       generation: number,
     ): Promise<void> => {
+      const retained = acceptedOccurrences.get(occurrence.id);
+      if (retained) {
+        await acknowledgeAccepted(retained, generation);
+        isActiveOwner(generation);
+        return;
+      }
+      const pendingFailure = pendingFailureAcknowledgements.get(occurrence.id);
+      if (pendingFailure) {
+        await failOccurrence(pendingFailure.occurrence, generation, pendingFailure.reason);
+        isActiveOwner(generation);
+        return;
+      }
+
       let task: Task;
       try {
         task = await getTask(occurrence.taskId);
       } catch {
+        if (!isActiveOwner(generation)) return;
         await failOccurrence(occurrence, generation, "task validation unavailable");
+        isActiveOwner(generation);
         return;
       }
       if (!isActiveOwner(generation)) return;
       if (!isCurrentOccurrence(task, occurrence)) {
         await failOccurrence(occurrence, generation, "stale reminder occurrence");
+        isActiveOwner(generation);
         return;
       }
 
       const current = latest.current;
-      const channels: string[] = [];
-      let systemUnavailable: "denied" | "unavailable" | null = null;
+      let attemptedChannels = 0;
+      const channelFailures: string[] = [];
+      let accepted: AcceptedOccurrence | null = null;
+      const accept = (channel: string): void => {
+        accepted = retainAcceptedChannel(occurrence, channel);
+      };
 
-      try {
-        if (current.settings.system) {
-          if (isTauri()) {
-            let status;
+      if (current.settings.system) {
+        attemptedChannels += 1;
+        if (!isActiveOwner(generation)) return;
+        if (isTauri()) {
+          let status: Awaited<ReturnType<typeof getNativeNotificationStatus>> | null = null;
+          try {
+            status = await getNativeNotificationStatus();
+          } catch {
+            channelFailures.push("native-status");
+          }
+          if (!isActiveOwner(generation)) return;
+          if (
+            status?.available &&
+            status.permission === "granted" &&
+            canUseNativePayload(occurrence, task)
+          ) {
             try {
-              status = await getNativeNotificationStatus();
-            } catch {
-              status = null;
-            }
-            if (
-              status?.available &&
-              status.permission === "granted" &&
-              canUseNativePayload(occurrence, task)
-            ) {
+              if (!isActiveOwner(generation)) return;
               await deliverNativeReminder({
                 occurrenceId: occurrence.id,
                 taskId: task.id,
                 title: task.title,
               });
-              channels.push("native");
-            } else {
-              systemUnavailable = status?.permission === "denied" ? "denied" : "unavailable";
+              const stillActive = isActiveOwner(generation);
+              // Resolution means the external channel accepted the request. Keep
+              // that fact even if ownership changed during the await so this
+              // process never invokes the channel again.
+              accept("native");
+              if (!stillActive) return;
+            } catch {
+              if (!isActiveOwner(generation)) return;
+              channelFailures.push("native");
             }
-          } else if (typeof Notification === "undefined") {
-            systemUnavailable = "unavailable";
-          } else if (Notification.permission === "granted") {
-            new Notification("Junban Reminder", { body: task.title });
-            channels.push("web");
-          } else {
-            systemUnavailable = Notification.permission === "denied" ? "denied" : "unavailable";
+          } else if (status) {
+            channelFailures.push(status.permission === "denied" ? "system-denied" : "system");
+          } else if (!channelFailures.includes("native-status")) {
+            channelFailures.push("system");
           }
+        } else if (typeof Notification === "undefined") {
+          channelFailures.push("system");
+        } else if (Notification.permission === "granted") {
+          try {
+            if (!isActiveOwner(generation)) return;
+            new Notification("Junban Reminder", { body: task.title });
+            accept("web");
+          } catch {
+            if (!isActiveOwner(generation)) return;
+            channelFailures.push("web");
+          }
+        } else {
+          channelFailures.push(Notification.permission === "denied" ? "system-denied" : "system");
         }
+      }
 
-        if (!isActiveOwner(generation)) return;
-        if (current.settings.toast) {
+      if (current.settings.toast) {
+        attemptedChannels += 1;
+        try {
+          if (!isActiveOwner(generation)) return;
           await current.onToast({ id: task.id, title: task.title });
-          channels.push("toast");
+          const stillActive = isActiveOwner(generation);
+          accept("toast");
+          if (!stillActive) return;
+        } catch {
+          if (!isActiveOwner(generation)) return;
+          channelFailures.push("toast");
         }
-        if (current.settings.sound) {
+      }
+
+      if (current.settings.sound) {
+        attemptedChannels += 1;
+        try {
+          if (!isActiveOwner(generation)) return;
           await current.onSound();
-          channels.push("sound");
+          const stillActive = isActiveOwner(generation);
+          accept("sound");
+          if (!stillActive) return;
+        } catch {
+          if (!isActiveOwner(generation)) return;
+          channelFailures.push("sound");
         }
-      } catch {
-        await failOccurrence(occurrence, generation, "notification channel failed");
+      }
+
+      if (!isActiveOwner(generation)) return;
+      if (!accepted && attemptedChannels === 0) {
+        accepted = retainAcceptedChannel(occurrence, "suppressed");
+      }
+
+      if (!accepted) {
+        await failOccurrence(occurrence, generation, "all enabled notification channels failed");
+        if (!isActiveOwner(generation)) return;
+        emitFeedback(generation, "Reminder delivery failed. Junban will retry automatically.");
         if (isActiveOwner(generation)) {
-          current.onFeedback?.("Reminder delivery failed. Junban will retry automatically.");
           recordDiagnostic(
             "reminders",
-            "A reminder channel failed and was queued for bounded retry",
-            { runtime: isTauri() ? "tauri" : "web" },
+            "Every enabled reminder channel failed and was queued for bounded retry",
+            { runtime: isTauri() ? "tauri" : "web", failedChannelCount: channelFailures.length },
             "warn",
           );
         }
         return;
       }
 
-      if (!isActiveOwner(generation)) return;
-      if (systemUnavailable) {
+      if (channelFailures.length > 0 && isActiveOwner(generation)) {
         recordDiagnostic(
           "reminders",
-          "System notification was unavailable; enabled fallback channels were used",
+          "Some reminder channels failed; only accepted channels will be acknowledged",
           {
             runtime: isTauri() ? "tauri" : "web",
-            permission: systemUnavailable,
-            fallbackChannelCount: channels.length,
+            failedChannelCount: channelFailures.length,
+            acceptedChannelCount: accepted.channels.length,
           },
           "warn",
         );
-        if (!current.settings.toast) {
-          current.onFeedback?.(
-            `System notifications are ${systemUnavailable}. Junban used enabled fallback channels.`,
-          );
-        }
       }
 
-      const channel = channels.length > 0 ? channels.join("+") : "suppressed";
-      try {
-        await markReminderDelivered(occurrence.id, ownerId, channel, actionKey("delivered"));
-      } catch {
-        await failOccurrence(occurrence, generation, "delivery acknowledgement failed");
-        if (isActiveOwner(generation)) {
-          current.onFeedback?.(
-            "Junban could not confirm reminder delivery. It will retry without reporting success.",
-          );
-          recordDiagnostic(
-            "reminders",
-            "Reminder delivery acknowledgement failed",
-            { runtime: isTauri() ? "tauri" : "web" },
-            "warn",
-          );
-        }
+      await acknowledgeAccepted(accepted, generation);
+      isActiveOwner(generation);
+    };
+
+    const applyLease = (
+      result: Awaited<ReturnType<typeof acquireReminderOwner>>,
+      requestStartedAt: number,
+    ): boolean => {
+      if (!result.acquired || result.lease?.ownerId !== ownerId) {
+        loseLease(true);
+        return false;
       }
+      const deadline = reminderLeaseMonotonicDeadline(result.lease, requestStartedAt);
+      if (deadline === null) {
+        // The backend may still own a malformed/transport-delayed lease. Keep
+        // mayOwnLease true so preparation explicitly releases it.
+        mayOwnLease = true;
+        loseLease();
+        return false;
+      }
+      ownsLease = true;
+      mayOwnLease = true;
+      leaseGeneration += 1;
+      leaseDeadline = deadline;
+      return true;
     };
 
     const acquire = async (): Promise<boolean> => {
       try {
-        const result = await acquireReminderOwner(ownerId, actionKey("acquire"));
+        // An effect restart reuses the logical owner. Join its prior best-effort
+        // release so that request cannot race and delete the newly acquired lease.
+        await releasePendingRef.current;
+        if (!mounted) return false;
+        const acquireKey = actionKey("acquire");
+        const requestStartedAt = performance.now();
+        const result = await acquireReminderOwner(ownerId, acquireKey);
         if (!mounted) {
-          if (result.acquired) bestEffortRelease();
+          if (result.acquired && result.lease?.ownerId === ownerId) bestEffortRelease();
           return false;
         }
-        if (!result.acquired || result.lease?.ownerId !== ownerId) {
-          loseLease();
-          return false;
-        }
-        const expiresAt = Date.parse(result.lease.expiresAt);
-        if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
-          loseLease();
-          return false;
-        }
-        ownsLease = true;
-        leaseGeneration += 1;
-        leaseExpiresAt = expiresAt;
-        return true;
+        return applyLease(result, requestStartedAt);
       } catch {
-        recordDiagnostic(
-          "reminders",
-          "Reminder owner acquisition failed; a later catch-up signal will retry",
-          undefined,
-          "warn",
-        );
+        if (mounted) {
+          recordDiagnostic(
+            "reminders",
+            "Reminder owner acquisition failed; a later catch-up signal will retry",
+            undefined,
+            "warn",
+          );
+        }
         return false;
       }
     };
 
+    const retryPendingAcknowledgements = async (generation: number): Promise<boolean> => {
+      for (const pending of [...pendingFailureAcknowledgements.values()]) {
+        if (!isActiveOwner(generation)) return false;
+        await failOccurrence(pending.occurrence, generation, pending.reason);
+        if (!isActiveOwner(generation)) return false;
+      }
+      for (const accepted of [...acceptedOccurrences.values()]) {
+        if (!isActiveOwner(generation)) return false;
+        await acknowledgeAccepted(accepted, generation);
+        if (!isActiveOwner(generation)) return false;
+      }
+      return pendingFailureAcknowledgements.size === 0 && acceptedOccurrences.size === 0;
+    };
+
     const checkOnce = async (): Promise<void> => {
-      if (!mounted) return;
-      if (ownsLease && Date.now() >= leaseExpiresAt) loseLease();
-      if (!ownsLease && !(await acquire())) return;
+      if (!mounted || paused) return;
+      if (ownsLease && !isActiveOwner(leaseGeneration)) return;
+      if (!ownsLease) {
+        const acquired = await acquire();
+        if (!mounted || !acquired) return;
+      }
       const generation = leaseGeneration;
+      if (!isActiveOwner(generation)) return;
+
+      // Retry retained outcomes first, but still claim while one is unresolved.
+      // The backend may need to return/re-establish that same owner's active
+      // occurrence before its delivered acknowledgement can succeed.
+      await retryPendingAcknowledgements(generation);
       if (!isActiveOwner(generation)) return;
 
       let occurrences: ReminderOccurrenceRow[];
+      pendingClaimKeyRef.current ??= actionKey("claim");
+      const claimKey = pendingClaimKeyRef.current;
       try {
-        occurrences = await claimDueReminders(
-          ownerId,
-          actionKey("claim"),
-          REMINDER_CLAIM_BATCH_SIZE,
-        );
+        if (!isActiveOwner(generation)) return;
+        occurrences = await claimDueReminders(ownerId, claimKey, REMINDER_CLAIM_BATCH_SIZE);
       } catch {
-        recordDiagnostic(
-          "reminders",
-          "Due reminder claim failed; a later catch-up signal will retry",
-          undefined,
-          "warn",
-        );
+        if (isActiveOwner(generation)) {
+          recordDiagnostic(
+            "reminders",
+            "Due reminder claim failed; the same logical claim will retry",
+            undefined,
+            "warn",
+          );
+        }
         return;
       }
       if (!isActiveOwner(generation)) return;
+      // Rotate only after an unambiguous response. A lost response retains this
+      // exact key so the gateway can replay the committed claim.
+      pendingClaimKeyRef.current = null;
       for (const occurrence of occurrences) {
         if (!isActiveOwner(generation)) return;
         await deliverOccurrence(occurrence, generation);
+        if (!isActiveOwner(generation)) return;
       }
     };
 
-    const triggerCheck = (): void => {
-      if (!mounted) return;
-      if (checking) {
+    const runChecks = (): Promise<void> => {
+      if (!mounted || paused) return Promise.resolve();
+      if (checkPending) {
         checkQueued = true;
-        return;
+        return checkPending;
       }
-      checking = true;
-      void (async () => {
+
+      const operation = (async () => {
         do {
           checkQueued = false;
           await checkOnce();
-        } while (mounted && checkQueued);
-      })().finally(() => {
-        checking = false;
-        if (mounted && checkQueued) triggerCheck();
+        } while (mounted && !paused && checkQueued);
+      })();
+      checkPending = operation.finally(() => {
+        checkPending = null;
+        if (mounted && !paused && checkQueued) void runChecks();
       });
+      return checkPending;
+    };
+
+    const triggerCheck = (): void => {
+      if (!mounted || paused) return;
+      void runChecks();
     };
 
     const renewLease = async (): Promise<void> => {
-      if (!mounted || !ownsLease || renewalInFlight) return;
+      if (!mounted || paused || !ownsLease || renewalInFlight) return;
       renewalInFlight = true;
       const generation = leaseGeneration;
+      const requestStartedAt = performance.now();
       try {
+        if (!isActiveOwner(generation)) return;
         const result = await renewReminderOwner(ownerId, actionKey("renew"));
         if (!isSameOwnerGeneration(generation)) return;
         if (!result.acquired || result.lease?.ownerId !== ownerId) {
+          loseLease(true);
+          return;
+        }
+        const deadline = reminderLeaseMonotonicDeadline(result.lease, requestStartedAt);
+        if (deadline === null) {
           loseLease();
           return;
         }
-        const expiresAt = Date.parse(result.lease.expiresAt);
-        if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
-          loseLease();
-          return;
-        }
-        leaseExpiresAt = expiresAt;
+        leaseDeadline = deadline;
         triggerCheck();
       } catch {
-        if (mounted && ownsLease && Date.now() >= leaseExpiresAt) loseLease();
-        recordDiagnostic(
-          "reminders",
-          "Reminder owner renewal failed; lease expiry remains authoritative",
-          undefined,
-          "warn",
-        );
+        if (mounted && ownsLease && performance.now() >= leaseDeadline) loseLease();
+        if (mounted) {
+          recordDiagnostic(
+            "reminders",
+            "Reminder owner renewal failed; lease expiry remains authoritative",
+            undefined,
+            "warn",
+          );
+        }
       } finally {
         renewalInFlight = false;
       }
     };
 
+    const prepareForShutdown = (): Promise<void> => {
+      if (preparationPending) return preparationPending;
+      // Pause synchronously at event dispatch so no later trigger can begin a
+      // claim while the native lifecycle is collecting joined promises.
+      paused = true;
+      checkQueued = false;
+      const preparation = (async () => {
+        let drainError: unknown;
+        try {
+          await checkPending;
+          if (!mounted) return;
+          if (acceptedOccurrences.size > 0 || pendingFailureAcknowledgements.size > 0) {
+            const generation = leaseGeneration;
+            if (!isActiveOwner(generation)) {
+              throw new Error("Reminder delivery lost its owner before acknowledgement");
+            }
+            await retryPendingAcknowledgements(generation);
+            if (acceptedOccurrences.size > 0 || pendingFailureAcknowledgements.size > 0) {
+              throw new Error("Reminder delivery acknowledgement is still pending");
+            }
+          }
+        } catch (error) {
+          drainError = error;
+        }
+
+        let releaseError: unknown;
+        if (mounted && mayOwnLease) {
+          pendingReleaseKeyRef.current ??= actionKey("release");
+          try {
+            await releaseReminderOwner(ownerId, pendingReleaseKeyRef.current);
+            if (mounted) {
+              pendingReleaseKeyRef.current = null;
+              loseLease(true);
+            }
+          } catch (error) {
+            releaseError = error;
+            recordDiagnostic(
+              "reminders",
+              "Reminder owner release failed during native shutdown preparation",
+              undefined,
+              "error",
+            );
+          }
+        }
+
+        if (drainError && releaseError) {
+          throw new AggregateError(
+            [drainError, releaseError],
+            "Reminder delivery drain and owner release failed",
+          );
+        }
+        if (drainError) throw drainError;
+        if (releaseError) throw releaseError;
+      })();
+      preparationPending = preparation.finally(() => {
+        preparationPending = null;
+      });
+      return preparationPending;
+    };
+
+    const cancelShutdownPreparation = (): Promise<void> => {
+      if (cancellationPending) return cancellationPending;
+      const preparation = preparationPending;
+      const cancellation = (async () => {
+        await preparation?.catch(() => undefined);
+        if (!mounted) return;
+        paused = false;
+        await runChecks();
+      })();
+      cancellationPending = cancellation.finally(() => {
+        cancellationPending = null;
+      });
+      return cancellationPending;
+    };
+
+    const onShutdownPreparation = (event: Event): void => {
+      const detail = (event as CustomEvent<RendererShutdownPreparationDetail>).detail;
+      if (!detail || typeof detail.waitUntil !== "function") return;
+      detail.waitUntil(prepareForShutdown());
+    };
+    const onShutdownCancellation = (event: Event): void => {
+      const detail = (event as CustomEvent<RendererShutdownPreparationDetail>).detail;
+      if (!detail || typeof detail.waitUntil !== "function") return;
+      detail.waitUntil(cancelShutdownPreparation());
+    };
     const onVisibility = (): void => {
       if (document.visibilityState === "visible") triggerCheck();
     };
@@ -391,6 +738,8 @@ export function useReminders({
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("online", onOnline);
     window.addEventListener("pageshow", onPageShow);
+    window.addEventListener(RENDERER_SHUTDOWN_PREPARATION_EVENT, onShutdownPreparation);
+    window.addEventListener(RENDERER_SHUTDOWN_CANCELLATION_EVENT, onShutdownCancellation);
     const renewalTimer = globalThis.setInterval(
       () => void renewLease(),
       REMINDER_OWNER_LEASE_RENEWAL_INTERVAL_MS,
@@ -404,15 +753,18 @@ export function useReminders({
 
     return () => {
       mounted = false;
+      paused = true;
       checkQueued = false;
       leaseGeneration += 1;
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("online", onOnline);
       window.removeEventListener("pageshow", onPageShow);
+      window.removeEventListener(RENDERER_SHUTDOWN_PREPARATION_EVENT, onShutdownPreparation);
+      window.removeEventListener(RENDERER_SHUTDOWN_CANCELLATION_EVENT, onShutdownCancellation);
       globalThis.clearInterval(renewalTimer);
       globalThis.clearInterval(fallbackTimer);
       unlistenHeartbeat?.();
-      if (ownsLease) bestEffortRelease();
+      if (mayOwnLease) bestEffortRelease();
       ownsLease = false;
     };
   }, [enabled]);

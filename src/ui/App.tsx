@@ -9,6 +9,7 @@ import { useAppShortcuts } from "./hooks/useAppShortcuts.js";
 import { useAppCommands } from "./hooks/useAppCommands.js";
 import { BlockedTaskIdsContext } from "./context/BlockedTaskIdsContext.js";
 import type { AppState } from "./context/AppStateContext.js";
+import { useGeneralSettings } from "./context/SettingsContext.js";
 import type { SettingsTab } from "./views/Settings.js";
 import { shortcutManager } from "./shortcutManagerInstance.js";
 import { setAppSetting } from "./api/settings.js";
@@ -19,6 +20,7 @@ import { useAppHandlers } from "./app/useAppHandlers.js";
 import { AppLayout } from "./app/AppLayout.js";
 import { AppModals } from "./app/AppModals.js";
 import { beginNamedPerfSpan, endNamedPerfSpan, markPerf } from "../utils/perf.js";
+import { playSound as playSoundRaw } from "../utils/sounds.js";
 
 function AppContent() {
   useEffect(() => {
@@ -42,6 +44,7 @@ function AppContent() {
 
   // ── App state (data, UI state, computed values) ──
   const appState = useAppState(routing);
+  const { authoritativeSettings: reminderSettings } = useGeneralSettings();
   const {
     featureSettings,
     projects,
@@ -214,21 +217,23 @@ function AppContent() {
     [showToast, handleSelectTask],
   );
   const handleReminderFeedback = useCallback((message: string) => showToast(message), [showToast]);
-  const reminderVolume = Number.parseInt(featureSettings.sound_volume, 10);
+  const reminderVolume = Number.parseInt(reminderSettings?.sound_volume ?? "0", 10);
   useReminders({
     settings: {
-      system: featureSettings.notif_browser === "true",
-      toast: featureSettings.notif_toast === "true",
+      system: reminderSettings?.notif_browser === "true",
+      toast: reminderSettings?.notif_toast === "true",
       sound:
-        featureSettings.sound_enabled === "true" &&
-        featureSettings.sound_reminder === "true" &&
+        reminderSettings?.sound_enabled === "true" &&
+        reminderSettings.sound_reminder === "true" &&
         Number.isFinite(reminderVolume) &&
         reminderVolume > 0,
     },
     onToast: handleReminderToast,
-    onSound: () => playSound("reminder"),
+    // Unlike ordinary interaction sounds, reminder delivery must observe and
+    // report AudioContext/playback rejection before acknowledging the channel.
+    onSound: () => playSoundRaw("reminder", reminderVolume / 100),
     onFeedback: handleReminderFeedback,
-    enabled: true,
+    enabled: reminderSettings !== null,
   });
 
   // ── Shortcuts & Commands ──

@@ -132,9 +132,12 @@ export function registerReminderTools(registry: ToolRegistry): void {
         return JSON.stringify({ error: "Task not found" });
       }
 
-      // Snooze from current remindAt or from now if no reminder is set
-      const base = task.remindAt ? new Date(task.remindAt) : new Date();
-      const snoozed = new Date(base.getTime() + minutes * 60_000);
+      // A snooze always moves into the future. Preserve a future reminder's
+      // relative schedule, but base overdue or missing reminders on now.
+      const now = Date.now();
+      const existing = task.remindAt ? Date.parse(task.remindAt) : Number.NEGATIVE_INFINITY;
+      const base = Math.max(now, Number.isFinite(existing) ? existing : now);
+      const snoozed = new Date(base + minutes * 60_000);
       const newRemindAt = snoozed.toISOString();
 
       const updated = await ctx.taskService.update(taskId, { remindAt: newRemindAt });

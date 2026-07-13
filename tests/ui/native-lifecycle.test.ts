@@ -71,27 +71,79 @@ describe("renderer native lifecycle shell", () => {
     expect(state.invoke).toHaveBeenCalledWith("complete_shutdown", { action: "quit" });
   });
 
-  it("delegates production preparation, joins repeats, and acknowledges once", async () => {
+  it("joins renderer preparation before direct runtime quiescence and acknowledges once", async () => {
     state.direct = true;
-    const gate = deferred<void>();
+    const rendererGate = deferred<void>();
+    const runtimeGate = deferred<void>();
+    const order: string[] = [];
     const services = {
-      prepareShutdown: vi.fn(() => gate.promise),
+      prepareShutdown: vi.fn(async () => {
+        order.push("runtime-prepare");
+        await runtimeGate.promise;
+      }),
       cancelShutdownPreparation: vi.fn(),
     };
     state.getServices.mockResolvedValue(services);
-    const { installNativeLifecycle } = await import("../../src/ui/native-lifecycle.js");
+    const { installNativeLifecycle, RENDERER_SHUTDOWN_PREPARATION_EVENT } =
+      await import("../../src/ui/native-lifecycle.js");
+    window.addEventListener(
+      RENDERER_SHUTDOWN_PREPARATION_EVENT,
+      ((event: CustomEvent<{ waitUntil(promise: Promise<void>): void }>) => {
+        order.push("renderer-prepare");
+        event.detail.waitUntil(rendererGate.promise);
+      }) as EventListener,
+      { once: true },
+    );
     await installNativeLifecycle();
 
     state.handler?.({ payload: { action: "restart" } });
     state.handler?.({ payload: { action: "restart" } });
-    await vi.waitFor(() => expect(services.prepareShutdown).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(order).toEqual(["renderer-prepare"]));
+    expect(services.prepareShutdown).not.toHaveBeenCalled();
 
-    gate.resolve();
+    rendererGate.resolve();
+    await vi.waitFor(() => expect(services.prepareShutdown).toHaveBeenCalledTimes(1));
+    expect(order).toEqual(["renderer-prepare", "runtime-prepare"]);
+    runtimeGate.resolve();
     await vi.waitFor(() =>
       expect(state.invoke).toHaveBeenCalledWith("complete_shutdown", { action: "restart" }),
     );
     expect(state.invoke).toHaveBeenCalledTimes(2); // renderer-ready + one completion
-    expect(state.invoke).toHaveBeenCalledWith("complete_shutdown", { action: "restart" });
+  });
+
+  it("restores the direct runtime before dispatching and joining renderer cancellation", async () => {
+    state.direct = true;
+    const cancellationGate = deferred<void>();
+    const order: string[] = [];
+    const services = {
+      prepareShutdown: vi.fn(async () => undefined),
+      cancelShutdownPreparation: vi.fn(async () => {
+        order.push("runtime-restored");
+      }),
+    };
+    state.getServices.mockResolvedValue(services);
+    state.invoke.mockImplementation(async (command: string) => {
+      if (command === "complete_shutdown") throw new Error("native completion failed");
+    });
+    const { installNativeLifecycle, RENDERER_SHUTDOWN_CANCELLATION_EVENT } =
+      await import("../../src/ui/native-lifecycle.js");
+    window.addEventListener(
+      RENDERER_SHUTDOWN_CANCELLATION_EVENT,
+      ((event: CustomEvent<{ action: string; waitUntil(promise: Promise<void>): void }>) => {
+        expect(event.detail.action).toBe("restart");
+        order.push("renderer-cancel");
+        event.detail.waitUntil(cancellationGate.promise);
+      }) as EventListener,
+      { once: true },
+    );
+    await installNativeLifecycle();
+
+    state.handler?.({ payload: { action: "restart" } });
+    await vi.waitFor(() => expect(order).toEqual(["runtime-restored", "renderer-cancel"]));
+    expect(state.invoke).not.toHaveBeenCalledWith("cancel_shutdown");
+
+    cancellationGate.resolve();
+    await vi.waitFor(() => expect(state.invoke).toHaveBeenCalledWith("cancel_shutdown"));
   });
 
   it("cancels visibly when direct runtime bootstrap fails instead of stranding quit", async () => {

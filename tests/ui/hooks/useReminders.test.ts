@@ -46,9 +46,15 @@ vi.mock("../../../src/ui/native-reminders.js", () => ({
 
 import {
   REMINDER_OWNER_LEASE_RENEWAL_INTERVAL_MS,
+  reminderLeaseMonotonicDeadline,
   useReminders,
   type ReminderDeliverySettings,
 } from "../../../src/ui/hooks/useReminders.js";
+import {
+  RENDERER_SHUTDOWN_CANCELLATION_EVENT,
+  RENDERER_SHUTDOWN_PREPARATION_EVENT,
+  type RendererShutdownPreparationDetail,
+} from "../../../src/ui/native-lifecycle.js";
 
 function occurrence(overrides: Partial<ReminderOccurrenceRow> = {}): ReminderOccurrenceRow {
   return {
@@ -97,13 +103,13 @@ function task(overrides: Partial<Task> = {}): Task {
   };
 }
 
-function lease(ownerId: string) {
+function lease(ownerId: string, serverNow = Date.now()) {
   return {
     scope: "global" as const,
     ownerId,
-    expiresAt: new Date(Date.now() + 90_000).toISOString(),
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
+    expiresAt: new Date(serverNow + 90_000).toISOString(),
+    createdAt: new Date(serverNow).toISOString(),
+    updatedAt: new Date(serverNow).toISOString(),
   };
 }
 
@@ -123,14 +129,34 @@ async function flush(): Promise<void> {
 
 function renderWorker(
   settings: ReminderDeliverySettings = { system: false, toast: false, sound: false },
+  callbacks: {
+    onToast?: ReturnType<typeof vi.fn>;
+    onSound?: ReturnType<typeof vi.fn>;
+    onFeedback?: ReturnType<typeof vi.fn>;
+  } = {},
 ) {
-  const onToast = vi.fn();
-  const onSound = vi.fn();
-  const onFeedback = vi.fn();
+  const onToast = callbacks.onToast ?? vi.fn();
+  const onSound = callbacks.onSound ?? vi.fn();
+  const onFeedback = callbacks.onFeedback ?? vi.fn();
   const result = renderHook(() =>
     useReminders({ settings, onToast, onSound, onFeedback, enabled: true }),
   );
   return { ...result, onToast, onSound, onFeedback };
+}
+
+async function dispatchLifecycleJoin(eventName: string): Promise<void> {
+  const pending: Promise<unknown>[] = [];
+  await act(async () => {
+    window.dispatchEvent(
+      new CustomEvent<RendererShutdownPreparationDetail>(eventName, {
+        detail: {
+          action: "restart",
+          waitUntil: (promise) => pending.push(Promise.resolve(promise)),
+        },
+      }),
+    );
+    await Promise.all(pending);
+  });
 }
 
 function installWebNotification(permission: NotificationPermission) {
@@ -170,6 +196,7 @@ describe("useReminders durable owner worker", () => {
     });
     state.nativeDeliver.mockReset().mockResolvedValue(undefined);
     state.diagnostic.mockReset();
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
     installWebNotification("default");
   });
 
@@ -343,11 +370,11 @@ describe("useReminders durable owner worker", () => {
     );
   });
 
-  it("uses native delivery as Tauri primary and retries a native exception", async () => {
+  it("isolates native failure and acknowledges the successful toast and sound channels", async () => {
     state.tauri = true;
     state.claim.mockResolvedValueOnce([occurrence()]);
     state.nativeDeliver.mockRejectedValueOnce(new Error("native unavailable"));
-    const { onToast, onFeedback } = renderWorker({ system: true, toast: true, sound: true });
+    const { onToast, onSound } = renderWorker({ system: true, toast: true, sound: true });
     await flush();
 
     expect(state.nativeDeliver).toHaveBeenCalledWith({
@@ -355,15 +382,267 @@ describe("useReminders durable owner worker", () => {
       taskId: "task-1",
       title: "Prepare agenda",
     });
-    expect(onToast).not.toHaveBeenCalled();
+    expect(onToast).toHaveBeenCalledTimes(1);
+    expect(onSound).toHaveBeenCalledTimes(1);
+    expect(state.delivered).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.any(String),
+      "toast+sound",
+      expect.any(String),
+    );
+    expect(state.failed).not.toHaveBeenCalled();
+  });
+
+  it("does not start the owner worker until its authoritative settings gate opens", async () => {
+    const onToast = vi.fn();
+    const onSound = vi.fn();
+    const { rerender } = renderHook(
+      ({ enabled }) =>
+        useReminders({
+          settings: { system: false, toast: true, sound: false },
+          onToast,
+          onSound,
+          enabled,
+        }),
+      { initialProps: { enabled: false } },
+    );
+    await flush();
+    expect(state.acquire).not.toHaveBeenCalled();
+    expect(state.claim).not.toHaveBeenCalled();
+
+    rerender({ enabled: true });
+    await flush();
+    expect(state.acquire).toHaveBeenCalledTimes(1);
+    expect(state.claim).toHaveBeenCalledTimes(1);
+  });
+
+  it("derives lease validity only from server TTL under positive and negative wall-clock skew", async () => {
+    const startedAt = performance.now();
+    expect(
+      reminderLeaseMonotonicDeadline(lease("owner", Date.parse("2040-01-01T00:00:00Z")), startedAt),
+    ).toBe(startedAt + 90_000);
+    expect(
+      reminderLeaseMonotonicDeadline(lease("owner", Date.parse("2000-01-01T00:00:00Z")), startedAt),
+    ).toBe(startedAt + 90_000);
+
+    state.acquire.mockImplementationOnce(async (ownerId: string) => ({
+      acquired: true,
+      lease: lease(ownerId, Date.parse("2000-01-01T00:00:00Z")),
+    }));
+    renderWorker();
+    await flush();
+    expect(state.claim).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not report sound-only success when awaitable playback rejects", async () => {
+    state.claim.mockResolvedValueOnce([occurrence()]);
+    const onSound = vi.fn().mockRejectedValue(new Error("AudioContext blocked"));
+    renderWorker({ system: false, toast: false, sound: true }, { onSound });
+    await flush();
+
+    expect(onSound).toHaveBeenCalledTimes(1);
+    expect(state.delivered).not.toHaveBeenCalled();
     expect(state.failed).toHaveBeenCalledWith(
       expect.any(String),
       expect.any(String),
-      "notification channel failed",
+      "all enabled notification channels failed",
       expect.any(String),
     );
+  });
+
+  it("acknowledges a successful toast even when sound playback rejects", async () => {
+    state.claim.mockResolvedValueOnce([occurrence()]);
+    const onSound = vi.fn().mockRejectedValue(new Error("AudioContext blocked"));
+    const { onToast } = renderWorker({ system: false, toast: true, sound: true }, { onSound });
+    await flush();
+
+    expect(onToast).toHaveBeenCalledTimes(1);
+    expect(state.delivered).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.any(String),
+      "toast",
+      expect.any(String),
+    );
+    expect(state.failed).not.toHaveBeenCalled();
+  });
+
+  it("rechecks ownership after native status and never invokes native delivery after lease loss", async () => {
+    state.tauri = true;
+    const status = deferred<Awaited<ReturnType<typeof state.nativeStatus>>>();
+    state.claim.mockResolvedValueOnce([occurrence()]);
+    state.nativeStatus.mockReturnValueOnce(status.promise);
+    state.renew.mockResolvedValueOnce({ acquired: false, lease: null });
+    renderWorker({ system: true, toast: false, sound: false });
+    await flush();
+    expect(state.nativeStatus).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(REMINDER_OWNER_LEASE_RENEWAL_INTERVAL_MS);
+    });
+    status.resolve({
+      available: true,
+      permission: "granted",
+      externalSuppressionDetectable: false,
+      windowsInstalledAppRequired: false,
+    });
+    await flush();
+
+    expect(state.nativeDeliver).not.toHaveBeenCalled();
     expect(state.delivered).not.toHaveBeenCalled();
-    expect(onFeedback).toHaveBeenCalledWith(expect.stringContaining("retry"));
+    expect(state.failed).not.toHaveBeenCalled();
+  });
+
+  it("never starts native delivery when status resolves after unmount", async () => {
+    state.tauri = true;
+    const status = deferred<Awaited<ReturnType<typeof state.nativeStatus>>>();
+    state.claim.mockResolvedValueOnce([occurrence()]);
+    state.nativeStatus.mockReturnValueOnce(status.promise);
+    const { unmount } = renderWorker({ system: true, toast: false, sound: false });
+    await flush();
+    unmount();
+
+    status.resolve({
+      available: true,
+      permission: "granted",
+      externalSuppressionDetectable: false,
+      windowsInstalledAppRequired: false,
+    });
+    await flush();
+
+    expect(state.nativeDeliver).not.toHaveBeenCalled();
+    expect(state.delivered).not.toHaveBeenCalled();
+  });
+
+  it("retries an ambiguous claim with the same logical key and rotates only after a response", async () => {
+    state.claim.mockRejectedValueOnce(new Error("response lost")).mockResolvedValue([]);
+    renderWorker();
+    await flush();
+    const firstKey = state.claim.mock.calls[0][1] as string;
+
+    window.dispatchEvent(new Event("online"));
+    await flush();
+    expect(state.claim.mock.calls[1][1]).toBe(firstKey);
+
+    window.dispatchEvent(new Event("online"));
+    await flush();
+    expect(state.claim.mock.calls[2][1]).not.toBe(firstKey);
+  });
+
+  it("retains accepted delivery and retries only acknowledgement with one stable key", async () => {
+    state.claim.mockResolvedValueOnce([occurrence()]).mockResolvedValue([]);
+    state.delivered
+      .mockRejectedValueOnce(new Error("ack response lost"))
+      .mockResolvedValue(occurrence({ status: "delivered" }));
+    const { onToast, onSound } = renderWorker({ system: false, toast: true, sound: true });
+    await flush();
+    expect(onToast).toHaveBeenCalledTimes(1);
+    expect(onSound).toHaveBeenCalledTimes(1);
+    const acknowledgementKey = state.delivered.mock.calls[0][3] as string;
+
+    window.dispatchEvent(new Event("online"));
+    await flush();
+
+    expect(state.delivered).toHaveBeenCalledTimes(2);
+    expect(state.delivered.mock.calls[1][3]).toBe(acknowledgementKey);
+    expect(onToast).toHaveBeenCalledTimes(1);
+    expect(onSound).toHaveBeenCalledTimes(1);
+    expect(state.failed).not.toHaveBeenCalled();
+  });
+
+  it("retains accepted delivery across a worker gate restart in the same mounted process", async () => {
+    state.claim.mockResolvedValueOnce([occurrence()]).mockResolvedValue([]);
+    state.delivered
+      .mockRejectedValueOnce(new Error("ack unavailable"))
+      .mockResolvedValue(occurrence({ status: "delivered" }));
+    const onToast = vi.fn();
+    const onSound = vi.fn();
+    const { rerender } = renderHook(
+      ({ enabled }) =>
+        useReminders({
+          settings: { system: false, toast: true, sound: false },
+          onToast,
+          onSound,
+          enabled,
+        }),
+      { initialProps: { enabled: true } },
+    );
+    await flush();
+    const acknowledgementKey = state.delivered.mock.calls[0][3] as string;
+
+    rerender({ enabled: false });
+    rerender({ enabled: true });
+    await flush();
+
+    expect(onToast).toHaveBeenCalledTimes(1);
+    expect(state.delivered).toHaveBeenCalledTimes(2);
+    expect(state.delivered.mock.calls[1][3]).toBe(acknowledgementKey);
+    expect(state.failed).not.toHaveBeenCalled();
+  });
+
+  it("uses a same-owner active claim to finish a retained acknowledgement without repeating channels", async () => {
+    state.claim.mockResolvedValueOnce([occurrence()]).mockResolvedValueOnce([occurrence()]);
+    state.delivered
+      .mockRejectedValueOnce(new Error("ack unavailable"))
+      .mockRejectedValueOnce(new Error("claim must be re-established"))
+      .mockResolvedValue(occurrence({ status: "delivered" }));
+    const { onToast } = renderWorker({ system: false, toast: true, sound: false });
+    await flush();
+
+    window.dispatchEvent(new Event("online"));
+    await flush();
+
+    expect(state.claim).toHaveBeenCalledTimes(2);
+    expect(state.delivered).toHaveBeenCalledTimes(3);
+    expect(new Set(state.delivered.mock.calls.map((call) => call[3])).size).toBe(1);
+    expect(onToast).toHaveBeenCalledTimes(1);
+    expect(state.failed).not.toHaveBeenCalled();
+  });
+
+  it("pauses, drains an in-flight native delivery through acknowledgement, then releases", async () => {
+    state.tauri = true;
+    const native = deferred<void>();
+    state.claim.mockResolvedValueOnce([occurrence()]);
+    state.nativeDeliver.mockReturnValueOnce(native.promise);
+    renderWorker({ system: true, toast: false, sound: false });
+    await flush();
+    expect(state.nativeDeliver).toHaveBeenCalledTimes(1);
+
+    const preparation = dispatchLifecycleJoin(RENDERER_SHUTDOWN_PREPARATION_EVENT);
+    await flush();
+    expect(state.release).not.toHaveBeenCalled();
+
+    native.resolve();
+    await preparation;
+    expect(state.delivered).toHaveBeenCalledTimes(1);
+    expect(state.release).toHaveBeenCalledTimes(1);
+    expect(state.delivered.mock.invocationCallOrder[0]).toBeLessThan(
+      state.release.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("reacquires immediately after a canceled prepared restart", async () => {
+    renderWorker();
+    await flush();
+    await dispatchLifecycleJoin(RENDERER_SHUTDOWN_PREPARATION_EVENT);
+    expect(state.release).toHaveBeenCalledTimes(1);
+
+    await dispatchLifecycleJoin(RENDERER_SHUTDOWN_CANCELLATION_EVENT);
+    expect(state.acquire).toHaveBeenCalledTimes(2);
+    expect(state.claim).toHaveBeenCalledTimes(2);
+  });
+
+  it("resumes the same owner after a release failure without waiting for lease expiry", async () => {
+    state.release.mockRejectedValueOnce(new Error("storage unavailable"));
+    renderWorker();
+    await flush();
+
+    await expect(dispatchLifecycleJoin(RENDERER_SHUTDOWN_PREPARATION_EVENT)).rejects.toThrow(
+      "storage unavailable",
+    );
+    const claimsBeforeCancellation = state.claim.mock.calls.length;
+    await dispatchLifecycleJoin(RENDERER_SHUTDOWN_CANCELLATION_EVENT);
+
+    expect(state.claim.mock.calls.length).toBeGreaterThan(claimsBeforeCancellation);
   });
 
   it.each([

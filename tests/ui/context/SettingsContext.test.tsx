@@ -4,17 +4,30 @@ import { render, screen, act, waitFor } from "@testing-library/react";
 const settingsApiMocks = vi.hoisted(() => ({
   getAllSettings: vi.fn().mockResolvedValue({}),
   setAppSetting: vi.fn().mockResolvedValue(undefined),
+  diagnostic: vi.fn(),
 }));
 
 vi.mock("../../../src/ui/api/settings.js", () => settingsApiMocks);
+vi.mock("../../../src/utils/diagnostics.js", () => ({
+  recordDiagnostic: (...args: unknown[]) => settingsApiMocks.diagnostic(...args),
+}));
 
 import { SettingsProvider, useGeneralSettings } from "../../../src/ui/context/SettingsContext.js";
 
 function TestConsumer() {
-  const { settings, loaded, updateSetting } = useGeneralSettings();
+  const {
+    settings,
+    authoritativeSettings,
+    loaded,
+    hydrationStatus,
+    updateSetting,
+    refreshSettings,
+  } = useGeneralSettings();
   return (
     <div>
       <span data-testid="loaded">{String(loaded)}</span>
+      <span data-testid="hydration-status">{hydrationStatus}</span>
+      <span data-testid="authoritative">{String(authoritativeSettings !== null)}</span>
       <span data-testid="accent">{settings.accent_color}</span>
       <span data-testid="density">{settings.density}</span>
       <span data-testid="font-size">{settings.font_size}</span>
@@ -44,6 +57,9 @@ function TestConsumer() {
       >
         Set reduce animations
       </button>
+      <button data-testid="refresh" onClick={() => void refreshSettings()}>
+        Refresh
+      </button>
     </div>
   );
 }
@@ -53,6 +69,7 @@ describe("SettingsContext", () => {
     vi.clearAllMocks();
     settingsApiMocks.getAllSettings.mockResolvedValue({});
     settingsApiMocks.setAppSetting.mockResolvedValue(undefined);
+    settingsApiMocks.diagnostic.mockReset();
     // Reset document element state
     document.documentElement.style.removeProperty("--color-accent");
     document.documentElement.style.removeProperty("--color-accent-hover");
@@ -87,6 +104,38 @@ describe("SettingsContext", () => {
     expect(screen.getByTestId("notification-offset").textContent).toBe("0");
     expect(screen.getByTestId("start-view").textContent).toBe("inbox");
     expect(screen.getByTestId("week-start").textContent).toBe("sunday");
+    expect(screen.getByTestId("hydration-status")).toHaveTextContent("ready");
+    expect(screen.getByTestId("authoritative")).toHaveTextContent("true");
+  });
+
+  it("renders defaults but withholds authority after failure, then activates on accessible retry", async () => {
+    settingsApiMocks.getAllSettings
+      .mockRejectedValueOnce(new Error("settings backend offline"))
+      .mockResolvedValueOnce({ notif_browser: "true", notif_toast: "false" });
+
+    render(
+      <SettingsProvider>
+        <TestConsumer />
+      </SettingsProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId("hydration-status")).toHaveTextContent("error"));
+    expect(screen.getByTestId("loaded")).toHaveTextContent("true");
+    expect(screen.getByTestId("authoritative")).toHaveTextContent("false");
+    expect(screen.getByTestId("notif-browser")).toHaveTextContent("false");
+    expect(screen.getByRole("alert")).toHaveTextContent("reminder delivery is paused");
+    expect(settingsApiMocks.diagnostic).toHaveBeenCalledWith(
+      "settings",
+      expect.stringContaining("reminder delivery is paused"),
+      { error: "settings backend offline" },
+      "warn",
+    );
+
+    act(() => screen.getByRole("button", { name: "Retry settings" }).click());
+    await waitFor(() => expect(screen.getByTestId("hydration-status")).toHaveTextContent("ready"));
+    expect(screen.getByTestId("authoritative")).toHaveTextContent("true");
+    expect(screen.getByTestId("notif-browser")).toHaveTextContent("true");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("loads settings from api on mount", async () => {

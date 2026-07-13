@@ -143,7 +143,7 @@ All tools from `ToolRegistry` are exposed as MCP tools with identical names, des
 | Task CRUD    | `create_task`, `update_task`, `complete_task`, `delete_task`                                                                      |
 | Task Query   | `query_tasks`                                                                                                                     |
 | Project CRUD | `create_project`, `list_projects`, `get_project`, `update_project`, `delete_project`                                              |
-| Reminders    | `list_reminders`, `set_reminder`, `snooze_reminder`, `dismiss_reminder`                                                           |
+| Reminders    | `list_reminders`, `set_reminder`, `snooze_reminder`, `dismiss_reminder` (`snooze_reminder` uses `max(now, remindAt) + minutes`, so overdue reminders move into the future) |
 | Tags         | `list_tags`, `add_tags_to_task`, `remove_tags_from_task`                                                                          |
 | Organization | `break_down_task`, `check_duplicates`, `suggest_tags`, `find_similar_tasks`                                                       |
 | Analytics    | `analyze_workload`, `check_overcommitment`, `analyze_completion_patterns`, `get_energy_recommendations`, `get_productivity_stats` |

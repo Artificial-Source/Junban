@@ -201,13 +201,13 @@
 - **Params:** (options object)
   - `settings: { system, toast, sound }` -- validated effective channel settings
   - `onToast(task)` -- accessible in-app reminder callback
-  - `onSound()` -- existing settings-aware reminder sound callback
+  - `onSound()` -- awaitable reminder playback callback; rejection is a failed sound channel
   - `onFeedback?(message)` -- accessible denied/unavailable/retry feedback without a success claim
   - `enabled?: boolean` -- whether the worker is active (default: `true`)
 - **Return Value:** None (side effect only)
 - **Key Dependencies:** typed reminder UI API, `getTask`, native reminder bridge, diagnostics
 - **Used By:** `App.tsx`
-- **Notes:** One bounded owner ID receives a 90-second backend lease and renews every 30 seconds. Startup, native heartbeat, visible/online/page resume, and a 30-second fallback signal trigger checks; duplicate signals coalesce without overlapping claims. Lease loss or unmount invalidates stale async continuations, release is best effort, and backend expiry remains authoritative. A current pending task with exactly the claimed reminder timestamp is required before channels run. Tauri uses bounded Rust delivery as the system primary; web uses `Notification`. Denied/unavailable system delivery falls back to enabled toast/sound, all-disabled outcomes record `suppressed`, and channel exceptions call the bounded backend failure transition. No renderer mutation clears `remindAt`; backend delivered acknowledgement owns conditional stale-time clearing.
+- **Notes:** `enabled` is gated by `SettingsContext.authoritativeSettings`, so UI defaults never authorize claims. One bounded owner ID receives a 90-second backend lease and renews every 30 seconds. The lease's server-authored TTL becomes a conservative `performance.now()` deadline, avoiding client wall-clock skew. Startup, native heartbeat, visible/online/page resume, and a 30-second fallback signal trigger checks; duplicate signals coalesce without overlapping claims. Lease loss or unmount invalidates stale async continuations after every awaited boundary, and backend expiry remains authoritative. Lost claim responses reuse one logical key. A current pending task with exactly the claimed reminder timestamp is required before channels run. Native/web, toast, and awaitable sound run independently; only successful channels are acknowledged, no-success outcomes fail/retry, and all-disabled records `suppressed`. Once any channel accepts, stable in-memory state retries delivered acknowledgement only and never repeats channels in that process. Native preparation pauses triggers, drains through acknowledgement, durably releases the lease, and cancellation resumes an immediate check. No renderer mutation clears `remindAt`; backend delivered acknowledgement owns conditional stale-time clearing.
 
 ---
 

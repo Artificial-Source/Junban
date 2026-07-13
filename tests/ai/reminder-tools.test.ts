@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ToolRegistry } from "../../src/ai/tools/registry.js";
 import { registerReminderTools } from "../../src/ai/tools/builtin/reminder-tools.js";
 import { registerTaskCrudTools } from "../../src/ai/tools/builtin/task-crud.js";
@@ -13,6 +13,8 @@ function exec(
 ) {
   return registry.execute(name, args, ctx).then((r) => JSON.parse(r));
 }
+
+afterEach(() => vi.useRealTimers());
 
 // ── list_reminders ────────────────────────────────────────────────────────────
 
@@ -186,7 +188,9 @@ describe("snooze_reminder", () => {
     ctx = { taskService: services.taskService, projectService: services.projectService };
   });
 
-  it("snoozes a reminder by specified minutes", async () => {
+  it("snoozes a future reminder by specified minutes", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime("2026-02-16T09:00:00.000Z");
     const originalRemindAt = "2026-02-16T10:00:00.000Z";
     const task = await ctx.taskService.create({
       title: "Snooze me",
@@ -205,6 +209,8 @@ describe("snooze_reminder", () => {
   });
 
   it("snoozes from now if no reminder was set", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime("2026-02-16T09:00:00.000Z");
     const task = await ctx.taskService.create({
       title: "No existing reminder",
       tags: [],
@@ -237,7 +243,25 @@ describe("snooze_reminder", () => {
     expect(result.error).toBe("Minutes must be a positive number");
   });
 
-  it("snoozes by 1 day (1440 minutes)", async () => {
+  it("moves an overdue reminder into the future from the fake clock", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime("2026-02-16T12:00:00.000Z");
+    const originalRemindAt = "2026-02-16T09:00:00.000Z";
+    const task = await ctx.taskService.create({
+      title: "Overdue snooze",
+      tags: [],
+      remindAt: originalRemindAt,
+    });
+
+    const result = await exec(registry, "snooze_reminder", { taskId: task.id, minutes: 30 }, ctx);
+    expect(result.success).toBe(true);
+    expect(result.task.previousRemindAt).toBe(originalRemindAt);
+    expect(result.task.remindAt).toBe("2026-02-16T12:30:00.000Z");
+  });
+
+  it("snoozes a future reminder by 1 day (1440 minutes)", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime("2026-02-16T08:00:00.000Z");
     const originalRemindAt = "2026-02-16T09:00:00.000Z";
     const task = await ctx.taskService.create({
       title: "Snooze 1 day",
@@ -324,13 +348,13 @@ describe("Cross-tool integration (reminder + task)", () => {
   it("sets a reminder then snoozes then dismisses it", async () => {
     const task = await ctx.taskService.create({ title: "Multi-step", tags: [] });
 
-    // Set reminder
-    const remindAt = "2026-02-18T10:00:00.000Z";
+    // Set a future reminder so this contract verifies future-relative snooze.
+    const remindAt = new Date(Date.now() + 60 * 60_000).toISOString();
     await exec(registry, "set_reminder", { taskId: task.id, remindAt }, ctx);
 
     // Snooze by 30 minutes
     const snoozed = await exec(registry, "snooze_reminder", { taskId: task.id, minutes: 30 }, ctx);
-    expect(snoozed.task.remindAt).toBe("2026-02-18T10:30:00.000Z");
+    expect(snoozed.task.remindAt).toBe(new Date(Date.parse(remindAt) + 30 * 60_000).toISOString());
 
     // Dismiss
     const dismissed = await exec(registry, "dismiss_reminder", { taskId: task.id }, ctx);

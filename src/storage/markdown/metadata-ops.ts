@@ -146,7 +146,7 @@ export function deleteChatSession(idx: MarkdownIndexes, sessionId: string): Muta
     ".yaml",
     "chat session ID",
   );
-  const had = idx.chatMessages.has(sessionId);
+  const changes = idx.chatMessages.get(sessionId)?.length ?? 0;
   idx.chatMessages.delete(sessionId);
 
   try {
@@ -156,7 +156,7 @@ export function deleteChatSession(idx: MarkdownIndexes, sessionId: string): Muta
   } catch (err) {
     throw new StorageError(`delete ${filePath}`, err instanceof Error ? err : undefined);
   }
-  return had ? OK : NOOP;
+  return { changes };
 }
 
 export function getLatestSessionId(idx: MarkdownIndexes): { sessionId: string } | undefined {
@@ -476,6 +476,9 @@ export function listAiMemories(idx: MarkdownIndexes): AiMemoryRow[] {
 }
 
 export function insertAiMemory(idx: MarkdownIndexes, row: AiMemoryRow): void {
+  if (idx.aiMemoryIndex.has(row.id)) {
+    throw new StorageError(`AI memory "${row.id}" already exists`);
+  }
   idx.aiMemoryIndex.set(row.id, row);
   persistAiMemories(idx);
 }

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { serializeTaskFile, taskFilename } from "../markdown-utils.js";
 import { StorageError } from "../../core/errors.js";
-import type { TaskRow, MutationResult, MarkdownIndexes } from "./types.js";
+import type { TaskRow, MutationResult, MarkdownIndexes, TaskEntry } from "./types.js";
 import type { TaskStorageFilter } from "../interface.js";
 import { persistTaskMeta, persistTaskRelations } from "./persistence.js";
 import { OK, NOOP } from "./types.js";
@@ -55,18 +55,22 @@ function validateTaskReferences(idx: MarkdownIndexes, task: TaskRow): void {
 
 // ── Task CRUD ──
 
+function hydrateTask(entry: TaskEntry): TaskRow {
+  return { ...entry.row, description: entry.description };
+}
+
 export function listTasks(idx: MarkdownIndexes): TaskRow[] {
-  return Array.from(idx.taskIndex.values()).map((e) => e.row);
+  return Array.from(idx.taskIndex.values()).map(hydrateTask);
 }
 
 export function getTask(idx: MarkdownIndexes, id: string): TaskRow[] {
   const entry = idx.taskIndex.get(id);
-  return entry ? [entry.row] : [];
+  return entry ? [hydrateTask(entry)] : [];
 }
 
 export function getTaskByRecurrenceSourceId(idx: MarkdownIndexes, sourceId: string): TaskRow[] {
   for (const entry of idx.taskIndex.values()) {
-    if (entry.row.recurrenceSourceId === sourceId) return [entry.row];
+    if (entry.row.recurrenceSourceId === sourceId) return [hydrateTask(entry)];
   }
   return [];
 }
@@ -241,7 +245,7 @@ export function listTasksDueForReminder(idx: MarkdownIndexes, beforeTime: string
   const results: TaskRow[] = [];
   for (const entry of idx.taskIndex.values()) {
     if (entry.row.remindAt && entry.row.remindAt <= beforeTime && entry.row.status === "pending") {
-      results.push(entry.row);
+      results.push(hydrateTask(entry));
     }
   }
   return results;
@@ -251,7 +255,7 @@ export function listTasksByParent(idx: MarkdownIndexes, parentId: string): TaskR
   const results: TaskRow[] = [];
   for (const entry of idx.taskIndex.values()) {
     if (entry.row.parentId === parentId) {
-      results.push(entry.row);
+      results.push(hydrateTask(entry));
     }
   }
   return results;
@@ -308,6 +312,8 @@ export function insertTaskTag(idx: MarkdownIndexes, taskId: string, tagId: strin
   if (!set) {
     set = new Set();
     idx.taskTagIndex.set(taskId, set);
+  } else if (set.has(tagId)) {
+    throw new StorageError(`Task tag "${taskId}" -> "${tagId}" already exists`);
   }
   set.add(tagId);
 

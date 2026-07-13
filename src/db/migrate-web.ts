@@ -122,7 +122,16 @@ const migrations: Migration[] = [
 
 export const webMigrationIds = migrations.map(({ id }) => id);
 
-export function runWebMigrations(sqlite: Database): boolean {
+export function hasPendingWebMigrations(sqlite: Database): boolean {
+  if (!tableExists(sqlite, JOURNAL_TABLE)) return true;
+  return migrations.some((migration) => !migrationRecorded(sqlite, migration.id));
+}
+
+export interface WebMigrationOptions {
+  beforeMigration?: (migrationId: string) => void;
+}
+
+export function runWebMigrations(sqlite: Database, options: WebMigrationOptions = {}): boolean {
   ensureMigrationJournal(sqlite);
   sqlite.run("PRAGMA foreign_keys=ON");
   let changed = false;
@@ -136,6 +145,7 @@ export function runWebMigrations(sqlite: Database): boolean {
       continue;
     }
 
+    options.beforeMigration?.(migration.id);
     runMigration(sqlite, migration);
     recordMigration(sqlite, migration.id);
     changed = true;

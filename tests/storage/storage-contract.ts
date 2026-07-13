@@ -1,0 +1,339 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type {
+  AiMemoryRow,
+  IStorage,
+  ProjectRow,
+  SectionRow,
+  TagRow,
+  TaskRow,
+  TemplateRow,
+} from "../../src/storage/interface.js";
+
+export interface StorageContractHarness {
+  storage: IStorage;
+  cleanup?: () => void;
+}
+
+const NOW = "2026-07-12T12:00:00.000Z";
+
+function task(overrides: Partial<TaskRow> = {}): TaskRow {
+  return {
+    id: "task-1",
+    title: "Contract task",
+    description: "Contract description",
+    status: "pending",
+    priority: null,
+    dueDate: null,
+    dueTime: false,
+    completedAt: null,
+    projectId: null,
+    recurrence: null,
+    recurrenceSourceId: null,
+    parentId: null,
+    remindAt: null,
+    estimatedMinutes: null,
+    actualMinutes: null,
+    deadline: null,
+    isSomeday: false,
+    sectionId: null,
+    dreadLevel: null,
+    sortOrder: 0,
+    createdAt: NOW,
+    updatedAt: NOW,
+    ...overrides,
+  };
+}
+
+function project(overrides: Partial<ProjectRow> = {}): ProjectRow {
+  return {
+    id: "project-1",
+    name: "Contract project",
+    color: "#123456",
+    icon: null,
+    parentId: null,
+    isFavorite: false,
+    viewStyle: "list",
+    sortOrder: 0,
+    archived: false,
+    createdAt: NOW,
+    ...overrides,
+  };
+}
+
+function tag(overrides: Partial<TagRow> = {}): TagRow {
+  return { id: "tag-1", name: "contract", color: "#654321", ...overrides };
+}
+
+function section(overrides: Partial<SectionRow> = {}): SectionRow {
+  return {
+    id: "section-1",
+    projectId: "project-1",
+    name: "Contract section",
+    sortOrder: 0,
+    isCollapsed: false,
+    createdAt: NOW,
+    ...overrides,
+  };
+}
+
+function template(overrides: Partial<TemplateRow> = {}): TemplateRow {
+  return {
+    id: "template-1",
+    name: "Contract template",
+    title: "From contract",
+    description: "Template description",
+    priority: 2,
+    tags: '["contract"]',
+    projectId: null,
+    recurrence: "FREQ=WEEKLY",
+    sortOrder: 0,
+    createdAt: NOW,
+    updatedAt: NOW,
+    ...overrides,
+  };
+}
+
+function memory(overrides: Partial<AiMemoryRow> = {}): AiMemoryRow {
+  return {
+    id: "memory-1",
+    content: "Contract memory",
+    category: "context",
+    createdAt: NOW,
+    updatedAt: NOW,
+    ...overrides,
+  };
+}
+
+/**
+ * Reusable behavioral contract for every synchronous IStorage backend.
+ * Backend-specific persistence and failure-mode tests remain beside each adapter.
+ */
+export function defineStorageContract(
+  backendName: string,
+  createHarness: () => StorageContractHarness,
+): void {
+  describe(`${backendName} storage contract`, () => {
+    let harness: StorageContractHarness;
+    let storage: IStorage;
+
+    beforeEach(() => {
+      harness = createHarness();
+      storage = harness.storage;
+    });
+
+    afterEach(() => {
+      harness?.cleanup?.();
+    });
+
+    it("round-trips task, project, tag, and section behavior", () => {
+      expect(storage.insertProject(project()).changes).toBe(1);
+      expect(storage.insertSection(section()).changes).toBe(1);
+      expect(storage.insertTag(tag()).changes).toBe(1);
+      expect(
+        storage.insertTask(
+          task({
+            projectId: "project-1",
+            sectionId: "section-1",
+            dueDate: "2026-07-20T00:00:00.000Z",
+            priority: 2,
+          }),
+        ).changes,
+      ).toBe(1);
+      expect(storage.insertTaskTag("task-1", "tag-1").changes).toBe(1);
+
+      expect(storage.getTask("task-1")[0]).toMatchObject({
+        title: "Contract task",
+        description: "Contract description",
+        projectId: "project-1",
+        sectionId: "section-1",
+      });
+      expect(storage.listTasksFiltered({ projectId: "project-1", priority: 2 })).toHaveLength(1);
+      expect(storage.getTaskTagsByTaskIds(["task-1"])[0]).toMatchObject({
+        task_tags: { taskId: "task-1", tagId: "tag-1" },
+        tags: { name: "contract" },
+      });
+      expect(storage.getProjectByName("Contract project")).toHaveLength(1);
+      expect(storage.getTagByName("contract")).toHaveLength(1);
+      expect(storage.listSections("project-1")).toEqual([section()]);
+
+      expect(storage.updateTask("task-1", { title: "Updated task" }).changes).toBe(1);
+      expect(storage.updateProject("project-1", { isFavorite: true }).changes).toBe(1);
+      expect(storage.updateSection("section-1", { isCollapsed: true }).changes).toBe(1);
+      expect(storage.getTask("task-1")[0].title).toBe("Updated task");
+      expect(storage.getProject("project-1")[0].isFavorite).toBe(true);
+      expect(storage.getSection("section-1")?.isCollapsed).toBe(true);
+
+      expect(storage.deleteTag("tag-1").changes).toBe(1);
+      expect(storage.getTaskTags("task-1")).toEqual([]);
+      expect(storage.deleteSection("section-1").changes).toBe(1);
+      expect(storage.getTask("task-1")[0].sectionId).toBeNull();
+      expect(storage.deleteProject("project-1").changes).toBe(1);
+      expect(storage.getTask("task-1")[0].projectId).toBeNull();
+      expect(storage.deleteTask("task-1").changes).toBe(1);
+      expect(storage.getTask("task-1")).toEqual([]);
+    });
+
+    it("round-trips templates, app settings, and plugin state", () => {
+      storage.insertProject(project());
+      expect(storage.insertTemplate(template({ projectId: "project-1" })).changes).toBe(1);
+      expect(storage.getTemplate("template-1")).toMatchObject({
+        title: "From contract",
+        description: "Template description",
+        projectId: "project-1",
+      });
+      expect(storage.updateTemplate("template-1", { priority: 1 }).changes).toBe(1);
+      expect(storage.getTemplate("template-1")?.priority).toBe(1);
+      expect(storage.deleteTemplate("template-1").changes).toBe(1);
+      expect(storage.getTemplate("template-1")).toBeUndefined();
+
+      storage.setAppSetting("theme", "dark");
+      storage.setAppSetting("density", "compact");
+      expect(storage.getAppSetting("theme")?.value).toBe("dark");
+      expect(
+        storage
+          .listAllAppSettings()
+          .map(({ key }) => key)
+          .sort(),
+      ).toEqual(["density", "theme"]);
+      expect(storage.deleteAppSetting("missing").changes).toBe(0);
+
+      storage.savePluginSettings("contract-plugin", '{"enabled":true}');
+      storage.setPluginPermissions("contract-plugin", ["task:read", "storage"]);
+      expect(storage.loadPluginSettings("contract-plugin")?.settings).toBe('{"enabled":true}');
+      expect(storage.getPluginPermissions("contract-plugin")).toEqual(["task:read", "storage"]);
+      expect(storage.deletePluginPermissions("contract-plugin").changes).toBe(1);
+      expect(storage.getPluginPermissions("contract-plugin")).toBeNull();
+    });
+
+    it("keeps chat messages and session metadata consistent", () => {
+      storage.insertChatMessage({
+        sessionId: "session-old",
+        role: "user",
+        content: "Older session title that is intentionally longer than forty characters",
+        toolCallId: null,
+        toolCalls: null,
+        createdAt: "2026-07-10T10:00:00.000Z",
+      });
+      storage.insertChatMessage({
+        sessionId: "session-new",
+        role: "assistant",
+        content: "assistant first",
+        toolCallId: null,
+        toolCalls: null,
+        createdAt: "2026-07-11T10:00:00.000Z",
+      });
+      storage.insertChatMessage({
+        sessionId: "session-new",
+        role: "user",
+        content: "New user title",
+        toolCallId: null,
+        toolCalls: null,
+        createdAt: "2026-07-12T10:00:00.000Z",
+      });
+
+      expect(storage.listChatMessages("session-new").map(({ content }) => content)).toEqual([
+        "assistant first",
+        "New user title",
+      ]);
+      expect(storage.getLatestSessionId()).toEqual({ sessionId: "session-new" });
+      expect(storage.listChatSessions()).toEqual([
+        {
+          sessionId: "session-new",
+          title: "New user title",
+          createdAt: "2026-07-11T10:00:00.000Z",
+          messageCount: 2,
+        },
+        {
+          sessionId: "session-old",
+          title: "Older session title that is intentionall",
+          createdAt: "2026-07-10T10:00:00.000Z",
+          messageCount: 1,
+        },
+      ]);
+
+      storage.renameChatSession("session-new", "Renamed session");
+      expect(storage.listChatSessions()[0].title).toBe("Renamed session");
+      expect(storage.deleteChatSession("session-new").changes).toBe(2);
+      expect(storage.listChatMessages("session-new")).toEqual([]);
+    });
+
+    it("round-trips AI memory behavior", () => {
+      storage.insertAiMemory(memory());
+      expect(storage.listAiMemories()).toEqual([memory()]);
+      storage.updateAiMemory("memory-1", "Updated memory", "preference");
+      expect(storage.listAiMemories()[0]).toMatchObject({
+        id: "memory-1",
+        content: "Updated memory",
+        category: "preference",
+        createdAt: NOW,
+      });
+      expect(storage.deleteAiMemory("memory-1").changes).toBe(1);
+      expect(storage.deleteAiMemory("memory-1").changes).toBe(0);
+    });
+
+    it("commits a transaction and rolls every mutation back on error", () => {
+      storage.runInTransaction(() => {
+        storage.insertProject(project());
+        storage.insertTag(tag());
+        storage.setAppSetting("committed", "yes");
+      });
+      expect(storage.getProject("project-1")).toHaveLength(1);
+      expect(storage.getTagByName("contract")).toHaveLength(1);
+      expect(storage.getAppSetting("committed")?.value).toBe("yes");
+
+      expect(() =>
+        storage.runInTransaction(() => {
+          storage.insertTask(task());
+          storage.insertTemplate(template());
+          storage.savePluginSettings("rollback-plugin", "{}");
+          storage.insertAiMemory(memory());
+          throw new Error("injected transaction failure");
+        }),
+      ).toThrow("injected transaction failure");
+
+      expect(storage.getTask("task-1")).toEqual([]);
+      expect(storage.getTemplate("template-1")).toBeUndefined();
+      expect(storage.loadPluginSettings("rollback-plugin")).toBeUndefined();
+      expect(storage.listAiMemories()).toEqual([]);
+    });
+
+    it("enforces recurrence identity and duplicate-key error invariants atomically", () => {
+      storage.insertTask(task({ id: "source", description: null }));
+      storage.insertTask(
+        task({ id: "occurrence-1", recurrenceSourceId: "source", description: null }),
+      );
+      expect(storage.getTaskByRecurrenceSourceId("source")[0].id).toBe("occurrence-1");
+
+      expect(() =>
+        storage.insertTask(
+          task({ id: "occurrence-2", recurrenceSourceId: "source", description: null }),
+        ),
+      ).toThrow();
+      expect(storage.getTask("occurrence-2")).toEqual([]);
+
+      storage.insertTag(tag());
+      storage.insertTaskTag("source", "tag-1");
+      expect(() => storage.insertTaskTag("source", "tag-1")).toThrow();
+      expect(storage.getTaskTags("source")).toHaveLength(1);
+
+      storage.insertAiMemory(memory());
+      expect(() => storage.insertAiMemory(memory({ content: "replacement" }))).toThrow();
+      expect(storage.listAiMemories()[0].content).toBe("Contract memory");
+    });
+
+    it("reports no-op mutations and rejects missing references without partial writes", () => {
+      expect(storage.updateTask("missing", { title: "Nope" }).changes).toBe(0);
+      expect(storage.deleteProject("missing").changes).toBe(0);
+      expect(storage.deleteTag("missing").changes).toBe(0);
+      expect(storage.updateTemplate("missing", { title: "Nope" }).changes).toBe(0);
+      expect(storage.updateSection("missing", { name: "Nope" }).changes).toBe(0);
+
+      expect(() => storage.insertTask(task({ projectId: "missing-project" }))).toThrow();
+      expect(() => storage.insertSection(section())).toThrow();
+      expect(() => storage.insertTemplate(template({ projectId: "missing-project" }))).toThrow();
+      expect(storage.listTasks()).toEqual([]);
+      expect(storage.listSections("project-1")).toEqual([]);
+      expect(storage.listTemplates()).toEqual([]);
+    });
+  });
+}

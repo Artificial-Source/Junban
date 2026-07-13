@@ -44,11 +44,13 @@ async function bootstrapWithStorage(storage: ReturnType<typeof createStorage>) {
     createWebDb: vi.fn().mockResolvedValue({ db: {}, sqlite }),
   }));
   vi.doMock("../../../src/db/migrate-web.js", () => ({
+    hasPendingWebMigrations: vi.fn(() => false),
     runWebMigrations: vi.fn(() => false),
   }));
   vi.doMock("../../../src/db/persistence.js", () => ({
     loadDbFile: vi.fn().mockResolvedValue(null),
     saveDbFile: vi.fn().mockResolvedValue(undefined),
+    saveDbMigrationBackup: vi.fn().mockResolvedValue(undefined),
   }));
   vi.doMock("../../../src/storage/sqlite-backend.js", () => ({
     SQLiteBackend: vi.fn(function SQLiteBackend() {

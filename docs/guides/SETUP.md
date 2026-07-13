@@ -85,6 +85,8 @@ pnpm db:migrate
 
 This privately creates the SQLite directory/database and runs all migrations for the active profile. With the default repo dev profile, that is `./data/dev/junban.db`. On POSIX the Node path enforces `0700` directories and `0600` database/WAL/SHM files even under umask `022`; existing owned paths are repaired. Do not pre-create the directory with broad modes.
 
+When an existing file has pending repository migrations, Junban first creates and validates a consistent snapshot under `<DB directory>/backups/` and retains the newest three. A backup failure aborts before migration. Use `pnpm db:migrate -- --list-backups --db /absolute/path/to/junban.db` to inspect them; see [Troubleshooting](TROUBLESHOOTING.md#sqlite-migration-or-startup-failure) before restoring.
+
 ### 5. Run the Dev Server
 
 Protected development APIs also require an operator-chosen token. Generate one in your shell, keep that shell open, and start Vite:
@@ -349,14 +351,7 @@ You can also scaffold the same structure with `pnpm plugin:create my-plugin`.
 
 ## Troubleshooting
 
-### Database errors on startup
-
-```bash
-# Delete only the dev-profile database and re-migrate
-rm -f data/dev/junban.db
-mkdir -p data/dev
-pnpm db:migrate
-```
+See the canonical [Troubleshooting guide](TROUBLESHOOTING.md) for SQLite migration backup/restore, corruption/open diagnostics, packaged Tauri recovery, and Markdown recovery. Do not delete a database to address a startup error: preserve the file and diagnostics first.
 
 ### Port already in use
 

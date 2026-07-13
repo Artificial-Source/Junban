@@ -73,6 +73,17 @@ describe("db client singleton path handling", () => {
     }
   });
 
+  it("diagnoses a corrupt database without replacing its bytes", () => {
+    const dbPath = makeTempDbPath("corrupt.sqlite");
+    const corrupt = Buffer.from("not a sqlite database");
+    fs.writeFileSync(dbPath, corrupt, { mode: 0o600 });
+
+    expect(() => getDb(dbPath)).toThrow(
+      /Failed to open or validate SQLite database.*existing data was left in place/i,
+    );
+    expect(fs.readFileSync(dbPath)).toEqual(corrupt);
+  });
+
   it("repairs an existing owned database and directory", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "junban-db-client-test-"));
     tempDirs.push(root);

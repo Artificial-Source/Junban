@@ -3,7 +3,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import initSqlJs, { type Database } from "sql.js";
 import { beforeAll, describe, expect, it } from "vitest";
-import { runWebMigrations, webMigrationIds } from "../../src/db/migrate-web.js";
+import {
+  hasPendingWebMigrations,
+  runWebMigrations,
+  webMigrationIds,
+} from "../../src/db/migrate-web.js";
 
 let SQL: Awaited<ReturnType<typeof initSqlJs>>;
 
@@ -65,6 +69,37 @@ function sqlMigrationIds(): string[] {
 describe("runWebMigrations", () => {
   it("keeps web migration IDs in lockstep with SQL migration files", () => {
     expect(webMigrationIds).toEqual(sqlMigrationIds());
+  });
+
+  it("reports pending migrations before applying and none afterward", () => {
+    const sqlite = createDb();
+    try {
+      expect(hasPendingWebMigrations(sqlite)).toBe(true);
+      runWebMigrations(sqlite);
+      expect(hasPendingWebMigrations(sqlite)).toBe(false);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("preserves existing data on an injected migration error", () => {
+    const sqlite = createDb();
+    try {
+      sqlite.run("CREATE TABLE operator_data (value TEXT NOT NULL)");
+      sqlite.run("INSERT INTO operator_data VALUES ('preserved')");
+
+      expect(() =>
+        runWebMigrations(sqlite, {
+          beforeMigration: (migrationId) => {
+            if (migrationId === webMigrationIds[0]) throw new Error("injected web migration error");
+          },
+        }),
+      ).toThrow("injected web migration error");
+      expect(sqlite.exec("SELECT value FROM operator_data")[0]?.values).toEqual([["preserved"]]);
+      expect(tableExists(sqlite, "tasks")).toBe(false);
+    } finally {
+      sqlite.close();
+    }
   });
 
   it("migrates a fresh sql.js database to the current schema", () => {

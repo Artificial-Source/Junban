@@ -38,11 +38,13 @@ async function createRuntime(options?: {
 
   vi.doMock("../../../src/db/client-web.js", () => ({ createWebDb }));
   vi.doMock("../../../src/db/migrate-web.js", () => ({
+    hasPendingWebMigrations: vi.fn(() => false),
     runWebMigrations: vi.fn(() => false),
   }));
   vi.doMock("../../../src/db/persistence.js", () => ({
     loadDbFile: vi.fn(async () => null),
     saveDbFile,
+    saveDbMigrationBackup: vi.fn(async () => undefined),
   }));
   vi.doMock("../../../src/storage/sqlite-backend.js", () => ({
     SQLiteBackend: vi.fn(function SQLiteBackend() {
@@ -79,6 +81,47 @@ describe("bootstrapWeb persistence coordination", () => {
     vi.doUnmock("../../../src/storage/sqlite-backend.js");
     vi.doUnmock("../../../src/utils/tauri.js");
     vi.doUnmock("../../../src/plugins/builtin/registry.js");
+  });
+
+  it("backs up first and aborts startup without persisting an injected web migration failure", async () => {
+    const existingData = Uint8Array.of(1, 2, 3);
+    const close = vi.fn();
+    const saveDbFile = vi.fn(async () => undefined);
+    const saveDbMigrationBackup = vi.fn(async () => undefined);
+    vi.doMock("../../../src/db/client-web.js", () => ({
+      createWebDb: vi.fn(async () => ({
+        db: {},
+        sqlite: {
+          close,
+          export: vi.fn(() => Uint8Array.of(4, 5, 6)),
+          getRowsModified: vi.fn(() => 0),
+        },
+      })),
+    }));
+    vi.doMock("../../../src/db/migrate-web.js", () => ({
+      hasPendingWebMigrations: vi.fn(() => true),
+      runWebMigrations: vi.fn(() => {
+        throw new Error("injected web migration failure");
+      }),
+    }));
+    vi.doMock("../../../src/db/persistence.js", () => ({
+      loadDbFile: vi.fn(async () => existingData),
+      saveDbFile,
+      saveDbMigrationBackup,
+    }));
+    vi.doMock("../../../src/storage/sqlite-backend.js", () => ({ SQLiteBackend: vi.fn() }));
+    vi.doMock("../../../src/utils/tauri.js", () => ({ isTauri: vi.fn(() => true) }));
+    vi.doMock("../../../src/plugins/builtin/registry.js", () => ({
+      BUILTIN_MANIFESTS: [],
+      BUILTIN_PLUGIN_LOADERS: {},
+    }));
+
+    const { getServices } = await import("../../../src/ui/api/direct-services.js");
+    await expect(getServices()).rejects.toThrow("injected web migration failure");
+
+    expect(saveDbMigrationBackup).toHaveBeenCalledWith(existingData);
+    expect(saveDbFile).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
   it("serializes an overlapping autosave and flush, then writes the latest image", async () => {

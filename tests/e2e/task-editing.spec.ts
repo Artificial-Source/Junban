@@ -60,19 +60,25 @@ test.describe("Task editing", () => {
     // Click the "No date" button to open date picker
     await dialog.getByRole("button", { name: "No date" }).click();
 
-    const todayBtn = page.locator("body > div.fixed.z-50").getByRole("button", { name: "Today" });
-    await expect(todayBtn).toBeVisible({ timeout: 2000 });
-    await todayBtn.click();
+    const datePicker = page.getByRole("dialog", { name: "Choose date" });
+    await expect(datePicker).toBeVisible({ timeout: 2000 });
+    await datePicker.getByRole("button", { name: "Today" }).click();
+    await expect(datePicker).not.toBeVisible();
 
-    await expect(dialog.getByRole("button", { name: /^\w{3} \d{1,2}$/ })).toBeVisible({
-      timeout: 5000,
-    });
+    const dueDateButton = dialog.getByRole("button", { name: /^\w{3} \d{1,2}$/ });
+    await expect(dueDateButton).toBeVisible({ timeout: 5000 });
+    const dueDateLabel = (await dueDateButton.innerText()).trim();
 
     await page.reload();
     await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
 
-    // The task should now show a date indicator
-    await expect(page.locator("[aria-label='Task: Date task']").first()).toBeVisible();
+    // Reopen the task to verify the selected due date persisted.
+    await openTaskDetail(page, "Date task");
+    await expect(
+      page
+        .getByRole("dialog", { name: "Task details" })
+        .getByRole("button", { name: dueDateLabel, exact: true }),
+    ).toBeVisible();
   });
 
   test("delete task from detail panel", async ({ page }) => {

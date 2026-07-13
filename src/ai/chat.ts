@@ -16,6 +16,7 @@ const logger = createLogger("chat");
 const STREAM_TIMEOUT_MS = 60_000;
 const DEFAULT_CONTEXT_BUDGET = 8_000; // tokens — conservative for 8k-128k models
 const KEEP_RECENT_MESSAGES = 12; // ~6 turns of user/assistant
+const MEMORY_EXTRACTION_TOOLS = new Set(["save_memory", "recall_memories"]);
 
 async function* withTimeout(
   source: AsyncIterable<StreamEvent>,
@@ -40,12 +41,17 @@ export class ChatSession {
   private pipeline: LLMPipeline | null;
   private toolRegistry: ToolRegistry;
   private services: ToolContext;
+  private backgroundServices: ToolContext;
   private model: string;
   private providerName: string;
   readonly sessionId: string;
   private queries?: IStorage;
   private running = false;
   private runQueue: Array<() => void> = [];
+  private retiring = false;
+  private activeRuns = 0;
+  private retirementWaiters: Array<() => void> = [];
+  private suppressMessagePersistence = false;
 
   constructor(
     executor: LLMExecutor,
@@ -55,6 +61,7 @@ export class ChatSession {
       sessionId?: string;
       queries?: IStorage;
       pipeline?: LLMPipeline;
+      backgroundServices?: ToolContext;
       toolRegistry: ToolRegistry;
       model?: string;
       providerName?: string;
@@ -62,6 +69,7 @@ export class ChatSession {
   ) {
     this.executor = executor;
     this.services = services;
+    this.backgroundServices = options.backgroundServices ?? services;
     this.sessionId = options.sessionId ?? generateId();
     this.queries = options.queries;
     this.pipeline = options.pipeline ?? null;
@@ -164,6 +172,12 @@ export class ChatSession {
   }
 
   addUserMessage(content: string): void {
+    if (this.retiring) {
+      throw new Error("This chat session is being deleted");
+    }
+    if (this.suppressMessagePersistence) {
+      throw new Error("This chat session is finalizing background work");
+    }
     logger.debug("User message added", { sessionId: this.sessionId, length: content.length });
     const msg: ChatMessage = { role: "user", content };
     this.messages.push(msg);
@@ -175,27 +189,60 @@ export class ChatSession {
   }
 
   async *run(): AsyncIterable<StreamEvent> {
-    // Serialize concurrent runs — second caller waits until first completes
+    await this.acquireRun();
+    try {
+      yield* this.executeRun();
+    } finally {
+      this.releaseRun();
+    }
+  }
+
+  private async acquireRun(): Promise<void> {
+    if (this.retiring) {
+      throw new Error("This chat session is being deleted");
+    }
+    this.activeRuns += 1;
+    // Serialize concurrent runs — second caller waits until first completes.
     if (this.running) {
       await new Promise<void>((resolve) => this.runQueue.push(resolve));
     }
     this.running = true;
-    try {
-      yield* this.executeRun();
-    } finally {
-      this.running = false;
-      const next = this.runQueue.shift();
-      if (next) next();
+  }
+
+  private releaseRun(): void {
+    const next = this.runQueue.shift();
+    if (next) next();
+    else this.running = false;
+    this.activeRuns -= 1;
+    if (this.activeRuns === 0) {
+      const waiters = this.retirementWaiters.splice(0);
+      for (const resolve of waiters) resolve();
     }
   }
 
-  private async *executeRun(): AsyncIterable<StreamEvent> {
+  /** Stop accepting new writes and wait for already accepted runs before deletion. */
+  async prepareForDeletion(): Promise<void> {
+    this.retiring = true;
+    if (this.activeRuns === 0) return;
+    await new Promise<void>((resolve) => this.retirementWaiters.push(resolve));
+  }
+
+  /** Restore use after a deletion failed before durable commit. */
+  cancelDeletion(): void {
+    this.retiring = false;
+  }
+
+  private async *executeRun(
+    toolServices: ToolContext = this.services,
+    allowedTools?: ReadonlySet<string>,
+  ): AsyncIterable<StreamEvent> {
     // Compact conversation if approaching context limits
     await this.compactIfNeeded();
 
     const isLocal = this.providerName === "ollama" || this.providerName === "lmstudio";
     const allTools = this.toolRegistry.getDefinitions();
-    const tools = isLocal ? allTools.filter((t) => LOCAL_PROVIDER_TOOLS.has(t.name)) : allTools;
+    let tools = isLocal ? allTools.filter((t) => LOCAL_PROVIDER_TOOLS.has(t.name)) : allTools;
+    if (allowedTools) tools = tools.filter((tool) => allowedTools.has(tool.name));
     let maxIterations = 10;
     let lastToolSignature = "";
 
@@ -316,7 +363,7 @@ export class ChatSession {
       for (const tc of toolCalls) {
         try {
           const args = JSON.parse(tc.arguments);
-          const result = await this.toolRegistry.execute(tc.name, args, this.services);
+          const result = await this.toolRegistry.execute(tc.name, args, toolServices);
 
           yield { type: "tool_result", data: JSON.stringify({ tool: tc.name, result }) };
 
@@ -354,35 +401,48 @@ export class ChatSession {
 
   /**
    * Silently review the conversation and extract memories worth saving.
-   * Fire-and-forget — errors are logged but not surfaced to the user.
+   * The meta-conversation is neither exposed nor persisted as chat history.
    */
   async extractMemories(): Promise<void> {
-    // Skip short conversations
-    const userMessages = this.messages.filter((m) => m.role === "user");
-    if (userMessages.length < 2) return;
+    if (this.messages.filter((message) => message.role === "user").length < 2) return;
 
     const extractPrompt =
       "Review this conversation. If the user shared any preferences, habits, schedules, work patterns, or important context worth remembering for future conversations, use save_memory to store them. Use recall_memories first to avoid duplicates. If nothing is worth saving, do nothing. Do not respond with text.";
 
-    this.messages.push({ role: "user", content: extractPrompt });
-
     try {
-      for await (const _event of this.executeRun()) {
-        // Consume all events silently
+      await this.acquireRun();
+    } catch (err) {
+      logger.warn("Memory extraction did not start", {
+        sessionId: this.sessionId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return;
+    }
+
+    const visibleMessageCount = this.messages.length;
+    this.suppressMessagePersistence = true;
+    this.messages.push({ role: "user", content: extractPrompt });
+    try {
+      for await (const _event of this.executeRun(
+        this.backgroundServices,
+        MEMORY_EXTRACTION_TOOLS,
+      )) {
+        // Consume all events silently.
       }
     } catch (err) {
       logger.warn("Memory extraction failed", {
         sessionId: this.sessionId,
         error: err instanceof Error ? err.message : String(err),
       });
+    } finally {
+      this.messages.splice(visibleMessageCount);
+      this.suppressMessagePersistence = false;
+      this.releaseRun();
     }
-
-    // Remove the extraction prompt and any responses from the persisted history
-    // (we don't want this meta-conversation visible to the user)
   }
 
   private persistMessage(msg: ChatMessage): void {
-    if (!this.queries) return;
+    if (!this.queries || this.suppressMessagePersistence) return;
     this.queries.insertChatMessage({
       sessionId: this.sessionId,
       role: msg.role,
@@ -404,6 +464,7 @@ export class ChatManager {
       queries?: IStorage;
       contextBlock?: string;
       pipeline?: LLMPipeline;
+      backgroundServices?: ToolContext;
       toolRegistry: ToolRegistry;
       model?: string;
       providerName?: string;
@@ -442,6 +503,7 @@ export class ChatManager {
     options: {
       queries?: IStorage;
       pipeline?: LLMPipeline;
+      backgroundServices?: ToolContext;
       toolRegistry: ToolRegistry;
       model?: string;
       providerName?: string;
@@ -457,6 +519,7 @@ export class ChatManager {
     queries: IStorage,
     options: {
       pipeline?: LLMPipeline;
+      backgroundServices?: ToolContext;
       toolRegistry: ToolRegistry;
       model?: string;
       providerName?: string;

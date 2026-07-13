@@ -2,15 +2,11 @@ import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { AppServices } from "../bootstrap.js";
 import type { ProviderRegistration } from "../ai/provider/registry.js";
-import { deserializeChatMessages } from "../ai/message-utils.js";
 import { DEFAULT_LMSTUDIO_BASE_URL } from "../config/defaults.js";
 import {
   AiChatInput,
-  AiConfigInput,
   AiModelActionInput,
-  applyAiConfigUpdate,
   getStoredBaseUrl,
-  readAiConfig,
   validationErrorBody,
 } from "./ai-contracts.js";
 import { getSecureSetting } from "../storage/encrypted-settings.js";
@@ -37,17 +33,12 @@ export function aiRoutes(services: AppServices): Hono {
 
   // GET /ai/config
   app.get("/config", async (c) => {
-    return c.json(await readAiConfig(services.storage));
+    return c.json(await services.aiConfigurationService.read());
   });
 
   // PUT /ai/config
   app.put("/config", async (c) => {
-    const parsed = AiConfigInput.safeParse(await c.req.json());
-    if (!parsed.success) {
-      return c.json(validationErrorBody(parsed.error), 400);
-    }
-    await applyAiConfigUpdate(services.appSettingsService, services.storage, parsed.data);
-    services.chatSessionService.clearCurrent(services.chatManager);
+    await services.aiConfigurationService.update(await c.req.json());
     return c.json({ ok: true });
   });
 
@@ -139,65 +130,25 @@ export function aiRoutes(services: AppServices): Hono {
     }
     const { message, voiceCall, focusedTaskId } = parsed.data;
 
-    const providerSetting = services.storage.getAppSetting("ai_provider");
-    if (!providerSetting?.value) {
-      return streamSSE(c, async (stream) => {
-        await stream.writeSSE({
-          data: JSON.stringify({
-            type: "error",
-            data: "No AI provider configured. Go to Settings to set one up.",
-          }),
-        });
-      });
-    }
-
     try {
-      const { gatherContext } = await import("../ai/chat.js");
-      const apiKey = await getSecureSetting(services.storage, "ai_api_key");
-      const modelSetting = services.storage.getAppSetting("ai_model");
-      const storedBaseUrl = getStoredBaseUrl(services);
-      const authTypeSetting = services.storage.getAppSetting("ai_auth_type");
-      const oauthToken = await getSecureSetting(services.storage, "ai_oauth_token");
-
-      const executor = services.aiProviderRegistry.createExecutor({
-        provider: providerSetting.value as string,
-        apiKey: apiKey ?? undefined,
-        model: modelSetting?.value,
-        baseUrl: storedBaseUrl,
-        authType: authTypeSetting?.value as "api-key" | "oauth" | undefined,
-        oauthToken: oauthToken ?? undefined,
-      });
-
-      const toolServices = {
-        taskService: services.taskService,
-        projectService: services.projectService,
-        tagService: services.tagService,
-        statsService: services.statsService,
-        storage: services.storage,
-        aiMemoryService: services.aiMemoryService,
-      };
-
-      const isLocalProvider =
-        providerSetting.value === "ollama" || providerSetting.value === "lmstudio";
-      const contextBlock = await gatherContext(toolServices, {
-        compact: isLocalProvider,
+      const session = await services.aiChatService.startMessage(message, {
         voiceCall,
         focusedTaskId,
       });
-
-      const session = services.chatManager.getOrCreateSession(executor, toolServices, {
-        queries: services.storage,
-        contextBlock,
-        toolRegistry: services.toolRegistry,
-        model: modelSetting?.value ?? undefined,
-        providerName: providerSetting.value as string,
-      });
-
-      session.addUserMessage(message);
+      if (!session) {
+        return streamSSE(c, async (stream) => {
+          await stream.writeSSE({
+            data: JSON.stringify({
+              type: "error",
+              data: "No AI provider configured. Go to Settings to set one up.",
+            }),
+          });
+        });
+      }
 
       return streamSSE(c, async (stream) => {
         try {
-          for await (const event of session.run()) {
+          for await (const event of services.aiChatService.run(session)) {
             await stream.writeSSE({ data: JSON.stringify(event) });
           }
         } catch (err: unknown) {
@@ -219,57 +170,17 @@ export function aiRoutes(services: AppServices): Hono {
 
   // GET /ai/messages
   app.get("/messages", async (c) => {
-    let session = services.chatManager.getSession();
-
-    if (!session) {
-      try {
-        const providerSetting = services.storage.getAppSetting("ai_provider");
-        if (providerSetting?.value) {
-          const apiKey = await getSecureSetting(services.storage, "ai_api_key");
-          const modelSetting = services.storage.getAppSetting("ai_model");
-          const storedBaseUrl = getStoredBaseUrl(services);
-          const authTypeSetting = services.storage.getAppSetting("ai_auth_type");
-          const oauthToken = await getSecureSetting(services.storage, "ai_oauth_token");
-
-          const executor = services.aiProviderRegistry.createExecutor({
-            provider: providerSetting.value as string,
-            apiKey: apiKey ?? undefined,
-            model: modelSetting?.value,
-            baseUrl: storedBaseUrl,
-            authType: authTypeSetting?.value as "api-key" | "oauth" | undefined,
-            oauthToken: oauthToken ?? undefined,
-          });
-
-          session = services.chatManager.restoreSession(
-            executor,
-            {
-              taskService: services.taskService,
-              projectService: services.projectService,
-              tagService: services.tagService,
-              statsService: services.statsService,
-              storage: services.storage,
-              aiMemoryService: services.aiMemoryService,
-            },
-            services.storage,
-            {
-              toolRegistry: services.toolRegistry,
-              model: modelSetting?.value ?? undefined,
-              providerName: providerSetting.value as string,
-            },
-          );
-        }
-      } catch {
-        // Non-critical
-      }
+    try {
+      await services.aiChatService.restoreLatest();
+    } catch {
+      // A missing or temporarily unavailable provider does not make history fatal.
     }
-
-    const messages = session ? session.getMessages() : [];
-    return c.json(messages);
+    return c.json(services.aiChatService.getMessages());
   });
 
   // POST /ai/clear
   app.post("/clear", async (c) => {
-    services.chatSessionService.clearCurrent(services.chatManager);
+    await services.aiChatService.clear();
     return c.json({ ok: true });
   });
 
@@ -280,76 +191,26 @@ export function aiRoutes(services: AppServices): Hono {
 
   // POST /ai/sessions/new
   app.post("/sessions/new", async (c) => {
-    return c.json(services.chatSessionService.startNew(services.chatManager));
+    return c.json(services.aiChatService.startNew());
   });
 
   // PUT /ai/sessions/:id/title
   app.put("/sessions/:id/title", async (c) => {
     const sessionId = decodeURIComponent(c.req.param("id"));
-    services.chatSessionService.rename(sessionId, await c.req.json());
+    await services.chatSessionService.rename(sessionId, await c.req.json());
     return c.json({ ok: true });
   });
 
   // POST /ai/sessions/:id/switch
   app.post("/sessions/:id/switch", async (c) => {
     const sessionId = decodeURIComponent(c.req.param("id"));
-    const rows = services.chatSessionService.beginSwitch(services.chatManager, sessionId);
-    const providerSetting = services.storage.getAppSetting("ai_provider");
-    if (!providerSetting?.value) {
-      return c.json([]);
-    }
-
-    const apiKey = await getSecureSetting(services.storage, "ai_api_key");
-    const modelSetting = services.storage.getAppSetting("ai_model");
-    const storedBaseUrl = getStoredBaseUrl(services);
-    const authTypeSetting = services.storage.getAppSetting("ai_auth_type");
-    const oauthToken = await getSecureSetting(services.storage, "ai_oauth_token");
-
-    const executor = services.aiProviderRegistry.createExecutor({
-      provider: providerSetting.value as string,
-      apiKey: apiKey ?? undefined,
-      model: modelSetting?.value,
-      baseUrl: storedBaseUrl,
-      authType: authTypeSetting?.value as "api-key" | "oauth" | undefined,
-      oauthToken: oauthToken ?? undefined,
-    });
-
-    if (rows.length === 0) {
-      return c.json([]);
-    }
-
-    const toolServices = {
-      taskService: services.taskService,
-      projectService: services.projectService,
-      tagService: services.tagService,
-      statsService: services.statsService,
-      storage: services.storage,
-      aiMemoryService: services.aiMemoryService,
-    };
-
-    const systemMessage = services.chatManager.buildSystemMessage(
-      toolServices,
-      "",
-      providerSetting.value as string,
-    );
-    const { ChatSession } = await import("../ai/chat.js");
-    const session = new ChatSession(executor, toolServices, systemMessage, {
-      sessionId,
-      queries: services.storage,
-      toolRegistry: services.toolRegistry,
-      model: modelSetting?.value ?? undefined,
-      providerName: providerSetting.value as string,
-    });
-
-    session.restoreMessages(deserializeChatMessages(rows));
-
-    return c.json(services.chatSessionService.activate(services.chatManager, session));
+    return c.json(await services.aiChatService.switch(sessionId));
   });
 
   // DELETE /ai/sessions/:id
   app.delete("/sessions/:id", async (c) => {
     const sessionId = decodeURIComponent(c.req.param("id"));
-    services.chatSessionService.delete(sessionId);
+    await services.aiChatService.delete(sessionId);
     return c.json({ ok: true });
   });
 
@@ -361,14 +222,14 @@ export function aiRoutes(services: AppServices): Hono {
   // PUT /ai/memories/:id
   app.put("/memories/:id", async (c) => {
     const id = decodeURIComponent(c.req.param("id"));
-    services.aiMemoryService.update(id, await c.req.json());
+    await services.aiMemoryService.update(id, await c.req.json());
     return c.json({ ok: true });
   });
 
   // DELETE /ai/memories/:id
   app.delete("/memories/:id", async (c) => {
     const id = decodeURIComponent(c.req.param("id"));
-    services.aiMemoryService.delete(id);
+    await services.aiMemoryService.delete(id);
     return c.json({ ok: true });
   });
 

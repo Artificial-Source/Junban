@@ -29,8 +29,12 @@ User chat or voice input -> chat session -> pipeline -> provider executor -> too
 ```text
 src/ai/
   chat.ts                 In-memory chat sessions, persistence, and manager
-  chat-sessions.ts        Persisted-session application service
-  memories.ts             AI-memory application service and schemas
+  chat-application.ts     Shared provider/session factory and chat start/switch use cases
+  chat-sessions.ts        Durable persisted-session application service
+  configuration.ts        Atomic AI configuration application service
+  memories.ts             Durable AI-memory application service and schemas
+  background-work.ts      Runtime tracking for memory extraction and other background writes
+  durable-mutations.ts    Flush/retry coordinator for direct-service mutations
   chat-prompts.ts         System-prompt construction and local-provider tool limits
   message-utils.ts        Message serialization helpers
   errors.ts               Provider error classification
@@ -90,9 +94,13 @@ Related files:
 - `src/ai/chat-prompts.ts`
 - `src/ai/message-utils.ts`
 
-`ChatSessionService` is the mutation boundary for session list metadata, title validation, composite message/title deletion, active-session clearing, new/switch invalidation, and canonical mutation outcomes. Hono, Vite inline, and direct UI adapters construct provider-specific sessions when needed but delegate persistence and `ChatManager` activation/invalidation to this service. Durable mutations complete before `ai-session:change` is emitted or an active session is cleared.
+`ChatSessionService` is the mutation boundary for session list metadata, title validation, composite message/title deletion, active-session clearing, new/switch invalidation, and canonical mutation outcomes. Direct mutations await the sql.js flush before emitting `ai-session:change`. Deleting the active session retires it from new writes, drains session-scoped extraction, deletes messages and title together, and clears `ChatManager` only after durable success. A failed flush restores the in-memory database image and keeps the active session usable; a retry is safe and emits only one success invalidation.
 
-`AiMemoryService` owns memory category/content/ID validation, create/update/delete/delete-all transactions, canonical row/change outcomes, and post-commit `ai-memory:change` invalidations. Memory tool calls receive this service in `ToolContext`; they no longer mutate `IStorage` directly. The same service is wired into Node, browser/Tauri, and MCP tool contexts.
+`AiChatApplicationService` owns the complete provider-bound chat start, latest restore, and session switch path. It normalizes stored auth type, reads encrypted credentials, validates stored base URLs, creates the executor and tool context, constructs/restores the session, and activates it. Hono, Vite inline, and packaged direct adapters call this same use case rather than reconstructing provider sessions themselves.
+
+`AiMemoryService` owns memory category/content/ID validation, create/update/delete/delete-all transactions, canonical row/change outcomes, and post-commit `ai-memory:change` invalidations. Direct mutations await durable flush; a retry after flush failure reuses the pending outcome so creates are not duplicated and invalidation is emitted once. Memory tool calls receive and await this service in `ToolContext`; they no longer mutate `IStorage` directly. The same service is wired into Node, browser/Tauri, and MCP tool contexts.
+
+`AiConfigurationService` validates and normalizes the full update, prepares every encrypted secret before writing, commits provider/model/base-URL/auth/credential-reference settings in one transaction, then emits one redacted `setting:change` invalidation (`key: "ai_config"`) after durable success. Provider-bound in-memory chat is invalidated at that same post-commit boundary. Configuration reads expose only credential-presence booleans, never secret values.
 
 ## Provider Layer
 
@@ -137,7 +145,7 @@ Provider base URLs are a network egress boundary because provider adapters may a
 
 Allowed targets are local provider loopback URLs (`localhost`, `127.0.0.1`, `::1`) and known built-in cloud provider domains/subdomains. HTTP is accepted only for loopback local-provider URLs; cloud-provider hosts require HTTPS. Current cloud-provider host allowlist: `openai.com`, `anthropic.com`, `openrouter.ai`, `groq.com`, `dashscope.aliyuncs.com`, `api.deepseek.com`, `generativelanguage.googleapis.com`, `api.moonshot.cn`, `api.mistral.ai`, and `open.bigmodel.cn`. The policy rejects credentials in URLs, non-HTTP(S) schemes, wildcard/private/link-local addresses, `.local`/`.internal` hostnames, and arbitrary domains.
 
-The Hono API path, Vite inline API path, and frontend direct-services path apply the same policy before persisting `ai_base_url` or using a stored base URL for model discovery/load/unload/chat execution. Direct-services configuration updates validate the full payload (provider, model, auth type, base URL, API key, and OAuth token) before mutating settings so invalid requests cannot partially clear or rewrite secrets. Stored provider secrets use the shared encrypted-settings helpers, which write new `enc:v2` values and continue to read legacy envelopes for migration.
+The Hono API path, Vite inline API path, and frontend direct-services path apply the same policy before persisting `ai_base_url` or using a stored base URL for model discovery/load/unload/chat execution. All three configuration adapters call `AiConfigurationService`: full-payload validation and asynchronous encryption finish before its atomic transaction, so an invalid value, encryption failure, or settings-write failure cannot leave a partial provider change. Stored provider secrets use the shared encrypted-settings helpers, which write new `enc:v2` values and continue to read legacy envelopes for migration.
 
 Provider names in HTTP model discovery/load routes are path-encoded by the frontend and decoded by both Hono and Vite inline API handlers before registry/model-discovery lookup. This keeps plugin-scoped provider names containing reserved characters, such as `pluginId:name`, consistent across transports.
 
@@ -238,6 +246,8 @@ That runtime provides:
 - `ChatManager`
 - provider registry
 - tool registry
+
+The shared chat application service is also created lazily after this runtime loads. Separately, `AiBackgroundWorkTracker` is lightweight and lives with the application graph: shutdown synchronously stops new extraction, drains accepted extraction/memory writes through a narrow lifecycle-authorized writer, performs the final persistence flush, and resumes registration if reversible native shutdown is canceled. Extraction exposes only recall/save memory tools and does not persist its internal prompt or responses into chat history. The Node server runtime performs the same AI drain before plugin/event teardown.
 
 This is an important startup optimization and should be preserved when expanding AI features.
 

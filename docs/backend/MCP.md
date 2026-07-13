@@ -122,7 +122,7 @@ const today = await client.readResource({ uri: "junban://tasks/today" });
 **Purpose:** Factory that extracts a `ToolContext` from `AppServices`.
 **Key Exports:**
 
-- `createToolContext(services)` — returns task/project/tag/stats services, read-capable storage, and `aiMemoryService`. Memory tools therefore share the same validation, transaction, canonical outcome, and post-commit event behavior as Hono, Vite, and direct UI callers instead of mutating storage from MCP.
+- `createToolContext(services)` — returns task/project/tag/stats services, read-capable storage, and `aiMemoryService`. Memory tools await that application service, so MCP shares the same validation, transaction, idempotent retry outcome, and post-commit event behavior as Hono, Vite, direct UI, and in-chat tool callers instead of mutating storage from MCP.
 
 ### `errors.ts`
 
@@ -200,12 +200,12 @@ Tool execution errors are caught and returned as MCP error content:
 
 Tests use `InMemoryTransport` from the MCP SDK to create a linked server/client pair without stdio.
 
-| Test File                            | What's Covered                                                                                                      |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| Test File                            | What's Covered                                                                                                                              |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | `tests/mcp/schema-converter.test.ts` | JSON Schema → Zod for scalar fields, nested objects, arrays of objects, enums, required/optional fields, bounds, and `additionalProperties` |
-| `tests/mcp/tools.test.ts`            | Tool listing, create/complete/query tasks via MCP, project CRUD, dynamic argument preservation, error handling                    |
-| `tests/mcp/resources.test.ts`        | Static resources and dynamic templates, empty/populated data, not-found errors                                      |
-| `tests/mcp/prompts.test.ts`          | Prompt listing, argument handling, defaults, well-formed messages                                                   |
+| `tests/mcp/tools.test.ts`            | Tool listing, create/complete/query tasks via MCP, project CRUD, dynamic argument preservation, error handling                              |
+| `tests/mcp/resources.test.ts`        | Static resources and dynamic templates, empty/populated data, not-found errors                                                              |
+| `tests/mcp/prompts.test.ts`          | Prompt listing, argument handling, defaults, well-formed messages                                                                           |
 
 ---
 
@@ -213,7 +213,7 @@ Tests use `InMemoryTransport` from the MCP SDK to create a linked server/client 
 
 1. **Zero duplication**: Tools are registered by iterating `ToolRegistry.getDefinitions()` and delegating to `ToolRegistry.execute()`. No tool logic is reimplemented.
 
-2. **Same bootstrap**: The MCP server calls the same `bootstrap()` as the CLI, sharing identical service wiring.
+2. **Same bootstrap**: The MCP server calls the same `bootstrap()` as the CLI, sharing identical service wiring. AI memory tool writes therefore complete through `AiMemoryService` before MCP reports tool success; no credential or secret values are added to tool results or invalidation events.
 
 3. **JSON Schema → Zod bridge**: The existing tools define parameters as JSON Schema objects (for LLM providers). MCP registration uses the full-object converter so top-level `additionalProperties` semantics match direct AI tool execution. `src/utils/json-schema-to-zod.ts` is the shared recursive converter, and `src/mcp/schema-converter.ts` re-exports it for MCP ownership compatibility.
 

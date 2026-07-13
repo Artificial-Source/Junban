@@ -12,6 +12,8 @@ import { AppSettingsService } from "../../src/core/app-settings.js";
 import { TaskCommentService } from "../../src/core/task-comments.js";
 import { AiMemoryService } from "../../src/ai/memories.js";
 import { ChatSessionService } from "../../src/ai/chat-sessions.js";
+import { AiConfigurationService } from "../../src/ai/configuration.js";
+import { AiBackgroundWorkTracker } from "../../src/ai/background-work.js";
 import { SQLiteBackend } from "../../src/storage/sqlite-backend.js";
 import type { IStorage } from "../../src/storage/interface.js";
 
@@ -33,8 +35,10 @@ export function createTestServices() {
   const taskService = new TaskService(storage, tagService, eventBus);
   const appSettingsService = new AppSettingsService(storage, eventBus);
   const taskCommentService = new TaskCommentService(storage, taskService, eventBus);
+  const aiBackgroundWork = new AiBackgroundWorkTracker();
   const aiMemoryService = new AiMemoryService(storage, eventBus);
-  const chatSessionService = new ChatSessionService(storage, eventBus);
+  const chatSessionService = new ChatSessionService(storage, eventBus, {}, aiBackgroundWork);
+  const aiConfigurationService = new AiConfigurationService(storage, eventBus);
 
   return {
     db,
@@ -46,6 +50,8 @@ export function createTestServices() {
     taskCommentService,
     aiMemoryService,
     chatSessionService,
+    aiConfigurationService,
+    aiBackgroundWork,
     eventBus,
   };
 }

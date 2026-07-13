@@ -5,18 +5,11 @@ import { getSecureSetting } from "../src/storage/encrypted-settings.js";
 import { isAllowedAIBaseUrl } from "../src/ai/base-url-policy.js";
 import {
   AiChatInput,
-  AiConfigInput,
-  applyAiConfigUpdate,
   AiModelActionInput,
   getStoredBaseUrl,
-  readAiConfig,
   validationErrorBody,
 } from "../src/api/ai-contracts.js";
 import { ValidationError } from "../src/core/errors.js";
-
-function normalizeAuthType(value: string | undefined): "api-key" | "oauth" | undefined {
-  return value === "api-key" || value === "oauth" ? value : undefined;
-}
 
 function sendJson(
   res: {
@@ -81,20 +74,13 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
     const svc = await getServices();
 
     if (req.method === "GET") {
-      sendJson(res, 200, await readAiConfig(svc.storage));
+      sendJson(res, 200, await svc.aiConfigurationService.read());
       return;
     }
 
     if (req.method === "PUT") {
       try {
-        const parsed = AiConfigInput.safeParse(await parseBody(req));
-        if (!parsed.success) {
-          sendJson(res, 400, validationErrorBody(parsed.error));
-          return;
-        }
-        await applyAiConfigUpdate(svc.appSettingsService, svc.storage, parsed.data);
-        // Reset chat session when provider config changes
-        svc.chatSessionService.clearCurrent(svc.chatManager);
+        await svc.aiConfigurationService.update(await parseBody(req));
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ ok: true }));
       } catch (err) {
@@ -202,75 +188,28 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
       return;
     }
 
-    // Load provider config
-    const providerSetting = svc.storage.getAppSetting("ai_provider");
-    if (!providerSetting?.value) {
-      res.setHeader("Content-Type", "text/event-stream");
-      res.setHeader("Cache-Control", "no-cache");
-      res.setHeader("Connection", "keep-alive");
-      res.write(
-        `data: ${JSON.stringify({ type: "error", data: "No AI provider configured. Go to Settings to set one up." })}\n\n`,
-      );
-      res.end();
-      return;
-    }
-
     try {
-      const { gatherContext } = await import("../src/ai/chat.js");
-      const apiKey = await getSecureSetting(svc.storage, "ai_api_key");
-      const modelSetting = svc.storage.getAppSetting("ai_model");
-      const storedBaseUrl = getStoredBaseUrl(svc);
-      const authTypeSetting = svc.storage.getAppSetting("ai_auth_type");
-      const oauthToken = await getSecureSetting(svc.storage, "ai_oauth_token");
-
-      const providerConfig = {
-        provider: providerSetting.value as string,
-        apiKey: apiKey ?? undefined,
-        model: modelSetting?.value,
-        baseUrl: storedBaseUrl,
-        authType: normalizeAuthType(authTypeSetting?.value),
-        oauthToken: oauthToken ?? undefined,
-      };
-
-      const executor = svc.aiProviderRegistry.createExecutor(providerConfig);
-
-      const toolServices = {
-        taskService: svc.taskService,
-        projectService: svc.projectService,
-        tagService: svc.tagService,
-        statsService: svc.statsService,
-        storage: svc.storage,
-        aiMemoryService: svc.aiMemoryService,
-      };
-
-      // Gather context for new sessions
-      const isLocalProvider =
-        providerSetting.value === "ollama" || providerSetting.value === "lmstudio";
-      const contextBlock = await gatherContext(toolServices, {
-        compact: isLocalProvider,
+      const session = await svc.aiChatService.startMessage(message, {
         voiceCall,
         focusedTaskId,
       });
+      if (!session) {
+        res.setHeader("Content-Type", "text/event-stream");
+        res.setHeader("Cache-Control", "no-cache");
+        res.setHeader("Connection", "keep-alive");
+        res.write(
+          `data: ${JSON.stringify({ type: "error", data: "No AI provider configured. Go to Settings to set one up." })}\n\n`,
+        );
+        res.end();
+        return;
+      }
 
-      const session = svc.chatManager.getOrCreateSession(executor, toolServices, {
-        queries: svc.storage,
-        contextBlock,
-        toolRegistry: svc.toolRegistry,
-        model: modelSetting?.value ?? undefined,
-        providerName: providerSetting.value as string,
-      });
-
-      session.addUserMessage(message);
-
-      // SSE response
       res.setHeader("Content-Type", "text/event-stream");
       res.setHeader("Cache-Control", "no-cache");
       res.setHeader("Connection", "keep-alive");
-
-      for await (const event of session.run()) {
+      for await (const event of svc.aiChatService.run(session)) {
         res.write(`data: ${JSON.stringify(event)}\n\n`);
       }
-
       res.end();
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } catch (err: any) {
@@ -289,54 +228,13 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
     if (req.url !== "/api/ai/messages" || req.method !== "GET") return next();
 
     const svc = await getServices();
-    let session = svc.chatManager.getSession();
-
-    // Try to restore from DB if no in-memory session
-    if (!session) {
-      try {
-        const providerSetting = svc.storage.getAppSetting("ai_provider");
-        if (providerSetting?.value) {
-          const apiKey = await getSecureSetting(svc.storage, "ai_api_key");
-          const modelSetting = svc.storage.getAppSetting("ai_model");
-          const storedBaseUrl = getStoredBaseUrl(svc);
-          const authTypeSetting = svc.storage.getAppSetting("ai_auth_type");
-          const oauthToken = await getSecureSetting(svc.storage, "ai_oauth_token");
-
-          const executor = svc.aiProviderRegistry.createExecutor({
-            provider: providerSetting.value as string,
-            apiKey: apiKey ?? undefined,
-            model: modelSetting?.value,
-            baseUrl: storedBaseUrl,
-            authType: normalizeAuthType(authTypeSetting?.value),
-            oauthToken: oauthToken ?? undefined,
-          });
-
-          session = svc.chatManager.restoreSession(
-            executor,
-            {
-              taskService: svc.taskService,
-              projectService: svc.projectService,
-              tagService: svc.tagService,
-              statsService: svc.statsService,
-              storage: svc.storage,
-              aiMemoryService: svc.aiMemoryService,
-            },
-            svc.storage,
-            {
-              toolRegistry: svc.toolRegistry,
-              model: modelSetting?.value ?? undefined,
-              providerName: providerSetting.value as string,
-            },
-          );
-        }
-      } catch {
-        // Non-critical — just return empty messages
-      }
+    try {
+      await svc.aiChatService.restoreLatest();
+    } catch {
+      // A missing or temporarily unavailable provider does not make history fatal.
     }
-
-    const messages = session ? session.getMessages() : [];
     res.setHeader("Content-Type", "application/json");
-    res.end(JSON.stringify(messages));
+    res.end(JSON.stringify(svc.aiChatService.getMessages()));
   });
 
   // POST /api/ai/clear — reset chat session
@@ -344,7 +242,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
     if (req.url !== "/api/ai/clear" || req.method !== "POST") return next();
 
     const svc = await getServices();
-    svc.chatSessionService.clearCurrent(svc.chatManager);
+    await svc.aiChatService.clear();
     res.setHeader("Content-Type", "application/json");
     res.end(JSON.stringify({ ok: true }));
   });
@@ -366,7 +264,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
 
     const svc = await getServices();
     res.setHeader("Content-Type", "application/json");
-    res.end(JSON.stringify(svc.chatSessionService.startNew(svc.chatManager)));
+    res.end(JSON.stringify(svc.aiChatService.startNew()));
   });
 
   // AI session operations: rename, delete, switch, unload
@@ -377,7 +275,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
       try {
         const svc = await getServices();
         const sessionId = decodeURIComponent(titleMatch[1]);
-        svc.chatSessionService.rename(sessionId, await parseBody(req));
+        await svc.chatSessionService.rename(sessionId, await parseBody(req));
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ ok: true }));
       } catch (err: unknown) {
@@ -395,62 +293,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
       try {
         const svc = await getServices();
         const sessionId = decodeURIComponent(switchMatch[1]);
-        const rows = svc.chatSessionService.beginSwitch(svc.chatManager, sessionId);
-        const providerSetting = svc.storage.getAppSetting("ai_provider");
-        if (!providerSetting?.value) {
-          res.setHeader("Content-Type", "application/json");
-          res.end(JSON.stringify([]));
-          return;
-        }
-
-        const apiKey = await getSecureSetting(svc.storage, "ai_api_key");
-        const modelSetting = svc.storage.getAppSetting("ai_model");
-        const storedBaseUrl = getStoredBaseUrl(svc);
-        const authTypeSetting = svc.storage.getAppSetting("ai_auth_type");
-        const oauthToken = await getSecureSetting(svc.storage, "ai_oauth_token");
-
-        const executor = svc.aiProviderRegistry.createExecutor({
-          provider: providerSetting.value as string,
-          apiKey: apiKey ?? undefined,
-          model: modelSetting?.value,
-          baseUrl: storedBaseUrl,
-          authType: normalizeAuthType(authTypeSetting?.value),
-          oauthToken: oauthToken ?? undefined,
-        });
-
-        if (rows.length === 0) {
-          res.setHeader("Content-Type", "application/json");
-          res.end(JSON.stringify([]));
-          return;
-        }
-
-        const toolServices = {
-          taskService: svc.taskService,
-          projectService: svc.projectService,
-          tagService: svc.tagService,
-          statsService: svc.statsService,
-          storage: svc.storage,
-          aiMemoryService: svc.aiMemoryService,
-        };
-
-        const systemMessage = svc.chatManager.buildSystemMessage(
-          toolServices,
-          "",
-          providerSetting.value as string,
-        );
-        const { ChatSession } = await import("../src/ai/chat.js");
-        const session = new ChatSession(executor, toolServices, systemMessage, {
-          sessionId,
-          queries: svc.storage,
-          toolRegistry: svc.toolRegistry,
-          model: modelSetting?.value ?? undefined,
-          providerName: providerSetting.value as string,
-        });
-
-        const { deserializeChatMessages } = await import("../src/ai/message-utils.js");
-        session.restoreMessages(deserializeChatMessages(rows));
-
-        const messages = svc.chatSessionService.activate(svc.chatManager, session);
+        const messages = await svc.aiChatService.switch(sessionId);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify(messages));
       } catch (err: unknown) {
@@ -468,7 +311,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
       try {
         const svc = await getServices();
         const sessionId = decodeURIComponent(deleteMatch[1]);
-        svc.chatSessionService.delete(sessionId);
+        await svc.aiChatService.delete(sessionId);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ ok: true }));
       } catch (err: unknown) {
@@ -543,7 +386,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
       try {
         const svc = await getServices();
         const id = decodeURIComponent(updateMatch[1]);
-        svc.aiMemoryService.update(id, await parseBody(req));
+        await svc.aiMemoryService.update(id, await parseBody(req));
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ ok: true }));
       } catch (err: unknown) {
@@ -561,7 +404,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
       try {
         const svc = await getServices();
         const id = decodeURIComponent(deleteMatch[1]);
-        svc.aiMemoryService.delete(id);
+        await svc.aiMemoryService.delete(id);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ ok: true }));
       } catch (err: unknown) {

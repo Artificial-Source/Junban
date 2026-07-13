@@ -54,6 +54,46 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe("server runtime AI drain", () => {
+  it("drains accepted AI background writes before plugin and event teardown", async () => {
+    const gate = deferred<void>();
+    const order: string[] = [];
+    const runtime = createServerRuntime({
+      aiBackgroundWork: {
+        quiesce: vi.fn(() => order.push("ai-quiesce")),
+        drain: vi.fn(async () => {
+          await gate.promise;
+          order.push("ai-drain");
+        }),
+      },
+      pluginLoader: {
+        prepareShutdown: vi.fn(async () => {
+          order.push("plugin-prepare");
+        }),
+        dispose: vi.fn(async () => {
+          order.push("plugin-dispose");
+        }),
+      },
+      eventBus: {
+        clear: vi.fn(() => order.push("events-clear")),
+      },
+    } as unknown as AppServices);
+
+    const disposal = runtime.dispose();
+    await Promise.resolve();
+    expect(order).toEqual(["ai-quiesce"]);
+    gate.resolve();
+    await disposal;
+    expect(order).toEqual([
+      "ai-quiesce",
+      "ai-drain",
+      "plugin-prepare",
+      "plugin-dispose",
+      "events-clear",
+    ]);
+  });
+});
+
 describe("server process lifecycle", () => {
   it("allows runtime disposal longer than five seconds but within plugin unload timeout", async () => {
     vi.useFakeTimers();

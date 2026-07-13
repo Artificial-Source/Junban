@@ -1,7 +1,7 @@
 import type { RouteRegistrar } from "./types.js";
 import { parseBody } from "./types.js";
-import { createApplicationOperations, operationIdFromUrl } from "../src/application/operations.js";
-import { operationResponse } from "./operation-response.js";
+import { operationIdFromUrl } from "../src/application/operations.js";
+import { applicationOperationResponse } from "./operation-response.js";
 
 export const registerProjectRoutes: RouteRegistrar = (server, getServices) => {
   server.middlewares.use(async (req, res, next) => {
@@ -9,17 +9,19 @@ export const registerProjectRoutes: RouteRegistrar = (server, getServices) => {
     if (url.pathname !== "/api/projects" && !/^\/api\/projects\/[^/]+$/.test(url.pathname)) {
       return next();
     }
-
-    const operations = createApplicationOperations(await getServices());
     if (url.pathname === "/api/projects") {
       if (req.method === "GET") {
-        await operationResponse(res, () => operations.projects.list());
+        await applicationOperationResponse(res, getServices, (operations) =>
+          operations.projects.list(),
+        );
         return;
       }
       if (req.method === "POST") {
-        await operationResponse(
+        await applicationOperationResponse(
           res,
-          async () => operations.projects.create(await parseBody(req, { allowEmpty: false })),
+          getServices,
+          async (operations) =>
+            operations.projects.create(await parseBody(req, { allowEmpty: false })),
           201,
         );
         return;
@@ -28,7 +30,7 @@ export const registerProjectRoutes: RouteRegistrar = (server, getServices) => {
     }
 
     if (req.method === "PATCH") {
-      await operationResponse(res, async () =>
+      await applicationOperationResponse(res, getServices, async (operations) =>
         operations.projects.update(
           operationIdFromUrl(req.url!),
           await parseBody(req, { allowEmpty: false }),
@@ -37,9 +39,10 @@ export const registerProjectRoutes: RouteRegistrar = (server, getServices) => {
       return;
     }
     if (req.method === "DELETE") {
-      await operationResponse(
+      await applicationOperationResponse(
         res,
-        () => operations.projects.delete(operationIdFromUrl(req.url!)),
+        getServices,
+        (operations) => operations.projects.delete(operationIdFromUrl(req.url!)),
         204,
       );
       return;

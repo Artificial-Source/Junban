@@ -1,22 +1,20 @@
 import type { ViteDevServer } from "vite";
 import type { IncomingMessage } from "node:http";
 import type { AppServices } from "../src/bootstrap.js";
+import {
+  InvalidJsonBodyError as ApplicationInvalidJsonBodyError,
+  RequestBodyTooLargeError as ApplicationRequestBodyTooLargeError,
+} from "../src/application/operations.js";
 
 export type GetServices = () => Promise<AppServices>;
 
 export type RouteRegistrar = (server: ViteDevServer, getServices: GetServices) => void;
 
-export class InvalidJsonBodyError extends Error {
-  constructor() {
-    super("Invalid JSON in request body");
-    this.name = "InvalidJsonBodyError";
-  }
-}
+export class InvalidJsonBodyError extends ApplicationInvalidJsonBodyError {}
 
-export class RequestBodyTooLargeError extends Error {
+export class RequestBodyTooLargeError extends ApplicationRequestBodyTooLargeError {
   constructor(maxBytes: number) {
     super(`Request body too large (max ${Math.floor(maxBytes / 1024 / 1024)}MB)`);
-    this.name = "RequestBodyTooLargeError";
   }
 }
 

@@ -2,7 +2,8 @@ import { z } from "zod";
 import type { TaskFilter } from "../core/filters.js";
 import { importTasksWithRollback } from "../core/import-execution.js";
 import { ImportedTaskInput } from "../core/import.js";
-import { NotFoundError, ValidationError } from "../core/errors.js";
+import { ConflictError, NotFoundError, type DomainErrorCode } from "../core/errors.js";
+import { generateId } from "../utils/ids.js";
 import {
   AddTaskRelationInput,
   BulkTaskIdsInput,
@@ -34,90 +35,68 @@ import type { TaskService } from "../core/tasks.js";
 import type { TemplateService } from "../core/templates.js";
 import type { IStorage } from "../storage/interface.js";
 
-export const OPERATION_ERROR_STATUS = {
-  VALIDATION_ERROR: 400,
-  INVALID_JSON: 400,
-  INVALID_URL_ENCODING: 400,
-  NOT_FOUND: 404,
-  CONFLICT: 409,
-  PAYLOAD_TOO_LARGE: 413,
-  INTERNAL_ERROR: 500,
-} as const;
+export type OperationErrorCode =
+  | DomainErrorCode
+  | "INVALID_JSON"
+  | "INVALID_URL_ENCODING"
+  | "PAYLOAD_TOO_LARGE"
+  | "INTERNAL_ERROR";
 
-export type OperationErrorCode = keyof typeof OPERATION_ERROR_STATUS;
-export type OperationErrorStatus = (typeof OPERATION_ERROR_STATUS)[OperationErrorCode];
-
-export interface OperationErrorEnvelope {
-  error: string;
-  code: OperationErrorCode;
-  details?: unknown;
-}
-
+/** A transport-neutral application failure. HTTP mapping belongs to adapters. */
 export class ApplicationOperationError extends Error {
   readonly code: OperationErrorCode;
-  readonly status: OperationErrorStatus;
   readonly details?: unknown;
 
   constructor(code: OperationErrorCode, message: string, details?: unknown) {
     super(message);
     this.name = "ApplicationOperationError";
     this.code = code;
-    this.status = OPERATION_ERROR_STATUS[code];
     this.details = details;
   }
 }
 
-function isNamedError(error: unknown, name: string): error is Error {
-  return error instanceof Error && error.name === name;
+/** Raised only by a transport while explicitly parsing a JSON request body. */
+export class InvalidJsonBodyError extends ApplicationOperationError {
+  constructor() {
+    super("INVALID_JSON", "Invalid JSON in request body");
+    this.name = "InvalidJsonBodyError";
+  }
+}
+
+/** Raised only by a transport's explicit request-body size boundary. */
+export class RequestBodyTooLargeError extends ApplicationOperationError {
+  constructor(message = "Request body too large") {
+    super("PAYLOAD_TOO_LARGE", message);
+    this.name = "RequestBodyTooLargeError";
+  }
+}
+
+function hasOperationErrorCode(
+  error: unknown,
+): error is Error & { code: OperationErrorCode; details?: unknown } {
+  if (!(error instanceof Error) || !("code" in error)) return false;
+  return [
+    "NOT_FOUND",
+    "VALIDATION_ERROR",
+    "CONFLICT",
+    "INVALID_JSON",
+    "INVALID_URL_ENCODING",
+    "PAYLOAD_TOO_LARGE",
+    "INTERNAL_ERROR",
+  ].includes((error as { code?: string }).code ?? "");
 }
 
 export function normalizeOperationError(error: unknown): ApplicationOperationError {
   if (error instanceof ApplicationOperationError) return error;
 
-  if (error instanceof NotFoundError || isNamedError(error, "NotFoundError")) {
-    return new ApplicationOperationError("NOT_FOUND", error.message);
+  // The structural code check keeps typed errors stable across Vite SSR module instances.
+  if (hasOperationErrorCode(error)) {
+    return new ApplicationOperationError(error.code, error.message, error.details);
   }
 
-  if (error instanceof ValidationError || isNamedError(error, "ValidationError")) {
-    if (/cycle|conflict/i.test(error.message)) {
-      return new ApplicationOperationError("CONFLICT", error.message);
-    }
-    return new ApplicationOperationError("VALIDATION_ERROR", error.message);
-  }
-
-  if (error instanceof SyntaxError || isNamedError(error, "InvalidJsonBodyError")) {
-    return new ApplicationOperationError("INVALID_JSON", "Invalid JSON in request body");
-  }
-
-  if (isNamedError(error, "RequestBodyTooLargeError")) {
-    return new ApplicationOperationError("PAYLOAD_TOO_LARGE", "Request body too large");
-  }
-
-  if (typeof error === "object" && error !== null && "status" in error && error.status === 413) {
-    return new ApplicationOperationError("PAYLOAD_TOO_LARGE", "Request body too large");
-  }
-
-  const message = error instanceof Error ? error.message : "";
-  if (/unique constraint|already exists|duplicate/i.test(message)) {
-    return new ApplicationOperationError("CONFLICT", "Resource already exists");
-  }
-
+  // A raw SyntaxError may come from corrupt persisted JSON or application code.
+  // Only InvalidJsonBodyError above is allowed to identify malformed request JSON.
   return new ApplicationOperationError("INTERNAL_ERROR", "Internal server error");
-}
-
-export function operationErrorEnvelope(error: unknown): {
-  status: OperationErrorStatus;
-  body: OperationErrorEnvelope;
-} {
-  const normalized = normalizeOperationError(error);
-  return {
-    status: normalized.status,
-    body: {
-      error: normalized.message,
-      code: normalized.code,
-      ...(normalized.details === undefined ? {} : { details: normalized.details }),
-    },
-  };
 }
 
 function validationError(details: unknown): ApplicationOperationError {
@@ -196,64 +175,115 @@ export interface ApplicationOperationServices {
   storage: IStorage;
 }
 
+export interface ApplicationMutationOptions {
+  /** Reuse this key only when retrying the same logical mutation. */
+  idempotencyKey?: string;
+}
+
+export interface ApplicationMutationRequest<T> {
+  identity: string;
+  operation: string;
+  execute: () => Promise<T>;
+}
+
+export type ApplicationMutationOutcome<T> =
+  | {
+      state: "committed";
+      identity: string;
+      value: T;
+    }
+  | {
+      state: "committed-persistence-pending";
+      identity: string;
+      value: T;
+      persistenceError: unknown;
+    }
+  | {
+      state: "pre-commit-failure";
+      identity: string;
+      error: unknown;
+    };
+
+/**
+ * Owns the boundary between an application mutation and any adapter-specific
+ * persistence acknowledgement. A committed-persistence-pending outcome must
+ * retain its value and must never re-run `execute` on an idempotent retry.
+ */
+export interface ApplicationMutationGateway {
+  execute<T>(request: ApplicationMutationRequest<T>): Promise<ApplicationMutationOutcome<T>>;
+}
+
 export interface ApplicationOperationOptions {
-  /** Called once after a successful mutation and before success is exposed to its adapter. */
-  postCommit?: () => Promise<void>;
+  mutationGateway?: ApplicationMutationGateway;
+  onMutationOutcome?: (outcome: ApplicationMutationOutcome<unknown>) => void;
 }
 
 export interface ApplicationOperations {
   tasks: {
     list(input?: unknown): Promise<Task[]>;
-    create(input: unknown): Promise<Task>;
+    create(input: unknown, mutation?: ApplicationMutationOptions): Promise<Task>;
     get(id: string): Promise<Task>;
-    update(id: string, input: unknown): Promise<Task>;
-    delete(id: string): Promise<void>;
-    complete(id: string): Promise<Task>;
-    uncomplete(id: string): Promise<Task>;
-    indent(id: string): Promise<Task>;
-    outdent(id: string): Promise<Task>;
+    update(id: string, input: unknown, mutation?: ApplicationMutationOptions): Promise<Task>;
+    delete(id: string, mutation?: ApplicationMutationOptions): Promise<void>;
+    complete(id: string, mutation?: ApplicationMutationOptions): Promise<Task>;
+    uncomplete(id: string, mutation?: ApplicationMutationOptions): Promise<Task>;
+    indent(id: string, mutation?: ApplicationMutationOptions): Promise<Task>;
+    outdent(id: string, mutation?: ApplicationMutationOptions): Promise<Task>;
     children(id: string): Promise<Task[]>;
     tree(): Promise<Task[]>;
     dueReminders(): Promise<Task[]>;
-    restore(input: unknown): Promise<Task>;
-    bulkComplete(input: unknown): Promise<Task[]>;
-    bulkDelete(input: unknown): Promise<void>;
-    bulkUpdate(input: unknown): Promise<Task[]>;
-    reorder(input: unknown): Promise<void>;
-    import(input: unknown): Promise<Awaited<ReturnType<typeof importTasksWithRollback>>>;
+    restore(input: unknown, mutation?: ApplicationMutationOptions): Promise<Task>;
+    bulkComplete(input: unknown, mutation?: ApplicationMutationOptions): Promise<Task[]>;
+    bulkDelete(input: unknown, mutation?: ApplicationMutationOptions): Promise<void>;
+    bulkUpdate(input: unknown, mutation?: ApplicationMutationOptions): Promise<Task[]>;
+    reorder(input: unknown, mutation?: ApplicationMutationOptions): Promise<void>;
+    import(
+      input: unknown,
+      mutation?: ApplicationMutationOptions,
+    ): Promise<Awaited<ReturnType<typeof importTasksWithRollback>>>;
     listRelations(): Promise<Awaited<ReturnType<TaskService["listAllRelations"]>>>;
     getRelations(id: string): Promise<{ blocks: Task[]; blockedBy: Task[] }>;
-    addRelation(id: string, input: unknown): Promise<void>;
-    removeRelation(id: string, relatedId: string): Promise<void>;
+    addRelation(id: string, input: unknown, mutation?: ApplicationMutationOptions): Promise<void>;
+    removeRelation(
+      id: string,
+      relatedId: string,
+      mutation?: ApplicationMutationOptions,
+    ): Promise<void>;
   };
   projects: {
     list(): Promise<Project[]>;
-    create(input: unknown): Promise<Project>;
-    update(id: string, input: unknown): Promise<Project>;
-    delete(id: string): Promise<void>;
+    create(input: unknown, mutation?: ApplicationMutationOptions): Promise<Project>;
+    update(id: string, input: unknown, mutation?: ApplicationMutationOptions): Promise<Project>;
+    delete(id: string, mutation?: ApplicationMutationOptions): Promise<void>;
   };
   tags: {
     list(): Promise<Tag[]>;
-    create(input: unknown): Promise<Tag>;
-    delete(id: string): Promise<void>;
+    create(input: unknown, mutation?: ApplicationMutationOptions): Promise<Tag>;
+    delete(id: string, mutation?: ApplicationMutationOptions): Promise<void>;
   };
   sections: {
     list(input: unknown): Promise<Section[]>;
-    create(input: unknown): Promise<Section>;
-    update(id: string, input: unknown): Promise<Section>;
-    delete(id: string): Promise<void>;
-    reorder(input: unknown): Promise<void>;
+    create(input: unknown, mutation?: ApplicationMutationOptions): Promise<Section>;
+    update(id: string, input: unknown, mutation?: ApplicationMutationOptions): Promise<Section>;
+    delete(id: string, mutation?: ApplicationMutationOptions): Promise<void>;
+    reorder(input: unknown, mutation?: ApplicationMutationOptions): Promise<void>;
   };
   templates: {
     list(): Promise<TaskTemplate[]>;
-    create(input: unknown): Promise<TaskTemplate>;
-    update(id: string, input: unknown): Promise<TaskTemplate>;
-    delete(id: string): Promise<void>;
-    instantiate(id: string, input: unknown): Promise<Task>;
+    create(input: unknown, mutation?: ApplicationMutationOptions): Promise<TaskTemplate>;
+    update(
+      id: string,
+      input: unknown,
+      mutation?: ApplicationMutationOptions,
+    ): Promise<TaskTemplate>;
+    delete(id: string, mutation?: ApplicationMutationOptions): Promise<void>;
+    instantiate(id: string, input: unknown, mutation?: ApplicationMutationOptions): Promise<Task>;
   };
   stats: {
     daily(input: unknown): Promise<Awaited<ReturnType<StatsService["getStats"]>>>;
-    today(): Promise<Awaited<ReturnType<StatsService["getToday"]>>>;
+    today(
+      mutation?: ApplicationMutationOptions,
+    ): Promise<Awaited<ReturnType<StatsService["getToday"]>>>;
   };
 }
 
@@ -269,11 +299,35 @@ export function createApplicationOperations(
     }
   };
 
-  const mutate = async <T>(operation: () => Promise<T>): Promise<T> =>
+  const mutationGateway: ApplicationMutationGateway = options.mutationGateway ?? {
+    execute: async <T>({ identity, execute: operation }: ApplicationMutationRequest<T>) => {
+      try {
+        return { state: "committed", identity, value: await operation() };
+      } catch (error) {
+        return { state: "pre-commit-failure", identity, error };
+      }
+    },
+  };
+
+  const mutate = async <T>(
+    operationName: string,
+    mutation: ApplicationMutationOptions | undefined,
+    operation: () => Promise<T>,
+  ): Promise<T> =>
     execute(async () => {
-      const result = await operation();
-      await options.postCommit?.();
-      return result;
+      const identity = mutation?.idempotencyKey?.trim() || generateId();
+      const outcome = await mutationGateway.execute({
+        identity,
+        operation: operationName,
+        execute: operation,
+      });
+      try {
+        options.onMutationOutcome?.(outcome);
+      } catch {
+        // Observability must not turn a committed mutation into an apparent failure.
+      }
+      if (outcome.state === "pre-commit-failure") throw outcome.error;
+      return outcome.value;
     });
 
   const id = (value: string): string => validateOperationId(value);
@@ -286,57 +340,65 @@ export function createApplicationOperations(
           const filter = Object.keys(parsed).length > 0 ? (parsed as TaskFilter) : undefined;
           return services.taskService.list(filter);
         }),
-      create: (input) =>
-        mutate(() => services.taskService.create(parseInput(CreateTaskInput, input))),
+      create: (input, mutation) =>
+        mutate("tasks.create", mutation, () =>
+          services.taskService.create(parseInput(CreateTaskInput, input)),
+        ),
       get: (taskId) =>
         execute(async () => {
           const task = await services.taskService.get(id(taskId));
           if (!task) throw new NotFoundError("Task", taskId);
           return task;
         }),
-      update: (taskId, input) =>
-        mutate(() => services.taskService.update(id(taskId), parseInput(UpdateTaskInput, input))),
-      delete: (taskId) =>
-        mutate(async () => {
+      update: (taskId, input, mutation) =>
+        mutate("tasks.update", mutation, () =>
+          services.taskService.update(id(taskId), parseInput(UpdateTaskInput, input)),
+        ),
+      delete: (taskId, mutation) =>
+        mutate("tasks.delete", mutation, async () => {
           await services.taskService.delete(id(taskId));
         }),
-      complete: (taskId) => mutate(() => services.taskService.complete(id(taskId))),
-      uncomplete: (taskId) => mutate(() => services.taskService.uncomplete(id(taskId))),
-      indent: (taskId) => mutate(() => services.taskService.indent(id(taskId))),
-      outdent: (taskId) => mutate(() => services.taskService.outdent(id(taskId))),
+      complete: (taskId, mutation) =>
+        mutate("tasks.complete", mutation, () => services.taskService.complete(id(taskId))),
+      uncomplete: (taskId, mutation) =>
+        mutate("tasks.uncomplete", mutation, () => services.taskService.uncomplete(id(taskId))),
+      indent: (taskId, mutation) =>
+        mutate("tasks.indent", mutation, () => services.taskService.indent(id(taskId))),
+      outdent: (taskId, mutation) =>
+        mutate("tasks.outdent", mutation, () => services.taskService.outdent(id(taskId))),
       children: (taskId) => execute(() => services.taskService.getChildren(id(taskId))),
       tree: () => execute(() => services.taskService.listTree()),
       dueReminders: () => execute(() => services.taskService.getDueReminders()),
-      restore: (input) =>
-        mutate(async () => {
+      restore: (input, mutation) =>
+        mutate("tasks.restore", mutation, async () => {
           const task = parseInput(RestoreTaskInput, input);
           if (await services.taskService.get(task.id)) {
-            throw new ApplicationOperationError("CONFLICT", `Task already exists: ${task.id}`);
+            throw new ConflictError(`Task already exists: ${task.id}`);
           }
           return services.taskService.restoreTask(task);
         }),
-      bulkComplete: (input) =>
-        mutate(() => {
+      bulkComplete: (input, mutation) =>
+        mutate("tasks.bulkComplete", mutation, () => {
           const { ids } = parseInput(BulkTaskIdsInput, input, "Invalid task IDs");
           return services.taskService.completeMany(ids);
         }),
-      bulkDelete: (input) =>
-        mutate(async () => {
+      bulkDelete: (input, mutation) =>
+        mutate("tasks.bulkDelete", mutation, async () => {
           const { ids } = parseInput(BulkTaskIdsInput, input, "Invalid task IDs");
           await services.taskService.deleteMany(ids);
         }),
-      bulkUpdate: (input) =>
-        mutate(() => {
+      bulkUpdate: (input, mutation) =>
+        mutate("tasks.bulkUpdate", mutation, () => {
           const parsed = parseInput(BulkTaskUpdateInput, input);
           return services.taskService.updateMany(parsed.ids, parsed.changes);
         }),
-      reorder: (input) =>
-        mutate(async () => {
+      reorder: (input, mutation) =>
+        mutate("tasks.reorder", mutation, async () => {
           const { orderedIds } = parseInput(ReorderInput, input, "Invalid reorder payload");
           await services.taskService.reorder(orderedIds);
         }),
-      import: (input) =>
-        mutate(() => {
+      import: (input, mutation) =>
+        mutate("tasks.import", mutation, () => {
           if (
             typeof input !== "object" ||
             input === null ||
@@ -367,34 +429,31 @@ export function createApplicationOperations(
           ).filter((task): task is Task => task !== null);
           return { blocks, blockedBy };
         }),
-      addRelation: (taskId, input) =>
-        mutate(async () => {
+      addRelation: (taskId, input, mutation) =>
+        mutate("tasks.addRelation", mutation, async () => {
           const parsed = parseInput(AddTaskRelationInput, input, "Invalid relation payload");
           await services.taskService.addRelation(id(taskId), parsed.relatedTaskId, parsed.type);
         }),
-      removeRelation: (taskId, relatedId) =>
-        mutate(async () => {
+      removeRelation: (taskId, relatedId, mutation) =>
+        mutate("tasks.removeRelation", mutation, async () => {
           await services.taskService.removeRelation(id(taskId), id(relatedId));
         }),
     },
     projects: {
       list: () => execute(() => services.projectService.list()),
-      create: (input) =>
-        mutate(async () => {
+      create: (input, mutation) =>
+        mutate("projects.create", mutation, async () => {
           const parsed = parseInput(CreateProjectInput, input);
-          const project = await services.projectService.create(parsed.name, {
+          return services.projectService.create(parsed.name, {
             color: parsed.color || undefined,
+            icon: parsed.icon || undefined,
             parentId: parsed.parentId || null,
             isFavorite: parsed.isFavorite,
             viewStyle: parsed.viewStyle,
           });
-          if (!parsed.icon) return project;
-          return (
-            (await services.projectService.update(project.id, { icon: parsed.icon })) ?? project
-          );
         }),
-      update: (projectId, input) =>
-        mutate(async () => {
+      update: (projectId, input, mutation) =>
+        mutate("projects.update", mutation, async () => {
           const resolvedId = id(projectId);
           const project = await services.projectService.update(
             resolvedId,
@@ -403,20 +462,20 @@ export function createApplicationOperations(
           if (!project) throw new NotFoundError("Project", resolvedId);
           return project;
         }),
-      delete: (projectId) =>
-        mutate(async () => {
+      delete: (projectId, mutation) =>
+        mutate("projects.delete", mutation, async () => {
           await services.projectService.delete(id(projectId));
         }),
     },
     tags: {
       list: () => execute(() => services.tagService.list()),
-      create: (input) =>
-        mutate(() => {
+      create: (input, mutation) =>
+        mutate("tags.create", mutation, () => {
           const parsed = parseInput(CreateTagInput, input);
           return services.tagService.create(parsed.name, parsed.color);
         }),
-      delete: (tagId) =>
-        mutate(async () => {
+      delete: (tagId, mutation) =>
+        mutate("tags.delete", mutation, async () => {
           await services.tagService.delete(id(tagId));
         }),
     },
@@ -426,36 +485,40 @@ export function createApplicationOperations(
           const projectId = parseInput(z.object({ projectId: NonEmptyId }), input).projectId;
           return services.sectionService.list(projectId);
         }),
-      create: (input) =>
-        mutate(() => services.sectionService.create(parseInput(CreateSectionInput, input))),
-      update: (sectionId, input) =>
-        mutate(() =>
+      create: (input, mutation) =>
+        mutate("sections.create", mutation, () =>
+          services.sectionService.create(parseInput(CreateSectionInput, input)),
+        ),
+      update: (sectionId, input, mutation) =>
+        mutate("sections.update", mutation, () =>
           services.sectionService.update(id(sectionId), parseInput(UpdateSectionInput, input)),
         ),
-      delete: (sectionId) =>
-        mutate(async () => {
+      delete: (sectionId, mutation) =>
+        mutate("sections.delete", mutation, async () => {
           await services.sectionService.delete(id(sectionId));
         }),
-      reorder: (input) =>
-        mutate(async () => {
+      reorder: (input, mutation) =>
+        mutate("sections.reorder", mutation, async () => {
           const { orderedIds } = parseInput(ReorderInput, input);
           await services.sectionService.reorder(orderedIds);
         }),
     },
     templates: {
       list: () => execute(() => services.templateService.list()),
-      create: (input) =>
-        mutate(() => services.templateService.create(parseInput(CreateTemplateInput, input))),
-      update: (templateId, input) =>
-        mutate(() =>
+      create: (input, mutation) =>
+        mutate("templates.create", mutation, () =>
+          services.templateService.create(parseInput(CreateTemplateInput, input)),
+        ),
+      update: (templateId, input, mutation) =>
+        mutate("templates.update", mutation, () =>
           services.templateService.update(id(templateId), parseInput(UpdateTemplateInput, input)),
         ),
-      delete: (templateId) =>
-        mutate(async () => {
+      delete: (templateId, mutation) =>
+        mutate("templates.delete", mutation, async () => {
           await services.templateService.delete(id(templateId));
         }),
-      instantiate: (templateId, input) =>
-        mutate(async () => {
+      instantiate: (templateId, input, mutation) =>
+        mutate("templates.instantiate", mutation, async () => {
           const parsed = parseInput(InstantiateTemplateInput, input);
           return await services.templateService.instantiate(id(templateId), parsed.variables);
         }),
@@ -466,7 +529,7 @@ export function createApplicationOperations(
           const parsed = parseInput(DailyStatsInput, input);
           return services.statsService.getStats(parsed.startDate, parsed.endDate);
         }),
-      today: () => mutate(() => services.statsService.getToday()),
+      today: (mutation) => mutate("stats.today", mutation, () => services.statsService.getToday()),
     },
   };
 }

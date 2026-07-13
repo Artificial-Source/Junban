@@ -25,12 +25,14 @@ default source-run developer loop simple without requiring a second backend proc
 Contract-sensitive domains use typed, transport-neutral operations rather than duplicating
 validation and service orchestration. Tasks, projects, tags, sections, templates, and stats
 now delegate to `src/application/operations.ts`, which owns Zod/input parsing, URL/ID
-decoding, canonical errors/statuses, and the optional post-commit hook. Hono and Vite keep
-their separate route matchers and explicit security middleware; packaged direct services
-inject their persistence flush as the post-commit hook.
+decoding, typed application errors, and mutation outcomes. HTTP status/envelope mapping stays
+in API response mappers. Hono and Vite keep their separate route matchers and explicit security
+middleware; Vite resolves lazy services inside canonical response handling, while packaged
+direct services use a runtime-scoped idempotent mutation/persistence gateway.
 
 `tests/api/transport-parity.test.ts` executes equivalent success, validation, not-found,
-and conflict contracts through all three adapters. Unmigrated domains continue to use
+internal-syntax, and typed-conflict contracts through all three adapters, plus transport-specific
+bootstrap and committed-persistence-pending retry coverage. Unmigrated domains continue to use
 targeted shared helpers and parity tests until their ownership milestones converge them.
 
 ## Consequences

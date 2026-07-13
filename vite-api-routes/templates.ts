@@ -1,7 +1,7 @@
 import type { RouteRegistrar } from "./types.js";
 import { parseBody } from "./types.js";
-import { createApplicationOperations, operationIdFromUrl } from "../src/application/operations.js";
-import { operationResponse } from "./operation-response.js";
+import { operationIdFromUrl } from "../src/application/operations.js";
+import { applicationOperationResponse } from "./operation-response.js";
 
 export const registerTemplateRoutes: RouteRegistrar = (server, getServices) => {
   server.middlewares.use(async (req, res, next) => {
@@ -9,17 +9,19 @@ export const registerTemplateRoutes: RouteRegistrar = (server, getServices) => {
     if (url.pathname !== "/api/templates" && !url.pathname.startsWith("/api/templates/")) {
       return next();
     }
-
-    const operations = createApplicationOperations(await getServices());
     if (url.pathname === "/api/templates") {
       if (req.method === "GET") {
-        await operationResponse(res, () => operations.templates.list());
+        await applicationOperationResponse(res, getServices, (operations) =>
+          operations.templates.list(),
+        );
         return;
       }
       if (req.method === "POST") {
-        await operationResponse(
+        await applicationOperationResponse(
           res,
-          async () => operations.templates.create(await parseBody(req, { allowEmpty: false })),
+          getServices,
+          async (operations) =>
+            operations.templates.create(await parseBody(req, { allowEmpty: false })),
           201,
         );
         return;
@@ -28,9 +30,10 @@ export const registerTemplateRoutes: RouteRegistrar = (server, getServices) => {
     }
 
     if (/^\/api\/templates\/[^/]+\/instantiate$/.test(url.pathname) && req.method === "POST") {
-      await operationResponse(
+      await applicationOperationResponse(
         res,
-        async () =>
+        getServices,
+        async (operations) =>
           operations.templates.instantiate(
             operationIdFromUrl(req.url!, 1),
             await parseBody(req, { allowEmpty: false }),
@@ -42,7 +45,7 @@ export const registerTemplateRoutes: RouteRegistrar = (server, getServices) => {
 
     if (!/^\/api\/templates\/[^/]+$/.test(url.pathname)) return next();
     if (req.method === "PATCH") {
-      await operationResponse(res, async () =>
+      await applicationOperationResponse(res, getServices, async (operations) =>
         operations.templates.update(
           operationIdFromUrl(req.url!),
           await parseBody(req, { allowEmpty: false }),
@@ -51,9 +54,10 @@ export const registerTemplateRoutes: RouteRegistrar = (server, getServices) => {
       return;
     }
     if (req.method === "DELETE") {
-      await operationResponse(
+      await applicationOperationResponse(
         res,
-        () => operations.templates.delete(operationIdFromUrl(req.url!)),
+        getServices,
+        (operations) => operations.templates.delete(operationIdFromUrl(req.url!)),
         204,
       );
       return;

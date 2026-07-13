@@ -3,7 +3,7 @@ import type { AppServices } from "../bootstrap.js";
 import { CommentContentInput } from "../core/types.js";
 import { createTaskComment } from "../core/task-comments.js";
 import { createApplicationOperations, operationIdFromUrl } from "../application/operations.js";
-import { operationResponse } from "./operation-response.js";
+import { operationJsonBody, operationResponse } from "./operation-response.js";
 
 export function taskRoutes(services: AppServices): Hono {
   const app = new Hono();
@@ -20,35 +20,35 @@ export function taskRoutes(services: AppServices): Hono {
   );
 
   app.post("/", (c) =>
-    operationResponse(c, async () => operations.tasks.create(await c.req.json()), 201),
+    operationResponse(c, async () => operations.tasks.create(await operationJsonBody(c)), 201),
   );
   app.get("/relations", (c) => operationResponse(c, () => operations.tasks.listRelations()));
   app.get("/reminders/due", (c) => operationResponse(c, () => operations.tasks.dueReminders()));
   app.get("/tree", (c) => operationResponse(c, () => operations.tasks.tree()));
 
   app.post("/bulk/complete", (c) =>
-    operationResponse(c, async () => operations.tasks.bulkComplete(await c.req.json())),
+    operationResponse(c, async () => operations.tasks.bulkComplete(await operationJsonBody(c))),
   );
   app.post("/bulk/delete", (c) =>
     operationResponse(c, async () => {
-      await operations.tasks.bulkDelete(await c.req.json());
+      await operations.tasks.bulkDelete(await operationJsonBody(c));
       return { ok: true };
     }),
   );
   app.post("/bulk/update", (c) =>
-    operationResponse(c, async () => operations.tasks.bulkUpdate(await c.req.json())),
+    operationResponse(c, async () => operations.tasks.bulkUpdate(await operationJsonBody(c))),
   );
   app.post("/reorder", (c) =>
     operationResponse(c, async () => {
-      await operations.tasks.reorder(await c.req.json());
+      await operations.tasks.reorder(await operationJsonBody(c));
       return { ok: true };
     }),
   );
   app.post("/import", (c) =>
-    operationResponse(c, async () => operations.tasks.import(await c.req.json())),
+    operationResponse(c, async () => operations.tasks.import(await operationJsonBody(c))),
   );
   app.post("/restore", (c) =>
-    operationResponse(c, async () => operations.tasks.restore(await c.req.json()), 201),
+    operationResponse(c, async () => operations.tasks.restore(await operationJsonBody(c)), 201),
   );
 
   app.get("/:id", (c) =>
@@ -76,7 +76,10 @@ export function taskRoutes(services: AppServices): Hono {
     operationResponse(
       c,
       async () => {
-        await operations.tasks.addRelation(operationIdFromUrl(c.req.url, 1), await c.req.json());
+        await operations.tasks.addRelation(
+          operationIdFromUrl(c.req.url, 1),
+          await operationJsonBody(c),
+        );
         return { ok: true };
       },
       201,
@@ -103,7 +106,7 @@ export function taskRoutes(services: AppServices): Hono {
     const taskId = operationIdFromUrl(c.req.url, 1);
     const task = await services.taskService.get(taskId);
     if (!task) return c.json({ error: `Task not found: ${taskId}` }, 404);
-    const parsed = CommentContentInput.safeParse(await c.req.json());
+    const parsed = CommentContentInput.safeParse(await operationJsonBody(c));
     if (!parsed.success) {
       return c.json({ error: "Validation failed", details: parsed.error.flatten() }, 400);
     }
@@ -116,7 +119,7 @@ export function taskRoutes(services: AppServices): Hono {
 
   app.patch("/:id", (c) =>
     operationResponse(c, async () =>
-      operations.tasks.update(operationIdFromUrl(c.req.url), await c.req.json()),
+      operations.tasks.update(operationIdFromUrl(c.req.url), await operationJsonBody(c)),
     ),
   );
   app.delete("/:id", (c) =>

@@ -1,9 +1,8 @@
 import type { RouteRegistrar } from "./types.js";
 import { getBodyParseErrorStatus, parseBody } from "./types.js";
 import { isLoopbackAddress } from "../src/config/api-exposure.js";
-import { createApplicationOperations } from "../src/application/operations.js";
 import { isTestResetAllowed, resetE2EState } from "../src/api/test-reset.js";
-import { operationResponse } from "./operation-response.js";
+import { applicationOperationResponse } from "./operation-response.js";
 
 export { isTestResetAllowed };
 
@@ -46,8 +45,7 @@ export const registerMiscRoutes: RouteRegistrar = (server, getServices) => {
   // POST /api/tasks/import — import tasks from external formats
   server.middlewares.use(async (req, res, next) => {
     if (req.url !== "/api/tasks/import" || req.method !== "POST") return next();
-    const operations = createApplicationOperations(await getServices());
-    await operationResponse(res, async () =>
+    await applicationOperationResponse(res, getServices, async (operations) =>
       operations.tasks.import(await parseBody(req, { allowEmpty: false })),
     );
   });

@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { NotFoundError, ValidationError, StorageError } from "../../src/core/errors.js";
+import {
+  ConflictError,
+  NotFoundError,
+  ValidationError,
+  StorageError,
+} from "../../src/core/errors.js";
 
 describe("NotFoundError", () => {
   it("has correct name and message", () => {
@@ -16,6 +21,14 @@ describe("ValidationError", () => {
     expect(err.name).toBe("ValidationError");
     expect(err.message).toBe("Title is required");
     expect(err).toBeInstanceOf(Error);
+  });
+});
+
+describe("ConflictError", () => {
+  it("has an explicit domain code", () => {
+    const err = new ConflictError("Relation would create a cycle");
+    expect(err.name).toBe("ConflictError");
+    expect(err.code).toBe("CONFLICT");
   });
 });
 

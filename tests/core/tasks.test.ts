@@ -4,7 +4,7 @@ import type { TaskService } from "../../src/core/tasks.js";
 import type { TagService } from "../../src/core/tags.js";
 import type { ProjectService } from "../../src/core/projects.js";
 import type { EventBus } from "../../src/core/event-bus.js";
-import { NotFoundError, ValidationError } from "../../src/core/errors.js";
+import { ConflictError, NotFoundError } from "../../src/core/errors.js";
 
 describe("TaskService", () => {
   let taskService: TaskService;
@@ -482,7 +482,15 @@ describe("TaskService", () => {
       await expect(taskService.addRelation(taskA.id, "nonexistent")).rejects.toThrow(NotFoundError);
     });
 
-    it("throws ValidationError on cycle detection", async () => {
+    it("throws ConflictError for a duplicate relation", async () => {
+      const taskA = await taskService.create({ title: "A" });
+      const taskB = await taskService.create({ title: "B" });
+
+      await taskService.addRelation(taskA.id, taskB.id);
+      await expect(taskService.addRelation(taskA.id, taskB.id)).rejects.toThrow(ConflictError);
+    });
+
+    it("throws ConflictError on cycle detection", async () => {
       const taskA = await taskService.create({ title: "A" });
       const taskB = await taskService.create({ title: "B" });
       const taskC = await taskService.create({ title: "C" });
@@ -491,7 +499,7 @@ describe("TaskService", () => {
       await taskService.addRelation(taskB.id, taskC.id); // B blocks C
 
       // C blocks A would create a cycle: A -> B -> C -> A
-      await expect(taskService.addRelation(taskC.id, taskA.id)).rejects.toThrow(ValidationError);
+      await expect(taskService.addRelation(taskC.id, taskA.id)).rejects.toThrow(ConflictError);
     });
 
     it("removes a relation", async () => {

@@ -1,6 +1,16 @@
 import type { Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import { operationErrorEnvelope } from "../application/operations.js";
+import { InvalidJsonBodyError } from "../application/operations.js";
+import { operationErrorEnvelope } from "./operation-error.js";
+
+/** Mark only failures from this explicit request-body parse boundary as INVALID_JSON. */
+export async function operationJsonBody(c: Context): Promise<unknown> {
+  try {
+    return await c.req.json<unknown>();
+  } catch {
+    throw new InvalidJsonBodyError();
+  }
+}
 
 export async function operationResponse<T>(
   c: Context,

@@ -1,15 +1,18 @@
 import { Readable } from "node:stream";
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
-import { ValidationError } from "../../src/core/errors.js";
-import { operationErrorEnvelope } from "../../src/application/operations.js";
+import { ConflictError } from "../../src/core/errors.js";
+import { operationErrorEnvelope } from "../../src/api/operation-error.js";
 import { projectRoutes } from "../../src/api/projects.js";
 import { sectionRoutes } from "../../src/api/sections.js";
 import { statsRoutes } from "../../src/api/stats.js";
 import { tagRoutes } from "../../src/api/tags.js";
 import { taskRoutes } from "../../src/api/tasks.js";
 import { templateRoutes } from "../../src/api/templates.js";
-import { createDirectApplicationOperations } from "../../src/ui/api/direct-services.js";
+import {
+  createDirectApplicationOperations,
+  createDirectMutationGateway,
+} from "../../src/ui/api/direct-services.js";
 import { registerRoutes } from "../../vite-api-routes/index.js";
 
 interface ContractResponse {
@@ -21,6 +24,7 @@ interface ContractRequest {
   method: string;
   path: string;
   body?: unknown;
+  rawBody?: string;
   direct: (operations: ReturnType<typeof createDirectApplicationOperations>) => Promise<unknown>;
   successStatus?: number;
 }
@@ -80,18 +84,22 @@ function createHonoRequest(services: Services) {
   app.route("/api/templates", templateRoutes(services as never));
   app.route("/api/stats", statsRoutes(services as never));
 
-  return async ({ method, path, body }: ContractRequest): Promise<ContractResponse> => {
+  return async ({ method, path, body, rawBody }: ContractRequest): Promise<ContractResponse> => {
     const response = await app.request(`http://localhost${path}`, {
       method,
       headers: { "Content-Type": "application/json" },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      ...(rawBody !== undefined
+        ? { body: rawBody }
+        : body === undefined
+          ? {}
+          : { body: JSON.stringify(body) }),
     });
     const text = await response.text();
     return { status: response.status, ...(text ? { body: JSON.parse(text) as unknown } : {}) };
   };
 }
 
-function createViteRequest(services: Services) {
+function createViteRequest(services: Services, getServices = async () => services as never) {
   type Handler = (
     req: Record<string, unknown>,
     res: Record<string, unknown>,
@@ -101,11 +109,15 @@ function createViteRequest(services: Services) {
   const server = {
     middlewares: { use: (handler: Handler) => handlers.push(handler) },
   } as never;
-  registerRoutes(server, async () => services as never);
+  registerRoutes(server, getServices);
 
-  return async ({ method, path, body }: ContractRequest): Promise<ContractResponse> => {
+  return async ({ method, path, body, rawBody }: ContractRequest): Promise<ContractResponse> => {
     const req = Readable.from(
-      body === undefined ? [] : [Buffer.from(JSON.stringify(body))],
+      rawBody !== undefined
+        ? [Buffer.from(rawBody)]
+        : body === undefined
+          ? []
+          : [Buffer.from(JSON.stringify(body))],
     ) as Record<string, unknown>;
     req.method = method;
     req.url = path;
@@ -262,7 +274,62 @@ describe("application transport parity", () => {
     });
   });
 
-  it("does not expose direct mutation success before post-commit persistence", async () => {
+  it("maps internal SyntaxError failures to INTERNAL_ERROR in all three transports", async () => {
+    const { response } = await expectParity(
+      {
+        method: "GET",
+        path: "/api/templates",
+        direct: (operations) => operations.templates.list(),
+      },
+      (services) => {
+        services.templateService.list.mockRejectedValue(
+          new SyntaxError("corrupt persisted template JSON"),
+        );
+      },
+    );
+
+    expect(response).toEqual({
+      status: 500,
+      body: { error: "Internal server error", code: "INTERNAL_ERROR" },
+    });
+  });
+
+  it("maps only explicit malformed request-body parsing to INVALID_JSON", async () => {
+    const request: ContractRequest = {
+      method: "POST",
+      path: "/api/tasks",
+      rawBody: "{",
+      direct: () => Promise.reject(new Error("not used")),
+    };
+    const responses = await Promise.all([
+      createHonoRequest(createServices())(request),
+      createViteRequest(createServices())(request),
+    ]);
+
+    expect(responses[1]).toEqual(responses[0]);
+    expect(responses[0]).toEqual({
+      status: 400,
+      body: { error: "Invalid JSON in request body", code: "INVALID_JSON" },
+    });
+  });
+
+  it("maps Vite service bootstrap failures through the canonical response", async () => {
+    const services = createServices();
+    const response = await createViteRequest(services, async () => {
+      throw new Error("migration bootstrap failed");
+    })({
+      method: "GET",
+      path: "/api/tasks",
+      direct: (operations) => operations.tasks.list(),
+    });
+
+    expect(response).toEqual({
+      status: 500,
+      body: { error: "Internal server error", code: "INTERNAL_ERROR" },
+    });
+  });
+
+  it("preserves committed direct results while persistence is pending", async () => {
     const services = createServices();
     services.flush.mockRejectedValue(new Error("disk unavailable"));
     const response = await directRequest(services, {
@@ -270,15 +337,60 @@ describe("application transport parity", () => {
       path: "/api/tasks",
       body: { title: "Parity task" },
       successStatus: 201,
-      direct: (operations) => operations.tasks.create({ title: "Parity task" }),
+      direct: (operations) =>
+        operations.tasks.create(
+          { title: "Parity task" },
+          { idempotencyKey: "create-task-request-1" },
+        ),
     });
 
     expect(services.taskService.create).toHaveBeenCalledOnce();
     expect(services.flush).toHaveBeenCalledOnce();
     expect(response).toEqual({
-      status: 500,
-      body: { error: "Internal server error", code: "INTERNAL_ERROR" },
+      status: 201,
+      body: { id: "task-1", title: "Parity task", status: "pending" },
     });
+  });
+
+  it("distinguishes a committed persistence failure from a pre-commit failure", async () => {
+    const gateway = createDirectMutationGateway(vi.fn().mockRejectedValue(new Error("disk full")));
+    const committed = await gateway.execute({
+      identity: "mutation-1",
+      operation: "tasks.create",
+      execute: vi.fn().mockResolvedValue({ id: "task-1" }),
+    });
+    const rejected = await gateway.execute({
+      identity: "mutation-2",
+      operation: "tasks.create",
+      execute: vi.fn().mockRejectedValue(new Error("insert failed")),
+    });
+
+    expect(committed).toMatchObject({
+      state: "committed-persistence-pending",
+      identity: "mutation-1",
+      value: { id: "task-1" },
+    });
+    expect(rejected).toMatchObject({
+      state: "pre-commit-failure",
+      identity: "mutation-2",
+      error: expect.objectContaining({ message: "insert failed" }),
+    });
+  });
+
+  it("retries only persistence and returns the preserved result for an idempotent retry", async () => {
+    const services = createServices();
+    services.flush
+      .mockRejectedValueOnce(new Error("disk unavailable"))
+      .mockResolvedValueOnce(undefined);
+    const operations = createDirectApplicationOperations(services as never);
+    const mutation = { idempotencyKey: "create-task-request-2" };
+
+    const first = await operations.tasks.create({ title: "Parity task" }, mutation);
+    const retry = await operations.tasks.create({ title: "Parity task" }, mutation);
+
+    expect(retry).toBe(first);
+    expect(services.taskService.create).toHaveBeenCalledOnce();
+    expect(services.flush).toHaveBeenCalledTimes(2);
   });
 
   it("converges conflicts without running post-commit work", async () => {
@@ -296,7 +408,7 @@ describe("application transport parity", () => {
       },
       (services) => {
         services.taskService.addRelation.mockRejectedValue(
-          new ValidationError("Cannot create relation: would create a cycle"),
+          new ConflictError("Cannot create relation: would create a cycle"),
         );
       },
     );

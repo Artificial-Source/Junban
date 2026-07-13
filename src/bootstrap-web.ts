@@ -10,6 +10,9 @@ import { AppSettingsService } from "./core/app-settings.js";
 import { TaskCommentService } from "./core/task-comments.js";
 import { AiMemoryService } from "./ai/memories.js";
 import { ChatSessionService } from "./ai/chat-sessions.js";
+import { AiConfigurationService } from "./ai/configuration.js";
+import { AiBackgroundWorkTracker } from "./ai/background-work.js";
+import type { AiChatApplicationService } from "./ai/chat-application.js";
 import type { WebAIRuntime } from "./bootstrap-web-ai-runtime.js";
 import { PluginSettingsManager } from "./plugins/settings.js";
 import { CommandRegistry } from "./plugins/command-registry.js";
@@ -73,6 +76,8 @@ export interface WebAppServices {
   taskCommentService: TaskCommentService;
   aiMemoryService: AiMemoryService;
   chatSessionService: ChatSessionService;
+  aiConfigurationService: AiConfigurationService;
+  aiBackgroundWork: AiBackgroundWorkTracker;
   eventBus: EventBus;
   settingsManager: PluginSettingsManager;
   commandRegistry: CommandRegistry;
@@ -94,6 +99,7 @@ export interface WebAppServices {
   revokeBuiltinPlugin: (pluginId: string) => Promise<void>;
   toggleBuiltinPlugin: (pluginId: string) => Promise<void>;
   getAIRuntime: () => Promise<WebAIRuntime>;
+  getAIChatService: () => Promise<AiChatApplicationService>;
   /** Immediately persist all direct-service mutations. */
   flush: () => Promise<void>;
   /** Reversible plugin drain/unload plus final persistence boundary. */
@@ -162,6 +168,9 @@ async function createWebServices(): Promise<WebServicesRuntime> {
     const reactivationStorage: IStorage = createMutationTrackedStorage(storageBackend, {
       reserveMutation: lifecycle.reactivationMutations.reserveMutation,
     });
+    const backgroundStorage: IStorage = createMutationTrackedStorage(storageBackend, {
+      reserveMutation: lifecycle.backgroundMutations.reserveMutation,
+    });
     const tagService = new TagService(storage);
     const projectService = new ProjectService(storage);
     const eventBus = new EventBus();
@@ -175,8 +184,27 @@ async function createWebServices(): Promise<WebServicesRuntime> {
     };
     const appSettingsService = new AppSettingsService(storage, directMutationOptions);
     const taskCommentService = new TaskCommentService(storage, taskService, directMutationOptions);
-    const aiMemoryService = new AiMemoryService(storage, eventBus);
-    const chatSessionService = new ChatSessionService(storage, eventBus);
+    const aiBackgroundWork = new AiBackgroundWorkTracker();
+    let aiRuntime: WebAIRuntime | null = null;
+    let aiRuntimePending: Promise<WebAIRuntime> | null = null;
+    let aiChatService: AiChatApplicationService | null = null;
+    const durableAiMutation = { postCommit: lifecycle.flush };
+    const aiMemoryService = new AiMemoryService(storage, eventBus, durableAiMutation);
+    const backgroundAiMemoryService = new AiMemoryService(
+      backgroundStorage,
+      eventBus,
+      durableAiMutation,
+    );
+    const chatSessionService = new ChatSessionService(
+      storage,
+      eventBus,
+      durableAiMutation,
+      aiBackgroundWork,
+    );
+    const aiConfigurationService = new AiConfigurationService(storage, eventBus, {
+      postCommit: lifecycle.flush,
+      invalidateChat: () => aiRuntime?.chatManager.clearSession(),
+    });
     const {
       manager: settingsManager,
       cleanupWriter: cleanupSettingsWriter,
@@ -189,8 +217,6 @@ async function createWebServices(): Promise<WebServicesRuntime> {
     const commandRegistry = new CommandRegistry();
     const uiRegistry = new UIRegistry();
     const pluginToolRegistry = new ToolRegistry();
-    let aiRuntime: WebAIRuntime | null = null;
-    let aiRuntimePending: Promise<WebAIRuntime> | null = null;
     const pluginListeners = new Map<
       string,
       Array<{ event: EventName; callback: (...args: unknown[]) => void }>
@@ -667,6 +693,29 @@ async function createWebServices(): Promise<WebServicesRuntime> {
       return aiRuntimePending;
     };
 
+    const getAIChatService = async (): Promise<AiChatApplicationService> => {
+      if (aiChatService) return aiChatService;
+      const [runtime, { AiChatApplicationService }] = await Promise.all([
+        getAIRuntime(),
+        import("./ai/chat-application.js"),
+      ]);
+      aiChatService = new AiChatApplicationService({
+        storage,
+        taskService,
+        projectService,
+        tagService,
+        statsService,
+        aiMemoryService,
+        backgroundAiMemoryService,
+        chatSessionService,
+        chatManager: runtime.chatManager,
+        aiProviderRegistry: runtime.aiProviderRegistry,
+        toolRegistry: runtime.toolRegistry,
+        postCommit: lifecycle.flush,
+      });
+      return aiChatService;
+    };
+
     await Promise.all(builtinPlugins.map((builtinPlugin) => loadBuiltinPlugin(builtinPlugin.id)));
 
     const prepareShutdown = (_action: ApplicationShutdownAction): Promise<void> => {
@@ -690,9 +739,13 @@ async function createWebServices(): Promise<WebServicesRuntime> {
       shutdownActivePluginIds = builtinPlugins
         .filter((plugin) => plugin.enabled)
         .map((plugin) => plugin.id);
+      // Ordinary mutations stop synchronously. Accepted extraction uses only
+      // its narrow background writer and must drain before the final flush.
+      aiBackgroundWork.quiesce();
       lifecycle.quiesce();
       for (const plugin of builtinPlugins) invalidatePluginRuntime(plugin.id);
       const preparation = (async () => {
+        await aiBackgroundWork.drain();
         const snapshotUnloadResults = await Promise.allSettled(
           shutdownActivePluginIds!.map((pluginId) => unloadBuiltinPlugin(pluginId)),
         );
@@ -765,6 +818,7 @@ async function createWebServices(): Promise<WebServicesRuntime> {
         shutdownPrepared = false;
         shutdownActivePluginIds = null;
         lifecycle.resume();
+        aiBackgroundWork.resume();
       })();
       shutdownCancellationPending = cancellation.finally(() => {
         shutdownCancellationPending = null;
@@ -796,6 +850,8 @@ async function createWebServices(): Promise<WebServicesRuntime> {
         taskCommentService,
         aiMemoryService,
         chatSessionService,
+        aiConfigurationService,
+        aiBackgroundWork,
         eventBus,
         settingsManager,
         commandRegistry,
@@ -806,6 +862,7 @@ async function createWebServices(): Promise<WebServicesRuntime> {
         revokeBuiltinPlugin,
         toggleBuiltinPlugin,
         getAIRuntime,
+        getAIChatService,
         flush: lifecycle.flush,
         prepareShutdown,
         cancelShutdownPreparation,

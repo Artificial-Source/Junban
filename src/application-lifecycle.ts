@@ -58,6 +58,8 @@ export interface ApplicationLifecycleOwner {
   cleanupMutations: ApplicationPluginLifecycleMutationCapability;
   /** Narrow capability wired only to onLoad during snapshot restoration. */
   reactivationMutations: ApplicationPluginLifecycleMutationCapability;
+  /** Narrow capability reserved by AI jobs accepted before runtime quiescence. */
+  backgroundMutations: ApplicationPluginLifecycleMutationCapability;
   dispose: () => Promise<void>;
   requestShutdown: (action: ApplicationShutdownAction) => Promise<void>;
 }
@@ -385,6 +387,14 @@ export function createApplicationLifecycle(
       },
     },
     reactivationMutations: {
+      reserveMutation: () => {
+        if (stopped) {
+          throw new Error("The application runtime is shutting down and cannot accept mutations");
+        }
+        return createReservation();
+      },
+    },
+    backgroundMutations: {
       reserveMutation: () => {
         if (stopped) {
           throw new Error("The application runtime is shutting down and cannot accept mutations");

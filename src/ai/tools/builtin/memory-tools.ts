@@ -32,7 +32,7 @@ export function registerMemoryTools(registry: ToolRegistry): void {
       if (!ctx.aiMemoryService) {
         return JSON.stringify({ error: "AI memory service not available" });
       }
-      const row = ctx.aiMemoryService.create({
+      const row = await ctx.aiMemoryService.create({
         content: args.content,
         category: args.category ?? "context",
       });
@@ -93,7 +93,7 @@ export function registerMemoryTools(registry: ToolRegistry): void {
         return JSON.stringify({ error: "AI memory service not available" });
       }
       const memoryId = args.memoryId as string;
-      const outcome = ctx.aiMemoryService.delete(memoryId);
+      const outcome = await ctx.aiMemoryService.delete(memoryId);
       if (!outcome.changed) return JSON.stringify({ error: "Memory not found" });
       return JSON.stringify({ success: true, deleted: memoryId });
     },

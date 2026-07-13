@@ -13,6 +13,9 @@ import { AppSettingsService } from "./core/app-settings.js";
 import { TaskCommentService } from "./core/task-comments.js";
 import { AiMemoryService } from "./ai/memories.js";
 import { ChatSessionService } from "./ai/chat-sessions.js";
+import { AiConfigurationService } from "./ai/configuration.js";
+import { AiChatApplicationService } from "./ai/chat-application.js";
+import { AiBackgroundWorkTracker } from "./ai/background-work.js";
 import { PluginLoader } from "./plugins/loader.js";
 import { PluginSettingsManager } from "./plugins/settings.js";
 import { CommandRegistry } from "./plugins/command-registry.js";
@@ -63,6 +66,9 @@ export interface AppServices {
   taskCommentService: TaskCommentService;
   aiMemoryService: AiMemoryService;
   chatSessionService: ChatSessionService;
+  aiConfigurationService: AiConfigurationService;
+  aiChatService: AiChatApplicationService;
+  aiBackgroundWork: AiBackgroundWorkTracker;
   eventBus: EventBus;
   pluginLoader: PluginLoader;
   settingsManager: PluginSettingsManager;
@@ -105,8 +111,9 @@ export function bootstrap(env: Env = loadEnv()): AppServices {
   const taskCommentService = new TaskCommentService(storage, taskService, {
     eventPublisher: eventBus,
   });
+  const aiBackgroundWork = new AiBackgroundWorkTracker();
   const aiMemoryService = new AiMemoryService(storage, eventBus);
-  const chatSessionService = new ChatSessionService(storage, eventBus);
+  const chatSessionService = new ChatSessionService(storage, eventBus, {}, aiBackgroundWork);
 
   const settingsManager = new PluginSettingsManager(storage);
   const commandRegistry = new CommandRegistry();
@@ -114,6 +121,22 @@ export function bootstrap(env: Env = loadEnv()): AppServices {
   const chatManager = new ChatManager();
   const aiProviderRegistry = createDefaultRegistry();
   const toolRegistry = createDefaultToolRegistry();
+  const aiConfigurationService = new AiConfigurationService(storage, eventBus, {
+    invalidateChat: () => chatManager.clearSession(),
+  });
+  const aiChatService = new AiChatApplicationService({
+    storage,
+    taskService,
+    projectService,
+    tagService,
+    statsService,
+    aiMemoryService,
+    backgroundAiMemoryService: aiMemoryService,
+    chatSessionService,
+    chatManager,
+    aiProviderRegistry,
+    toolRegistry,
+  });
 
   logger.debug("Services created");
 
@@ -151,6 +174,9 @@ export function bootstrap(env: Env = loadEnv()): AppServices {
     taskCommentService,
     aiMemoryService,
     chatSessionService,
+    aiConfigurationService,
+    aiChatService,
+    aiBackgroundWork,
     eventBus,
     pluginLoader,
     settingsManager,

@@ -38,6 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Kept Vite service bootstrap/migration resolution inside canonical operation response handling, and limited `INVALID_JSON` to explicit request-body parsers so internal or corrupt stored JSON `SyntaxError` failures remain masked `INTERNAL_ERROR` responses.
 - Replaced message-based conflict inference with typed domain/application error codes, including an explicit `ConflictError` for relation cycles.
+- Made AI configuration one atomic, browser-compatible application service across Hono, Vite inline, and packaged direct mode: secrets are validated/encrypted before commit, direct success waits for durable flush, and one redacted invalidation follows commit without partial provider changes.
+- Fixed active chat deletion so session-scoped background extraction drains before deletion and `ChatManager` clears only after durable success; failed direct flushes restore and retain the session, while memory/session retries avoid duplicate writes or invalidations.
+- Moved provider credentials, auth normalization, executor/tool-context construction, session restore, and chat switch/start behind one shared service, and added runtime tracking so shutdown/cancellation cannot drop accepted memory-extraction writes.
 - Made `VITE_API_URL` source clients report their effective environment-managed Remote Server URL read-only in Settings, preventing a false “Local only” state and documenting the required env removal/restart to return local; access tokens remain runtime localStorage-only.
 - Fixed PATCH schemas so update requests no longer materialize create-time defaults or reset unrelated task/project/template fields.
 - Guarded destructive test-reset endpoints so they are unavailable outside test/E2E modes.

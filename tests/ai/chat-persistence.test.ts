@@ -150,7 +150,7 @@ describe("Chat Persistence", () => {
     expect(storage.listChatMessages(sessionId).length).toBeGreaterThan(0);
 
     // Clear through the application service and verify deletion
-    chatSessionService.clearCurrent(manager);
+    await chatSessionService.clearCurrent(manager);
     expect(storage.listChatMessages(sessionId).length).toBe(0);
     expect(manager.getSession()).toBeNull();
   });

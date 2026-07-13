@@ -37,17 +37,17 @@ export async function getSecureSetting(storage: IStorage, key: string): Promise<
  * Write a setting, encrypting if it's a sensitive key.
  * Empty/falsy values are stored as-is (no encryption needed for empty strings).
  */
+export async function prepareSecureSettingValue(key: string, value: string): Promise<string> {
+  if (isSensitiveSetting(key) && value) return encryptValue(value);
+  return value;
+}
+
 export async function setSecureSetting(
   storage: IStorage,
   key: string,
   value: string,
 ): Promise<void> {
-  if (isSensitiveSetting(key) && value) {
-    const encrypted = await encryptValue(value);
-    storage.setAppSetting(key, encrypted);
-  } else {
-    storage.setAppSetting(key, value);
-  }
+  storage.setAppSetting(key, await prepareSecureSettingValue(key, value));
 }
 
 /**

@@ -18,41 +18,46 @@ import {
   deleteChatSession,
   listChatSessions,
   renameChatSession,
+  switchChatSession,
 } from "../../../src/ui/api/ai.js";
 
 describe("ui/api AI session direct-service ownership", () => {
-  const chatManager = {};
   const chatSessionService = {
     list: vi.fn(() => []),
-    rename: vi.fn(),
-    delete: vi.fn(),
+    rename: vi.fn(async () => ({ changed: true })),
+  };
+  const aiChatService = {
+    delete: vi.fn(async () => ({ changed: true })),
     startNew: vi.fn(() => ({ sessionId: "" as const })),
+    switch: vi.fn(async () => [{ role: "user", content: "restored" }]),
   };
 
   beforeEach(() => {
     vi.clearAllMocks();
     mockGetServices.mockResolvedValue({
       chatSessionService,
-      getAIRuntime: vi.fn().mockResolvedValue({ chatManager }),
+      getAIChatService: vi.fn().mockResolvedValue(aiChatService),
     });
   });
 
-  it("uses the chat-session service for list, rename, delete, and new", async () => {
+  it("uses shared session/chat services for every direct operation", async () => {
     await expect(listChatSessions()).resolves.toEqual([]);
     await renameChatSession("session-1", "Renamed");
     await deleteChatSession("session-1");
+    await expect(switchChatSession("session-1")).resolves.toEqual([
+      { role: "user", content: "restored" },
+    ]);
     await expect(createNewChatSession()).resolves.toBe("");
 
     expect(chatSessionService.list).toHaveBeenCalledOnce();
     expect(chatSessionService.rename).toHaveBeenCalledWith("session-1", { title: "Renamed" });
-    expect(chatSessionService.delete).toHaveBeenCalledWith("session-1");
-    expect(chatSessionService.startNew).toHaveBeenCalledWith(chatManager);
+    expect(aiChatService.delete).toHaveBeenCalledWith("session-1");
+    expect(aiChatService.switch).toHaveBeenCalledWith("session-1");
+    expect(aiChatService.startNew).toHaveBeenCalledOnce();
   });
 
   it("propagates persistence failures and does not emulate success", async () => {
-    chatSessionService.delete.mockImplementationOnce(() => {
-      throw new Error("delete failed");
-    });
+    aiChatService.delete.mockRejectedValueOnce(new Error("delete failed"));
     await expect(deleteChatSession("session-1")).rejects.toThrow("delete failed");
   });
 });

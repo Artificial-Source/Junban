@@ -36,12 +36,22 @@ function createHarness() {
     getSession: vi.fn(() => null),
     setSession: vi.fn(),
   };
+  const aiConfigurationService = {
+    read: vi.fn(async () => ({ provider: null, model: null, baseUrl: null, hasApiKey: false })),
+    update: vi.fn(async (input: unknown) => {
+      if ((input as { baseUrl?: unknown })?.baseUrl === "http://169.254.169.254/latest/meta-data") {
+        throw new ValidationError("Invalid baseUrl");
+      }
+    }),
+  };
+  const aiChatService = {
+    switch: vi.fn(async (sessionId: string) => [
+      { role: "user" as const, content: `restored:${sessionId}` },
+    ]),
+  };
   const svc = {
     storage,
-    appSettingsService: {
-      setRaw: vi.fn((key: string, value: string) => storage.setAppSetting(key, value)),
-      deleteRaw: vi.fn((key: string) => storage.deleteAppSetting(key)),
-    },
+    aiConfigurationService,
     chatSessionService: {
       clearCurrent: vi.fn(() => chatManager.clearSession()),
     },
@@ -54,6 +64,7 @@ function createHarness() {
       }),
     },
     chatManager,
+    aiChatService,
     aiProviderRegistry: {
       getAll: vi.fn(() => []),
       createExecutor: vi.fn(() => ({})),
@@ -136,6 +147,15 @@ describe("vite AI routes", () => {
 
     expect(response.status).toBe(400);
     expect(response.json).toEqual({ error: "Invalid JSON in request body" });
+  });
+
+  it("uses the same shared chat switch use case as Hono and direct mode", async () => {
+    const { request, svc } = createHarness();
+    const response = await request("POST", "/api/ai/sessions/session-1/switch");
+
+    expect(response.status).toBe(200);
+    expect(response.json).toEqual([{ role: "user", content: "restored:session-1" }]);
+    expect(svc.aiChatService.switch).toHaveBeenCalledWith("session-1");
   });
 
   it("validates AI chat bodies like Hono", async () => {

@@ -20,6 +20,20 @@ function makeServices() {
     deleteAppSetting: vi.fn(),
   };
   const chatManager = { getSession: vi.fn(() => null), clearSession: vi.fn() };
+  const aiConfigurationService = {
+    read: vi.fn(async () => ({ provider: null, model: null, baseUrl: null, hasApiKey: false })),
+    update: vi.fn(async (input: unknown) => {
+      const baseUrl = (input as { baseUrl?: unknown })?.baseUrl;
+      if (baseUrl === "http://169.254.169.254/latest/meta-data") {
+        throw new ValidationError("Invalid baseUrl");
+      }
+    }),
+  };
+  const aiChatService = {
+    switch: vi.fn(async (sessionId: string) => [
+      { role: "user" as const, content: `restored:${sessionId}` },
+    ]),
+  };
   const aiMemoryService = {
     update: vi.fn((_id: string, input: { content: string; category: string }) => {
       const categories = ["preference", "habit", "context", "instruction", "pattern"];
@@ -30,13 +44,11 @@ function makeServices() {
   };
   return {
     storage,
-    appSettingsService: {
-      setRaw: vi.fn((key: string, value: string) => storage.setAppSetting(key, value)),
-      deleteRaw: vi.fn((key: string) => storage.deleteAppSetting(key)),
-    },
+    aiConfigurationService,
     chatSessionService: {
       clearCurrent: vi.fn(() => chatManager.clearSession()),
     },
+    aiChatService,
     aiMemoryService,
     chatManager,
   };
@@ -80,6 +92,19 @@ describe("aiRoutes memory validation", () => {
 });
 
 describe("aiRoutes chat validation", () => {
+  it("uses the shared chat switch use case", async () => {
+    const services = makeServices();
+    const response = await makeApp(services).request("http://localhost/sessions/session-1/switch", {
+      method: "POST",
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual([
+      { role: "user", content: "restored:session-1" },
+    ]);
+    expect(services.aiChatService.switch).toHaveBeenCalledWith("session-1");
+  });
+
   it("uses shared validation error body for invalid chat requests", async () => {
     const services = makeServices();
     const app = makeApp(services);
@@ -104,11 +129,12 @@ describe("aiRoutes config baseUrl validation", () => {
     });
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toEqual({ error: "Invalid baseUrl" });
-    expect(services.appSettingsService.setRaw).not.toHaveBeenCalled();
-    expect(services.chatSessionService.clearCurrent).not.toHaveBeenCalled();
+    expect(services.aiConfigurationService.update).toHaveBeenCalledWith({
+      baseUrl: "http://169.254.169.254/latest/meta-data",
+    });
   });
 
-  it("saves normalized config before invalidating chat", async () => {
+  it("delegates config to the shared application service", async () => {
     const services = makeServices();
     const app = makeApp(services);
     const response = await app.request("http://localhost/config", {
@@ -117,11 +143,9 @@ describe("aiRoutes config baseUrl validation", () => {
       body: JSON.stringify({ baseUrl: " https://api.openai.com/v1 " }),
     });
     expect(response.status).toBe(200);
-    expect(services.appSettingsService.setRaw).toHaveBeenCalledWith(
-      "ai_base_url",
-      "https://api.openai.com/v1",
-    );
-    expect(services.chatSessionService.clearCurrent).toHaveBeenCalled();
+    expect(services.aiConfigurationService.update).toHaveBeenCalledWith({
+      baseUrl: " https://api.openai.com/v1 ",
+    });
   });
 
   it("clears baseUrl when given an empty string", async () => {
@@ -133,6 +157,6 @@ describe("aiRoutes config baseUrl validation", () => {
       body: JSON.stringify({ baseUrl: "   " }),
     });
     expect(response.status).toBe(200);
-    expect(services.appSettingsService.deleteRaw).toHaveBeenCalledWith("ai_base_url");
+    expect(services.aiConfigurationService.update).toHaveBeenCalledWith({ baseUrl: "   " });
   });
 });

@@ -7,11 +7,17 @@ import {
 } from "../helpers.js";
 import { getServices } from "../direct-services.js";
 import type { AIChatMessage } from "./ai-types.js";
-import { getStoredBaseUrl } from "../../../api/ai-contracts.js";
-import { getSecureSetting } from "../../../storage/encrypted-settings.js";
 
-function normalizeAuthType(value: string | undefined): "api-key" | "oauth" | undefined {
-  return value === "api-key" || value === "oauth" ? value : undefined;
+function streamError(message: string): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream({
+    start(controller) {
+      controller.enqueue(
+        encoder.encode(`data: ${JSON.stringify({ type: "error", data: message })}\n\n`),
+      );
+      controller.close();
+    },
+  });
 }
 
 export async function sendChatMessage(
@@ -19,72 +25,19 @@ export async function sendChatMessage(
   options?: { voiceCall?: boolean; focusedTaskId?: string },
 ): Promise<ReadableStream<Uint8Array> | null> {
   if (useDirectServices()) {
-    const svc = await getServices();
-    const ai = await svc.getAIRuntime();
-    const providerSetting = svc.storage.getAppSetting("ai_provider");
-    if (!providerSetting?.value) {
-      // Return a stream with an error event, matching SSE format
-      const encoder = new TextEncoder();
-      return new ReadableStream({
-        start(controller) {
-          controller.enqueue(
-            encoder.encode(
-              `data: ${JSON.stringify({ type: "error", data: "No AI provider configured. Go to Settings to set one up." })}\n\n`,
-            ),
-          );
-          controller.close();
-        },
-      });
-    }
-
     try {
-      const { gatherContext } = await import("../../../ai/chat.js");
-      const apiKey = await getSecureSetting(svc.storage, "ai_api_key");
-      const modelSetting = svc.storage.getAppSetting("ai_model");
-      const storedBaseUrl = getStoredBaseUrl(svc);
-      const authTypeSetting = svc.storage.getAppSetting("ai_auth_type");
-      const oauthToken = await getSecureSetting(svc.storage, "ai_oauth_token");
-
-      const executor = ai.aiProviderRegistry.createExecutor({
-        provider: providerSetting.value as string,
-        apiKey: apiKey ?? undefined,
-        model: modelSetting?.value,
-        baseUrl: storedBaseUrl,
-        authType: normalizeAuthType(authTypeSetting?.value),
-        oauthToken: oauthToken ?? undefined,
-      });
-
-      const toolServices = {
-        taskService: svc.taskService,
-        projectService: svc.projectService,
-        tagService: svc.tagService,
-        statsService: svc.statsService,
-        storage: svc.storage,
-        aiMemoryService: svc.aiMemoryService,
-      };
-
-      const isLocalProvider =
-        providerSetting.value === "ollama" || providerSetting.value === "lmstudio";
-      const contextBlock = await gatherContext(toolServices, {
-        compact: isLocalProvider,
-        voiceCall: options?.voiceCall,
-        focusedTaskId: options?.focusedTaskId,
-      });
-      const session = ai.chatManager.getOrCreateSession(executor, toolServices, {
-        queries: svc.storage,
-        contextBlock,
-        toolRegistry: ai.toolRegistry,
-        model: modelSetting?.value ?? undefined,
-        providerName: providerSetting.value as string,
-      });
-
-      session.addUserMessage(message);
+      const svc = await getServices();
+      const chat = await svc.getAIChatService();
+      const session = await chat.startMessage(message, options);
+      if (!session) {
+        return streamError("No AI provider configured. Go to Settings to set one up.");
+      }
 
       const encoder = new TextEncoder();
       return new ReadableStream({
         async start(controller) {
           try {
-            for await (const event of session.run()) {
+            for await (const event of chat.run(session)) {
               controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
             }
           } catch (err: unknown) {
@@ -97,16 +50,7 @@ export async function sendChatMessage(
         },
       });
     } catch (err: unknown) {
-      const encoder = new TextEncoder();
-      const errorMsg = err instanceof Error ? err.message : "Unknown error";
-      return new ReadableStream({
-        start(controller) {
-          controller.enqueue(
-            encoder.encode(`data: ${JSON.stringify({ type: "error", data: errorMsg })}\n\n`),
-          );
-          controller.close();
-        },
-      });
+      return streamError(err instanceof Error ? err.message : "Unknown error");
     }
   }
 
@@ -125,52 +69,13 @@ export async function sendChatMessage(
 export async function getChatMessages(): Promise<AIChatMessage[]> {
   if (useDirectServices()) {
     const svc = await getServices();
-    const ai = await svc.getAIRuntime();
-    let session = ai.chatManager.getSession();
-
-    if (!session) {
-      try {
-        const providerSetting = svc.storage.getAppSetting("ai_provider");
-        if (providerSetting?.value) {
-          const apiKey = await getSecureSetting(svc.storage, "ai_api_key");
-          const modelSetting = svc.storage.getAppSetting("ai_model");
-          const storedBaseUrl = getStoredBaseUrl(svc);
-          const authTypeSetting = svc.storage.getAppSetting("ai_auth_type");
-          const oauthToken = await getSecureSetting(svc.storage, "ai_oauth_token");
-
-          const executor = ai.aiProviderRegistry.createExecutor({
-            provider: providerSetting.value as string,
-            apiKey: apiKey ?? undefined,
-            model: modelSetting?.value,
-            baseUrl: storedBaseUrl,
-            authType: normalizeAuthType(authTypeSetting?.value),
-            oauthToken: oauthToken ?? undefined,
-          });
-
-          session = ai.chatManager.restoreSession(
-            executor,
-            {
-              taskService: svc.taskService,
-              projectService: svc.projectService,
-              tagService: svc.tagService,
-              statsService: svc.statsService,
-              storage: svc.storage,
-              aiMemoryService: svc.aiMemoryService,
-            },
-            svc.storage,
-            {
-              toolRegistry: ai.toolRegistry,
-              model: modelSetting?.value ?? undefined,
-              providerName: providerSetting.value as string,
-            },
-          );
-        }
-      } catch {
-        // Non-critical
-      }
+    const chat = await svc.getAIChatService();
+    try {
+      await chat.restoreLatest();
+    } catch {
+      // A missing or temporarily unavailable provider does not make history fatal.
     }
-
-    return session ? (session.getMessages() as AIChatMessage[]) : [];
+    return chat.getMessages() as AIChatMessage[];
   }
 
   const res = await apiFetch(`${BASE}/ai/messages`);
@@ -180,8 +85,7 @@ export async function getChatMessages(): Promise<AIChatMessage[]> {
 export async function clearChat(): Promise<void> {
   if (useDirectServices()) {
     const svc = await getServices();
-    const ai = await svc.getAIRuntime();
-    svc.chatSessionService.clearCurrent(ai.chatManager);
+    await (await svc.getAIChatService()).clear();
     return;
   }
   await handleVoidResponse(await apiFetch(`${BASE}/ai/clear`, { method: "POST" }));

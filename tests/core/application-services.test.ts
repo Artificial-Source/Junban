@@ -66,18 +66,18 @@ describe("application service contracts", () => {
     });
   });
 
-  it("owns AI memory validation and atomic bulk deletion", () => {
+  it("owns AI memory validation and atomic bulk deletion", async () => {
     const services = createTestServices();
-    expect(() => services.aiMemoryService.create({ content: "", category: "context" })).toThrow(
-      "Validation failed",
-    );
-    const first = services.aiMemoryService.create({ content: "Prefers focus time" });
-    const second = services.aiMemoryService.create({
+    await expect(
+      services.aiMemoryService.create({ content: "", category: "context" }),
+    ).rejects.toThrow("Validation failed");
+    const first = await services.aiMemoryService.create({ content: "Prefers focus time" });
+    const second = await services.aiMemoryService.create({
       content: "Works mornings",
       category: "pattern",
     });
 
-    const updated = services.aiMemoryService.update(first.id, {
+    const updated = await services.aiMemoryService.update(first.id, {
       content: "Prefers quiet focus time",
       category: "preference",
     });
@@ -86,42 +86,43 @@ describe("application service contracts", () => {
       content: "Prefers quiet focus time",
       category: "preference",
     });
-    expect(
+    await expect(
       services.aiMemoryService.update("missing", {
         content: "none",
         category: "context",
-      }).changed,
-    ).toBe(false);
-    expect(services.aiMemoryService.deleteAll()).toEqual({ deleted: 2 });
+      }),
+    ).resolves.toMatchObject({ changed: false });
+    await expect(services.aiMemoryService.deleteAll()).resolves.toEqual({ deleted: 2 });
     expect(services.aiMemoryService.list()).toEqual([]);
     expect(second.id).toBeTruthy();
   });
 
-  it("owns chat title validation and composite session deletion", () => {
+  it("owns chat title validation and composite session deletion", async () => {
     const services = createTestServices();
     insertChatMessage(services);
 
-    expect(() => services.chatSessionService.rename("session-1", { title: "" })).toThrow(
+    await expect(services.chatSessionService.rename("session-1", { title: "" })).rejects.toThrow(
       "Validation failed",
     );
-    expect(services.chatSessionService.rename("session-1", { title: "Renamed" })).toEqual({
-      sessionId: "session-1",
-      changed: true,
-    });
+    await expect(
+      services.chatSessionService.rename("session-1", { title: "Renamed" }),
+    ).resolves.toEqual({ sessionId: "session-1", changed: true });
     expect(services.chatSessionService.list()[0].title).toBe("Renamed");
 
-    const outcome = services.chatSessionService.delete("session-1");
+    const outcome = await services.chatSessionService.delete("session-1");
     expect(outcome).toEqual({ sessionId: "session-1", changed: true });
     expect(services.storage.listChatMessages("session-1")).toEqual([]);
     expect(services.storage.getAppSetting("chat_session_title:session-1")).toBeUndefined();
   });
 
-  it("does not invalidate an active chat when durable clear fails", () => {
+  it("does not invalidate an active chat when durable clear fails", async () => {
     const services = createTestServices();
     const manager = new ChatManager();
     const session = {
       sessionId: "session-1",
       extractMemories: vi.fn(),
+      prepareForDeletion: vi.fn(async () => undefined),
+      cancelDeletion: vi.fn(),
     };
     vi.spyOn(manager, "getSession").mockReturnValue(session as never);
     const clear = vi.spyOn(manager, "clearSession");
@@ -129,7 +130,10 @@ describe("application service contracts", () => {
       throw new Error("persistence failed");
     });
 
-    expect(() => services.chatSessionService.clearCurrent(manager)).toThrow("persistence failed");
+    await expect(services.chatSessionService.clearCurrent(manager)).rejects.toThrow(
+      "persistence failed",
+    );
     expect(clear).not.toHaveBeenCalled();
+    expect(session.cancelDeletion).toHaveBeenCalled();
   });
 });

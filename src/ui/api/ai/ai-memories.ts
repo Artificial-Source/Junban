@@ -24,7 +24,7 @@ export async function updateAiMemory(
 ): Promise<void> {
   if (useDirectServices()) {
     const svc = await getServices();
-    svc.aiMemoryService.update(id, { content, category });
+    await svc.aiMemoryService.update(id, { content, category });
     return;
   }
   await handleVoidResponse(
@@ -39,7 +39,7 @@ export async function updateAiMemory(
 export async function deleteAiMemory(id: string): Promise<void> {
   if (useDirectServices()) {
     const svc = await getServices();
-    svc.aiMemoryService.delete(id);
+    await svc.aiMemoryService.delete(id);
     return;
   }
   await handleVoidResponse(
@@ -52,7 +52,7 @@ export async function deleteAiMemory(id: string): Promise<void> {
 export async function deleteAllAiMemories(): Promise<void> {
   if (useDirectServices()) {
     const svc = await getServices();
-    svc.aiMemoryService.deleteAll();
+    await svc.aiMemoryService.deleteAll();
     return;
   }
   // Delete one by one since we don't have a bulk endpoint

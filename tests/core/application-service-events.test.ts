@@ -32,7 +32,7 @@ describe("application service event commit boundary", () => {
     await services.appSettingsService.setForClient("font_size", "17");
     const task = await services.taskService.create({ title: "Comment target" });
     await services.taskCommentService.create(task.id, { content: "Committed comment" });
-    const memory = services.aiMemoryService.create({ content: "Committed memory" });
+    const memory = await services.aiMemoryService.create({ content: "Committed memory" });
     services.storage.insertChatMessage({
       sessionId: "session-1",
       role: "user",
@@ -41,8 +41,8 @@ describe("application service event commit boundary", () => {
       toolCalls: null,
       createdAt: "2026-07-12T00:00:00.000Z",
     });
-    services.chatSessionService.rename("session-1", { title: "Committed title" });
-    services.aiMemoryService.delete(memory.id);
+    await services.chatSessionService.rename("session-1", { title: "Committed title" });
+    await services.aiMemoryService.delete(memory.id);
 
     expect(eventStates.map(({ event }) => event)).toEqual([
       "setting:change",
@@ -72,7 +72,7 @@ describe("application service event commit boundary", () => {
     vi.spyOn(services.storage, "insertAiMemory").mockImplementation(() => {
       throw new Error("memory write failed");
     });
-    expect(() => services.aiMemoryService.create({ content: "not committed" })).toThrow(
+    await expect(services.aiMemoryService.create({ content: "not committed" })).rejects.toThrow(
       "memory write failed",
     );
     expect(memoryListener).not.toHaveBeenCalled();

@@ -126,7 +126,7 @@ interface AppModalsProps {
 
   // Toast
   toast: ToastInfo | null;
-  dismissToast: () => void;
+  dismissToast: (id: string) => void;
 
   // Context menu
   contextMenu: {
@@ -321,6 +321,7 @@ export function AppModals({
       {toast && (
         <Toast
           key={toast.id}
+          id={toast.id}
           message={toast.message}
           actionLabel={toast.actionLabel}
           onAction={toast.onAction}
@@ -332,6 +333,7 @@ export function AppModals({
         <ContextMenu
           items={contextMenuItems}
           position={contextMenu.position}
+          returnFocusTarget={contextMenu.returnFocusTarget}
           onClose={() => setContextMenu(null)}
         />
       )}

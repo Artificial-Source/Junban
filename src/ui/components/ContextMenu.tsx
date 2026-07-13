@@ -9,18 +9,21 @@ export interface ContextMenuItem {
   separator?: boolean;
   shortcut?: string;
   submenu?: ContextMenuItem[];
-  /** When true, clicking this submenu item won't close the menu */
+  /** When true, clicking this submenu item won't close the menu. */
   keepOpen?: boolean;
+  /** Suppress return-focus because the action opens a destination that takes focus ownership. */
+  focusDestination?: boolean;
   onClick?: () => void;
 }
 
 interface ContextMenuProps {
   items: ContextMenuItem[];
   position: { x: number; y: number };
+  returnFocusTarget?: HTMLElement | null;
   onClose: () => void;
 }
 
-export function ContextMenu({ items, position, onClose }: ContextMenuProps) {
+export function ContextMenu({ items, position, returnFocusTarget, onClose }: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const [focusIndex, setFocusIndex] = useState(0);
   const [openSubmenu, setOpenSubmenu] = useState<string | null>(null);
@@ -42,20 +45,39 @@ export function ContextMenu({ items, position, onClose }: ContextMenuProps) {
     }
   }, [position]);
 
+  const requestClose = useCallback(
+    (restoreFocus = true) => {
+      const menu = menuRef.current;
+      const focusWasInsideMenu = menu?.contains(document.activeElement) ?? false;
+      onClose();
+      if (!restoreFocus || !focusWasInsideMenu || !returnFocusTarget) return;
+
+      globalThis.setTimeout(() => {
+        const activeElement = document.activeElement;
+        const focusNeedsFallback =
+          activeElement == null || activeElement === document.body || !activeElement.isConnected;
+        if (focusNeedsFallback && returnFocusTarget.isConnected) {
+          returnFocusTarget.focus({ preventScroll: true });
+        }
+      }, 0);
+    },
+    [onClose, returnFocusTarget],
+  );
+
   // Close on outside click, Escape, scroll
   useEffect(() => {
     const handleClick = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        onClose();
+        requestClose();
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        onClose();
+        requestClose();
       }
     };
-    const handleScroll = () => onClose();
+    const handleScroll = () => requestClose();
 
     document.addEventListener("mousedown", handleClick);
     document.addEventListener("keydown", handleKeyDown);
@@ -65,7 +87,7 @@ export function ContextMenu({ items, position, onClose }: ContextMenuProps) {
       document.removeEventListener("keydown", handleKeyDown);
       document.removeEventListener("scroll", handleScroll, true);
     };
-  }, [onClose]);
+  }, [requestClose]);
 
   // Focus first item
   useEffect(() => {
@@ -121,13 +143,13 @@ export function ContextMenu({ items, position, onClose }: ContextMenuProps) {
             setOpenSubmenu(item.id);
           } else if (item?.onClick) {
             item.onClick();
-            onClose();
+            requestClose(!item.focusDestination);
           }
           break;
         }
       }
     },
-    [items, focusIndex, openSubmenu, onClose],
+    [items, focusIndex, openSubmenu, requestClose],
   );
 
   // Ensure menu stays in viewport
@@ -159,7 +181,7 @@ export function ContextMenu({ items, position, onClose }: ContextMenuProps) {
                 return;
               }
               item.onClick?.();
-              if (!item.keepOpen) onClose();
+              if (!item.keepOpen) requestClose(!item.focusDestination);
             }}
             onMouseEnter={() => {
               if (item.submenu) setOpenSubmenu(item.id);
@@ -193,7 +215,7 @@ export function ContextMenu({ items, position, onClose }: ContextMenuProps) {
                     onClick={() => {
                       if (sub.disabled) return;
                       sub.onClick?.();
-                      if (!sub.keepOpen) onClose();
+                      if (!sub.keepOpen) requestClose(!sub.focusDestination);
                     }}
                     className={`w-full flex items-center gap-2.5 px-3 py-1.5 text-sm text-left transition-colors ${
                       sub.disabled

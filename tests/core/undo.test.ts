@@ -53,6 +53,28 @@ describe("UndoManager", () => {
     expect(log).toEqual(["exec:a", "undo:a", "exec:a"]);
   });
 
+  it("binds guarded redo to the exact stack entry token", async () => {
+    const mgr = new UndoManager();
+    const log: string[] = [];
+    const actionA = createAction("a", log);
+    const actionB = createAction("b", log);
+    await mgr.perform(actionA);
+    await mgr.perform(actionB);
+
+    const undoneB = await mgr.undoWithToken();
+    const undoneA = await mgr.undoWithToken();
+
+    expect(undoneB?.action).toBe(actionB);
+    expect(undoneA?.action).toBe(actionA);
+    expect(mgr.peekRedo()?.token).toBe(undoneA?.token);
+    expect(await mgr.redoWithToken(undoneB!.token)).toBeNull();
+    expect(log).toEqual(["exec:a", "exec:b", "undo:b", "undo:a"]);
+
+    const redoneA = await mgr.redoWithToken(undoneA!.token);
+    expect(redoneA?.action).toBe(actionA);
+    expect(log).toEqual(["exec:a", "exec:b", "undo:b", "undo:a", "exec:a"]);
+  });
+
   it("returns null when nothing to undo/redo", async () => {
     const mgr = new UndoManager();
     expect(await mgr.undo()).toBeNull();

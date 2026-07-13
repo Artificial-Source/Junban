@@ -128,6 +128,7 @@ export function useTaskContextMenu({
       id: "due-custom",
       label: "Custom...",
       separator: true,
+      focusDestination: true,
       onClick: () => {
         setContextMenu(null);
         setCustomDatePicker({
@@ -223,6 +224,7 @@ export function useTaskContextMenu({
       id: "remind-custom",
       label: "Custom...",
       separator: true,
+      focusDestination: true,
       onClick: () => {
         setContextMenu(null);
         setCustomDatePicker({

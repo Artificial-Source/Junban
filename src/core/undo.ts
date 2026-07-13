@@ -6,15 +6,21 @@ export interface UndoableAction {
 
 const MAX_STACK_DEPTH = 50;
 
+export interface UndoStackEntry {
+  readonly token: number;
+  readonly action: UndoableAction;
+}
+
 /**
  * Undo/redo manager using the command pattern.
- * Each mutation is wrapped as an UndoableAction.
+ * Each mutation is wrapped as an UndoableAction and receives a unique stack token.
  */
 export class UndoManager {
-  private undoStack: UndoableAction[] = [];
-  private redoStack: UndoableAction[] = [];
+  private undoStack: UndoStackEntry[] = [];
+  private redoStack: UndoStackEntry[] = [];
   private subscribers = new Set<() => void>();
   private operationQueue: Promise<void> = Promise.resolve();
+  private nextToken = 0;
 
   private runExclusive<T>(operation: () => Promise<T>): Promise<T> {
     const run = this.operationQueue.then(operation, operation);
@@ -29,7 +35,7 @@ export class UndoManager {
   async perform(action: UndoableAction): Promise<void> {
     await this.runExclusive(async () => {
       await action.execute();
-      this.undoStack.push(action);
+      this.undoStack.push({ token: ++this.nextToken, action });
       if (this.undoStack.length > MAX_STACK_DEPTH) {
         this.undoStack.shift();
       }
@@ -38,28 +44,46 @@ export class UndoManager {
     });
   }
 
+  /** Undo the most recent action and return its stable stack identity. */
+  async undoWithToken(): Promise<UndoStackEntry | null> {
+    return this.runExclusive(async () => {
+      const entry = this.undoStack.pop();
+      if (!entry) return null;
+      await entry.action.undo();
+      this.redoStack.push(entry);
+      this.notify();
+      return entry;
+    });
+  }
+
   /** Undo the most recent action. */
   async undo(): Promise<UndoableAction | null> {
+    const entry = await this.undoWithToken();
+    return entry?.action ?? null;
+  }
+
+  /** Return the exact entry currently eligible for redo. */
+  peekRedo(): UndoStackEntry | null {
+    return this.redoStack.at(-1) ?? null;
+  }
+
+  /** Redo only when the expected token is still at the top of the redo stack. */
+  async redoWithToken(expectedToken?: number): Promise<UndoStackEntry | null> {
     return this.runExclusive(async () => {
-      const action = this.undoStack.pop();
-      if (!action) return null;
-      await action.undo();
-      this.redoStack.push(action);
+      const entry = this.redoStack.at(-1);
+      if (!entry || (expectedToken !== undefined && entry.token !== expectedToken)) return null;
+      this.redoStack.pop();
+      await entry.action.execute();
+      this.undoStack.push(entry);
       this.notify();
-      return action;
+      return entry;
     });
   }
 
   /** Redo the most recently undone action. */
   async redo(): Promise<UndoableAction | null> {
-    return this.runExclusive(async () => {
-      const action = this.redoStack.pop();
-      if (!action) return null;
-      await action.execute();
-      this.undoStack.push(action);
-      this.notify();
-      return action;
-    });
+    const entry = await this.redoWithToken();
+    return entry?.action ?? null;
   }
 
   canUndo(): boolean {

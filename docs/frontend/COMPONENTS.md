@@ -790,12 +790,13 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
 - **Purpose:** Generic right-click context menu with submenu support and full keyboard navigation.
 - **Key Exports:** `ContextMenu`, `ContextMenuItem` (interface)
 - **Props:**
-  - `items: ContextMenuItem[]` -- menu items with label, icon?, onClick?, children? (for submenus)
+  - `items: ContextMenuItem[]` -- menu items with label, icon?, onClick?, submenu?, and optional `focusDestination`
   - `position: { x: number; y: number }` -- screen coordinates
+  - `returnFocusTarget?: HTMLElement | null` -- launcher captured before the menu takes focus
   - `onClose: () => void`
-- **Key Dependencies:** `lucide-react` (ChevronRight)
+- **Key Dependencies:** None
 - **Used By:** `App.tsx` (renders the menu with task-specific items), `TaskItem.tsx` (fires onContextMenu on right-click)
-- **Notes:** Keyboard navigation: ArrowDown/Up to move, Enter to select, Escape to close, ArrowRight to open submenu. Supports nested submenus. Closes on outside click, Escape, or scroll. Viewport-aware positioning. App.tsx builds menu items: Edit, Complete/Uncomplete, Priority submenu (P1-P4), Move to project submenu (Inbox + all projects), Delete. Context menu clears on view navigation.
+- **Notes:** Keyboard navigation: ArrowDown/Up to move, Enter to select, Escape to close, ArrowRight to open submenu. Supports nested submenus. Closes on outside click, Escape, or scroll and safely restores the captured connected launcher when focus would otherwise fall back to the document. Items such as custom date/reminder actions set `focusDestination` so the newly opened DatePicker owns focus instead. Viewport-aware positioning. Context menu clears on view navigation.
 
 ---
 
@@ -907,19 +908,20 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
 
 ### Toast.tsx
 
-- **Path:** `src/ui/components/Toast.tsx` (42 lines)
+- **Path:** `src/ui/components/Toast.tsx`
 - **Purpose:** Accessible queued alert surface with an optional action button (used for undo, reminder task opening, nudges, and delivery feedback).
 - **Key Exports:** `Toast`
 - **Props:**
+  - `id: string` -- stable queue identity
   - `message: string`
   - `actionLabel?: string`
   - `onAction?: () => void | Promise<void>`
-  - `onDismiss: () => void`
+  - `onDismiss: (id: string) => void` -- removes this toast only
   - `duration?: number` -- milliseconds for non-actionable feedback (default 5000)
   - `returnFocusTarget?: HTMLElement | null` -- queue-time focus fallback
 - **Key Dependencies:** None
 - **Used By:** `App.tsx` (via UndoContext)
-- **Notes:** Uses `role="alert"` with assertive, atomic live-region semantics and exposes a labeled dismiss control. Non-actionable feedback may auto-dismiss; actionable toasts remain until the user acts or dismisses them. An action is invoked before its toast is removed, and keyboard focus returns to the prior connected element unless the action focused a new destination. `UndoContext` supplies FIFO items, so batched reminder fallbacks remain independently actionable. Reminder **View** navigates between full task routes and otherwise opens task detail; denied/unavailable/retry feedback never claims system delivery succeeded.
+- **Notes:** Uses `role="alert"` with assertive, atomic live-region semantics and exposes a labeled dismiss control. Non-actionable feedback may auto-dismiss; actionable toasts remain until the user acts or dismisses them. While an async action is pending, repeat activation is guarded and its button is disabled. Manual dismissal and action completion both remove only the toast's stable ID, so a late completion cannot consume the next queue item. Keyboard focus returns to the prior connected element unless the action focused a new destination. `UndoContext` preserves reminder FIFO order while replacing invalid undo actions. Reminder **View** resolves the current route when clicked, navigates between full task routes, and otherwise opens task detail; delivery acknowledgement occurs when this toast is enqueued, never when **View** is later activated.
 
 ---
 

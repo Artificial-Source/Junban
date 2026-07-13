@@ -51,6 +51,7 @@ export interface ReminderTask {
 interface UseRemindersOptions {
   /** Returns one freshly persisted, validated channel snapshot for each batch. */
   refreshSettings: () => Promise<ReminderDeliverySettings>;
+  /** Resolves after queue submission succeeds, never after the user's later toast action. */
   onToast: (task: ReminderTask) => void | Promise<void>;
   /** Resolves only after playback for this exact batch snapshot was accepted. */
   onSound: (settings: ReminderDeliverySettings) => void | Promise<void>;

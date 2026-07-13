@@ -13,10 +13,12 @@ function ToastHarness({
   const [visible, setVisible] = useState(true);
   return visible ? (
     <Toast
+      id="toast-reminder"
       message="Reminder: Prepare agenda"
       actionLabel={onAction ? "View" : undefined}
       onAction={onAction}
-      onDismiss={() => {
+      onDismiss={(id) => {
+        expect(id).toBe("toast-reminder");
         onDismissed?.();
         setVisible(false);
       }}
@@ -32,7 +34,9 @@ describe("Toast", () => {
   it("allows non-actionable feedback to expire", () => {
     vi.useFakeTimers();
     const onDismiss = vi.fn();
-    render(<Toast message="Link copied" onDismiss={onDismiss} duration={1000} />);
+    render(
+      <Toast id="toast-feedback" message="Link copied" onDismiss={onDismiss} duration={1000} />,
+    );
 
     act(() => vi.advanceTimersByTime(999));
     expect(onDismiss).not.toHaveBeenCalled();
@@ -45,6 +49,7 @@ describe("Toast", () => {
     const onDismiss = vi.fn();
     render(
       <Toast
+        id="toast-undo"
         message="Undone: Delete task"
         actionLabel="Redo"
         onAction={vi.fn()}
@@ -70,6 +75,44 @@ describe("Toast", () => {
 
     await act(async () => resolveAction());
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("guards a pending action and its eventual completion dismisses only its own ID", async () => {
+    let resolveAction!: () => void;
+    const pendingAction = new Promise<void>((resolve) => {
+      resolveAction = resolve;
+    });
+    const onAction = vi.fn(() => pendingAction);
+
+    function QueueHarness() {
+      const [toasts, setToasts] = useState(["toast-first", "toast-second"]);
+      const active = toasts[0];
+      if (!active) return null;
+      return (
+        <Toast
+          key={active}
+          id={active}
+          message={active === "toast-first" ? "First" : "Second"}
+          actionLabel={active === "toast-first" ? "Run" : undefined}
+          onAction={active === "toast-first" ? onAction : undefined}
+          onDismiss={(id) => setToasts((current) => current.filter((toastId) => toastId !== id))}
+        />
+      );
+    }
+
+    render(<QueueHarness />);
+    const action = screen.getByRole("button", { name: "Run" });
+    fireEvent.click(action);
+    fireEvent.click(action);
+
+    expect(onAction).toHaveBeenCalledTimes(1);
+    expect(action).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Second");
+
+    await act(async () => resolveAction());
+    expect(screen.getByRole("alert")).toHaveTextContent("Second");
   });
 
   it("invokes the action before dismissing and restores the prior focus target", async () => {

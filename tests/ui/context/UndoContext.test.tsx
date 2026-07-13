@@ -25,6 +25,7 @@ function QueuedToastConsumer({ onAction }: { onAction: (message: string) => void
       {toast && (
         <Toast
           key={toast.id}
+          id={toast.id}
           message={toast.message}
           actionLabel={toast.actionLabel}
           onAction={toast.onAction}
@@ -36,7 +37,7 @@ function QueuedToastConsumer({ onAction }: { onAction: (message: string) => void
   );
 }
 
-function TestConsumer() {
+function TestConsumer({ actionLog = [] }: { actionLog?: string[] }) {
   const { undoManager, undo, redo, canUndo, canRedo, toast, dismissToast, showToast } =
     useUndoContext();
   return (
@@ -44,6 +45,7 @@ function TestConsumer() {
       <span data-testid="can-undo">{String(canUndo)}</span>
       <span data-testid="can-redo">{String(canRedo)}</span>
       <span data-testid="toast">{toast ? JSON.stringify(toast) : "null"}</span>
+      <span data-testid="toast-id">{toast?.id ?? "none"}</span>
       <span data-testid="toast-message">{toast?.message ?? "none"}</span>
       <span data-testid="toast-action-label">{toast?.actionLabel ?? "none"}</span>
       <button data-testid="undo" onClick={() => undo()}>
@@ -52,8 +54,11 @@ function TestConsumer() {
       <button data-testid="redo" onClick={() => redo()}>
         Redo
       </button>
-      <button data-testid="dismiss" onClick={() => dismissToast()}>
+      <button data-testid="dismiss" onClick={() => toast && dismissToast(toast.id)}>
         Dismiss
+      </button>
+      <button data-testid="toast-action" onClick={() => toast?.onAction?.()}>
+        Toast action
       </button>
       <button
         data-testid="show-toast"
@@ -87,8 +92,12 @@ function TestConsumer() {
         onClick={async () => {
           await undoManager.perform({
             description: "Create task A",
-            execute: vi.fn().mockResolvedValue(undefined),
-            undo: vi.fn().mockResolvedValue(undefined),
+            execute: vi.fn(async () => {
+              actionLog.push("execute:A");
+            }),
+            undo: vi.fn(async () => {
+              actionLog.push("undo:A");
+            }),
           });
         }}
       >
@@ -99,8 +108,12 @@ function TestConsumer() {
         onClick={async () => {
           await undoManager.perform({
             description: "Create task B",
-            execute: vi.fn().mockResolvedValue(undefined),
-            undo: vi.fn().mockResolvedValue(undefined),
+            execute: vi.fn(async () => {
+              actionLog.push("execute:B");
+            }),
+            undo: vi.fn(async () => {
+              actionLog.push("undo:B");
+            }),
           });
         }}
       >
@@ -206,11 +219,7 @@ describe("UndoContext", () => {
     expect(screen.getByTestId("can-redo").textContent).toBe("false");
     expect(screen.getByTestId("can-undo").textContent).toBe("true");
 
-    // Redo feedback queues behind the still-visible undo action.
-    expect(screen.getByTestId("toast-message").textContent).toBe("Undone: Delete task");
-    act(() => {
-      screen.getByTestId("dismiss").click();
-    });
+    // Redo invalidates the actionable undo toast before showing feedback.
     expect(screen.getByTestId("toast-message").textContent).toBe("Redone: Delete task");
   });
 
@@ -341,6 +350,78 @@ describe("UndoContext", () => {
     expect(screen.getByTestId("toast")).toHaveTextContent("null");
   });
 
+  it("keeps reminder FIFO order while replacing stale undo actions with exact redo tokens", async () => {
+    const actionLog: string[] = [];
+    render(
+      <UndoProvider>
+        <TestConsumer actionLog={actionLog} />
+      </UndoProvider>,
+    );
+
+    act(() => screen.getByTestId("show-batched-toasts").click());
+    const firstReminderId = screen.getByTestId("toast-id").textContent;
+    await act(async () => screen.getByTestId("perform-action-a").click());
+    await act(async () => screen.getByTestId("perform-action-b").click());
+    await act(async () => screen.getByTestId("undo").click());
+    await act(async () => screen.getByTestId("undo").click());
+
+    expect(screen.getByTestId("toast-message")).toHaveTextContent("First reminder");
+    act(() => screen.getByTestId("dismiss").click());
+    const secondReminderId = screen.getByTestId("toast-id").textContent;
+    expect(secondReminderId).not.toBe(firstReminderId);
+    expect(screen.getByTestId("toast-message")).toHaveTextContent("Second reminder");
+
+    act(() => screen.getByTestId("dismiss").click());
+    expect(screen.getByTestId("toast-message")).toHaveTextContent("Undone: Create task A");
+    expect(screen.getByTestId("toast-message")).not.toHaveTextContent("Create task B");
+
+    await act(async () => {
+      screen.getByTestId("toast-action").click();
+      await Promise.resolve();
+    });
+    expect(actionLog).toEqual(["execute:A", "execute:B", "undo:B", "undo:A", "execute:A"]);
+    expect(screen.getByTestId("toast-message")).toHaveTextContent("Redone: Create task A");
+
+    await act(async () => screen.getByTestId("redo").click());
+    expect(actionLog).toEqual([
+      "execute:A",
+      "execute:B",
+      "undo:B",
+      "undo:A",
+      "execute:A",
+      "execute:B",
+    ]);
+    act(() => screen.getByTestId("dismiss").click());
+    expect(screen.getByTestId("toast-message")).toHaveTextContent("Redone: Create task B");
+  });
+
+  it("keeps a rapid pair of undo requests bound to the final valid redo entry", async () => {
+    const actionLog: string[] = [];
+    render(
+      <UndoProvider>
+        <TestConsumer actionLog={actionLog} />
+      </UndoProvider>,
+    );
+    await act(async () => screen.getByTestId("perform-action-a").click());
+    await act(async () => screen.getByTestId("perform-action-b").click());
+
+    act(() => {
+      screen.getByTestId("undo").click();
+      screen.getByTestId("undo").click();
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("toast-message")).toHaveTextContent("Undone: Create task A"),
+    );
+    expect(screen.getByTestId("can-undo")).toHaveTextContent("false");
+
+    await act(async () => {
+      screen.getByTestId("toast-action").click();
+      await Promise.resolve();
+    });
+    expect(actionLog).toEqual(["execute:A", "execute:B", "undo:B", "undo:A", "execute:A"]);
+  });
+
   it("multiple actions build up undo stack", async () => {
     render(
       <UndoProvider>
@@ -367,14 +448,9 @@ describe("UndoContext", () => {
     expect(screen.getByTestId("toast-message").textContent).toBe("Undone: Create task B");
     expect(screen.getByTestId("can-undo").textContent).toBe("true"); // A still in stack
 
-    // Undo A. Its feedback queues behind the still-actionable toast for B.
+    // Undo A replaces the stale Redo B action with the exact current redo entry.
     await act(async () => {
       screen.getByTestId("undo").click();
-    });
-    expect(screen.getByTestId("toast-message").textContent).toBe("Undone: Create task B");
-
-    act(() => {
-      screen.getByTestId("dismiss").click();
     });
     expect(screen.getByTestId("toast-message").textContent).toBe("Undone: Create task A");
     expect(screen.getByTestId("can-undo").textContent).toBe("false"); // stack empty

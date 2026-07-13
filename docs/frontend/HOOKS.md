@@ -200,7 +200,7 @@
 - **Key Exports:** `useReminders`, `createReminderOwnerId`, `ReminderDeliverySettings`, `ReminderTask`
 - **Params:** (options object)
   - `refreshSettings(): Promise<{ system, toast, sound, soundVolume? }>` -- obtains one fresh validated persisted snapshot for each claim/delivery batch
-  - `onToast(task)` -- accessible in-app reminder callback
+  - `onToast(task)` -- accessible in-app reminder callback; resolves after queue submission succeeds and must not wait for the user's later toast action
   - `onSound(batchSettings)` -- awaitable reminder playback for the exact batch snapshot; rejection is a failed sound channel
   - `onFeedback?(message)` -- accessible denied/unavailable/retry feedback without a success claim
   - `enabled?: boolean` -- whether the worker is active (default: `true`)

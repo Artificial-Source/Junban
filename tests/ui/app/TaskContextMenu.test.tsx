@@ -59,6 +59,7 @@ describe("useTaskContextMenu custom date pickers", () => {
     const submenu = result.result.current.contextMenuItems.find((item) => item.id === submenuId);
     const customItem = submenu?.submenu?.find((item) => item.id === itemId);
 
+    expect(customItem?.focusDestination).toBe(true);
     act(() => customItem?.onClick?.());
 
     expect(result.result.current.contextMenu).toBeNull();

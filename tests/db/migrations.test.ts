@@ -5,9 +5,16 @@ import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import * as schema from "../../src/db/schema.js";
 import { runMigrations } from "../../src/db/migrate.js";
+import {
+  createNodeMigrationBackup,
+  getNodeMigrationBackupDirectory,
+  listNodeMigrationBackups,
+  NODE_MIGRATION_BACKUP_RETENTION,
+  restoreNodeMigrationBackup,
+} from "../../src/db/migration-backup.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const migrationsFolder = path.resolve(__dirname, "../../src/db/migrations");
@@ -195,6 +202,101 @@ describe("SQLite migrations", () => {
     } finally {
       sqlite.close();
       fs.rmSync(tempMigrations, { recursive: true, force: true });
+    }
+  });
+
+  it("retains a validated backup and leaves data unchanged on an injected migration failure", () => {
+    const tempMigrations = copyMigrationsThrough0009();
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-migration-failure-"));
+    const dbPath = path.join(tempDir, "junban.db");
+    const sqlite = new Database(dbPath);
+    try {
+      sqlite.pragma("foreign_keys = ON");
+      const db = drizzle(sqlite, { schema });
+      migrate(db, { migrationsFolder: tempMigrations });
+      sqlite
+        .prepare(
+          "INSERT INTO tasks (id, title, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+        )
+        .run("preserved", "Preserved task", "pending", "2026-01-01", "2026-01-01");
+
+      expect(() =>
+        runMigrations(db, {
+          databasePath: dbPath,
+          applyMigrations: () => {
+            throw new Error("injected migration failure");
+          },
+        }),
+      ).toThrow(/injected migration failure.*pre-migration backup is retained/i);
+
+      expect(sqlite.prepare("SELECT title FROM tasks WHERE id = ?").get("preserved")).toEqual({
+        title: "Preserved task",
+      });
+      const backups = listNodeMigrationBackups(dbPath);
+      expect(backups).toHaveLength(1);
+      expect(path.dirname(backups[0])).toBe(getNodeMigrationBackupDirectory(dbPath));
+    } finally {
+      sqlite.close();
+      fs.rmSync(tempMigrations, { recursive: true, force: true });
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("does not start migrations when backup creation fails", () => {
+    const tempMigrations = copyMigrationsThrough0009();
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-backup-failure-"));
+    const dbPath = path.join(tempDir, "junban.db");
+    const sqlite = new Database(dbPath);
+    try {
+      const db = drizzle(sqlite, { schema });
+      migrate(db, { migrationsFolder: tempMigrations });
+      const applyMigrations = vi.fn();
+
+      expect(() =>
+        runMigrations(db, {
+          databasePath: dbPath,
+          createBackup: () => {
+            throw new Error("injected backup failure");
+          },
+          applyMigrations,
+        }),
+      ).toThrow(/backup failure.*migrations were not started/i);
+      expect(applyMigrations).not.toHaveBeenCalled();
+    } finally {
+      sqlite.close();
+      fs.rmSync(tempMigrations, { recursive: true, force: true });
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("restores a retained backup after explicit recovery and enforces retention", () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-migration-restore-"));
+    const dbPath = path.join(tempDir, "junban.db");
+    const sqlite = new Database(dbPath);
+    let backupPath = "";
+    try {
+      sqlite.exec("CREATE TABLE data (value TEXT NOT NULL); INSERT INTO data VALUES ('original')");
+      for (let index = 0; index < NODE_MIGRATION_BACKUP_RETENTION + 2; index += 1) {
+        backupPath = createNodeMigrationBackup(sqlite, dbPath, {
+          now: () => new Date(Date.UTC(2026, 0, 1, 0, 0, index)),
+        });
+      }
+      expect(listNodeMigrationBackups(dbPath)).toHaveLength(NODE_MIGRATION_BACKUP_RETENTION);
+      sqlite.exec("UPDATE data SET value = 'damaged'");
+    } finally {
+      sqlite.close();
+    }
+
+    try {
+      restoreNodeMigrationBackup(dbPath, backupPath);
+      const restored = new Database(dbPath, { readonly: true });
+      try {
+        expect(restored.prepare("SELECT value FROM data").get()).toEqual({ value: "original" });
+      } finally {
+        restored.close();
+      }
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
     }
   });
 

@@ -80,7 +80,7 @@ export function bootstrap(env: Env = loadEnv()): AppServices {
   } else {
     const resolvedPath = env.DB_PATH;
     const db = getDb(resolvedPath);
-    runMigrations(db);
+    runMigrations(db, { databasePath: resolvedPath });
     storage = new SQLiteBackend(db);
     logger.info("SQLite backend initialized", { path: resolvedPath });
   }

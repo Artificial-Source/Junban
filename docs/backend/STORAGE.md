@@ -18,41 +18,47 @@ Defined in `interface.ts`. All methods are synchronous (both backends return val
 
 ### Row Types
 
-| Type                | Key Fields                                                                                                                               |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Type                | Key Fields                                                                                                                                                   |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `TaskRow`           | id, title, status (`"pending"` / `"completed"` / `"cancelled"`), priority, dueDate, recurrenceSourceId, parentId, sectionId, estimatedMinutes, actualMinutes |
-| `ProjectRow`        | id, name, color, icon, parentId, isFavorite, viewStyle (`"list"` / `"board"` / `"calendar"`), sortOrder, archived                        |
-| `TagRow`            | id, name, color                                                                                                                          |
-| `SectionRow`        | id, projectId, name, sortOrder, isCollapsed                                                                                              |
-| `TaskCommentRow`    | id, taskId, content                                                                                                                      |
-| `TaskActivityRow`   | id, taskId, action, field, oldValue, newValue                                                                                            |
-| `TaskRelationRow`   | taskId, relatedTaskId, type (`"blocks"`)                                                                                                 |
-| `DailyStatRow`      | id, date, tasksCompleted, tasksCreated, minutesTracked, streak                                                                           |
-| `TemplateRow`       | id, name, title, description, priority, tags, projectId, recurrence                                                                      |
-| `ChatMessageRow`    | sessionId, role, content, toolCallId, toolCalls                                                                                          |
-| `PluginSettingsRow` | pluginId, settings (JSON string)                                                                                                         |
-| `AppSettingRow`     | key, value                                                                                                                               |
-| `MutationResult`    | changes (affected row count)                                                                                                             |
+| `ProjectRow`        | id, name, color, icon, parentId, isFavorite, viewStyle (`"list"` / `"board"` / `"calendar"`), sortOrder, archived                                            |
+| `TagRow`            | id, name, color                                                                                                                                              |
+| `SectionRow`        | id, projectId, name, sortOrder, isCollapsed                                                                                                                  |
+| `TaskCommentRow`    | id, taskId, content                                                                                                                                          |
+| `TaskActivityRow`   | id, taskId, action, field, oldValue, newValue                                                                                                                |
+| `TaskRelationRow`   | taskId, relatedTaskId, type (`"blocks"`)                                                                                                                     |
+| `DailyStatRow`      | id, date, tasksCompleted, tasksCreated, minutesTracked, streak                                                                                               |
+| `TemplateRow`       | id, name, title, description, priority, tags, projectId, recurrence                                                                                          |
+| `ChatMessageRow`    | sessionId, role, content, toolCallId, toolCalls                                                                                                              |
+| `PluginSettingsRow` | pluginId, settings (JSON string)                                                                                                                             |
+| `AppSettingRow`     | key, value                                                                                                                                                   |
+| `MutationResult`    | changes (affected row count)                                                                                                                                 |
 
 ### Method Groups
 
-| Group              | Methods                                                                                                                                                                                         |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Group              | Methods                                                                                                                                                                                                                        |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Tasks              | `listTasks`, `listTasksFiltered`, `listTasksByParent`, `getTask`, `getTaskByRecurrenceSourceId`, `insertTask`, `insertTaskWithId`, `updateTask`, `deleteTask`, `deleteManyTasks`, `updateManyTasks`, `listTasksDueForReminder` |
-| Task-Tag Relations | `getTaskTags`, `getTaskTagsByTaskIds`, `listAllTaskTags`, `insertTaskTag`, `deleteTaskTags`, `deleteManyTaskTags`                                                                               |
-| Projects           | `listProjects`, `getProject`, `getProjectByName`, `insertProject`, `updateProject`, `deleteProject`                                                                                             |
-| Tags               | `listTags`, `getTagByName`, `insertTag`, `deleteTag`                                                                                                                                            |
-| Sections           | `listSections`, `getSection`, `insertSection`, `updateSection`, `deleteSection`                                                                                                                 |
-| Task Comments      | `listTaskComments`, `insertTaskComment`, `updateTaskComment`, `deleteTaskComment`                                                                                                               |
-| Task Activity      | `listTaskActivity`, `insertTaskActivity`                                                                                                                                                        |
-| Task Relations     | `listTaskRelations`, `getTaskRelations`, `insertTaskRelation`, `deleteTaskRelation`, `deleteAllTaskRelations`                                                                                   |
-| Daily Stats        | `getDailyStat`, `upsertDailyStat`, `listDailyStats`                                                                                                                                             |
-| Templates          | `listTemplates`, `getTemplate`, `insertTemplate`, `updateTemplate`, `deleteTemplate`                                                                                                            |
-| Chat               | `listChatMessages`, `insertChatMessage`, `deleteChatSession`, `getLatestSessionId`, `listChatSessions`, `renameChatSession`                                                                     |
-| Plugin Settings    | `loadPluginSettings`, `savePluginSettings`                                                                                                                                                      |
-| Plugin Permissions | `getPluginPermissions`, `setPluginPermissions`, `deletePluginPermissions`                                                                                                                       |
-| App Settings       | `getAppSetting`, `setAppSetting`, `deleteAppSetting`                                                                                                                                            |
-| Transactions       | `runInTransaction`                                                                                                                                                                              |
+| Task-Tag Relations | `getTaskTags`, `getTaskTagsByTaskIds`, `listAllTaskTags`, `insertTaskTag`, `deleteTaskTags`, `deleteManyTaskTags`                                                                                                              |
+| Projects           | `listProjects`, `getProject`, `getProjectByName`, `insertProject`, `updateProject`, `deleteProject`                                                                                                                            |
+| Tags               | `listTags`, `getTagByName`, `insertTag`, `deleteTag`                                                                                                                                                                           |
+| Sections           | `listSections`, `getSection`, `insertSection`, `updateSection`, `deleteSection`                                                                                                                                                |
+| Task Comments      | `listTaskComments`, `insertTaskComment`, `updateTaskComment`, `deleteTaskComment`                                                                                                                                              |
+| Task Activity      | `listTaskActivity`, `insertTaskActivity`                                                                                                                                                                                       |
+| Task Relations     | `listTaskRelations`, `getTaskRelations`, `insertTaskRelation`, `deleteTaskRelation`, `deleteAllTaskRelations`                                                                                                                  |
+| Daily Stats        | `getDailyStat`, `upsertDailyStat`, `listDailyStats`                                                                                                                                                                            |
+| Templates          | `listTemplates`, `getTemplate`, `insertTemplate`, `updateTemplate`, `deleteTemplate`                                                                                                                                           |
+| Chat               | `listChatMessages`, `insertChatMessage`, `deleteChatSession`, `getLatestSessionId`, `listChatSessions`, `renameChatSession`                                                                                                    |
+| Plugin Settings    | `loadPluginSettings`, `savePluginSettings`                                                                                                                                                                                     |
+| Plugin Permissions | `getPluginPermissions`, `setPluginPermissions`, `deletePluginPermissions`                                                                                                                                                      |
+| App Settings       | `getAppSetting`, `setAppSetting`, `deleteAppSetting`                                                                                                                                                                           |
+| Transactions       | `runInTransaction`                                                                                                                                                                                                             |
+
+## Shared backend contract
+
+`tests/storage/storage-contract.ts` defines one reusable behavioral suite, invoked for both an in-memory migrated SQLite backend and a disposable Markdown vault by `tests/storage/storage-contract.test.ts`. It covers tasks/projects/tags/sections, templates, app and plugin settings/permissions, chat messages and session metadata, AI memories, transaction commit/rollback, recurrence-source uniqueness, affected-row counts, duplicate keys, missing references, and no-op/error atomicity. Backend-specific filesystem, SQL, privacy, and recovery tests remain separate. New `IStorage` implementations must pass this suite rather than copying backend-specific expectations.
+
+The contract makes returned `TaskRow.description` a hydrated value for every task read surface, requires duplicate task-tag and AI-memory inserts to fail without replacing state, and defines chat-session deletion `changes` as the number of removed messages. These invariants match SQLite and are now enforced by Markdown as well.
 
 ## SQLite Backend
 
@@ -101,6 +107,20 @@ Key design decisions:
 - Duplicate task/project/tag IDs, duplicate non-null recurrence source identities, and dangling task-to-project, task-to-section, task-to-parent, or task-to-tag references are rejected during load/import instead of silently overwriting or dropping relationships
 - Metadata filenames for `_chat/<sessionId>.yaml` and `_task_meta/<taskId>.yaml` must be URL-safe ID segments; unsafe path segments are rejected before disk writes/deletes
 - Task comment and activity metadata writes verify that the task exists first; empty task metadata files are removed so deleted comments do not reappear after reload
+
+### Measured full-tree transaction amplification
+
+The current recovery design snapshots the complete Markdown vault before each outer write transaction. `scripts/measure-markdown-transaction-amplification.ts` builds disposable representative vaults, updates one task in three transactions per size, and reports copied-vault bytes relative to that task file. It never reads configured or development data.
+
+Evidence measured on 2026-07-13 with Node v22.22.2, Linux x64, Intel i9-10850K; command: `pnpm exec tsx scripts/measure-markdown-transaction-amplification.ts`:
+
+| Tasks/files | Vault bytes | Target bytes | Snapshot byte amplification | Median transaction | Max transaction |
+| ----------- | ----------: | -----------: | --------------------------: | -----------------: | --------------: |
+| 100         |      46,545 |          465 |                      100.1x |           116.9 ms |        209.7 ms |
+| 500         |     234,045 |          465 |                      503.3x |           488.8 ms |        799.8 ms |
+| 1,000       |     468,420 |          465 |                    1,007.4x |           797.5 ms |        905.9 ms |
+
+The byte ratio is deterministic for these fixtures; timings are environment-specific and not a CI budget. This confirms approximately linear full-tree write amplification and a material large-vault cost. Milestone 3 records the evidence but deliberately does not introduce a journaling redesign; changing the authenticated recovery model requires a separately reviewed design and crash-consistency proof.
 
 ### Local file privacy and shared vaults
 
@@ -152,7 +172,7 @@ The packaged-runtime Vitest characterization boots this same graph, writes only 
 
 ## 9+ remediation notes
 
-- Browser/Tauri sql.js persistence now performs startup recovery for crash windows where `junban.db.tmp` or `junban.db.bak` exists or the final `junban.db` fails integrity validation. It validates candidates before promotion, quarantines an invalid final DB, restores a valid tmp/backup file when available, and refuses to start with an empty replacement when no valid candidate remains. Web migrations also detect missing expected indexes before journaling a legacy current-schema database as complete.
+- Browser/Tauri sql.js persistence now performs startup recovery for crash windows where `junban.db.tmp` or `junban.db.bak` exists or the final `junban.db` fails integrity validation. It validates candidates before promotion, quarantines an invalid final DB, restores a valid tmp/backup or retained pre-migration file when available, and refuses to start with an empty replacement when no valid candidate remains. Pending migrations retain one validated AppData backup and immediately persist the migrated export atomically before normal lifecycle startup. Web migrations also detect missing expected indexes before journaling a legacy current-schema database as complete.
 - Markdown storage now persists project names on initial insert, rejects duplicate IDs and missing references during load/import, and task deletion recursively removes child tasks plus comments, activity, relations, and task/tag joins to match SQLite cascade behavior for supported fields. Private startup recovery accepts only exact, effective-user-owned transaction state from the private application-state directory; planted or legacy sibling artifacts are inert. Shared-vault interrupted transactions require non-destructive manual reconciliation.
 - Task create/update/batch-update, completion cascades plus generated occurrences, restore, reorder, import, and destructive task/project/tag deletes write through `runInTransaction()` so failed composite mutations cannot leave partially applied SQLite or Markdown state. Events are buffered by core services until commit.
 - Automatically generated occurrences persist `recurrenceSourceId` in SQLite and Markdown frontmatter. SQLite has a partial unique index and Markdown validates its in-memory/on-load index, enforcing at most one generated task for each completed source occurrence.

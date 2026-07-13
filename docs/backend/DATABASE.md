@@ -16,28 +16,28 @@ Defined in `src/db/schema.ts` using Drizzle ORM. Fourteen tables:
 
 ### `tasks`
 
-| Column              | Type              | Constraints                                                    |
-| ------------------- | ----------------- | -------------------------------------------------------------- |
-| `id`                | TEXT              | PRIMARY KEY                                                    |
-| `title`             | TEXT              | NOT NULL                                                       |
-| `description`       | TEXT              | nullable                                                       |
-| `status`            | TEXT              | NOT NULL, default "pending", enum: pending/completed/cancelled |
-| `priority`          | INTEGER           | nullable, 1-4                                                  |
-| `due_date`          | TEXT              | nullable, ISO 8601                                             |
-| `due_time`          | INTEGER (boolean) | default false                                                  |
-| `completed_at`      | TEXT              | nullable, ISO 8601                                             |
-| `project_id`        | TEXT              | FK -> projects.id, ON DELETE SET NULL                          |
-| `recurrence`        | TEXT              | nullable                                                       |
-| `recurrence_source_id` | TEXT           | nullable, unique when non-null; generated occurrence lineage   |
-| `parent_id`         | TEXT              | FK -> tasks.id (self-ref), ON DELETE CASCADE                   |
-| `remind_at`         | TEXT              | nullable, ISO 8601                                             |
-| `sort_order`        | INTEGER           | NOT NULL, default 0                                            |
-| `estimated_minutes` | INTEGER           | nullable                                                       |
-| `deadline`          | TEXT              | nullable, ISO 8601                                             |
-| `is_someday`        | INTEGER (boolean) | NOT NULL, default false                                        |
-| `section_id`        | TEXT              | FK -> sections.id, ON DELETE SET NULL                          |
-| `created_at`        | TEXT              | NOT NULL, ISO 8601                                             |
-| `updated_at`        | TEXT              | NOT NULL, ISO 8601                                             |
+| Column                 | Type              | Constraints                                                    |
+| ---------------------- | ----------------- | -------------------------------------------------------------- |
+| `id`                   | TEXT              | PRIMARY KEY                                                    |
+| `title`                | TEXT              | NOT NULL                                                       |
+| `description`          | TEXT              | nullable                                                       |
+| `status`               | TEXT              | NOT NULL, default "pending", enum: pending/completed/cancelled |
+| `priority`             | INTEGER           | nullable, 1-4                                                  |
+| `due_date`             | TEXT              | nullable, ISO 8601                                             |
+| `due_time`             | INTEGER (boolean) | default false                                                  |
+| `completed_at`         | TEXT              | nullable, ISO 8601                                             |
+| `project_id`           | TEXT              | FK -> projects.id, ON DELETE SET NULL                          |
+| `recurrence`           | TEXT              | nullable                                                       |
+| `recurrence_source_id` | TEXT              | nullable, unique when non-null; generated occurrence lineage   |
+| `parent_id`            | TEXT              | FK -> tasks.id (self-ref), ON DELETE CASCADE                   |
+| `remind_at`            | TEXT              | nullable, ISO 8601                                             |
+| `sort_order`           | INTEGER           | NOT NULL, default 0                                            |
+| `estimated_minutes`    | INTEGER           | nullable                                                       |
+| `deadline`             | TEXT              | nullable, ISO 8601                                             |
+| `is_someday`           | INTEGER (boolean) | NOT NULL, default false                                        |
+| `section_id`           | TEXT              | FK -> sections.id, ON DELETE SET NULL                          |
+| `created_at`           | TEXT              | NOT NULL, ISO 8601                                             |
+| `updated_at`           | TEXT              | NOT NULL, ISO 8601                                             |
 
 ### `projects`
 
@@ -234,12 +234,18 @@ The packaged-runtime characterization uses this sql.js/Drizzle database path. Vi
 ### `migrate.ts`
 
 **Path:** `src/db/migrate.ts`
-**Purpose:** Runs Drizzle ORM migrations from the `migrations/` directory against a better-sqlite3 database. It preflights `PRAGMA foreign_key_check` before disabling FK enforcement for migration rebuilds, re-enables FK enforcement afterward, and checks again before reporting success. Can be executed standalone via `pnpm db:migrate`.
-**Key Exports:** `runMigrations(db: BetterSQLite3Database)`
-**Key Dependencies:** `drizzle-orm/better-sqlite3/migrator`
+**Purpose:** Runs Drizzle ORM migrations from the `migrations/` directory against a better-sqlite3 database. It checks integrity and foreign keys before migration, creates a validated consistent backup when an existing file has pending repository migrations, disables FK enforcement only around the transactional Drizzle migration, and re-enables/checks integrity and FKs afterward. A backup or migration failure aborts startup and records a diagnostic rather than replacing existing data. It can be executed standalone via `pnpm db:migrate`.
+**Key Exports:** `runMigrations(db, options)`
+**Key Dependencies:** `drizzle-orm/better-sqlite3/migrator`, `migration-backup.ts`
 **Used By:** `src/bootstrap.ts`
 
 ---
+
+### `migration-backup.ts`
+
+**Path:** `src/db/migration-backup.ts`
+**Purpose:** Creates validated Node SQLite snapshots with `VACUUM INTO`, lists/rotates the three newest migration backups, and validates plus atomically restores an operator-selected backup after all Junban processes are stopped.
+**Key Exports:** `createNodeMigrationBackup`, `listNodeMigrationBackups`, `restoreNodeMigrationBackup`, `nodeMigrationRollbackCommand`
 
 ### `migrate-web.ts`
 
@@ -247,7 +253,8 @@ The packaged-runtime characterization uses this sql.js/Drizzle database path. Vi
 **Purpose:** Runs sql.js migrations in the browser/Tauri path by importing raw SQL strings (via Vite `?raw` imports), recording applied migrations in `__junban_web_migrations`, and applying only missing migrations. Existing current-schema databases without a journal are detected and recorded instead of rerunning DDL only after required tables, columns, and indexes are present; missing expected indexes keep the migration pending. Duplicate table/index/column DDL from a partially applied migration is skipped only when the target object already exists.
 **Key Exports:**
 
-- `runWebMigrations(sqlite: Database): boolean` -- returns `true` when migrations or journal backfills changed the sql.js database.
+- `hasPendingWebMigrations(sqlite)` -- non-mutating pending-migration check used before taking a persisted backup.
+- `runWebMigrations(sqlite, options?): boolean` -- returns `true` when migrations or journal backfills changed the sql.js database; tests can inject a failure before a migration.
 - `webMigrationIds: string[]` -- migration IDs derived from the same raw-SQL migration list used by `runWebMigrations()`; tests use this to guard parity with `src/db/migrations/*.sql`.
 
 **Key Dependencies:** Raw SQL migration files
@@ -258,7 +265,7 @@ The packaged-runtime characterization uses this sql.js/Drizzle database path. Vi
 ### `persistence.ts`
 
 **Path:** `src/db/persistence.ts`
-**Purpose:** Tauri-specific file persistence for the sql.js database. Loads and saves the database binary to the Tauri AppData directory (`ASF Junban/junban.db`), distinguishes missing first-run files from read/corruption errors, and saves through temp/backup files plus rename to avoid clobbering the last good database on write failure. Startup checks the database file path directly to avoid bare-directory scope failures on packaged desktop builds.
+**Purpose:** Tauri-specific file persistence for the sql.js database. Loads and saves the database binary to the Tauri AppData directory (`ASF Junban/junban.db`), distinguishes missing first-run files from read/corruption errors, and saves through temp/backup files plus rename to avoid clobbering the last good database on write failure. Before pending migrations, it atomically retains one validated image at `ASF Junban/backups/junban.db.pre-migration.db`. Startup can recover from that retained image after final/tmp/ordinary-backup candidates fail. Startup checks the database file path directly to avoid bare-directory scope failures on packaged desktop builds.
 **Key Exports:**
 
 - `loadDbFile(): Promise<Uint8Array | null>`
@@ -365,6 +372,8 @@ Both approaches apply the same SQL migrations to maintain schema consistency acr
 
 The web migrator also recognizes legacy current-schema databases and journals those migrations without rerunning already-applied DDL only when expected tables, columns, and indexes exist. If a browser/Tauri database was interrupted mid-migration before its journal row was written, duplicate table/index/column creation is treated as already applied only after verifying the target object exists, then the remaining statements continue. Each web migration is run in a transaction, with migration-declared `PRAGMA foreign_key_check` statements inspected before commit and full integrity/FK health checked before journaling success.
 
+Packaged Tauri startup treats schema migration as an immediate durability boundary. When persisted bytes have pending migrations, it first atomically writes the retained pre-migration image, migrates the in-memory sql.js database, then immediately persists the exported migrated image through the normal `junban.db.tmp` / `junban.db.bak` promotion. Backup, migration, or promotion failure closes that sql.js instance and aborts startup. It is not caught as a best-effort lifecycle flush, so later app writes cannot accidentally publish a partly migrated image.
+
 ---
 
 ## See Also
@@ -378,6 +387,19 @@ The web migrator also recognizes legacy current-schema databases and journals th
 - `runWebMigrations()` imports the same migration, wraps migration statements in a transaction, and verifies full index/FK parity for sql.js databases rather than relying only on table/column presence.
 - Migration `0011_recurring_occurrence_identity` additively appends nullable `tasks.recurrence_source_id` and a partial unique index over non-null values. Existing rows remain byte-for-byte logical equivalents with `NULL` lineage; there is no backfill or task-table rebuild.
 
-### 0011 rollout and rollback
+### Migration backup location, retention, and rollback
 
-Back up `junban.db` together with any active `-wal`/`-shm` state using the normal stopped-application backup procedure before upgrading. The migration is transactional in both Node/Drizzle and sql.js paths. If migration fails, keep the pre-upgrade database and restore that backup rather than manually editing the migration journals. Rolling application code back after a successful migration is safe because older code ignores the additive nullable column/index; removing them is unnecessary and SQLite cannot drop the column safely on older versions without a table rebuild. Do not edit existing task rows to synthesize lineage during rollout.
+For Node/server/CLI/MCP SQLite, a pending migration against an existing database creates a consistent snapshot (including committed WAL state) under `<DB directory>/backups/` named `<database>.pre-migration.<UTC timestamp>.db`. Junban validates it and retains the newest **three** snapshots. A current schema does not rotate backups on every startup.
+
+Stop every Junban process before restore. List and restore with the same explicit database path:
+
+```bash
+pnpm db:migrate -- --list-backups --db /absolute/path/to/junban.db
+pnpm db:migrate -- --restore /absolute/path/to/backups/junban.db.pre-migration.<timestamp>.db --db /absolute/path/to/junban.db
+```
+
+Restore validates integrity/FKs, atomically replaces the database, removes stale WAL/SHM sidecars, and validates the restored image. Never copy a backup over a database while a server, CLI, MCP process, or desktop development backend has it open. Do not edit `__drizzle_migrations` manually.
+
+Packaged Tauri retains one pre-migration image at `ASF Junban/backups/junban.db.pre-migration.db` below the app's OS-managed AppData root. The startup recovery order is valid final, valid temp, valid ordinary backup, then this retained migration backup. Keep a copy of the whole `ASF Junban` directory before manual intervention.
+
+Migration `0011` is additive. Rolling application code back after a successful migration is safe because older code ignores the nullable column/index; removing them is unnecessary and SQLite cannot drop the column safely on older versions without a table rebuild. Do not edit existing task rows to synthesize lineage during rollout.

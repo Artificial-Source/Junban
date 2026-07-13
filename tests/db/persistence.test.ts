@@ -154,6 +154,72 @@ describe("Tauri database persistence", () => {
     );
   });
 
+  it("recovers a corrupt final database from the retained migration backup", async () => {
+    const { loadDbFile } = await import("../../src/db/persistence.js");
+    const corrupt = new Uint8Array([0]);
+    const migrationBackup = new Uint8Array([9, 8, 7]);
+
+    fsMocks.exists.mockImplementation(async (pathName: string) =>
+      ["ASF Junban/junban.db", "ASF Junban/backups/junban.db.pre-migration.db"].includes(pathName),
+    );
+    fsMocks.readFile.mockImplementation(async (pathName: string) =>
+      pathName === "ASF Junban/junban.db" ? corrupt : migrationBackup,
+    );
+    fsMocks.createWebDb.mockImplementation(async (data: Uint8Array) => {
+      if (data === corrupt) throw new Error("injected corruption");
+      return { sqlite: { close: vi.fn() } };
+    });
+
+    await expect(loadDbFile()).resolves.toBe(migrationBackup);
+    expect(fsMocks.writeFile).toHaveBeenCalledWith("ASF Junban/junban.db.tmp", migrationBackup, {
+      baseDir: "appData",
+    });
+    expect(fsMocks.rename).toHaveBeenCalledWith(
+      "ASF Junban/junban.db.tmp",
+      "ASF Junban/junban.db",
+      {
+        oldPathBaseDir: "appData",
+        newPathBaseDir: "appData",
+      },
+    );
+  });
+
+  it("aborts before migration when retaining the browser backup fails", async () => {
+    const { saveDbMigrationBackup } = await import("../../src/db/persistence.js");
+    const backupError = new Error("injected backup write failure");
+    fsMocks.exists.mockResolvedValue(false);
+    fsMocks.writeFile.mockRejectedValueOnce(backupError);
+
+    await expect(saveDbMigrationBackup(new Uint8Array([1, 2, 3]))).rejects.toThrow(
+      "injected backup write failure",
+    );
+    expect(fsMocks.rename).not.toHaveBeenCalled();
+  });
+
+  it("restores the previous retained migration backup when promotion fails", async () => {
+    const { saveDbMigrationBackup } = await import("../../src/db/persistence.js");
+    fsMocks.exists.mockImplementation(
+      async (pathName: string) => pathName === "ASF Junban/backups/junban.db.pre-migration.db",
+    );
+    fsMocks.rename
+      .mockResolvedValueOnce(undefined) // retained -> previous
+      .mockRejectedValueOnce(new Error("injected migration-backup promotion failure"))
+      .mockResolvedValueOnce(undefined); // previous -> retained
+
+    await expect(saveDbMigrationBackup(new Uint8Array([1, 2, 3]))).rejects.toThrow(
+      /migrations were not started/i,
+    );
+    expect(fsMocks.rename).toHaveBeenNthCalledWith(
+      3,
+      "ASF Junban/backups/junban.db.pre-migration.db.previous",
+      "ASF Junban/backups/junban.db.pre-migration.db",
+      {
+        oldPathBaseDir: "appData",
+        newPathBaseDir: "appData",
+      },
+    );
+  });
+
   it("restores the backup when temp promotion fails", async () => {
     const { saveDbFile } = await import("../../src/db/persistence.js");
     const promotionError = new Error("rename interrupted");

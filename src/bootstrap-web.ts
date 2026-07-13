@@ -1,4 +1,4 @@
-import { runWebMigrations } from "./db/migrate-web.js";
+import { hasPendingWebMigrations, runWebMigrations } from "./db/migrate-web.js";
 import { TaskService } from "./core/tasks.js";
 import { ProjectService } from "./core/projects.js";
 import { TagService } from "./core/tags.js";
@@ -18,7 +18,7 @@ import {
 import { Plugin } from "./plugins/lifecycle.js";
 import type { Permission } from "./plugins/types.js";
 import { ToolRegistry } from "./ai/tools/registry.js";
-import { loadDbFile, saveDbFile } from "./db/persistence.js";
+import { loadDbFile, saveDbFile, saveDbMigrationBackup } from "./db/persistence.js";
 import { SQLiteBackend } from "./storage/sqlite-backend.js";
 import type { IStorage } from "./storage/interface.js";
 import { createMutationTrackedStorage } from "./storage/mutation-tracked.js";
@@ -110,6 +110,31 @@ async function createWebServices(): Promise<WebServicesRuntime> {
     const existingData = await loadDbFile();
     const { createWebDb } = await import("./db/client-web.js");
     const { db, sqlite } = await createWebDb(existingData ?? undefined);
+    let migrationsChanged = false;
+    try {
+      const migrationPending = hasPendingWebMigrations(sqlite);
+      if (existingData && migrationPending && isTauri()) {
+        await saveDbMigrationBackup(existingData);
+      }
+      migrationsChanged = runWebMigrations(sqlite);
+      if (migrationsChanged && isTauri()) {
+        // Migration persistence is an immediate startup boundary, not a
+        // best-effort debounced mutation. saveDbFile itself uses tmp/backup
+        // promotion and restores the prior final image if promotion fails.
+        await saveDbFile(sqlite.export());
+      }
+    } catch (err) {
+      logger.error("Failed to migrate or persist web SQLite database", { error: String(err) });
+      recordDiagnostic(
+        "migration",
+        "Failed to migrate or persist web SQLite database; startup was aborted",
+        { error: String(err) },
+        "error",
+      );
+      sqlite.close();
+      throw err;
+    }
+
     // The renderer shell owns the one native bridge. This runtime owns only
     // persistence and reversible direct-service preparation.
     const lifecycle = createApplicationLifecycle({
@@ -117,20 +142,6 @@ async function createWebServices(): Promise<WebServicesRuntime> {
       tauri: false,
     });
     await lifecycle.start();
-    const migrationReservation = lifecycle.reserveMutation();
-    const migrationsChanged = runWebMigrations(sqlite);
-    if (migrationsChanged && isTauri()) {
-      migrationReservation.markDirty();
-      await lifecycle.flush().catch((err: unknown) => {
-        logger.error("Failed to persist web SQLite migrations", { error: String(err) });
-        recordDiagnostic(
-          "migration",
-          "Failed to persist web SQLite migrations",
-          { error: String(err) },
-          "error",
-        );
-      });
-    }
     logger.info("Web SQLite initialized", { hasExistingData: !!existingData, migrationsChanged });
 
     const storageBackend = new SQLiteBackend(db, {

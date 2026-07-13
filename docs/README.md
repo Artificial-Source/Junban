@@ -4,21 +4,22 @@ This is the canonical documentation entry point for Junban contributors and AI a
 
 ## Start Here
 
-| You want to...              | Read this first                                      |
-| --------------------------- | ---------------------------------------------------- |
-| Understand the project      | [`../CLAUDE.md`](../CLAUDE.md)                       |
-| Find the right doc quickly  | [`../AGENTS.md`](../AGENTS.md)                       |
-| Set up local development    | [`guides/SETUP.md`](guides/SETUP.md)                 |
-| Contribute safely           | [`guides/CONTRIBUTING.md`](guides/CONTRIBUTING.md)   |
-| Understand architecture     | [`guides/ARCHITECTURE.md`](guides/ARCHITECTURE.md)   |
-| Review architecture records | [`adr/README.md`](adr/README.md)                     |
-| Understand performance      | [`guides/PERFORMANCE.md`](guides/PERFORMANCE.md)     |
-| Run accessibility checks    | [`guides/ACCESSIBILITY.md`](guides/ACCESSIBILITY.md) |
-| Check roadmap and status    | [`planning/ROADMAP.md`](planning/ROADMAP.md)         |
-| Review security model       | [`guides/SECURITY.md`](guides/SECURITY.md)           |
-| Review Rust audit policy    | [`guides/RUST_AUDIT.md`](guides/RUST_AUDIT.md)       |
-| Operate a release           | [`guides/RELEASES.md`](guides/RELEASES.md)           |
-| Plan non-trivial changes    | [`../PLANS.md`](../PLANS.md)                         |
+| You want to...              | Read this first                                          |
+| --------------------------- | -------------------------------------------------------- |
+| Understand the project      | [`../CLAUDE.md`](../CLAUDE.md)                           |
+| Find the right doc quickly  | [`../AGENTS.md`](../AGENTS.md)                           |
+| Set up local development    | [`guides/SETUP.md`](guides/SETUP.md)                     |
+| Recover from storage errors | [`guides/TROUBLESHOOTING.md`](guides/TROUBLESHOOTING.md) |
+| Contribute safely           | [`guides/CONTRIBUTING.md`](guides/CONTRIBUTING.md)       |
+| Understand architecture     | [`guides/ARCHITECTURE.md`](guides/ARCHITECTURE.md)       |
+| Review architecture records | [`adr/README.md`](adr/README.md)                         |
+| Understand performance      | [`guides/PERFORMANCE.md`](guides/PERFORMANCE.md)         |
+| Run accessibility checks    | [`guides/ACCESSIBILITY.md`](guides/ACCESSIBILITY.md)     |
+| Check roadmap and status    | [`planning/ROADMAP.md`](planning/ROADMAP.md)             |
+| Review security model       | [`guides/SECURITY.md`](guides/SECURITY.md)               |
+| Review Rust audit policy    | [`guides/RUST_AUDIT.md`](guides/RUST_AUDIT.md)           |
+| Operate a release           | [`guides/RELEASES.md`](guides/RELEASES.md)               |
+| Plan non-trivial changes    | [`../PLANS.md`](../PLANS.md)                             |
 
 ## Structure
 

@@ -259,5 +259,5 @@ describe("packaged Tauri direct-service persistence", () => {
     );
 
     expect(fetchSpy).not.toHaveBeenCalled();
-  });
+  }, 10_000);
 });

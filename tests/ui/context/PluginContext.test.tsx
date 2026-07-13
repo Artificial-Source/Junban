@@ -14,8 +14,16 @@ vi.mock("../../../src/ui/api/plugins.js", () => pluginApiMocks);
 import { PluginProvider, usePluginContext } from "../../../src/ui/context/PluginContext.js";
 
 function TestConsumer() {
-  const { plugins, commands, statusBarItems, panels, views, executeCommand, refreshPlugins } =
-    usePluginContext();
+  const {
+    plugins,
+    commands,
+    statusBarItems,
+    panels,
+    views,
+    resourceStates,
+    executeCommand,
+    refreshPlugins,
+  } = usePluginContext();
   return (
     <div>
       <span data-testid="plugins">{JSON.stringify(plugins)}</span>
@@ -25,10 +33,17 @@ function TestConsumer() {
       <span data-testid="views">{JSON.stringify(views)}</span>
       <span data-testid="plugin-count">{plugins.length}</span>
       <span data-testid="command-count">{commands.length}</span>
-      <button data-testid="execute" onClick={() => executeCommand("cmd-1")}>
+      <span data-testid="plugin-status">{resourceStates.plugins.status}</span>
+      <span data-testid="plugin-has-data">{String(resourceStates.plugins.hasData)}</span>
+      <span data-testid="plugin-error">{resourceStates.plugins.error ?? "none"}</span>
+      <span data-testid="status-bar-status">{resourceStates.statusBar.status}</span>
+      <button
+        data-testid="execute"
+        onClick={() => void executeCommand("cmd-1").catch(() => undefined)}
+      >
         Execute
       </button>
-      <button data-testid="refresh" onClick={() => refreshPlugins()}>
+      <button data-testid="refresh" onClick={() => void refreshPlugins().catch(() => undefined)}>
         Refresh
       </button>
     </div>
@@ -331,26 +346,53 @@ describe("PluginContext", () => {
     });
   });
 
-  it("handles api errors gracefully on mount", async () => {
+  it("exposes initial load errors instead of treating a failure as empty data", async () => {
     pluginApiMocks.listPlugins.mockRejectedValue(new Error("Server error"));
-    pluginApiMocks.listPluginCommands.mockRejectedValue(new Error("Server error"));
-    pluginApiMocks.getStatusBarItems.mockRejectedValue(new Error("Server error"));
-    pluginApiMocks.getPluginPanels.mockRejectedValue(new Error("Server error"));
-    pluginApiMocks.getPluginViews.mockRejectedValue(new Error("Server error"));
 
-    // Should not throw — errors are caught internally
     render(
       <PluginProvider>
         <TestConsumer />
       </PluginProvider>,
     );
 
-    await waitFor(() => {
-      expect(pluginApiMocks.listPlugins).toHaveBeenCalled();
-    });
+    await waitFor(() => expect(screen.getByTestId("plugin-status")).toHaveTextContent("error"));
+    expect(screen.getByTestId("plugin-count")).toHaveTextContent("0");
+    expect(screen.getByTestId("plugin-has-data")).toHaveTextContent("false");
+    expect(screen.getByTestId("plugin-error")).toHaveTextContent("Server error");
+  });
 
-    // State should remain empty (defaults)
-    expect(screen.getByTestId("plugin-count").textContent).toBe("0");
-    expect(screen.getByTestId("command-count").textContent).toBe("0");
+  it("retains last-known plugin data when a refresh fails and recovers on retry", async () => {
+    pluginApiMocks.listPlugins.mockResolvedValueOnce([
+      {
+        id: "p1",
+        name: "Known Plugin",
+        version: "1.0.0",
+        author: "Test",
+        description: "Known data",
+        enabled: true,
+        permissions: [],
+        settings: [],
+        builtin: false,
+      },
+    ]);
+
+    render(
+      <PluginProvider>
+        <TestConsumer />
+      </PluginProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId("plugin-count")).toHaveTextContent("1"));
+
+    pluginApiMocks.listPlugins.mockRejectedValueOnce(new Error("refresh failed"));
+    act(() => screen.getByTestId("refresh").click());
+    await waitFor(() => expect(screen.getByTestId("plugin-status")).toHaveTextContent("error"));
+    expect(screen.getByTestId("plugin-count")).toHaveTextContent("1");
+    expect(screen.getByTestId("plugins")).toHaveTextContent("Known Plugin");
+    expect(screen.getByTestId("plugin-has-data")).toHaveTextContent("true");
+
+    pluginApiMocks.listPlugins.mockResolvedValueOnce([]);
+    act(() => screen.getByTestId("refresh").click());
+    await waitFor(() => expect(screen.getByTestId("plugin-status")).toHaveTextContent("ready"));
+    expect(screen.getByTestId("plugin-count")).toHaveTextContent("0");
   });
 });

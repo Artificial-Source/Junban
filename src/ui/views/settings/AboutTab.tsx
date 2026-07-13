@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { ExternalLink, Bug, MessageSquarePlus } from "lucide-react";
 import { isTauri } from "../../../utils/tauri.js";
 import { APP_VERSION } from "../../../config/defaults.js";
@@ -6,6 +6,7 @@ import { api } from "../../api/index.js";
 import { getErrorMessage, recordError } from "../../errors/error-log.js";
 import { ErrorLogPanel } from "./ErrorLogPanel.js";
 import { useApplicationLifecycle } from "../../context/ApplicationLifecycleContext.js";
+import { sanitizeUrlsInTextForLogging } from "../../../utils/url-sanitizer.js";
 
 const RELEASES_URL = "https://github.com/Artificial-Source/Junban/releases/latest";
 const CHANGELOG_URL = "https://github.com/Artificial-Source/Junban/blob/developer/CHANGELOG.md";
@@ -200,11 +201,19 @@ function detectOS(): string {
 export function AboutTab() {
   const { restart } = useApplicationLifecycle();
   const [updateStatus, setUpdateStatus] = useState<
-    "idle" | "checking" | "available" | "installing" | "up-to-date" | "error"
+    | "idle"
+    | "checking"
+    | "available"
+    | "installing"
+    | "restarting"
+    | "installed-awaiting-restart"
+    | "up-to-date"
+    | "error"
   >("idle");
   const [pendingUpdate, setPendingUpdate] = useState<PendingUpdate | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [updateProgress, setUpdateProgress] = useState<string | null>(null);
+  const updateOperationRef = useRef<"checking" | "installing" | "restarting" | null>(null);
   const isTauriApp = isTauri();
 
   // System info state
@@ -241,7 +250,11 @@ export function AboutTab() {
     });
   }, []);
 
+  const safeUpdateError = (error: unknown) => sanitizeUrlsInTextForLogging(getErrorMessage(error));
+
   const handleCheckUpdate = async () => {
+    if (updateOperationRef.current || updateStatus === "installed-awaiting-restart") return;
+    updateOperationRef.current = "checking";
     setUpdateStatus("checking");
     setPendingUpdate(null);
     setUpdateError(null);
@@ -257,13 +270,34 @@ export function AboutTab() {
       }
     } catch (err) {
       recordError("updater.check", err);
-      setUpdateError(`Update check failed: ${getErrorMessage(err)}`);
+      setUpdateError(`Update check failed: ${safeUpdateError(err)}`);
       setUpdateStatus("error");
+    } finally {
+      if (updateOperationRef.current === "checking") updateOperationRef.current = null;
+    }
+  };
+
+  const handleRestartInstalledUpdate = async () => {
+    if (!pendingUpdate || updateOperationRef.current) return;
+    updateOperationRef.current = "restarting";
+    setUpdateStatus("restarting");
+    setUpdateError(null);
+    setUpdateProgress("Update installed. Restarting Junban...");
+    try {
+      await restart();
+    } catch (err) {
+      recordError("updater.relaunch", err, { targetVersion: pendingUpdate.version });
+      setUpdateError(`Update installed, but restart failed: ${safeUpdateError(err)}`);
+      setUpdateProgress(null);
+      setUpdateStatus("installed-awaiting-restart");
+    } finally {
+      if (updateOperationRef.current === "restarting") updateOperationRef.current = null;
     }
   };
 
   const handleInstallUpdate = async () => {
-    if (!pendingUpdate) return;
+    if (!pendingUpdate || updateOperationRef.current || updateStatus !== "available") return;
+    updateOperationRef.current = "installing";
     setUpdateStatus("installing");
     setUpdateError(null);
     setUpdateProgress("Preparing update...");
@@ -293,20 +327,27 @@ export function AboutTab() {
         downloadedBytes,
         totalBytes,
       });
-      setUpdateError(`Update install failed: ${getErrorMessage(err)}`);
+      setUpdateError(`Update install failed: ${safeUpdateError(err)}`);
       setUpdateProgress(null);
       setUpdateStatus("available");
+      updateOperationRef.current = null;
       return;
     }
 
+    // Keep the operation lock across installation and the first restart. A
+    // successful install is never offered to the installer a second time.
+    updateOperationRef.current = "restarting";
+    setUpdateStatus("restarting");
+    setUpdateProgress("Update installed. Restarting Junban...");
     try {
-      setUpdateProgress("Update installed. Restarting Junban...");
       await restart();
     } catch (err) {
       recordError("updater.relaunch", err, { targetVersion: pendingUpdate.version });
-      setUpdateError(`Update installed, but restart failed: ${getErrorMessage(err)}`);
+      setUpdateError(`Update installed, but restart failed: ${safeUpdateError(err)}`);
       setUpdateProgress(null);
-      setUpdateStatus("error");
+      setUpdateStatus("installed-awaiting-restart");
+    } finally {
+      if (updateOperationRef.current === "restarting") updateOperationRef.current = null;
     }
   };
 
@@ -337,8 +378,13 @@ export function AboutTab() {
         {isTauriApp && (
           <div className="mt-3">
             <button
-              onClick={handleCheckUpdate}
-              disabled={updateStatus === "checking"}
+              onClick={() => void handleCheckUpdate()}
+              disabled={
+                updateStatus === "checking" ||
+                updateStatus === "installing" ||
+                updateStatus === "restarting" ||
+                updateStatus === "installed-awaiting-restart"
+              }
               className="px-3 py-1.5 text-sm border border-border rounded-lg hover:bg-surface-secondary disabled:opacity-50"
             >
               {updateStatus === "checking" ? "Checking..." : "Check for Updates"}
@@ -347,9 +393,9 @@ export function AboutTab() {
               <div className="mt-2">
                 <p className="text-sm text-success">Update available: v{pendingUpdate.version}</p>
                 <button
-                  onClick={handleInstallUpdate}
+                  onClick={() => void handleInstallUpdate()}
                   disabled={updateStatus === "installing"}
-                  className="mt-1 px-3 py-1.5 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover"
+                  className="mt-1 px-3 py-1.5 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover disabled:opacity-60"
                 >
                   {updateStatus === "installing" ? "Installing..." : "Install and Restart"}
                 </button>
@@ -366,6 +412,25 @@ export function AboutTab() {
                     </p>
                   </div>
                 )}
+              </div>
+            )}
+            {updateStatus === "restarting" && (
+              <p className="mt-2 text-sm text-on-surface-muted" role="status">
+                {updateProgress ?? "Update installed. Restarting Junban..."}
+              </p>
+            )}
+            {updateStatus === "installed-awaiting-restart" && pendingUpdate && (
+              <div className="mt-2">
+                <p className="text-sm text-success">
+                  Update v{pendingUpdate.version} is installed and awaiting restart.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void handleRestartInstalledUpdate()}
+                  className="mt-2 px-3 py-1.5 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover"
+                >
+                  Restart now
+                </button>
               </div>
             )}
             {updateStatus === "up-to-date" && (

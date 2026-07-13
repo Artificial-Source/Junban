@@ -109,6 +109,7 @@ This nesting order still matters because inner providers can depend on outer one
   - `statusBarItems: StatusBarItemInfo[]` -- status bar items
   - `panels: PanelInfo[]` -- sidebar panels
   - `views: ViewInfo[]` -- custom views
+  - `resourceStates` -- explicit loading/ready/error plus `hasData` for plugins, commands, status bar, panels, and views
   - `refreshPlugins: () => Promise<void>` -- re-fetch plugin list
   - `refreshCommands: () => Promise<void>` -- re-fetch commands
   - `refreshStatusBar: () => Promise<void>` -- re-fetch status bar items
@@ -118,7 +119,7 @@ This nesting order still matters because inner providers can depend on outer one
 - **Polling:** Status bar items and panels are polled every 30 seconds via `setInterval` to pick up dynamic updates from running plugins.
 - **Key Dependencies:** `api` (listPlugins, listPluginCommands, getStatusBarItems, getPluginPanels, getPluginViews, executePluginCommand)
 - **Used By:** `Sidebar.tsx` (panels, views), `App.tsx` (commands, status bar), `PluginsTab.tsx`, `PluginStoreView.tsx`
-- **Notes:** Plugin and plugin-view hydration still run eagerly on mount so plugin-provided start views and sidebar entries are available immediately. Plugin commands, status bar items, and panels are deferred through a shared idle-or-timeout startup scheduler to reduce startup contention while preserving the same eventual data flow. Uses a `mountedRef` to prevent state updates after unmount, avoiding React warnings. The `executeCommand` function automatically refreshes status bar and panels after execution completes.
+- **Notes:** Plugin and plugin-view hydration still run eagerly on mount so plugin-provided start views and sidebar entries are available immediately. Plugin commands, status bar items, and panels are deferred through a shared idle-or-timeout startup scheduler to reduce startup contention while preserving the same eventual data flow. Every resource keeps last-known data on refresh failure and records a privacy-safe diagnostic; initial failure remains distinguishable from a successful empty response. Refresh promises reject so command/mutation callers can surface post-mutation refresh failure. Per-resource request sequences and the mounted guard fence stale StrictMode responses. The `executeCommand` function automatically refreshes status bar and panels after execution completes.
 
 ---
 
@@ -205,7 +206,9 @@ This nesting order still matters because inner providers can depend on outer one
   - `authoritativeSettings: GeneralSettings | null` -- last complete persisted hydration; `null` gates reminder delivery
   - `loaded: boolean` -- whether the UI may render settings/defaults
   - `hydrationStatus: "loading" | "ready" | "error"` and `hydrationError` -- persisted-authority state, distinct from UI readiness
-  - `updateSetting: <K>(key, value) => void` -- optimistic UI update; serialized authoritative state changes only after persistence acknowledges them
+  - `settingWriteStates` -- per-key pending/error state for optimistic writes
+  - `updateSetting: <K>(key, value) => Promise<SettingWriteOutcome<K>>` -- awaitable acknowledged/failed result; serialized authoritative state changes only after persistence acknowledges them
+  - `retrySetting(key)` -- retries the exact value retained by the latest failed write for that key
   - `refreshSettings(): Promise<GeneralSettings>` -- fetches, validates, applies, and returns one exact persisted snapshot; rejection pauses reminder work
 - **GeneralSettings Interface:**
   - `accent_color: string` -- hex color for accent
@@ -230,7 +233,7 @@ This nesting order still matters because inner providers can depend on outer one
   - `reduce_animations` -> toggles `reduce-motion` class on `<html>`
 - **Key Dependencies:** `api` (getAppSetting, setAppSetting)
 - **Used By:** `GeneralTab.tsx`, `AppearanceTab.tsx`, `DatePicker.tsx`, `useSoundEffect.ts`, `Today.tsx`, `Project.tsx`, and any component that reads user preferences
-- **Notes:** The provider loads settings via one batch fetch on mount, but no longer hides the whole app while waiting. Visual defaults come from `DEFAULT_SETTINGS` plus early theme/bootstrap work in `main.tsx`, then persisted settings replace them as soon as the fetch resolves. UI readiness and persisted authority are deliberately separate: a failed load renders defaults, records a diagnostic, exposes an accessible **Retry settings** alert, and leaves `authoritativeSettings` null so reminder claims remain paused. A successful refresh supplies authority and activates the worker. Every refresh waits for already-requested local writes; if another write starts during the read, that response is discarded and fetched again. Hydration sequences are fenced so an older response cannot overwrite or authorize work behind a newer refresh. Local writes are serialized in invocation order, preventing a delayed acknowledgement from replacing newer acknowledged state. Updates remain visually immediate, while delivery-visible authority changes only after `setAppSetting` resolves; packaged direct persistence still rejects a post-commit flush failure and `ApplicationLifecycleProvider` shows the retained safe retry action. All setting values are stored as strings in the backend. Typed enums, booleans, notification offsets, accent color, and sound volume are validated while loading; malformed persisted values retain defaults instead of silently enabling a channel or exposing an invalid option. The `darkenColor` helper converts hex to HSL, reduces lightness, and converts back. The context default is render-safe but non-authoritative.
+- **Notes:** The provider loads settings via one batch fetch on mount, but no longer hides the whole app while waiting. Visual defaults come from `DEFAULT_SETTINGS` plus early theme/bootstrap work in `main.tsx`, then persisted settings replace them as soon as the fetch resolves. UI readiness and persisted authority are deliberately separate: a failed load renders defaults, records a diagnostic, exposes an accessible **Retry settings** alert, and leaves `authoritativeSettings` null so reminder claims remain paused. A successful refresh supplies authority and activates the worker. Every refresh waits for already-requested local writes; if another write starts during the read, that response is discarded and fetched again. Hydration sequences are fenced so an older response cannot overwrite or authorize work behind a newer refresh. Local writes are serialized in invocation order and return discriminated outcomes. Optimistic values receive visible per-key saving/failure state and exact-value retry; a rejected value never enters `authoritativeSettings`, so reminder delivery cannot use it. A delayed older response also cannot clear the pending/error state for a newer same-key value. Packaged direct persistence still rejects a post-commit flush failure and `ApplicationLifecycleProvider` shows the retained safe retry action. All setting values are stored as strings in the backend. Typed enums, booleans, notification offsets, accent color, and sound volume are validated while loading; malformed persisted values retain defaults instead of silently enabling a channel or exposing an invalid option. The `darkenColor` helper converts hex to HSL, reduces lightness, and converts back. The context default is render-safe but non-authoritative.
 
 ---
 
@@ -243,7 +246,7 @@ This nesting order still matters because inner providers can depend on outer one
   - `useAppState()` -- hook to consume the context
 - **Context Value (`AppState` interface):**
   - `currentView: View` -- active view/route
-  - `projects: ProjectType[]` -- all projects
+  - `projects: ProjectType[]` plus `projectLoadState` / `retryProjects` -- last-known projects and explicit recovery state
   - `selectedProjectId: string | null` -- currently selected project
   - `selectedRouteTaskId: string | null` -- task ID from route params
   - `selectedPluginViewId: string | null` -- active plugin view ID
@@ -252,8 +255,8 @@ This nesting order still matters because inner providers can depend on outer one
   - `multiSelectedIds: Set<string>` -- bulk-selected task IDs
   - `featureSettings: GeneralSettings` -- current feature flag values
   - `pluginViews: ViewInfo[]` -- registered plugin views
-  - `sections: Section[]` -- project sections
-  - `availableTags: string[]` -- all tag names
+  - `sections: Section[]` plus scoped `sectionLoadState` / `retrySections` -- project sections without cross-project stale display
+  - `availableTags: string[]` plus `tagLoadState` / `retryTags` -- last-known tag names and recovery state
   - `tasks: Task[]` -- all tasks
 - **Key Dependencies:** Types from `core/types.js`, `hooks/useRouting.js`, `api/index.js`, `SettingsContext.js`
 - **Used By:** Any deeply nested component that needs read-only access to app state without prop drilling

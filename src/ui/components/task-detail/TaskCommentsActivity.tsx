@@ -1,5 +1,6 @@
 import { MessageSquare, History, Pencil, Trash2, Send } from "lucide-react";
 import type { TaskComment, TaskActivity } from "../../../core/types.js";
+import type { ScopedDataLoadState } from "../../context/AppStateContext.js";
 import {
   formatRelativeTime,
   getActivityIcon,
@@ -11,6 +12,8 @@ interface TaskCommentsActivityProps {
   setActiveTab: (tab: "comments" | "activity") => void;
   comments: TaskComment[] | undefined;
   activity: TaskActivity[] | undefined;
+  loadState?: ScopedDataLoadState;
+  onRetryLoad?: () => void;
   newComment: string;
   setNewComment: (value: string) => void;
   editingCommentId: string | null;
@@ -30,6 +33,8 @@ export function TaskCommentsActivity({
   setActiveTab,
   comments,
   activity,
+  loadState,
+  onRetryLoad,
   newComment,
   setNewComment,
   editingCommentId,
@@ -43,6 +48,8 @@ export function TaskCommentsActivity({
   commentError,
   showAddComment,
 }: TaskCommentsActivityProps) {
+  const hasLoadedData = loadState?.hasData ?? true;
+
   return (
     <div className="border-t border-border pt-4">
       {/* Tabs */}
@@ -77,11 +84,35 @@ export function TaskCommentsActivity({
         </button>
       </div>
 
+      {loadState?.status === "loading" && !hasLoadedData && (
+        <p className="mb-3 text-xs text-on-surface-muted" role="status">
+          Loading comments and activity...
+        </p>
+      )}
+      {loadState?.status === "error" && (
+        <div role="alert" className="mb-3 rounded border border-error/30 bg-error/5 p-2 text-xs">
+          <p className="text-error">
+            {hasLoadedData
+              ? "Comments and activity could not be refreshed. Showing the last known data."
+              : "Comments and activity could not be loaded."}
+          </p>
+          {onRetryLoad && (
+            <button
+              type="button"
+              className="mt-1 rounded border border-border px-2 py-1 text-on-surface-secondary hover:bg-surface-secondary"
+              onClick={onRetryLoad}
+            >
+              Retry comments and activity
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Comments tab content */}
       {activeTab === "comments" && (
         <div className="space-y-3">
           {/* Comment list */}
-          {comments && comments.length > 0 && (
+          {hasLoadedData && comments && comments.length > 0 && (
             <div className="space-y-2">
               {[...comments]
                 .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
@@ -144,7 +175,7 @@ export function TaskCommentsActivity({
             </div>
           )}
 
-          {comments && comments.length === 0 && (
+          {hasLoadedData && comments && comments.length === 0 && (
             <p className="text-xs text-on-surface-muted italic">No comments yet.</p>
           )}
 
@@ -186,24 +217,25 @@ export function TaskCommentsActivity({
       {/* Activity tab content */}
       {activeTab === "activity" && (
         <div className="space-y-1">
-          {activity && activity.length > 0 ? (
-            [...activity]
-              .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-              .map((entry) => (
-                <div
-                  key={entry.id}
-                  className="flex items-start gap-2.5 py-1.5 text-xs text-on-surface-muted"
-                >
-                  <span className="mt-0.5 flex-shrink-0">{getActivityIcon(entry.action)}</span>
-                  <span className="flex-1">{formatActivityDescription(entry)}</span>
-                  <span className="flex-shrink-0 whitespace-nowrap">
-                    {formatRelativeTime(entry.createdAt)}
-                  </span>
-                </div>
-              ))
-          ) : (
-            <p className="text-xs text-on-surface-muted italic py-1">No activity recorded.</p>
-          )}
+          {hasLoadedData &&
+            (activity && activity.length > 0 ? (
+              [...activity]
+                .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+                .map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="flex items-start gap-2.5 py-1.5 text-xs text-on-surface-muted"
+                  >
+                    <span className="mt-0.5 flex-shrink-0">{getActivityIcon(entry.action)}</span>
+                    <span className="flex-1">{formatActivityDescription(entry)}</span>
+                    <span className="flex-shrink-0 whitespace-nowrap">
+                      {formatRelativeTime(entry.createdAt)}
+                    </span>
+                  </div>
+                ))
+            ) : (
+              <p className="text-xs text-on-surface-muted italic py-1">No activity recorded.</p>
+            ))}
         </div>
       )}
     </div>

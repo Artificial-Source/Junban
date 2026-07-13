@@ -11,6 +11,7 @@ import {
 import { getAllSettings, setAppSetting } from "../api/settings.js";
 import { recordDiagnostic } from "../../utils/diagnostics.js";
 import { createLogger } from "../../utils/logger.js";
+import { sanitizeUrlsInTextForLogging } from "../../utils/url-sanitizer.js";
 import { normalizeReminderOffset, type ReminderOffsetSetting } from "../utils/local-wall-time.js";
 
 const log = createLogger("settings");
@@ -164,6 +165,14 @@ function validatedPersistedSettings(allSettings: Record<string, string>): Genera
 
 export type SettingsHydrationStatus = "loading" | "ready" | "error";
 
+export type SettingWriteOutcome<K extends keyof GeneralSettings = keyof GeneralSettings> =
+  | { ok: true; key: K; value: GeneralSettings[K] }
+  | { ok: false; key: K; value: GeneralSettings[K]; error: string };
+
+export type SettingWriteState =
+  | { status: "pending"; value: GeneralSettings[keyof GeneralSettings] }
+  | { status: "error"; value: GeneralSettings[keyof GeneralSettings]; error: string };
+
 export interface SettingsContextValue {
   /** UI settings; safe defaults remain renderable when hydration fails. */
   settings: GeneralSettings;
@@ -172,7 +181,14 @@ export interface SettingsContextValue {
   loaded: boolean;
   hydrationStatus: SettingsHydrationStatus;
   hydrationError: string | null;
-  updateSetting: <K extends keyof GeneralSettings>(key: K, value: GeneralSettings[K]) => void;
+  /** Per-key optimistic write state. Missing keys have no pending or failed write. */
+  settingWriteStates: Partial<Record<keyof GeneralSettings, SettingWriteState>>;
+  updateSetting: <K extends keyof GeneralSettings>(
+    key: K,
+    value: GeneralSettings[K],
+  ) => Promise<SettingWriteOutcome<K>>;
+  /** Retry the exact value retained by the latest failed write for this key. */
+  retrySetting: <K extends keyof GeneralSettings>(key: K) => Promise<SettingWriteOutcome<K> | null>;
   /** Fetch, validate, apply, and return one exact persisted snapshot. */
   refreshSettings: () => Promise<GeneralSettings>;
 }
@@ -183,7 +199,9 @@ const SettingsContext = createContext<SettingsContextValue>({
   loaded: false,
   hydrationStatus: "loading",
   hydrationError: null,
-  updateSetting: () => {},
+  settingWriteStates: {},
+  updateSetting: async (key, value) => ({ ok: true, key, value }),
+  retrySetting: async () => null,
   refreshSettings: async () => DEFAULT_SETTINGS,
 });
 
@@ -274,9 +292,29 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const [loaded, setLoaded] = useState(false);
   const [hydrationStatus, setHydrationStatus] = useState<SettingsHydrationStatus>("loading");
   const [hydrationError, setHydrationError] = useState<string | null>(null);
+  const [settingWriteStates, setSettingWriteStates] = useState<
+    Partial<Record<keyof GeneralSettings, SettingWriteState>>
+  >({});
+  const settingWriteStatesRef = useRef(settingWriteStates);
   const loadSequence = useRef(0);
   const localWriteSequence = useRef(0);
+  const latestKeyWriteSequence = useRef<Partial<Record<keyof GeneralSettings, number>>>({});
   const writeTail = useRef<Promise<void> | null>(null);
+
+  const updateWriteStates = useCallback(
+    (
+      updater: (
+        current: Partial<Record<keyof GeneralSettings, SettingWriteState>>,
+      ) => Partial<Record<keyof GeneralSettings, SettingWriteState>>,
+    ) => {
+      setSettingWriteStates((current) => {
+        const next = updater(current);
+        settingWriteStatesRef.current = next;
+        return next;
+      });
+    },
+    [],
+  );
 
   const loadSettings = useCallback(
     async (shouldApply: () => boolean = () => true): Promise<GeneralSettings> => {
@@ -353,8 +391,16 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   }, [loadSettings]);
 
   const updateSetting = useCallback(
-    <K extends keyof GeneralSettings>(key: K, value: GeneralSettings[K]) => {
-      localWriteSequence.current += 1;
+    <K extends keyof GeneralSettings>(
+      key: K,
+      value: GeneralSettings[K],
+    ): Promise<SettingWriteOutcome<K>> => {
+      const writeSequence = ++localWriteSequence.current;
+      latestKeyWriteSequence.current[key] = writeSequence;
+      updateWriteStates((current) => ({
+        ...current,
+        [key]: { status: "pending", value },
+      }));
       setSettings((prev) => {
         const next = { ...prev, [key]: value };
         if (key === "accent_color") applyAccentColor(value as string);
@@ -366,9 +412,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         return next;
       });
 
-      // Serialize writes in invocation order. The first write still starts in
-      // the calling event; later writes join the retained tail, so a delayed
-      // older response cannot acknowledge over a newer value for the same key.
+      // Serialize writes in invocation order. Later writes join a settled tail,
+      // so one rejection does not block the queue and responses remain ordered.
       const prior = writeTail.current;
       const persisted = prior
         ? prior.then(() => setAppSetting(key, String(value)))
@@ -378,20 +423,47 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       void settled.finally(() => {
         if (writeTail.current === settled) writeTail.current = null;
       });
-      void persisted
-        .then(() => {
-          // Delivery consumes only values acknowledged by persistence. A failed
-          // optimistic UI update therefore cannot silently change its channels.
+
+      return persisted.then<SettingWriteOutcome<K>, SettingWriteOutcome<K>>(
+        () => {
+          // Delivery consumes only acknowledged values. An older acknowledged
+          // value can be authoritative while a newer optimistic write is pending.
           setAuthoritativeSettings((current) => (current ? { ...current, [key]: value } : current));
-        })
-        .catch((err: unknown) =>
-          log.error("Failed to persist setting", {
-            key,
-            error: err instanceof Error ? err.message : String(err),
-          }),
-        );
+          if (latestKeyWriteSequence.current[key] === writeSequence) {
+            updateWriteStates((current) => {
+              const next = { ...current };
+              delete next[key];
+              return next;
+            });
+          }
+          return { ok: true, key, value };
+        },
+        (err: unknown) => {
+          const error = sanitizeUrlsInTextForLogging(
+            err instanceof Error ? err.message : String(err),
+          );
+          log.error("Failed to persist setting", { key, error });
+          recordDiagnostic("settings", "A setting write failed", { key, error }, "warn");
+          if (latestKeyWriteSequence.current[key] === writeSequence) {
+            updateWriteStates((current) => ({
+              ...current,
+              [key]: { status: "error", value, error },
+            }));
+          }
+          return { ok: false, key, value, error };
+        },
+      );
     },
-    [],
+    [updateWriteStates],
+  );
+
+  const retrySetting = useCallback(
+    <K extends keyof GeneralSettings>(key: K): Promise<SettingWriteOutcome<K> | null> => {
+      const failed = settingWriteStatesRef.current[key];
+      if (!failed || failed.status !== "error") return Promise.resolve(null);
+      return updateSetting(key, failed.value as GeneralSettings[K]);
+    },
+    [updateSetting],
   );
 
   const contextValue = useMemo(
@@ -401,7 +473,9 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       loaded,
       hydrationStatus,
       hydrationError,
+      settingWriteStates,
       updateSetting,
+      retrySetting,
       refreshSettings: () => loadSettings(),
     }),
     [
@@ -410,7 +484,9 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       loaded,
       hydrationStatus,
       hydrationError,
+      settingWriteStates,
       updateSetting,
+      retrySetting,
       loadSettings,
     ],
   );
@@ -434,6 +510,40 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
           >
             Retry settings
           </button>
+        </div>
+      )}
+      {Object.keys(settingWriteStates).length > 0 && (
+        <div className="fixed bottom-4 right-4 z-[100] w-[min(24rem,calc(100vw-2rem))] space-y-2">
+          {(Object.entries(settingWriteStates) as [keyof GeneralSettings, SettingWriteState][]).map(
+            ([key, state]) => (
+              <div
+                key={key}
+                role={state.status === "error" ? "alert" : "status"}
+                className={`rounded-lg border px-3 py-2 text-sm shadow-lg ${
+                  state.status === "error"
+                    ? "border-error/40 bg-surface text-error"
+                    : "border-border bg-surface text-on-surface-secondary"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <span>
+                    {state.status === "pending" ? "Saving" : "Could not save"}{" "}
+                    {String(key).replaceAll("_", " ")}.
+                    {state.status === "error" ? ` ${state.error}` : ""}
+                  </span>
+                  {state.status === "error" && (
+                    <button
+                      type="button"
+                      className="shrink-0 rounded border border-current px-2 py-1 font-medium hover:bg-error/10"
+                      onClick={() => void retrySetting(key)}
+                    >
+                      Retry
+                    </button>
+                  )}
+                </div>
+              </div>
+            ),
+          )}
         </div>
       )}
       {children}

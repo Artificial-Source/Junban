@@ -12,7 +12,6 @@ import type { AppState } from "./context/AppStateContext.js";
 import { useGeneralSettings, type GeneralSettings } from "./context/SettingsContext.js";
 import type { SettingsTab } from "./views/Settings.js";
 import { shortcutManager } from "./shortcutManagerInstance.js";
-import { setAppSetting } from "./api/settings.js";
 import { AppProviders } from "./app/AppProviders.js";
 import { useTaskContextMenu } from "./app/TaskContextMenu.js";
 import { useAppState } from "./app/useAppState.js";
@@ -64,13 +63,17 @@ function AppContent() {
   const {
     featureSettings,
     projects,
+    projectLoadState,
     state,
     refreshTasks,
     availableTags,
+    tagLoadState,
     savedFilters,
     sections,
+    sectionLoadState,
     taskComments,
     taskActivity,
+    commentsActivityLoadState,
     blockedTaskIds,
     visibleTasks,
     inboxTaskCount,
@@ -112,6 +115,7 @@ function AppContent() {
     executeCommand,
     builtinPluginIds,
     fetchProjects,
+    fetchTags,
     fetchSections,
     fetchCommentsAndActivity,
   } = appState;
@@ -307,6 +311,8 @@ function AppContent() {
     () => ({
       currentView,
       projects,
+      projectLoadState,
+      retryProjects: () => void fetchProjects(),
       selectedProjectId,
       selectedRouteTaskId,
       selectedPluginViewId,
@@ -316,12 +322,20 @@ function AppContent() {
       featureSettings,
       pluginViews,
       sections,
+      sectionLoadState,
+      retrySections: () => {
+        if (selectedProjectId) void fetchSections(selectedProjectId);
+      },
       availableTags,
+      tagLoadState,
+      retryTags: () => void fetchTags(),
       tasks: state.tasks,
     }),
     [
       currentView,
       projects,
+      projectLoadState,
+      fetchProjects,
       selectedProjectId,
       selectedRouteTaskId,
       selectedPluginViewId,
@@ -331,7 +345,11 @@ function AppContent() {
       featureSettings,
       pluginViews,
       sections,
+      sectionLoadState,
+      fetchSections,
       availableTags,
+      tagLoadState,
+      fetchTags,
       state.tasks,
     ],
   );
@@ -348,6 +366,8 @@ function AppContent() {
         projects={projects}
         availableTags={availableTags}
         hasLoaded={state.hasLoaded}
+        tagLoadState={tagLoadState}
+        onRetryTags={() => void fetchTags()}
         loading={state.loading}
         loadError={state.loadError}
         refreshError={state.refreshError}
@@ -377,6 +397,10 @@ function AppContent() {
         visibleTasks={visibleTasks}
         taskComments={taskComments}
         taskActivity={taskActivity}
+        commentsActivityLoadState={commentsActivityLoadState}
+        onRetryCommentsActivity={() => {
+          if (selectedTask) void fetchCommentsAndActivity(selectedTask.id);
+        }}
         handleNavigate={handleNavigate}
         handleOpenSettings={handleOpenSettings}
         handleAddTask={handlers.handleAddTask}
@@ -436,10 +460,7 @@ function AppContent() {
           onCloseExtractTasks={() => setExtractTasksOpen(false)}
           handleExtractedTasksCreate={handlers.handleExtractedTasksCreate}
           onboardingOpen={onboardingOpen}
-          onCompleteOnboarding={() => {
-            setOnboardingOpen(false);
-            setAppSetting("onboarding_completed", "true");
-          }}
+          onCompleteOnboarding={() => setOnboardingOpen(false)}
           handleOpenSettingsTab={handleOpenSettingsTab}
           toast={toast}
           dismissToast={dismissToast}

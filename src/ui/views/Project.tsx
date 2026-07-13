@@ -3,6 +3,7 @@ import { TaskInput } from "../components/TaskInput.js";
 import { TaskList } from "../components/TaskList.js";
 import { ErrorBoundary } from "../components/ErrorBoundary.js";
 import type { Task, Project as ProjectType, Section } from "../../core/types.js";
+import type { ScopedDataLoadState } from "../context/AppStateContext.js";
 import { useGeneralSettings } from "../context/SettingsContext.js";
 import { ProjectHeader } from "./project/ProjectHeader.js";
 import { AddSectionButton, SectionedTaskList } from "./project/ProjectSections.js";
@@ -38,6 +39,8 @@ interface ProjectProps {
   ) => void;
   autoFocusTrigger?: number;
   sections?: Section[];
+  sectionLoadState?: ScopedDataLoadState;
+  onRetrySections?: () => void;
   onCreateSection?: (name: string) => void;
   onUpdateSection?: (id: string, data: { name?: string; isCollapsed?: boolean }) => void;
   onDeleteSection?: (id: string) => void;
@@ -60,6 +63,8 @@ export function Project({
   onContextMenu,
   autoFocusTrigger,
   sections,
+  sectionLoadState = { status: "ready", hasData: true, error: null, scopeId: project.id },
+  onRetrySections,
   onCreateSection,
   onUpdateSection,
   onDeleteSection,
@@ -85,6 +90,49 @@ export function Project({
       Loading board...
     </div>
   );
+  const sectionLoadNotice = sectionsEnabled && sectionLoadState.status === "error" && (
+    <div role="alert" className="mt-4 rounded-lg border border-error/30 bg-error/5 p-3">
+      <p className="text-sm text-error">
+        {sectionLoadState.hasData
+          ? "Sections could not be refreshed. Showing the last known sections."
+          : "Sections could not be loaded. Tasks have not been confirmed as unsectioned."}
+      </p>
+      {onRetrySections && (
+        <button
+          type="button"
+          className="mt-2 rounded border border-border px-2.5 py-1 text-xs text-on-surface-secondary hover:bg-surface-secondary"
+          onClick={onRetrySections}
+        >
+          Retry sections
+        </button>
+      )}
+    </div>
+  );
+
+  if (sectionsEnabled && !sectionLoadState.hasData) {
+    return (
+      <div>
+        <ProjectHeader
+          project={project}
+          taskCount={projectTasks.length}
+          completedCount={completedCount}
+          totalForProgress={totalForProgress}
+        />
+        <TaskInput
+          onSubmit={onCreateTask}
+          placeholder={`Add a task to ${project.name}...`}
+          autoFocusTrigger={autoFocusTrigger}
+        />
+        {sectionLoadState.status === "loading" ? (
+          <p className="mt-4 text-sm text-on-surface-muted" role="status">
+            Loading sections...
+          </p>
+        ) : (
+          sectionLoadNotice
+        )}
+      </div>
+    );
+  }
 
   // Board view
   if (effectiveViewStyle === "board" && sections && onMoveTask) {
@@ -101,6 +149,7 @@ export function Project({
           placeholder={`Add a task to ${project.name}...`}
           autoFocusTrigger={autoFocusTrigger}
         />
+        {sectionLoadNotice}
         <div className="mt-4">
           <ErrorBoundary fallback={boardFallback}>
             <Suspense fallback={boardFallback}>
@@ -135,6 +184,7 @@ export function Project({
         placeholder={`Add a task to ${project.name}...`}
         autoFocusTrigger={autoFocusTrigger}
       />
+      {sectionLoadNotice}
 
       {/* Flat list when no sections */}
       {!hasSections && (

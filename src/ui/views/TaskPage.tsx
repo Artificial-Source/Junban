@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { ArrowLeft, Inbox, Pencil } from "lucide-react";
 import type { Task, UpdateTaskInput } from "../../core/types.js";
+import type { DataLoadState } from "../context/AppStateContext.js";
 import { TaskMetadataSidebar } from "../components/TaskMetadataSidebar.js";
 import { SubtaskSection } from "../components/SubtaskSection.js";
 import { ConfirmDialog } from "../components/ConfirmDialog.js";
@@ -19,6 +20,8 @@ interface TaskPageProps {
   onToggleSubtask?: (id: string) => void;
   onReorder?: (orderedIds: string[]) => void;
   availableTags?: string[];
+  tagLoadState?: DataLoadState;
+  onRetryTags?: () => void;
 }
 
 export function TaskPage({
@@ -33,6 +36,8 @@ export function TaskPage({
   onToggleSubtask,
   onReorder,
   availableTags = [],
+  tagLoadState,
+  onRetryTags,
 }: TaskPageProps) {
   const { settings } = useGeneralSettings();
   const [title, setTitle] = useState(task.title);
@@ -197,6 +202,8 @@ export function TaskPage({
           onUpdate={onUpdate}
           onDelete={handleDelete}
           availableTags={availableTags}
+          tagLoadState={tagLoadState}
+          onRetryTags={onRetryTags}
         />
       </div>
 

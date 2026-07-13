@@ -147,6 +147,47 @@ describe("AboutTab", () => {
     });
   });
 
+  it("installs once and retries only restart after restart failure", async () => {
+    tauriMock.isTauri = true;
+    const downloadAndInstall = vi.fn().mockResolvedValue(undefined);
+    updaterMock.check.mockResolvedValue({
+      version: "1.0.20",
+      body: null,
+      downloadAndInstall,
+    });
+    updaterMock.restart
+      .mockRejectedValueOnce(new Error("restart unavailable"))
+      .mockResolvedValueOnce(undefined);
+
+    await renderAboutTab();
+    fireEvent.click(screen.getByRole("button", { name: "Check for Updates" }));
+    await screen.findByText("Update available: v1.0.20");
+    fireEvent.click(screen.getByRole("button", { name: "Install and Restart" }));
+
+    expect(await screen.findByText(/installed and awaiting restart/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Check for Updates" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Restart now" }));
+
+    await waitFor(() => expect(updaterMock.restart).toHaveBeenCalledTimes(2));
+    expect(downloadAndInstall).toHaveBeenCalledTimes(1);
+    expect(updaterMock.check).toHaveBeenCalledTimes(1);
+  });
+
+  it("sanitizes updater errors before displaying them", async () => {
+    tauriMock.isTauri = true;
+    updaterMock.check.mockRejectedValueOnce(
+      new Error("failed at https://user:pass@example.com/update?token=secret#fragment"),
+    );
+
+    await renderAboutTab();
+    fireEvent.click(screen.getByRole("button", { name: "Check for Updates" }));
+
+    const message = await screen.findByText(/Update check failed/);
+    expect(message).toHaveTextContent("https://example.com/update");
+    expect(message.textContent).not.toContain("secret");
+    expect(message.textContent).not.toContain("user:pass");
+  });
+
   it("explains matching-package Linux updates and privilege requirements", async () => {
     tauriMock.isTauri = true;
     vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue("Linux");

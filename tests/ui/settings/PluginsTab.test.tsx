@@ -18,9 +18,17 @@ const mockApprovePluginPermissions = vi.fn().mockResolvedValue(undefined);
 const mockRevokePluginPermissions = vi.fn().mockResolvedValue(undefined);
 const mockSetCommunityPluginsEnabled = vi.fn().mockResolvedValue(undefined);
 const mockRefreshSettings = vi.fn().mockResolvedValue(undefined);
+const mockPluginResourceStates = vi.hoisted(() => ({
+  plugins: { status: "ready", hasData: true, error: null as string | null },
+  commands: { status: "ready", hasData: true, error: null as string | null },
+  statusBar: { status: "ready", hasData: true, error: null as string | null },
+  panels: { status: "ready", hasData: true, error: null as string | null },
+  views: { status: "ready", hasData: true, error: null as string | null },
+}));
 
 vi.mock("../../../src/ui/context/PluginContext.js", () => ({
   usePluginContext: () => ({
+    resourceStates: mockPluginResourceStates,
     plugins: [
       {
         id: "pomodoro",
@@ -133,6 +141,33 @@ import { PluginsTab } from "../../../src/ui/views/settings/PluginsTab.js";
 describe("PluginsTab", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockPluginResourceStates.plugins.status = "ready";
+    mockPluginResourceStates.plugins.hasData = true;
+    mockPluginResourceStates.plugins.error = null;
+  });
+
+  it("renders load errors with retry instead of an empty-state claim", () => {
+    mockPluginResourceStates.plugins.status = "error";
+    mockPluginResourceStates.plugins.hasData = false;
+    mockPluginResourceStates.plugins.error = "backend unavailable";
+
+    render(<PluginsTab />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Extensions could not be loaded");
+    expect(screen.queryByText("No built-in extensions available.")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry extensions" }));
+    expect(mockRefreshPlugins).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps last-known plugin cards visible after a refresh failure", () => {
+    mockPluginResourceStates.plugins.status = "error";
+    mockPluginResourceStates.plugins.hasData = true;
+    mockPluginResourceStates.plugins.error = "refresh failed";
+
+    render(<PluginsTab />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Showing the last known extensions");
+    expect(screen.getByText("Pomodoro Timer")).toBeInTheDocument();
   });
 
   it("renders built-in plugins section", () => {
@@ -233,6 +268,18 @@ describe("PluginsTab", () => {
     fireEvent.keyDown(document, { key: "Escape" });
 
     expect(screen.queryByRole("dialog", { name: "Enable community plugins?" })).toBeNull();
+  });
+
+  it("shows mutation refresh failures and offers a retry", async () => {
+    mockRefreshViews.mockRejectedValueOnce(new Error("views refresh failed"));
+
+    render(<PluginsTab />);
+    fireEvent.click(screen.getByTestId("toggle-pomodoro"));
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent("views refresh failed");
+    });
+    expect(screen.getByRole("button", { name: "Retry plugin data" })).toBeInTheDocument();
   });
 
   it("shows an error message when toggle fails", async () => {

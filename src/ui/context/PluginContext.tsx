@@ -20,6 +20,21 @@ import {
   type PanelInfo,
   type ViewInfo,
 } from "../api/plugins.js";
+import { recordDiagnostic } from "../../utils/diagnostics.js";
+import { sanitizeUrlsInTextForLogging } from "../../utils/url-sanitizer.js";
+
+export type PluginResourceStatus = "loading" | "ready" | "error";
+export type PluginResourceKey = "plugins" | "commands" | "statusBar" | "panels" | "views";
+
+export interface PluginResourceState {
+  status: PluginResourceStatus;
+  /** True once at least one successful response has supplied this resource. */
+  hasData: boolean;
+  /** Privacy-safe failure text for the latest refresh, if any. */
+  error: string | null;
+}
+
+export type PluginResourceStates = Record<PluginResourceKey, PluginResourceState>;
 
 interface PluginContextValue {
   plugins: PluginInfo[];
@@ -27,6 +42,7 @@ interface PluginContextValue {
   statusBarItems: StatusBarItemInfo[];
   panels: PanelInfo[];
   views: ViewInfo[];
+  resourceStates: PluginResourceStates;
   refreshPlugins: () => Promise<void>;
   refreshCommands: () => Promise<void>;
   refreshStatusBar: () => Promise<void>;
@@ -34,6 +50,14 @@ interface PluginContextValue {
   refreshViews: () => Promise<void>;
   executeCommand: (id: string) => Promise<void>;
 }
+
+const INITIAL_RESOURCE_STATES: PluginResourceStates = {
+  plugins: { status: "loading", hasData: false, error: null },
+  commands: { status: "loading", hasData: false, error: null },
+  statusBar: { status: "loading", hasData: false, error: null },
+  panels: { status: "loading", hasData: false, error: null },
+  views: { status: "loading", hasData: false, error: null },
+};
 
 const PluginContext = createContext<PluginContextValue | null>(null);
 
@@ -43,72 +67,111 @@ export function PluginProvider({ children }: { children: React.ReactNode }) {
   const [statusBarItems, setStatusBarItems] = useState<StatusBarItemInfo[]>([]);
   const [panels, setPanels] = useState<PanelInfo[]>([]);
   const [views, setViews] = useState<ViewInfo[]>([]);
-  const mountedRef = useRef(true);
+  const [resourceStates, setResourceStates] =
+    useState<PluginResourceStates>(INITIAL_RESOURCE_STATES);
+  const mountedRef = useRef(false);
+  const requestSequences = useRef<Record<PluginResourceKey, number>>({
+    plugins: 0,
+    commands: 0,
+    statusBar: 0,
+    panels: 0,
+    views: 0,
+  });
 
-  const refreshPlugins = useCallback(async () => {
-    try {
-      const data = await listPlugins();
-      if (mountedRef.current) setPlugins(data);
-    } catch {
-      // Non-critical
-    }
-  }, []);
+  const refreshResource = useCallback(
+    async <T,>(resource: PluginResourceKey, load: () => Promise<T>, apply: (data: T) => void) => {
+      const requestSequence = ++requestSequences.current[resource];
+      if (mountedRef.current) {
+        setResourceStates((current) => ({
+          ...current,
+          [resource]: {
+            status: "loading",
+            hasData: current[resource].hasData,
+            error: null,
+          },
+        }));
+      }
 
-  const refreshCommands = useCallback(async () => {
-    try {
-      const data = await listPluginCommands();
-      if (mountedRef.current) setCommands(data);
-    } catch {
-      // Non-critical
-    }
-  }, []);
+      try {
+        const data = await load();
+        if (mountedRef.current && requestSequences.current[resource] === requestSequence) {
+          apply(data);
+          setResourceStates((current) => ({
+            ...current,
+            [resource]: { status: "ready", hasData: true, error: null },
+          }));
+        }
+      } catch (error) {
+        const message = sanitizeUrlsInTextForLogging(
+          error instanceof Error ? error.message : String(error),
+        );
+        if (mountedRef.current && requestSequences.current[resource] === requestSequence) {
+          setResourceStates((current) => ({
+            ...current,
+            [resource]: {
+              status: "error",
+              hasData: current[resource].hasData,
+              error: message,
+            },
+          }));
+          recordDiagnostic(
+            "plugins",
+            "Plugin UI data could not be refreshed; last-known data was retained",
+            { resource, error: message },
+            "warn",
+          );
+        }
+        throw error;
+      }
+    },
+    [],
+  );
 
-  const refreshStatusBar = useCallback(async () => {
-    try {
-      const data = await getStatusBarItems();
-      if (mountedRef.current) setStatusBarItems(data);
-    } catch {
-      // Non-critical
-    }
-  }, []);
+  const refreshPlugins = useCallback(
+    () => refreshResource("plugins", listPlugins, setPlugins),
+    [refreshResource],
+  );
 
-  const refreshPanels = useCallback(async () => {
-    try {
-      const data = await getPluginPanels();
-      if (mountedRef.current) setPanels(data);
-    } catch {
-      // Non-critical
-    }
-  }, []);
+  const refreshCommands = useCallback(
+    () => refreshResource("commands", listPluginCommands, setCommands),
+    [refreshResource],
+  );
 
-  const refreshViews = useCallback(async () => {
-    try {
-      const data = await getPluginViews();
-      if (mountedRef.current) setViews(data);
-    } catch {
-      // Non-critical
-    }
-  }, []);
+  const refreshStatusBar = useCallback(
+    () => refreshResource("statusBar", getStatusBarItems, setStatusBarItems),
+    [refreshResource],
+  );
+
+  const refreshPanels = useCallback(
+    () => refreshResource("panels", getPluginPanels, setPanels),
+    [refreshResource],
+  );
+
+  const refreshViews = useCallback(
+    () => refreshResource("views", getPluginViews, setViews),
+    [refreshResource],
+  );
 
   const executeCommand = useCallback(
     async (id: string) => {
       await executePluginCommand(id);
-      // Refresh relevant state after command execution
+      // Refresh failures reject to the caller while each resource retains its
+      // last-known data and exposes a local retry state.
       await Promise.all([refreshStatusBar(), refreshPanels()]);
     },
     [refreshStatusBar, refreshPanels],
   );
 
-  // Initial fetch — reset mountedRef on mount to handle StrictMode double-mount
+  // Initial fetch — request sequences fence StrictMode's development remount.
   useEffect(() => {
     mountedRef.current = true;
-    refreshPlugins();
-    refreshViews();
+    void refreshPlugins().catch(() => undefined);
+    void refreshViews().catch(() => undefined);
 
     const scheduleDeferredFetches = () => {
-      refreshCommands();
-      refreshStatusBar();
-      refreshPanels();
+      void refreshCommands().catch(() => undefined);
+      void refreshStatusBar().catch(() => undefined);
+      void refreshPanels().catch(() => undefined);
     };
 
     let idleHandle: number | null = null;
@@ -146,15 +209,12 @@ export function PluginProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const refreshLiveData = () => {
       if (typeof document !== "undefined" && document.hidden) return;
-      refreshStatusBar();
-      refreshPanels();
+      void refreshStatusBar().catch(() => undefined);
+      void refreshPanels().catch(() => undefined);
     };
 
     const handleVisibilityChange = () => {
-      if (typeof document !== "undefined" && !document.hidden) {
-        refreshStatusBar();
-        refreshPanels();
-      }
+      if (typeof document !== "undefined" && !document.hidden) refreshLiveData();
     };
 
     const interval = setInterval(refreshLiveData, 30000);
@@ -176,6 +236,7 @@ export function PluginProvider({ children }: { children: React.ReactNode }) {
       statusBarItems,
       panels,
       views,
+      resourceStates,
       refreshPlugins,
       refreshCommands,
       refreshStatusBar,
@@ -189,6 +250,7 @@ export function PluginProvider({ children }: { children: React.ReactNode }) {
       statusBarItems,
       panels,
       views,
+      resourceStates,
       refreshPlugins,
       refreshCommands,
       refreshStatusBar,

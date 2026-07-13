@@ -3,7 +3,12 @@ import { ErrorBoundary } from "../components/ErrorBoundary.js";
 import { Sidebar } from "../components/Sidebar.js";
 import { Breadcrumb, type BreadcrumbItem } from "../components/Breadcrumb.js";
 import { ViewSkeleton } from "../components/Skeleton.js";
-import { AppStateProvider, type AppState } from "../context/AppStateContext.js";
+import {
+  AppStateProvider,
+  type AppState,
+  type DataLoadState,
+  type ScopedDataLoadState,
+} from "../context/AppStateContext.js";
 import { ViewRenderer } from "./ViewRenderer.js";
 import type {
   Task,
@@ -45,6 +50,8 @@ interface AppLayoutProps {
   projects: ProjectType[];
   availableTags: string[];
   hasLoaded: boolean;
+  tagLoadState: DataLoadState;
+  onRetryTags: () => void;
   loading: boolean;
   loadError: string | null;
   refreshError: string | null;
@@ -82,6 +89,8 @@ interface AppLayoutProps {
   visibleTasks: Task[];
   taskComments: TaskComment[];
   taskActivity: TaskActivity[];
+  commentsActivityLoadState: ScopedDataLoadState;
+  onRetryCommentsActivity: () => void;
 
   // Handlers
   handleNavigate: (view: View | string, id?: string) => void;
@@ -137,6 +146,8 @@ export function AppLayout({
   projects,
   availableTags,
   hasLoaded,
+  tagLoadState,
+  onRetryTags,
   loading,
   loadError,
   refreshError,
@@ -166,6 +177,8 @@ export function AppLayout({
   visibleTasks,
   taskComments,
   taskActivity,
+  commentsActivityLoadState,
+  onRetryCommentsActivity,
   handleNavigate,
   handleOpenSettings,
   handleAddTask,
@@ -463,8 +476,12 @@ export function AppLayout({
               hasNext={selectedTaskIdx >= 0 && selectedTaskIdx < visibleTasks.length - 1}
               projectName={selectedTaskProjectName}
               availableTags={availableTags}
+              tagLoadState={tagLoadState}
+              onRetryTags={onRetryTags}
               comments={taskComments}
               activity={taskActivity}
+              commentsActivityLoadState={commentsActivityLoadState}
+              onRetryCommentsActivity={onRetryCommentsActivity}
               onAddComment={handleAddComment}
               onUpdateComment={handleUpdateComment}
               onDeleteComment={handleDeleteComment}

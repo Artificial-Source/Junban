@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 
 vi.mock("../../../src/ui/components/TaskInput.js", () => ({
   TaskInput: (props: any) => <div data-testid="task-input" data-placeholder={props.placeholder} />,
@@ -106,6 +106,27 @@ describe("Project", () => {
   it("shows empty message when no tasks in project", () => {
     render(<Project {...defaultProps} />);
     expect(screen.getByText("No tasks in this project yet.")).toBeTruthy();
+  });
+
+  it("does not present a failed section load as an unsectioned empty project", () => {
+    const onRetrySections = vi.fn();
+    render(
+      <Project
+        {...defaultProps}
+        sectionLoadState={{
+          status: "error",
+          hasData: false,
+          error: "offline",
+          scopeId: "proj-1",
+        }}
+        onRetrySections={onRetrySections}
+      />,
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent("could not be loaded");
+    expect(screen.queryByText("No tasks in this project yet.")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry sections" }));
+    expect(onRetrySections).toHaveBeenCalledTimes(1);
   });
 
   it("shows task count", () => {

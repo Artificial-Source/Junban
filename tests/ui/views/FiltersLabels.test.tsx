@@ -68,11 +68,28 @@ describe("FiltersLabels", () => {
     expect(screen.getByText("Your list of filters will show up here.")).toBeTruthy();
   });
 
-  it("shows empty label message when no tags", () => {
+  it("shows empty label message only after a successful empty response", async () => {
     render(<FiltersLabels tasks={[]} onNavigateToFilter={onNavigateToFilter} />);
+    expect(screen.getByText("Loading labels...")).toBeInTheDocument();
     expect(
-      screen.getByText("No labels yet. Labels are created when you add tags to tasks."),
+      await screen.findByText("No labels yet. Labels are created when you add tags to tasks."),
     ).toBeTruthy();
+  });
+
+  it("shows a load failure instead of a false empty state and retries", async () => {
+    mockListTags.mockRejectedValueOnce(new Error("tags unavailable")).mockResolvedValueOnce([]);
+
+    render(<FiltersLabels tasks={[]} onNavigateToFilter={onNavigateToFilter} />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Labels could not be loaded");
+    expect(
+      screen.queryByText("No labels yet. Labels are created when you add tags to tasks."),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry labels" }));
+    expect(
+      await screen.findByText("No labels yet. Labels are created when you add tags to tasks."),
+    ).toBeInTheDocument();
   });
 
   it("shows tags loaded from API", async () => {

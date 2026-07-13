@@ -8,6 +8,7 @@ import { ErrorBoundary } from "../../components/ErrorBoundary.js";
 import { Toggle } from "./components.js";
 import { measureAsync } from "../../../utils/perf.js";
 import { useFocusTrap } from "../../hooks/useFocusTrap.js";
+import { sanitizeUrlsInTextForLogging } from "../../../utils/url-sanitizer.js";
 
 const PluginBrowser = lazy(() =>
   import("../../components/PluginBrowser.js").then((module) => ({ default: module.PluginBrowser })),
@@ -18,9 +19,14 @@ const PermissionDialog = lazy(() =>
   })),
 );
 
+function pluginActionError(error: unknown, fallback: string): string {
+  return sanitizeUrlsInTextForLogging(error instanceof Error ? error.message : fallback);
+}
+
 export function PluginsTab() {
   const {
     plugins,
+    resourceStates,
     refreshPlugins,
     refreshViews,
     refreshPanels,
@@ -40,6 +46,22 @@ export function PluginsTab() {
   useFocusTrap(safetyDialogRef, showSafetyDialog);
 
   const isRestricted = settings.community_plugins_enabled !== "true";
+  const pluginLoadState = resourceStates.plugins;
+
+  const retryPluginData = async () => {
+    setActionError(null);
+    try {
+      await Promise.all([
+        refreshPlugins(),
+        refreshViews(),
+        refreshPanels(),
+        refreshStatusBar(),
+        refreshCommands(),
+      ]);
+    } catch {
+      setActionError("Plugin data is still unavailable. Check your connection and retry.");
+    }
+  };
 
   const builtinPlugins = useMemo(() => {
     const builtin = plugins.filter((p) => p.builtin);
@@ -88,8 +110,7 @@ export function PluginsTab() {
           { pluginId: permissionPlugin.id, mode: "approve" },
         );
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Failed to approve plugin permissions";
-        setActionError(message);
+        setActionError(pluginActionError(err, "Failed to approve plugin permissions"));
       }
     }
   };
@@ -112,8 +133,7 @@ export function PluginsTab() {
         { pluginId },
       );
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Failed to revoke plugin permissions";
-      setActionError(message);
+      setActionError(pluginActionError(err, "Failed to revoke plugin permissions"));
     }
   };
 
@@ -145,8 +165,7 @@ export function PluginsTab() {
         { pluginId },
       );
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Failed to toggle plugin";
-      setActionError(message);
+      setActionError(pluginActionError(err, "Failed to toggle plugin"));
     } finally {
       setToggling((prev) => {
         const next = new Set(prev);
@@ -181,9 +200,40 @@ export function PluginsTab() {
         </div>
       )}
 
+      {pluginLoadState.status === "error" && (
+        <div className="mb-4 rounded-lg border border-error/30 bg-error/5 p-3" role="alert">
+          <p className="text-sm text-error">
+            {pluginLoadState.hasData
+              ? "Plugin data could not be refreshed. Showing the last known extensions."
+              : "Extensions could not be loaded."}
+            {pluginLoadState.error ? ` ${pluginLoadState.error}` : ""}
+          </p>
+          <button
+            type="button"
+            className="mt-2 rounded border border-border px-2.5 py-1 text-xs font-medium text-on-surface-secondary hover:bg-surface-secondary"
+            onClick={() => void refreshPlugins().catch(() => undefined)}
+          >
+            Retry extensions
+          </button>
+        </div>
+      )}
+
       {actionError && (
-        <p className="mb-4 text-sm text-error" role="alert">
-          {actionError}
+        <div className="mb-4 text-sm text-error" role="alert">
+          <p>{actionError}</p>
+          <button
+            type="button"
+            className="mt-2 rounded border border-current px-2.5 py-1 text-xs font-medium hover:bg-error/10"
+            onClick={() => void retryPluginData()}
+          >
+            Retry plugin data
+          </button>
+        </div>
+      )}
+
+      {!pluginLoadState.hasData && pluginLoadState.status === "loading" && (
+        <p className="mb-4 text-sm text-on-surface-muted" role="status">
+          Loading extensions...
         </p>
       )}
 
@@ -246,9 +296,7 @@ export function PluginsTab() {
                       .setCommunityPluginsEnabled(false)
                       .then(() => refreshSettings())
                       .catch((err) => {
-                        const message =
-                          err instanceof Error ? err.message : "Failed to update plugin mode";
-                        setActionError(message);
+                        setActionError(pluginActionError(err, "Failed to update plugin mode"));
                       });
                   } else {
                     setShowSafetyDialog(true);
@@ -279,17 +327,22 @@ export function PluginsTab() {
       )}
 
       {/* Empty search state */}
-      {searchQuery.trim() && builtinPlugins.length === 0 && communityPlugins.length === 0 && (
-        <p className="text-sm text-on-surface-muted py-4">No plugins match your search.</p>
-      )}
+      {pluginLoadState.hasData &&
+        searchQuery.trim() &&
+        builtinPlugins.length === 0 &&
+        communityPlugins.length === 0 && (
+          <p className="text-sm text-on-surface-muted py-4">No plugins match your search.</p>
+        )}
 
       {/* No plugins at all (without search) */}
-      {!searchQuery.trim() && plugins.filter((p) => p.builtin).length === 0 && (
-        <section className="mb-8">
-          <h2 className="text-lg font-semibold mb-3 text-on-surface">Built-in Extensions</h2>
-          <p className="text-on-surface-muted text-sm">No built-in extensions available.</p>
-        </section>
-      )}
+      {pluginLoadState.hasData &&
+        !searchQuery.trim() &&
+        plugins.filter((p) => p.builtin).length === 0 && (
+          <section className="mb-8">
+            <h2 className="text-lg font-semibold mb-3 text-on-surface">Built-in Extensions</h2>
+            <p className="text-on-surface-muted text-sm">No built-in extensions available.</p>
+          </section>
+        )}
 
       {/* Browse Community Plugins */}
       <section className="mb-8">
@@ -371,9 +424,7 @@ export function PluginsTab() {
                     .setCommunityPluginsEnabled(true)
                     .then(() => refreshSettings())
                     .catch((err) => {
-                      const message =
-                        err instanceof Error ? err.message : "Failed to update plugin mode";
-                      setActionError(message);
+                      setActionError(pluginActionError(err, "Failed to update plugin mode"));
                     });
                   setShowSafetyDialog(false);
                 }}

@@ -162,6 +162,106 @@ describe("vite plugin routes", () => {
     });
   });
 
+  it("serializes discovered plugin, command, and UI registry contracts", async () => {
+    const pluginLoader = {
+      setModuleLoader: vi.fn(),
+      loadAll: vi.fn().mockResolvedValue(undefined),
+      getAll: vi.fn(() => [
+        {
+          enabled: true,
+          builtin: true,
+          manifest: {
+            id: "builtin-focus",
+            name: "Focus",
+            version: "1.2.3",
+            author: "ASF",
+            description: "Focus tools",
+            permissions: ["task:read"],
+            settings: [{ id: "duration", type: "number", default: 25 }],
+            icon: "timer",
+          },
+        },
+      ]),
+      get: vi.fn(),
+    };
+    const commandRegistry = {
+      getAll: vi.fn(() => [{ id: "focus:start", name: "Start focus", hotkey: "Mod+F" }]),
+      get: vi.fn(),
+      execute: vi.fn(),
+    };
+    const uiRegistry = {
+      getStatusBarItems: vi.fn(() => [{ id: "focus-status", text: "25:00", icon: "timer" }]),
+      getPanels: vi.fn(() => [
+        { id: "focus-panel", pluginId: "builtin-focus", title: "Focus", icon: "timer" },
+      ]),
+      getPanelContent: vi.fn(() => "<p>Ready</p>"),
+      getViews: vi.fn(() => [
+        {
+          id: "focus-view",
+          name: "Focus",
+          icon: "timer",
+          slot: "sidebar",
+          contentType: "html",
+          pluginId: "builtin-focus",
+        },
+      ]),
+    };
+    const { request } = createHarness({ pluginLoader, commandRegistry, uiRegistry });
+
+    await expect(request("GET", "/api/plugins")).resolves.toEqual({
+      status: 200,
+      json: [
+        {
+          id: "builtin-focus",
+          name: "Focus",
+          version: "1.2.3",
+          author: "ASF",
+          description: "Focus tools",
+          enabled: true,
+          permissions: ["task:read"],
+          settings: [{ id: "duration", type: "number", default: 25 }],
+          builtin: true,
+          icon: "timer",
+        },
+      ],
+    });
+    await expect(request("GET", "/api/plugins/commands")).resolves.toEqual({
+      status: 200,
+      json: [{ id: "focus:start", name: "Start focus", hotkey: "Mod+F" }],
+    });
+    await expect(request("GET", "/api/plugins/ui/status-bar")).resolves.toEqual({
+      status: 200,
+      json: [{ id: "focus-status", text: "25:00", icon: "timer" }],
+    });
+    await expect(request("GET", "/api/plugins/ui/panels")).resolves.toEqual({
+      status: 200,
+      json: [
+        {
+          id: "focus-panel",
+          pluginId: "builtin-focus",
+          title: "Focus",
+          icon: "timer",
+          content: "<p>Ready</p>",
+        },
+      ],
+    });
+    await expect(request("GET", "/api/plugins/ui/views")).resolves.toEqual({
+      status: 200,
+      json: [
+        {
+          id: "focus-view",
+          name: "Focus",
+          icon: "timer",
+          slot: "sidebar",
+          contentType: "html",
+          pluginId: "builtin-focus",
+        },
+      ],
+    });
+    expect(pluginLoader.loadAll).toHaveBeenCalledOnce();
+    expect(uiRegistry.getPanelContent).toHaveBeenCalledWith("focus-panel");
+  });
+
   it("decodes command IDs exactly once and rejects malformed percent escapes", async () => {
     const commandRegistry = {
       get: vi.fn((id: string) =>

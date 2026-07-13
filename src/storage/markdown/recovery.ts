@@ -105,6 +105,9 @@ export type MarkdownTransaction = {
   restoreIdentity?: PathIdentity;
   failedIdentity?: PathIdentity;
   journaledPaths: Set<string>;
+  mutatedVaultPaths: Set<string>;
+  mutatedVaultParents: Set<string>;
+  mutatedStorageParents: Set<string>;
   journalEntries: number;
   journalPayloadBytes: number;
 };
@@ -168,6 +171,7 @@ function writeExclusiveFile(
     ) {
       throw new StorageError(`lock or notice changed while creating ${targetPath}`);
     }
+    syncDirectory(path.dirname(targetPath));
     return { dev: opened.dev, ino: opened.ino };
   } finally {
     if (descriptor !== undefined) fs.closeSync(descriptor);
@@ -204,6 +208,7 @@ function assertSharedNotice(transaction: MarkdownTransaction): fs.Stats | undefi
 function removeSharedNotice(transaction: MarkdownTransaction): void {
   if (!transaction.sharedNoticeIdentity || !assertSharedNotice(transaction)) return;
   fs.rmSync(transaction.sharedNoticePath, { force: true });
+  syncDirectory(path.dirname(transaction.sharedNoticePath));
 }
 
 function sharedLockPath(basePath: string): string {
@@ -233,6 +238,7 @@ function assertSharedLock(transaction: MarkdownTransaction): fs.Stats | undefine
 function removeSharedLock(transaction: MarkdownTransaction): void {
   if (!transaction.sharedLockIdentity || !assertSharedLock(transaction)) return;
   fs.rmSync(transaction.sharedLockPath, { force: true });
+  syncDirectory(path.dirname(transaction.sharedLockPath));
 }
 
 function acquireSharedLock(basePath: string): { path: string; identity: PathIdentity } {
@@ -360,7 +366,7 @@ function removePrivateWriteLock(transaction: MarkdownTransaction): void {
   if (!transaction.privateLockId) return;
   try {
     if (assertPrivateWriteLock(transaction)) {
-      fs.rmSync(transaction.privateLockPath!, { force: true });
+      removeFileDurably(transaction.privateLockPath!);
     }
   } finally {
     activePrivateWriteLocks.delete(transaction.privateLockId);
@@ -407,6 +413,15 @@ function assertPrivateFile(targetPath: string): fs.Stats {
 }
 
 function createAndValidatePrivateDirectory(targetPath: string, recursive = false): void {
+  const missingBeforeCreate: string[] = [];
+  let candidate = path.resolve(targetPath);
+  while (!statsIfPresent(candidate)) {
+    missingBeforeCreate.push(candidate);
+    const parent = path.dirname(candidate);
+    if (parent === candidate) break;
+    candidate = parent;
+  }
+
   if (recursive) {
     ensurePrivateDirectorySync(targetPath);
   } else {
@@ -418,6 +433,11 @@ function createAndValidatePrivateDirectory(targetPath: string, recursive = false
     }
   }
   assertPrivateDirectory(targetPath);
+  if (missingBeforeCreate.length > 0) {
+    // Persist every recursive mkdir namespace edge, not only the leaf.
+    for (const createdPath of missingBeforeCreate) syncDirectory(createdPath);
+    for (const createdPath of missingBeforeCreate) syncDirectory(path.dirname(createdPath));
+  }
 }
 
 function assertLiveDirectory(basePath: string, privateFiles: boolean): fs.Stats | undefined {
@@ -557,6 +577,9 @@ function transactionFromMarker(
     backupPath: path.join(transactionPath, BACKUP_DIRECTORY),
     journalPath: path.join(transactionPath, JOURNAL_DIRECTORY),
     journaledPaths: new Set(),
+    mutatedVaultPaths: new Set(),
+    mutatedVaultParents: new Set(),
+    mutatedStorageParents: new Set(),
     journalEntries: 0,
     journalPayloadBytes: 0,
     ...localPaths,
@@ -638,8 +661,76 @@ function syncDirectory(directoryPath: string): void {
         throw error;
       }
     }
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (
+      process.platform !== "win32" ||
+      (code !== "EPERM" && code !== "EACCES" && code !== "EISDIR" && code !== "ENOTSUP")
+    ) {
+      throw error;
+    }
   } finally {
     if (descriptor !== undefined) fs.closeSync(descriptor);
+  }
+}
+
+function removeDirectoryTreeDurably(targetPath: string): void {
+  fs.rmSync(targetPath, { recursive: true, force: true });
+  syncDirectory(path.dirname(targetPath));
+}
+
+function removeFileDurably(targetPath: string): void {
+  fs.rmSync(targetPath, { force: true });
+  syncDirectory(path.dirname(targetPath));
+}
+
+function syncRegularFile(targetPath: string): void {
+  let descriptor: number | undefined;
+  try {
+    descriptor = fs.openSync(targetPath, fs.constants.O_RDONLY | NO_FOLLOW);
+    const opened = fs.fstatSync(descriptor);
+    if (!opened.isFile()) throw new StorageError(`refuse to sync non-file ${targetPath}`);
+    fs.fsyncSync(descriptor);
+  } finally {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
+  }
+}
+
+/** Record the live object and containing directory whose namespace was mutated. */
+export function markMarkdownPathMutated(
+  transaction: MarkdownTransaction | undefined,
+  targetPath: string,
+): void {
+  if (!transaction) return;
+  const relativePath = journalRelativePath(transaction.marker.basePath, targetPath);
+  transaction.mutatedVaultPaths.add(relativePath);
+  const parentPath = path.dirname(path.resolve(targetPath));
+  try {
+    transaction.mutatedVaultParents.add(
+      journalRelativePath(transaction.marker.basePath, parentPath),
+    );
+  } catch (error) {
+    if (relativePath !== ".") throw error;
+    transaction.mutatedStorageParents.add(parentPath);
+  }
+}
+
+function syncMutatedVaultState(transaction: MarkdownTransaction): void {
+  const basePath = transaction.marker.basePath;
+  for (const relativePath of transaction.mutatedVaultPaths) {
+    const targetPath = journalTargetPath(basePath, relativePath);
+    const stats = statsIfPresent(targetPath);
+    if (!stats || stats.isSymbolicLink()) continue;
+    if (stats.isFile()) syncRegularFile(targetPath);
+    else if (stats.isDirectory()) syncDirectory(targetPath);
+    else throw new StorageError(`refuse unsupported mutated Markdown path ${targetPath}`);
+  }
+  const parents = [...transaction.mutatedVaultParents]
+    .map((relativePath) => journalTargetPath(basePath, relativePath))
+    .sort((left, right) => right.split(path.sep).length - left.split(path.sep).length);
+  for (const parentPath of [...parents, ...transaction.mutatedStorageParents]) {
+    const stats = statsIfPresent(parentPath);
+    if (stats?.isDirectory() && !stats.isSymbolicLink()) syncDirectory(parentPath);
   }
 }
 
@@ -1019,6 +1110,7 @@ function applyJournalMetadata(targetPath: string, entry: JournalEntry): void {
     }
     fs.fchmodSync(descriptor, entry.mode!);
     fs.futimesSync(descriptor, entry.atimeMs! / 1000, entry.mtimeMs! / 1000);
+    fs.fsyncSync(descriptor);
   } finally {
     if (descriptor !== undefined) fs.closeSync(descriptor);
   }
@@ -1096,6 +1188,7 @@ function restoreJournalFile(
   fs.renameSync(restorePath, targetPath);
   syncDirectory(path.dirname(targetPath));
   applyJournalMetadata(targetPath, entry);
+  syncRegularFile(targetPath);
 }
 
 function replayJournal(transaction: MarkdownTransaction, privateFiles: boolean): void {
@@ -1122,9 +1215,26 @@ function replayJournal(transaction: MarkdownTransaction, privateFiles: boolean):
     payloads.set(entry.sequence, payload);
   }
 
+  // Directory records can precede their child-file records in the journal.
+  // Recreate those parents shallow-first before reverse replay restores files.
+  for (const entry of entries
+    .filter((candidate) => candidate.originalType === "directory")
+    .sort(
+      (left, right) => left.relativePath.split("/").length - right.relativePath.split("/").length,
+    )) {
+    const targetPath = journalTargetPath(transaction.marker.basePath, entry.relativePath);
+    const current = statsIfPresent(targetPath);
+    if (current && (!current.isDirectory() || current.isSymbolicLink())) {
+      removeJournalTarget(targetPath, privateFiles);
+    }
+    if (!statsIfPresent(targetPath)) fs.mkdirSync(targetPath, { mode: entry.mode });
+    markMarkdownPathMutated(transaction, targetPath);
+  }
+
   const deferredDirectories: Array<{ targetPath: string; entry: JournalEntry }> = [];
   for (const entry of [...entries].reverse()) {
     const targetPath = journalTargetPath(transaction.marker.basePath, entry.relativePath);
+    markMarkdownPathMutated(transaction, targetPath);
     if (entry.originalType === "missing") {
       removeJournalTarget(targetPath, privateFiles);
       continue;
@@ -1156,6 +1266,7 @@ function replayJournal(transaction: MarkdownTransaction, privateFiles: boolean):
         right.targetPath.split(path.sep).length - left.targetPath.split(path.sep).length,
     )
     .forEach(({ targetPath, entry }) => applyJournalMetadata(targetPath, entry));
+  syncMutatedVaultState(transaction);
 }
 
 export function getMarkdownTransactionMetrics(
@@ -1189,7 +1300,7 @@ function assertTrustedLocalArtifact(
 function removeTrustedLocalArtifact(targetPath: string, requireTrustedParents: boolean): void {
   if (!assertTrustedLocalArtifact(targetPath, requireTrustedParents)) return;
   assertTrustedPathSync(targetPath, { requireTrustedParents });
-  fs.rmSync(targetPath, { recursive: true, force: true });
+  removeDirectoryTreeDurably(targetPath);
 }
 
 function preserveCopiedTreeModes(sourcePath: string, destinationPath: string): void {
@@ -1369,7 +1480,7 @@ function removeFailedVaultArtifact(
       throw new StorageError(`refuse replaced Markdown failed-recovery path ${targetPath}`);
     }
   }
-  fs.rmSync(targetPath, { recursive: true, force: true });
+  removeDirectoryTreeDurably(targetPath);
 }
 
 function completeRollback(transaction: MarkdownTransaction, privateFiles: boolean): void {
@@ -1380,7 +1491,7 @@ function completeRollback(transaction: MarkdownTransaction, privateFiles: boolea
   assertSharedNotice(transaction);
   assertSharedLock(transaction);
   assertPrivateDirectory(transaction.transactionPath);
-  fs.rmSync(transaction.transactionPath, { recursive: true, force: true });
+  removeDirectoryTreeDurably(transaction.transactionPath);
   removeSharedNotice(transaction);
   if (statsIfPresent(transaction.sharedNoticePath)) {
     throw new StorageError(`shared Markdown notice remained after rollback`);
@@ -1487,7 +1598,7 @@ export function recoverMarkdownTransactions(basePath: string, privateFiles: bool
     ) {
       throw new StorageError(`refuse replaced private Markdown lock ${stalePrivateLock.path}`);
     }
-    fs.rmSync(stalePrivateLock.path, { force: true });
+    removeFileDurably(stalePrivateLock.path);
   };
 
   const marked: MarkdownTransaction[] = [];
@@ -1558,7 +1669,7 @@ export function recoverMarkdownTransactions(basePath: string, privateFiles: bool
 
   for (const transactionPath of unmarked) {
     assertPrivateDirectory(transactionPath);
-    fs.rmSync(transactionPath, { recursive: true, force: true });
+    removeDirectoryTreeDurably(transactionPath);
   }
   if (marked.length === 0) {
     removeStalePrivateLock();
@@ -1588,7 +1699,7 @@ export function recoverMarkdownTransactions(basePath: string, privateFiles: bool
   if (transaction.marker.version === RECOVERY_VERSION) {
     replayJournal(transaction, true);
     assertPrivateDirectory(transaction.transactionPath);
-    fs.rmSync(transaction.transactionPath, { recursive: true, force: true });
+    removeDirectoryTreeDurably(transaction.transactionPath);
     removeStalePrivateLock();
     return;
   }
@@ -1600,7 +1711,7 @@ export function recoverMarkdownTransactions(basePath: string, privateFiles: bool
       );
     }
     assertPrivateDirectory(transaction.transactionPath);
-    fs.rmSync(transaction.transactionPath, { recursive: true, force: true });
+    removeDirectoryTreeDurably(transaction.transactionPath);
     removeStalePrivateLock();
     return;
   }
@@ -1621,6 +1732,8 @@ function createTransactionDirectory(vaultPath: string): { transactionId: string;
       assertTrustedPathSync(transactionPath);
       fs.mkdirSync(transactionPath, { mode: PRIVATE_DIRECTORY_MODE });
       assertPrivateDirectory(transactionPath);
+      syncDirectory(transactionPath);
+      syncDirectory(path.dirname(transactionPath));
       return { transactionId, path: transactionPath };
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
@@ -1713,7 +1826,7 @@ export function beginMarkdownTransaction(
         }
         if (statsIfPresent(transaction.transactionPath)) {
           assertPrivateDirectory(transaction.transactionPath);
-          fs.rmSync(transaction.transactionPath, { recursive: true, force: true });
+          removeDirectoryTreeDurably(transaction.transactionPath);
         }
         removeSharedLock(transaction);
         removePrivateWriteLock(transaction);
@@ -1729,7 +1842,7 @@ export function beginMarkdownTransaction(
         ) {
           throw new StorageError(`refuse replaced Markdown lock ${acquired.path}`);
         }
-        fs.rmSync(acquired.path, { force: true });
+        removeFileDurably(acquired.path);
         if (acquiredPrivateLock) activePrivateWriteLocks.delete(acquiredPrivateLock.lockId);
       }
     } catch (cleanupError) {
@@ -1748,15 +1861,17 @@ export function commitMarkdownTransaction(transaction: MarkdownTransaction): voi
   // best-effort, but the write lock is retained unless every commit artifact was
   // verified and removed so another writer cannot start from ambiguous state.
   try {
+    // All payload/inode and namespace changes must reach stable storage while
+    // the ready journal still authorizes rollback.
+    syncMutatedVaultState(transaction);
     assertPrivateFile(transaction.markerPath);
-    fs.rmSync(transaction.markerPath, { force: true });
-    syncDirectory(transaction.transactionPath);
+    removeFileDurably(transaction.markerPath);
     try {
       assertSharedNotice(transaction);
       assertSharedLock(transaction);
       assertPrivateWriteLock(transaction);
       assertPrivateDirectory(transaction.transactionPath);
-      fs.rmSync(transaction.transactionPath, { recursive: true, force: true });
+      removeDirectoryTreeDurably(transaction.transactionPath);
       removeSharedNotice(transaction);
       if (statsIfPresent(transaction.sharedNoticePath)) {
         throw new StorageError(`shared Markdown notice remained after commit`);
@@ -1796,13 +1911,13 @@ export function rollbackMarkdownTransaction(
     const liveStats = assertLiveDirectory(transaction.marker.basePath, privateFiles);
     if (liveStats) {
       assertTrustedPathSync(transaction.marker.basePath, { requireTrustedParents: privateFiles });
-      fs.rmSync(transaction.marker.basePath, { recursive: true, force: true });
+      removeDirectoryTreeDurably(transaction.marker.basePath);
     }
     assertSharedNotice(transaction);
     assertSharedLock(transaction);
     assertPrivateWriteLock(transaction);
     assertPrivateDirectory(transaction.transactionPath);
-    fs.rmSync(transaction.transactionPath, { recursive: true, force: true });
+    removeDirectoryTreeDurably(transaction.transactionPath);
     removeSharedNotice(transaction);
     if (statsIfPresent(transaction.sharedNoticePath)) {
       throw new StorageError(`shared Markdown notice remained after rollback`);

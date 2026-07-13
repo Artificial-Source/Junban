@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { performance } from "node:perf_hooks";
 import YAML from "yaml";
 import { parseTaskFile } from "../markdown-utils.js";
 import { StorageError } from "../../core/errors.js";
@@ -21,8 +23,107 @@ import type {
   DailyStatRow,
   TaskRelationRow,
   AiMemoryRow,
+  MarkdownFileCacheEntry,
   MarkdownIndexes,
+  MarkdownRefreshMetrics,
 } from "./types.js";
+
+function sameFileGeneration(entry: MarkdownFileCacheEntry, stats: fs.Stats): boolean {
+  return (
+    entry.dev === stats.dev &&
+    entry.ino === stats.ino &&
+    entry.size === stats.size &&
+    entry.mtimeMs === stats.mtimeMs &&
+    entry.ctimeMs === stats.ctimeMs
+  );
+}
+
+/**
+ * Read and parse a recognized file only when its stable filesystem generation
+ * changed. A changed timestamp with identical bytes advances the generation but
+ * safely reuses the immutable parsed value.
+ */
+function loadCachedParsed<T>(
+  idx: MarkdownIndexes,
+  filePath: string,
+  kind: string,
+  parse: (content: string) => T,
+): T {
+  const resolvedPath = path.resolve(filePath);
+  const stats = fs.lstatSync(resolvedPath);
+  if (stats.isSymbolicLink() || !stats.isFile()) {
+    throw new StorageError(`recognized Markdown path is not a regular file: ${resolvedPath}`);
+  }
+
+  const prior = idx.generationCache.previousFiles?.get(resolvedPath);
+  if (prior?.kind === kind && sameFileGeneration(prior, stats)) {
+    idx.generationCache.files.set(resolvedPath, {
+      ...prior,
+      generation: idx.generationCache.generation,
+    });
+    idx.generationCache.cacheHits += 1;
+    return prior.parsed as T;
+  }
+
+  const content = fs.readFileSync(resolvedPath, "utf-8");
+  const after = fs.lstatSync(resolvedPath);
+  if (
+    after.isSymbolicLink() ||
+    !after.isFile() ||
+    after.dev !== stats.dev ||
+    after.ino !== stats.ino ||
+    after.size !== stats.size ||
+    after.mtimeMs !== stats.mtimeMs ||
+    after.ctimeMs !== stats.ctimeMs
+  ) {
+    throw new StorageError(`recognized Markdown file changed while reading: ${resolvedPath}`);
+  }
+
+  const sha256 = createHash("sha256").update(content).digest("hex");
+  idx.generationCache.hashedFiles += 1;
+  let parsed: T;
+  if (prior?.kind === kind && prior.sha256 === sha256) {
+    parsed = prior.parsed as T;
+    idx.generationCache.cacheHits += 1;
+  } else {
+    parsed = parse(content);
+    idx.generationCache.parsedFiles += 1;
+  }
+  idx.generationCache.files.set(resolvedPath, {
+    kind,
+    dev: after.dev,
+    ino: after.ino,
+    size: after.size,
+    mtimeMs: after.mtimeMs,
+    ctimeMs: after.ctimeMs,
+    sha256,
+    parsed,
+    generation: idx.generationCache.generation,
+  });
+  return parsed;
+}
+
+export function finalizeMarkdownGenerationCache(idx: MarkdownIndexes): MarkdownRefreshMetrics {
+  const previous = idx.generationCache.previousFiles;
+  let deletedFiles = 0;
+  if (previous) {
+    for (const filePath of previous.keys()) {
+      if (!idx.generationCache.files.has(filePath)) deletedFiles += 1;
+    }
+  }
+  const metrics: MarkdownRefreshMetrics = {
+    generation: idx.generationCache.generation,
+    recognizedFiles: idx.generationCache.files.size,
+    parsedFiles: idx.generationCache.parsedFiles,
+    hashedFiles: idx.generationCache.hashedFiles,
+    cacheHits: idx.generationCache.cacheHits,
+    deletedFiles,
+    durationMs: performance.now() - idx.generationCache.startedAt,
+  };
+  idx.generationCache.previousFiles = undefined;
+  idx.generationCache.lastRefresh = metrics;
+  return metrics;
+}
 
 // ── Persist helpers (write index state to disk) ──
 
@@ -180,15 +281,14 @@ export function loadTags(idx: MarkdownIndexes): void {
   const filePath = path.join(idx.basePath, "_tags.yaml");
   if (!fs.existsSync(filePath)) return;
 
-  const content = fs.readFileSync(filePath, "utf-8");
-  const tags = YAML.parse(content);
+  const tags = loadCachedParsed(idx, filePath, "tags", (content) => YAML.parse(content));
   if (Array.isArray(tags)) {
     const seenIds = new Set<string>();
     const seenNames = new Set<string>();
     for (const tag of tags) {
       assertUniqueLoadedValue(seenIds, tag.id, "Tag");
       assertUniqueLoadedValue(seenNames, tag.name, "Tag name");
-      idx.tagIndex.set(tag.id, tag as TagRow);
+      idx.tagIndex.set(tag.id, { ...(tag as TagRow) });
     }
   }
 }
@@ -206,8 +306,9 @@ export function loadProjects(idx: MarkdownIndexes): void {
     const metaPath = path.join(dirPath, "_project.yaml");
     if (!fs.existsSync(metaPath)) continue;
 
-    const content = fs.readFileSync(metaPath, "utf-8");
-    const meta = YAML.parse(content);
+    const meta = loadCachedParsed<Partial<ProjectRow>>(idx, metaPath, "project", (content) =>
+      YAML.parse(content),
+    );
     const projectName = meta.name ?? entry.name; // prefer stored name, fall back to directory name
     assertUniqueLoadedValue(seenIds, meta.id, "Project");
     assertUniqueLoadedValue(seenNames, projectName, "Project name");
@@ -248,8 +349,11 @@ export function loadTasksFromDir(
   const files = fs.readdirSync(dirPath).filter((f) => f.endsWith(".md"));
   for (const file of files) {
     const filePath = path.join(dirPath, file);
-    const content = fs.readFileSync(filePath, "utf-8");
-    const { task, tagNames } = parseTaskFile(content, projectId);
+    const parsed = loadCachedParsed(idx, filePath, "task", (content) =>
+      parseTaskFile(content, null),
+    );
+    const task = { ...parsed.task, projectId };
+    const tagNames = [...parsed.tagNames];
 
     if (!task.id) continue; // Skip files without an ID
     if (idx.taskIndex.has(task.id)) {
@@ -272,15 +376,18 @@ export function loadTasksFromDir(
       description: task.description,
     });
 
-    // Resolve tag names to IDs
+    // Resolve tag names to IDs. Unknown persisted names are an integrity
+    // failure: silently dropping them would erase user frontmatter on rewrite.
     const tagIds = new Set<string>();
     for (const tagName of tagNames) {
-      for (const [tagId, tag] of idx.tagIndex) {
-        if (tag.name === tagName) {
-          tagIds.add(tagId);
-          break;
-        }
+      if (typeof tagName !== "string" || !tagName) {
+        throw new StorageError(`Task "${task.id}" has an invalid persisted tag name`);
       }
+      const resolved = Array.from(idx.tagIndex.entries()).find(([, tag]) => tag.name === tagName);
+      if (!resolved) {
+        throw new StorageError(`Unknown persisted tag name "${tagName}" for task "${task.id}"`);
+      }
+      tagIds.add(resolved[0]);
     }
     if (tagIds.size > 0) {
       idx.taskTagIndex.set(task.id, tagIds);
@@ -292,8 +399,7 @@ export function loadAppSettings(idx: MarkdownIndexes): void {
   const filePath = path.join(idx.basePath, "_settings.yaml");
   if (!fs.existsSync(filePath)) return;
 
-  const content = fs.readFileSync(filePath, "utf-8");
-  const obj = YAML.parse(content);
+  const obj = loadCachedParsed(idx, filePath, "app-settings", (content) => YAML.parse(content));
   if (obj && typeof obj === "object") {
     for (const [key, val] of Object.entries(obj)) {
       const entry = val as { value: string; updatedAt: string };
@@ -312,8 +418,9 @@ export function loadPluginData(idx: MarkdownIndexes): void {
     if (file === "permissions.yaml") continue;
     const pluginId = file.replace(".yaml", "");
     const filePath = path.join(pluginsDir, file);
-    const content = fs.readFileSync(filePath, "utf-8");
-    const data = YAML.parse(content);
+    const data = loadCachedParsed(idx, filePath, `plugin:${pluginId}`, (content) =>
+      YAML.parse(content),
+    );
     if (data) {
       idx.pluginSettingsMap.set(pluginId, {
         pluginId,
@@ -326,11 +433,12 @@ export function loadPluginData(idx: MarkdownIndexes): void {
   // Load plugin permissions
   const permPath = path.join(pluginsDir, "permissions.yaml");
   if (fs.existsSync(permPath)) {
-    const content = fs.readFileSync(permPath, "utf-8");
-    const obj = YAML.parse(content);
+    const obj = loadCachedParsed(idx, permPath, "plugin-permissions", (content) =>
+      YAML.parse(content),
+    );
     if (obj && typeof obj === "object") {
       for (const [id, perms] of Object.entries(obj)) {
-        idx.pluginPermissions.set(id, perms as string[]);
+        idx.pluginPermissions.set(id, [...(perms as string[])]);
       }
     }
   }
@@ -345,10 +453,14 @@ export function loadChatData(idx: MarkdownIndexes): void {
     const sessionId = file.replace(".yaml", "");
     if (!isSafeIdSegment(sessionId)) continue;
     const filePath = path.join(chatDir, file);
-    const content = fs.readFileSync(filePath, "utf-8");
-    const messages = YAML.parse(content);
+    const messages = loadCachedParsed(idx, filePath, `chat:${sessionId}`, (content) =>
+      YAML.parse(content),
+    );
     if (Array.isArray(messages)) {
-      idx.chatMessages.set(sessionId, messages as ChatMessageRow[]);
+      idx.chatMessages.set(
+        sessionId,
+        (messages as ChatMessageRow[]).map((message) => ({ ...message })),
+      );
     }
   }
 }
@@ -357,13 +469,12 @@ export function loadTemplates(idx: MarkdownIndexes): void {
   const filePath = path.join(idx.basePath, "_templates.yaml");
   if (!fs.existsSync(filePath)) return;
 
-  const content = fs.readFileSync(filePath, "utf-8");
-  const templates = YAML.parse(content);
+  const templates = loadCachedParsed(idx, filePath, "templates", (content) => YAML.parse(content));
   if (Array.isArray(templates)) {
     const seenIds = new Set<string>();
     for (const t of templates) {
       assertUniqueLoadedValue(seenIds, t.id, "Template");
-      idx.templateIndex.set(t.id, t as TemplateRow);
+      idx.templateIndex.set(t.id, { ...(t as TemplateRow) });
     }
   }
 }
@@ -372,13 +483,12 @@ export function loadSections(idx: MarkdownIndexes): void {
   const filePath = path.join(idx.basePath, "_sections.yaml");
   if (!fs.existsSync(filePath)) return;
 
-  const content = fs.readFileSync(filePath, "utf-8");
-  const sections = YAML.parse(content);
+  const sections = loadCachedParsed(idx, filePath, "sections", (content) => YAML.parse(content));
   if (Array.isArray(sections)) {
     const seenIds = new Set<string>();
     for (const s of sections) {
       assertUniqueLoadedValue(seenIds, s.id, "Section");
-      idx.sectionIndex.set(s.id, s as SectionRow);
+      idx.sectionIndex.set(s.id, { ...(s as SectionRow) });
     }
   }
 }
@@ -387,13 +497,12 @@ export function loadDailyStatsFile(idx: MarkdownIndexes): void {
   const filePath = path.join(idx.basePath, "_daily_stats.yaml");
   if (!fs.existsSync(filePath)) return;
 
-  const content = fs.readFileSync(filePath, "utf-8");
-  const stats = YAML.parse(content);
+  const stats = loadCachedParsed(idx, filePath, "daily-stats", (content) => YAML.parse(content));
   if (Array.isArray(stats)) {
     const seenDates = new Set<string>();
     for (const s of stats) {
       assertUniqueLoadedValue(seenDates, s.date, "Daily stat date");
-      idx.dailyStatIndex.set(s.date, s as DailyStatRow);
+      idx.dailyStatIndex.set(s.date, { ...(s as DailyStatRow) });
     }
   }
 }
@@ -407,14 +516,21 @@ export function loadTaskMeta(idx: MarkdownIndexes): void {
     const taskId = file.replace(".yaml", "");
     if (!isSafeIdSegment(taskId)) continue;
     const filePath = path.join(metaDir, file);
-    const content = fs.readFileSync(filePath, "utf-8");
-    const data = YAML.parse(content);
+    const data = loadCachedParsed(idx, filePath, `task-meta:${taskId}`, (content) =>
+      YAML.parse(content),
+    );
     if (data) {
       if (Array.isArray(data.comments)) {
-        idx.taskCommentIndex.set(taskId, data.comments as TaskCommentRow[]);
+        idx.taskCommentIndex.set(
+          taskId,
+          (data.comments as TaskCommentRow[]).map((comment) => ({ ...comment })),
+        );
       }
       if (Array.isArray(data.activities)) {
-        idx.taskActivityIndex.set(taskId, data.activities as TaskActivityRow[]);
+        idx.taskActivityIndex.set(
+          taskId,
+          (data.activities as TaskActivityRow[]).map((activity) => ({ ...activity })),
+        );
       }
     }
   }
@@ -424,10 +540,11 @@ export function loadTaskRelations(idx: MarkdownIndexes): void {
   const filePath = path.join(idx.basePath, "_task_relations.yaml");
   if (!fs.existsSync(filePath)) return;
 
-  const content = fs.readFileSync(filePath, "utf-8");
-  const relations = YAML.parse(content);
+  const relations = loadCachedParsed(idx, filePath, "task-relations", (content) =>
+    YAML.parse(content),
+  );
   if (Array.isArray(relations)) {
-    idx.taskRelationList = relations as TaskRelationRow[];
+    idx.taskRelationList = (relations as TaskRelationRow[]).map((relation) => ({ ...relation }));
   }
 }
 
@@ -534,13 +651,12 @@ export function loadAiMemories(idx: MarkdownIndexes): void {
   const filePath = path.join(idx.basePath, "_ai_memories.json");
   if (!fs.existsSync(filePath)) return;
 
-  const content = fs.readFileSync(filePath, "utf-8");
-  const memories = JSON.parse(content);
+  const memories = loadCachedParsed(idx, filePath, "ai-memories", (content) => JSON.parse(content));
   if (Array.isArray(memories)) {
     const seenIds = new Set<string>();
     for (const m of memories) {
       assertUniqueLoadedValue(seenIds, m.id, "AI memory");
-      idx.aiMemoryIndex.set(m.id, m as AiMemoryRow);
+      idx.aiMemoryIndex.set(m.id, { ...(m as AiMemoryRow) });
     }
   }
 }

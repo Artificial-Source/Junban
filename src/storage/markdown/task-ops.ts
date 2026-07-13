@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { serializeTaskFile, taskFilename } from "../markdown-utils.js";
+import { parseTaskFile, serializeTaskFile, taskFilename } from "../markdown-utils.js";
 import { StorageError } from "../../core/errors.js";
 import type { TaskRow, MutationResult, MarkdownIndexes, TaskEntry } from "./types.js";
 import type { TaskStorageFilter } from "../interface.js";
@@ -10,6 +10,8 @@ import type { TaskTagJoin } from "../interface.js";
 import {
   deleteMarkdownFile,
   ensureMarkdownDirectory,
+  preflightMarkdownPath,
+  preserveSharedMarkdownMetadata,
   writeMarkdownFile,
 } from "./private-persistence.js";
 
@@ -22,6 +24,48 @@ export function getTaskDir(idx: MarkdownIndexes, projectId: string | null): stri
   if (projEntry) return projEntry.dirPath;
 
   throw new StorageError(`Project "${projectId}" not found`);
+}
+
+export function getCanonicalTaskPath(
+  idx: MarkdownIndexes,
+  task: Pick<TaskRow, "id" | "title" | "projectId">,
+): string {
+  try {
+    return path.join(getTaskDir(idx, task.projectId), taskFilename(task.title, task.id));
+  } catch (error) {
+    throw new StorageError(
+      `derive Markdown path for task "${task.id}"`,
+      error instanceof Error ? error : undefined,
+    );
+  }
+}
+
+function assertTaskDestinationUnoccupied(filePath: string, taskId: string): void {
+  let stats: fs.Stats;
+  try {
+    stats = fs.lstatSync(filePath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+  if (stats.isSymbolicLink() || !stats.isFile()) {
+    throw new StorageError(`Task path for "${taskId}" is occupied by a non-file: ${filePath}`);
+  }
+  let persistedId = "";
+  try {
+    persistedId = parseTaskFile(fs.readFileSync(filePath, "utf-8"), null).task.id;
+  } catch (error) {
+    throw new StorageError(
+      `verify occupied task path ownership for "${taskId}"`,
+      error instanceof Error ? error : undefined,
+    );
+  }
+  if (persistedId !== taskId) {
+    throw new StorageError(
+      `Task path ownership mismatch: "${taskId}" cannot overwrite persisted task "${persistedId || "unknown"}" at ${filePath}`,
+    );
+  }
+  throw new StorageError(`Task path for "${taskId}" is already occupied at ${filePath}`);
 }
 
 export function getTagNamesForTask(idx: MarkdownIndexes, taskId: string): string[] {
@@ -95,9 +139,8 @@ export function insertTask(idx: MarkdownIndexes, task: TaskRow): MutationResult 
   validateTaskReferences(idx, task);
 
   const description = task.description;
-  const dir = getTaskDir(idx, task.projectId);
-  const filename = taskFilename(task.title, task.id);
-  const filePath = path.join(dir, filename);
+  const filePath = getCanonicalTaskPath(idx, task);
+  assertTaskDestinationUnoccupied(filePath, task.id);
 
   // Get tag names for frontmatter
   const tagNames = getTagNamesForTask(idx, task.id);
@@ -145,20 +188,37 @@ export function updateTask(
   const titleChanged = data.title && data.title !== oldRow.title;
   // If projectId changed -> move file
   const projectChanged = "projectId" in data && data.projectId !== oldRow.projectId;
-  const requiresPathChange = titleChanged || projectChanged;
+  const canonicalFilePath = getCanonicalTaskPath(idx, newRow);
+  const requiresPathChange =
+    titleChanged ||
+    projectChanged ||
+    path.resolve(canonicalFilePath) !== path.resolve(entry.filePath);
 
   if (requiresPathChange) {
-    const dir = getTaskDir(idx, newRow.projectId);
-    const filename = taskFilename(newRow.title, id);
-    newFilePath = path.join(dir, filename);
+    newFilePath = canonicalFilePath;
+    if (path.resolve(newFilePath) !== path.resolve(entry.filePath)) {
+      assertTaskDestinationUnoccupied(newFilePath, id);
+    }
   }
 
-  // Get tag names and rewrite file
+  // Get tag names and rewrite file. Preflight the source first so shared
+  // ownership failures happen before a new destination is published.
   const tagNames = getTagNamesForTask(idx, id);
   const content = serializeTaskFile(newRow, newRow.title, newDescription, tagNames);
   try {
+    if (requiresPathChange && newFilePath !== entry.filePath) {
+      preflightMarkdownPath(idx, entry.filePath);
+    }
     ensureMarkdownDirectory(idx, path.dirname(newFilePath));
     writeMarkdownFile(idx, newFilePath, content);
+    if (requiresPathChange && newFilePath !== entry.filePath) {
+      preserveSharedMarkdownMetadata(
+        idx,
+        entry.filePath,
+        newFilePath,
+        Object.keys(data).length === 0,
+      );
+    }
   } catch (err) {
     throw new StorageError(`write ${newFilePath}`, err instanceof Error ? err : undefined);
   }

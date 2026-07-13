@@ -48,12 +48,46 @@ export interface ProjectEntry {
   dirPath: string;
 }
 
+export interface MarkdownFileCacheEntry {
+  kind: string;
+  dev: number;
+  ino: number;
+  size: number;
+  mtimeMs: number;
+  ctimeMs: number;
+  sha256: string;
+  parsed: unknown;
+  generation: number;
+}
+
+export interface MarkdownRefreshMetrics {
+  generation: number;
+  recognizedFiles: number;
+  parsedFiles: number;
+  hashedFiles: number;
+  cacheHits: number;
+  deletedFiles: number;
+  durationMs: number;
+}
+
+export interface MarkdownGenerationCache {
+  generation: number;
+  files: Map<string, MarkdownFileCacheEntry>;
+  previousFiles?: ReadonlyMap<string, MarkdownFileCacheEntry>;
+  startedAt: number;
+  parsedFiles: number;
+  hashedFiles: number;
+  cacheHits: number;
+  lastRefresh?: MarkdownRefreshMetrics;
+}
+
 /** All in-memory indexes used by the markdown backend. */
 export interface MarkdownIndexes {
   basePath: string;
   privateFiles: boolean;
   /** Active only while the outer reentrant Markdown write coordinator owns the vault lock. */
   transaction?: MarkdownTransaction;
+  generationCache: MarkdownGenerationCache;
   taskIndex: Map<string, TaskEntry>;
   projectIndex: Map<string, ProjectEntry>;
   tagIndex: Map<string, TagRow>;

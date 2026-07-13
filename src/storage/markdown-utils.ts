@@ -1,4 +1,8 @@
 import YAML from "yaml";
+import { getSafeIdSegmentDescription, isSafeIdSegment } from "../utils/safe-id.js";
+
+const CANONICAL_SLUG_LENGTH = 32;
+const BASE32_ALPHABET = "0123456789abcdefghijklmnopqrstuv";
 
 /** Parse YAML frontmatter + body from a markdown string. */
 export function parseFrontmatter(content: string): {
@@ -36,11 +40,51 @@ export function slugify(str: string): string {
     .replace(/-{2,}/g, "-"); // collapse consecutive dashes
 }
 
-/** Generate filename: slugified title + last 6 chars of ID + .md */
+/**
+ * Encode the complete record ID into a lowercase, case-insensitive-filesystem-safe
+ * token. The encoding is injective for every supported Junban ID, unlike the
+ * legacy final-six-character suffix.
+ */
+export function idPathToken(id: string): string {
+  if (!isSafeIdSegment(id)) {
+    throw new Error(getSafeIdSegmentDescription("Markdown record ID"));
+  }
+
+  const bytes = Buffer.from(id, "utf-8");
+  let accumulator = 0;
+  let bits = 0;
+  let encoded = "";
+  for (const byte of bytes) {
+    accumulator = (accumulator << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      bits -= 5;
+      encoded += BASE32_ALPHABET[(accumulator >>> bits) & 31];
+      accumulator &= (1 << bits) - 1;
+    }
+  }
+  if (bits > 0) encoded += BASE32_ALPHABET[(accumulator << (5 - bits)) & 31];
+  return `id-${encoded}`;
+}
+
+function canonicalSlug(value: string, fallback: string): string {
+  return (slugify(value) || fallback).slice(0, CANONICAL_SLUG_LENGTH);
+}
+
+/** Generate a collision-proof task filename from its readable title and complete ID. */
 export function taskFilename(title: string, id: string): string {
+  return `${canonicalSlug(title, "untitled")}--${idPathToken(id)}.md`;
+}
+
+/** Generate a collision-proof project directory name from its readable name and complete ID. */
+export function projectDirectoryName(name: string, id: string): string {
+  return `${canonicalSlug(name, "project")}--${idPathToken(id)}`;
+}
+
+/** Path format written before the full-ID migration. Loading remains filename-agnostic. */
+export function legacyTaskFilename(title: string, id: string): string {
   const slug = slugify(title) || "untitled";
-  const suffix = id.slice(-6);
-  return `${slug}-${suffix}.md`;
+  return `${slug}-${id.slice(-6)}.md`;
 }
 
 /**

@@ -3,7 +3,7 @@ import type { EventBus } from "./event-bus.js";
 import type { Task } from "./types.js";
 import type { IStorage, ProjectRow, TagRow, TaskRow } from "../storage/interface.js";
 import { isMarkdownCapacityStorage } from "../storage/markdown/capacity.js";
-import { MarkdownVaultCapacityError } from "./errors.js";
+import { MARKDOWN_VAULT_CAPACITY_ERROR_CODE } from "./errors.js";
 import { generateId } from "../utils/ids.js";
 
 export interface ImportExecutionServices {
@@ -17,6 +17,15 @@ function messageForError(err: unknown): string {
 
 function normalizeTagName(name: string): string {
   return name.toLowerCase().trim();
+}
+
+function isMarkdownCapacityError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { code?: unknown }).code === MARKDOWN_VAULT_CAPACITY_ERROR_CODE
+  );
 }
 
 /** Conservative recognized-file growth for one all-new task import. */
@@ -166,7 +175,9 @@ export async function importTasksWithRollback(
       }
     });
   } catch (err) {
-    if (err instanceof MarkdownVaultCapacityError) throw err;
+    // Stable structural recognition survives Vite SSR/separate module instances.
+    // The API adapter then maps this code through the canonical 409 envelope.
+    if (isMarkdownCapacityError(err)) throw err;
     return {
       imported: 0,
       errors: [`Import aborted and rolled back: ${messageForError(err)}`],

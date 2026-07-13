@@ -73,15 +73,28 @@ program
     await deleteTask(id, getServices(), options);
   });
 
-const storage = program.command("storage").description("Inspect the active storage backend");
+const storage = program.command("storage").description("Inspect or migrate storage backends");
 
 storage
   .command("status")
-  .description("Report current size, Markdown ceiling, and lossless migration procedure")
+  .description("Report current size, Markdown ceiling, and verified migration command")
   .option("--json", "Output as JSON")
   .action(async (options) => {
     const { reportStorageStatus } = await import("./commands/storage.js");
     reportStorageStatus(getServices(), options);
+  });
+
+storage
+  .command("migrate")
+  .description("Safely migrate every representable Markdown record to a new SQLite database")
+  .requiredOption("--source <vault>", "Explicit source Markdown vault (always read-only)")
+  .option("--destination <path>", "Explicit absent/new destination SQLite path")
+  .option("--profile <profile>", "Explicit destination profile: daily or dev")
+  .option("--dry-run", "Read, inventory, checksum, and validate without creating a destination")
+  .option("--json", "Output a machine-readable validation report")
+  .action(async (options) => {
+    const { migrateStorage } = await import("./commands/storage.js");
+    migrateStorage(options);
   });
 
 const recovery = program

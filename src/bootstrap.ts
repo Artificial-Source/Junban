@@ -99,7 +99,7 @@ export function bootstrap(env: Env = loadEnv()): AppServices {
     recordDiagnostic(
       "markdown-capacity",
       capacity.overLimit
-        ? "Markdown vault exceeds the supported mutation ceiling; reads and exports remain available"
+        ? "Markdown vault exceeds the supported mutation ceiling; use the dedicated uncapped storage migrate command"
         : "Markdown vault capacity checked",
       {
         path: mdPath,
@@ -108,7 +108,7 @@ export function bootstrap(env: Env = loadEnv()): AppServices {
         ceiling: capacity.ceiling,
         remainingFiles: capacity.remainingFiles,
         overLimit: capacity.overLimit,
-        migrationCommand: capacity.statusCommand,
+        migrationCommand: capacity.migrationCommand,
         migrationProcedure: capacity.migrationProcedure,
       },
       capacity.overLimit ? "warn" : "info",

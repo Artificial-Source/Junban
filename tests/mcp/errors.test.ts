@@ -14,7 +14,10 @@ describe("MCP error mapping", () => {
         {
           type: "text",
           text: expect.stringMatching(
-            new RegExp(`${MARKDOWN_VAULT_CAPACITY_ERROR_CODE}.*junban storage status.*SQLite`, "i"),
+            new RegExp(
+              `${MARKDOWN_VAULT_CAPACITY_ERROR_CODE}.*junban storage migrate.*SQLite`,
+              "i",
+            ),
           ),
         },
       ],

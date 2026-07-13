@@ -111,22 +111,39 @@ Key design decisions:
 - `_chat/id-<full-session-id-token>.yaml` and `_task_meta/id-<full-task-id-token>.yaml` persist their owning IDs inside the YAML document. Unsafe IDs, duplicate ownership, and case-fold-equivalent occupied paths on Windows/macOS-like filesystems are rejected before disk writes/deletes
 - Task comment and activity metadata writes verify that the task exists first; empty task metadata files are removed so deleted comments do not reappear after reload
 
-### Supported Markdown vault size and lossless migration
+### Supported Markdown vault size and verified SQLite migration
 
 Markdown vault mutations are supported through **15,000 recognized Junban files per vault**. This is a total recognized-file ceiling, not only a task-row ceiling: task Markdown, project metadata, chat sessions, task comment/activity metadata, plugin settings, and aggregate Junban metadata all consume the same allowance. Attachments, `.git`, and other unrecognized files do not count. SQLite remains uncapped.
 
 The ceiling is evidence-based and deliberately conservative. A locked single-task mutation measured about 783 ms with 20,000 recognized task files, while 50,000 took about 1.95 seconds and exceeded the existing 1,000 ms transaction budget. A 15,000 total-file ceiling keeps the supported scan population 25% below the measured 20,000-task case and makes project/chat/metadata files consume that reserve rather than silently erode it. This safeguard avoids a complex watcher subsystem while retaining authoritative under-lock filesystem discovery.
 
-Startup and reads do not reject an existing over-limit vault. Task/project/tag reads and Settings > Data exports remain available, and Junban never deletes or truncates records to force the vault under the limit. Every ordinary mutation first refreshes the recognized-file count under the existing vault lock. An already over-limit vault is rejected before the mutation callback; a write that would create a recognized file beyond the ceiling is rejected with `MARKDOWN_VAULT_CAPACITY_EXCEEDED`. Transaction rollback and event buffering prevent failed composite writes from publishing files or success events. Imports additionally preflight their full projected task, new-project, and first-tag-metadata growth before the first imported write.
+Startup and reads do not reject an existing over-limit vault. Junban never deletes or truncates records to force the vault under the limit. Every ordinary mutation first refreshes the recognized-file count under the existing vault lock. An already over-limit vault is rejected before the mutation callback; a write that would create a recognized file beyond the ceiling is rejected with `MARKDOWN_VAULT_CAPACITY_EXCEEDED`. Transaction rollback and event buffering prevent failed composite writes from publishing files or success events. Generic task imports still have their documented 10,000-row validation limit and are **not** a vault migration mechanism.
 
-Run `junban storage status` (or `pnpm cli storage status` from a source checkout) to report the current recognized count, task-file subset, ceiling, remaining capacity, and migration procedure. To migrate without data loss:
+Use only the dedicated migration command for Markdown-to-SQLite conversion:
 
-1. Stop other Junban processes and copy the entire Markdown vault to a separate backup location.
-2. Keep Markdown mode active and use **Settings > Data > Export JSON**. Over-limit reads/exports are intentionally supported.
-3. Retain both the vault backup and JSON export; configure `STORAGE_MODE=sqlite` with a **new** `DB_PATH`, then restart Junban.
-4. Import the JSON in Settings > Data, verify task/project/tag counts and representative records, and retain the backup until verification is complete.
+```bash
+# Installed CLI
+junban storage migrate --source /absolute/path/to/vault --destination /absolute/path/to/new-junban.db --dry-run
+junban storage migrate --source /absolute/path/to/vault --destination /absolute/path/to/new-junban.db
 
-If a capacity error occurs, do not delete arbitrary Markdown or recovery files. Export from the readable vault and follow the procedure above. See [Troubleshooting](../guides/TROUBLESHOOTING.md) for recovery details.
+# Source checkout
+pnpm cli -- storage migrate --source /absolute/path/to/vault --destination /absolute/path/to/new-junban.db --dry-run
+pnpm cli -- storage migrate --source /absolute/path/to/vault --destination /absolute/path/to/new-junban.db
+```
+
+`--profile daily` or `--profile dev` may replace `--destination`; exactly one destination path/profile is required. The destination database, WAL, and SHM paths must all be absent. There is no overwrite flag. The command validates trusted/private paths, reads the canonical source without recovery, directory creation, permission repair, legacy-path migration, or any other source write, and does not enforce the 15,000-file ceiling. A dry run inventories and checksums all records without creating destination files.
+
+A real migration creates a private random sibling database, applies the current schema, and copies one SQLite transaction. It preserves task/subtask/recurrence IDs and timestamps; projects and parent relationships; tags and task-tag joins; sections; app settings including encrypted AI configuration values and chat titles; plugin settings and permissions; chat messages; templates; comments and activity history; task dependencies; daily statistics; and AI memories. It then checks SQLite integrity and foreign keys, compares per-category inventories and normalized SHA-256 checksums, re-reads the recognized source generations to detect concurrent changes, and atomically publishes with a no-replace filesystem link. Any pre-publication error removes authenticated temp/sidecar state and leaves both source and destination unchanged. A later invocation safely removes marker-authenticated temp state left by a process crash.
+
+Exact representation boundaries are reported in human and `--json` output:
+
+- Markdown chat messages that have no persisted numeric message ID receive deterministic unused SQLite IDs; existing message IDs and every other message field remain unchanged.
+- Markdown persists plugin permission values but no permission timestamp. SQLite stores those values in timestamped app-setting rows, so the command records the migration time for that metadata only.
+- A chat YAML document with zero messages has no standalone domain row: both backends derive sessions from messages and SQLite has no session table. The report counts such files; no message is lost.
+- Attachments, `.git` data, arbitrary unrecognized files, Markdown recovery journals, physical filenames/layout, and filesystem metadata are not `IStorage` records and are not embedded in SQLite. They remain unchanged in the source vault, which must be retained as a backup when those files matter.
+- A Markdown app-setting key in SQLite's reserved `plugin_permissions:` keyspace cannot coexist faithfully with Markdown's separate permission category. Migration fails before publication rather than silently recategorizing it.
+
+`junban storage status` reports the current count and prints this dedicated command, but does not migrate. If a capacity error occurs, do not delete arbitrary Markdown or recovery files. Stop other writers, copy the full vault, run the dry run and migration above, then start with `STORAGE_MODE=sqlite` and `DB_PATH` set to the published database. See [Troubleshooting](../guides/TROUBLESHOOTING.md) for recovery details.
 
 ### Measured changed-file refresh and touched-path amplification
 
@@ -134,7 +151,7 @@ Outer Markdown writes use a write-ahead journal for only the paths they may muta
 
 Each recognized file also has a cache entry containing device/inode identity, size, mtime/ctime, SHA-256, parsed value, and cache generation. Under the cross-process lock Junban enumerates recognized paths to detect additions/deletes, reuses unchanged generations without reading or parsing them, hashes metadata-changed files, and reparses only files whose bytes changed. Index integrity is revalidated before the callback. The cache is never authoritative over disk.
 
-`pnpm measure:markdown-transactions` builds disposable 100/500/1,000/5,000/15,000-task vaults, adds unrelated 64 KiB attachments and `.git` data, reads tasks, and updates one task three times per size. The largest case is exactly the supported recognized-file ceiling. It fails unless at most one file is parsed/hashed per warmed single-task write, targeted/full-list reads stay below 250 µs/100 ms, journal state remains bounded, median transaction latency stays below 1,000 ms, and latency growth remains below `2 × sqrt(task-count growth)`. Evidence measured on 2026-07-13 with Node v22.22.2, Linux x64:
+`pnpm measure:markdown-transactions` builds disposable 100/500/1,000/5,000/15,000-task vaults, adds unrelated 64 KiB attachments and `.git` data, reads tasks, and updates one task three times per size. The largest case is exactly the supported recognized-file ceiling. It fails unless at most one file is parsed/hashed per warmed single-task write, targeted/full-list reads stay below 250 µs/100 ms, journal state remains bounded, median transaction latency stays below 1,000 ms, and latency growth remains below `2 × sqrt(task-count growth)`. The pinned Ubuntu 22.04 performance CI job runs it with a 20-minute timeout and uploads the complete console artifact before running Playwright budgets. Evidence measured on 2026-07-13 with Node v22.22.2, Linux x64:
 
 |  Tasks | Recognized | Parsed / hashed | Single read | List all |  Refresh | Transaction median / max | Journal payload / state |
 | -----: | ---------: | --------------: | ----------: | -------: | -------: | -----------------------: | ----------------------: |

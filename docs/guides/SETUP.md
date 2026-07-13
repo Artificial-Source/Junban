@@ -201,12 +201,14 @@ pnpm test:e2e        # Run full end-to-end tests with Playwright
 pnpm test:e2e:accessibility # Run the focused axe + semantic accessibility gate
 pnpm test:e2e:smoke  # Run the CI smoke subset, including accessibility
 pnpm test:perf       # Run Playwright performance-budget checks
-pnpm check           # Run lint + format:check + docs:check + typecheck + test
+pnpm measure:markdown-transactions # Enforce Markdown refresh/transaction scaling budgets (also runs in performance CI)
+pnpm check           # Run lint + format:check + docs:check + workflow pin check + typecheck + test
 pnpm check:ci        # Run pnpm check + coverage + smoke e2e + npm audits + build
 pnpm check:full      # Run check:ci plus the performance e2e suite
 pnpm db:generate     # Generate a new migration after schema change
 pnpm db:migrate      # Apply migrations to the dev-profile database by default
 pnpm cli             # Run CLI companion against the dev-profile database
+pnpm cli -- storage migrate --source /vault --destination /new/junban.db --dry-run # Validate full Markdown migration without active-storage bootstrap
 pnpm cli -- recovery list --db /path/to/junban.db  # List snapshots without bootstrapping app storage
 pnpm mcp             # Start MCP server against the dev-profile database
 pnpm tauri:dev       # Run desktop app in dev mode with isolated dev-profile data

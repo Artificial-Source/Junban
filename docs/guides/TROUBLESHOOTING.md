@@ -66,14 +66,17 @@ For manual recovery, close Junban and copy the entire `ASF Junban` directory els
 
 `MARKDOWN_VAULT_CAPACITY_EXCEEDED` means the vault is above the supported 15,000 recognized-Junban-file ceiling or the requested write/import would cross it. The count includes task Markdown, project metadata, chat sessions, task comment/activity metadata, plugin files, and aggregate Junban metadata; attachments and `.git` files do not count. SQLite is uncapped.
 
-The error is non-destructive. The rejected transaction publishes no task events or partial record writes, and an already over-limit vault remains readable and exportable. Run `junban storage status` (source checkout: `pnpm cli storage status`) to see the current count, task-file subset, ceiling, and procedure. Do not delete arbitrary records or recovery state to reduce the count.
+The error is non-destructive. The rejected transaction publishes no task events or partial record writes, and an already over-limit vault remains readable by the dedicated uncapped migration reader. Do not use Settings JSON export/import as a vault conversion: generic import is capped at 10,000 tasks and does not represent every storage category.
 
-Lossless recovery/migration:
+Verified full-record migration:
 
 1. Stop every Junban process and copy the complete Markdown vault to a separate backup location.
-2. Restart in Markdown mode and use **Settings > Data > Export JSON**; reads and export are intentionally allowed over the limit.
-3. Keep both copies, configure `STORAGE_MODE=sqlite` and a new `DB_PATH`, then restart.
-4. Import the JSON, verify counts and representative task/project/tag content, and retain the original vault and export until verification is complete.
+2. Preview without creating a destination: `junban storage migrate --source /absolute/vault --destination /absolute/new-junban.db --dry-run` (source checkout: `pnpm cli -- storage migrate ...`).
+3. Run the same command without `--dry-run`. The destination and its WAL/SHM sidecars must be absent; the source may exceed 15,000 recognized files.
+4. Confirm the reported inventories, matching SHA-256 checksums, SQLite integrity, zero foreign-key violations, and stable source result. Then configure `STORAGE_MODE=sqlite` and `DB_PATH` to the published destination.
+5. Retain the source backup for attachments, `.git`, arbitrary unrecognized vault files, and physical Markdown layout, none of which are SQLite domain records.
+
+Messages without Markdown numeric IDs receive deterministic SQLite IDs, and plugin permission rows receive a migration timestamp because Markdown stores no permission timestamp. Empty chat files are counted but have no standalone SQLite row because sessions are derived from messages. Any other mismatch aborts before atomic publication and removes the temp database. `junban storage status` only reports capacity and points to this command.
 
 The 15,000 total-file ceiling is conservative relative to measurement: 20,000 task files took about 783 ms for a locked mutation, while 50,000 took about 1.95 seconds and exceeded the 1,000 ms budget. Project/chat/metadata files consume the same ceiling so they cannot silently consume that headroom.
 

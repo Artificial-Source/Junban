@@ -126,26 +126,35 @@ export function QuickCaptureSettings() {
           description="Register a global hotkey to show the capture window"
         >
           <Toggle
+            label="Enable quick capture"
             enabled={enabled}
             onToggle={() => updateSetting("quick_capture_enabled", enabled ? "false" : "true")}
           />
         </SettingRow>
 
-        <div className={enabled ? "" : "opacity-50 pointer-events-none"}>
-          <SettingRow label="Hotkey" description={error ?? "Press Record to set a new shortcut"}>
+        <div className={enabled ? "" : "opacity-50"}>
+          <SettingRow
+            label="Hotkey"
+            description={error ?? "Press Record to set a new shortcut"}
+            group
+          >
             <div className="flex items-center gap-2">
               <kbd className="px-2.5 py-1 text-xs font-mono bg-surface-tertiary border border-border rounded-md text-on-surface min-w-[120px] text-center">
                 {recording ? "Press keys..." : (recordedHotkey ?? settings.quick_capture_hotkey)}
               </kbd>
               <button
+                type="button"
                 onClick={recording ? () => setRecording(false) : handleRecord}
-                className="px-3 py-1 text-xs font-medium rounded-md bg-accent/10 text-accent hover:bg-accent/20 transition-colors"
+                disabled={!enabled}
+                className="px-3 py-1 text-xs font-medium rounded-md bg-accent/10 text-accent hover:bg-accent/20 transition-colors disabled:cursor-not-allowed"
               >
                 {recording ? "Cancel" : "Record"}
               </button>
               <button
+                type="button"
                 onClick={handleReset}
-                className="px-3 py-1 text-xs font-medium rounded-md text-on-surface-muted hover:text-on-surface hover:bg-surface-tertiary transition-colors"
+                disabled={!enabled}
+                className="px-3 py-1 text-xs font-medium rounded-md text-on-surface-muted hover:text-on-surface hover:bg-surface-tertiary transition-colors disabled:cursor-not-allowed"
               >
                 Reset
               </button>

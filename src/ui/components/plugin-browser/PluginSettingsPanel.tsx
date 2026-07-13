@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useId, useRef } from "react";
 import { api, type SettingDefinitionInfo } from "../../api/index.js";
 import { sanitizeUrlsInTextForLogging } from "../../../utils/url-sanitizer.js";
 
@@ -11,9 +11,11 @@ type PluginSettingWriteState =
 export function PluginSettings({
   pluginId,
   definitions,
+  disabled = false,
 }: {
   pluginId: string;
   definitions: SettingDefinitionInfo[];
+  disabled?: boolean;
 }) {
   const [values, setValues] = useState<Record<string, unknown>>({});
   const [loadState, setLoadState] = useState<{
@@ -191,6 +193,7 @@ export function PluginSettings({
           definition={def}
           value={values[def.id] ?? def.default}
           writeState={writeStates[def.id]}
+          disabled={disabled}
           onChange={(value) => handleChange(def.id, value)}
           onRetry={() => retryWrite(def.id)}
         />
@@ -205,16 +208,20 @@ function SettingField({
   writeState,
   onChange,
   onRetry,
+  disabled,
 }: {
   definition: SettingDefinitionInfo;
   value: unknown;
   writeState: PluginSettingWriteState | undefined;
   onChange: (value: unknown) => void;
   onRetry: () => void;
+  disabled: boolean;
 }) {
+  const inputId = useId();
+
   return (
     <div>
-      <label className="block text-xs font-medium text-on-surface-secondary mb-1">
+      <label htmlFor={inputId} className="block text-xs font-medium text-on-surface-secondary mb-1">
         {definition.name}
         {definition.description && (
           <span className="font-normal text-on-surface-muted ml-1">— {definition.description}</span>
@@ -222,9 +229,11 @@ function SettingField({
       </label>
       {definition.type === "text" && (
         <input
+          id={inputId}
           type="text"
           aria-label={definition.name}
           value={String(value ?? "")}
+          disabled={disabled}
           placeholder={definition.placeholder}
           onChange={(event) => onChange(event.target.value)}
           className="w-full px-2 py-1 text-sm border border-border rounded bg-surface text-on-surface"
@@ -232,9 +241,11 @@ function SettingField({
       )}
       {definition.type === "number" && (
         <input
+          id={inputId}
           type="number"
           aria-label={definition.name}
           value={Number(value ?? 0)}
+          disabled={disabled}
           min={definition.min}
           max={definition.max}
           onChange={(event) => onChange(Number(event.target.value))}
@@ -242,26 +253,33 @@ function SettingField({
         />
       )}
       {definition.type === "boolean" && (
-        <button
-          type="button"
-          aria-label={definition.name}
-          aria-pressed={Boolean(value)}
-          onClick={() => onChange(!value)}
-          className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
-            value ? "bg-accent" : "bg-surface-tertiary"
-          }`}
+        <label
+          htmlFor={inputId}
+          className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors focus-within:ring-2 focus-within:ring-accent focus-within:ring-offset-2 ${
+            disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"
+          } ${value ? "bg-accent" : "bg-surface-tertiary"}`}
         >
+          <input
+            id={inputId}
+            type="checkbox"
+            checked={Boolean(value)}
+            disabled={disabled}
+            onChange={(event) => onChange(event.target.checked)}
+            className="peer sr-only"
+          />
           <span
+            aria-hidden="true"
             className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
               value ? "translate-x-4.5" : "translate-x-0.5"
             }`}
           />
-        </button>
+        </label>
       )}
       {definition.type === "select" && (
         <select
-          aria-label={definition.name}
+          id={inputId}
           value={String(value ?? "")}
+          disabled={disabled}
           onChange={(event) => onChange(event.target.value)}
           className="px-2 py-1 text-sm border border-border rounded bg-surface text-on-surface"
         >
@@ -285,6 +303,7 @@ function SettingField({
           <button
             type="button"
             className="mt-1 rounded border border-current px-2 py-1 font-medium hover:bg-error/10"
+            disabled={disabled}
             onClick={onRetry}
           >
             Retry {definition.name}

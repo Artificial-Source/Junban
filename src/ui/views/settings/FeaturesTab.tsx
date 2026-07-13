@@ -135,6 +135,7 @@ export function FeaturesTab() {
             {group.features.map(({ key, label, description }) => (
               <SettingRow key={key} label={label} description={description}>
                 <Toggle
+                  label={label}
                   enabled={settings[key] === "true"}
                   onToggle={() => updateSetting(key, settings[key] === "true" ? "false" : "true")}
                 />

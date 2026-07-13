@@ -33,7 +33,11 @@ export function CustomInstructionsSection() {
       <p className="text-xs text-on-surface-muted mb-3">
         Add instructions the AI will always follow. These are injected into every conversation.
       </p>
+      <label htmlFor="ai-custom-instructions" className="sr-only">
+        Custom Instructions
+      </label>
       <textarea
+        id="ai-custom-instructions"
         value={instructions}
         onChange={(e) => {
           setSaved(false);
@@ -45,13 +49,18 @@ export function CustomInstructionsSection() {
       />
       <div className="flex items-center gap-3 mt-2">
         <button
+          type="button"
           onClick={handleSave}
-          className="px-3 py-1.5 text-xs bg-accent text-white rounded-lg hover:bg-accent-hover"
+          className="rounded-lg bg-on-surface px-3 py-1.5 text-xs text-surface transition-opacity hover:opacity-90"
         >
           Save
         </button>
         <span className="text-xs text-on-surface-muted">{instructions.length}/2000</span>
-        {saved && <span className="text-xs text-success">Saved</span>}
+        {saved && (
+          <span role="status" className="text-xs text-success">
+            Saved
+          </span>
+        )}
       </div>
     </section>
   );

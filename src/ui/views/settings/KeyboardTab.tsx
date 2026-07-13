@@ -77,7 +77,8 @@ export function KeyboardTab() {
           className="absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-muted"
         />
         <input
-          type="text"
+          type="search"
+          aria-label="Search shortcuts"
           placeholder="Search shortcuts..."
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
@@ -104,13 +105,16 @@ export function KeyboardTab() {
                     {recordingId === s.id ? "Press keys..." : s.currentKey}
                   </kbd>
                   <button
+                    type="button"
+                    aria-pressed={recordingId === s.id}
                     onClick={() => setRecordingId(recordingId === s.id ? null : s.id)}
-                    className="text-xs text-accent hover:text-accent-hover"
+                    className="rounded px-1 text-xs font-medium text-on-surface-secondary hover:bg-surface-tertiary hover:text-on-surface"
                   >
                     {recordingId === s.id ? "Cancel" : "Edit"}
                   </button>
                   {s.currentKey !== s.defaultKey && (
                     <button
+                      type="button"
                       onClick={() => {
                         shortcutManager.resetToDefault(s.id);
                         const json = shortcutManager.toJSON();
@@ -128,7 +132,9 @@ export function KeyboardTab() {
                 </div>
               </div>
               {conflictForId === s.id && conflictMessage && (
-                <p className="text-warning text-xs mt-0.5 mb-1">{conflictMessage}</p>
+                <p role="alert" className="text-warning text-xs mt-0.5 mb-1">
+                  {conflictMessage}
+                </p>
               )}
             </div>
           ))

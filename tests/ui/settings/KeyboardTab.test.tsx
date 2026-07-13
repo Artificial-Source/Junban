@@ -79,9 +79,9 @@ describe("KeyboardTab", () => {
     expect(screen.getByText("Cancel")).toBeDefined();
   });
 
-  it("filters shortcuts by search query", () => {
+  it("filters shortcuts through its named search control", () => {
     render(<KeyboardTab />);
-    const input = screen.getByPlaceholderText("Search shortcuts...");
+    const input = screen.getByRole("searchbox", { name: "Search shortcuts" });
     fireEvent.change(input, { target: { value: "Search" } });
     expect(screen.getByText("Search")).toBeDefined();
     expect(screen.queryByText("New task")).toBeNull();

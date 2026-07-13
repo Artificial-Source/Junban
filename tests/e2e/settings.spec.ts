@@ -3,7 +3,7 @@ import { setupPage, openSettings, closeSettings, setAppSettingViaApi } from "./h
 
 // Helper: scope to the settings dialog content area
 const settingsContent = (page: import("@playwright/test").Page) =>
-  page.locator(".flex-1.overflow-y-auto.p-6").last();
+  page.getByTestId("settings-content");
 
 // ── Settings modal & navigation ─────────────────────────────────────────
 
@@ -98,7 +98,7 @@ test.describe("Essentials settings tab", () => {
     await openSettings(page, "Essentials");
 
     const content = settingsContent(page);
-    await content.getByRole("button", { name: "24-hour" }).click();
+    await content.getByText("24-hour", { exact: true }).click();
     await expect(content.getByText("e.g. 14:30")).toBeVisible();
   });
 
@@ -163,7 +163,7 @@ test.describe("Advanced sound and notification settings", () => {
     await openSettings(page, "Advanced");
 
     const content = settingsContent(page);
-    const previewButtons = content.getByRole("button", { name: "Preview" });
+    const previewButtons = content.getByRole("button", { name: /^Preview .* sound$/ });
     await expect(previewButtons).toHaveCount(4);
   });
 
@@ -191,9 +191,9 @@ test.describe("Appearance settings tab", () => {
 
     // Theme SegmentedControl has System, Light, Dark, Nord
     const themeRow = content.getByText("Color scheme").locator("..").locator("..");
-    await expect(themeRow.getByRole("button", { name: "Light" })).toBeVisible();
-    await expect(themeRow.getByRole("button", { name: "Dark" })).toBeVisible();
-    await expect(themeRow.getByRole("button", { name: "Nord" })).toBeVisible();
+    await expect(themeRow.getByRole("radio", { name: "Light" })).toBeVisible();
+    await expect(themeRow.getByRole("radio", { name: "Dark" })).toBeVisible();
+    await expect(themeRow.getByRole("radio", { name: "Nord" })).toBeVisible();
   });
 
   test("can switch to light theme", async ({ page }) => {
@@ -202,11 +202,11 @@ test.describe("Appearance settings tab", () => {
     const themeRow = content.getByText("Color scheme").locator("..").locator("..");
 
     // First switch to dark, then to light to verify the transition
-    await themeRow.getByRole("button", { name: "Dark" }).click();
+    await themeRow.getByText("Dark", { exact: true }).click();
     const html = page.locator("html");
     await expect(html).toHaveClass(/dark/);
 
-    await themeRow.getByRole("button", { name: "Light" }).click();
+    await themeRow.getByText("Light", { exact: true }).click();
     // Light theme = no "dark" class on html (light is the default state)
     await expect(html).not.toHaveClass(/dark/);
   });
@@ -215,7 +215,7 @@ test.describe("Appearance settings tab", () => {
     await openSettings(page, "Appearance");
     const content = settingsContent(page);
     const themeRow = content.getByText("Color scheme").locator("..").locator("..");
-    await themeRow.getByRole("button", { name: "Dark" }).click();
+    await themeRow.getByText("Dark", { exact: true }).click();
 
     const html = page.locator("html");
     await expect(html).toHaveClass(/dark/);
@@ -240,40 +240,40 @@ test.describe("Appearance settings tab", () => {
     await openSettings(page, "Appearance");
     const content = settingsContent(page);
     const densityRow = content.getByText("Density").locator("..").locator("..");
-    await densityRow.getByRole("button", { name: "Compact" }).click();
+    await densityRow.getByText("Compact", { exact: true }).click();
 
     const html = page.locator("html");
     await expect(html).toHaveClass(/density-compact/);
 
     // Reset
-    await densityRow.getByRole("button", { name: "Default" }).click();
+    await densityRow.getByText("Default", { exact: true }).click();
   });
 
   test("can change font size", async ({ page }) => {
     await openSettings(page, "Appearance");
     const content = settingsContent(page);
     const fontSizeRow = content.getByText("Font size").locator("..").locator("..");
-    await fontSizeRow.getByRole("button", { name: "Large" }).click();
+    await fontSizeRow.getByText("Large", { exact: true }).click();
 
     const html = page.locator("html");
     await expect(html).toHaveClass(/font-large/);
 
     // Reset
-    await fontSizeRow.getByRole("button", { name: "Default" }).click();
+    await fontSizeRow.getByText("Default", { exact: true }).click();
   });
 
   test("can change font family", async ({ page }) => {
     await openSettings(page, "Appearance");
     const content = settingsContent(page);
     const fontRow = content.getByText("Font family").locator("..").locator("..");
-    await fontRow.getByRole("button", { name: "Inter" }).click();
+    await fontRow.getByText("Inter", { exact: true }).click();
 
     // Font family is applied via inline CSS variable --font-sans on <html>
     const html = page.locator("html");
     await expect(html).toHaveCSS("--font-sans", /Inter/);
 
     // Reset
-    await fontRow.getByRole("button", { name: "Outfit" }).click();
+    await fontRow.getByText("Outfit", { exact: true }).click();
   });
 
   test("displays Accessibility section with reduce animations toggle", async ({ page }) => {
@@ -316,9 +316,7 @@ test.describe("Advanced settings tab", () => {
     await openSettings(page, "Advanced");
     const content = settingsContent(page);
     const featureToggle = (label: string) =>
-      content.locator(
-        `xpath=.//p[normalize-space()='${label}']/ancestor::div[contains(@class,'flex items-center justify-between')][1]//button`,
-      );
+      content.getByRole("checkbox", { name: label, exact: true });
 
     for (const enabled of [
       "Project sections",
@@ -327,7 +325,7 @@ test.describe("Advanced settings tab", () => {
       "Deadlines",
       "Comments & activity",
     ]) {
-      await expect(featureToggle(enabled)).toHaveClass(/bg-accent/);
+      await expect(featureToggle(enabled)).toBeChecked();
     }
     for (const disabled of [
       "Filters & Labels",
@@ -335,21 +333,22 @@ test.describe("Advanced settings tab", () => {
       "Eat the Frog",
       "Smart Nudges",
     ]) {
-      await expect(featureToggle(disabled)).not.toHaveClass(/bg-accent/);
+      await expect(featureToggle(disabled)).not.toBeChecked();
     }
   });
 
-  test("toggling a feature changes its visual state", async ({ page }) => {
+  test("toggling a feature changes its checked state", async ({ page }) => {
     await openSettings(page, "Advanced");
 
     const content = settingsContent(page);
-    const chordsToggle = content.locator(
-      "xpath=.//p[normalize-space()='Keyboard chords']/ancestor::div[contains(@class,'flex items-center justify-between')][1]//button",
-    );
-    await expect(chordsToggle).not.toHaveClass(/bg-accent/);
+    const chordsToggle = content.getByRole("checkbox", {
+      name: "Keyboard chords",
+      exact: true,
+    });
+    await expect(chordsToggle).not.toBeChecked();
 
-    await chordsToggle.click();
-    await expect(chordsToggle).toHaveClass(/bg-accent/);
+    await content.getByText("Keyboard chords", { exact: true }).click();
+    await expect(chordsToggle).toBeChecked();
   });
 
   test("advanced feature changes persist across reloads", async ({ page }) => {
@@ -359,10 +358,9 @@ test.describe("Advanced settings tab", () => {
 
     await openSettings(page, "Advanced");
     const content = settingsContent(page);
-    const chordsToggle = content.locator(
-      "xpath=.//p[normalize-space()='Keyboard chords']/ancestor::div[contains(@class,'flex items-center justify-between')][1]//button",
-    );
-    await expect(chordsToggle).toHaveClass(/bg-accent/);
+    await expect(
+      content.getByRole("checkbox", { name: "Keyboard chords", exact: true }),
+    ).toBeChecked();
   });
 });
 
@@ -495,10 +493,9 @@ test.describe("Settings persistence", () => {
 
     await openSettings(page, "Advanced");
     const content = settingsContent(page);
-    const chordsToggle = content.locator(
-      "xpath=.//p[normalize-space()='Keyboard chords']/ancestor::div[contains(@class,'flex items-center justify-between')][1]//button",
-    );
-    await expect(chordsToggle).toHaveClass(/bg-accent/);
+    await expect(
+      content.getByRole("checkbox", { name: "Keyboard chords", exact: true }),
+    ).toBeChecked();
   });
 
   test("start view setting is applied in the Essentials tab", async ({ page }) => {
@@ -530,8 +527,7 @@ test.describe("Settings persistence", () => {
     await openSettings(page, "Essentials");
     const content = settingsContent(page);
     const calRow = content.getByText("Default calendar view").locator("..").locator("..");
-    // The selected button has bg-accent class
-    const monthBtn = calRow.getByRole("button", { name: "Month" });
-    await expect(monthBtn).toHaveClass(/bg-accent/);
+    const monthOption = calRow.getByRole("radio", { name: "Month" });
+    await expect(monthOption).toBeChecked();
   });
 });

@@ -191,7 +191,7 @@ export function PluginsTab() {
               </p>
               <button
                 onClick={() => setShowSafetyDialog(true)}
-                className="mt-2 text-xs font-medium text-accent hover:underline"
+                className="mt-2 rounded text-xs font-medium text-on-surface-secondary underline hover:text-on-surface"
               >
                 Turn off Restricted Mode
               </button>
@@ -244,7 +244,8 @@ export function PluginsTab() {
           className="absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-muted"
         />
         <input
-          type="text"
+          type="search"
+          aria-label="Search plugins"
           placeholder="Search plugins..."
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
@@ -289,6 +290,7 @@ export function PluginsTab() {
                 {settings.community_plugins_enabled === "true" ? "Enabled" : "Restricted"}
               </span>
               <Toggle
+                label="Community plugins"
                 enabled={settings.community_plugins_enabled === "true"}
                 onToggle={() => {
                   if (settings.community_plugins_enabled === "true") {
@@ -306,7 +308,8 @@ export function PluginsTab() {
             </div>
           </div>
           <div
-            className={`grid grid-cols-1 md:grid-cols-2 gap-4 ${isRestricted ? "opacity-50 pointer-events-none" : ""}`}
+            aria-disabled={isRestricted || undefined}
+            className={`grid grid-cols-1 md:grid-cols-2 gap-4 ${isRestricted ? "opacity-50" : ""}`}
           >
             {communityPlugins.map((plugin) => (
               <PluginCard

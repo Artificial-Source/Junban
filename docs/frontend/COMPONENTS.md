@@ -172,6 +172,19 @@
 
 ---
 
+## Settings Controls
+
+### settings/components.tsx
+
+- **Path:** `src/ui/views/settings/components.tsx`
+- **Purpose:** Shared accessible form controls and row layout for Settings tabs.
+- **Key Exports:** `SettingRow`, `SettingSelect`, `Toggle`, `SegmentedControl`, `ColorSwatchPicker`
+- **Key Dependencies:** React `useId`/context and `lucide-react` for the selected-color mark.
+- **Used By:** Essentials, Appearance, Advanced, AI, Data, and Extensions settings; `SegmentedControl` is also reused by Calendar.
+- **Notes:** `SettingRow` associates visible labels/descriptions with its native control and supports group labels. `Toggle` requires a label and renders a native checkbox with checked/disabled state. `SegmentedControl` and `ColorSwatchPicker` render native radio groups, preserving arrow-key behavior and selected state. `SettingSelect` uses a native labeled select. Dependent controls must pass `disabled`; visual opacity or `pointer-events` is not a substitute.
+
+Extension cards and `plugin-browser/PluginSettingsPanel.tsx` use the same contract at the plugin boundary: built-in and plugin-defined boolean settings are native named checkboxes, plugin fields have `label`/`for` associations, and disclosure controls expose `aria-expanded`, `aria-controls`, and actual disabled state in restricted mode.
+
 ## Navigation Components
 
 ### Sidebar.tsx

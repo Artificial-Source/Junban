@@ -62,6 +62,7 @@ interface AppModalsProps {
   // Settings
   settingsOpen: boolean;
   settingsTab: SettingsTab | null | undefined;
+  settingsReturnFocusTarget: HTMLElement | null;
   onCloseSettings: () => void;
 
   // Focus mode
@@ -164,6 +165,7 @@ interface AppModalsProps {
 export function AppModals({
   settingsOpen,
   settingsTab,
+  settingsReturnFocusTarget,
   onCloseSettings,
   focusModeOpen,
   tasks,
@@ -209,7 +211,11 @@ export function AppModals({
       {settingsOpen && (
         <ErrorBoundary fallback={modalFallback}>
           <Suspense fallback={modalFallback}>
-            <Settings activeTab={settingsTab ?? undefined} onClose={onCloseSettings} />
+            <Settings
+              activeTab={settingsTab ?? undefined}
+              onClose={onCloseSettings}
+              returnFocusTarget={settingsReturnFocusTarget}
+            />
           </Suspense>
         </ErrorBoundary>
       )}

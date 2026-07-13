@@ -71,10 +71,10 @@ describe("VoiceTab", () => {
     expect(screen.getByText("STT Provider")).toBeDefined();
   });
 
-  it("renders TTS provider selector", () => {
+  it("renders labeled STT and TTS provider selectors", () => {
     render(<VoiceTab />);
-    expect(screen.getByText("Text-to-Speech")).toBeDefined();
-    expect(screen.getByText("TTS Provider")).toBeDefined();
+    expect(screen.getByRole("combobox", { name: "STT Provider" })).toBeDefined();
+    expect(screen.getByRole("combobox", { name: "TTS Provider" })).toBeDefined();
   });
 
   it("renders interaction mode radio buttons", () => {

@@ -135,7 +135,7 @@ describe("Quick Capture Settings", () => {
   it("has an enable/disable toggle for quick capture", async () => {
     renderFeaturesTab();
     await waitFor(() => {
-      expect(screen.getByText("Enable quick capture")).toBeDefined();
+      expect(screen.getByRole("checkbox", { name: "Enable quick capture" })).toBeDefined();
     });
   });
 });

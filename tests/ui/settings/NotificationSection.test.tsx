@@ -56,7 +56,7 @@ describe("NotificationSection", () => {
     expect(screen.getByText(/install Junban before relying/)).toBeInTheDocument();
     expect(screen.getByText(/native 30-second heartbeat/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Enable desktop system notifications" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Desktop system notifications" }));
     await waitFor(() => expect(state.updateSetting).toHaveBeenCalledWith("notif_browser", "true"));
   });
 
@@ -68,9 +68,7 @@ describe("NotificationSection", () => {
     await waitFor(() =>
       expect(screen.getByText(/Desktop notification status is unavailable/)).toBeInTheDocument(),
     );
-    expect(
-      screen.getByRole("button", { name: "Enable desktop system notifications" }),
-    ).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "Desktop system notifications" })).toBeDisabled();
     expect(state.updateSetting).not.toHaveBeenCalledWith("notif_browser", "true");
   });
 

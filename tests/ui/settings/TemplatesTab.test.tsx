@@ -87,7 +87,12 @@ describe("TemplatesTab", () => {
     });
     fireEvent.click(screen.getByText("New Template"));
     expect(screen.getByText("New Template", { selector: "h3" })).toBeDefined();
-    expect(screen.getByPlaceholderText("e.g., Bug Report")).toBeDefined();
+    expect(screen.getByRole("textbox", { name: "Name" })).toBeDefined();
+    expect(screen.getByRole("textbox", { name: "Title Template" })).toBeDefined();
+    expect(screen.getByRole("textbox", { name: "Description (optional)" })).toBeDefined();
+    expect(screen.getByRole("combobox", { name: "Priority" })).toBeDefined();
+    expect(screen.getByRole("combobox", { name: "Recurrence" })).toBeDefined();
+    expect(screen.getByRole("textbox", { name: "Tags (comma-separated)" })).toBeDefined();
   });
 
   it("deletes template on delete button click", async () => {

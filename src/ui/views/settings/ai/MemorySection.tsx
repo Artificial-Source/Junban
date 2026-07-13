@@ -56,7 +56,11 @@ export function MemorySection() {
             <span className="text-xs text-on-surface-muted">
               {memories.length} {memories.length === 1 ? "memory" : "memories"}
             </span>
-            <button onClick={handleClearAll} className="text-xs text-danger hover:text-danger/80">
+            <button
+              type="button"
+              onClick={handleClearAll}
+              className="text-xs text-danger hover:text-danger/80"
+            >
               Clear all
             </button>
           </div>
@@ -74,6 +78,7 @@ export function MemorySection() {
               {editingId === memory.id ? (
                 <div className="space-y-2">
                   <textarea
+                    aria-label="Memory content"
                     value={editContent}
                     onChange={(e) => setEditContent(e.target.value)}
                     className="w-full px-2 py-1.5 text-sm border border-border rounded bg-surface text-on-surface resize-none"
@@ -82,6 +87,7 @@ export function MemorySection() {
                   />
                   <div className="flex items-center gap-2">
                     <select
+                      aria-label="Memory category"
                       value={editCategory}
                       onChange={(e) => setEditCategory(e.target.value as AiMemoryRow["category"])}
                       className="px-2 py-1 text-xs border border-border rounded bg-surface text-on-surface"
@@ -93,12 +99,14 @@ export function MemorySection() {
                       <option value="pattern">pattern</option>
                     </select>
                     <button
+                      type="button"
                       onClick={handleSaveEdit}
                       className="px-2 py-1 text-xs bg-accent text-white rounded hover:bg-accent-hover"
                     >
                       Save
                     </button>
                     <button
+                      type="button"
                       onClick={() => setEditingId(null)}
                       className="px-2 py-1 text-xs text-on-surface-muted hover:text-on-surface"
                     >
@@ -123,7 +131,9 @@ export function MemorySection() {
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
                     <button
+                      type="button"
                       onClick={() => handleEdit(memory)}
+                      aria-label="Edit memory"
                       className="p-1 text-on-surface-muted hover:text-on-surface rounded"
                       title="Edit"
                     >
@@ -143,7 +153,9 @@ export function MemorySection() {
                       </svg>
                     </button>
                     <button
+                      type="button"
                       onClick={() => handleDelete(memory.id)}
+                      aria-label="Delete memory"
                       className="p-1 text-on-surface-muted hover:text-danger rounded"
                       title="Delete"
                     >

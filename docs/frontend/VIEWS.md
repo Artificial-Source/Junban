@@ -244,10 +244,13 @@ Month navigation clamps to the last valid day in the target month when moving fr
 
 It is responsible for:
 
-- desktop modal layout (the stable `settings-surface` test hook scopes automated accessibility evidence)
-- mobile drill-down layout
-- tab switching
+- one responsive, named `aria-modal` dialog shared by the desktop and mobile layouts (the stable `settings-surface` test hook scopes automated accessibility evidence)
+- initial focus, Tab/Shift+Tab containment, Escape and desktop-backdrop dismissal, body scroll locking, background `inert`/`aria-hidden` isolation, and exact launcher-focus restoration
+- mobile drill-down layout; closing Settings after launch from the mobile drawer reopens that drawer before restoring the exact Settings trigger
+- tab switching with `aria-current` on the active desktop tab
 - lazy tab loading
+
+`src/ui/views/settings/components.tsx` supplies the common control contract. Rows associate visible labels and descriptions with native controls; toggles are required-name native checkboxes; segmented and color choices are native radio groups; selects are labeled; and dependent controls use the actual `disabled` state. Tab-specific controls follow the same native-label/state rules, including sliders and extension/plugin settings.
 
 Settings tab implementations live in `src/ui/views/settings/`.
 
@@ -264,7 +267,7 @@ Current tab areas include:
 - data
 - about
 
-When changing settings UX, update this doc and `docs/frontend/CONTEXT.md` if the provider wiring or feature-scoped mounting model changes. The current automated gate and temporary A11Y-001 Settings exceptions are documented in [`../guides/ACCESSIBILITY.md`](../guides/ACCESSIBILITY.md); dialog/focus semantics and control remediation remain Milestone 5 work.
+When changing settings UX, update this doc and `docs/frontend/CONTEXT.md` if the provider wiring or feature-scoped mounting model changes. The current automated dialog, keyboard, mobile reflow, all-tab axe gate, and remaining non-Settings A11Y-001 exceptions are documented in [`../guides/ACCESSIBILITY.md`](../guides/ACCESSIBILITY.md).
 
 ## Routing And Composition Notes
 

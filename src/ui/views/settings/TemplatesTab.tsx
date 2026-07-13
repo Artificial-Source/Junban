@@ -73,11 +73,12 @@ export function TemplatesTab() {
       <div className="flex items-center justify-between mb-3">
         <h2 className="text-lg font-semibold text-on-surface">Task Templates</h2>
         <button
+          type="button"
           onClick={() => {
             setCreating(true);
             setEditing(null);
           }}
-          className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover transition-colors"
+          className="flex items-center gap-1.5 rounded-lg bg-on-surface px-3 py-1.5 text-sm text-surface transition-opacity hover:opacity-90"
         >
           <Plus className="w-4 h-4" />
           New Template
@@ -241,8 +242,14 @@ function TemplateForm({
       <h3 className="font-medium text-on-surface">{template ? "Edit Template" : "New Template"}</h3>
 
       <div>
-        <label className="block text-sm font-medium text-on-surface-secondary mb-1">Name</label>
+        <label
+          htmlFor="template-name"
+          className="block text-sm font-medium text-on-surface-secondary mb-1"
+        >
+          Name
+        </label>
         <input
+          id="template-name"
           type="text"
           value={name}
           onChange={(e) => setName(e.target.value)}
@@ -254,10 +261,14 @@ function TemplateForm({
       </div>
 
       <div>
-        <label className="block text-sm font-medium text-on-surface-secondary mb-1">
+        <label
+          htmlFor="template-title"
+          className="block text-sm font-medium text-on-surface-secondary mb-1"
+        >
           Title Template
         </label>
         <input
+          id="template-title"
           type="text"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
@@ -271,10 +282,14 @@ function TemplateForm({
       </div>
 
       <div>
-        <label className="block text-sm font-medium text-on-surface-secondary mb-1">
+        <label
+          htmlFor="template-description"
+          className="block text-sm font-medium text-on-surface-secondary mb-1"
+        >
           Description (optional)
         </label>
         <textarea
+          id="template-description"
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           placeholder="Task description..."
@@ -285,10 +300,14 @@ function TemplateForm({
 
       <div className="flex gap-3">
         <div className="flex-1">
-          <label className="block text-sm font-medium text-on-surface-secondary mb-1">
+          <label
+            htmlFor="template-priority"
+            className="block text-sm font-medium text-on-surface-secondary mb-1"
+          >
             Priority
           </label>
           <select
+            id="template-priority"
             value={priority}
             onChange={(e) => setPriority(e.target.value)}
             className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface"
@@ -302,10 +321,14 @@ function TemplateForm({
         </div>
 
         <div className="flex-1">
-          <label className="block text-sm font-medium text-on-surface-secondary mb-1">
+          <label
+            htmlFor="template-recurrence"
+            className="block text-sm font-medium text-on-surface-secondary mb-1"
+          >
             Recurrence
           </label>
           <select
+            id="template-recurrence"
             value={recurrence}
             onChange={(e) => setRecurrence(e.target.value)}
             className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface"
@@ -320,10 +343,14 @@ function TemplateForm({
       </div>
 
       <div>
-        <label className="block text-sm font-medium text-on-surface-secondary mb-1">
+        <label
+          htmlFor="template-tags"
+          className="block text-sm font-medium text-on-surface-secondary mb-1"
+        >
           Tags (comma-separated)
         </label>
         <input
+          id="template-tags"
           type="text"
           value={tags}
           onChange={(e) => setTags(e.target.value)}

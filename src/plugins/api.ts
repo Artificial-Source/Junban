@@ -587,34 +587,40 @@ export function createPluginAPI(options: PluginAPIOptions) {
   };
 
   const cleanupSafe = new Set<object>([api.events.off]);
-  const lifecycleWrites = new Map<CallableFunction, PluginLifecycleWriteOperations>([
-    [
-      api.storage.set,
-      {
-        cleanup: (key: string, value: unknown): Promise<void> =>
-          cleanupSettingsWriter.setStorageValue(pluginId, key, value),
-        reactivation: (key: string, value: unknown): Promise<void> =>
-          reactivationSettingsWriter.setStorageValue(pluginId, key, value),
+  const lifecycleWrites = new Map<CallableFunction, PluginLifecycleWriteOperations>();
+  if (has("storage")) {
+    lifecycleWrites.set(api.storage.set, {
+      cleanup: (key: string, value: unknown): Promise<void> => {
+        checkPermission("storage", "storage.set()");
+        return cleanupSettingsWriter.setStorageValue(pluginId, key, value);
       },
-    ],
-    [
-      api.storage.delete,
-      {
-        cleanup: (key: string): Promise<void> =>
-          cleanupSettingsWriter.delete(pluginId, key),
-        reactivation: (key: string): Promise<void> =>
-          reactivationSettingsWriter.delete(pluginId, key),
+      reactivation: (key: string, value: unknown): Promise<void> => {
+        checkPermission("storage", "storage.set()");
+        return reactivationSettingsWriter.setStorageValue(pluginId, key, value);
       },
-    ],
-    [
-      api.settings.set,
-      {
-        cleanup: (key: string, value: unknown): Promise<void> =>
-          cleanupSettingsWriter.setSetting(pluginId, key, value, settingDefinitions),
-        reactivation: (key: string, value: unknown): Promise<void> =>
-          reactivationSettingsWriter.setSetting(pluginId, key, value, settingDefinitions),
+    });
+    lifecycleWrites.set(api.storage.delete, {
+      cleanup: (key: string): Promise<void> => {
+        checkPermission("storage", "storage.delete()");
+        return cleanupSettingsWriter.delete(pluginId, key);
       },
-    ],
-  ]);
+      reactivation: (key: string): Promise<void> => {
+        checkPermission("storage", "storage.delete()");
+        return reactivationSettingsWriter.delete(pluginId, key);
+      },
+    });
+  }
+  if (has("settings")) {
+    lifecycleWrites.set(api.settings.set, {
+      cleanup: (key: string, value: unknown): Promise<void> => {
+        checkPermission("settings", "settings.set()");
+        return cleanupSettingsWriter.setSetting(pluginId, key, value, settingDefinitions);
+      },
+      reactivation: (key: string, value: unknown): Promise<void> => {
+        checkPermission("settings", "settings.set()");
+        return reactivationSettingsWriter.setSetting(pluginId, key, value, settingDefinitions);
+      },
+    });
+  }
   return lifecycleGuardedAPI(api, lifecycle, cleanupSafe, lifecycleWrites);
 }

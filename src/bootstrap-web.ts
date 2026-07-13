@@ -207,10 +207,15 @@ async function createWebServices(): Promise<WebServicesRuntime> {
       return generation;
     };
 
-    const assertPluginRuntimeCurrent = (pluginId: string, generation: number): void => {
+    const assertPluginRuntimeCurrent = (
+      pluginId: string,
+      generation: number,
+      reactivating = false,
+    ): void => {
       if (
         runtimeGenerations.get(pluginId) !== generation ||
-        !["loading", "active"].includes(pluginLifecycle.getState(pluginId))
+        !["loading", "active"].includes(pluginLifecycle.getState(pluginId)) ||
+        (preparingShutdown && !reactivating)
       ) {
         throw new Error(`Plugin "${pluginId}" lifecycle activation is no longer current`);
       }
@@ -348,7 +353,11 @@ async function createWebServices(): Promise<WebServicesRuntime> {
       reactivating = false,
     ): Promise<void> => {
       const builtinPlugin = builtinPlugins.find((plugin) => plugin.id === pluginId);
-      if (!builtinPlugin || builtinPlugin.enabled) {
+      if (!builtinPlugin) {
+        return;
+      }
+      assertPluginRuntimeCurrent(pluginId, runtimeGeneration, reactivating);
+      if (builtinPlugin.enabled) {
         return;
       }
 
@@ -374,7 +383,7 @@ async function createWebServices(): Promise<WebServicesRuntime> {
             const plugin = new PluginClass();
             const apiLifecycle = createPluginAPILifecycleController({
               assertActive: () => {
-                assertPluginRuntimeCurrent(pluginId, runtimeGeneration);
+                assertPluginRuntimeCurrent(pluginId, runtimeGeneration, reactivating);
               },
               reactivating,
             });
@@ -402,7 +411,7 @@ async function createWebServices(): Promise<WebServicesRuntime> {
             plugin.app = api;
             plugin.settings = api.settings;
             await runPluginHookWithTimeout(pluginId, () => plugin.onLoad(), PLUGIN_LOAD_TIMEOUT_MS);
-            assertPluginRuntimeCurrent(pluginId, runtimeGeneration);
+            assertPluginRuntimeCurrent(pluginId, runtimeGeneration, reactivating);
             // End the quiescence bypass before any retained callback can run.
             apiLifecycle.completeLoad();
             registerTaskHooks(pluginId, plugin, builtinPlugin.permissions);
@@ -657,13 +666,22 @@ async function createWebServices(): Promise<WebServicesRuntime> {
       lifecycle.quiesce();
       for (const plugin of builtinPlugins) invalidatePluginRuntime(plugin.id);
       const preparation = (async () => {
-        const unloadResults = await Promise.allSettled(
+        const snapshotUnloadResults = await Promise.allSettled(
           shutdownActivePluginIds!.map((pluginId) => unloadBuiltinPlugin(pluginId)),
         );
-        const unloadErrors = unloadResults.flatMap((result) =>
-          result.status === "rejected" ? [result.reason] : [],
+        await pluginLifecycle.drain();
+
+        const postSnapshotActivePluginIds = builtinPlugins
+          .filter((plugin) => plugin.enabled)
+          .map((plugin) => plugin.id);
+        const postSnapshotUnloadResults = await Promise.allSettled(
+          postSnapshotActivePluginIds.map((pluginId) => unloadBuiltinPlugin(pluginId)),
         );
         await pluginLifecycle.drain();
+
+        const unloadErrors = [...snapshotUnloadResults, ...postSnapshotUnloadResults].flatMap(
+          (result) => (result.status === "rejected" ? [result.reason] : []),
+        );
         if (unloadErrors.length > 0) {
           throw new AggregateError(unloadErrors, "Plugin shutdown preparation failed");
         }

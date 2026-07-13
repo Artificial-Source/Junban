@@ -1,7 +1,9 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import Database from "better-sqlite3";
+import { recordDiagnostic } from "../utils/diagnostics.js";
 import {
   assertTrustedPathSync,
   ensurePrivateDirectorySync,
@@ -13,6 +15,8 @@ import {
 export const NODE_MIGRATION_BACKUP_RETENTION = 3;
 export const NODE_MIGRATION_BACKUP_DIRECTORY = "backups";
 export const NODE_RESTORE_MARKER_SUFFIX = ".restore-in-progress.json";
+export const NODE_RESTORE_LOCK_SUFFIX = ".restore.lock.json";
+export const NODE_RESTORE_LOCK_WAIT_MS = 1_000;
 
 export interface MigrationBackupOptions {
   now?: () => Date;
@@ -24,12 +28,42 @@ export type NodeRestorePhase = "prepared" | "staged" | "quarantined" | "publishe
 export interface NodeRestoreOptions {
   /** Test-only crash boundary. Throwing leaves the durable protocol for startup recovery. */
   afterPhase?: (phase: NodeRestorePhase) => void;
+  /** Bounded cross-process lock wait. Primarily useful for focused tests and operators. */
+  lockWaitMs?: number;
 }
 
 export type NodeRestoreRecoveryResult = "none" | "rolled-back" | "completed";
+export type NodeRestoreLockPurpose = "restore" | "recovery" | "startup" | "migration";
+
+export interface NodeRestoreLockOptions {
+  waitMs?: number;
+}
 
 type RestoreComponent = "main" | "wal" | "shm";
 type RestorePhase = NodeRestorePhase;
+
+type NodeRestoreLockMarker = {
+  version: 1;
+  databasePath: string;
+  ownerId: string;
+  nonce: string;
+  pid: number;
+  processStartedAt: string;
+  processStartId: string | null;
+  startedAt: string;
+  purpose: NodeRestoreLockPurpose;
+};
+
+type NodeRestoreLockIdentity = {
+  dev: number;
+  ino: number;
+};
+
+type OwnedNodeRestoreLock = {
+  marker: NodeRestoreLockMarker;
+  identity: NodeRestoreLockIdentity;
+  depth: number;
+};
 
 interface NodeRestoreMarker {
   version: 1;
@@ -56,6 +90,18 @@ const RESTORE_PHASES: RestorePhase[] = [
   "published",
   "validated",
 ];
+const RESTORE_LOCK_PURPOSES: NodeRestoreLockPurpose[] = [
+  "restore",
+  "recovery",
+  "startup",
+  "migration",
+];
+const RESTORE_LOCK_ID_PATTERN = /^[a-f0-9]{32}$/;
+const RESTORE_LOCK_POLL_MS = 25;
+const PROCESS_OWNER_ID = randomBytes(16).toString("hex");
+const PROCESS_STARTED_AT_MS = Date.now() - process.uptime() * 1_000;
+const PROCESS_STARTED_AT = new Date(PROCESS_STARTED_AT_MS).toISOString();
+const ownedRestoreLocks = new Map<string, OwnedNodeRestoreLock>();
 
 function backupPrefix(dbPath: string): string {
   return `${path.basename(dbPath)}.pre-migration.`;
@@ -67,6 +113,502 @@ export function getNodeMigrationBackupDirectory(dbPath: string): string {
 
 export function getNodeRestoreMarkerPath(dbPath: string): string {
   return `${path.resolve(dbPath)}${NODE_RESTORE_MARKER_SUFFIX}`;
+}
+
+export function getNodeRestoreLockPath(dbPath: string): string {
+  return `${path.resolve(dbPath)}${NODE_RESTORE_LOCK_SUFFIX}`;
+}
+
+function errnoCode(error: unknown): string | undefined {
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && current && typeof current === "object"; depth += 1) {
+    const code = (current as NodeJS.ErrnoException).code;
+    if (typeof code === "string") return code;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return undefined;
+}
+
+function linuxProcessStartId(pid: number): string | null {
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+    const commandEnd = stat.lastIndexOf(")");
+    if (commandEnd < 0) return null;
+    // Fields after the command begin at field 3; process start time is field 22.
+    const fields = stat
+      .slice(commandEnd + 2)
+      .trim()
+      .split(/\s+/);
+    const startTicks = fields[19];
+    const bootId = fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+    if (!startTicks || !/^\d+$/.test(startTicks) || !bootId) return null;
+    return `linux:${bootId}:${startTicks}`;
+  } catch {
+    return null;
+  }
+}
+
+function processStartId(pid: number): string | null {
+  if (process.platform === "linux") return linuxProcessStartId(pid);
+
+  if (process.platform === "win32") {
+    const result = spawnSync(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime().Ticks`,
+      ],
+      { encoding: "utf8", timeout: 1_000, windowsHide: true },
+    );
+    const value = result.status === 0 ? result.stdout.trim() : "";
+    return /^\d+$/.test(value) ? `win32:${value}` : null;
+  }
+
+  const result = spawnSync("ps", ["-p", String(pid), "-o", "lstart="], {
+    encoding: "utf8",
+    timeout: 1_000,
+  });
+  const value = result.status === 0 ? result.stdout.trim().replace(/\s+/g, " ") : "";
+  return value ? `posix:${value}` : null;
+}
+
+function lockIdentity(stats: fs.Stats): NodeRestoreLockIdentity {
+  return { dev: stats.dev, ino: stats.ino };
+}
+
+function sameLockIdentity(stats: fs.Stats, identity: NodeRestoreLockIdentity): boolean {
+  return stats.dev === identity.dev && stats.ino === identity.ino;
+}
+
+function exactObjectKeys(value: Record<string, unknown>, expected: string[]): boolean {
+  return Object.keys(value).sort().join("\0") === [...expected].sort().join("\0");
+}
+
+function invalidRestoreLockError(lockPath: string, detail: string, cause?: unknown): Error {
+  const message = `SQLite restore ownership lock "${lockPath}" is ${detail}. Preserve the lock, restore marker, database, WAL/SHM, and restore artifacts; refusing marker recovery, database startup, and migrations.`;
+  recordDiagnostic(
+    "storage",
+    "SQLite restore ownership lock is invalid; recovery and startup were blocked",
+    { lockPath, error: detail },
+    "error",
+  );
+  return new Error(message, cause === undefined ? undefined : { cause });
+}
+
+function parseRestoreLock(
+  dbPath: string,
+): { marker: NodeRestoreLockMarker; identity: NodeRestoreLockIdentity } | null {
+  const resolvedDbPath = path.resolve(dbPath);
+  const lockPath = getNodeRestoreLockPath(resolvedDbPath);
+  let stats: fs.Stats;
+  let parsed: unknown;
+  try {
+    stats = fs.lstatSync(lockPath);
+    if (stats.isSymbolicLink() || !stats.isFile()) {
+      throw invalidRestoreLockError(lockPath, "not a trusted regular file");
+    }
+    parsed = JSON.parse(String(readPrivateFileSync(lockPath, "utf8")));
+    const current = fs.lstatSync(lockPath);
+    if (!sameLockIdentity(current, lockIdentity(stats))) {
+      throw invalidRestoreLockError(lockPath, "changed while it was being read");
+    }
+  } catch (error) {
+    if (errnoCode(error) === "ENOENT") return null;
+    if (error instanceof Error && error.message.includes("SQLite restore ownership lock")) {
+      throw error;
+    }
+    throw invalidRestoreLockError(lockPath, "unreadable or malformed", error);
+  }
+
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw invalidRestoreLockError(lockPath, "malformed");
+  }
+  const value = parsed as Record<string, unknown>;
+  const expectedKeys = [
+    "databasePath",
+    "nonce",
+    "ownerId",
+    "pid",
+    "processStartId",
+    "processStartedAt",
+    "purpose",
+    "startedAt",
+    "version",
+  ];
+  const processStartedAt =
+    typeof value.processStartedAt === "string" ? Date.parse(value.processStartedAt) : Number.NaN;
+  const startedAt = typeof value.startedAt === "string" ? Date.parse(value.startedAt) : Number.NaN;
+  if (
+    !exactObjectKeys(value, expectedKeys) ||
+    value.version !== 1 ||
+    typeof value.databasePath !== "string" ||
+    path.resolve(value.databasePath) !== resolvedDbPath ||
+    typeof value.ownerId !== "string" ||
+    !RESTORE_LOCK_ID_PATTERN.test(value.ownerId) ||
+    typeof value.nonce !== "string" ||
+    !RESTORE_LOCK_ID_PATTERN.test(value.nonce) ||
+    typeof value.pid !== "number" ||
+    !Number.isSafeInteger(value.pid) ||
+    value.pid <= 0 ||
+    typeof value.processStartedAt !== "string" ||
+    !Number.isFinite(processStartedAt) ||
+    typeof value.startedAt !== "string" ||
+    !Number.isFinite(startedAt) ||
+    startedAt + 1_000 < processStartedAt ||
+    (value.processStartId !== null &&
+      (typeof value.processStartId !== "string" ||
+        value.processStartId.length === 0 ||
+        value.processStartId.length > 512)) ||
+    typeof value.purpose !== "string" ||
+    !RESTORE_LOCK_PURPOSES.includes(value.purpose as NodeRestoreLockPurpose)
+  ) {
+    throw invalidRestoreLockError(lockPath, "an unsupported or corrupt shape");
+  }
+
+  return {
+    marker: value as NodeRestoreLockMarker,
+    identity: lockIdentity(stats),
+  };
+}
+
+function createRestoreLock(dbPath: string, purpose: NodeRestoreLockPurpose): OwnedNodeRestoreLock {
+  const resolvedDbPath = path.resolve(dbPath);
+  const lockPath = getNodeRestoreLockPath(resolvedDbPath);
+  const marker: NodeRestoreLockMarker = {
+    version: 1,
+    databasePath: resolvedDbPath,
+    ownerId: PROCESS_OWNER_ID,
+    nonce: randomBytes(16).toString("hex"),
+    pid: process.pid,
+    processStartedAt: PROCESS_STARTED_AT,
+    processStartId: processStartId(process.pid),
+    startedAt: new Date().toISOString(),
+    purpose,
+  };
+  const noFollow = process.platform === "win32" ? 0 : (fs.constants.O_NOFOLLOW ?? 0);
+  let descriptor: number | undefined;
+  let createdIdentity: NodeRestoreLockIdentity | undefined;
+  try {
+    assertTrustedPathSync(lockPath);
+    descriptor = fs.openSync(
+      lockPath,
+      fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | noFollow,
+      0o600,
+    );
+    const opened = fs.fstatSync(descriptor);
+    if (!opened.isFile()) throw new Error(`Refusing non-file SQLite restore lock "${lockPath}"`);
+    createdIdentity = lockIdentity(opened);
+    if (process.platform !== "win32") fs.fchmodSync(descriptor, 0o600);
+    const bytes = Buffer.from(`${JSON.stringify(marker)}\n`);
+    let offset = 0;
+    while (offset < bytes.byteLength) {
+      const written = fs.writeSync(descriptor, bytes, offset, bytes.byteLength - offset, null);
+      if (written <= 0) throw new Error(`short write while creating "${lockPath}"`);
+      offset += written;
+    }
+    fs.fsyncSync(descriptor);
+    fs.closeSync(descriptor);
+    descriptor = undefined;
+    const current = fs.lstatSync(lockPath);
+    if (!sameLockIdentity(current, createdIdentity)) {
+      throw new Error(`SQLite restore lock "${lockPath}" changed while it was being created`);
+    }
+    syncRestoreDirectory(resolvedDbPath);
+    return { marker, identity: createdIdentity, depth: 1 };
+  } catch (error) {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
+    if (createdIdentity) {
+      try {
+        const current = fs.lstatSync(lockPath);
+        if (sameLockIdentity(current, createdIdentity)) {
+          fs.rmSync(lockPath);
+          syncRestoreDirectory(resolvedDbPath);
+        }
+      } catch {
+        // Preserve the original failure. A partial lock blocks startup rather
+        // than allowing recovery through uncertain ownership state.
+      }
+    }
+    throw error;
+  }
+}
+
+type RestoreLockOwnerState = { live: boolean; reason: string };
+
+function restoreLockOwnerState(
+  dbPath: string,
+  marker: NodeRestoreLockMarker,
+): RestoreLockOwnerState {
+  const active = ownedRestoreLocks.get(path.resolve(dbPath));
+  if (
+    marker.ownerId === PROCESS_OWNER_ID &&
+    active?.marker.nonce === marker.nonce &&
+    active.marker.pid === marker.pid
+  ) {
+    return { live: true, reason: "owned by this active process" };
+  }
+  if (marker.ownerId === PROCESS_OWNER_ID && marker.pid === process.pid) {
+    return { live: false, reason: "the current process no longer owns this nonce" };
+  }
+
+  try {
+    process.kill(marker.pid, 0);
+  } catch (error) {
+    const code = errnoCode(error);
+    if (code === "ESRCH") return { live: false, reason: "owner PID is no longer running" };
+    if (code === "EPERM") {
+      return { live: true, reason: "owner PID exists but cannot be signaled" };
+    }
+    return {
+      live: true,
+      reason: `owner liveness could not be proved (${code ?? "unknown error"})`,
+    };
+  }
+
+  const currentStartId = processStartId(marker.pid);
+  if (marker.processStartId && currentStartId && marker.processStartId !== currentStartId) {
+    return { live: false, reason: "owner PID was reused by a different process" };
+  }
+  if (marker.pid === process.pid) {
+    const recordedStart = Date.parse(marker.processStartedAt);
+    if (Math.abs(recordedStart - PROCESS_STARTED_AT_MS) > 2_000) {
+      return { live: false, reason: "owner PID matches but its process start time does not" };
+    }
+  }
+  return {
+    live: true,
+    reason:
+      marker.processStartId && currentStartId
+        ? "owner PID and process start identity are live"
+        : "owner PID is live and process start identity is unavailable",
+  };
+}
+
+function removeStaleRestoreLock(
+  dbPath: string,
+  stale: { marker: NodeRestoreLockMarker; identity: NodeRestoreLockIdentity },
+  reason: string,
+): boolean {
+  const resolvedDbPath = path.resolve(dbPath);
+  const lockPath = getNodeRestoreLockPath(resolvedDbPath);
+  // A deterministic exclusive claim (hard link where supported, exclusive
+  // copy fallback on Windows/filesystems without links) elects one stale-lock
+  // reclaimer. Otherwise two startups can inspect the dead owner and the
+  // slower unlink can remove the faster startup's newly acquired lock.
+  const reclaimPath = `${lockPath}.reclaim-${stale.marker.nonce}`;
+  assertTrustedPathSync(reclaimPath);
+  let hardLinkClaim = true;
+  try {
+    fs.linkSync(lockPath, reclaimPath);
+  } catch (error) {
+    const code = errnoCode(error);
+    if (code === "ENOENT" || code === "EEXIST") return false;
+    if (!["EACCES", "EPERM", "ENOTSUP", "ENOSYS", "EXDEV"].includes(code ?? "")) {
+      throw error;
+    }
+    hardLinkClaim = false;
+    try {
+      fs.copyFileSync(lockPath, reclaimPath, fs.constants.COPYFILE_EXCL);
+      if (process.platform !== "win32") fs.chmodSync(reclaimPath, 0o600);
+    } catch (copyError) {
+      const copyCode = errnoCode(copyError);
+      if (copyCode === "ENOENT" || copyCode === "EEXIST") return false;
+      throw copyError;
+    }
+  }
+
+  try {
+    const claimed = fs.lstatSync(reclaimPath);
+    if (hardLinkClaim && !sameLockIdentity(claimed, stale.identity)) return false;
+    const current = parseRestoreLock(resolvedDbPath);
+    if (!current) return false;
+    if (
+      current.identity.dev !== stale.identity.dev ||
+      current.identity.ino !== stale.identity.ino ||
+      current.marker.nonce !== stale.marker.nonce ||
+      current.marker.ownerId !== stale.marker.ownerId
+    ) {
+      return false;
+    }
+    const owner = restoreLockOwnerState(resolvedDbPath, current.marker);
+    if (owner.live) return false;
+
+    fs.rmSync(lockPath);
+    syncRestoreDirectory(resolvedDbPath);
+    recordDiagnostic(
+      "storage",
+      "Reclaimed a stale SQLite restore ownership lock",
+      {
+        databasePath: resolvedDbPath,
+        lockPath,
+        ownerId: stale.marker.ownerId,
+        pid: stale.marker.pid,
+        startedAt: stale.marker.startedAt,
+        reason,
+      },
+      "warn",
+    );
+    return true;
+  } finally {
+    try {
+      fs.rmSync(reclaimPath, { force: true });
+      syncRestoreDirectory(resolvedDbPath);
+    } catch {
+      // The authoritative lock path remains absent or owned by a newer process.
+      // A retained claim is inert and causes later stale reclamation to fail
+      // closed rather than risking deletion of that newer owner's lock.
+    }
+  }
+}
+
+function sleepSync(milliseconds: number): void {
+  if (milliseconds <= 0) return;
+  const signal = new Int32Array(new SharedArrayBuffer(4));
+  Atomics.wait(signal, 0, 0, milliseconds);
+}
+
+function assertOwnedRestoreLock(dbPath: string, owned: OwnedNodeRestoreLock): void {
+  const resolvedDbPath = path.resolve(dbPath);
+  const current = parseRestoreLock(resolvedDbPath);
+  if (
+    !current ||
+    current.marker.ownerId !== owned.marker.ownerId ||
+    current.marker.nonce !== owned.marker.nonce ||
+    current.identity.dev !== owned.identity.dev ||
+    current.identity.ino !== owned.identity.ino
+  ) {
+    throw new Error(
+      `SQLite restore ownership lock "${getNodeRestoreLockPath(resolvedDbPath)}" was lost or replaced; refusing database file operations`,
+    );
+  }
+}
+
+function acquireRestoreLock(
+  dbPath: string,
+  purpose: NodeRestoreLockPurpose,
+  options: NodeRestoreLockOptions = {},
+): OwnedNodeRestoreLock {
+  const resolvedDbPath = path.resolve(dbPath);
+  const databaseDirectory = path.dirname(resolvedDbPath);
+  if (fs.existsSync(databaseDirectory)) {
+    // Startup must not chmod the database parent before the existing DB/WAL/SHM
+    // set receives its all-or-nothing privacy preflight in getDb().
+    assertTrustedPathSync(getNodeRestoreLockPath(resolvedDbPath));
+  } else {
+    ensurePrivateDirectorySync(databaseDirectory);
+  }
+  const nested = ownedRestoreLocks.get(resolvedDbPath);
+  if (nested) {
+    assertOwnedRestoreLock(resolvedDbPath, nested);
+    nested.depth += 1;
+    return nested;
+  }
+
+  const waitMs = Math.max(0, options.waitMs ?? NODE_RESTORE_LOCK_WAIT_MS);
+  const deadline = process.hrtime.bigint() + BigInt(Math.ceil(waitMs * 1_000_000));
+  let lastLive:
+    | { marker: NodeRestoreLockMarker; identity: NodeRestoreLockIdentity; reason: string }
+    | undefined;
+
+  while (true) {
+    try {
+      const owned = createRestoreLock(resolvedDbPath, purpose);
+      ownedRestoreLocks.set(resolvedDbPath, owned);
+      return owned;
+    } catch (error) {
+      if (errnoCode(error) !== "EEXIST") throw error;
+    }
+
+    const existing = parseRestoreLock(resolvedDbPath);
+    if (!existing) continue;
+    const owner = restoreLockOwnerState(resolvedDbPath, existing.marker);
+    if (!owner.live) {
+      const reclaimed = removeStaleRestoreLock(resolvedDbPath, existing, owner.reason);
+      if (!reclaimed) {
+        const remainingNanoseconds = deadline - process.hrtime.bigint();
+        if (remainingNanoseconds <= 0) {
+          lastLive = {
+            ...existing,
+            reason: `stale owner was proven but another reclaimer did not finish (${owner.reason})`,
+          };
+          break;
+        }
+        sleepSync(RESTORE_LOCK_POLL_MS);
+      }
+      continue;
+    }
+    lastLive = { ...existing, reason: owner.reason };
+
+    const remainingNanoseconds = deadline - process.hrtime.bigint();
+    if (remainingNanoseconds <= 0) break;
+    const remainingMilliseconds = Number(remainingNanoseconds / 1_000_000n);
+    sleepSync(Math.min(RESTORE_LOCK_POLL_MS, Math.max(1, remainingMilliseconds)));
+  }
+
+  const lockPath = getNodeRestoreLockPath(resolvedDbPath);
+  const marker = lastLive?.marker;
+  const detail = marker
+    ? `purpose=${marker.purpose}, pid=${marker.pid}, owner=${marker.ownerId}, nonce=${marker.nonce}, processStartedAt=${marker.processStartedAt}, lockStartedAt=${marker.startedAt}, liveness=${lastLive?.reason}`
+    : "owner details changed during the bounded wait";
+  recordDiagnostic(
+    "storage",
+    "SQLite restore ownership lock is held by a live process; startup failed closed",
+    { databasePath: resolvedDbPath, lockPath, waitMs, owner: detail },
+    "error",
+  );
+  throw new Error(
+    `SQLite restore ownership lock "${lockPath}" is held by a live process (${detail}). Waited ${waitMs}ms; refusing marker recovery, database startup, and migrations. Stop the owning Junban process or wait for its restore/startup operation to finish.`,
+  );
+}
+
+function releaseRestoreLock(dbPath: string, owned: OwnedNodeRestoreLock): void {
+  const resolvedDbPath = path.resolve(dbPath);
+  const active = ownedRestoreLocks.get(resolvedDbPath);
+  if (active !== owned) {
+    throw new Error(`Refusing to release an unowned SQLite restore lock for "${resolvedDbPath}"`);
+  }
+  if (owned.depth > 1) {
+    owned.depth -= 1;
+    return;
+  }
+
+  assertOwnedRestoreLock(resolvedDbPath, owned);
+  fs.rmSync(getNodeRestoreLockPath(resolvedDbPath));
+  syncRestoreDirectory(resolvedDbPath);
+  ownedRestoreLocks.delete(resolvedDbPath);
+}
+
+/**
+ * Serialize restore/recovery with database open and migration boundaries. Calls
+ * are re-entrant within this process and exclusive across processes.
+ */
+export function withNodeRestoreLock<T>(
+  dbPath: string,
+  purpose: NodeRestoreLockPurpose,
+  operation: () => T,
+  options: NodeRestoreLockOptions = {},
+): T {
+  if (dbPath === ":memory:") return operation();
+  const resolvedDbPath = path.resolve(dbPath);
+  const owned = acquireRestoreLock(resolvedDbPath, purpose, options);
+  let result: T;
+  try {
+    result = operation();
+  } catch (error) {
+    try {
+      releaseRestoreLock(resolvedDbPath, owned);
+    } catch (releaseError) {
+      throw new AggregateError(
+        [error, releaseError],
+        `SQLite operation failed and its restore ownership lock could not be released for "${resolvedDbPath}"`,
+      );
+    }
+    throw error;
+  }
+  releaseRestoreLock(resolvedDbPath, owned);
+  return result;
 }
 
 export function listNodeMigrationBackups(dbPath: string): string[] {
@@ -391,13 +933,16 @@ function rollbackInterruptedRestore(
   return "rolled-back";
 }
 
-/**
- * Complete or roll back a restore interrupted after its durable marker was
- * written. This must run before better-sqlite3 opens the target pathname.
- */
-export function recoverInterruptedNodeRestore(dbPath: string): NodeRestoreRecoveryResult {
-  if (dbPath === ":memory:") return "none";
+function recoverInterruptedNodeRestoreOwned(dbPath: string): NodeRestoreRecoveryResult {
   const resolvedDbPath = path.resolve(dbPath);
+  const owned = ownedRestoreLocks.get(resolvedDbPath);
+  if (!owned) {
+    throw new Error(
+      `Refusing SQLite restore marker recovery for "${resolvedDbPath}" without its ownership lock`,
+    );
+  }
+  assertOwnedRestoreLock(resolvedDbPath, owned);
+
   const marker = parseRestoreMarker(resolvedDbPath);
   if (!marker) return "none";
 
@@ -417,16 +962,40 @@ export function recoverInterruptedNodeRestore(dbPath: string): NodeRestoreRecove
   return completeInterruptedRestore(paths, marker);
 }
 
+/**
+ * Complete or roll back a restore interrupted after its durable marker was
+ * written. Recovery first owns the per-database cross-process lock and never
+ * interprets an active restore's marker as abandoned.
+ */
+export function recoverInterruptedNodeRestore(
+  dbPath: string,
+  options: NodeRestoreLockOptions = {},
+): NodeRestoreRecoveryResult {
+  if (dbPath === ":memory:") return "none";
+  return withNodeRestoreLock(
+    dbPath,
+    "recovery",
+    () => recoverInterruptedNodeRestoreOwned(dbPath),
+    options,
+  );
+}
+
 function performRestoreOperation<T>(dbPath: string, operation: () => T): T {
+  const resolvedDbPath = path.resolve(dbPath);
+  const owned = ownedRestoreLocks.get(resolvedDbPath);
+  if (!owned) {
+    throw new Error(`Refusing SQLite restore operation for "${resolvedDbPath}" without its lock`);
+  }
+  assertOwnedRestoreLock(resolvedDbPath, owned);
   try {
     return operation();
   } catch (error) {
     try {
-      recoverInterruptedNodeRestore(dbPath);
+      recoverInterruptedNodeRestoreOwned(resolvedDbPath);
     } catch (recoveryError) {
       throw new AggregateError(
         [error, recoveryError],
-        `SQLite restore failed and automatic protocol recovery could not complete. Preserve "${getNodeRestoreMarkerPath(dbPath)}", the database, WAL/SHM, and restore artifacts for operator recovery.`,
+        `SQLite restore failed and automatic protocol recovery could not complete. Preserve "${getNodeRestoreMarkerPath(dbPath)}", "${getNodeRestoreLockPath(dbPath)}", the database, WAL/SHM, and restore artifacts for operator recovery.`,
       );
     }
     throw error;
@@ -449,62 +1018,69 @@ export function restoreNodeMigrationBackup(
     throw new Error("The SQLite restore source and destination must be different files");
   }
 
-  ensurePrivateDirectorySync(path.dirname(resolvedDbPath));
-  recoverInterruptedNodeRestore(resolvedDbPath);
-  validateNodeMigrationBackup(resolvedBackup);
+  return withNodeRestoreLock(
+    resolvedDbPath,
+    "restore",
+    () => {
+      ensurePrivateDirectorySync(path.dirname(resolvedDbPath));
+      recoverInterruptedNodeRestoreOwned(resolvedDbPath);
+      validateNodeMigrationBackup(resolvedBackup);
 
-  const transactionId = randomBytes(16).toString("hex");
-  const paths = restorePaths(resolvedDbPath, transactionId);
-  const marker: NodeRestoreMarker = {
-    version: 1,
-    transactionId,
-    phase: "prepared",
-    originals: {
-      main: privateRegularFileExists(paths.db),
-      wal: privateRegularFileExists(paths.wal),
-      shm: privateRegularFileExists(paths.shm),
+      const transactionId = randomBytes(16).toString("hex");
+      const paths = restorePaths(resolvedDbPath, transactionId);
+      const marker: NodeRestoreMarker = {
+        version: 1,
+        transactionId,
+        phase: "prepared",
+        originals: {
+          main: privateRegularFileExists(paths.db),
+          wal: privateRegularFileExists(paths.wal),
+          shm: privateRegularFileExists(paths.shm),
+        },
+      };
+
+      // Exclusive creation prevents two operator restore commands from replacing
+      // one another's protocol state. Later phase updates are atomic replacements.
+      createRestoreMarker(paths, marker);
+      options.afterPhase?.("prepared");
+
+      performRestoreOperation(resolvedDbPath, () => {
+        writePrivateFileSync(paths.stage, fs.readFileSync(resolvedBackup));
+        validateNodeMigrationBackup(paths.stage);
+        marker.phase = "staged";
+        writeRestoreMarker(paths, marker);
+      });
+      options.afterPhase?.("staged");
+
+      performRestoreOperation(resolvedDbPath, () => {
+        for (const component of RESTORE_COMPONENTS) {
+          if (!marker.originals[component]) continue;
+          renameDurably(componentPath(paths, component), paths.quarantine[component], paths.db);
+        }
+        marker.phase = "quarantined";
+        writeRestoreMarker(paths, marker);
+      });
+      options.afterPhase?.("quarantined");
+
+      performRestoreOperation(resolvedDbPath, () => {
+        assertQuarantinedSetReady(paths, marker);
+        renameDurably(paths.stage, paths.db, paths.db);
+        marker.phase = "published";
+        writeRestoreMarker(paths, marker);
+      });
+      options.afterPhase?.("published");
+
+      performRestoreOperation(resolvedDbPath, () => {
+        validateNodeMigrationBackup(paths.db);
+        marker.phase = "validated";
+        writeRestoreMarker(paths, marker);
+      });
+      options.afterPhase?.("validated");
+
+      performRestoreOperation(resolvedDbPath, () => cleanupCompletedRestore(paths));
     },
-  };
-
-  // Exclusive creation prevents two operator restore commands from replacing
-  // one another's protocol state. Later phase updates are atomic replacements.
-  createRestoreMarker(paths, marker);
-  options.afterPhase?.("prepared");
-
-  performRestoreOperation(resolvedDbPath, () => {
-    writePrivateFileSync(paths.stage, fs.readFileSync(resolvedBackup));
-    validateNodeMigrationBackup(paths.stage);
-    marker.phase = "staged";
-    writeRestoreMarker(paths, marker);
-  });
-  options.afterPhase?.("staged");
-
-  performRestoreOperation(resolvedDbPath, () => {
-    for (const component of RESTORE_COMPONENTS) {
-      if (!marker.originals[component]) continue;
-      renameDurably(componentPath(paths, component), paths.quarantine[component], paths.db);
-    }
-    marker.phase = "quarantined";
-    writeRestoreMarker(paths, marker);
-  });
-  options.afterPhase?.("quarantined");
-
-  performRestoreOperation(resolvedDbPath, () => {
-    assertQuarantinedSetReady(paths, marker);
-    renameDurably(paths.stage, paths.db, paths.db);
-    marker.phase = "published";
-    writeRestoreMarker(paths, marker);
-  });
-  options.afterPhase?.("published");
-
-  performRestoreOperation(resolvedDbPath, () => {
-    validateNodeMigrationBackup(paths.db);
-    marker.phase = "validated";
-    writeRestoreMarker(paths, marker);
-  });
-  options.afterPhase?.("validated");
-
-  performRestoreOperation(resolvedDbPath, () => cleanupCompletedRestore(paths));
+    { waitMs: options.lockWaitMs },
+  );
 }
 
 export function nodeMigrationRollbackCommand(dbPath: string, backupPath: string): string {

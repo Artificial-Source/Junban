@@ -2,6 +2,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getDb } from "./db/client.js";
 import { runMigrations } from "./db/migrate.js";
+import { withNodeRestoreLock } from "./db/migration-backup.js";
 import { TaskService } from "./core/tasks.js";
 import { ProjectService } from "./core/projects.js";
 import { TagService } from "./core/tags.js";
@@ -93,9 +94,11 @@ export function bootstrap(env: Env = loadEnv()): AppServices {
     logger.info("Markdown backend initialized", { path: mdPath });
   } else {
     const resolvedPath = env.DB_PATH;
-    const db = getDb(resolvedPath);
-    runMigrations(db, { databasePath: resolvedPath });
-    storage = new SQLiteBackend(db);
+    storage = withNodeRestoreLock(resolvedPath, "startup", () => {
+      const db = getDb(resolvedPath);
+      runMigrations(db, { databasePath: resolvedPath });
+      return new SQLiteBackend(db);
+    });
     logger.info("SQLite backend initialized", { path: resolvedPath });
   }
 

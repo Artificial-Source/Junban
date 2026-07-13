@@ -11,11 +11,13 @@ import { runMigrations } from "../../src/db/migrate.js";
 import {
   createNodeMigrationBackup,
   getNodeMigrationBackupDirectory,
+  getNodeRestoreLockPath,
   getNodeRestoreMarkerPath,
   listNodeMigrationBackups,
   NODE_MIGRATION_BACKUP_RETENTION,
   recoverInterruptedNodeRestore,
   restoreNodeMigrationBackup,
+  withNodeRestoreLock,
   type NodeRestorePhase,
 } from "../../src/db/migration-backup.js";
 
@@ -28,6 +30,27 @@ function foreignKeyOnDelete(sqlite: Database.Database, tableName: string, column
     on_delete: string;
   }>;
   return rows.find((row) => row.from === columnName)?.on_delete;
+}
+
+function readOwnedRestoreLock(dbPath: string): Record<string, unknown> {
+  let marker: Record<string, unknown> | undefined;
+  withNodeRestoreLock(
+    dbPath,
+    "startup",
+    () => {
+      marker = JSON.parse(fs.readFileSync(getNodeRestoreLockPath(dbPath), "utf8")) as Record<
+        string,
+        unknown
+      >;
+    },
+    { waitMs: 0 },
+  );
+  if (!marker) throw new Error("Restore lock was not captured");
+  return marker;
+}
+
+function writeRestoreLock(dbPath: string, marker: Record<string, unknown>): void {
+  fs.writeFileSync(getNodeRestoreLockPath(dbPath), `${JSON.stringify(marker)}\n`, { mode: 0o600 });
 }
 
 function indexExists(sqlite: Database.Database, indexName: string): boolean {
@@ -268,6 +291,131 @@ describe("SQLite migrations", () => {
     } finally {
       sqlite.close();
       fs.rmSync(tempMigrations, { recursive: true, force: true });
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("writes a private cross-platform restore owner record and removes it on release", () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-restore-lock-shape-"));
+    const dbPath = path.join(tempDir, "junban.db");
+    try {
+      withNodeRestoreLock(dbPath, "startup", () => {
+        const lockPath = getNodeRestoreLockPath(dbPath);
+        const marker = JSON.parse(fs.readFileSync(lockPath, "utf8")) as Record<string, unknown>;
+        expect(marker).toMatchObject({
+          version: 1,
+          databasePath: path.resolve(dbPath),
+          pid: process.pid,
+          purpose: "startup",
+        });
+        expect(marker.ownerId).toMatch(/^[a-f0-9]{32}$/);
+        expect(marker.nonce).toMatch(/^[a-f0-9]{32}$/);
+        expect(Date.parse(String(marker.processStartedAt))).not.toBeNaN();
+        expect(Date.parse(String(marker.startedAt))).not.toBeNaN();
+        expect(marker.processStartId === null || typeof marker.processStartId === "string").toBe(
+          true,
+        );
+        if (process.platform !== "win32") {
+          expect(fs.statSync(lockPath).mode & 0o777).toBe(0o600);
+        }
+      });
+      expect(fs.existsSync(getNodeRestoreLockPath(dbPath))).toBe(false);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("reclaims a stale PID-reuse lock by checking process start identity", () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-restore-pid-reuse-"));
+    const dbPath = path.join(tempDir, "junban.db");
+    try {
+      const marker = readOwnedRestoreLock(dbPath);
+      writeRestoreLock(dbPath, {
+        ...marker,
+        ownerId: "1".repeat(32),
+        nonce: "2".repeat(32),
+        processStartedAt: "2020-01-01T00:00:00.000Z",
+        processStartId: "stale-process-start-identity",
+        startedAt: "2020-01-01T00:00:01.000Z",
+      });
+
+      expect(recoverInterruptedNodeRestore(dbPath, { waitMs: 0 })).toBe("none");
+      expect(fs.existsSync(getNodeRestoreLockPath(dbPath))).toBe(false);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("reclaims stale locks with the Windows-compatible exclusive-copy fallback", () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-restore-windows-claim-"));
+    const dbPath = path.join(tempDir, "junban.db");
+    const marker = readOwnedRestoreLock(dbPath);
+    writeRestoreLock(dbPath, {
+      ...marker,
+      ownerId: "5".repeat(32),
+      nonce: "6".repeat(32),
+      processStartedAt: "2020-01-01T00:00:00.000Z",
+      processStartId: "stale-windows-process-start",
+      startedAt: "2020-01-01T00:00:01.000Z",
+    });
+    const link = vi.spyOn(fs, "linkSync").mockImplementation(() => {
+      const error = new Error("hard links unavailable") as NodeJS.ErrnoException;
+      error.code = "EPERM";
+      throw error;
+    });
+
+    try {
+      expect(recoverInterruptedNodeRestore(dbPath, { waitMs: 0 })).toBe("none");
+      expect(fs.existsSync(getNodeRestoreLockPath(dbPath))).toBe(false);
+    } finally {
+      link.mockRestore();
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("fails closed on a corrupt restore lock without touching the database", () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-restore-lock-corrupt-"));
+    const dbPath = path.join(tempDir, "junban.db");
+    const sqlite = new Database(dbPath);
+    try {
+      sqlite.exec("CREATE TABLE data (value TEXT NOT NULL); INSERT INTO data VALUES ('live')");
+    } finally {
+      sqlite.close();
+    }
+    const original = fs.readFileSync(dbPath);
+    fs.writeFileSync(getNodeRestoreLockPath(dbPath), "{not-json", { mode: 0o600 });
+
+    try {
+      expect(() => recoverInterruptedNodeRestore(dbPath, { waitMs: 0 })).toThrow(
+        /restore ownership lock.*unreadable or malformed.*refusing marker recovery/i,
+      );
+      expect(fs.readFileSync(dbPath)).toEqual(original);
+      expect(fs.existsSync(getNodeRestoreLockPath(dbPath))).toBe(true);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("blocks migrations while a live restore owner record is present", () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-migration-restore-lock-"));
+    const dbPath = path.join(tempDir, "junban.db");
+    const sqlite = new Database(dbPath);
+    try {
+      const db = drizzle(sqlite, { schema });
+      const marker = readOwnedRestoreLock(dbPath);
+      writeRestoreLock(dbPath, {
+        ...marker,
+        ownerId: "3".repeat(32),
+        nonce: "4".repeat(32),
+        purpose: "restore",
+      });
+
+      expect(() => runMigrations(db, { databasePath: dbPath })).toThrow(
+        /restore ownership lock.*live process.*refusing.*migrations/i,
+      );
+      expect(fs.existsSync(getNodeRestoreLockPath(dbPath))).toBe(true);
+    } finally {
+      sqlite.close();
       fs.rmSync(tempDir, { recursive: true, force: true });
     }
   });

@@ -1,3 +1,6 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
@@ -7,11 +10,36 @@ import Database from "better-sqlite3";
 import { getDb, resetDbConnectionForTests } from "../../src/db/client.js";
 import {
   createNodeMigrationBackup,
+  getNodeRestoreLockPath,
   getNodeRestoreMarkerPath,
   restoreNodeMigrationBackup,
 } from "../../src/db/migration-backup.js";
 
 const tempDirs: string[] = [];
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const restoreOwnerFixture = path.join(__dirname, "fixtures", "node-restore-owner.ts");
+
+async function waitForFile(
+  filePath: string,
+  child: ChildProcess,
+  stderr: () => string,
+): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (!fs.existsSync(filePath)) {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error(`Restore owner exited before becoming ready: ${stderr()}`);
+    }
+    if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${filePath}`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+async function killChild(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, "exit");
+  child.kill("SIGKILL");
+  await exited;
+}
 
 function makeTempDbPath(name: string): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-db-client-test-"));
@@ -108,6 +136,62 @@ describe("db client singleton path handling", () => {
     expect(db.all(sql`SELECT value FROM restore_test`)).toEqual([{ value: "old" }]);
     expect(fs.existsSync(getNodeRestoreMarkerPath(dbPath))).toBe(false);
   });
+
+  it(
+    "fails closed while another process actively restores, then recovers after its owner is killed",
+    { timeout: 15_000 },
+    async () => {
+      const dbPath = makeTempDbPath("multiprocess-restore.sqlite");
+      const readyPath = `${dbPath}.owner-ready`;
+      const sqlite = new Database(dbPath);
+      let backupPath = "";
+      try {
+        sqlite.exec(
+          "CREATE TABLE restore_test (value TEXT); INSERT INTO restore_test VALUES ('snapshot')",
+        );
+        backupPath = createNodeMigrationBackup(sqlite, dbPath);
+        sqlite.exec("UPDATE restore_test SET value = 'current'");
+      } finally {
+        sqlite.close();
+      }
+      fs.writeFileSync(`${dbPath}-wal`, "stale wal");
+      fs.writeFileSync(`${dbPath}-shm`, "stale shm");
+
+      let childStderr = "";
+      const child = spawn(
+        process.execPath,
+        ["--import", "tsx", restoreOwnerFixture, dbPath, backupPath, "quarantined", readyPath],
+        { stdio: ["ignore", "ignore", "pipe"] },
+      );
+      child.stderr?.on("data", (chunk) => {
+        childStderr += String(chunk);
+      });
+
+      try {
+        await waitForFile(readyPath, child, () => childStderr);
+        expect(fs.existsSync(getNodeRestoreLockPath(dbPath))).toBe(true);
+        expect(fs.existsSync(getNodeRestoreMarkerPath(dbPath))).toBe(true);
+        expect(fs.existsSync(dbPath)).toBe(false);
+
+        expect(() => getDb(dbPath)).toThrow(/restore ownership lock.*live process.*Waited 1000ms/i);
+
+        // Startup did not interpret the live owner's marker or publish/open a DB.
+        expect(fs.existsSync(dbPath)).toBe(false);
+        expect(fs.existsSync(getNodeRestoreMarkerPath(dbPath))).toBe(true);
+        expect(fs.existsSync(getNodeRestoreLockPath(dbPath))).toBe(true);
+
+        await killChild(child);
+        const recovered = getDb(dbPath);
+        expect(recovered.all(sql`SELECT value FROM restore_test`)).toEqual([{ value: "snapshot" }]);
+        expect(fs.existsSync(getNodeRestoreMarkerPath(dbPath))).toBe(false);
+        expect(fs.existsSync(getNodeRestoreLockPath(dbPath))).toBe(false);
+        expect(fs.existsSync(`${dbPath}-wal`)).toBe(true);
+        expect(fs.existsSync(`${dbPath}-shm`)).toBe(true);
+      } finally {
+        await killChild(child);
+      }
+    },
+  );
 
   it("diagnoses a corrupt database without replacing its bytes", () => {
     const dbPath = makeTempDbPath("corrupt.sqlite");

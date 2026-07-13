@@ -38,8 +38,8 @@ CLI Entry (index.ts)
 - `junban done <id>` -- complete a task
 - `junban edit <id>` -- edit a task
 - `junban delete <id>` -- delete a task
-- `junban recovery list [--db <path>] [--json]` -- list retained SQLite migration snapshots and any interrupted restore marker without bootstrapping application storage
-- `junban recovery restore <backup> [--db <path>] [--json]` -- explicitly restore one operator-selected snapshot through the durable main/WAL/SHM protocol
+- `junban recovery list [--db <path>] [--json]` -- list retained SQLite migration snapshots plus any restore marker/ownership lock without bootstrapping application storage
+- `junban recovery restore <backup> [--db <path>] [--json]` -- explicitly restore one operator-selected snapshot through the locked, durable main/WAL/SHM protocol
 
 ---
 
@@ -51,7 +51,9 @@ Windows uses Node-supported path checks but inherits filesystem ACLs from the ch
 
 ## SQLite recovery commands
 
-Recovery commands are intentionally separate from task commands and do not call `bootstrap()`. `recovery list` resolves the selected database path, reports the retained snapshots under its `backups/` directory, and reports a durable restore marker if startup still needs to resolve one. `recovery restore` requires an explicit snapshot path; it validates the source, stages it beside the target, quarantines the existing main database and WAL/SHM sidecars as one recoverable set, publishes and syncs the new main image with no live sidecars, validates it, and then clears protocol state. Stop all Junban processes and copy the database set before use.
+Recovery commands are intentionally separate from task commands and do not call `bootstrap()`. `recovery list` resolves the selected database path, reports retained snapshots under its `backups/` directory, and reports both the durable restore marker and `<database>.restore.lock.json` ownership lock when present. It reports paths only; it does not open SQLite, reclaim a lock, or run recovery.
+
+`recovery restore` requires an explicit snapshot path and acquires the per-database cross-process ownership lock before examining any earlier marker. It validates the source, stages it beside the target, quarantines the existing main database and WAL/SHM sidecars as one recoverable set, publishes and syncs the new main image with no live sidecars, validates it, and then clears marker/quarantine state before releasing the lock. A live owner causes a bounded fail-closed error containing PID/start/operation diagnostics; a killed or PID-reused owner is reclaimed only after liveness checks prove it stale. Corrupt locks are preserved for operator inspection. Stop all Junban processes and copy the database set before use; the lock closes startup races but is not permission to replace a database already open by a long-running process.
 
 Repository invocation uses `pnpm cli -- recovery ...`; installed packages use `junban recovery ...`. Retained pre-migration images are never generic-corruption candidates because they may contain older schema and user data. Choosing one through `recovery restore` is an explicit rollback, after which normal startup reapplies pending migrations.
 

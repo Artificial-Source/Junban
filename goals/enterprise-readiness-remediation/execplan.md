@@ -62,7 +62,7 @@ The work is accepted only when all of the following are true:
 - [x] Obtain repository-owner confirmation, preserve Remote Server work in baseline commit `5f971c3`, seed `findings.md`, and characterize the 49 full-E2E failures.
 - [x] Milestone 1 — deterministic full E2E, packaged direct-runtime characterization, accessibility regression gate, and reviewed baseline fixes.
 - [x] Milestone 2 — security, privacy, and release trust hardening.
-- [ ] Milestone 3 — runtime lifecycle, persistence, concurrency, and contract correctness.
+- [x] Milestone 3 — runtime lifecycle, persistence, concurrency, and contract correctness.
 - [ ] Milestone 4 — durable reminders and native notifications.
 - [ ] Milestone 5 — frontend correctness, accessibility, and resilient UX.
 - [ ] Milestone 6 — performance, footprint, and maintainability improvements.
@@ -82,6 +82,9 @@ The work is accepted only when all of the following are true:
 - Milestone 2 branch-local validation missed several cross-boundary defects: legacy updater artifact assumptions, tag/draft mutability, signing secrets present during builds, PAX metadata bypasses, reverse-proxy bootstrap parity, and recovery paths that could discard or change data. Repeated integrated security, red-team, contract, database, and lead-review gates drove these to fail-closed designs.
 - POSIX privacy enforcement correctly rejected this checkout's group-writable ancestors. E2E now uses a private per-user temporary database through cross-platform Playwright environment injection instead of touching repository development data.
 - GitHub provides no atomic verify-and-publish draft API, and built-in write collaborators can edit releases. The workflow minimizes the final race to one protected step and blocks publication until immutable releases and release-access review are explicitly activated; complete elimination requires external GitHub authorization controls.
+- Milestone 3 review showed that retry safety must bind identity, payload fingerprint, in-flight execution, post-commit durability, and lifecycle reservation together. Applying only one layer can still duplicate provider/tool work or acknowledge the wrong mutation.
+- Markdown can remain safe and responsive without a watcher subsystem when writes use authenticated touched-path journals, physical-vault locking, and a measured 15,000-recognized-file ceiling. Larger vaults remain readable and have a dedicated verified Markdown-to-SQLite migration path.
+- Packaged sql.js durability requires native file and directory synchronization; browser filesystem APIs alone cannot honestly acknowledge power-loss-safe publication.
 
 ## Decision Log with alternatives compared
 
@@ -138,6 +141,18 @@ Rejected: runtime-cookie bootstrap inferred from loopback socket, Host, Origin, 
 Chosen: compile and package without signing credentials, then expose updater/OS credentials only to protected, constrained post-build signer commands. Publication is byte-bound to an immutable Actions candidate and guarded by tag, checksum, attestation, immutable-release, and access-review checks.
 
 Rejected: running package installs, Vite, Cargo build scripts, or tag-controlled repository verifiers while signing or release-write authority is present.
+
+### D10 — Bound Markdown scale and provide verified migration
+
+Chosen: enforce a measured ceiling of 15,000 recognized Markdown files at the lock-scoped journal boundary, keep over-limit vaults readable/exportable, allow true deletions, and provide `junban storage migrate` for verified full-fidelity transfer into uncapped SQLite.
+
+Rejected: a watcher-based invalidation subsystem during the correctness milestone, or calling the partial JSON import path “lossless.” The former adds platform-specific state complexity; the latter omits persisted categories and cannot safely migrate an over-limit vault.
+
+### D11 — Make retry identity end-to-end
+
+Chosen: pair stable request IDs with canonical payload fingerprints, bounded retained outcomes, shared in-flight execution, serialized session admission, and post-commit persistence acknowledgement across AI and direct operations.
+
+Rejected: adapter-only retries or generated identities hidden from callers. Those approaches can duplicate side effects, replay the wrong payload, or permanently consume retry-cache capacity.
 
 ## Outcomes & Retrospective
 
@@ -218,6 +233,8 @@ Milestone 3 preserves the landed Milestone 2 security behavior and owns the oper
 - Add migration backups, corruption diagnostics, restore instructions, and data-integrity tests without touching development data.
 
 Exit: retries, concurrent calls, quit/restart, transport choice, and storage backend choice preserve documented invariants.
+
+Completed evidence: runtime-owned direct persistence with pre-mutation lifecycle reservations and acknowledged native shutdown; side-effect-free server composition and bounded process drain; atomic recurring completion/import/cascade/reorder operations; serialized generation-safe plugin lifecycle; typed application operations and canonical Hono/Vite/direct/MCP error contracts; fingerprinted bounded idempotency for direct and AI mutations; common SQLite/Markdown contracts; live SQLite connection leases and safe restore/migration backups; native-fsynced packaged sql.js publication; canonical physical Markdown locks, collision-proof paths, authenticated touched-file journals, and incremental generation cache; measured 15,000-file Markdown ceiling plus verified full-fidelity Markdown-to-SQLite migration; and exact async plugin command outcomes. Final integrated evidence includes `pnpm check:ci` with 309 files/3,599 tests and four safe skips, coverage, 17 E2E smoke tests, both audits, and production build; full Playwright 199/199 with retries disabled; packaged-runtime persistence; CLI build/migration smoke; Rust check/test/strict Clippy/fmt/audit; and the 15,000-file benchmark at 645.1 ms median with one changed file parsed/hashed. Lead, API, database, architecture, concurrency, and correctness review findings were resolved; the final capacity and database gates were clear.
 
 ### Milestone 4 — Durable native notifications
 

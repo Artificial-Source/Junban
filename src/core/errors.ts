@@ -104,6 +104,33 @@ export function getPersistencePublicationState(error: unknown): PersistencePubli
   return "ambiguous";
 }
 
+export const PUBLISHED_DURABILITY_UNCONFIRMED_ERROR_CODE =
+  "PUBLISHED_DURABILITY_UNCONFIRMED" as const;
+
+/**
+ * A complete migration database was atomically published, but the destination
+ * directory could not be synced. The destination must remain in place; the
+ * retained authenticated migration state is the only safe retry authority.
+ */
+export class PublishedDurabilityUnconfirmedError extends Error {
+  readonly code = PUBLISHED_DURABILITY_UNCONFIRMED_ERROR_CODE;
+  readonly published = true;
+  readonly durabilityConfirmed = false;
+  readonly retryable = true;
+
+  constructor(
+    readonly destination: string,
+    cause: unknown,
+  ) {
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    super(
+      `Migration published ${destination}, but destination-directory durability is unconfirmed: ${detail}. Leave the destination and retained migration state intact, then run "junban storage migrate --destination ${destination} --verify".`,
+      { cause },
+    );
+    this.name = "PublishedDurabilityUnconfirmedError";
+  }
+}
+
 export const POST_COMMIT_DURABILITY_ERROR_CODE = "POST_COMMIT_DURABILITY_FAILED" as const;
 
 /**

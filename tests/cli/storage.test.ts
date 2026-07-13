@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { getStorageStatusReport, reportStorageStatus } from "../../src/cli/commands/storage.js";
-import { MARKDOWN_CAPACITY_MIGRATION_COMMAND } from "../../src/storage/markdown/capacity.js";
+import {
+  MARKDOWN_CAPACITY_MIGRATION_COMMAND,
+  MARKDOWN_CAPACITY_MIGRATION_PROCEDURE,
+} from "../../src/storage/markdown/capacity.js";
 
 describe("storage status command", () => {
   it("reports Markdown count, ceiling, and migration procedure", () => {
@@ -29,7 +32,7 @@ describe("storage status command", () => {
       overLimit: true,
       migration: {
         command: MARKDOWN_CAPACITY_MIGRATION_COMMAND,
-        procedure: expect.arrayContaining([expect.stringMatching(/migrate/i)]),
+        procedure: MARKDOWN_CAPACITY_MIGRATION_PROCEDURE,
       },
     });
   });

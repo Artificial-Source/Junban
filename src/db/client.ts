@@ -10,6 +10,7 @@ import {
   repairPrivateFileSync,
   repairPrivateSqliteSidecarsSync,
 } from "../utils/private-fs.js";
+import { recoverInterruptedNodeRestore } from "./migration-backup.js";
 
 const logger = createLogger("db");
 
@@ -55,6 +56,19 @@ export function getDb(dbPath: string): BetterSQLite3Database<typeof schema> {
   logger.debug("Opening SQLite database", { path: dbPath });
   let nextSqlite: InstanceType<typeof Database> | null = null;
   try {
+    const restoreRecovery = recoverInterruptedNodeRestore(dbKey);
+    if (restoreRecovery !== "none") {
+      logger.warn("Recovered interrupted SQLite restore before opening database", {
+        databasePath: dbKey,
+        outcome: restoreRecovery,
+      });
+      recordDiagnostic(
+        "storage",
+        "Recovered interrupted SQLite restore before opening database",
+        { databasePath: dbKey, outcome: restoreRecovery },
+        "warn",
+      );
+    }
     preparePrivateSqlitePathSync(dbKey);
     nextSqlite = new Database(dbKey);
     if (dbKey !== ":memory:") {

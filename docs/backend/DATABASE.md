@@ -244,8 +244,8 @@ The packaged-runtime characterization uses this sql.js/Drizzle database path. Vi
 ### `migration-backup.ts`
 
 **Path:** `src/db/migration-backup.ts`
-**Purpose:** Creates validated Node SQLite snapshots with `VACUUM INTO`, lists/rotates the three newest migration backups, and validates plus atomically restores an operator-selected backup after all Junban processes are stopped.
-**Key Exports:** `createNodeMigrationBackup`, `listNodeMigrationBackups`, `restoreNodeMigrationBackup`, `nodeMigrationRollbackCommand`
+**Purpose:** Creates validated Node SQLite snapshots with `VACUUM INTO`, lists/rotates the three newest migration backups, and restores only an operator-selected snapshot after all Junban processes are stopped. Restore uses a durable marker: it stages and validates the image, quarantines the main/WAL/SHM set, publishes without live sidecars, syncs state, validates, and clears the marker. Startup completes or rolls back an interrupted marked restore before SQLite opens the target.
+**Key Exports:** `createNodeMigrationBackup`, `listNodeMigrationBackups`, `restoreNodeMigrationBackup`, `recoverInterruptedNodeRestore`, `nodeMigrationRollbackCommand`
 
 ### `migrate-web.ts`
 
@@ -265,11 +265,12 @@ The packaged-runtime characterization uses this sql.js/Drizzle database path. Vi
 ### `persistence.ts`
 
 **Path:** `src/db/persistence.ts`
-**Purpose:** Tauri-specific file persistence for the sql.js database. Loads and saves the database binary to the Tauri AppData directory (`ASF Junban/junban.db`), distinguishes missing first-run files from read/corruption errors, and saves through temp/backup files plus rename to avoid clobbering the last good database on write failure. Before pending migrations, it atomically retains one validated image at `ASF Junban/backups/junban.db.pre-migration.db`. Startup can recover from that retained image after final/tmp/ordinary-backup candidates fail. Startup checks the database file path directly to avoid bare-directory scope failures on packaged desktop builds.
+**Purpose:** Tauri-specific file persistence for the sql.js database. Loads and saves the database binary to the Tauri AppData directory (`ASF Junban/junban.db`), distinguishes missing first-run files from read/corruption errors, and ties temp/ordinary-backup files to the interrupted current save with `junban.db.save-in-progress.json`. Automatic recovery accepts only candidates proven eligible by that generation marker. Before pending migrations it atomically retains one validated image at `ASF Junban/backups/junban.db.pre-migration.db`, but that older snapshot is available only through explicit restore and is never selected for generic corruption. Startup checks the database file path directly to avoid bare-directory scope failures on packaged desktop builds.
 **Key Exports:**
 
 - `loadDbFile(): Promise<Uint8Array | null>`
 - `saveDbFile(data: Uint8Array): Promise<void>`
+- `restoreDbMigrationBackup(): Promise<void>` -- explicit, validated old-snapshot rollback; records a warning diagnostic
 
 **Key Dependencies:** `@tauri-apps/plugin-fs`
 **Used By:** `src/bootstrap-web.ts`
@@ -394,12 +395,13 @@ For Node/server/CLI/MCP SQLite, a pending migration against an existing database
 Stop every Junban process before restore. List and restore with the same explicit database path:
 
 ```bash
-pnpm db:migrate -- --list-backups --db /absolute/path/to/junban.db
-pnpm db:migrate -- --restore /absolute/path/to/backups/junban.db.pre-migration.<timestamp>.db --db /absolute/path/to/junban.db
+pnpm cli -- recovery list --db /absolute/path/to/junban.db
+pnpm cli -- recovery restore /absolute/path/to/backups/junban.db.pre-migration.<timestamp>.db --db /absolute/path/to/junban.db
+# Installed package: junban recovery list|restore ...
 ```
 
-Restore validates integrity/FKs, atomically replaces the database, removes stale WAL/SHM sidecars, and validates the restored image. Never copy a backup over a database while a server, CLI, MCP process, or desktop development backend has it open. Do not edit `__drizzle_migrations` manually.
+Restore validates integrity/FKs, stages a synced image, durably marks the operation, quarantines the main database and WAL/SHM sidecars as a recoverable set, publishes with no live sidecars, syncs and validates the result, then clears quarantine/marker state. `getDb()` resolves a retained marker before opening `better-sqlite3`, so a crash cannot expose the restored main image to stale WAL replay. Never restore while a server, CLI, MCP process, or desktop development backend has the database open. Do not edit `__drizzle_migrations` or a restore marker manually.
 
-Packaged Tauri retains one pre-migration image at `ASF Junban/backups/junban.db.pre-migration.db` below the app's OS-managed AppData root. The startup recovery order is valid final, valid temp, valid ordinary backup, then this retained migration backup. Keep a copy of the whole `ASF Junban` directory before manual intervention.
+Packaged Tauri retains one pre-migration image at `ASF Junban/backups/junban.db.pre-migration.db` below the app's OS-managed AppData root. A valid final image is used normally; automatic recovery then considers only a temp whose SHA-256/size matches the active save-generation marker or the ordinary backup proven by that marker. Unmarked/stale artifacts and retained migration images are preserved but ineligible. If only the migration image remains, startup fails closed and tells the operator to copy the whole `ASF Junban` directory and explicitly restore that selected image (the Node `junban recovery restore` command can target the absolute AppData paths). Explicit browser restore uses `restoreDbMigrationBackup()` and records the intentional old-snapshot rollback in migration diagnostics.
 
 Migration `0011` is additive. Rolling application code back after a successful migration is safe because older code ignores the nullable column/index; removing them is unnecessary and SQLite cannot drop the column safely on older versions without a table rebuild. Do not edit existing task rows to synthesize lineage during rollout.

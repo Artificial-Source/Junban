@@ -28,6 +28,29 @@ vi.mock("../../src/db/client-web.js", () => ({
   createWebDb: (...args: unknown[]) => fsMocks.createWebDb(...args),
 }));
 
+const DB_PATH = "ASF Junban/junban.db";
+const TEMP_PATH = `${DB_PATH}.tmp`;
+const BACKUP_PATH = `${DB_PATH}.bak`;
+const CORRUPT_PATH = `${DB_PATH}.corrupt`;
+const SAVE_MARKER_PATH = `${DB_PATH}.save-in-progress.json`;
+const SAVE_MARKER_TEMP_PATH = `${SAVE_MARKER_PATH}.tmp`;
+const MIGRATION_BACKUP_PATH = "ASF Junban/backups/junban.db.pre-migration.db";
+
+async function markerBytes(data: Uint8Array, hadFinal: boolean): Promise<Uint8Array> {
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", Uint8Array.from(data));
+  const stagedSha256 = Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+  return new TextEncoder().encode(
+    JSON.stringify({ version: 1, stagedSha256, stagedSize: data.byteLength, hadFinal }),
+  );
+}
+
+const tauriPaths = {
+  oldPathBaseDir: "appData",
+  newPathBaseDir: "appData",
+};
+
 describe("Tauri database persistence", () => {
   beforeEach(() => {
     fsMocks.exists.mockReset();
@@ -51,137 +74,157 @@ describe("Tauri database persistence", () => {
 
   it("checks the database file directly instead of probing the bare app data directory", async () => {
     const { loadDbFile } = await import("../../src/db/persistence.js");
-
     fsMocks.exists.mockResolvedValue(false);
 
     await expect(loadDbFile()).resolves.toBeNull();
 
-    expect(fsMocks.exists).toHaveBeenCalledWith("ASF Junban/junban.db", {
-      baseDir: "appData",
-    });
+    expect(fsMocks.exists).toHaveBeenCalledWith(DB_PATH, { baseDir: "appData" });
     expect(fsMocks.exists).not.toHaveBeenCalledWith("ASF Junban", expect.anything());
     expect(fsMocks.readFile).not.toHaveBeenCalled();
   });
 
-  it("recovers a completed tmp write when the final database is missing", async () => {
+  it("recovers a marked current-generation temp when the final database is missing", async () => {
     const { loadDbFile } = await import("../../src/db/persistence.js");
     const data = new Uint8Array([1, 2, 3]);
+    const marker = await markerBytes(data, false);
 
-    fsMocks.exists.mockImplementation(async (pathName: string) => {
-      if (pathName === "ASF Junban/junban.db") return false;
-      if (pathName === "ASF Junban/junban.db.tmp") return true;
-      return false;
-    });
-    fsMocks.readFile.mockResolvedValue(data);
+    fsMocks.exists.mockImplementation(async (pathName: string) =>
+      [TEMP_PATH, SAVE_MARKER_PATH].includes(pathName),
+    );
+    fsMocks.readFile.mockImplementation(async (pathName: string) =>
+      pathName === SAVE_MARKER_PATH ? marker : data,
+    );
 
     await expect(loadDbFile()).resolves.toBe(data);
 
-    expect(fsMocks.rename).toHaveBeenCalledWith(
-      "ASF Junban/junban.db.tmp",
-      "ASF Junban/junban.db",
-      {
-        oldPathBaseDir: "appData",
-        newPathBaseDir: "appData",
-      },
-    );
-    expect(fsMocks.readFile).toHaveBeenCalledWith("ASF Junban/junban.db.tmp", {
-      baseDir: "appData",
-    });
+    expect(fsMocks.rename).toHaveBeenCalledWith(TEMP_PATH, DB_PATH, tauriPaths);
+    expect(fsMocks.remove).toHaveBeenCalledWith(SAVE_MARKER_PATH, { baseDir: "appData" });
   });
 
-  it("recovers the backup when both final and tmp files are missing", async () => {
+  it("recovers a marked ordinary backup when temp publication was interrupted", async () => {
     const { loadDbFile } = await import("../../src/db/persistence.js");
-    const data = new Uint8Array([4, 5, 6]);
+    const staged = new Uint8Array([1, 2, 3]);
+    const backup = new Uint8Array([4, 5, 6]);
+    const marker = await markerBytes(staged, true);
 
-    fsMocks.exists.mockImplementation(async (pathName: string) => {
-      if (pathName === "ASF Junban/junban.db") return false;
-      if (pathName === "ASF Junban/junban.db.tmp") return false;
-      if (pathName === "ASF Junban/junban.db.bak") return true;
-      return false;
-    });
-    fsMocks.readFile.mockResolvedValue(data);
-
-    await expect(loadDbFile()).resolves.toBe(data);
-
-    expect(fsMocks.rename).toHaveBeenCalledWith(
-      "ASF Junban/junban.db.bak",
-      "ASF Junban/junban.db",
-      {
-        oldPathBaseDir: "appData",
-        newPathBaseDir: "appData",
-      },
+    fsMocks.exists.mockImplementation(async (pathName: string) =>
+      [BACKUP_PATH, SAVE_MARKER_PATH].includes(pathName),
     );
+    fsMocks.readFile.mockImplementation(async (pathName: string) =>
+      pathName === SAVE_MARKER_PATH ? marker : backup,
+    );
+
+    await expect(loadDbFile()).resolves.toBe(backup);
+    expect(fsMocks.rename).toHaveBeenCalledWith(BACKUP_PATH, DB_PATH, tauriPaths);
   });
 
-  it("falls back to a valid backup when the final database fails integrity validation", async () => {
+  it("quarantines an invalid final only after finding an eligible marked temp", async () => {
     const { loadDbFile } = await import("../../src/db/persistence.js");
     const corrupt = new Uint8Array([0]);
-    const backup = new Uint8Array([1]);
+    const current = new Uint8Array([7, 8, 9]);
+    const marker = await markerBytes(current, true);
 
-    fsMocks.exists.mockImplementation(async (pathName: string) => {
-      if (pathName === "ASF Junban/junban.db") return true;
-      if (pathName === "ASF Junban/junban.db.tmp") return false;
-      if (pathName === "ASF Junban/junban.db.bak") return true;
-      return false;
-    });
+    fsMocks.exists.mockImplementation(async (pathName: string) =>
+      [DB_PATH, TEMP_PATH, SAVE_MARKER_PATH].includes(pathName),
+    );
     fsMocks.readFile.mockImplementation(async (pathName: string) => {
-      if (pathName === "ASF Junban/junban.db") return corrupt;
-      if (pathName === "ASF Junban/junban.db.bak") return backup;
-      throw new Error(`unexpected read: ${pathName}`);
+      if (pathName === SAVE_MARKER_PATH) return marker;
+      return pathName === DB_PATH ? corrupt : current;
     });
     fsMocks.createWebDb.mockImplementation(async (data: Uint8Array) => {
       if (data === corrupt) throw new Error("integrity_check failed");
       return { sqlite: { close: vi.fn() } };
     });
 
-    await expect(loadDbFile()).resolves.toBe(backup);
-
-    expect(fsMocks.rename).toHaveBeenCalledWith(
-      "ASF Junban/junban.db",
-      "ASF Junban/junban.db.corrupt",
-      {
-        oldPathBaseDir: "appData",
-        newPathBaseDir: "appData",
-      },
-    );
-    expect(fsMocks.rename).toHaveBeenCalledWith(
-      "ASF Junban/junban.db.bak",
-      "ASF Junban/junban.db",
-      {
-        oldPathBaseDir: "appData",
-        newPathBaseDir: "appData",
-      },
-    );
+    await expect(loadDbFile()).resolves.toBe(current);
+    expect(fsMocks.rename).toHaveBeenCalledWith(DB_PATH, CORRUPT_PATH, tauriPaths);
+    expect(fsMocks.rename).toHaveBeenCalledWith(TEMP_PATH, DB_PATH, tauriPaths);
   });
 
-  it("recovers a corrupt final database from the retained migration backup", async () => {
+  it("refuses a stale valid backup without a current-generation marker", async () => {
     const { loadDbFile } = await import("../../src/db/persistence.js");
     const corrupt = new Uint8Array([0]);
-    const migrationBackup = new Uint8Array([9, 8, 7]);
+    const staleBackup = new Uint8Array([1]);
 
     fsMocks.exists.mockImplementation(async (pathName: string) =>
-      ["ASF Junban/junban.db", "ASF Junban/backups/junban.db.pre-migration.db"].includes(pathName),
+      [DB_PATH, BACKUP_PATH].includes(pathName),
     );
     fsMocks.readFile.mockImplementation(async (pathName: string) =>
-      pathName === "ASF Junban/junban.db" ? corrupt : migrationBackup,
+      pathName === DB_PATH ? corrupt : staleBackup,
     );
     fsMocks.createWebDb.mockImplementation(async (data: Uint8Array) => {
       if (data === corrupt) throw new Error("injected corruption");
       return { sqlite: { close: vi.fn() } };
     });
 
-    await expect(loadDbFile()).resolves.toBe(migrationBackup);
-    expect(fsMocks.writeFile).toHaveBeenCalledWith("ASF Junban/junban.db.tmp", migrationBackup, {
+    await expect(loadDbFile()).rejects.toThrow(/No eligible current-generation/i);
+    expect(fsMocks.rename).not.toHaveBeenCalled();
+    expect(fsMocks.remove).not.toHaveBeenCalled();
+  });
+
+  it("preserves all files and fails closed when only a migration snapshot remains", async () => {
+    const { loadDbFile } = await import("../../src/db/persistence.js");
+    fsMocks.exists.mockImplementation(
+      async (pathName: string) => pathName === MIGRATION_BACKUP_PATH,
+    );
+
+    await expect(loadDbFile()).rejects.toThrow(
+      /migration snapshots are never selected automatically.*explicitly restore/i,
+    );
+    expect(fsMocks.readFile).not.toHaveBeenCalledWith(MIGRATION_BACKUP_PATH, expect.anything());
+    expect(fsMocks.rename).not.toHaveBeenCalled();
+    expect(fsMocks.remove).not.toHaveBeenCalled();
+    expect(fsMocks.writeFile).not.toHaveBeenCalled();
+  });
+
+  it("refuses a temp whose bytes do not match the marked save generation", async () => {
+    const { loadDbFile } = await import("../../src/db/persistence.js");
+    const expected = new Uint8Array([1, 2, 3]);
+    const stale = new Uint8Array([3, 2, 1]);
+    const marker = await markerBytes(expected, false);
+    fsMocks.exists.mockImplementation(async (pathName: string) =>
+      [TEMP_PATH, SAVE_MARKER_PATH].includes(pathName),
+    );
+    fsMocks.readFile.mockImplementation(async (pathName: string) =>
+      pathName === SAVE_MARKER_PATH ? marker : stale,
+    );
+
+    await expect(loadDbFile()).rejects.toThrow(/No eligible current-generation/i);
+    expect(fsMocks.rename).not.toHaveBeenCalled();
+  });
+
+  it("rolls back an interrupted save when the prior final is still valid", async () => {
+    const { loadDbFile } = await import("../../src/db/persistence.js");
+    const final = new Uint8Array([4, 5, 6]);
+    const staged = new Uint8Array([7, 8, 9]);
+    const marker = await markerBytes(staged, true);
+    fsMocks.exists.mockImplementation(async (pathName: string) =>
+      [DB_PATH, TEMP_PATH, SAVE_MARKER_PATH].includes(pathName),
+    );
+    fsMocks.readFile.mockImplementation(async (pathName: string) => {
+      if (pathName === SAVE_MARKER_PATH) return marker;
+      return pathName === DB_PATH ? final : staged;
+    });
+
+    await expect(loadDbFile()).resolves.toBe(final);
+    expect(fsMocks.remove).toHaveBeenCalledWith(TEMP_PATH, { baseDir: "appData" });
+    expect(fsMocks.remove).toHaveBeenCalledWith(SAVE_MARKER_PATH, { baseDir: "appData" });
+    expect(fsMocks.rename).not.toHaveBeenCalled();
+  });
+
+  it("restores a migration snapshot only through the explicit API", async () => {
+    const { restoreDbMigrationBackup } = await import("../../src/db/persistence.js");
+    const migrationBackup = new Uint8Array([9, 8, 7]);
+    fsMocks.exists.mockImplementation(
+      async (pathName: string) => pathName === MIGRATION_BACKUP_PATH,
+    );
+    fsMocks.readFile.mockResolvedValue(migrationBackup);
+
+    await expect(restoreDbMigrationBackup()).resolves.toBeUndefined();
+    expect(fsMocks.writeFile).toHaveBeenCalledWith(TEMP_PATH, migrationBackup, {
       baseDir: "appData",
     });
-    expect(fsMocks.rename).toHaveBeenCalledWith(
-      "ASF Junban/junban.db.tmp",
-      "ASF Junban/junban.db",
-      {
-        oldPathBaseDir: "appData",
-        newPathBaseDir: "appData",
-      },
-    );
+    expect(fsMocks.rename).toHaveBeenCalledWith(TEMP_PATH, DB_PATH, tauriPaths);
   });
 
   it("aborts before migration when retaining the browser backup fails", async () => {
@@ -199,61 +242,68 @@ describe("Tauri database persistence", () => {
   it("restores the previous retained migration backup when promotion fails", async () => {
     const { saveDbMigrationBackup } = await import("../../src/db/persistence.js");
     fsMocks.exists.mockImplementation(
-      async (pathName: string) => pathName === "ASF Junban/backups/junban.db.pre-migration.db",
+      async (pathName: string) => pathName === MIGRATION_BACKUP_PATH,
     );
     fsMocks.rename
-      .mockResolvedValueOnce(undefined) // retained -> previous
+      .mockResolvedValueOnce(undefined)
       .mockRejectedValueOnce(new Error("injected migration-backup promotion failure"))
-      .mockResolvedValueOnce(undefined); // previous -> retained
+      .mockResolvedValueOnce(undefined);
 
     await expect(saveDbMigrationBackup(new Uint8Array([1, 2, 3]))).rejects.toThrow(
       /migrations were not started/i,
     );
     expect(fsMocks.rename).toHaveBeenNthCalledWith(
       3,
-      "ASF Junban/backups/junban.db.pre-migration.db.previous",
-      "ASF Junban/backups/junban.db.pre-migration.db",
-      {
-        oldPathBaseDir: "appData",
-        newPathBaseDir: "appData",
-      },
+      `${MIGRATION_BACKUP_PATH}.previous`,
+      MIGRATION_BACKUP_PATH,
+      tauriPaths,
+    );
+  });
+
+  it("does not move the live database when stale-backup cleanup fails", async () => {
+    const { saveDbFile } = await import("../../src/db/persistence.js");
+    fsMocks.exists.mockImplementation(async (pathName: string) => {
+      if (pathName === SAVE_MARKER_PATH) return false;
+      return pathName === BACKUP_PATH || pathName === DB_PATH;
+    });
+    fsMocks.remove.mockImplementation(async (pathName: string) => {
+      if (pathName === BACKUP_PATH) throw new Error("injected backup cleanup failure");
+    });
+
+    await expect(saveDbFile(new Uint8Array([1, 2, 3]))).rejects.toThrow(
+      /stale sql\.js backup.*live database was left in place/i,
+    );
+    expect(fsMocks.rename).not.toHaveBeenCalledWith(DB_PATH, BACKUP_PATH, tauriPaths);
+    expect(fsMocks.writeFile).not.toHaveBeenCalledWith(
+      SAVE_MARKER_TEMP_PATH,
+      expect.anything(),
+      expect.anything(),
     );
   });
 
   it("restores the backup when temp promotion fails", async () => {
     const { saveDbFile } = await import("../../src/db/persistence.js");
     const promotionError = new Error("rename interrupted");
-
-    fsMocks.exists.mockResolvedValue(true);
-    fsMocks.rename
-      .mockResolvedValueOnce(undefined) // final -> backup
-      .mockRejectedValueOnce(promotionError) // temp -> final
-      .mockResolvedValueOnce(undefined); // backup -> final rollback
+    fsMocks.exists.mockImplementation(async (pathName: string) => {
+      if (pathName === SAVE_MARKER_PATH || pathName === BACKUP_PATH) return false;
+      return pathName === DB_PATH;
+    });
+    fsMocks.rename.mockImplementation(async (source: string, destination: string) => {
+      if (source === TEMP_PATH && destination === DB_PATH) throw promotionError;
+    });
 
     await expect(saveDbFile(new Uint8Array([7, 8, 9]))).rejects.toThrow("rename interrupted");
 
-    expect(fsMocks.writeFile).toHaveBeenCalledWith(
-      "ASF Junban/junban.db.tmp",
-      new Uint8Array([7, 8, 9]),
-      { baseDir: "appData" },
-    );
-    expect(fsMocks.rename).toHaveBeenNthCalledWith(
-      3,
-      "ASF Junban/junban.db.bak",
-      "ASF Junban/junban.db",
-      {
-        oldPathBaseDir: "appData",
-        newPathBaseDir: "appData",
-      },
-    );
+    expect(fsMocks.writeFile).toHaveBeenCalledWith(TEMP_PATH, new Uint8Array([7, 8, 9]), {
+      baseDir: "appData",
+    });
+    expect(fsMocks.rename).toHaveBeenCalledWith(DB_PATH, BACKUP_PATH, tauriPaths);
+    expect(fsMocks.rename).toHaveBeenCalledWith(BACKUP_PATH, DB_PATH, tauriPaths);
   });
 
   it("refuses to silently replace an unreadable persisted database", async () => {
     const { loadDbFile } = await import("../../src/db/persistence.js");
-
-    fsMocks.exists.mockImplementation(
-      async (pathName: string) => pathName === "ASF Junban/junban.db",
-    );
+    fsMocks.exists.mockImplementation(async (pathName: string) => pathName === DB_PATH);
     fsMocks.readFile.mockRejectedValue(new Error("permission denied"));
 
     await expect(loadDbFile()).rejects.toThrow(/refusing to start with an empty replacement/);

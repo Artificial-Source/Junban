@@ -66,10 +66,9 @@ export class PluginSettingsManager {
     queries: IStorage,
   ): void {
     logger.debug("Saving plugin setting", { pluginId, settingId });
-    const stored = this.cache.get(pluginId) ?? {};
-    stored[settingId] = value;
-    this.cache.set(pluginId, stored);
-    this.persist(pluginId, queries);
+    const candidate = { ...(this.cache.get(pluginId) ?? {}), [settingId]: value };
+    this.persist(pluginId, candidate, queries);
+    this.cache.set(pluginId, candidate);
   }
 
   /**
@@ -124,10 +123,12 @@ export class PluginSettingsManager {
 
   private deleteValue(pluginId: string, settingId: string, queries: IStorage): void {
     const stored = this.cache.get(pluginId);
-    if (stored) {
-      delete stored[settingId];
-      this.persist(pluginId, queries);
-    }
+    if (!stored) return;
+
+    const candidate = { ...stored };
+    delete candidate[settingId];
+    this.persist(pluginId, candidate, queries);
+    this.cache.set(pluginId, candidate);
   }
 
   /** Get all setting keys for a plugin. */
@@ -147,13 +148,17 @@ export class PluginSettingsManager {
 
   /** Clear persisted and cached values for the authenticated test-reset path. */
   reset(pluginId: string): void {
-    this.cache.set(pluginId, {});
-    this.persist(pluginId);
+    const candidate = {};
+    this.persist(pluginId, candidate, this.queries);
+    this.cache.set(pluginId, candidate);
   }
 
-  private persist(pluginId: string, queries: IStorage = this.queries): void {
-    const stored = this.cache.get(pluginId) ?? {};
-    queries.savePluginSettings(pluginId, JSON.stringify(stored));
+  private persist(
+    pluginId: string,
+    candidate: Record<string, unknown>,
+    queries: IStorage,
+  ): void {
+    queries.savePluginSettings(pluginId, JSON.stringify(candidate));
   }
 
   private assertSettingValue(

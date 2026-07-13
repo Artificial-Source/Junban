@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
+import { createApplicationLifecycle } from "../../src/application-lifecycle.js";
 import { PluginSettingsManager } from "../../src/plugins/settings.js";
 import type { SettingDefinition } from "../../src/plugins/types.js";
+import { createMutationTrackedStorage } from "../../src/storage/mutation-tracked.js";
 import { createTestServices } from "../integration/helpers.js";
 
 const DEFINITIONS: SettingDefinition[] = [
@@ -12,6 +14,25 @@ const DEFINITIONS: SettingDefinition[] = [
 function createManager() {
   const { storage } = createTestServices();
   return new PluginSettingsManager(storage);
+}
+
+function createLifecycleTrackedManager() {
+  const { storage: backend } = createTestServices();
+  const lifecycle = createApplicationLifecycle({
+    write: async () => undefined,
+    debounceMs: 60_000,
+    tauri: false,
+  });
+  const storage = createMutationTrackedStorage(backend, lifecycle);
+  const cleanupStorage = createMutationTrackedStorage(backend, {
+    reserveMutation: lifecycle.cleanupMutations.reserveMutation,
+  });
+
+  return {
+    backend,
+    lifecycle,
+    manager: new PluginSettingsManager(storage, cleanupStorage),
+  };
 }
 
 describe("PluginSettingsManager", () => {
@@ -105,5 +126,100 @@ describe("PluginSettingsManager", () => {
     await expect(manager.setSetting("test-plugin", "mode", "invalid", defs)).rejects.toThrow(
       'Invalid value for setting "test-plugin/mode": must be one of auto, manual.',
     );
+  });
+
+  it("does not leak a quiesce-rejected inactive-plugin setting through unload or reactivation writes", async () => {
+    const { backend, lifecycle, manager } = createLifecycleTrackedManager();
+    const pluginId = "inactive-plugin";
+    backend.savePluginSettings(pluginId, JSON.stringify({ greeting: "persisted" }));
+    await manager.load(pluginId);
+    const priorCache = manager.getAll(pluginId);
+    const priorStorage = backend.loadPluginSettings(pluginId)?.settings;
+
+    lifecycle.quiesce();
+    await expect(
+      manager.setSetting(pluginId, "workMinutes", 55, DEFINITIONS),
+    ).rejects.toThrow("cannot accept mutations");
+    expect(manager.getAll(pluginId)).toBe(priorCache);
+    expect(manager.getAll(pluginId)).toEqual({ greeting: "persisted" });
+    expect(backend.loadPluginSettings(pluginId)?.settings).toBe(priorStorage);
+
+    await manager.setSettingForCleanup(pluginId, "enabled", false, DEFINITIONS);
+    expect(manager.getAll(pluginId)).toEqual({ greeting: "persisted", enabled: false });
+    expect(JSON.parse(backend.loadPluginSettings(pluginId)!.settings)).toEqual({
+      greeting: "persisted",
+      enabled: false,
+    });
+
+    lifecycle.resume();
+    await manager.setStorageValue(pluginId, "reactivated", true);
+    expect(JSON.parse(backend.loadPluginSettings(pluginId)!.settings)).toEqual({
+      greeting: "persisted",
+      enabled: false,
+      reactivated: true,
+    });
+    await lifecycle.dispose();
+  });
+
+  it("does not leak a quiesce-rejected delete through a later cleanup delete", async () => {
+    const { backend, lifecycle, manager } = createLifecycleTrackedManager();
+    const pluginId = "cleanup-delete-plugin";
+    backend.savePluginSettings(
+      pluginId,
+      JSON.stringify({ workMinutes: 30, greeting: "remove during unload" }),
+    );
+    await manager.load(pluginId);
+    const priorCache = manager.getAll(pluginId);
+    const priorStorage = backend.loadPluginSettings(pluginId)?.settings;
+
+    lifecycle.quiesce();
+    await expect(manager.delete(pluginId, "workMinutes")).rejects.toThrow(
+      "cannot accept mutations",
+    );
+    expect(manager.getAll(pluginId)).toBe(priorCache);
+    expect(backend.loadPluginSettings(pluginId)?.settings).toBe(priorStorage);
+
+    await manager.deleteForCleanup(pluginId, "greeting");
+    expect(manager.getAll(pluginId)).toEqual({ workMinutes: 30 });
+    expect(JSON.parse(backend.loadPluginSettings(pluginId)!.settings)).toEqual({
+      workMinutes: 30,
+    });
+    await lifecycle.dispose();
+  });
+
+  it("retains cache and storage when unload-reserved set or delete is rejected", async () => {
+    const { storage: backend } = createTestServices();
+    let rejectCleanup = true;
+    const cleanupStorage = createMutationTrackedStorage(backend, {
+      reserveMutation: () => {
+        if (rejectCleanup) throw new Error("cleanup reservation rejected");
+        return { markDirty: () => undefined };
+      },
+    });
+    const manager = new PluginSettingsManager(backend, cleanupStorage);
+    const pluginId = "cleanup-failure-plugin";
+    backend.savePluginSettings(pluginId, JSON.stringify({ keep: true, remove: true }));
+    await manager.load(pluginId);
+    const priorCache = manager.getAll(pluginId);
+    const priorStorage = backend.loadPluginSettings(pluginId)?.settings;
+
+    await expect(
+      manager.setStorageValueForCleanup(pluginId, "rejected", true),
+    ).rejects.toThrow("cleanup reservation rejected");
+    await expect(manager.deleteForCleanup(pluginId, "keep")).rejects.toThrow(
+      "cleanup reservation rejected",
+    );
+    expect(manager.getAll(pluginId)).toBe(priorCache);
+    expect(manager.getAll(pluginId)).toEqual({ keep: true, remove: true });
+    expect(backend.loadPluginSettings(pluginId)?.settings).toBe(priorStorage);
+
+    rejectCleanup = false;
+    await manager.setStorageValueForCleanup(pluginId, "accepted", true);
+    expect(manager.getAll(pluginId)).toEqual({ keep: true, remove: true, accepted: true });
+    expect(JSON.parse(backend.loadPluginSettings(pluginId)!.settings)).toEqual({
+      keep: true,
+      remove: true,
+      accepted: true,
+    });
   });
 });

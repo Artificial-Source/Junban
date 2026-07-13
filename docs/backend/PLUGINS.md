@@ -243,7 +243,10 @@ Responsibilities:
 
 This manager supports both plugin settings UX and plugin key-value storage behavior.
 
-Implementation note: settings writes and storage writes use separate manager entry points so manifest validation cannot be bypassed accidentally.
+Implementation notes:
+
+- settings writes and storage writes use separate manager entry points so manifest validation cannot be bypassed accidentally
+- every write/delete builds a candidate snapshot, persists it through the normal or unload-reserved storage capability, and only then replaces the in-memory cache; rejected writes leave both cache and persisted settings unchanged
 
 Frontend direct-services mode mirrors these rules and now fails explicitly for unsupported plugin-management actions instead of silently no-oping.
 

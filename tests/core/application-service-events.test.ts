@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import type { EventName } from "../../src/core/event-bus.js";
+import { AppSettingsService } from "../../src/core/app-settings.js";
+import { EventBus, type EventName } from "../../src/core/event-bus.js";
+import { PostCommitDurabilityError } from "../../src/core/errors.js";
+import { TaskCommentService } from "../../src/core/task-comments.js";
 import { createTestServices } from "../integration/helpers.js";
 
 describe("application service event commit boundary", () => {
@@ -26,7 +29,7 @@ describe("application service event commit boundary", () => {
       services.eventBus.on(event, () => eventStates.push({ event, transactionOpen }));
     }
 
-    services.appSettingsService.setForClient("font_size", "17");
+    await services.appSettingsService.setForClient("font_size", "17");
     const task = await services.taskService.create({ title: "Comment target" });
     await services.taskCommentService.create(task.id, { content: "Committed comment" });
     const memory = services.aiMemoryService.create({ content: "Committed memory" });
@@ -51,7 +54,7 @@ describe("application service event commit boundary", () => {
     expect(eventStates.every((state) => !state.transactionOpen)).toBe(true);
   });
 
-  it("emits no success invalidation when persistence rolls back", () => {
+  it("emits no success invalidation when persistence rolls back", async () => {
     const services = createTestServices();
     const settingListener = vi.fn();
     const memoryListener = vi.fn();
@@ -61,7 +64,7 @@ describe("application service event commit boundary", () => {
     vi.spyOn(services.storage, "setAppSetting").mockImplementation(() => {
       throw new Error("setting write failed");
     });
-    expect(() => services.appSettingsService.setForClient("font_size", "19")).toThrow(
+    await expect(services.appSettingsService.setForClient("font_size", "19")).rejects.toThrow(
       "setting write failed",
     );
     expect(settingListener).not.toHaveBeenCalled();
@@ -75,5 +78,106 @@ describe("application service event commit boundary", () => {
     expect(memoryListener).not.toHaveBeenCalled();
     expect(services.appSettingsService.getForClient("font_size")).toBeNull();
     expect(services.aiMemoryService.list()).toEqual([]);
+  });
+
+  it("retains a committed setting across disk failure and retries only durability", async () => {
+    const services = createTestServices();
+    const eventBus = new EventBus();
+    const order: string[] = [];
+    const originalSet = services.storage.setAppSetting.bind(services.storage);
+    const setSetting = vi
+      .spyOn(services.storage, "setAppSetting")
+      .mockImplementation((key, value) => {
+        order.push("write");
+        originalSet(key, value);
+      });
+    const postCommit = vi
+      .fn<() => Promise<void>>()
+      .mockImplementationOnce(async () => {
+        order.push("flush-failed");
+        throw new Error("ENOSPC");
+      })
+      .mockImplementationOnce(async () => {
+        order.push("flush-succeeded");
+      });
+    eventBus.on("setting:change", () => order.push("event"));
+    const service = new AppSettingsService(services.storage, {
+      postCommit,
+      eventPublisher: eventBus,
+    });
+
+    const durabilityError = await service
+      .setForClient("font_size", "20")
+      .catch((error: unknown) => error);
+    expect(durabilityError).toMatchObject({
+      name: "PostCommitDurabilityError",
+      committed: true,
+      retryable: true,
+    });
+    expect(durabilityError).toBeInstanceOf(PostCommitDurabilityError);
+    expect(service.getForClient("font_size")).toBe("20");
+    expect(setSetting).toHaveBeenCalledTimes(1);
+    expect(order).toEqual(["write", "flush-failed"]);
+
+    await expect(service.setForClient("font_size", "20")).resolves.toEqual({
+      key: "font_size",
+      value: "20",
+    });
+    expect(setSetting).toHaveBeenCalledTimes(1);
+    expect(postCommit).toHaveBeenCalledTimes(2);
+    expect(order).toEqual(["write", "flush-failed", "flush-succeeded", "event"]);
+
+    await (durabilityError as PostCommitDurabilityError).retryDurability?.();
+    expect(setSetting).toHaveBeenCalledTimes(1);
+    expect(postCommit).toHaveBeenCalledTimes(2);
+  });
+
+  it("replays one committed comment result after disk failure without inserting twice", async () => {
+    const services = createTestServices();
+    const task = await services.taskService.create({ title: "Durability target" });
+    const eventBus = new EventBus();
+    const order: string[] = [];
+    const originalInsert = services.storage.insertTaskComment.bind(services.storage);
+    const insertComment = vi
+      .spyOn(services.storage, "insertTaskComment")
+      .mockImplementation((comment) => {
+        order.push("write");
+        originalInsert(comment);
+      });
+    const postCommit = vi
+      .fn<() => Promise<void>>()
+      .mockImplementationOnce(async () => {
+        order.push("flush-failed");
+        throw new Error("AppData write failed");
+      })
+      .mockImplementationOnce(async () => {
+        order.push("flush-succeeded");
+      });
+    const event = vi.fn(() => order.push("event"));
+    eventBus.on("comment:change", event);
+    const service = new TaskCommentService(services.storage, services.taskService, {
+      postCommit,
+      eventPublisher: eventBus,
+    });
+
+    await expect(service.create(task.id, { content: "Keep me once" })).rejects.toMatchObject({
+      committed: true,
+      retryable: true,
+    });
+    const [committed] = service.list(task.id);
+    expect(committed.content).toBe("Keep me once");
+    expect(insertComment).toHaveBeenCalledTimes(1);
+    expect(event).not.toHaveBeenCalled();
+
+    const retried = await service.create(task.id, { content: "Keep me once" });
+    expect(retried).toEqual(committed);
+    expect(service.list(task.id)).toEqual([committed]);
+    expect(insertComment).toHaveBeenCalledTimes(1);
+    expect(event).toHaveBeenCalledWith({
+      operation: "create",
+      commentId: committed.id,
+      taskId: task.id,
+    });
+    expect(order).toEqual(["write", "flush-failed", "flush-succeeded", "event"]);
   });
 });

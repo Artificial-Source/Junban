@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 vi.mock("lucide-react", () => {
   const icon = (name: string) => (props: any) => <svg data-testid={`${name}-icon`} {...props} />;
@@ -199,6 +199,22 @@ describe("TaskDetailPanel", () => {
     fireEvent.click(screen.getByTitle("More options"));
     fireEvent.click(screen.getByText("Delete task"));
     expect(onDelete).toHaveBeenCalledWith("t1");
+  });
+
+  it("keeps comment input and shows the failure until an awaited save succeeds", async () => {
+    const onAddComment = vi.fn().mockRejectedValue(new Error("Disk save is pending"));
+    render(
+      <TaskDetailPanel {...defaultProps} comments={[]} activity={[]} onAddComment={onAddComment} />,
+    );
+
+    const input = screen.getByPlaceholderText("Add a comment...");
+    fireEvent.change(input, { target: { value: "Keep this text" } });
+    fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent("Disk save is pending"),
+    );
+    expect(input).toHaveValue("Keep this text");
   });
 
   it("renders SubtaskSection and MetadataSidebar", () => {

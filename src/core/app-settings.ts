@@ -1,5 +1,9 @@
-import type { EventBus } from "./event-bus.js";
 import { ValidationError } from "./errors.js";
+import {
+  PostCommitMutationCoordinator,
+  postCommitEvent,
+  type PostCommitMutationOptions,
+} from "./post-commit.js";
 import {
   isWritableSettingKey,
   listSettingsForClient,
@@ -20,6 +24,8 @@ export interface AppSettingWriteOutcome {
  * redaction boundary so every transport exposes the same privacy behavior.
  */
 export class AppSettingsService {
+  private readonly commits: PostCommitMutationCoordinator;
+
   constructor(
     private readonly storage: Pick<
       IStorage,
@@ -29,8 +35,10 @@ export class AppSettingsService {
       | "deleteAppSetting"
       | "runInTransaction"
     >,
-    private readonly eventBus?: EventBus,
-  ) {}
+    private readonly mutationOptions: PostCommitMutationOptions = {},
+  ) {
+    this.commits = new PostCommitMutationCoordinator(mutationOptions);
+  }
 
   listForClient(): Record<string, string> {
     return listSettingsForClient(this.storage.listAllAppSettings());
@@ -40,7 +48,7 @@ export class AppSettingsService {
     return readSettingForClient(key, this.storage.getAppSetting(key)?.value);
   }
 
-  setForClient(key: string, input: unknown): AppSettingWriteOutcome {
+  async setForClient(key: string, input: unknown): Promise<AppSettingWriteOutcome> {
     if (!isWritableSettingKey(key)) {
       throw new ValidationError(`Setting key "${key}" is not allowed`);
     }
@@ -52,12 +60,15 @@ export class AppSettingsService {
       throw new ValidationError("value must be a string");
     }
 
-    const outcome = this.storage.runInTransaction(() => {
-      this.storage.setAppSetting(key, value);
-      return { key, value };
-    });
-    this.eventBus?.emit("setting:change", { key });
-    return outcome;
+    return this.commits.execute(
+      `setting:set:${JSON.stringify([key, value])}`,
+      () =>
+        this.storage.runInTransaction(() => {
+          this.storage.setAppSetting(key, value);
+          return { key, value };
+        }),
+      () => postCommitEvent("setting:change", { key }),
+    );
   }
 
   /** Trusted writers use this for dedicated, separately authorized contracts. */
@@ -67,7 +78,7 @@ export class AppSettingsService {
       this.storage.setAppSetting(key, value);
       return { key, value };
     });
-    this.eventBus?.emit("setting:change", { key });
+    this.mutationOptions.eventPublisher?.emit("setting:change", { key });
     return outcome;
   }
 
@@ -77,7 +88,9 @@ export class AppSettingsService {
       key,
       changed: this.storage.deleteAppSetting(key).changes > 0,
     }));
-    if (outcome.changed) this.eventBus?.emit("setting:change", { key });
+    if (outcome.changed) {
+      this.mutationOptions.eventPublisher?.emit("setting:change", { key });
+    }
     return outcome;
   }
 

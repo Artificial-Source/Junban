@@ -31,8 +31,10 @@ export function createTestServices() {
   const projectService = new ProjectService(storage);
   const eventBus = new EventBus();
   const taskService = new TaskService(storage, tagService, eventBus);
-  const appSettingsService = new AppSettingsService(storage, eventBus);
-  const taskCommentService = new TaskCommentService(storage, taskService, eventBus);
+  const appSettingsService = new AppSettingsService(storage, { eventPublisher: eventBus });
+  const taskCommentService = new TaskCommentService(storage, taskService, {
+    eventPublisher: eventBus,
+  });
   const aiMemoryService = new AiMemoryService(storage, eventBus);
   const chatSessionService = new ChatSessionService(storage, eventBus);
 

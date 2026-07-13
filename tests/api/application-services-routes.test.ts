@@ -2,7 +2,11 @@ import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import { commentRoutes } from "../../src/api/comments.js";
 import { settingsRoutes } from "../../src/api/settings.js";
-import { ValidationError } from "../../src/core/errors.js";
+import {
+  POST_COMMIT_DURABILITY_ERROR_CODE,
+  PostCommitDurabilityError,
+  ValidationError,
+} from "../../src/core/errors.js";
 
 function makeApp() {
   const appSettingsService = {
@@ -71,5 +75,35 @@ describe("Hono application-service adapters", () => {
     await expect(setting.json()).resolves.toEqual({ error: "value must be a string" });
     expect(comment.status).toBe(400);
     await expect(comment.json()).resolves.toEqual({ error: "Validation failed" });
+  });
+
+  it("awaits committed durability failures and returns a retryable 503 envelope", async () => {
+    const { app, appSettingsService, taskCommentService } = makeApp();
+    appSettingsService.setForClient.mockImplementationOnce(() =>
+      Promise.reject(new PostCommitDurabilityError(new Error("disk full"))),
+    );
+    taskCommentService.update.mockImplementationOnce(() =>
+      Promise.reject(new PostCommitDurabilityError(new Error("disk full"))),
+    );
+
+    for (const response of [
+      await app.request("http://localhost/settings/font_size", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ value: "18" }),
+      }),
+      await app.request("http://localhost/comments/comment-1", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content: "edited" }),
+      }),
+    ]) {
+      expect(response.status).toBe(503);
+      await expect(response.json()).resolves.toMatchObject({
+        code: POST_COMMIT_DURABILITY_ERROR_CODE,
+        committed: true,
+        retryable: true,
+      });
+    }
   });
 });

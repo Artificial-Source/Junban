@@ -87,9 +87,10 @@
   - `onDeleteSubtask?: (id) => void`
   - `onUpdateSubtask?: (id, input) => void`
   - `onReorderSubtasks?: (ids) => void`
-- **Key Dependencies:** `SubtaskSection.tsx`, `TaskMetadataSidebar.tsx`, `MarkdownMessage.tsx`, `lucide-react`
+  - `onAddComment?, onUpdateComment?, onDeleteComment?` -- awaited comment mutation callbacks
+- **Key Dependencies:** `SubtaskSection.tsx`, `TaskMetadataSidebar.tsx`, `MarkdownMessage.tsx`, `TaskCommentsActivity.tsx`, `lucide-react`
 - **Used By:** `App.tsx` (rendered as overlay when a task is selected)
-- **Notes:** Title is inline-editable. Description toggles between Markdown preview (using `MarkdownMessage`) and edit mode (textarea) — click preview or pencil icon to edit, blur to save. Arrow key navigation between tasks in the list. Focus is trapped in the dialog while open. Closes on Escape. Mobile-responsive -- stacks columns vertically on small screens.
+- **Notes:** Title is inline-editable. Description toggles between Markdown preview (using `MarkdownMessage`) and edit mode (textarea) — click preview or pencil icon to edit, blur to save. Comment create/edit state clears only after its awaited service mutation succeeds; failures remain visible in a local `role="alert"` so the user can retry without retyping. Arrow key navigation between tasks in the list. Focus is trapped in the dialog while open. Closes on Escape. Mobile-responsive -- stacks columns vertically on small screens.
 
 ---
 

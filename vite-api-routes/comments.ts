@@ -1,4 +1,9 @@
-import { NotFoundError, ValidationError } from "../src/core/errors.js";
+import {
+  NotFoundError,
+  PostCommitDurabilityError,
+  ValidationError,
+  postCommitDurabilityErrorBody,
+} from "../src/core/errors.js";
 import type { RouteRegistrar } from "./types.js";
 import { getBodyParseErrorStatus, parseBody } from "./types.js";
 
@@ -37,9 +42,17 @@ export const registerCommentRoutes: RouteRegistrar = (server, getServices) => {
               ? 404
               : err instanceof ValidationError
                 ? 400
-                : (getBodyParseErrorStatus(err) ?? 500);
+                : err instanceof PostCommitDurabilityError
+                  ? 503
+                  : (getBodyParseErrorStatus(err) ?? 500);
           res.setHeader("Content-Type", "application/json");
-          res.end(JSON.stringify({ error: message }));
+          res.end(
+            JSON.stringify(
+              err instanceof PostCommitDurabilityError
+                ? postCommitDurabilityErrorBody(err)
+                : { error: message },
+            ),
+          );
         }
         return;
       }
@@ -73,29 +86,45 @@ export const registerCommentRoutes: RouteRegistrar = (server, getServices) => {
 
       if (req.method === "PATCH") {
         try {
-          svc.taskCommentService.update(commentId, await parseBody(req));
+          await svc.taskCommentService.update(commentId, await parseBody(req));
           res.setHeader("Content-Type", "application/json");
           res.end(JSON.stringify({ ok: true }));
         } catch (err: unknown) {
           const message = err instanceof Error ? err.message : "Internal server error";
           res.statusCode =
-            err instanceof ValidationError ? 400 : (getBodyParseErrorStatus(err) ?? 500);
+            err instanceof ValidationError
+              ? 400
+              : err instanceof PostCommitDurabilityError
+                ? 503
+                : (getBodyParseErrorStatus(err) ?? 500);
           res.setHeader("Content-Type", "application/json");
-          res.end(JSON.stringify({ error: message }));
+          res.end(
+            JSON.stringify(
+              err instanceof PostCommitDurabilityError
+                ? postCommitDurabilityErrorBody(err)
+                : { error: message },
+            ),
+          );
         }
         return;
       }
 
       if (req.method === "DELETE") {
         try {
-          svc.taskCommentService.delete(commentId);
+          await svc.taskCommentService.delete(commentId);
           res.statusCode = 204;
           res.end();
         } catch (err: unknown) {
           const message = err instanceof Error ? err.message : "Internal server error";
-          res.statusCode = 500;
+          res.statusCode = err instanceof PostCommitDurabilityError ? 503 : 500;
           res.setHeader("Content-Type", "application/json");
-          res.end(JSON.stringify({ error: message }));
+          res.end(
+            JSON.stringify(
+              err instanceof PostCommitDurabilityError
+                ? postCommitDurabilityErrorBody(err)
+                : { error: message },
+            ),
+          );
         }
         return;
       }

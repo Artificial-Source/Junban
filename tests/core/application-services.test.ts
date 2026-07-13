@@ -17,23 +17,23 @@ function insertChatMessage(
 }
 
 describe("application service contracts", () => {
-  it("keeps raw client settings validation and redaction in one service", () => {
+  it("keeps raw client settings validation and redaction in one service", async () => {
     const services = createTestServices();
-    services.appSettingsService.setForClient("font_size", "18");
+    await services.appSettingsService.setForClient("font_size", "18");
     services.appSettingsService.setRaw("ai_api_key", "secret");
 
     expect(services.appSettingsService.getForClient("font_size")).toBe("18");
     expect(services.appSettingsService.getForClient("ai_api_key")).toBe("[REDACTED]");
     expect(services.appSettingsService.listForClient()).toEqual({ font_size: "18" });
-    expect(() => services.appSettingsService.setForClient("ai_api_key", "exposed")).toThrow(
+    await expect(services.appSettingsService.setForClient("ai_api_key", "exposed")).rejects.toThrow(
       'Setting key "ai_api_key" is not allowed',
     );
-    expect(() => services.appSettingsService.setForClient("font_size", 18)).toThrow(
+    await expect(services.appSettingsService.setForClient("font_size", 18)).rejects.toThrow(
       "value must be a string",
     );
-    expect(() => services.appSettingsService.setForClient("font_size", { value: 18 })).toThrow(
-      "value must be a string",
-    );
+    await expect(
+      services.appSettingsService.setForClient("font_size", { value: 18 }),
+    ).rejects.toThrow("value must be a string");
   });
 
   it("owns comment validation, task existence, and canonical mutation outcomes", async () => {
@@ -48,18 +48,22 @@ describe("application service contracts", () => {
     const task = await services.taskService.create({ title: "Comment target" });
     const comment = await services.taskCommentService.create(task.id, { content: "first" });
     expect(services.taskCommentService.list(task.id)).toEqual([comment]);
-    expect(services.taskCommentService.update(comment.id, { content: "edited" })).toEqual({
+    await expect(
+      services.taskCommentService.update(comment.id, { content: "edited" }),
+    ).resolves.toEqual({
       commentId: comment.id,
       changed: true,
     });
-    expect(services.taskCommentService.update("missing", { content: "edited" }).changed).toBe(
-      false,
-    );
-    expect(services.taskCommentService.delete(comment.id)).toEqual({
+    await expect(
+      services.taskCommentService.update("missing", { content: "edited" }),
+    ).resolves.toMatchObject({ changed: false });
+    await expect(services.taskCommentService.delete(comment.id)).resolves.toEqual({
       commentId: comment.id,
       changed: true,
     });
-    expect(services.taskCommentService.delete(comment.id).changed).toBe(false);
+    await expect(services.taskCommentService.delete(comment.id)).resolves.toMatchObject({
+      changed: false,
+    });
   });
 
   it("owns AI memory validation and atomic bulk deletion", () => {

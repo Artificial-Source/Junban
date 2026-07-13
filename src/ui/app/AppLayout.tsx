@@ -105,9 +105,9 @@ interface AppLayoutProps {
   handleCloseDetail: () => void;
   handleIndent: (taskId: string) => void;
   handleOutdent: (taskId: string) => void;
-  handleAddComment: (taskId: string, content: string) => void;
-  handleUpdateComment: (commentId: string, content: string) => void;
-  handleDeleteComment: (commentId: string) => void;
+  handleAddComment: (taskId: string, content: string) => Promise<void>;
+  handleUpdateComment: (commentId: string, content: string) => Promise<void>;
+  handleDeleteComment: (commentId: string) => Promise<void>;
   addTaskTrigger: number;
   handleOpenSettingsTab: (tab: SettingsTab) => void;
   setSearchOpen: (open: boolean) => void;

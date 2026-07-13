@@ -101,8 +101,10 @@ export function bootstrap(env: Env = loadEnv()): AppServices {
   const templateService = new TemplateService(storage, taskService);
   const sectionService = new SectionService(storage, eventBus);
   const statsService = new StatsService(storage);
-  const appSettingsService = new AppSettingsService(storage, eventBus);
-  const taskCommentService = new TaskCommentService(storage, taskService, eventBus);
+  const appSettingsService = new AppSettingsService(storage, { eventPublisher: eventBus });
+  const taskCommentService = new TaskCommentService(storage, taskService, {
+    eventPublisher: eventBus,
+  });
   const aiMemoryService = new AiMemoryService(storage, eventBus);
   const chatSessionService = new ChatSessionService(storage, eventBus);
 

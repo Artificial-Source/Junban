@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 vi.mock("lucide-react", () => {
   const icon = (name: string) => (props: any) => <svg data-testid={`${name}-icon`} {...props} />;
@@ -62,6 +62,16 @@ vi.mock("../../../src/ui/components/ConfirmDialog.js", () => ({
 
 import { TaskDetailPanel } from "../../../src/ui/components/TaskDetailPanel.js";
 import type { Task } from "../../../src/core/types.js";
+
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
 
 function makeTask(overrides: Partial<Task> = {}): Task {
   return {
@@ -201,8 +211,29 @@ describe("TaskDetailPanel", () => {
     expect(onDelete).toHaveBeenCalledWith("t1");
   });
 
-  it("keeps comment input and shows the failure until an awaited save succeeds", async () => {
-    const onAddComment = vi.fn().mockRejectedValue(new Error("Disk save is pending"));
+  it("clears a submitted comment immediately without clearing a newer draft on success", async () => {
+    const firstSave = deferred<void>();
+    const onAddComment = vi.fn().mockReturnValue(firstSave.promise);
+    render(
+      <TaskDetailPanel {...defaultProps} comments={[]} activity={[]} onAddComment={onAddComment} />,
+    );
+
+    const input = screen.getByPlaceholderText("Add a comment...");
+    fireEvent.change(input, { target: { value: "First comment" } });
+    fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+
+    expect(onAddComment).toHaveBeenCalledWith("t1", "First comment");
+    expect(input).toHaveValue("");
+
+    fireEvent.change(input, { target: { value: "Second draft" } });
+    await act(async () => firstSave.resolve());
+
+    expect(input).toHaveValue("Second draft");
+  });
+
+  it("restores a failed submitted comment when there is no newer draft", async () => {
+    const save = deferred<void>();
+    const onAddComment = vi.fn().mockReturnValue(save.promise);
     render(
       <TaskDetailPanel {...defaultProps} comments={[]} activity={[]} onAddComment={onAddComment} />,
     );
@@ -210,11 +241,51 @@ describe("TaskDetailPanel", () => {
     const input = screen.getByPlaceholderText("Add a comment...");
     fireEvent.change(input, { target: { value: "Keep this text" } });
     fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+    expect(input).toHaveValue("");
 
-    await waitFor(() =>
-      expect(screen.getByRole("alert")).toHaveTextContent("Disk save is pending"),
-    );
+    save.reject(new Error("Disk save failed"));
+
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Disk save failed"));
     expect(input).toHaveValue("Keep this text");
+  });
+
+  it("does not restore a failed comment over a newer draft", async () => {
+    const save = deferred<void>();
+    const onAddComment = vi.fn().mockReturnValue(save.promise);
+    render(
+      <TaskDetailPanel {...defaultProps} comments={[]} activity={[]} onAddComment={onAddComment} />,
+    );
+
+    const input = screen.getByPlaceholderText("Add a comment...");
+    fireEvent.change(input, { target: { value: "Failed comment" } });
+    fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+    fireEvent.change(input, { target: { value: "Newer draft" } });
+
+    save.reject(new Error("Disk save failed"));
+
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Disk save failed"));
+    expect(input).toHaveValue("Newer draft");
+  });
+
+  it("submits a draft once when Enter and click happen in the same render", async () => {
+    const save = deferred<void>();
+    const onAddComment = vi.fn().mockReturnValue(save.promise);
+    render(
+      <TaskDetailPanel {...defaultProps} comments={[]} activity={[]} onAddComment={onAddComment} />,
+    );
+
+    const input = screen.getByPlaceholderText("Add a comment...");
+    const button = screen.getByRole("button", { name: "Comment" });
+    fireEvent.change(input, { target: { value: "Only once" } });
+
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }));
+      button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+    expect(onAddComment).toHaveBeenCalledTimes(1);
+    expect(onAddComment).toHaveBeenCalledWith("t1", "Only once");
+    await act(async () => save.resolve());
   });
 
   it("renders SubtaskSection and MetadataSidebar", () => {

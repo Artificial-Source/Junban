@@ -66,20 +66,21 @@ test.describe("Task Relations (V2-15)", () => {
     ).not.toBeVisible();
   });
 
-  test("cycle prevention returns 400", async ({ page }) => {
+  test("cycle prevention returns 409 conflict", async ({ page }) => {
     const taskA = await createTaskViaApi(page, "Cycle A");
     const taskB = await createTaskViaApi(page, "Cycle B");
 
     // Create A blocks B
     await addRelationViaApi(page, taskA.id, taskB.id);
 
-    // Attempt B blocks A — should fail with 400
+    // Attempt B blocks A — cycles are canonical conflicts.
     const response = await page.request.post(`/api/tasks/${taskB.id}/relations`, {
       data: { relatedTaskId: taskA.id, type: "blocks" },
     });
 
-    expect(response.status()).toBe(400);
+    expect(response.status()).toBe(409);
     const body = await response.json();
     expect(body.error).toContain("cycle");
+    expect(body.code).toBe("CONFLICT");
   });
 });

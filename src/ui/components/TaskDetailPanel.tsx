@@ -69,6 +69,7 @@ export function TaskDetailPanel({
   // Comments & activity tab state
   const [activeTab, setActiveTab] = useState<"comments" | "activity">("comments");
   const [newComment, setNewComment] = useState("");
+  const newCommentRef = useRef("");
   const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
   const [editingCommentContent, setEditingCommentContent] = useState("");
   const [commentError, setCommentError] = useState<string | null>(null);
@@ -89,6 +90,7 @@ export function TaskDetailPanel({
     setEditingSubtaskId(null);
     setEditingSubtaskTitle("");
     setFocusedSubtaskIdx(-1);
+    newCommentRef.current = "";
     setNewComment("");
     setEditingCommentId(null);
     setEditingCommentContent("");
@@ -157,16 +159,36 @@ export function TaskDetailPanel({
   }, []);
 
   // Comment handlers
+  const handleNewCommentChange = useCallback((value: string) => {
+    newCommentRef.current = value;
+    setNewComment(value);
+  }, []);
+
   const handleSubmitComment = useCallback(() => {
-    const trimmed = newComment.trim();
+    const submittedDraft = newCommentRef.current;
+    const trimmed = submittedDraft.trim();
     if (!trimmed || !onAddComment) return;
+
+    // Clear the captured draft before starting the async save. The ref makes a second
+    // Enter/click in the same render a no-op and tracks any newer draft while this save settles.
+    newCommentRef.current = "";
+    setNewComment("");
     setCommentError(null);
-    void onAddComment(task.id, trimmed)
-      .then(() => setNewComment(""))
-      .catch((error: unknown) => {
-        setCommentError(error instanceof Error ? error.message : "The comment could not be saved.");
-      });
-  }, [newComment, onAddComment, task.id]);
+
+    const handleFailure = (error: unknown) => {
+      setCommentError(error instanceof Error ? error.message : "The comment could not be saved.");
+      if (newCommentRef.current === "") {
+        newCommentRef.current = submittedDraft;
+        setNewComment(submittedDraft);
+      }
+    };
+
+    try {
+      void onAddComment(task.id, trimmed).catch(handleFailure);
+    } catch (error: unknown) {
+      handleFailure(error);
+    }
+  }, [onAddComment, task.id]);
 
   const handleSaveCommentEdit = useCallback(
     (commentId: string) => {
@@ -293,7 +315,7 @@ export function TaskDetailPanel({
                 comments={comments}
                 activity={activity}
                 newComment={newComment}
-                setNewComment={setNewComment}
+                setNewComment={handleNewCommentChange}
                 editingCommentId={editingCommentId}
                 setEditingCommentId={setEditingCommentId}
                 editingCommentContent={editingCommentContent}

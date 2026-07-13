@@ -155,6 +155,56 @@ describe("vite AI routes", () => {
     expect(svc.storage.setAppSetting).not.toHaveBeenCalled();
   });
 
+  it("serializes provider capabilities with explicit transport defaults", async () => {
+    const { request, svc } = createHarness();
+    svc.aiProviderRegistry.getAll.mockReturnValue([
+      {
+        pluginId: "provider-plugin",
+        plugin: {
+          name: "provider:custom",
+          displayName: "Custom Provider",
+          needsApiKey: true,
+          defaultModel: "custom-model",
+          defaultBaseUrl: "https://ai.example/v1",
+        },
+      },
+    ]);
+
+    const response = await request("GET", "/api/ai/providers");
+
+    expect(response).toEqual({
+      status: 200,
+      json: [
+        {
+          name: "provider:custom",
+          displayName: "Custom Provider",
+          needsApiKey: true,
+          optionalApiKey: false,
+          supportsOAuth: false,
+          defaultModel: "custom-model",
+          defaultBaseUrl: "https://ai.example/v1",
+          showBaseUrl: false,
+          pluginId: "provider-plugin",
+        },
+      ],
+    });
+  });
+
+  it("rejects unsafe model-load base URLs before invoking provider adapters", async () => {
+    const { request } = createHarness();
+
+    const response = await request("POST", "/api/ai/providers/lmstudio/models/load", {
+      model: "local-model",
+      baseUrl: "http://169.254.169.254/latest/meta-data",
+    });
+
+    expect(response).toEqual({
+      status: 400,
+      json: { error: "Invalid baseUrl", code: "VALIDATION_ERROR" },
+    });
+    expect(modelDiscoveryMocks.loadLMStudioModel).not.toHaveBeenCalled();
+  });
+
   it("matches AI routes by parsed pathname when a query is present", async () => {
     const { request, svc } = createHarness();
 

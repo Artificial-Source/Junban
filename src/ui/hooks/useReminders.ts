@@ -48,6 +48,7 @@ export interface ReminderTask {
 
 interface UseRemindersOptions {
   settings: ReminderDeliverySettings;
+  /** Resolves after queue submission succeeds, never after the user's later toast action. */
   onToast: (task: ReminderTask) => void | Promise<void>;
   /** Resolves only after playback was accepted; rejects when playback fails. */
   onSound: () => void | Promise<void>;

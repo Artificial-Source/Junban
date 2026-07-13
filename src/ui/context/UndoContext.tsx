@@ -16,6 +16,8 @@ export interface ToastInfo {
   actionLabel?: string;
   onAction?: () => void | Promise<void>;
   returnFocusTarget?: HTMLElement | null;
+  /** Present only for a redo action bound to one exact undo stack entry. */
+  undoToken?: number;
 }
 
 interface UndoContextValue {
@@ -25,11 +27,12 @@ interface UndoContextValue {
   canUndo: boolean;
   canRedo: boolean;
   toast: ToastInfo | null;
-  dismissToast: () => void;
+  dismissToast: (id: string) => void;
+  /** Enqueues synchronously and returns the stable ID after React accepts the queue update. */
   showToast: (
     message: string,
     action?: { label: string; onClick: () => void | Promise<void> },
-  ) => void;
+  ) => string;
 }
 
 const UndoContext = createContext<UndoContextValue | null>(null);
@@ -41,61 +44,90 @@ export function UndoProvider({ children }: { children: ReactNode }) {
   const [toastQueue, setToastQueue] = useState<ToastInfo[]>([]);
   const nextToastId = useRef(0);
 
-  // Subscribe to undo manager changes
+  // Subscribe to undo manager changes and discard any redo toast whose exact entry is no longer valid.
   useEffect(() => {
     return undoManager.subscribe(() => {
       setCanUndo(undoManager.canUndo());
       setCanRedo(undoManager.canRedo());
+      const currentRedoToken = undoManager.peekRedo()?.token;
+      setToastQueue((current) =>
+        current.filter(
+          (queuedToast) =>
+            queuedToast.undoToken === undefined || queuedToast.undoToken === currentRedoToken,
+        ),
+      );
     });
   }, [undoManager]);
 
   const enqueueToast = useCallback(
-    (message: string, action?: { label: string; onClick: () => void | Promise<void> }) => {
+    (
+      message: string,
+      action?: { label: string; onClick: () => void | Promise<void> },
+      undoToken?: number,
+    ): string => {
       const id = `toast-${++nextToastId.current}`;
       const activeElement = document.activeElement;
       const returnFocusTarget =
         activeElement instanceof HTMLElement && activeElement !== document.body
           ? activeElement
           : null;
-      setToastQueue((current) => [
-        ...current,
-        {
-          id,
-          message,
-          actionLabel: action?.label,
-          onAction: action?.onClick,
-          returnFocusTarget,
-        },
-      ]);
+      const nextToast: ToastInfo = {
+        id,
+        message,
+        actionLabel: action?.label,
+        onAction: action?.onClick,
+        returnFocusTarget,
+        undoToken,
+      };
+      setToastQueue((current) => {
+        if (undoToken === undefined) return [...current, nextToast];
+
+        const firstUndoIndex = current.findIndex(
+          (queuedToast) => queuedToast.undoToken !== undefined,
+        );
+        if (firstUndoIndex === -1) return [...current, nextToast];
+
+        return current.flatMap((queuedToast, index) => {
+          if (queuedToast.undoToken === undefined) return [queuedToast];
+          return index === firstUndoIndex ? [nextToast] : [];
+        });
+      });
+      return id;
     },
     [],
   );
 
-  const dismissToast = useCallback(() => {
-    setToastQueue((current) => current.slice(1));
+  const dismissToast = useCallback((id: string) => {
+    setToastQueue((current) => current.filter((queuedToast) => queuedToast.id !== id));
   }, []);
 
   const showToast = useCallback(
-    (message: string, action?: { label: string; onClick: () => void | Promise<void> }) => {
-      enqueueToast(message, action);
-    },
+    (message: string, action?: { label: string; onClick: () => void | Promise<void> }) =>
+      enqueueToast(message, action),
     [enqueueToast],
   );
 
   const undo = useCallback(async () => {
-    const action = await undoManager.undo();
-    if (action) {
-      enqueueToast(`Undone: ${action.description}`, {
-        label: "Redo",
-        onClick: () => undoManager.redo().then(() => undefined),
-      });
+    const entry = await undoManager.undoWithToken();
+    if (entry && undoManager.peekRedo()?.token === entry.token) {
+      enqueueToast(
+        `Undone: ${entry.action.description}`,
+        {
+          label: "Redo",
+          onClick: async () => {
+            const redoneEntry = await undoManager.redoWithToken(entry.token);
+            if (redoneEntry) enqueueToast(`Redone: ${redoneEntry.action.description}`);
+          },
+        },
+        entry.token,
+      );
     }
   }, [enqueueToast, undoManager]);
 
   const redo = useCallback(async () => {
-    const action = await undoManager.redo();
-    if (action) {
-      enqueueToast(`Redone: ${action.description}`);
+    const entry = await undoManager.redoWithToken();
+    if (entry) {
+      enqueueToast(`Redone: ${entry.action.description}`);
     }
   }, [enqueueToast, undoManager]);
 

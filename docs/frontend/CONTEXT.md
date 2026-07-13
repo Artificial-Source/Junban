@@ -179,17 +179,18 @@ This nesting order still matters because inner providers can depend on outer one
   - `canUndo: boolean`
   - `canRedo: boolean`
   - `toast: ToastInfo | null` -- head of the FIFO toast queue
-  - `dismissToast: () => void` -- dismiss the current toast and reveal the next queued item
-  - `showToast: (message: string, action?: { label: string; onClick: () => void | Promise<void> }) => void` -- enqueue a custom toast notification
+  - `dismissToast: (id: string) => void` -- remove only that stable toast identity
+  - `showToast: (message: string, action?: { label: string; onClick: () => void | Promise<void> }) => string` -- synchronously submit a custom toast queue update and return its stable ID
 - **ToastInfo Interface:**
   - `id: string` -- stable queue/render identity
   - `message: string` -- text displayed in the toast
   - `actionLabel?: string` -- optional action button label (e.g., "Redo")
   - `onAction?: () => void | Promise<void>` -- callback for the action button
   - `returnFocusTarget?: HTMLElement | null` -- connected element focused when the toast was queued
+  - `undoToken?: number` -- exact redo-stack entry identity for an undo action toast
 - **Key Dependencies:** `UndoManager` from `core/undo.js`
 - **Used By:** `App.tsx` (renders Toast from undo context), `useTaskHandlers.ts` (pushes undo entries for task completion/deletion)
-- **Notes:** The `UndoManager` is created once via `useState` initializer. The context subscribes to `undoManager.subscribe()` to reactively update `canUndo`/`canRedo` state. Toasts use functional FIFO enqueueing, so batched reminder fallbacks, undo feedback, nudges, and ordinary feedback cannot overwrite one another. When undo is triggered, its queued toast includes a "Redo" action. The context value is memoized with `useMemo`.
+- **Notes:** The `UndoManager` is created once via `useState` initializer. The context subscribes to `undoManager.subscribe()` to reactively update `canUndo`/`canRedo` state and invalidate undo toasts whose exact redo token is no longer stack-top. A newer undo replaces the stale undo-action kind while ordinary/reminder toasts retain FIFO order. All dismissal paths filter by stable ID, so a manually dismissed async action cannot later remove its successor. `showToast` acknowledges queue submission only; a reminder's channel delivery never waits for the user to activate **View**. The context value is memoized with `useMemo`.
 
 ---
 

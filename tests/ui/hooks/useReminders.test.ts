@@ -450,6 +450,27 @@ describe("useReminders durable owner worker", () => {
     );
   });
 
+  it("acknowledges toast delivery after enqueue acceptance without a user-action dependency", async () => {
+    state.claim.mockResolvedValueOnce([occurrence()]);
+    const enqueueAcceptance = deferred<void>();
+    const onToast = vi.fn(() => enqueueAcceptance.promise);
+    renderWorker({ system: false, toast: true, sound: false }, { onToast });
+    await flush();
+
+    expect(onToast).toHaveBeenCalledTimes(1);
+    expect(state.delivered).not.toHaveBeenCalled();
+
+    enqueueAcceptance.resolve();
+    await flush();
+
+    expect(state.delivered).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.any(String),
+      "toast",
+      expect.any(String),
+    );
+  });
+
   it("acknowledges a successful toast even when sound playback rejects", async () => {
     state.claim.mockResolvedValueOnce([occurrence()]);
     const onSound = vi.fn().mockRejectedValue(new Error("AudioContext blocked"));

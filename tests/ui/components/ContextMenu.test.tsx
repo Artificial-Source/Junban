@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { ContextMenu, type ContextMenuItem } from "../../../src/ui/components/ContextMenu.js";
 
 const baseItems: ContextMenuItem[] = [
@@ -10,6 +11,24 @@ const baseItems: ContextMenuItem[] = [
 
 function renderMenu(items = baseItems, onClose = vi.fn()) {
   return render(<ContextMenu items={items} position={{ x: 100, y: 200 }} onClose={onClose} />);
+}
+
+function DismissibleMenu({
+  returnFocusTarget,
+  items = baseItems,
+}: {
+  returnFocusTarget: HTMLElement;
+  items?: ContextMenuItem[];
+}) {
+  const [open, setOpen] = useState(true);
+  return open ? (
+    <ContextMenu
+      items={items}
+      position={{ x: 100, y: 200 }}
+      returnFocusTarget={returnFocusTarget}
+      onClose={() => setOpen(false)}
+    />
+  ) : null;
 }
 
 describe("ContextMenu", () => {
@@ -56,6 +75,51 @@ describe("ContextMenu", () => {
     renderMenu(baseItems, onClose);
     fireEvent.mouseDown(document);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["Escape", "outside click", "scroll"] as const)(
+    "restores the captured task-row focus after %s close",
+    async (closeMethod) => {
+      const taskRow = document.createElement("button");
+      taskRow.textContent = "Task row";
+      document.body.append(taskRow);
+      taskRow.focus();
+      render(<DismissibleMenu returnFocusTarget={taskRow} />);
+      expect(screen.getByRole("menuitem", { name: "Edit" })).toHaveFocus();
+
+      if (closeMethod === "Escape") fireEvent.keyDown(document, { key: "Escape" });
+      else if (closeMethod === "outside click") fireEvent.mouseDown(document.body);
+      else fireEvent.scroll(document);
+
+      expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+      await waitFor(() => expect(taskRow).toHaveFocus());
+      taskRow.remove();
+    },
+  );
+
+  it("does not reclaim focus when an intentional destination takes ownership", async () => {
+    const taskRow = document.createElement("button");
+    const datePicker = document.createElement("button");
+    taskRow.textContent = "Task row";
+    datePicker.textContent = "Date picker";
+    document.body.append(taskRow, datePicker);
+    taskRow.focus();
+    const items: ContextMenuItem[] = [
+      {
+        id: "custom-date",
+        label: "Custom date",
+        focusDestination: true,
+        onClick: () => datePicker.focus(),
+      },
+    ];
+    render(<DismissibleMenu returnFocusTarget={taskRow} items={items} />);
+
+    fireEvent.click(screen.getByRole("menuitem", { name: "Custom date" }));
+
+    await waitFor(() => expect(datePicker).toHaveFocus());
+    expect(taskRow).not.toHaveFocus();
+    taskRow.remove();
+    datePicker.remove();
   });
 
   it("navigates with ArrowDown keyboard", () => {

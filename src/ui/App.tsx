@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useCallback } from "react";
+import { useEffect, useMemo, useCallback, useRef } from "react";
 import { useRouting } from "./hooks/useRouting.js";
 import { useTaskHandlers } from "./hooks/useTaskHandlers.js";
 import { useMultiSelect } from "./hooks/useMultiSelect.js";
@@ -19,7 +19,7 @@ import { useAppState } from "./app/useAppState.js";
 import { useAppHandlers } from "./app/useAppHandlers.js";
 import { AppLayout } from "./app/AppLayout.js";
 import { AppModals } from "./app/AppModals.js";
-import { activateReminderTask } from "./app/reminder-navigation.js";
+import { createReminderTaskAction } from "./app/reminder-navigation.js";
 import { beginNamedPerfSpan, endNamedPerfSpan, markPerf } from "../utils/perf.js";
 import { playSound as playSoundRaw } from "../utils/sounds.js";
 
@@ -208,13 +208,23 @@ function AppContent() {
   });
 
   // ── Reminders ──
+  const currentViewRef = useRef(currentView);
+  useEffect(() => {
+    currentViewRef.current = currentView;
+  }, [currentView]);
   const handleReminderToast = useCallback(
-    (task: { id: string; title: string }) =>
+    (task: { id: string; title: string }) => {
       showToast(`Reminder: ${task.title}`, {
         label: "View",
-        onClick: () => activateReminderTask(currentView, task.id, handleNavigate, handleSelectTask),
-      }),
-    [currentView, handleNavigate, handleSelectTask, showToast],
+        onClick: createReminderTaskAction(
+          () => currentViewRef.current,
+          task.id,
+          handleNavigate,
+          handleSelectTask,
+        ),
+      });
+    },
+    [handleNavigate, handleSelectTask, showToast],
   );
   const handleReminderFeedback = useCallback((message: string) => showToast(message), [showToast]);
   const reminderVolume = Number.parseInt(reminderSettings?.sound_volume ?? "0", 10);

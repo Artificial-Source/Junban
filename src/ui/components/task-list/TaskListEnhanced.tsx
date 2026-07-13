@@ -66,7 +66,11 @@ const SortableTaskItem = React.memo(function SortableTaskItem({
   expanded?: boolean;
   onToggleExpand?: (id: string) => void;
   onUpdateDueDate?: (taskId: string, dueDate: string | null) => void;
-  onContextMenu?: (taskId: string, position: { x: number; y: number }) => void;
+  onContextMenu?: (
+    taskId: string,
+    position: { x: number; y: number },
+    returnFocusTarget: HTMLElement,
+  ) => void;
   isBlocked?: boolean;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition } = useSortable({ id: task.id });
@@ -122,7 +126,11 @@ function VirtualizedTaskRows({
     event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
   ) => void;
   onUpdateDueDate?: (taskId: string, dueDate: string | null) => void;
-  onContextMenu?: (taskId: string, position: { x: number; y: number }) => void;
+  onContextMenu?: (
+    taskId: string,
+    position: { x: number; y: number },
+    returnFocusTarget: HTMLElement,
+  ) => void;
   onAddSubtask?: (parentId: string, title: string) => void;
 }) {
   // eslint-disable-next-line react-hooks/incompatible-library -- TanStack Virtual exposes imperative methods by design.

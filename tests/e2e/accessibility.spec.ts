@@ -120,16 +120,6 @@ const SELECT_CLASS =
 const SETTINGS_MILESTONE_5_FINDINGS: KnownAccessibilityFinding[] = [
   {
     findingId: "A11Y-001",
-    ruleId: "button-name",
-    fingerprint: {
-      target: [".w-9"],
-      html: '<button class="relative inline-flex h-5 w-9 items-center rounded-full transition-colors bg-accent "><span class="inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform translate-x-4.5"></span></button>',
-    },
-    rationale:
-      "The existing Essentials toggle has no programmatic name/state; Settings control remediation belongs to Milestone 5.",
-  },
-  {
-    findingId: "A11Y-001",
     ruleId: "select-name",
     fingerprint: {
       target: [
@@ -274,8 +264,11 @@ test.describe("critical workflow accessibility", () => {
 
     const trigger = page.getByRole("button", { name: "Set reminder" });
     await trigger.click();
+    const taskDetails = page.getByRole("dialog", { name: "Task details" });
     const picker = page.getByRole("dialog", { name: "Choose date and time" });
     await expect(picker).toBeVisible();
+    await expect(picker).toHaveAttribute("aria-modal", "true");
+    await expect(taskDetails.locator('[data-testid="date-picker"]')).toBeVisible();
     await expect(picker.getByRole("group", { name: "Date", exact: true })).toBeVisible();
     await expect(picker.getByLabel("Time")).toBeVisible();
     await expect(picker.getByText(/^Time zone:/)).toBeVisible();

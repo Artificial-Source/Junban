@@ -97,7 +97,11 @@ interface AppLayoutProps {
   handleReorder: (orderedIds: string[]) => void;
   handleAddSubtask: (parentId: string, title: string) => void;
   handleUpdateDueDate: (id: string, date: string | null) => void;
-  handleContextMenu: (taskId: string, position: { x: number; y: number }) => void;
+  handleContextMenu: (
+    taskId: string,
+    position: { x: number; y: number },
+    returnFocusTarget: HTMLElement,
+  ) => void;
   handleCreateSection: (name: string) => void;
   handleUpdateSection: (id: string, data: { name?: string; isCollapsed?: boolean }) => void;
   handleDeleteSection: (id: string) => void;
@@ -191,7 +195,7 @@ export function AppLayout({
 
   useEffect(() => {
     mainRef.current?.focus({ preventScroll: true });
-  }, [currentView, selectedProjectId, selectedPluginViewId, selectedFilterId]);
+  }, [currentView, selectedProjectId, selectedRouteTaskId, selectedPluginViewId, selectedFilterId]);
 
   return (
     <div className="flex flex-col h-screen bg-surface text-on-surface pb-[--height-bottom-nav] md:pb-0">

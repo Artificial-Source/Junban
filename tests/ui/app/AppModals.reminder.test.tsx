@@ -81,6 +81,7 @@ function props(
       taskId: "task-1",
       mode: "reminder",
       position: { x: 10, y: 10 },
+      returnFocusTarget: document.createElement("button"),
     },
     setCustomDatePicker: vi.fn(),
     handleUpdateTask: vi.fn(),
@@ -108,6 +109,48 @@ describe("AppModals custom reminder editor", () => {
       remindAt: "2026-08-12T14:30:00.000Z",
     });
     expect(componentProps.setCustomDatePicker).toHaveBeenCalledWith(null);
+  });
+
+  it("uses explicit local midnight metadata for an untimed custom due date", () => {
+    const localMidnight = new Date(2026, 7, 12, 0, 0, 0, 0).toISOString();
+    const componentProps = props({
+      tasks: [task({ dueDate: localMidnight, dueTime: false })],
+      customDatePicker: {
+        taskId: "task-1",
+        mode: "dueDate",
+        position: { x: 10, y: 10 },
+        returnFocusTarget: document.createElement("button"),
+      },
+    });
+    render(<AppModals {...componentProps} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+
+    expect(componentProps.handleUpdateTask).toHaveBeenCalledWith("task-1", {
+      dueDate: localMidnight,
+      dueTime: false,
+    });
+  });
+
+  it("uses explicit non-midnight metadata for a timed custom due date", () => {
+    const localMorning = new Date(2026, 7, 12, 9, 30, 0, 0).toISOString();
+    const componentProps = props({
+      tasks: [task({ dueDate: localMorning, dueTime: true })],
+      customDatePicker: {
+        taskId: "task-1",
+        mode: "dueDate",
+        position: { x: 10, y: 10 },
+        returnFocusTarget: document.createElement("button"),
+      },
+    });
+    render(<AppModals {...componentProps} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+
+    expect(componentProps.handleUpdateTask).toHaveBeenCalledWith("task-1", {
+      dueDate: localMorning,
+      dueTime: true,
+    });
   });
 
   it("Cancel closes the custom editor without changing the task", () => {

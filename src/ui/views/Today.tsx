@@ -47,7 +47,11 @@ interface TodayProps {
   onReorder?: (orderedIds: string[]) => void;
   onAddSubtask?: (parentId: string, title: string) => void;
   onUpdateDueDate?: (taskId: string, dueDate: string | null) => void;
-  onContextMenu?: (taskId: string, position: { x: number; y: number }) => void;
+  onContextMenu?: (
+    taskId: string,
+    position: { x: number; y: number },
+    returnFocusTarget: HTMLElement,
+  ) => void;
   autoFocusTrigger?: number;
 }
 

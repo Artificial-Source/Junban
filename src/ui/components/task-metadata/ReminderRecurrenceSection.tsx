@@ -15,6 +15,7 @@ export function ReminderRecurrenceSection({ task, onUpdate }: ReminderRecurrence
   const { settings } = useGeneralSettings();
   const currentRemindAt = task.remindAt ?? null;
   const [showRemindAtPicker, setShowRemindAtPicker] = useState(false);
+  const [reminderPortalTarget, setReminderPortalTarget] = useState<HTMLElement | null>(null);
   const [showRecurrencePicker, setShowRecurrencePicker] = useState(false);
   const reminderBtnRef = useRef<HTMLButtonElement>(null);
 
@@ -43,7 +44,12 @@ export function ReminderRecurrenceSection({ task, onUpdate }: ReminderRecurrence
         </label>
         <button
           ref={reminderBtnRef}
-          onClick={() => setShowRemindAtPicker((prev) => !prev)}
+          onClick={(event) => {
+            setReminderPortalTarget(
+              event.currentTarget.closest<HTMLElement>('[role="dialog"][aria-modal="true"]'),
+            );
+            setShowRemindAtPicker((prev) => !prev);
+          }}
           aria-label={currentRemindAt ? "Edit reminder" : "Set reminder"}
           aria-haspopup="dialog"
           aria-expanded={showRemindAtPicker}
@@ -86,6 +92,7 @@ export function ReminderRecurrenceSection({ task, onUpdate }: ReminderRecurrence
             showTime={true}
             onClose={() => setShowRemindAtPicker(false)}
             triggerRef={reminderBtnRef}
+            portalTarget={reminderPortalTarget}
           />
         )}
       </div>

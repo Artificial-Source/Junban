@@ -12,6 +12,7 @@ interface DateFieldsProps {
 export function DateFields({ task, onUpdate, showDeadline }: DateFieldsProps) {
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [showDeadlinePicker, setShowDeadlinePicker] = useState(false);
+  const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
   const dueDateBtnRef = useRef<HTMLButtonElement>(null);
   const deadlineBtnRef = useRef<HTMLButtonElement>(null);
 
@@ -44,7 +45,12 @@ export function DateFields({ task, onUpdate, showDeadline }: DateFieldsProps) {
         </label>
         <button
           ref={dueDateBtnRef}
-          onClick={() => setShowDatePicker((prev) => !prev)}
+          onClick={(event) => {
+            setPortalTarget(
+              event.currentTarget.closest<HTMLElement>('[role="dialog"][aria-modal="true"]'),
+            );
+            setShowDatePicker((prev) => !prev);
+          }}
           className="w-full rounded-xl px-2 py-2 text-left text-sm text-on-surface transition-colors hover:bg-surface-tertiary"
         >
           {task.dueDate ? (
@@ -71,6 +77,7 @@ export function DateFields({ task, onUpdate, showDeadline }: DateFieldsProps) {
             onChange={handleDueDateChange}
             onClose={() => setShowDatePicker(false)}
             triggerRef={dueDateBtnRef}
+            portalTarget={portalTarget}
           />
         )}
       </div>
@@ -83,7 +90,12 @@ export function DateFields({ task, onUpdate, showDeadline }: DateFieldsProps) {
           </label>
           <button
             ref={deadlineBtnRef}
-            onClick={() => setShowDeadlinePicker((prev) => !prev)}
+            onClick={(event) => {
+              setPortalTarget(
+                event.currentTarget.closest<HTMLElement>('[role="dialog"][aria-modal="true"]'),
+              );
+              setShowDeadlinePicker((prev) => !prev);
+            }}
             className="w-full rounded-xl px-2 py-2 text-left text-sm text-on-surface transition-colors hover:bg-surface-tertiary"
           >
             {task.deadline ? (
@@ -112,6 +124,7 @@ export function DateFields({ task, onUpdate, showDeadline }: DateFieldsProps) {
               onChange={handleDeadlineChange}
               onClose={() => setShowDeadlinePicker(false)}
               triggerRef={deadlineBtnRef}
+              portalTarget={portalTarget}
             />
           )}
         </div>

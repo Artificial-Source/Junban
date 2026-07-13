@@ -20,11 +20,11 @@ Current critical surfaces are:
 - the task-detail reminder date/time dialog at a 320px-wide, short viewport
 - the desktop Settings > Essentials path
 
-The tests also protect the skip link/main-landmark relationship and route focus. Focus trapping, restoration, names, and modal semantics for existing accessible dialogs remain covered by focused component tests such as `ConfirmDialog` and `TaskDetailPanel`.
+The tests also protect the skip link/main-landmark relationship and route focus, including navigation between two full task routes. Focus trapping, restoration, names, and modal semantics for existing accessible dialogs remain covered by focused component tests such as `ConfirmDialog`, `TaskDetailPanel`, and `DatePicker`. Toast component tests cover persistent actionable alerts, queued action/dismiss behavior, and safe focus return.
 
-The reminder date/time picker uses a labeled non-modal dialog, moves focus into the calendar, restores trigger focus when it closes, and labels month navigation, calendar days, time, timezone, and repeated-time offset choices. Its Apply/Cancel row remains available in a scrollable, viewport-clamped surface at 320px and mobile-landscape heights. A nonexistent daylight-saving wall time is announced as an error and disables Apply; an ambiguous repeated time exposes explicit Earlier/Later choices with deterministic UTC-offset labels. Component tests cover these semantics and discard behavior for Cancel, Escape, and outside click.
+The reminder date/time picker is a labeled modal dialog with a focus trap. It moves focus into the calendar, restores trigger focus after Escape, Apply, or Cancel, and labels month navigation, calendar days, time, timezone, and repeated-time offset choices. When Task Details owns the picker, its portal remains inside that owning `aria-modal` subtree; a context-menu picker instead receives the task row as an explicit return target. Its Apply/Cancel row remains available in a scrollable, viewport-clamped surface at 320px and mobile-landscape heights. A nonexistent daylight-saving wall time is announced as an error and disables Apply; an ambiguous repeated time exposes explicit Earlier/Later choices with deterministic UTC-offset labels. Component tests cover these semantics, focus trapping/restoration, and discard behavior for Cancel, Escape, and outside click.
 
-Reminder timestamps have **absolute-instant semantics**: Junban stores one canonical UTC ISO instant and converts that instant to the host's current local date, time, and offset whenever the editor opens. Changing the operating-system timezone therefore changes the displayed wall time but not the scheduled instant. The UTC offset is only chosen explicitly when a local wall time occurs twice during a daylight-saving transition.
+Reminder timestamps have **absolute-instant semantics**: Junban stores one canonical UTC ISO instant and converts that instant to the host's current local date, time, and offset whenever the editor opens. Changing the operating-system timezone therefore changes the displayed wall time but not the scheduled instant. The UTC offset is only chosen explicitly when a local wall time occurs twice during a daylight-saving transition. Custom due-date Apply results also carry their selected local wall-time fields, so local midnight remains untimed in non-UTC zones and non-midnight selections remain timed without inferring meaning from the serialized UTC suffix.
 
 Automated scans do not replace keyboard, screen-reader, zoom/reflow, contrast, reduced-motion, or platform assistive-technology review. Expand the gate by adding a small deterministic workflow, not by scanning every route in every smoke run.
 
@@ -38,11 +38,10 @@ The app-shell scan has temporary node-level entries for **A11Y-001** only: the A
 
 The initial Settings scan also has temporary node-level entries for **A11Y-001** only:
 
-- the unnamed/state-less Essentials toggle (`button-name`)
 - five Settings selects that are not associated programmatically with their visible labels (`select-name`)
 - the existing selected Settings tab and segmented-control contrast (`color-contrast`)
 
-The test separately characterizes the missing Settings dialog role because axe cannot infer that a modal-looking surface should be a dialog. Settings dialog/focus semantics, toggle naming/state, control labeling/styling, and nested task/chat controls remain visible work for Milestone 5; this tooling milestone does not remediate them.
+The test separately characterizes the missing Settings dialog role because axe cannot infer that a modal-looking surface should be a dialog. The Essentials delete-confirmation toggle is now named and exposes its pressed state, so its obsolete `button-name` fingerprint has been removed. Settings dialog/focus semantics, remaining control labeling/styling, and nested task/chat controls remain visible work for Milestone 5.
 
 In CI, Playwright keeps the terminal `list` reporter and also writes an HTML report to `playwright-report/`. With the locked Playwright version, the full axe JSON attachments are embedded in the self-contained `playwright-report/index.html` and linked from each test result. The smoke job uploads that directory as the `playwright-report` artifact even when tests fail; a missing report now fails the artifact-upload step.
 

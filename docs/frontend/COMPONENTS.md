@@ -634,14 +634,16 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
 - **Key Exports:** `DatePicker`
 - **Props:**
   - `value: string | null` -- committed date or absolute ISO instant
-  - `onChange: (date: string | null) => void`
+  - `onChange: (date: string | null, metadata: DatePickerChangeMetadata) => void` -- also returns the selected local wall time and whether it is later than local midnight
   - `onClose: () => void`
   - `showTime?: boolean`
   - `defaultValue?: string` -- initial absolute instant for a new date/time draft only
-  - `triggerRef?`, `fixedPosition?` -- portal positioning/focus restoration inputs
+  - `triggerRef?`, `fixedPosition?` -- portal positioning inputs
+  - `returnFocusTarget?: HTMLElement | null` -- explicit restoration target for a context-menu launcher that disappears
+  - `portalTarget?: HTMLElement | null` -- owning modal subtree captured by a trigger before the picker opens
 - **Key Dependencies:** `ui/utils/local-wall-time.ts`, `useClickOutside.ts`, `useFocusTrap.ts`
 - **Used By:** task item date controls, task metadata, and context-menu custom date/reminder flows
-- **Notes:** Date-only mode retains immediate selection. Date/time mode is explicit draft/apply: date, time, and quick-option edits do not mutate the task until Apply; Cancel, Escape, and outside click discard them. Stored reminder values are absolute UTC instants, displayed and edited as the current local wall time. DST gaps block Apply, while repeated times require a deterministic earlier/later UTC-offset choice. The labeled non-modal dialog is focus-managed and viewport-clamped, with a scrollable calendar body and persistently visible action row in mobile landscape.
+- **Notes:** Date-only mode retains immediate selection. Date/time mode is an `aria-modal` dialog with a focus trap and explicit draft/apply behavior: date, time, and quick-option edits do not mutate the task until Apply; Cancel, Escape, and outside click discard them. A picker launched within Task Details portals into that owning modal subtree; a standalone context-menu picker restores the captured task row. Stored reminder values are absolute UTC instants, displayed and edited as the current local wall time. Apply emits local-wall-time metadata so custom due dates classify local midnight as untimed without inspecting a UTC suffix. DST gaps block Apply, while repeated times require a deterministic earlier/later UTC-offset choice. The viewport-clamped surface keeps a scrollable calendar body and visible action row in mobile landscape.
 
 ---
 
@@ -906,17 +908,18 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
 ### Toast.tsx
 
 - **Path:** `src/ui/components/Toast.tsx` (42 lines)
-- **Purpose:** Auto-dismissing accessible alert with an optional action button (used for undo, reminder task opening, and delivery feedback).
+- **Purpose:** Accessible queued alert surface with an optional action button (used for undo, reminder task opening, nudges, and delivery feedback).
 - **Key Exports:** `Toast`
 - **Props:**
   - `message: string`
   - `actionLabel?: string`
-  - `onAction?: () => void`
+  - `onAction?: () => void | Promise<void>`
   - `onDismiss: () => void`
-  - `duration?: number` -- milliseconds (default 5000)
+  - `duration?: number` -- milliseconds for non-actionable feedback (default 5000)
+  - `returnFocusTarget?: HTMLElement | null` -- queue-time focus fallback
 - **Key Dependencies:** None
 - **Used By:** `App.tsx` (via UndoContext)
-- **Notes:** Uses `role="alert"` with assertive live-region semantics, auto-dismisses after duration, and exposes a labeled dismiss control. Reminder alerts supply a **View** action that opens the current task; denied/unavailable/retry feedback never claims system delivery succeeded.
+- **Notes:** Uses `role="alert"` with assertive, atomic live-region semantics and exposes a labeled dismiss control. Non-actionable feedback may auto-dismiss; actionable toasts remain until the user acts or dismisses them. An action is invoked before its toast is removed, and keyboard focus returns to the prior connected element unless the action focused a new destination. `UndoContext` supplies FIFO items, so batched reminder fallbacks remain independently actionable. Reminder **View** navigates between full task routes and otherwise opens task detail; denied/unavailable/retry feedback never claims system delivery succeeded.
 
 ---
 

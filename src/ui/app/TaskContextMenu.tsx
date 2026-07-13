@@ -51,17 +51,22 @@ export function useTaskContextMenu({
   const [contextMenu, setContextMenu] = useState<{
     taskId: string;
     position: { x: number; y: number };
+    returnFocusTarget: HTMLElement;
   } | null>(null);
 
   const [customDatePicker, setCustomDatePicker] = useState<{
     taskId: string;
     mode: "dueDate" | "reminder";
     position: { x: number; y: number };
+    returnFocusTarget: HTMLElement;
   } | null>(null);
 
-  const handleContextMenu = useCallback((taskId: string, position: { x: number; y: number }) => {
-    setContextMenu({ taskId, position });
-  }, []);
+  const handleContextMenu = useCallback(
+    (taskId: string, position: { x: number; y: number }, returnFocusTarget: HTMLElement) => {
+      setContextMenu({ taskId, position, returnFocusTarget });
+    },
+    [],
+  );
 
   const contextMenuItems = useMemo((): ContextMenuItem[] => {
     if (!contextMenu) return [];
@@ -125,7 +130,12 @@ export function useTaskContextMenu({
       separator: true,
       onClick: () => {
         setContextMenu(null);
-        setCustomDatePicker({ taskId: task.id, mode: "dueDate", position: contextMenu.position });
+        setCustomDatePicker({
+          taskId: task.id,
+          mode: "dueDate",
+          position: contextMenu.position,
+          returnFocusTarget: contextMenu.returnFocusTarget,
+        });
       },
     });
 
@@ -215,7 +225,12 @@ export function useTaskContextMenu({
       separator: true,
       onClick: () => {
         setContextMenu(null);
-        setCustomDatePicker({ taskId: task.id, mode: "reminder", position: contextMenu.position });
+        setCustomDatePicker({
+          taskId: task.id,
+          mode: "reminder",
+          position: contextMenu.position,
+          returnFocusTarget: contextMenu.returnFocusTarget,
+        });
       },
     });
 

@@ -13,12 +13,27 @@ export type RouteRegistrar = (server: ViteDevServer, getServices: GetServices) =
 export class InvalidJsonBodyError extends ApplicationInvalidJsonBodyError {}
 
 export class RequestBodyTooLargeError extends ApplicationRequestBodyTooLargeError {
-  constructor(maxBytes: number) {
-    super(`Request body too large (max ${Math.floor(maxBytes / 1024 / 1024)}MB)`);
+  constructor(readonly maxBytes: number) {
+    super();
   }
 }
 
 export const DEFAULT_JSON_BODY_LIMIT_BYTES = 10 * 1024 * 1024;
+
+/** Parse the origin-form Connect URL once so route matching ignores its query. */
+export function requestUrl(req: IncomingMessage): URL {
+  const rawHost = req.headers?.host;
+  const host = Array.isArray(rawHost) ? rawHost[0] : rawHost;
+  try {
+    return new URL(req.url ?? "/", `http://${host ?? "localhost"}`);
+  } catch {
+    return new URL((req.url ?? "/").split("?", 1)[0], "http://localhost");
+  }
+}
+
+export function requestPathname(req: IncomingMessage): string {
+  return requestUrl(req).pathname;
+}
 
 type ParseBodyOptions = {
   maxBytes?: number;

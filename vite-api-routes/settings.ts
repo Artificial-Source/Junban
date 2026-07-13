@@ -1,5 +1,5 @@
 import type { RouteRegistrar } from "./types.js";
-import { parseBody } from "./types.js";
+import { parseBody, requestPathname } from "./types.js";
 import { sendCanonicalError, useCanonicalAsyncRoutes } from "./operation-response.js";
 
 export const registerSettingsRoutes: RouteRegistrar = (server, getServices) => {
@@ -7,7 +7,7 @@ export const registerSettingsRoutes: RouteRegistrar = (server, getServices) => {
 
   // GET /api/settings — return all settings as a key-value object (sensitive keys excluded)
   use(async (req, res, next) => {
-    if (req.url !== "/api/settings" || req.method !== "GET") return next();
+    if (requestPathname(req) !== "/api/settings" || req.method !== "GET") return next();
 
     const svc = await getServices();
     res.setHeader("Content-Type", "application/json");
@@ -16,7 +16,7 @@ export const registerSettingsRoutes: RouteRegistrar = (server, getServices) => {
 
   // GET /api/settings/storage — storage mode info
   use(async (req, res, next) => {
-    if (req.url !== "/api/settings/storage" || req.method !== "GET") return next();
+    if (requestPathname(req) !== "/api/settings/storage" || req.method !== "GET") return next();
 
     const { env } = await getServices();
     res.setHeader("Content-Type", "application/json");
@@ -30,7 +30,7 @@ export const registerSettingsRoutes: RouteRegistrar = (server, getServices) => {
 
   // GET/PUT /api/settings/:key — generic app settings
   use(async (req, res, next) => {
-    const match = req.url?.match(/^\/api\/settings\/([^/]+)$/);
+    const match = requestPathname(req).match(/^\/api\/settings\/([^/]+)$/);
     if (!match) return next();
 
     try {

@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import type {
-  ApplicationMutationOutcome,
-  ApplicationMutationRequest,
+import {
+  applicationMutationFingerprint,
+  type ApplicationMutationOutcome,
+  type ApplicationMutationRequest,
 } from "../../../src/application/operations.js";
 import { createDirectMutationGateway } from "../../../src/ui/api/direct-services.js";
 
@@ -17,10 +18,12 @@ function mutationRequest(
   identity: string,
   execute: ApplicationMutationRequest<string>["execute"],
   identityRetained = true,
+  fingerprint = identity,
 ): ApplicationMutationRequest<string> {
   return {
     identity,
     operation: "tasks.create",
+    fingerprint,
     execute,
     identityRetained,
   } as ApplicationMutationRequest<string>;
@@ -34,6 +37,60 @@ async function expectCommitted(
 }
 
 describe("direct mutation gateway retention", () => {
+  it("hashes stable canonical payloads without retaining their contents", async () => {
+    const first = await applicationMutationFingerprint({
+      title: "private task title",
+      nested: { z: true, a: undefined },
+    });
+    const reordered = await applicationMutationFingerprint({
+      nested: { a: undefined, z: true },
+      title: "private task title",
+    });
+
+    expect(first).toBe(reordered);
+    expect(first).toMatch(/^[a-f\d]{64}$/);
+    expect(first).not.toContain("private task title");
+  });
+
+  it("rejects changed payloads before joining or replaying one identity", async () => {
+    const operationGate = deferred<void>();
+    const flush = vi.fn(async () => undefined);
+    const gateway = createDirectMutationGateway(flush, 4);
+    const original = vi.fn(async () => {
+      await operationGate.promise;
+      return "original";
+    });
+    const changed = vi.fn(async () => "changed");
+
+    const first = gateway.execute(mutationRequest("same-id", original, true, "payload-a"));
+    await vi.waitFor(() => expect(original).toHaveBeenCalledOnce());
+    await expect(
+      gateway.execute(mutationRequest("same-id", changed, true, "payload-b")),
+    ).resolves.toMatchObject({
+      state: "pre-commit-failure",
+      error: expect.objectContaining({ code: "CONFLICT" }),
+    });
+
+    operationGate.resolve();
+    await expect(first).resolves.toEqual({
+      state: "committed",
+      identity: "same-id",
+      value: "original",
+    });
+    await expect(
+      gateway.execute(mutationRequest("same-id", changed, true, "payload-b")),
+    ).resolves.toMatchObject({
+      state: "pre-commit-failure",
+      error: expect.objectContaining({ code: "CONFLICT" }),
+    });
+    await expect(
+      gateway.execute(mutationRequest("same-id", changed, true, "payload-a")),
+    ).resolves.toEqual({ state: "committed", identity: "same-id", value: "original" });
+    expect(original).toHaveBeenCalledOnce();
+    expect(changed).not.toHaveBeenCalled();
+    expect(flush).toHaveBeenCalledOnce();
+  });
+
   it("acknowledges older failed revisions after a successful whole-image flush", async () => {
     let persistenceAvailable = false;
     const flush = vi.fn(async () => {

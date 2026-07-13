@@ -7,6 +7,77 @@ import {
   type DirectDurabilityFailureDetail,
 } from "../../../src/ui/api/direct-services.js";
 
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((resolvePromise) => {
+    resolve = resolvePromise;
+  });
+  return { promise, resolve };
+}
+
+describe("direct application mutation fingerprints", () => {
+  it("conflicts an invalid create body before it can join the retained request", async () => {
+    const created = { id: "task-1", title: "Original" };
+    const createGate = deferred<typeof created>();
+    const create = vi.fn(() => createGate.promise);
+    const flush = vi.fn().mockResolvedValue(undefined);
+    const operations = createDirectApplicationOperations({
+      taskService: { create },
+      flush,
+    } as never);
+    const mutation = { idempotencyKey: "same-create" };
+
+    const first = operations.tasks.create({ title: "Original" }, mutation);
+    await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+    await expect(operations.tasks.create({ title: "" }, mutation)).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: "Application mutation identity was reused with a different payload",
+    });
+
+    createGate.resolve(created);
+    await expect(first).resolves.toBe(created);
+    expect(create).toHaveBeenCalledOnce();
+    expect(flush).toHaveBeenCalledOnce();
+  });
+
+  it("conflicts an update body mismatch before replay", async () => {
+    const updated = { id: "task-1", title: "First update" };
+    const update = vi.fn().mockResolvedValue(updated);
+    const flush = vi.fn().mockResolvedValue(undefined);
+    const operations = createDirectApplicationOperations({
+      taskService: { update },
+      flush,
+    } as never);
+    const mutation = { idempotencyKey: "same-update" };
+
+    await expect(
+      operations.tasks.update("task-1", { title: "First update" }, mutation),
+    ).resolves.toBe(updated);
+    await expect(
+      operations.tasks.update("task-1", { title: "Different update" }, mutation),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(update).toHaveBeenCalledOnce();
+    expect(flush).toHaveBeenCalledOnce();
+  });
+
+  it("conflicts a delete target mismatch before replay", async () => {
+    const remove = vi.fn().mockResolvedValue(undefined);
+    const flush = vi.fn().mockResolvedValue(undefined);
+    const operations = createDirectApplicationOperations({
+      taskService: { delete: remove },
+      flush,
+    } as never);
+    const mutation = { idempotencyKey: "same-delete" };
+
+    await expect(operations.tasks.delete("task-1", mutation)).resolves.toBeUndefined();
+    await expect(operations.tasks.delete("task-2", mutation)).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    expect(remove).toHaveBeenCalledOnce();
+    expect(flush).toHaveBeenCalledOnce();
+  });
+});
+
 describe("direct mutation durability feedback", () => {
   it("generates and retains one identity for a public direct mutation retry", async () => {
     const bootstrapModule = await import("../../../src/bootstrap-web.js");

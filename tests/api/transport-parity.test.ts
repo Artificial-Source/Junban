@@ -1,7 +1,13 @@
 import { Readable } from "node:stream";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { HTTPException } from "hono/http-exception";
 import { describe, expect, it, vi } from "vitest";
 import { ConflictError } from "../../src/core/errors.js";
+import {
+  ApplicationOperationError,
+  RequestBodyTooLargeError,
+} from "../../src/application/operations.js";
 import { aiRoutes } from "../../src/api/ai.js";
 import { operationErrorEnvelope } from "../../src/api/operation-error.js";
 import { projectRoutes } from "../../src/api/projects.js";
@@ -15,6 +21,7 @@ import {
   createDirectMutationGateway,
 } from "../../src/ui/api/direct-services.js";
 import { registerRoutes } from "../../vite-api-routes/index.js";
+import { DEFAULT_JSON_BODY_LIMIT_BYTES } from "../../vite-api-routes/types.js";
 
 interface ContractResponse {
   status: number;
@@ -88,6 +95,15 @@ type Services = ReturnType<typeof createServices>;
 
 function createHonoRequest(services: Services) {
   const app = new Hono();
+  app.use("*", bodyLimit({ maxSize: DEFAULT_JSON_BODY_LIMIT_BYTES }));
+  app.onError((error, c) => {
+    const canonical =
+      error instanceof HTTPException && error.status === 413
+        ? new RequestBodyTooLargeError()
+        : error;
+    const mapped = operationErrorEnvelope(canonical);
+    return c.json(mapped.body, mapped.status);
+  });
   app.route("/api/tasks", taskRoutes(services as never));
   app.route("/api/projects", projectRoutes(services as never));
   app.route("/api/tags", tagRoutes(services as never));
@@ -95,6 +111,11 @@ function createHonoRequest(services: Services) {
   app.route("/api/templates", templateRoutes(services as never));
   app.route("/api/stats", statsRoutes(services as never));
   app.route("/api/ai", aiRoutes(services as never));
+  const apiNotFound = operationErrorEnvelope(
+    new ApplicationOperationError("NOT_FOUND", "Not found"),
+  );
+  app.all("/api", (c) => c.json(apiNotFound.body, apiNotFound.status));
+  app.all("/api/*", (c) => c.json(apiNotFound.body, apiNotFound.status));
 
   return async ({ method, path, body, rawBody }: ContractRequest): Promise<ContractResponse> => {
     const response = await app.request(`http://localhost${path}`, {
@@ -376,6 +397,53 @@ describe("application transport parity", () => {
     expect(responses[0]).toEqual(route.expected);
   });
 
+  it("keeps parsed-query, unknown-route, and oversized AI responses in parity", async () => {
+    const queryRequest: ContractRequest = {
+      method: "GET",
+      path: "/api/ai/config?refresh=true",
+      direct: () => Promise.resolve(undefined),
+    };
+    const unknownRequest: ContractRequest = {
+      method: "GET",
+      path: "/api/ai/unknown?refresh=true",
+      direct: () => Promise.resolve(undefined),
+    };
+    const oversizedRequest: ContractRequest = {
+      method: "POST",
+      path: "/api/ai/chat",
+      rawBody: `{"message":"${"x".repeat(DEFAULT_JSON_BODY_LIMIT_BYTES)}"}`,
+      direct: () => Promise.resolve(undefined),
+    };
+    const honoServices = createServices();
+    const viteServices = createServices();
+    const honoRequest = createHonoRequest(honoServices);
+    const viteRequest = createViteRequest(viteServices);
+
+    const query = await Promise.all([honoRequest(queryRequest), viteRequest(queryRequest)]);
+    expect(query[1]).toEqual(query[0]);
+    expect(query[0]).toEqual({
+      status: 200,
+      body: { provider: null, model: null, hasApiKey: false },
+    });
+
+    const unknown = await Promise.all([honoRequest(unknownRequest), viteRequest(unknownRequest)]);
+    expect(unknown[1]).toEqual(unknown[0]);
+    expect(unknown[0]).toEqual({
+      status: 404,
+      body: { error: "Not found", code: "NOT_FOUND" },
+    });
+
+    const oversized = await Promise.all([
+      honoRequest(oversizedRequest),
+      viteRequest(oversizedRequest),
+    ]);
+    expect(oversized[1]).toEqual(oversized[0]);
+    expect(oversized[0]).toEqual({
+      status: 413,
+      body: { error: "Request body too large", code: "PAYLOAD_TOO_LARGE" },
+    });
+  });
+
   it("decodes Hono/Vite AI route identifiers exactly once", async () => {
     const request: ContractRequest = {
       method: "POST",
@@ -444,11 +512,13 @@ describe("application transport parity", () => {
     const committed = await gateway.execute({
       identity: "mutation-1",
       operation: "tasks.create",
+      fingerprint: "create-task-1",
       execute: vi.fn().mockResolvedValue({ id: "task-1" }),
     });
     const rejected = await gateway.execute({
       identity: "mutation-2",
       operation: "tasks.create",
+      fingerprint: "create-task-2",
       execute: vi.fn().mockRejectedValue(new Error("insert failed")),
     });
 

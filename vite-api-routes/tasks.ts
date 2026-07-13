@@ -1,15 +1,11 @@
 import type { RouteRegistrar } from "./types.js";
-import { parseBody } from "./types.js";
+import { parseBody, requestUrl } from "./types.js";
 import { operationIdFromUrl } from "../src/application/operations.js";
 import { applicationOperationResponse } from "./operation-response.js";
 
-function requestUrl(url: string | undefined, host: string | string[] | undefined): URL {
-  return new URL(url ?? "/", `http://${Array.isArray(host) ? host[0] : (host ?? "localhost")}`);
-}
-
 export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
   server.middlewares.use(async (req, res, next) => {
-    const url = requestUrl(req.url, req.headers.host);
+    const url = requestUrl(req);
     if (url.pathname !== "/api/tasks" && !url.pathname.startsWith("/api/tasks/")) return next();
     const body = () => parseBody(req, { allowEmpty: false });
 

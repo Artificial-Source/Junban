@@ -17,7 +17,7 @@ import {
 } from "./config/api-exposure.js";
 import type { Env } from "./config/env.js";
 import { NotFoundError, ValidationError } from "./core/errors.js";
-import { RequestBodyTooLargeError } from "./application/operations.js";
+import { ApplicationOperationError, RequestBodyTooLargeError } from "./application/operations.js";
 import { operationErrorEnvelope } from "./api/operation-error.js";
 import { createLogger, type Logger } from "./utils/logger.js";
 import { recordDiagnostic } from "./utils/diagnostics.js";
@@ -195,7 +195,7 @@ export function createServerApplication({
   }
 
   function isConvergedOperationPath(pathName: string): boolean {
-    return ["tasks", "projects", "tags", "sections", "templates", "stats"].some(
+    return ["tasks", "projects", "tags", "sections", "templates", "stats", "ai"].some(
       (domain) => pathName === `/api/${domain}` || pathName.startsWith(`/api/${domain}/`),
     );
   }
@@ -399,6 +399,13 @@ export function createServerApplication({
 
   // Health check intentionally stays public but does not expose diagnostics.
   app.get("/api/health", (c) => c.json({ ok: true }));
+
+  const apiNotFound = (c: Context): Response => {
+    const mapped = operationErrorEnvelope(new ApplicationOperationError("NOT_FOUND", "Not found"));
+    return c.json(mapped.body, mapped.status);
+  };
+  app.all("/api", apiNotFound);
+  app.all("/api/*", apiNotFound);
 
   if (env.API_SERVE_FRONTEND) {
     app.get("*", serveFrontend);

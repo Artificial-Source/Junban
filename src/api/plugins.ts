@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { AppServices } from "../bootstrap.js";
+import { ApplicationOperationError, operationIdFromUrl } from "../application/operations.js";
 import {
   PluginRegistry,
   PLUGIN_REGISTRY_ERROR_STATUS,
@@ -21,6 +22,19 @@ import {
   validateLocalPluginConfirmation,
 } from "../plugins/route-policy.js";
 import { executeTimeblockingRpc } from "../plugins/timeblocking-rpc.js";
+import { operationResponse } from "./operation-response.js";
+
+/** Execute a raw-URL command ID under the canonical transport error contract. */
+export function executePluginCommand(
+  commandRegistry: AppServices["commandRegistry"],
+  requestUrl: string,
+): void {
+  const commandId = operationIdFromUrl(requestUrl);
+  if (!commandRegistry.get(commandId)) {
+    throw new ApplicationOperationError("NOT_FOUND", `Command "${commandId}" not found`);
+  }
+  commandRegistry.execute(commandId);
+}
 
 export function pluginRoutes(services: AppServices): Hono {
   const app = new Hono();
@@ -49,12 +63,13 @@ export function pluginRoutes(services: AppServices): Hono {
   });
 
   // POST /plugins/commands/:id — execute a command
-  app.post("/commands/:id", async (c) => {
-    await ensurePlugins();
-    const id = decodeURIComponent(c.req.param("id"));
-    services.commandRegistry.execute(id);
-    return c.json({ ok: true });
-  });
+  app.post("/commands/:id", (c) =>
+    operationResponse(c, async () => {
+      await ensurePlugins();
+      executePluginCommand(services.commandRegistry, c.req.url);
+      return { ok: true };
+    }),
+  );
 
   // GET /plugins/ui/status-bar
   app.get("/ui/status-bar", async (c) => {

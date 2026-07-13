@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { RouteRegistrar } from "./types.js";
-import { parseBody } from "./types.js";
+import { parseBody, requestUrl } from "./types.js";
 import { DEFAULT_LMSTUDIO_BASE_URL } from "../src/config/defaults.js";
 import { getSecureSetting } from "../src/storage/encrypted-settings.js";
 import { isAllowedAIBaseUrl } from "../src/ai/base-url-policy.js";
@@ -23,11 +23,6 @@ function mutationOptions(req: IncomingMessage): AiMutationOptions {
 function mutationArgs(req: IncomingMessage): [] | [AiMutationOptions] {
   const options = mutationOptions(req);
   return options.requestId ? [options] : [];
-}
-
-function requestUrl(req: IncomingMessage): URL {
-  const host = Array.isArray(req.headers.host) ? req.headers.host[0] : req.headers.host;
-  return new URL(req.url ?? "/", `http://${host ?? "localhost"}`);
 }
 
 function assertAllowedBaseUrl(baseUrl: string | undefined): void {

@@ -1,9 +1,10 @@
 import type { RouteRegistrar } from "./types.js";
+import { requestUrl } from "./types.js";
 import { applicationOperationResponse } from "./operation-response.js";
 
 export const registerStatsRoutes: RouteRegistrar = (server, getServices) => {
   server.middlewares.use(async (req, res, next) => {
-    const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+    const url = requestUrl(req);
     if (
       req.method !== "GET" ||
       (url.pathname !== "/api/stats/daily" && url.pathname !== "/api/stats/today")

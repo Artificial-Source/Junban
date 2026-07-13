@@ -157,6 +157,63 @@ describe("pluginRoutes community mode", () => {
   });
 });
 
+describe("pluginRoutes commands", () => {
+  it("uses the canonical success and explicit missing-command contracts", async () => {
+    const commandRegistry = {
+      get: vi.fn((id: string) => (id === "start-timer" ? { id } : undefined)),
+      execute: vi.fn(),
+    };
+    const { app } = makeApp({ commandRegistry });
+
+    const success = await app.request(
+      "http://localhost/plugins/commands/start-timer?source=command-palette",
+      { method: "POST" },
+    );
+    expect(success.status).toBe(200);
+    await expect(success.json()).resolves.toEqual({ ok: true });
+    expect(commandRegistry.execute).toHaveBeenCalledWith("start-timer");
+
+    const missing = await app.request("http://localhost/plugins/commands/missing", {
+      method: "POST",
+    });
+    expect(missing.status).toBe(404);
+    await expect(missing.json()).resolves.toEqual({
+      error: 'Command "missing" not found',
+      code: "NOT_FOUND",
+    });
+  });
+
+  it("decodes IDs once and shares the canonical callback failure envelope", async () => {
+    const commandRegistry = {
+      get: vi.fn((id: string) => (id === "timer%25literal" ? { id } : undefined)),
+      execute: vi.fn((id: string) => {
+        if (id === "timer%25literal") throw new Error("secret callback detail");
+      }),
+    };
+    const { app } = makeApp({ commandRegistry });
+
+    const callbackFailure = await app.request(
+      "http://localhost/plugins/commands/timer%2525literal",
+      { method: "POST" },
+    );
+    expect(commandRegistry.execute).toHaveBeenCalledWith("timer%25literal");
+    expect(callbackFailure.status).toBe(500);
+    await expect(callbackFailure.json()).resolves.toEqual({
+      error: "Internal server error",
+      code: "INTERNAL_ERROR",
+    });
+
+    const malformed = await app.request("http://localhost/plugins/commands/timer%ZZ", {
+      method: "POST",
+    });
+    expect(malformed.status).toBe(400);
+    await expect(malformed.json()).resolves.toEqual({
+      error: "Invalid URL encoding",
+      code: "INVALID_URL_ENCODING",
+    });
+  });
+});
+
 describe("pluginRoutes install integrity", () => {
   it("rejects a missing package digest", async () => {
     const { app } = makeApp();

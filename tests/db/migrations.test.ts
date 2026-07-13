@@ -9,10 +9,12 @@ import { describe, expect, it, vi } from "vitest";
 import * as schema from "../../src/db/schema.js";
 import { runMigrations } from "../../src/db/migrate.js";
 import {
+  acquireNodeLiveConnectionLease,
   createNodeMigrationBackup,
   getNodeMigrationBackupDirectory,
   getNodeRestoreLockPath,
   getNodeRestoreMarkerPath,
+  inspectNodeLiveConnectionLeases,
   listNodeMigrationBackups,
   NODE_MIGRATION_BACKUP_RETENTION,
   recoverInterruptedNodeRestore,
@@ -321,6 +323,91 @@ describe("SQLite migrations", () => {
       });
       expect(fs.existsSync(getNodeRestoreLockPath(dbPath))).toBe(false);
     } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("reference-counts same-process live connection clients without duplicating owner files", () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-live-lease-reentrant-"));
+    const dbPath = path.join(tempDir, "junban.db");
+    const first = acquireNodeLiveConnectionLease(dbPath);
+    const second = acquireNodeLiveConnectionLease(dbPath);
+    try {
+      expect(second.leasePath).toBe(first.leasePath);
+      expect(second.nonce).toBe(first.nonce);
+      const marker = JSON.parse(fs.readFileSync(first.leasePath, "utf8")) as Record<
+        string,
+        unknown
+      >;
+      expect(marker).toMatchObject({
+        version: 1,
+        kind: "better-sqlite3-live-connection",
+        databasePath: path.resolve(dbPath),
+        ownerId: expect.stringMatching(/^[a-f0-9]{32}$/),
+        nonce: first.nonce,
+        pid: process.pid,
+      });
+      expect(Date.parse(String(marker.processStartedAt))).not.toBeNaN();
+      expect(Date.parse(String(marker.startedAt))).not.toBeNaN();
+      expect(marker.processStartId === null || typeof marker.processStartId === "string").toBe(
+        true,
+      );
+      if (process.platform !== "win32") {
+        expect(fs.statSync(first.leasePath).mode & 0o777).toBe(0o600);
+      }
+      expect(inspectNodeLiveConnectionLeases(dbPath)).toEqual([
+        expect.objectContaining({ pid: process.pid, live: true }),
+      ]);
+
+      first.release();
+      expect(inspectNodeLiveConnectionLeases(dbPath)).toHaveLength(1);
+
+      expect(() =>
+        withNodeRestoreLock(dbPath, "migration", () =>
+          withNodeRestoreLock(dbPath, "migration", () => "nested", { waitMs: 0 }),
+        ),
+      ).not.toThrow();
+
+      second.release();
+      expect(inspectNodeLiveConnectionLeases(dbPath)).toEqual([]);
+    } finally {
+      first.release();
+      second.release();
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("reclaims a stale live lease when process identity proves PID reuse", () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-live-lease-pid-reuse-"));
+    const dbPath = path.join(tempDir, "junban.db");
+    const oldLease = acquireNodeLiveConnectionLease(dbPath);
+    const marker = JSON.parse(fs.readFileSync(oldLease.leasePath, "utf8")) as Record<
+      string,
+      unknown
+    >;
+    const oldLeasePath = oldLease.leasePath;
+    oldLease.release();
+    fs.writeFileSync(
+      oldLeasePath,
+      `${JSON.stringify({
+        ...marker,
+        ownerId: "7".repeat(32),
+        processStartedAt: "2020-01-01T00:00:00.000Z",
+        processStartId: "stale-live-lease-process-start",
+        startedAt: "2020-01-01T00:00:01.000Z",
+      })}\n`,
+      { mode: 0o600 },
+    );
+
+    const currentLease = acquireNodeLiveConnectionLease(dbPath);
+    try {
+      expect(currentLease.leasePath).not.toBe(oldLeasePath);
+      expect(fs.existsSync(oldLeasePath)).toBe(false);
+      expect(inspectNodeLiveConnectionLeases(dbPath)).toEqual([
+        expect.objectContaining({ nonce: currentLease.nonce, live: true }),
+      ]);
+    } finally {
+      currentLease.release();
       fs.rmSync(tempDir, { recursive: true, force: true });
     }
   });

@@ -1,6 +1,6 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { getDb } from "./db/client.js";
+import { closeDbConnection, getDb } from "./db/client.js";
 import { runMigrations } from "./db/migrate.js";
 import { withNodeRestoreLock } from "./db/migration-backup.js";
 import { TaskService } from "./core/tasks.js";
@@ -79,10 +79,13 @@ export interface AppServices {
   storage: IStorage;
   aiProviderRegistry: LLMProviderRegistry;
   toolRegistry: ToolRegistry;
+  /** Release bootstrap-owned Node storage resources during graceful shutdown. */
+  closeStorage: () => void;
 }
 
 export function bootstrap(env: Env = loadEnv()): AppServices {
   let storage: IStorage;
+  let closeStorage = (): void => undefined;
 
   logger.info("Initializing storage", { mode: env.STORAGE_MODE });
 
@@ -99,6 +102,7 @@ export function bootstrap(env: Env = loadEnv()): AppServices {
       runMigrations(db, { databasePath: resolvedPath });
       return new SQLiteBackend(db);
     });
+    closeStorage = closeDbConnection;
     logger.info("SQLite backend initialized", { path: resolvedPath });
   }
 
@@ -189,5 +193,6 @@ export function bootstrap(env: Env = loadEnv()): AppServices {
     storage,
     aiProviderRegistry,
     toolRegistry,
+    closeStorage,
   };
 }

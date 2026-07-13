@@ -16,6 +16,7 @@ export const NODE_MIGRATION_BACKUP_RETENTION = 3;
 export const NODE_MIGRATION_BACKUP_DIRECTORY = "backups";
 export const NODE_RESTORE_MARKER_SUFFIX = ".restore-in-progress.json";
 export const NODE_RESTORE_LOCK_SUFFIX = ".restore.lock.json";
+export const NODE_LIVE_CONNECTION_LEASE_DIRECTORY_SUFFIX = ".live-connections";
 export const NODE_RESTORE_LOCK_WAIT_MS = 1_000;
 
 export interface MigrationBackupOptions {
@@ -37,6 +38,25 @@ export type NodeRestoreLockPurpose = "restore" | "recovery" | "startup" | "migra
 
 export interface NodeRestoreLockOptions {
   waitMs?: number;
+}
+
+export interface NodeLiveConnectionLease {
+  readonly databasePath: string;
+  readonly leasePath: string;
+  readonly nonce: string;
+  release(): void;
+}
+
+export interface NodeLiveConnectionLeaseStatus {
+  leasePath: string;
+  ownerId: string;
+  nonce: string;
+  pid: number;
+  processStartedAt: string;
+  processStartId: string | null;
+  startedAt: string;
+  live: boolean;
+  reason: string;
 }
 
 type RestoreComponent = "main" | "wal" | "shm";
@@ -63,6 +83,25 @@ type OwnedNodeRestoreLock = {
   marker: NodeRestoreLockMarker;
   identity: NodeRestoreLockIdentity;
   depth: number;
+};
+
+type NodeLiveConnectionLeaseMarker = {
+  version: 1;
+  kind: "better-sqlite3-live-connection";
+  databasePath: string;
+  ownerId: string;
+  nonce: string;
+  pid: number;
+  processStartedAt: string;
+  processStartId: string | null;
+  startedAt: string;
+};
+
+type OwnedNodeLiveConnectionLease = {
+  marker: NodeLiveConnectionLeaseMarker;
+  identity: NodeRestoreLockIdentity;
+  leasePath: string;
+  references: number;
 };
 
 interface NodeRestoreMarker {
@@ -97,11 +136,13 @@ const RESTORE_LOCK_PURPOSES: NodeRestoreLockPurpose[] = [
   "migration",
 ];
 const RESTORE_LOCK_ID_PATTERN = /^[a-f0-9]{32}$/;
+const LIVE_CONNECTION_LEASE_FILE_PATTERN = /^([a-f0-9]{32})\.lease\.json$/;
 const RESTORE_LOCK_POLL_MS = 25;
 const PROCESS_OWNER_ID = randomBytes(16).toString("hex");
 const PROCESS_STARTED_AT_MS = Date.now() - process.uptime() * 1_000;
 const PROCESS_STARTED_AT = new Date(PROCESS_STARTED_AT_MS).toISOString();
 const ownedRestoreLocks = new Map<string, OwnedNodeRestoreLock>();
+const ownedLiveConnectionLeases = new Map<string, OwnedNodeLiveConnectionLease>();
 
 function backupPrefix(dbPath: string): string {
   return `${path.basename(dbPath)}.pre-migration.`;
@@ -117,6 +158,10 @@ export function getNodeRestoreMarkerPath(dbPath: string): string {
 
 export function getNodeRestoreLockPath(dbPath: string): string {
   return `${path.resolve(dbPath)}${NODE_RESTORE_LOCK_SUFFIX}`;
+}
+
+export function getNodeLiveConnectionLeaseDirectory(dbPath: string): string {
+  return `${path.resolve(dbPath)}${NODE_LIVE_CONNECTION_LEASE_DIRECTORY_SUFFIX}`;
 }
 
 function errnoCode(error: unknown): string | undefined {
@@ -335,24 +380,13 @@ function createRestoreLock(dbPath: string, purpose: NodeRestoreLockPurpose): Own
   }
 }
 
+type ProcessOwnerMarker = Pick<
+  NodeRestoreLockMarker,
+  "ownerId" | "nonce" | "pid" | "processStartedAt" | "processStartId"
+>;
 type RestoreLockOwnerState = { live: boolean; reason: string };
 
-function restoreLockOwnerState(
-  dbPath: string,
-  marker: NodeRestoreLockMarker,
-): RestoreLockOwnerState {
-  const active = ownedRestoreLocks.get(path.resolve(dbPath));
-  if (
-    marker.ownerId === PROCESS_OWNER_ID &&
-    active?.marker.nonce === marker.nonce &&
-    active.marker.pid === marker.pid
-  ) {
-    return { live: true, reason: "owned by this active process" };
-  }
-  if (marker.ownerId === PROCESS_OWNER_ID && marker.pid === process.pid) {
-    return { live: false, reason: "the current process no longer owns this nonce" };
-  }
-
+function runningProcessOwnerState(marker: ProcessOwnerMarker): RestoreLockOwnerState {
   try {
     process.kill(marker.pid, 0);
   } catch (error) {
@@ -384,6 +418,24 @@ function restoreLockOwnerState(
         ? "owner PID and process start identity are live"
         : "owner PID is live and process start identity is unavailable",
   };
+}
+
+function restoreLockOwnerState(
+  dbPath: string,
+  marker: NodeRestoreLockMarker,
+): RestoreLockOwnerState {
+  const active = ownedRestoreLocks.get(path.resolve(dbPath));
+  if (
+    marker.ownerId === PROCESS_OWNER_ID &&
+    active?.marker.nonce === marker.nonce &&
+    active.marker.pid === marker.pid
+  ) {
+    return { live: true, reason: "owned by this active process" };
+  }
+  if (marker.ownerId === PROCESS_OWNER_ID && marker.pid === process.pid) {
+    return { live: false, reason: "the current process no longer owns this nonce" };
+  }
+  return runningProcessOwnerState(marker);
 }
 
 function removeStaleRestoreLock(
@@ -609,6 +661,434 @@ export function withNodeRestoreLock<T>(
   }
   releaseRestoreLock(resolvedDbPath, owned);
   return result;
+}
+
+function syncLiveConnectionLeaseDirectory(dbPath: string): void {
+  const directory = getNodeLiveConnectionLeaseDirectory(dbPath);
+  let descriptor: number | undefined;
+  try {
+    descriptor = fs.openSync(directory, fs.constants.O_RDONLY);
+    fs.fsyncSync(descriptor);
+  } catch (error) {
+    if (!isUnsupportedDirectorySync(error)) throw error;
+  } finally {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
+  }
+}
+
+function ensureLiveConnectionLeaseDirectory(dbPath: string): string {
+  const directory = getNodeLiveConnectionLeaseDirectory(dbPath);
+  const existed = fs.existsSync(directory);
+  ensurePrivateDirectorySync(directory);
+  if (!existed) syncRestoreDirectory(dbPath);
+  return directory;
+}
+
+function invalidLiveConnectionLeaseError(
+  leasePath: string,
+  detail: string,
+  cause?: unknown,
+): Error {
+  const message = `SQLite live connection lease "${leasePath}" is ${detail}. Preserve the lease directory, database, WAL/SHM, restore lock, marker, and restore artifacts; refusing explicit restore and marked recovery.`;
+  recordDiagnostic(
+    "storage",
+    "SQLite live connection lease is invalid; restore was blocked",
+    { leasePath, error: detail },
+    "error",
+  );
+  return new Error(message, cause === undefined ? undefined : { cause });
+}
+
+function parseLiveConnectionLease(
+  dbPath: string,
+  leasePath: string,
+): { marker: NodeLiveConnectionLeaseMarker; identity: NodeRestoreLockIdentity } | null {
+  const resolvedDbPath = path.resolve(dbPath);
+  const match = LIVE_CONNECTION_LEASE_FILE_PATTERN.exec(path.basename(leasePath));
+  if (!match) throw invalidLiveConnectionLeaseError(leasePath, "named unexpectedly");
+
+  let stats: fs.Stats;
+  let parsed: unknown;
+  try {
+    stats = fs.lstatSync(leasePath);
+    if (stats.isSymbolicLink() || !stats.isFile()) {
+      throw invalidLiveConnectionLeaseError(leasePath, "not a trusted regular file");
+    }
+    parsed = JSON.parse(String(readPrivateFileSync(leasePath, "utf8")));
+    const current = fs.lstatSync(leasePath);
+    if (!sameLockIdentity(current, lockIdentity(stats))) {
+      throw invalidLiveConnectionLeaseError(leasePath, "changed while it was being read");
+    }
+  } catch (error) {
+    if (errnoCode(error) === "ENOENT") return null;
+    if (error instanceof Error && error.message.includes("SQLite live connection lease")) {
+      throw error;
+    }
+    throw invalidLiveConnectionLeaseError(leasePath, "unreadable or malformed", error);
+  }
+
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw invalidLiveConnectionLeaseError(leasePath, "malformed");
+  }
+  const value = parsed as Record<string, unknown>;
+  const expectedKeys = [
+    "databasePath",
+    "kind",
+    "nonce",
+    "ownerId",
+    "pid",
+    "processStartId",
+    "processStartedAt",
+    "startedAt",
+    "version",
+  ];
+  const processStartedAt =
+    typeof value.processStartedAt === "string" ? Date.parse(value.processStartedAt) : Number.NaN;
+  const startedAt = typeof value.startedAt === "string" ? Date.parse(value.startedAt) : Number.NaN;
+  if (
+    !exactObjectKeys(value, expectedKeys) ||
+    value.version !== 1 ||
+    value.kind !== "better-sqlite3-live-connection" ||
+    typeof value.databasePath !== "string" ||
+    path.resolve(value.databasePath) !== resolvedDbPath ||
+    typeof value.ownerId !== "string" ||
+    !RESTORE_LOCK_ID_PATTERN.test(value.ownerId) ||
+    typeof value.nonce !== "string" ||
+    !RESTORE_LOCK_ID_PATTERN.test(value.nonce) ||
+    value.nonce !== match[1] ||
+    typeof value.pid !== "number" ||
+    !Number.isSafeInteger(value.pid) ||
+    value.pid <= 0 ||
+    typeof value.processStartedAt !== "string" ||
+    !Number.isFinite(processStartedAt) ||
+    typeof value.startedAt !== "string" ||
+    !Number.isFinite(startedAt) ||
+    startedAt + 1_000 < processStartedAt ||
+    (value.processStartId !== null &&
+      (typeof value.processStartId !== "string" ||
+        value.processStartId.length === 0 ||
+        value.processStartId.length > 512))
+  ) {
+    throw invalidLiveConnectionLeaseError(leasePath, "an unsupported or corrupt shape");
+  }
+
+  return {
+    marker: value as NodeLiveConnectionLeaseMarker,
+    identity: lockIdentity(stats),
+  };
+}
+
+function readLiveConnectionLeaseRecords(dbPath: string): Array<{
+  leasePath: string;
+  marker: NodeLiveConnectionLeaseMarker;
+  identity: NodeRestoreLockIdentity;
+}> {
+  const resolvedDbPath = path.resolve(dbPath);
+  const directory = getNodeLiveConnectionLeaseDirectory(resolvedDbPath);
+  if (!fs.existsSync(directory)) return [];
+  ensurePrivateDirectorySync(directory);
+
+  const records: Array<{
+    leasePath: string;
+    marker: NodeLiveConnectionLeaseMarker;
+    identity: NodeRestoreLockIdentity;
+  }> = [];
+  for (const entry of fs.readdirSync(directory)) {
+    const leasePath = path.join(directory, entry);
+    const parsed = parseLiveConnectionLease(resolvedDbPath, leasePath);
+    if (parsed) records.push({ leasePath, ...parsed });
+  }
+  return records;
+}
+
+function liveConnectionLeaseOwnerState(
+  dbPath: string,
+  marker: NodeLiveConnectionLeaseMarker,
+): RestoreLockOwnerState {
+  const active = ownedLiveConnectionLeases.get(path.resolve(dbPath));
+  if (
+    marker.ownerId === PROCESS_OWNER_ID &&
+    active?.marker.nonce === marker.nonce &&
+    active.marker.pid === marker.pid
+  ) {
+    return { live: true, reason: "owned by this process's cached connection" };
+  }
+  if (marker.ownerId === PROCESS_OWNER_ID && marker.pid === process.pid) {
+    return { live: false, reason: "the current process no longer references this lease nonce" };
+  }
+  return runningProcessOwnerState(marker);
+}
+
+function assertOwnedLiveConnectionLease(dbPath: string, owned: OwnedNodeLiveConnectionLease): void {
+  const current = parseLiveConnectionLease(dbPath, owned.leasePath);
+  if (
+    !current ||
+    current.marker.ownerId !== owned.marker.ownerId ||
+    current.marker.nonce !== owned.marker.nonce ||
+    current.identity.dev !== owned.identity.dev ||
+    current.identity.ino !== owned.identity.ino
+  ) {
+    throw new Error(
+      `SQLite live connection lease "${owned.leasePath}" was lost or replaced; refusing to continue with untracked connection ownership`,
+    );
+  }
+}
+
+function createLiveConnectionLeaseOwned(dbPath: string): OwnedNodeLiveConnectionLease {
+  const resolvedDbPath = path.resolve(dbPath);
+  const restoreLock = ownedRestoreLocks.get(resolvedDbPath);
+  if (!restoreLock) {
+    throw new Error(
+      `Refusing to acquire a SQLite live connection lease for "${resolvedDbPath}" outside its startup lock`,
+    );
+  }
+  assertOwnedRestoreLock(resolvedDbPath, restoreLock);
+
+  const directory = ensureLiveConnectionLeaseDirectory(resolvedDbPath);
+  const marker: NodeLiveConnectionLeaseMarker = {
+    version: 1,
+    kind: "better-sqlite3-live-connection",
+    databasePath: resolvedDbPath,
+    ownerId: PROCESS_OWNER_ID,
+    nonce: randomBytes(16).toString("hex"),
+    pid: process.pid,
+    processStartedAt: PROCESS_STARTED_AT,
+    processStartId: processStartId(process.pid),
+    startedAt: new Date().toISOString(),
+  };
+  const leasePath = path.join(directory, `${marker.nonce}.lease.json`);
+  const noFollow = process.platform === "win32" ? 0 : (fs.constants.O_NOFOLLOW ?? 0);
+  let descriptor: number | undefined;
+  let createdIdentity: NodeRestoreLockIdentity | undefined;
+  try {
+    assertTrustedPathSync(leasePath);
+    descriptor = fs.openSync(
+      leasePath,
+      fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | noFollow,
+      0o600,
+    );
+    const opened = fs.fstatSync(descriptor);
+    if (!opened.isFile()) {
+      throw new Error(`Refusing non-file SQLite live connection lease "${leasePath}"`);
+    }
+    createdIdentity = lockIdentity(opened);
+    if (process.platform !== "win32") fs.fchmodSync(descriptor, 0o600);
+    const bytes = Buffer.from(`${JSON.stringify(marker)}\n`);
+    let offset = 0;
+    while (offset < bytes.byteLength) {
+      const written = fs.writeSync(descriptor, bytes, offset, bytes.byteLength - offset, null);
+      if (written <= 0) throw new Error(`short write while creating "${leasePath}"`);
+      offset += written;
+    }
+    fs.fsyncSync(descriptor);
+    fs.closeSync(descriptor);
+    descriptor = undefined;
+    const current = fs.lstatSync(leasePath);
+    if (!sameLockIdentity(current, createdIdentity)) {
+      throw new Error(`SQLite live connection lease "${leasePath}" changed while being created`);
+    }
+    syncLiveConnectionLeaseDirectory(resolvedDbPath);
+    return { marker, identity: createdIdentity, leasePath, references: 1 };
+  } catch (error) {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
+    if (createdIdentity) {
+      try {
+        const current = fs.lstatSync(leasePath);
+        if (sameLockIdentity(current, createdIdentity)) {
+          fs.rmSync(leasePath);
+          syncLiveConnectionLeaseDirectory(resolvedDbPath);
+        }
+      } catch {
+        // Preserve the original failure. Any uncertain lease record blocks a
+        // later restore instead of allowing replacement through ambiguity.
+      }
+    }
+    throw error;
+  }
+}
+
+function acquireLiveConnectionLeaseOwned(dbPath: string): OwnedNodeLiveConnectionLease {
+  const resolvedDbPath = path.resolve(dbPath);
+  const active = ownedLiveConnectionLeases.get(resolvedDbPath);
+  if (active) {
+    assertOwnedLiveConnectionLease(resolvedDbPath, active);
+    active.references += 1;
+    return active;
+  }
+  reclaimStaleLiveConnectionLeases(resolvedDbPath);
+  const owned = createLiveConnectionLeaseOwned(resolvedDbPath);
+  ownedLiveConnectionLeases.set(resolvedDbPath, owned);
+  return owned;
+}
+
+function releaseLiveConnectionLeaseOwned(
+  dbPath: string,
+  owned: OwnedNodeLiveConnectionLease,
+): void {
+  const resolvedDbPath = path.resolve(dbPath);
+  const active = ownedLiveConnectionLeases.get(resolvedDbPath);
+  if (active !== owned) {
+    throw new Error(
+      `Refusing to release an unowned SQLite live connection lease for "${resolvedDbPath}"`,
+    );
+  }
+  if (owned.references > 1) {
+    owned.references -= 1;
+    return;
+  }
+
+  assertOwnedLiveConnectionLease(resolvedDbPath, owned);
+  fs.rmSync(owned.leasePath);
+  syncLiveConnectionLeaseDirectory(resolvedDbPath);
+  ownedLiveConnectionLeases.delete(resolvedDbPath);
+}
+
+/**
+ * Retain one durable, cross-process-visible lease for a live better-sqlite3
+ * connection. Same-process callers share its owner record by reference count.
+ */
+export function acquireNodeLiveConnectionLease(dbPath: string): NodeLiveConnectionLease {
+  if (dbPath === ":memory:") {
+    return {
+      databasePath: dbPath,
+      leasePath: "",
+      nonce: "",
+      release: () => undefined,
+    };
+  }
+  const resolvedDbPath = path.resolve(dbPath);
+  const owned = withNodeRestoreLock(resolvedDbPath, "startup", () =>
+    acquireLiveConnectionLeaseOwned(resolvedDbPath),
+  );
+  let released = false;
+  return {
+    databasePath: resolvedDbPath,
+    leasePath: owned.leasePath,
+    nonce: owned.marker.nonce,
+    release: () => {
+      if (released) return;
+      releaseLiveConnectionLeaseOwned(resolvedDbPath, owned);
+      released = true;
+    },
+  };
+}
+
+export function inspectNodeLiveConnectionLeases(dbPath: string): NodeLiveConnectionLeaseStatus[] {
+  if (dbPath === ":memory:") return [];
+  const resolvedDbPath = path.resolve(dbPath);
+  return readLiveConnectionLeaseRecords(resolvedDbPath).map(({ leasePath, marker }) => {
+    const owner = liveConnectionLeaseOwnerState(resolvedDbPath, marker);
+    return {
+      leasePath,
+      ownerId: marker.ownerId,
+      nonce: marker.nonce,
+      pid: marker.pid,
+      processStartedAt: marker.processStartedAt,
+      processStartId: marker.processStartId,
+      startedAt: marker.startedAt,
+      live: owner.live,
+      reason: owner.reason,
+    };
+  });
+}
+
+function removeStaleLiveConnectionLease(
+  dbPath: string,
+  stale: {
+    leasePath: string;
+    marker: NodeLiveConnectionLeaseMarker;
+    identity: NodeRestoreLockIdentity;
+  },
+  reason: string,
+): boolean {
+  const resolvedDbPath = path.resolve(dbPath);
+  const current = parseLiveConnectionLease(resolvedDbPath, stale.leasePath);
+  if (!current) return true;
+  if (
+    current.identity.dev !== stale.identity.dev ||
+    current.identity.ino !== stale.identity.ino ||
+    current.marker.ownerId !== stale.marker.ownerId ||
+    current.marker.nonce !== stale.marker.nonce
+  ) {
+    return false;
+  }
+  if (liveConnectionLeaseOwnerState(resolvedDbPath, current.marker).live) return false;
+
+  try {
+    fs.rmSync(stale.leasePath);
+  } catch (error) {
+    if (errnoCode(error) !== "ENOENT") throw error;
+  }
+  syncLiveConnectionLeaseDirectory(resolvedDbPath);
+  recordDiagnostic(
+    "storage",
+    "Reclaimed a stale SQLite live connection lease",
+    {
+      databasePath: resolvedDbPath,
+      leasePath: stale.leasePath,
+      ownerId: stale.marker.ownerId,
+      pid: stale.marker.pid,
+      startedAt: stale.marker.startedAt,
+      reason,
+    },
+    "warn",
+  );
+  return true;
+}
+
+function reclaimStaleLiveConnectionLeases(dbPath: string): void {
+  const resolvedDbPath = path.resolve(dbPath);
+  for (const record of readLiveConnectionLeaseRecords(resolvedDbPath)) {
+    const owner = liveConnectionLeaseOwnerState(resolvedDbPath, record.marker);
+    if (!owner.live) removeStaleLiveConnectionLease(resolvedDbPath, record, owner.reason);
+  }
+}
+
+function assertNoLiveConnectionLeases(dbPath: string, operation: "restore" | "recovery"): void {
+  const resolvedDbPath = path.resolve(dbPath);
+  const live: Array<{
+    leasePath: string;
+    marker: NodeLiveConnectionLeaseMarker;
+    reason: string;
+  }> = [];
+
+  for (const record of readLiveConnectionLeaseRecords(resolvedDbPath)) {
+    const owner = liveConnectionLeaseOwnerState(resolvedDbPath, record.marker);
+    if (owner.live) {
+      live.push({ leasePath: record.leasePath, marker: record.marker, reason: owner.reason });
+      continue;
+    }
+    if (!removeStaleLiveConnectionLease(resolvedDbPath, record, owner.reason)) {
+      live.push({
+        leasePath: record.leasePath,
+        marker: record.marker,
+        reason: `stale ownership changed while being reclaimed (${owner.reason})`,
+      });
+    }
+  }
+
+  if (live.length === 0) return;
+  const ownerDetails = live
+    .slice(0, 5)
+    .map(
+      ({ leasePath, marker, reason }) =>
+        `lease=${leasePath}, pid=${marker.pid}, owner=${marker.ownerId}, nonce=${marker.nonce}, processStartedAt=${marker.processStartedAt}, leaseStartedAt=${marker.startedAt}, liveness=${reason}`,
+    )
+    .join("; ");
+  recordDiagnostic(
+    "storage",
+    "SQLite restore refused because live database connections remain",
+    {
+      databasePath: resolvedDbPath,
+      operation,
+      liveLeaseCount: live.length,
+      owners: ownerDetails,
+    },
+    "error",
+  );
+  throw new Error(
+    `SQLite ${operation} refused because ${live.length} live connection lease(s) exist for "${resolvedDbPath}" (${ownerDetails}). Close every Junban server, CLI, MCP, and development backend using this database before restoring it.`,
+  );
 }
 
 export function listNodeMigrationBackups(dbPath: string): string[] {
@@ -945,6 +1425,8 @@ function recoverInterruptedNodeRestoreOwned(dbPath: string): NodeRestoreRecovery
 
   const marker = parseRestoreMarker(resolvedDbPath);
   if (!marker) return "none";
+  assertNoLiveConnectionLeases(resolvedDbPath, "recovery");
+  assertOwnedRestoreLock(resolvedDbPath, owned);
 
   const paths = restorePaths(resolvedDbPath, marker.transactionId);
   for (const artifact of [
@@ -1004,7 +1486,8 @@ function performRestoreOperation<T>(dbPath: string, operation: () => T): T {
 
 /**
  * Restore an explicitly selected snapshot as one recoverable main/WAL/SHM set.
- * The caller must ensure no Junban process has the target database open.
+ * A durable live-connection lease check enforces that no process has the target
+ * database open before any restore marker or database component is changed.
  */
 export function restoreNodeMigrationBackup(
   dbPath: string,
@@ -1023,6 +1506,7 @@ export function restoreNodeMigrationBackup(
     "restore",
     () => {
       ensurePrivateDirectorySync(path.dirname(resolvedDbPath));
+      assertNoLiveConnectionLeases(resolvedDbPath, "restore");
       recoverInterruptedNodeRestoreOwned(resolvedDbPath);
       validateNodeMigrationBackup(resolvedBackup);
 

@@ -5,6 +5,7 @@ import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { listRecoveryBackups, restoreRecoveryBackup } from "../../src/cli/commands/recovery.js";
 import {
+  acquireNodeLiveConnectionLease,
   createNodeMigrationBackup,
   getNodeRestoreLockPath,
   withNodeRestoreLock,
@@ -45,6 +46,7 @@ describe("CLI recovery commands", () => {
       databasePath: path.resolve(dbPath),
       interruptedRestore: null,
       restoreLock: null,
+      connectionLeases: [],
       backups: [backupPath],
     });
   });
@@ -59,6 +61,28 @@ describe("CLI recovery commands", () => {
         restoreLock: getNodeRestoreLockPath(dbPath),
       });
     });
+  });
+
+  it("reports live connection leases without opening the database", () => {
+    const { dbPath } = createRecoverableDatabase();
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const lease = acquireNodeLiveConnectionLease(dbPath);
+
+    try {
+      listRecoveryBackups({ db: dbPath, json: true });
+      expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toMatchObject({
+        connectionLeases: [
+          {
+            leasePath: lease.leasePath,
+            nonce: lease.nonce,
+            pid: process.pid,
+            live: true,
+          },
+        ],
+      });
+    } finally {
+      lease.release();
+    }
   });
 
   it("explicitly restores the operator-selected snapshot", () => {

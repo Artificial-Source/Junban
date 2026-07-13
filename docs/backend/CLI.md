@@ -6,7 +6,7 @@ The `src/cli/` directory implements the Junban CLI companion tool. It uses Comma
 
 ## Architecture
 
-The CLI registers commands first, then bootstraps the full application services (database, storage, task/project/tag services) only when a task command runs. Help and version output do not initialize storage. Each command handler is lazily imported for fast startup.
+The CLI registers commands first, then bootstraps the full application services (database, storage, task/project/tag services) only when a task command runs. Help and version output do not initialize storage. Each command handler is lazily imported for fast startup. Task command completion and failure both run bootstrap-owned storage cleanup, closing better-sqlite3 and durably releasing its live-connection lease before the one-shot CLI exits.
 
 ```
 CLI Entry (index.ts)
@@ -38,7 +38,7 @@ CLI Entry (index.ts)
 - `junban done <id>` -- complete a task
 - `junban edit <id>` -- edit a task
 - `junban delete <id>` -- delete a task
-- `junban recovery list [--db <path>] [--json]` -- list retained SQLite migration snapshots plus any restore marker/ownership lock without bootstrapping application storage
+- `junban recovery list [--db <path>] [--json]` -- list retained SQLite migration snapshots plus any restore marker, ownership lock, and live/stale connection leases without bootstrapping application storage
 - `junban recovery restore <backup> [--db <path>] [--json]` -- explicitly restore one operator-selected snapshot through the locked, durable main/WAL/SHM protocol
 
 ---
@@ -51,9 +51,9 @@ Windows uses Node-supported path checks but inherits filesystem ACLs from the ch
 
 ## SQLite recovery commands
 
-Recovery commands are intentionally separate from task commands and do not call `bootstrap()`. `recovery list` resolves the selected database path, reports retained snapshots under its `backups/` directory, and reports both the durable restore marker and `<database>.restore.lock.json` ownership lock when present. It reports paths only; it does not open SQLite, reclaim a lock, or run recovery.
+Recovery commands are intentionally separate from task commands and do not call `bootstrap()`. `recovery list` resolves the selected database path, reports retained snapshots under its `backups/` directory, and reports the durable restore marker, `<database>.restore.lock.json` ownership lock, and every `<database>.live-connections/*.lease.json` record with PID, process-start time, and current live/stale determination. It does not open the target SQLite database, reclaim coordination state, or run recovery.
 
-`recovery restore` requires an explicit snapshot path and acquires the per-database cross-process ownership lock before examining any earlier marker. It validates the source, stages it beside the target, quarantines the existing main database and WAL/SHM sidecars as one recoverable set, publishes and syncs the new main image with no live sidecars, validates it, and then clears marker/quarantine state before releasing the lock. A live owner causes a bounded fail-closed error containing PID/start/operation diagnostics; a killed or PID-reused owner is reclaimed only after liveness checks prove it stale. Corrupt locks are preserved for operator inspection. Stop all Junban processes and copy the database set before use; the lock closes startup races but is not permission to replace a database already open by a long-running process.
+`recovery restore` requires an explicit snapshot path and acquires the per-database cross-process ownership lock before examining any earlier marker. While holding that lock it refuses immediately if any cached better-sqlite3 connection has a live lease. Dead and PID-reused owners are reclaimed only after process/PID-start checks prove each lease stale. This closes both the startup-open race and the previously unguarded idle-open lifetime. Restore then validates the source, stages it beside the target, quarantines the existing main database and WAL/SHM sidecars as one recoverable set, publishes and syncs the new main image with no live sidecars, validates it, and clears marker/quarantine state before releasing the lock. A live ownership-lock holder still causes a bounded error containing PID/start/operation diagnostics. Corrupt ownership or lease records are preserved for operator inspection. Stop all Junban processes and copy the database set before use; do not delete lease files to force restore.
 
 Repository invocation uses `pnpm cli -- recovery ...`; installed packages use `junban recovery ...`. Retained pre-migration images are never generic-corruption candidates because they may contain older schema and user data. Choosing one through `recovery restore` is an explicit rollback, after which normal startup reapplies pending migrations.
 

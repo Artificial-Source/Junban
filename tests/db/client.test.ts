@@ -12,12 +12,18 @@ import {
   createNodeMigrationBackup,
   getNodeRestoreLockPath,
   getNodeRestoreMarkerPath,
+  inspectNodeLiveConnectionLeases,
   restoreNodeMigrationBackup,
 } from "../../src/db/migration-backup.js";
 
 const tempDirs: string[] = [];
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const restoreOwnerFixture = path.join(__dirname, "fixtures", "node-restore-owner.ts");
+const liveConnectionOwnerFixture = path.join(
+  __dirname,
+  "fixtures",
+  "node-live-connection-owner.ts",
+);
 
 async function waitForFile(
   filePath: string,
@@ -41,6 +47,39 @@ async function killChild(child: ChildProcess): Promise<void> {
   await exited;
 }
 
+async function waitForChildExit(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  await once(child, "exit");
+}
+
+function spawnLiveConnectionOwner(
+  dbPath: string,
+  readyPath: string,
+  shutdownPath?: string,
+): { child: ChildProcess; stderr: () => string } {
+  let childStderr = "";
+  const args = ["--import", "tsx", liveConnectionOwnerFixture, dbPath, readyPath];
+  if (shutdownPath) args.push(shutdownPath);
+  const child = spawn(process.execPath, args, { stdio: ["ignore", "ignore", "pipe"] });
+  child.stderr?.on("data", (chunk) => {
+    childStderr += String(chunk);
+  });
+  return { child, stderr: () => childStderr };
+}
+
+function createRecoverableDatabase(name: string): { dbPath: string; backupPath: string } {
+  const dbPath = makeTempDbPath(name);
+  const native = new Database(dbPath);
+  try {
+    native.exec("CREATE TABLE lease_test (value TEXT); INSERT INTO lease_test VALUES ('snapshot')");
+    const backupPath = createNodeMigrationBackup(native, dbPath);
+    native.exec("UPDATE lease_test SET value = 'current'");
+    return { dbPath, backupPath };
+  } finally {
+    native.close();
+  }
+}
+
 function makeTempDbPath(name: string): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-db-client-test-"));
   tempDirs.push(dir);
@@ -55,13 +94,26 @@ afterEach(() => {
 });
 
 describe("db client singleton path handling", () => {
-  it("reuses the same connection for the same path", () => {
+  it("reuses the same connection and one live lease for the same path", () => {
     const dbPath = makeTempDbPath("same.sqlite");
 
     const first = getDb(dbPath);
     const second = getDb(dbPath);
 
     expect(second).toBe(first);
+    const leases = inspectNodeLiveConnectionLeases(dbPath);
+    expect(leases).toHaveLength(1);
+    expect(leases[0]).toMatchObject({ pid: process.pid, live: true });
+  });
+
+  it("durably releases the cached connection lease on reset", () => {
+    const dbPath = makeTempDbPath("reset.sqlite");
+    getDb(dbPath);
+    expect(inspectNodeLiveConnectionLeases(dbPath)).toHaveLength(1);
+
+    resetDbConnectionForTests();
+
+    expect(inspectNodeLiveConnectionLeases(dbPath)).toEqual([]);
   });
 
   it("switches connection when DB path changes", () => {
@@ -72,6 +124,8 @@ describe("db client singleton path handling", () => {
     const second = getDb(secondPath);
 
     expect(second).not.toBe(first);
+    expect(inspectNodeLiveConnectionLeases(firstPath)).toEqual([]);
+    expect(inspectNodeLiveConnectionLeases(secondPath)).toHaveLength(1);
   });
 
   it("does not keep stale instance when switching back", () => {
@@ -136,6 +190,97 @@ describe("db client singleton path handling", () => {
     expect(db.all(sql`SELECT value FROM restore_test`)).toEqual([{ value: "old" }]);
     expect(fs.existsSync(getNodeRestoreMarkerPath(dbPath))).toBe(false);
   });
+
+  it(
+    "blocks explicit restore while another process keeps an idle cached connection open",
+    { timeout: 15_000 },
+    async () => {
+      const { dbPath, backupPath } = createRecoverableDatabase("idle-live-connection.sqlite");
+      const readyPath = `${dbPath}.owner-ready`;
+      const { child, stderr } = spawnLiveConnectionOwner(dbPath, readyPath);
+
+      try {
+        await waitForFile(readyPath, child, stderr);
+        expect(inspectNodeLiveConnectionLeases(dbPath)).toEqual([
+          expect.objectContaining({ pid: child.pid, live: true }),
+        ]);
+
+        expect(() => restoreNodeMigrationBackup(dbPath, backupPath, { lockWaitMs: 0 })).toThrow(
+          /restore refused because 1 live connection lease/i,
+        );
+
+        const current = new Database(dbPath, { readonly: true });
+        try {
+          expect(current.prepare("SELECT value FROM lease_test").get()).toEqual({
+            value: "current",
+          });
+        } finally {
+          current.close();
+        }
+      } finally {
+        await killChild(child);
+      }
+    },
+  );
+
+  it(
+    "reclaims a killed connection owner's stale lease before explicit restore",
+    { timeout: 15_000 },
+    async () => {
+      const { dbPath, backupPath } = createRecoverableDatabase("killed-live-connection.sqlite");
+      const readyPath = `${dbPath}.owner-ready`;
+      const { child, stderr } = spawnLiveConnectionOwner(dbPath, readyPath);
+
+      try {
+        await waitForFile(readyPath, child, stderr);
+        await killChild(child);
+        expect(inspectNodeLiveConnectionLeases(dbPath)).toEqual([
+          expect.objectContaining({ pid: child.pid, live: false }),
+        ]);
+
+        restoreNodeMigrationBackup(dbPath, backupPath, { lockWaitMs: 0 });
+
+        expect(inspectNodeLiveConnectionLeases(dbPath)).toEqual([]);
+        const restored = new Database(dbPath, { readonly: true });
+        try {
+          expect(restored.prepare("SELECT value FROM lease_test").get()).toEqual({
+            value: "snapshot",
+          });
+        } finally {
+          restored.close();
+        }
+      } finally {
+        await killChild(child);
+      }
+    },
+  );
+
+  it(
+    "durably releases the live lease during orderly process shutdown",
+    { timeout: 15_000 },
+    async () => {
+      const { dbPath, backupPath } = createRecoverableDatabase("shutdown-live-connection.sqlite");
+      const readyPath = `${dbPath}.owner-ready`;
+      const shutdownPath = `${dbPath}.shutdown`;
+      const { child, stderr } = spawnLiveConnectionOwner(dbPath, readyPath, shutdownPath);
+
+      try {
+        await waitForFile(readyPath, child, stderr);
+        expect(inspectNodeLiveConnectionLeases(dbPath)).toHaveLength(1);
+
+        fs.writeFileSync(shutdownPath, "shutdown\n", { mode: 0o600 });
+        await waitForChildExit(child);
+
+        expect(child.exitCode).toBe(0);
+        expect(inspectNodeLiveConnectionLeases(dbPath)).toEqual([]);
+        expect(() =>
+          restoreNodeMigrationBackup(dbPath, backupPath, { lockWaitMs: 0 }),
+        ).not.toThrow();
+      } finally {
+        await killChild(child);
+      }
+    },
+  );
 
   it(
     "fails closed while another process actively restores, then recovers after its owner is killed",

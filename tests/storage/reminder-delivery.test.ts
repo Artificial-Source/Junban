@@ -116,7 +116,7 @@ for (const [backend, createHarness] of [
       expect(ownerB.releaseOwner("owner-b").released).toBe(true);
     });
 
-    it("normalizes offset input and prevents concurrent duplicate claims", () => {
+    it("normalizes offset input and replays an active claim only to the same owner", () => {
       const { first, second } = createHarness();
       first.insertTask(task());
       const clock = () => new Date(START);
@@ -132,7 +132,8 @@ for (const [backend, createHarness] of [
         attempts: 1,
         status: "claimed",
       });
-      expect(racingClaim).toEqual([]);
+      expect(racingClaim).toEqual(firstClaim);
+      expect(racingClaim[0]).toMatchObject({ attempts: 1, claimOwner: "shared-owner" });
       expect(firstClaim[0].id).toBe("reminder-task@2026-11-01T05:30:00.000Z");
     });
 

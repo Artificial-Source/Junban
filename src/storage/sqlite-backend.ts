@@ -526,6 +526,28 @@ export class SQLiteBackend implements IStorage {
       }
       const reconciled = this.reconcileReminderOccurrencesInDatabase(database, now);
 
+      // An exact claim retry normally replays through the application mutation
+      // gateway. If that process-local replay is lost after the mutation commits
+      // (for example, the backend restarts after losing the response), return the
+      // still-active claims for this same logical owner. Their attempt count and
+      // expiry are left untouched, and another owner can never observe them here.
+      const activeClaims = database
+        .select()
+        .from(schema.reminderOccurrences)
+        .where(
+          and(
+            eq(schema.reminderOccurrences.status, "claimed"),
+            eq(schema.reminderOccurrences.claimOwner, ownerId),
+          ),
+        )
+        .orderBy(
+          schema.reminderOccurrences.nextAttemptAt,
+          schema.reminderOccurrences.scheduledAt,
+          schema.reminderOccurrences.id,
+        )
+        .limit(limit)
+        .all() as ReminderOccurrenceRow[];
+
       const candidates = database
         .select()
         .from(schema.reminderOccurrences)
@@ -541,7 +563,7 @@ export class SQLiteBackend implements IStorage {
           schema.reminderOccurrences.scheduledAt,
           schema.reminderOccurrences.id,
         )
-        .limit(limit)
+        .limit(Math.max(0, limit - activeClaims.length))
         .all() as ReminderOccurrenceRow[];
 
       const claimed: ReminderOccurrenceRow[] = [];
@@ -578,7 +600,7 @@ export class SQLiteBackend implements IStorage {
       }
       return {
         changes: reconciled.changes + claimChanges,
-        occurrences: claimed.map(cloneOccurrence),
+        occurrences: [...activeClaims, ...claimed].map(cloneOccurrence),
       };
     });
   }

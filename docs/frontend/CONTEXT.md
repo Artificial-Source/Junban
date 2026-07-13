@@ -199,9 +199,12 @@ This nesting order still matters because inner providers can depend on outer one
   - `SettingsProvider` -- context provider component
   - `useGeneralSettings()` -- hook to consume the context
 - **Context Value:**
-  - `settings: GeneralSettings` -- current settings object
-  - `loaded: boolean` -- whether settings have been loaded from storage
-  - `updateSetting: <K>(key, value) => void` -- update a single setting
+  - `settings: GeneralSettings` -- renderable UI settings (safe defaults on hydration failure)
+  - `authoritativeSettings: GeneralSettings | null` -- last complete persisted hydration; `null` gates reminder delivery
+  - `loaded: boolean` -- whether the UI may render settings/defaults
+  - `hydrationStatus: "loading" | "ready" | "error"` and `hydrationError` -- persisted-authority state, distinct from UI readiness
+  - `updateSetting: <K>(key, value) => void` -- optimistic UI update; authoritative state changes only after persistence acknowledges it
+  - `refreshSettings(): Promise<void>` -- retries complete hydration
 - **GeneralSettings Interface:**
   - `accent_color: string` -- hex color for accent
   - `density: "compact" | "default" | "comfortable"`
@@ -225,7 +228,7 @@ This nesting order still matters because inner providers can depend on outer one
   - `reduce_animations` -> toggles `reduce-motion` class on `<html>`
 - **Key Dependencies:** `api` (getAppSetting, setAppSetting)
 - **Used By:** `GeneralTab.tsx`, `AppearanceTab.tsx`, `DatePicker.tsx`, `useSoundEffect.ts`, `Today.tsx`, `Project.tsx`, and any component that reads user preferences
-- **Notes:** The provider loads settings via one batch fetch on mount, but no longer hides the whole app while waiting. Visual defaults come from `DEFAULT_SETTINGS` plus early theme/bootstrap work in `main.tsx`, then persisted settings replace them as soon as the fetch resolves. Updates remain visually immediate, but packaged direct persistence no longer reports durable success early: `setAppSetting` rejects a post-commit flush failure and `ApplicationLifecycleProvider` shows the retained safe retry action. All setting values are stored as strings in the backend. Notification booleans and offsets are validated while loading; malformed persisted values retain defaults instead of silently enabling a channel or exposing an invalid option. The `darkenColor` helper converts hex to HSL, reduces lightness, and converts back. The context is created with default values so `useGeneralSettings()` can be called without a provider (returns defaults).
+- **Notes:** The provider loads settings via one batch fetch on mount, but no longer hides the whole app while waiting. Visual defaults come from `DEFAULT_SETTINGS` plus early theme/bootstrap work in `main.tsx`, then persisted settings replace them as soon as the fetch resolves. UI readiness and persisted authority are deliberately separate: a failed load renders defaults, records a diagnostic, exposes an accessible **Retry settings** alert, and leaves `authoritativeSettings` null so reminder claims remain paused. A successful refresh supplies authority and activates the worker. Updates remain visually immediate, while delivery-visible authority changes only after `setAppSetting` resolves; packaged direct persistence still rejects a post-commit flush failure and `ApplicationLifecycleProvider` shows the retained safe retry action. All setting values are stored as strings in the backend. Notification booleans and offsets are validated while loading; malformed persisted values retain defaults instead of silently enabling a channel or exposing an invalid option. The `darkenColor` helper converts hex to HSL, reduces lightness, and converts back. The context default is render-safe but non-authoritative.
 
 ---
 

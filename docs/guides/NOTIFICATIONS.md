@@ -28,13 +28,14 @@ On Windows, install Junban before relying on native notifications. Development o
 
 ## Durable owner workflow
 
-- One client acquires a fixed 90-second global lease and renews it every 30 seconds.
-- Startup, native heartbeat, visible/online resume, and a fallback interval request a bounded due claim. Duplicate signals coalesce and never overlap one client's checks.
-- A lost or locally expired lease stops new claims. Unmount releases best effort, but backend expiry is authoritative after crashes, sleep, network loss, or abrupt process termination.
-- Each mutation carries a stable identity for that logical action through fetch and packaged direct-service adapters.
+- Delivery does not acquire or claim until one complete persisted-settings hydration succeeds. If settings cannot load, the UI renders safe defaults but shows an accessible retry alert, records a diagnostic, and keeps delivery paused; a successful refresh activates it.
+- One client acquires a fixed 90-second global lease and renews it every 30 seconds. The client derives the TTL only from the server's `expiresAt - updatedAt`, charges request transit time against it, and converts it to a conservative `performance.now()` deadline. It never compares a server timestamp with the client wall clock; backend lease/claim state remains authoritative across clock skew.
+- Startup, native heartbeat, visible/online resume, and a fallback interval request a bounded due claim. Duplicate signals coalesce and never overlap one client's checks. A claim whose response is lost retries with the same logical key; the backend can also return an unexpired claim to that same owner without extending it or incrementing attempts.
+- A lost or locally expired lease stops new claims and every awaited task/status/channel boundary rechecks mount and owner generation before another external side effect. Unmount releases best effort, but backend expiry is authoritative after crashes, sleep, network loss, or abrupt process termination.
 - Before a channel runs, the worker fetches the current task and rejects an edited, cleared, completed, cancelled, deleted, or otherwise stale occurrence through the backend failure transition. Backend completion conditionally clears only the still-matching reminder timestamp.
-- Channel exceptions use backend bounded exponential retry. Permission denial or capability unavailability uses enabled fallbacks instead. Diagnostics contain runtime/status categories and counts, never task titles or reminder identifiers.
-- Normal retries and concurrent clients cannot reclaim a live claim. As with any OS/browser notification API, an abrupt process crash after the external channel accepts a banner but before Junban persists the delivered acknowledgement leaves a narrow at-least-once recovery window; the external channel and local database do not share a transaction.
+- Enabled system, toast, and sound channels are isolated: one rejection never skips the others. Sound is awaited through the raw playback promise, so an AudioContext failure is not a sound success. If at least one channel accepts, only accepted channel names are acknowledged; if none accepts, the occurrence enters bounded retry. All-disabled remains the deliberate terminal `suppressed` outcome.
+- Once any channel accepts, the process retains that occurrence and one stable delivered-acknowledgement identity in memory. An ambiguous acknowledgement retries only that acknowledgement: failed or already accepted channels never run again in the same process. Diagnostics contain runtime/status categories and counts, never task titles or reminder identifiers.
+- Normal retries and concurrent clients cannot reclaim a live claim. As with any OS/browser notification API, an abrupt process crash after an external channel accepts but before Junban persists the delivered acknowledgement remains the narrow at-least-once recovery window; the external channel and local database do not share a transaction.
 
 ## User controls
 
@@ -44,3 +45,9 @@ On Windows, install Junban before relying on native notifications. Development o
 - Persisted notification booleans and default offset values are allowlisted; malformed values fall back to safe defaults.
 
 Lease duration, renewal timing, claim size, and retry delays are runtime policy, not user settings.
+
+## Native quit and restart
+
+Both packaged direct mode and fetch-mode Tauri dispatch the same joined renderer preparation event. The reminder worker pauses new triggers, drains any already-claimed delivery through its delivered/failed acknowledgement, and durably releases its owner lease while the direct runtime still accepts writes. Only after renderer joiners finish may direct runtime quiescence, plugin unload, final storage flush, and native shutdown acknowledgement proceed. A release or acknowledgement failure cancels shutdown rather than leaving a false graceful-exit result.
+
+If native completion is canceled or fails, direct runtime restoration finishes first. A joined cancellation event then resumes the worker and immediately checks/reacquires with the same logical owner; it does not wait for the former 90-second lease to expire. Abrupt process termination cannot use this handshake and continues to rely on backend expiry.

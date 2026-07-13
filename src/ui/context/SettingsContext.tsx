@@ -5,9 +5,11 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   type ReactNode,
 } from "react";
 import { getAllSettings, setAppSetting } from "../api/settings.js";
+import { recordDiagnostic } from "../../utils/diagnostics.js";
 import { createLogger } from "../../utils/logger.js";
 import { normalizeReminderOffset, type ReminderOffsetSetting } from "../utils/local-wall-time.js";
 
@@ -132,16 +134,26 @@ function isValidPersistedSetting(key: keyof GeneralSettings, value: string): boo
   return true;
 }
 
-interface SettingsContextValue {
+export type SettingsHydrationStatus = "loading" | "ready" | "error";
+
+export interface SettingsContextValue {
+  /** UI settings; safe defaults remain renderable when hydration fails. */
   settings: GeneralSettings;
+  /** Last fully hydrated persisted settings, or null while delivery must stay paused. */
+  authoritativeSettings: GeneralSettings | null;
   loaded: boolean;
+  hydrationStatus: SettingsHydrationStatus;
+  hydrationError: string | null;
   updateSetting: <K extends keyof GeneralSettings>(key: K, value: GeneralSettings[K]) => void;
   refreshSettings: () => Promise<void>;
 }
 
 const SettingsContext = createContext<SettingsContextValue>({
   settings: DEFAULT_SETTINGS,
+  authoritativeSettings: null,
   loaded: false,
+  hydrationStatus: "loading",
+  hydrationError: null,
   updateSetting: () => {},
   refreshSettings: async () => {},
 });
@@ -221,12 +233,21 @@ function applyFontFamily(family: GeneralSettings["font_family"]) {
 
 export function SettingsProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<GeneralSettings>(DEFAULT_SETTINGS);
+  const [authoritativeSettings, setAuthoritativeSettings] = useState<GeneralSettings | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [hydrationStatus, setHydrationStatus] = useState<SettingsHydrationStatus>("loading");
+  const [hydrationError, setHydrationError] = useState<string | null>(null);
+  const loadSequence = useRef(0);
 
   const loadSettings = useCallback(async (shouldApply: () => boolean = () => true) => {
+    const sequence = ++loadSequence.current;
+    if (shouldApply()) {
+      setHydrationStatus("loading");
+      setHydrationError(null);
+    }
     try {
       const allSettings = await getAllSettings();
-      if (!shouldApply()) return;
+      if (!shouldApply() || sequence !== loadSequence.current) return;
       const next = { ...DEFAULT_SETTINGS };
       for (const key of SETTING_KEYS) {
         if (key in allSettings && isValidPersistedSetting(key, allSettings[key])) {
@@ -237,17 +258,34 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         }
       }
       setSettings(next);
+      setAuthoritativeSettings(next);
       applyAccentColor(next.accent_color);
       applyDensity(next.density);
       applyFontSize(next.font_size);
       applyReduceAnimations(next.reduce_animations);
       applyFontFamily(next.font_family);
       setLoaded(true);
+      setHydrationStatus("ready");
     } catch (err) {
-      log.warn("Failed to load settings, using defaults", {
-        error: err instanceof Error ? err.message : String(err),
-      });
-      if (shouldApply()) setLoaded(true);
+      if (!shouldApply() || sequence !== loadSequence.current) return;
+      const error = err instanceof Error ? err.message : String(err);
+      log.warn("Failed to load settings, using defaults", { error });
+      recordDiagnostic(
+        "settings",
+        "Persisted settings could not be hydrated; reminder delivery is paused",
+        { error },
+        "warn",
+      );
+      setSettings(DEFAULT_SETTINGS);
+      setAuthoritativeSettings(null);
+      applyAccentColor(DEFAULT_SETTINGS.accent_color);
+      applyDensity(DEFAULT_SETTINGS.density);
+      applyFontSize(DEFAULT_SETTINGS.font_size);
+      applyReduceAnimations(DEFAULT_SETTINGS.reduce_animations);
+      applyFontFamily(DEFAULT_SETTINGS.font_family);
+      setLoaded(true);
+      setHydrationError(error);
+      setHydrationStatus("error");
     }
   }, []);
 
@@ -272,23 +310,64 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         if (key === "font_family") applyFontFamily(value as GeneralSettings["font_family"]);
         return next;
       });
-      setAppSetting(key, String(value)).catch((err: unknown) =>
-        log.error("Failed to persist setting", {
-          key,
-          error: err instanceof Error ? err.message : String(err),
-        }),
-      );
+      setAppSetting(key, String(value))
+        .then(() => {
+          // Delivery consumes only values acknowledged by persistence. A failed
+          // optimistic UI update therefore cannot silently change its channels.
+          setAuthoritativeSettings((current) => (current ? { ...current, [key]: value } : current));
+        })
+        .catch((err: unknown) =>
+          log.error("Failed to persist setting", {
+            key,
+            error: err instanceof Error ? err.message : String(err),
+          }),
+        );
     },
     [],
   );
 
+  const contextValue = useMemo(
+    () => ({
+      settings,
+      authoritativeSettings,
+      loaded,
+      hydrationStatus,
+      hydrationError,
+      updateSetting,
+      refreshSettings: () => loadSettings(),
+    }),
+    [
+      settings,
+      authoritativeSettings,
+      loaded,
+      hydrationStatus,
+      hydrationError,
+      updateSetting,
+      loadSettings,
+    ],
+  );
+
   return (
-    <SettingsContext.Provider
-      value={useMemo(
-        () => ({ settings, loaded, updateSetting, refreshSettings: () => loadSettings() }),
-        [settings, loaded, updateSetting, loadSettings],
+    <SettingsContext.Provider value={contextValue}>
+      {hydrationStatus === "error" && (
+        <div
+          role="alert"
+          className="fixed inset-x-4 top-4 z-[100] mx-auto flex max-w-3xl items-start justify-between gap-4 rounded-xl border border-amber-400/60 bg-amber-950 px-4 py-3 text-sm text-amber-50 shadow-xl"
+        >
+          <span>
+            Junban could not load persisted settings. Defaults are shown, but reminder delivery is
+            paused to avoid using the wrong channels.
+            {hydrationError ? ` ${hydrationError}` : ""}
+          </span>
+          <button
+            type="button"
+            className="shrink-0 rounded bg-white/10 px-2 py-1 font-medium hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2"
+            onClick={() => void loadSettings()}
+          >
+            Retry settings
+          </button>
+        </div>
       )}
-    >
       {children}
     </SettingsContext.Provider>
   );

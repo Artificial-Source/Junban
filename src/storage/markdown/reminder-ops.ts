@@ -194,6 +194,18 @@ export function claimDueReminderOccurrences(
   }
   const reconciled = reconcileReminderOccurrences(idx, now);
 
+  const byDeliveryOrder = (left: ReminderOccurrenceRow, right: ReminderOccurrenceRow) =>
+    left.nextAttemptAt.localeCompare(right.nextAttemptAt) ||
+    left.scheduledAt.localeCompare(right.scheduledAt) ||
+    left.id.localeCompare(right.id);
+
+  // Cooperate with an exact logical claim retry even if an application replay
+  // cache was lost after commit. Same-owner active claims are returned without
+  // extending their expiry or incrementing attempts.
+  const activeClaims = Array.from(idx.reminderOccurrenceIndex.values())
+    .filter((occurrence) => occurrence.status === "claimed" && occurrence.claimOwner === ownerId)
+    .sort(byDeliveryOrder)
+    .slice(0, limit);
   const candidates = Array.from(idx.reminderOccurrenceIndex.values())
     .filter(
       (occurrence) =>
@@ -201,13 +213,8 @@ export function claimDueReminderOccurrences(
         occurrence.scheduledAt <= now &&
         occurrence.nextAttemptAt <= now,
     )
-    .sort(
-      (left, right) =>
-        left.nextAttemptAt.localeCompare(right.nextAttemptAt) ||
-        left.scheduledAt.localeCompare(right.scheduledAt) ||
-        left.id.localeCompare(right.id),
-    )
-    .slice(0, limit);
+    .sort(byDeliveryOrder)
+    .slice(0, Math.max(0, limit - activeClaims.length));
 
   const claimed = candidates.map((occurrence) => {
     const next: ReminderOccurrenceRow = {
@@ -222,7 +229,10 @@ export function claimDueReminderOccurrences(
     return cloneOccurrence(next);
   });
   if (claimed.length > 0) persistReminders(idx);
-  return { changes: reconciled.changes + claimed.length, occurrences: claimed };
+  return {
+    changes: reconciled.changes + claimed.length,
+    occurrences: [...activeClaims.map(cloneOccurrence), ...claimed],
+  };
 }
 
 export function completeReminderOccurrence(

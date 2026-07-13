@@ -10,6 +10,7 @@ import { useDirectServices } from "./api/helpers.js";
 const logger = createLogger("native-lifecycle");
 
 export const RENDERER_SHUTDOWN_PREPARATION_EVENT = "junban:prepare-shutdown";
+export const RENDERER_SHUTDOWN_CANCELLATION_EVENT = "junban:cancel-shutdown-preparation";
 
 export interface RendererShutdownPreparationDetail {
   action: ApplicationShutdownAction;
@@ -21,37 +22,50 @@ let preparedDirectRuntime: {
   cancelShutdownPreparation: () => Promise<void>;
 } | null = null;
 
-async function prepareRendererShutdown(action: ApplicationShutdownAction): Promise<void> {
-  if (useDirectServices()) {
-    const { getServices } = await import("./api/direct-services.js");
-    const services = await getServices();
-    // Retain the runtime before preparation so a failed final flush can still
-    // restore the exact plugin snapshot during native cancellation.
-    preparedDirectRuntime = services;
-    await services.prepareShutdown(action);
-    return;
-  }
-
-  // Fetch-mode Tauri owns no database/plugin graph in this renderer. Modules
-  // with renderer-local resources can join this explicit teardown boundary.
+async function dispatchRendererLifecycleJoin(
+  eventName: string,
+  action: ApplicationShutdownAction,
+): Promise<void> {
   const pending: Promise<unknown>[] = [];
   const detail: RendererShutdownPreparationDetail = {
     action,
     waitUntil: (promise) => pending.push(Promise.resolve(promise)),
   };
   window.dispatchEvent(
-    new CustomEvent<RendererShutdownPreparationDetail>(RENDERER_SHUTDOWN_PREPARATION_EVENT, {
+    new CustomEvent<RendererShutdownPreparationDetail>(eventName, {
       detail,
     }),
   );
   await Promise.all(pending);
 }
 
-async function cancelRendererShutdownPreparation(): Promise<void> {
+async function prepareRendererShutdown(action: ApplicationShutdownAction): Promise<void> {
+  if (useDirectServices()) {
+    const { getServices } = await import("./api/direct-services.js");
+    const services = await getServices();
+    // Retain the runtime before any joined preparation so failure can restore
+    // both the runtime and renderer-local owners during native cancellation.
+    preparedDirectRuntime = services;
+    // Renderer-local workers must drain and release while direct storage still
+    // accepts writes. Runtime quiescence and its final flush happen afterward.
+    await dispatchRendererLifecycleJoin(RENDERER_SHUTDOWN_PREPARATION_EVENT, action);
+    await services.prepareShutdown(action);
+    return;
+  }
+
+  // Fetch-mode Tauri owns no database/plugin graph in this renderer, but local
+  // resources still join the exact same explicit teardown boundary.
+  await dispatchRendererLifecycleJoin(RENDERER_SHUTDOWN_PREPARATION_EVENT, action);
+}
+
+async function cancelRendererShutdownPreparation(action: ApplicationShutdownAction): Promise<void> {
   const runtime = preparedDirectRuntime;
+  // Direct storage must accept mutations again before renderer-local owners
+  // reacquire their leases. Fetch mode has no local runtime to restore.
   await runtime?.cancelShutdownPreparation();
-  // Retain the runtime after a failed restoration so the next cancellation
-  // attempt can retry the same active-plugin snapshot.
+  await dispatchRendererLifecycleJoin(RENDERER_SHUTDOWN_CANCELLATION_EVENT, action);
+  // Retain the runtime after a failed restoration/cancellation join so the next
+  // cancellation attempt can retry the same active-plugin snapshot.
   if (preparedDirectRuntime === runtime) preparedDirectRuntime = null;
 }
 

@@ -7,6 +7,7 @@ import { drizzle, type BetterSQLite3Database } from "drizzle-orm/better-sqlite3"
 import { migrate as applyMigrations } from "drizzle-orm/better-sqlite3/migrator";
 import { sql } from "drizzle-orm";
 import * as schema from "../db/schema.js";
+import { PublishedDurabilityUnconfirmedError } from "../core/errors.js";
 import {
   PRIVATE_FILE_MODE,
   assertTrustedPathSync,
@@ -15,6 +16,7 @@ import {
   repairPrivateFileSync,
 } from "../utils/private-fs.js";
 import { MarkdownBackend, type MarkdownBackendOptions } from "./markdown-backend.js";
+import { assertMarkdownMigrationRecoveryClear } from "./markdown/recovery.js";
 import { canonicalizeMarkdownVaultPath } from "./markdown/vault-path.js";
 import {
   assertMigrationIntegrity,
@@ -27,7 +29,8 @@ import {
   type StorageMigrationSnapshot,
 } from "./migration-snapshot.js";
 
-const MIGRATION_MARKER_FORMAT = "junban-markdown-sqlite-migration-v1";
+const LEGACY_MIGRATION_MARKER_FORMAT = "junban-markdown-sqlite-migration-v1";
+const MIGRATION_MARKER_FORMAT = "junban-markdown-sqlite-migration-v2";
 const TEMP_TOKEN_PATTERN = /^[a-f0-9]{64}$/;
 const NO_FOLLOW = process.platform === "win32" ? 0 : (fs.constants.O_NOFOLLOW ?? 0);
 const MIGRATIONS_FOLDER = path.resolve(
@@ -47,7 +50,9 @@ export type MarkdownMigrationPhase =
   | "copied"
   | "destination-verified"
   | "source-reverified"
-  | "published";
+  /** Atomic destination link exists, but its directory is not synced yet. */
+  | "published"
+  | "durability-confirmed";
 
 export interface MarkdownToSqliteMigrationOptions {
   source: string;
@@ -64,6 +69,8 @@ export interface MarkdownToSqliteMigrationOptions {
 
 export interface MarkdownToSqliteMigrationReport {
   status: "dry-run" | "migrated";
+  /** True only when this report completed a retained post-publication retry. */
+  verificationRetry?: boolean;
   dryRun: boolean;
   source: {
     path: string;
@@ -87,6 +94,7 @@ export interface MarkdownToSqliteMigrationReport {
     checksumMatch: boolean;
     sqliteIntegrity: "ok" | "planned";
     foreignKeyViolations: number;
+    directorySync: "planned" | "confirmed" | "unsupported";
   };
   synthesized: {
     chatMessageIds: number;
@@ -96,11 +104,31 @@ export interface MarkdownToSqliteMigrationReport {
   emptyChatSessionsNotRepresentable: number;
 }
 
+type LegacyMigrationMarker = {
+  format: typeof LEGACY_MIGRATION_MARKER_FORMAT;
+  destination: string;
+  temporaryDatabase: string;
+};
+
 type MigrationMarker = {
   format: typeof MIGRATION_MARKER_FORMAT;
   destination: string;
   temporaryDatabase: string;
+  expectedReport: MarkdownToSqliteMigrationReport;
 };
+
+type AnyMigrationMarker = LegacyMigrationMarker | MigrationMarker;
+
+export interface MarkdownMigrationDurabilityStatus {
+  status: "pending";
+  destination: string;
+  inventory: MigrationInventory;
+  inventoryMatch: boolean;
+  checksumMatch: boolean;
+  sqliteIntegrity: "ok";
+  foreignKeyViolations: number;
+  retryCommand: string;
+}
 
 type NativeDatabase = InstanceType<typeof Database>;
 type MigrationDatabase = BetterSQLite3Database<typeof schema>;
@@ -133,8 +161,12 @@ export function isPathContained(
   );
 }
 
-function assertDestinationAbsent(destination: string): void {
-  const occupied = [destination, `${destination}-wal`, `${destination}-shm`].filter((candidate) =>
+function destinationSidecarPaths(destination: string): string[] {
+  return [`${destination}-wal`, `${destination}-shm`, `${destination}-journal`];
+}
+
+function assertDestinationSidecarsAbsent(destination: string): void {
+  const occupied = destinationSidecarPaths(destination).filter((candidate) =>
     lstatIfPresent(candidate),
   );
   if (occupied.length > 0) {
@@ -144,8 +176,22 @@ function assertDestinationAbsent(destination: string): void {
   }
 }
 
-function syncDirectoryBestEffort(directoryPath: string): boolean {
-  if (process.platform === "win32") return false;
+function assertDestinationAbsent(destination: string): void {
+  const occupied = [destination, ...destinationSidecarPaths(destination)].filter((candidate) =>
+    lstatIfPresent(candidate),
+  );
+  if (occupied.length > 0) {
+    throw new Error(
+      `Refusing Markdown migration because destination SQLite data already exists: ${occupied.join(", ")}`,
+    );
+  }
+}
+
+type DirectorySyncResult = "confirmed" | "unsupported";
+
+/** Treat only explicit platform/filesystem lack of directory fsync as unsupported. */
+function syncDirectory(directoryPath: string): DirectorySyncResult {
+  if (process.platform === "win32") return "unsupported";
   let descriptor: number | undefined;
   try {
     descriptor = fs.openSync(
@@ -153,10 +199,12 @@ function syncDirectoryBestEffort(directoryPath: string): boolean {
       fs.constants.O_RDONLY | (fs.constants.O_DIRECTORY ?? 0),
     );
     fs.fsyncSync(descriptor);
-    return true;
+    return "confirmed";
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (["EINVAL", "ENOTSUP", "ENOSYS", "EBADF"].includes(code ?? "")) return false;
+    if (["EINVAL", "ENOTSUP", "ENOSYS", "EBADF"].includes(code ?? "")) {
+      return "unsupported";
+    }
     throw error;
   } finally {
     if (descriptor !== undefined) fs.closeSync(descriptor);
@@ -186,28 +234,115 @@ function safeRemoveRegularFile(targetPath: string): boolean {
   return true;
 }
 
-function readMigrationMarker(markerPath: string): MigrationMarker | undefined {
+const MIGRATION_INVENTORY_KEYS: Array<keyof MigrationInventory> = [
+  "tasks",
+  "projects",
+  "tags",
+  "taskTags",
+  "pluginSettings",
+  "appSettings",
+  "chatSessions",
+  "chatMessages",
+  "pluginPermissions",
+  "templates",
+  "sections",
+  "taskComments",
+  "taskActivity",
+  "taskRelations",
+  "dailyStats",
+  "aiMemories",
+];
+
+function isStoredInventory(value: unknown): value is MigrationInventory {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const inventory = value as Record<string, unknown>;
+  return (
+    Object.keys(inventory).sort().join("\0") === [...MIGRATION_INVENTORY_KEYS].sort().join("\0") &&
+    MIGRATION_INVENTORY_KEYS.every(
+      (key) => Number.isSafeInteger(inventory[key]) && (inventory[key] as number) >= 0,
+    )
+  );
+}
+
+function isStoredMigrationReport(
+  value: unknown,
+  destination: string,
+): value is MarkdownToSqliteMigrationReport {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const report = value as Partial<MarkdownToSqliteMigrationReport>;
+  return (
+    report.status === "migrated" &&
+    report.dryRun === false &&
+    typeof report.source?.path === "string" &&
+    isStoredInventory(report.source.inventory) &&
+    typeof report.source.checksum === "string" &&
+    typeof report.source.recognizedContentChecksum === "string" &&
+    report.destination?.path === destination &&
+    isStoredInventory(report.destination.inventory) &&
+    typeof report.destination.checksum === "string" &&
+    report.destination.published === true &&
+    report.validation?.sourceStable === true &&
+    report.validation.inventoryMatch === true &&
+    report.validation.checksumMatch === true &&
+    report.validation.sqliteIntegrity === "ok" &&
+    report.validation.foreignKeyViolations === 0 &&
+    report.validation.directorySync === "planned"
+  );
+}
+
+function readMigrationMarker(markerPath: string): AnyMigrationMarker | undefined {
   const stats = lstatIfPresent(markerPath);
   if (!stats || stats.isSymbolicLink() || !stats.isFile()) return undefined;
   if (
-    process.platform !== "win32" &&
-    typeof process.geteuid === "function" &&
-    stats.uid !== process.geteuid()
+    (process.platform !== "win32" && (stats.mode & 0o777) !== PRIVATE_FILE_MODE) ||
+    (process.platform !== "win32" &&
+      typeof process.geteuid === "function" &&
+      stats.uid !== process.geteuid())
   ) {
     return undefined;
   }
+  let descriptor: number | undefined;
   try {
-    const value = JSON.parse(fs.readFileSync(markerPath, "utf8")) as Partial<MigrationMarker>;
+    descriptor = fs.openSync(markerPath, fs.constants.O_RDONLY | NO_FOLLOW);
+    const opened = fs.fstatSync(descriptor);
     if (
-      value.format !== MIGRATION_MARKER_FORMAT ||
+      !opened.isFile() ||
+      opened.dev !== stats.dev ||
+      opened.ino !== stats.ino ||
+      (process.platform !== "win32" && (opened.mode & 0o777) !== PRIVATE_FILE_MODE)
+    ) {
+      return undefined;
+    }
+    const value = JSON.parse(fs.readFileSync(descriptor, "utf8")) as Partial<MigrationMarker>;
+    const current = fs.lstatSync(markerPath);
+    if (
+      current.isSymbolicLink() ||
+      !current.isFile() ||
+      current.dev !== opened.dev ||
+      current.ino !== opened.ino
+    ) {
+      return undefined;
+    }
+    if (
+      (value.format !== MIGRATION_MARKER_FORMAT &&
+        value.format !== LEGACY_MIGRATION_MARKER_FORMAT) ||
       typeof value.destination !== "string" ||
       typeof value.temporaryDatabase !== "string"
     ) {
       return undefined;
     }
-    return value as MigrationMarker;
+    const destination = path.resolve(value.destination);
+    if (
+      value.format === MIGRATION_MARKER_FORMAT &&
+      !isStoredMigrationReport(value.expectedReport, destination)
+    ) {
+      return undefined;
+    }
+    return value as AnyMigrationMarker;
   } catch {
     return undefined;
+  } finally {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
   }
 }
 
@@ -234,6 +369,22 @@ export function cleanupInterruptedMarkdownMigration(destinationPath: string): nu
       continue;
     }
 
+    const temporaryStats = lstatIfPresent(temporaryDatabase);
+    const destinationStats = lstatIfPresent(destination);
+    if (
+      marker.format === MIGRATION_MARKER_FORMAT &&
+      temporaryStats?.isFile() &&
+      !temporaryStats.isSymbolicLink() &&
+      destinationStats?.isFile() &&
+      !destinationStats.isSymbolicLink() &&
+      temporaryStats.dev === destinationStats.dev &&
+      temporaryStats.ino === destinationStats.ino
+    ) {
+      // Publication happened but its retained durability authority has not been
+      // cleared. Never delete either hard link from generic crash cleanup.
+      continue;
+    }
+
     const dataRemoved = [
       `${temporaryDatabase}-wal`,
       `${temporaryDatabase}-shm`,
@@ -242,11 +393,14 @@ export function cleanupInterruptedMarkdownMigration(destinationPath: string): nu
     ].every((candidate) => safeRemoveRegularFile(candidate));
     if (dataRemoved && safeRemoveRegularFile(markerPath)) cleaned += 1;
   }
-  if (cleaned > 0) syncDirectoryBestEffort(directory);
+  if (cleaned > 0) syncDirectory(directory);
   return cleaned;
 }
 
-function createMigrationTemporaryDatabase(destination: string): {
+function createMigrationTemporaryDatabase(
+  destination: string,
+  expectedReport: MarkdownToSqliteMigrationReport,
+): {
   temporaryDatabase: string;
   markerPath: string;
 } {
@@ -273,13 +427,14 @@ function createMigrationTemporaryDatabase(destination: string): {
         format: MIGRATION_MARKER_FORMAT,
         destination,
         temporaryDatabase,
+        expectedReport,
       };
       fs.writeFileSync(markerDescriptor, `${JSON.stringify(marker)}\n`, "utf8");
       fs.fsyncSync(markerDescriptor);
       fs.closeSync(markerDescriptor);
       markerDescriptor = undefined;
       // Make cleanup authority durable before any database inode can appear.
-      syncDirectoryBestEffort(directory);
+      syncDirectory(directory);
 
       // Reserve the database itself exclusively. SQLite may open this inode,
       // but migration never adopts or truncates a pre-existing random sibling.
@@ -292,7 +447,7 @@ function createMigrationTemporaryDatabase(destination: string): {
       fs.fsyncSync(databaseDescriptor);
       fs.closeSync(databaseDescriptor);
       databaseDescriptor = undefined;
-      syncDirectoryBestEffort(directory);
+      syncDirectory(directory);
       return { temporaryDatabase, markerPath };
     } catch (error) {
       if (markerDescriptor !== undefined) fs.closeSync(markerDescriptor);
@@ -329,7 +484,7 @@ function cleanupCurrentMigrationArtifacts(temporaryDatabase: string, markerPath:
     }
   }
   try {
-    syncDirectoryBestEffort(path.dirname(temporaryDatabase));
+    syncDirectory(path.dirname(temporaryDatabase));
   } catch {
     // Cleanup durability cannot invalidate an already-published database.
   }
@@ -507,20 +662,142 @@ function publishWithoutReplace(temporaryDatabase: string, destination: string): 
       throw error;
     }
   }
-  // The destination is the same already-validated 0600 inode as the temp.
-  // Avoid any fallible metadata operation after the publication boundary.
-  try {
-    syncDirectoryBestEffort(path.dirname(destination));
-  } catch {
-    // The complete private image is already atomically published. Do not turn
-    // post-publication directory-sync diagnostics into a destructive retry.
-  }
 }
 
 function inventoriesMatch(left: MigrationInventory, right: MigrationInventory): boolean {
-  return (Object.keys(left) as Array<keyof MigrationInventory>).every(
-    (key) => left[key] === right[key],
-  );
+  return MIGRATION_INVENTORY_KEYS.every((key) => left[key] === right[key]);
+}
+
+type PendingPublishedMigration = {
+  marker: MigrationMarker;
+  markerPath: string;
+  temporaryDatabase: string;
+};
+
+function findPendingPublishedMigration(
+  destinationPath: string,
+): PendingPublishedMigration | undefined {
+  const destination = path.resolve(destinationPath);
+  const directory = path.dirname(destination);
+  const directoryStats = lstatIfPresent(directory);
+  if (!directoryStats) return undefined;
+  if (directoryStats.isSymbolicLink() || !directoryStats.isDirectory()) {
+    throw new Error(`Migration destination parent is not a real directory: ${directory}`);
+  }
+  const destinationStats = lstatIfPresent(destination);
+  if (!destinationStats || destinationStats.isSymbolicLink() || !destinationStats.isFile()) {
+    return undefined;
+  }
+
+  const prefix = migrationTempPrefix(destination);
+  const pending: PendingPublishedMigration[] = [];
+  for (const entry of fs.readdirSync(directory)) {
+    if (!entry.startsWith(prefix) || !entry.endsWith(".tmp.marker.json")) continue;
+    const token = entry.slice(prefix.length, -".tmp.marker.json".length);
+    if (!TEMP_TOKEN_PATTERN.test(token)) continue;
+    const markerPath = path.join(directory, entry);
+    const temporaryDatabase = markerPath.slice(0, -".marker.json".length);
+    const marker = readMigrationMarker(markerPath);
+    if (
+      !marker ||
+      marker.format !== MIGRATION_MARKER_FORMAT ||
+      path.resolve(marker.destination) !== destination ||
+      path.resolve(marker.temporaryDatabase) !== temporaryDatabase
+    ) {
+      continue;
+    }
+    const temporaryStats = lstatIfPresent(temporaryDatabase);
+    if (
+      !temporaryStats ||
+      temporaryStats.isSymbolicLink() ||
+      !temporaryStats.isFile() ||
+      temporaryStats.dev !== destinationStats.dev ||
+      temporaryStats.ino !== destinationStats.ino
+    ) {
+      continue;
+    }
+    pending.push({ marker, markerPath, temporaryDatabase });
+  }
+  if (pending.length > 1) {
+    throw new Error(`Refusing ambiguous retained migration durability state for ${destination}`);
+  }
+  return pending[0];
+}
+
+function validatePendingPublishedMigration(pending: PendingPublishedMigration): {
+  inventoryMatch: boolean;
+  checksumMatch: boolean;
+  sqliteIntegrity: "ok";
+  foreignKeyViolations: number;
+} {
+  const verified = verifySqliteDatabase(pending.temporaryDatabase);
+  const inventory = migrationInventory(verified.snapshot);
+  const checksum = migrationChecksum(verified.snapshot);
+  return {
+    inventoryMatch: inventoriesMatch(
+      pending.marker.expectedReport.destination.inventory,
+      inventory,
+    ),
+    checksumMatch: pending.marker.expectedReport.destination.checksum === checksum,
+    sqliteIntegrity: verified.integrity,
+    foreignKeyViolations: verified.foreignKeyViolations,
+  };
+}
+
+/** Non-mutating status inspection for an atomically published, unsynced migration. */
+export function getMarkdownMigrationDurabilityStatus(
+  destinationPath: string,
+): MarkdownMigrationDurabilityStatus | undefined {
+  const destination = path.resolve(destinationPath);
+  const pending = findPendingPublishedMigration(destination);
+  if (!pending) return undefined;
+  assertDestinationSidecarsAbsent(destination);
+  const validation = validatePendingPublishedMigration(pending);
+  return {
+    status: "pending",
+    destination,
+    inventory: pending.marker.expectedReport.destination.inventory,
+    ...validation,
+    retryCommand: `junban storage migrate --destination ${destination} --verify`,
+  };
+}
+
+/** Revalidate retained publication authority, retry directory fsync, then clear it. */
+export function verifyPublishedMarkdownMigration(
+  destinationPath: string,
+): MarkdownToSqliteMigrationReport {
+  const destination = path.resolve(destinationPath);
+  assertTrustedPathSync(destination);
+  const pending = findPendingPublishedMigration(destination);
+  if (!pending) {
+    throw new Error(`No retained published migration durability state exists for ${destination}`);
+  }
+  assertDestinationSidecarsAbsent(destination);
+  const validation = validatePendingPublishedMigration(pending);
+  if (!validation.inventoryMatch || !validation.checksumMatch) {
+    throw new Error(
+      `Retained published migration validation mismatch (inventory=${validation.inventoryMatch}, checksum=${validation.checksumMatch}); state and destination were left intact`,
+    );
+  }
+
+  let directorySync: DirectorySyncResult;
+  try {
+    directorySync = syncDirectory(path.dirname(destination));
+  } catch (error) {
+    throw new PublishedDurabilityUnconfirmedError(destination, error);
+  }
+
+  const report: MarkdownToSqliteMigrationReport = {
+    ...pending.marker.expectedReport,
+    verificationRetry: true,
+    validation: {
+      ...pending.marker.expectedReport.validation,
+      ...validation,
+      directorySync,
+    },
+  };
+  cleanupCurrentMigrationArtifacts(pending.temporaryDatabase, pending.markerPath);
+  return report;
 }
 
 export function migrateMarkdownToSqlite(
@@ -533,7 +810,7 @@ export function migrateMarkdownToSqlite(
     throw new Error("Markdown migration destination must be a persistent new SQLite path");
   }
 
-  const sourcePath = canonicalizeMarkdownVaultPath(
+  let sourcePath = canonicalizeMarkdownVaultPath(
     options.source,
     options.sourceBackendOptions?.caseInsensitivePaths,
   );
@@ -547,6 +824,9 @@ export function migrateMarkdownToSqlite(
     );
   }
 
+  // This gate precedes every source-record read and performs no recovery,
+  // cleanup, lock reclamation, permission repair, or vault mutation.
+  sourcePath = assertMarkdownMigrationRecoveryClear(sourcePath);
   assertTrustedPathSync(destination, { requireTrustedParents: !options.dryRun });
   if (!options.dryRun) cleanupInterruptedMarkdownMigration(destination);
   assertDestinationAbsent(destination);
@@ -556,6 +836,7 @@ export function migrateMarkdownToSqlite(
     readOnly: true,
   });
   source.initialize();
+  assertMarkdownMigrationRecoveryClear(sourcePath);
   const capacity = source.getCapacityInfo();
   const sourceContentChecksum = source.getRecognizedContentChecksum();
   const rawSourceSnapshot = source.createMigrationSnapshot();
@@ -565,22 +846,30 @@ export function migrateMarkdownToSqlite(
   const sourceChecksum = migrationChecksum(plannedSnapshot);
   options.onPhase?.("source-read");
 
+  const sourceReport = {
+    path: sourcePath.basePath,
+    recognizedFiles: capacity.recognizedFiles,
+    recognizedTaskFiles: capacity.recognizedTaskFiles,
+    overMarkdownCeiling: capacity.overLimit,
+    inventory: sourceInventory,
+    checksum: sourceChecksum,
+    recognizedContentChecksum: sourceContentChecksum,
+  };
+  const synthesized = {
+    chatMessageIds: prepared.synthesizedChatMessageIds,
+    pluginPermissionTimestamps: prepared.synthesizedPluginPermissionTimestamps,
+  };
+
   if (options.dryRun) {
+    assertMarkdownMigrationRecoveryClear(sourcePath);
     source.initialize();
+    assertMarkdownMigrationRecoveryClear(sourcePath);
     const sourceStable = source.getRecognizedContentChecksum() === sourceContentChecksum;
     if (!sourceStable) throw new Error("Markdown source changed during migration dry run");
     return {
       status: "dry-run",
       dryRun: true,
-      source: {
-        path: sourcePath.basePath,
-        recognizedFiles: capacity.recognizedFiles,
-        recognizedTaskFiles: capacity.recognizedTaskFiles,
-        overMarkdownCeiling: capacity.overLimit,
-        inventory: sourceInventory,
-        checksum: sourceChecksum,
-        recognizedContentChecksum: sourceContentChecksum,
-      },
+      source: sourceReport,
       destination: {
         path: destination,
         inventory: sourceInventory,
@@ -594,22 +883,48 @@ export function migrateMarkdownToSqlite(
         checksumMatch: true,
         sqliteIntegrity: "planned",
         foreignKeyViolations: 0,
+        directorySync: "planned",
       },
-      synthesized: {
-        chatMessageIds: prepared.synthesizedChatMessageIds,
-        pluginPermissionTimestamps: prepared.synthesizedPluginPermissionTimestamps,
-      },
+      synthesized,
       intentionallyNotMigrated: MARKDOWN_TO_SQLITE_NON_RECORD_OMISSIONS,
       emptyChatSessionsNotRepresentable: rawSourceSnapshot.emptyChatSessions.length,
     };
   }
 
+  const expectedReport: MarkdownToSqliteMigrationReport = {
+    status: "migrated",
+    dryRun: false,
+    source: sourceReport,
+    destination: {
+      path: destination,
+      inventory: sourceInventory,
+      checksum: sourceChecksum,
+      published: true,
+      uncapped: true,
+    },
+    validation: {
+      sourceStable: true,
+      inventoryMatch: true,
+      checksumMatch: true,
+      sqliteIntegrity: "ok",
+      foreignKeyViolations: 0,
+      directorySync: "planned",
+    },
+    synthesized,
+    intentionallyNotMigrated: MARKDOWN_TO_SQLITE_NON_RECORD_OMISSIONS,
+    emptyChatSessionsNotRepresentable: rawSourceSnapshot.emptyChatSessions.length,
+  };
+
   const directory = path.dirname(destination);
   ensurePrivateDirectorySync(directory);
   assertDestinationAbsent(destination);
-  const { temporaryDatabase, markerPath } = createMigrationTemporaryDatabase(destination);
+  const { temporaryDatabase, markerPath } = createMigrationTemporaryDatabase(
+    destination,
+    expectedReport,
+  );
   let sqlite: NativeDatabase | undefined;
   let published = false;
+  let durabilityConfirmed = false;
 
   try {
     preparePrivateSqlitePathSync(temporaryDatabase);
@@ -643,35 +958,35 @@ export function migrateMarkdownToSqlite(
     options.onPhase?.("destination-verified");
 
     // Re-enumerate and re-hash recognized source files after the complete copy.
-    // No lock or mutation is performed; a concurrent source change aborts before publication.
+    // Recovery state is checked on both sides so pending rollback bytes are
+    // never accepted as a publishable source snapshot.
+    assertMarkdownMigrationRecoveryClear(sourcePath);
     source.initialize();
+    assertMarkdownMigrationRecoveryClear(sourcePath);
     const sourceStable = source.getRecognizedContentChecksum() === sourceContentChecksum;
-    if (!sourceStable)
+    if (!sourceStable) {
       throw new Error("Markdown source changed during migration; destination was not published");
+    }
     options.onPhase?.("source-reverified");
 
     publishWithoutReplace(temporaryDatabase, destination);
     published = true;
+    // Catch WAL/SHM/rollback-journal paths that appeared in the final absence-
+    // to-link race. Publication is retained and reported unconfirmed rather
+    // than deleting a valid destination inode after the atomic boundary.
+    assertDestinationSidecarsAbsent(destination);
     options.onPhase?.("published");
 
+    const directorySync = syncDirectory(directory);
+    durabilityConfirmed = true;
+    options.onPhase?.("durability-confirmed");
+
     return {
-      status: "migrated",
-      dryRun: false,
-      source: {
-        path: sourcePath.basePath,
-        recognizedFiles: capacity.recognizedFiles,
-        recognizedTaskFiles: capacity.recognizedTaskFiles,
-        overMarkdownCeiling: capacity.overLimit,
-        inventory: sourceInventory,
-        checksum: sourceChecksum,
-        recognizedContentChecksum: sourceContentChecksum,
-      },
+      ...expectedReport,
       destination: {
-        path: destination,
+        ...expectedReport.destination,
         inventory: destinationInventory,
         checksum: destinationChecksum,
-        published,
-        uncapped: true,
       },
       validation: {
         sourceStable,
@@ -679,20 +994,23 @@ export function migrateMarkdownToSqlite(
         checksumMatch,
         sqliteIntegrity: verified.integrity,
         foreignKeyViolations: verified.foreignKeyViolations,
+        directorySync,
       },
-      synthesized: {
-        chatMessageIds: prepared.synthesizedChatMessageIds,
-        pluginPermissionTimestamps: prepared.synthesizedPluginPermissionTimestamps,
-      },
-      intentionallyNotMigrated: MARKDOWN_TO_SQLITE_NON_RECORD_OMISSIONS,
-      emptyChatSessionsNotRepresentable: rawSourceSnapshot.emptyChatSessions.length,
     };
+  } catch (error) {
+    if (published && !durabilityConfirmed) {
+      if (error instanceof PublishedDurabilityUnconfirmedError) throw error;
+      throw new PublishedDurabilityUnconfirmedError(destination, error);
+    }
+    throw error;
   } finally {
     try {
       sqlite?.close();
     } catch {
       // Artifact cleanup below remains best effort and marker-authenticated.
     }
-    cleanupCurrentMigrationArtifacts(temporaryDatabase, markerPath);
+    if (!published || durabilityConfirmed) {
+      cleanupCurrentMigrationArtifacts(temporaryDatabase, markerPath);
+    }
   }
 }

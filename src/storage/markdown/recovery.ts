@@ -1644,6 +1644,71 @@ function isUnmarkedTransactionSafeToClean(transactionPath: string): boolean {
   return true;
 }
 
+function markdownMigrationRecoveryRefusal(basePath: string, states: string[]): StorageError {
+  return new StorageError(
+    `refuse read-only Markdown migration while recovery, transaction, or write-lock state is unresolved for ${basePath}: ${states.join(
+      ", ",
+    )}. Close active writers, then open the vault normally (or run normal Markdown storage initialization) to complete authenticated recovery first. Shared-vault stop signals require their documented manual reconciliation. The migration source was not modified`,
+  );
+}
+
+/**
+ * Non-mutating migration gate. It deliberately does not parse journal payloads,
+ * reclaim stale locks, migrate legacy state paths, create recovery directories,
+ * or replay/clean transactions. Any state that normal initialization might act
+ * on is a stop signal, so migration cannot observe bytes normal recovery would
+ * later roll back.
+ */
+export function assertMarkdownMigrationRecoveryClear(
+  selectedVaultPath: MarkdownVaultPath,
+): MarkdownVaultPath {
+  const vaultPath = validateMarkdownVaultPath(selectedVaultPath, { allowCreatedRoot: true });
+  const states: string[] = [];
+  try {
+    const parentPath = path.dirname(vaultPath.basePath);
+    const parentStats = statsIfPresent(parentPath);
+    if (parentStats?.isDirectory() && !parentStats.isSymbolicLink()) {
+      const baseName = path.basename(vaultPath.basePath);
+      const sharedLock = sharedLockPath(vaultPath);
+      if (statsIfPresent(sharedLock)) states.push(sharedLock);
+      states.push(...sharedRecoveryNotices(vaultPath));
+      const escapedBaseName = baseName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const localArtifactPattern = new RegExp(
+        `^\\.${escapedBaseName}\\.junban-(?:restore|failed)-[a-f0-9]{64}(?:\\.blocked-[a-f0-9]{64})?$`,
+      );
+      for (const entry of fs.readdirSync(parentPath)) {
+        if (localArtifactPattern.test(entry)) states.push(path.join(parentPath, entry));
+      }
+    }
+
+    const rootPath = recoveryRootPath();
+    assertTrustedPathSync(rootPath);
+    const rootStats = statsIfPresent(rootPath);
+    if (rootStats) {
+      assertPrivateDirectory(rootPath, rootStats);
+      const canonicalPath = vaultRecoveryPath(vaultPath);
+      const legacyPath = recoveryPathForIdentity(path.resolve(vaultPath.legacyIdentityPath));
+      for (const recoveryPath of new Set([canonicalPath, legacyPath])) {
+        const recoveryStats = statsIfPresent(recoveryPath);
+        if (!recoveryStats) continue;
+        assertPrivateDirectory(recoveryPath, recoveryStats);
+        for (const entry of fs.readdirSync(recoveryPath)) {
+          states.push(path.join(recoveryPath, entry));
+        }
+      }
+    }
+  } catch (error) {
+    states.push(
+      `poisoned or ambiguous recovery state (${error instanceof Error ? error.message : String(error)})`,
+    );
+  }
+
+  if (states.length > 0) {
+    throw markdownMigrationRecoveryRefusal(vaultPath.basePath, [...new Set(states)].sort());
+  }
+  return vaultPath;
+}
+
 /**
  * Recover only provenance-bound transaction state from the effective user's
  * private application state. Predictable legacy sibling artifacts are never

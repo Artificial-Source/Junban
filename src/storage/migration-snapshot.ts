@@ -106,52 +106,195 @@ function cloneSnapshot(snapshot: StorageMigrationSnapshot): StorageMigrationSnap
   };
 }
 
+type MissingChatIdentity = {
+  message: ChatMessageRow;
+  sourceOrder: number;
+  lower: number;
+  upper: number;
+};
+
+function assignMissingChatMessageIds(messages: ChatMessageRow[]): number {
+  if (messages.length === 0) return 0;
+
+  const sessions = new Map<string, ChatMessageRow[]>();
+  for (const message of messages) {
+    const session = sessions.get(message.sessionId);
+    if (session) session.push(message);
+    else sessions.set(message.sessionId, [message]);
+  }
+
+  const occupied = new Set<number>();
+  for (const [sessionId, sessionMessages] of sessions) {
+    let priorId: number | undefined;
+    for (const message of sessionMessages) {
+      if (message.id === undefined) continue;
+      if (!Number.isSafeInteger(message.id)) {
+        throw new Error(`Migration source has invalid chat message ID: ${message.id}`);
+      }
+      if (occupied.has(message.id)) {
+        throw new Error(`Migration source has duplicate chat message identity: ${message.id}`);
+      }
+      if (priorId !== undefined && message.id <= priorId) {
+        throw new Error(
+          `Migration source chat message IDs cannot preserve Markdown order for session ${sessionId}: ${message.id} follows ${priorId}`,
+        );
+      }
+      occupied.add(message.id);
+      priorId = message.id;
+    }
+  }
+
+  // Markdown chooses the first session encountered whose final message has the
+  // greatest timestamp. Equal timestamps deliberately retain that first session.
+  let latestSessionId: string | undefined;
+  let latestTimestamp: string | undefined;
+  for (const [sessionId, sessionMessages] of sessions) {
+    const timestamp = sessionMessages.at(-1)!.createdAt;
+    if (latestTimestamp === undefined || timestamp > latestTimestamp) {
+      latestSessionId = sessionId;
+      latestTimestamp = timestamp;
+    }
+  }
+  const latestMessages = sessions.get(latestSessionId!)!;
+  const latestLastMessage = latestMessages.at(-1)!;
+  const fixedLatestLastId = latestLastMessage.id;
+
+  if (fixedLatestLastId !== undefined) {
+    for (const message of messages) {
+      if (message.sessionId !== latestSessionId && message.id !== undefined) {
+        if (message.id >= fixedLatestLastId) {
+          throw new Error(
+            `Migration source chat message IDs cannot preserve Markdown latest session ${latestSessionId}: existing ID ${message.id} is not below latest-session ID ${fixedLatestLastId}`,
+          );
+        }
+      }
+    }
+  }
+
+  const missing: MissingChatIdentity[] = [];
+  let sourceOrder = 0;
+  for (const [sessionId, sessionMessages] of sessions) {
+    for (let index = 0; index < sessionMessages.length; index += 1) {
+      const message = sessionMessages[index];
+      if (message.id !== undefined) {
+        sourceOrder += 1;
+        continue;
+      }
+      if (message === latestLastMessage && fixedLatestLastId === undefined) {
+        sourceOrder += 1;
+        continue;
+      }
+
+      let previousIndex = index - 1;
+      while (previousIndex >= 0 && sessionMessages[previousIndex].id === undefined) {
+        previousIndex -= 1;
+      }
+      let nextIndex = index + 1;
+      while (nextIndex < sessionMessages.length && sessionMessages[nextIndex].id === undefined) {
+        nextIndex += 1;
+      }
+
+      let lower =
+        previousIndex >= 0
+          ? sessionMessages[previousIndex].id! + (index - previousIndex)
+          : Number.MIN_SAFE_INTEGER + index;
+      let upper =
+        nextIndex < sessionMessages.length
+          ? sessionMessages[nextIndex].id! - (nextIndex - index)
+          : Number.MAX_SAFE_INTEGER - (sessionMessages.length - 1 - index);
+
+      if (fixedLatestLastId !== undefined && sessionId !== latestSessionId) {
+        upper = Math.min(upper, fixedLatestLastId - 1);
+      } else if (fixedLatestLastId === undefined) {
+        // Reserve one representable integer above every other message for the
+        // synthesized final message of Markdown's latest session.
+        upper = Math.min(upper, Number.MAX_SAFE_INTEGER - 1);
+      }
+      lower = Math.max(lower, Number.MIN_SAFE_INTEGER);
+      upper = Math.min(upper, Number.MAX_SAFE_INTEGER);
+      if (lower > upper) {
+        throw new Error(
+          `Migration source chat message IDs leave no representable SQLite identity for session ${sessionId} at source position ${index}`,
+        );
+      }
+      missing.push({ message, sourceOrder, lower, upper });
+      sourceOrder += 1;
+    }
+  }
+
+  const tryAssign = (minimumPreferredId: number): Map<ChatMessageRow, number> | undefined => {
+    const assigned = new Map<ChatMessageRow, number>();
+    const used = new Set(occupied);
+    const byDeadline = [...missing].sort(
+      (left, right) => left.upper - right.upper || left.sourceOrder - right.sourceOrder,
+    );
+    for (const item of byDeadline) {
+      let candidate = Math.max(item.lower, minimumPreferredId);
+      while (used.has(candidate) && candidate <= item.upper) candidate += 1;
+      if (!Number.isSafeInteger(candidate) || candidate > item.upper) return undefined;
+      assigned.set(item.message, candidate);
+      used.add(candidate);
+    }
+    return assigned;
+  };
+
+  // Prefer ordinary positive SQLite IDs. If fixed negative IDs make that
+  // impossible, retry across SQLite's complete safely representable range.
+  const assigned = tryAssign(1) ?? tryAssign(Number.MIN_SAFE_INTEGER);
+  if (!assigned) {
+    throw new Error(
+      "Migration source chat message IDs leave no collision-free SQLite ordering that preserves Markdown message order",
+    );
+  }
+  for (const [message, id] of assigned) {
+    message.id = id;
+    occupied.add(id);
+  }
+
+  if (fixedLatestLastId === undefined) {
+    let maximum = 0;
+    for (const id of occupied) maximum = Math.max(maximum, id);
+    if (maximum >= Number.MAX_SAFE_INTEGER) {
+      throw new Error(
+        `Migration source chat message IDs leave no representable final ID for Markdown latest session ${latestSessionId}`,
+      );
+    }
+    latestLastMessage.id = maximum + 1;
+    occupied.add(latestLastMessage.id);
+  }
+
+  for (const [sessionId, sessionMessages] of sessions) {
+    for (let index = 1; index < sessionMessages.length; index += 1) {
+      if (sessionMessages[index - 1].id! >= sessionMessages[index].id!) {
+        throw new Error(
+          `Migration source chat message IDs cannot preserve Markdown order for session ${sessionId}`,
+        );
+      }
+    }
+  }
+  let greatestId = Number.MIN_SAFE_INTEGER;
+  for (const message of messages) greatestId = Math.max(greatestId, message.id!);
+  if (latestLastMessage.id !== greatestId) {
+    throw new Error(
+      `Migration source chat message IDs cannot preserve Markdown latest session ${latestSessionId}`,
+    );
+  }
+
+  return missing.length + (fixedLatestLastId === undefined ? 1 : 0);
+}
+
 /**
  * Assign SQLite message identities only where Markdown had no persisted numeric ID.
- * Existing IDs are retained exactly; generated IDs are deterministic and included
- * in both source-plan and destination validation checksums.
+ * Existing IDs are retained exactly. Generated IDs preserve each Markdown chat
+ * document's exact array order and SQLite's ID-based latest-session read.
  */
 export function prepareMigrationSnapshot(
   input: StorageMigrationSnapshot,
 ): PreparedMigrationSnapshot {
   const snapshot = cloneSnapshot(input);
   assertMigrationIntegrity(snapshot);
-
-  const occupiedIds = new Set(
-    snapshot.chatMessages
-      .map((message) => message.id)
-      .filter((id): id is number => id !== undefined),
-  );
-  let nextId = 1;
-  let synthesizedChatMessageIds = 0;
-  const messagesWithoutIds = snapshot.chatMessages
-    .filter((message) => message.id === undefined)
-    .sort((left, right) => {
-      const leftKey = JSON.stringify([
-        left.sessionId,
-        left.createdAt,
-        left.role,
-        left.content,
-        left.toolCallId,
-        left.toolCalls,
-      ]);
-      const rightKey = JSON.stringify([
-        right.sessionId,
-        right.createdAt,
-        right.role,
-        right.content,
-        right.toolCallId,
-        right.toolCalls,
-      ]);
-      return compareText(leftKey, rightKey);
-    });
-  for (const message of messagesWithoutIds) {
-    while (occupiedIds.has(nextId)) nextId += 1;
-    message.id = nextId;
-    occupiedIds.add(nextId);
-    nextId += 1;
-    synthesizedChatMessageIds += 1;
-  }
+  const synthesizedChatMessageIds = assignMissingChatMessageIds(snapshot.chatMessages);
+  assertMigrationIntegrity(snapshot);
 
   // The permission value is persisted by both backends. Markdown has no
   // permission timestamp, while SQLite stores permissions in app_settings.
@@ -181,8 +324,33 @@ function assertReference(
   }
 }
 
-/** Validate all cross-category references before any destination rows are written. */
+function assertFiniteSnapshotNumbers(value: unknown, location: string, seen: Set<object>): void {
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) {
+      throw new Error(
+        `Migration source has non-finite numeric value at ${location}: ${String(value)}`,
+      );
+    }
+    return;
+  }
+  if (!value || typeof value !== "object") return;
+  if (seen.has(value)) throw new Error(`Migration source has cyclic data at ${location}`);
+  seen.add(value);
+  if (Array.isArray(value)) {
+    value.forEach((entry, index) =>
+      assertFiniteSnapshotNumbers(entry, `${location}[${index}]`, seen),
+    );
+  } else {
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      assertFiniteSnapshotNumbers(entry, `${location}.${key}`, seen);
+    }
+  }
+  seen.delete(value);
+}
+
+/** Validate all values and cross-category references before destination creation. */
 export function assertMigrationIntegrity(snapshot: StorageMigrationSnapshot): void {
+  assertFiniteSnapshotNumbers(snapshot, "snapshot", new Set());
   assertUnique(
     "task",
     snapshot.tasks.map((row) => row.id),
@@ -365,17 +533,37 @@ function canonicalMigrationPayload(
   };
 }
 
-function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  if (value && typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([, entry]) => entry !== undefined)
-      .sort(([left], [right]) => compareText(left, right));
-    return `{${entries
-      .map(([key, entry]) => `${JSON.stringify(key)}:${canonicalJson(entry)}`)
-      .join(",")}}`;
+function canonicalJson(value: unknown, seen = new Set<object>()): string {
+  if (value === null) return "null";
+  if (typeof value === "string" || typeof value === "boolean") return JSON.stringify(value);
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) {
+      throw new TypeError(`Cannot canonicalize non-finite JSON number: ${String(value)}`);
+    }
+    return JSON.stringify(value);
   }
-  return JSON.stringify(value);
+  if (typeof value !== "object") {
+    throw new TypeError(`Cannot canonicalize unsupported JSON value: ${typeof value}`);
+  }
+  if (seen.has(value)) throw new TypeError("Cannot canonicalize cyclic JSON data");
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return `[${value.map((entry) => canonicalJson(entry, seen)).join(",")}]`;
+    }
+    const prototype = Object.getPrototypeOf(value);
+    if (prototype !== Object.prototype && prototype !== null) {
+      throw new TypeError("Cannot canonicalize a non-plain JSON object");
+    }
+    const entries = Object.entries(value as Record<string, unknown>).sort(([left], [right]) =>
+      compareText(left, right),
+    );
+    return `{${entries
+      .map(([key, entry]) => `${JSON.stringify(key)}:${canonicalJson(entry, seen)}`)
+      .join(",")}}`;
+  } finally {
+    seen.delete(value);
+  }
 }
 
 /** SHA-256 of normalized representable records, independent of row/file ordering. */

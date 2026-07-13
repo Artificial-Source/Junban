@@ -4,16 +4,27 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "../../src/db/schema.js";
 import { MarkdownBackend } from "../../src/storage/markdown-backend.js";
 import { SQLiteBackend } from "../../src/storage/sqlite-backend.js";
 import {
   cleanupInterruptedMarkdownMigration,
+  getMarkdownMigrationDurabilityStatus,
   isPathContained,
   migrateMarkdownToSqlite,
+  verifyPublishedMarkdownMigration,
 } from "../../src/storage/markdown-to-sqlite-migration.js";
-import { resolveMigrationDestination } from "../../src/cli/commands/storage.js";
+import { PublishedDurabilityUnconfirmedError } from "../../src/core/errors.js";
+import {
+  migrationChecksum,
+  prepareMigrationSnapshot,
+} from "../../src/storage/migration-snapshot.js";
+import {
+  migrateStorage,
+  reportPendingMigrationStorageStatus,
+  resolveMigrationDestination,
+} from "../../src/cli/commands/storage.js";
 import type { IStorage, TaskRow } from "../../src/storage/interface.js";
 
 const temporaryPaths: string[] = [];
@@ -24,6 +35,11 @@ function temporaryDirectory(prefix: string): string {
   temporaryPaths.push(directory);
   return directory;
 }
+
+beforeEach(() => {
+  const stateHome = temporaryDirectory("junban-storage-migrate-state-");
+  vi.stubEnv(process.platform === "win32" ? "LOCALAPPDATA" : "XDG_STATE_HOME", stateHome);
+});
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -246,6 +262,7 @@ describe("dedicated Markdown-to-SQLite migration", () => {
       checksumMatch: true,
       sqliteIntegrity: "ok",
       foreignKeyViolations: 0,
+      directorySync: process.platform === "win32" ? "unsupported" : "confirmed",
     });
     expect(report.source.checksum).toBe(report.destination.checksum);
     expect(report.source.inventory).toMatchObject({
@@ -274,8 +291,8 @@ describe("dedicated Markdown-to-SQLite migration", () => {
     expect(vaultState(vault)).toEqual(before);
 
     const { sqlite, storage } = openDestination(destination);
-    expect(storage.listTasks()).toEqual(expect.arrayContaining(source.listTasks()));
-    expect(storage.listProjects()).toEqual(expect.arrayContaining(source.listProjects()));
+    expect(storage.listTasks()).toEqual(source.listTasks());
+    expect(storage.listProjects()).toEqual(source.listProjects());
     expect(storage.listTags()).toEqual(source.listTags());
     expect(storage.listAllTaskTags()).toEqual(source.listAllTaskTags());
     expect(storage.listSections("project-child")).toEqual(source.listSections("project-child"));
@@ -294,12 +311,27 @@ describe("dedicated Markdown-to-SQLite migration", () => {
       updatedAt: pluginUpdatedAt,
     });
     expect(storage.getAppSetting("theme")?.updatedAt).toBe(themeUpdatedAt);
-    expect(storage.listChatMessages("session-1")).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ id: 42, content: "Original question" }),
-        expect.objectContaining({ id: 1, content: "Original answer" }),
-      ]),
-    );
+    expect(storage.listChatMessages("session-1")).toEqual([
+      {
+        id: 42,
+        sessionId: "session-1",
+        role: "user",
+        content: "Original question",
+        toolCallId: null,
+        toolCalls: null,
+        createdAt: now,
+      },
+      {
+        id: 43,
+        sessionId: "session-1",
+        role: "assistant",
+        content: "Original answer",
+        toolCallId: "call-1",
+        toolCalls: '[{"id":"call-1"}]',
+        createdAt: "2026-07-13T12:01:00.000Z",
+      },
+    ]);
+    expect(storage.getLatestSessionId()).toEqual(source.getLatestSessionId());
     expect(storage.listChatSessions()[0].title).toBe("Migration chat");
     sqlite.close();
 
@@ -309,6 +341,137 @@ describe("dedicated Markdown-to-SQLite migration", () => {
     }
     expect(fs.existsSync(`${destination}-wal`)).toBe(false);
     expect(fs.existsSync(`${destination}-shm`)).toBe(false);
+  });
+
+  it("preserves exact chat order and Markdown latest-session ties with mixed existing IDs", () => {
+    const root = temporaryDirectory("junban-storage-migrate-chat-order-");
+    const vault = path.join(root, "vault");
+    const source = new MarkdownBackend(vault);
+    source.initialize();
+    for (const message of [
+      {
+        id: 10,
+        sessionId: "session-a",
+        role: "user",
+        content: "a-first",
+        toolCallId: null,
+        toolCalls: null,
+        createdAt: "2026-07-13T10:00:00.000Z",
+      },
+      {
+        sessionId: "session-a",
+        role: "assistant",
+        content: "a-middle",
+        toolCallId: null,
+        toolCalls: null,
+        createdAt: "2026-07-13T11:00:00.000Z",
+      },
+      {
+        id: 30,
+        sessionId: "session-a",
+        role: "user",
+        content: "a-last",
+        toolCallId: null,
+        toolCalls: null,
+        createdAt: "2026-07-13T13:00:00.000Z",
+      },
+      {
+        id: 5,
+        sessionId: "session-b",
+        role: "user",
+        content: "b-first",
+        toolCallId: null,
+        toolCalls: null,
+        createdAt: "2026-07-13T12:00:00.000Z",
+      },
+      {
+        sessionId: "session-b",
+        role: "assistant",
+        content: "b-last",
+        toolCallId: null,
+        toolCalls: null,
+        createdAt: "2026-07-13T13:00:00.000Z",
+      },
+    ] as const) {
+      source.insertChatMessage({ ...message });
+    }
+    const authoritativeSource = new MarkdownBackend(vault, true, { readOnly: true });
+    authoritativeSource.initialize();
+    const destination = path.join(root, "ordered.db");
+
+    migrateMarkdownToSqlite({ source: vault, destination });
+
+    const { sqlite, storage } = openDestination(destination);
+    expect(storage.listChatMessages("session-a")).toEqual([
+      { ...authoritativeSource.listChatMessages("session-a")[0], id: 10 },
+      { ...authoritativeSource.listChatMessages("session-a")[1], id: 11 },
+      { ...authoritativeSource.listChatMessages("session-a")[2], id: 30 },
+    ]);
+    expect(storage.listChatMessages("session-b")).toEqual([
+      { ...authoritativeSource.listChatMessages("session-b")[0], id: 5 },
+      { ...authoritativeSource.listChatMessages("session-b")[1], id: 6 },
+    ]);
+    expect(authoritativeSource.getLatestSessionId()).toEqual({ sessionId: "session-a" });
+    expect(storage.getLatestSessionId()).toEqual(authoritativeSource.getLatestSessionId());
+    sqlite.close();
+  });
+
+  it("aborts chat ID layouts that cannot preserve source order or latest-session semantics", () => {
+    const root = temporaryDirectory("junban-storage-migrate-chat-impossible-");
+    const vault = path.join(root, "vault");
+    const source = new MarkdownBackend(vault);
+    source.initialize();
+    source.insertChatMessage({
+      id: 10,
+      sessionId: "out-of-order",
+      role: "user",
+      content: "first",
+      toolCallId: null,
+      toolCalls: null,
+      createdAt: "2026-07-13T10:00:00.000Z",
+    });
+    source.insertChatMessage({
+      id: 9,
+      sessionId: "out-of-order",
+      role: "assistant",
+      content: "second",
+      toolCallId: null,
+      toolCalls: null,
+      createdAt: "2026-07-13T11:00:00.000Z",
+    });
+    const destination = path.join(root, "impossible.db");
+
+    expect(() => migrateMarkdownToSqlite({ source: vault, destination })).toThrow(
+      /cannot preserve Markdown order/,
+    );
+    expect(fs.existsSync(destination)).toBe(false);
+    expect(fs.readdirSync(root).some((entry) => entry.includes("junban-migrate"))).toBe(false);
+
+    const latestVault = path.join(root, "latest-vault");
+    const latestSource = new MarkdownBackend(latestVault);
+    latestSource.initialize();
+    latestSource.insertChatMessage({
+      id: 5,
+      sessionId: "session-latest",
+      role: "user",
+      content: "latest by Markdown timestamp",
+      toolCallId: null,
+      toolCalls: null,
+      createdAt: "2026-07-13T14:00:00.000Z",
+    });
+    latestSource.insertChatMessage({
+      id: 10,
+      sessionId: "session-old",
+      role: "user",
+      content: "older but larger fixed ID",
+      toolCallId: null,
+      toolCalls: null,
+      createdAt: "2026-07-13T12:00:00.000Z",
+    });
+    expect(() =>
+      migrateMarkdownToSqlite({ source: latestVault, destination: path.join(root, "latest.db") }),
+    ).toThrow(/cannot preserve Markdown latest session/);
+    expect(fs.existsSync(path.join(root, "latest.db"))).toBe(false);
   });
 
   it("dry-runs without creating destination files", () => {
@@ -345,6 +508,40 @@ describe("dedicated Markdown-to-SQLite migration", () => {
     expect(fs.existsSync(destination)).toBe(true);
   });
 
+  it("rejects non-finite human-edited numeric fields before destination creation", () => {
+    const root = temporaryDirectory("junban-storage-migrate-non-finite-");
+    const vault = path.join(root, "vault");
+    createCompleteMarkdownVault(vault);
+    const taskPath = Object.keys(vaultState(vault))
+      .filter((relativePath) => relativePath.endsWith(".md"))
+      .map((relativePath) => path.join(vault, relativePath))
+      .find((candidate) => fs.readFileSync(candidate, "utf8").includes("Parent recurring task"))!;
+    const original = fs.readFileSync(taskPath, "utf8");
+    fs.writeFileSync(taskPath, original.replace("priority: 1", "priority: .inf"), {
+      mode: 0o600,
+    });
+    const destination = path.join(root, "invalid.db");
+
+    expect(() => migrateMarkdownToSqlite({ source: vault, destination })).toThrow(
+      /non-finite numeric value.*priority/i,
+    );
+    expect(fs.existsSync(destination)).toBe(false);
+    expect(fs.readdirSync(root).some((entry) => entry.includes("junban-migrate"))).toBe(false);
+  });
+
+  it("makes canonical migration hashing fail closed on non-finite and unsupported JSON", () => {
+    const root = temporaryDirectory("junban-storage-migrate-canonical-json-");
+    const vault = path.join(root, "vault");
+    const source = createCompleteMarkdownVault(vault);
+    const prepared = prepareMigrationSnapshot(source.createMigrationSnapshot()).snapshot;
+    prepared.tasks[0].priority = Number.NaN;
+    expect(() => migrationChecksum(prepared)).toThrow(/non-finite JSON number/i);
+
+    prepared.tasks[0].priority = 1;
+    (prepared.tasks[0] as unknown as Record<string, unknown>).title = undefined;
+    expect(() => migrationChecksum(prepared)).toThrow(/unsupported JSON value/i);
+  });
+
   it("refuses an existing destination and leaves its bytes unchanged", () => {
     const root = temporaryDirectory("junban-storage-migrate-existing-");
     const vault = path.join(root, "vault");
@@ -356,6 +553,22 @@ describe("dedicated Markdown-to-SQLite migration", () => {
       /destination SQLite data already exists/,
     );
     expect(fs.readFileSync(destination, "utf8")).toBe("existing data");
+  });
+
+  it("treats a hot rollback journal as occupied and preserves it byte-for-byte", () => {
+    const root = temporaryDirectory("junban-storage-migrate-hot-journal-");
+    const vault = path.join(root, "vault");
+    createCompleteMarkdownVault(vault);
+    const destination = path.join(root, "hot.db");
+    const journal = `${destination}-journal`;
+    const journalBytes = Buffer.from("hot rollback journal bytes");
+    fs.writeFileSync(journal, journalBytes, { mode: 0o600 });
+
+    expect(() => migrateMarkdownToSqlite({ source: vault, destination })).toThrow(
+      /destination SQLite data already exists/,
+    );
+    expect(fs.readFileSync(journal)).toEqual(journalBytes);
+    expect(fs.existsSync(destination)).toBe(false);
   });
 
   it("does not replace a destination that appears at the atomic publication boundary", () => {
@@ -379,6 +592,58 @@ describe("dedicated Markdown-to-SQLite migration", () => {
     expect(fs.readdirSync(root).some((entry) => entry.includes("junban-migrate"))).toBe(false);
   });
 
+  it("refuses a rollback journal that appears at the publication boundary", () => {
+    const root = temporaryDirectory("junban-storage-migrate-journal-race-");
+    const vault = path.join(root, "vault");
+    createCompleteMarkdownVault(vault);
+    const destination = path.join(root, "journal-raced.db");
+    const journal = `${destination}-journal`;
+
+    expect(() =>
+      migrateMarkdownToSqlite({
+        source: vault,
+        destination,
+        onPhase: (phase) => {
+          if (phase === "source-reverified") {
+            fs.writeFileSync(journal, "racing hot journal", { mode: 0o600 });
+          }
+        },
+      }),
+    ).toThrow(/destination SQLite data already exists/);
+    expect(fs.existsSync(destination)).toBe(false);
+    expect(fs.readFileSync(journal, "utf8")).toBe("racing hot journal");
+    expect(fs.readdirSync(root).some((entry) => entry.includes("junban-migrate"))).toBe(false);
+  });
+
+  it("retains publication authority when a rollback journal wins the final link race", () => {
+    const root = temporaryDirectory("junban-storage-migrate-journal-link-race-");
+    const vault = path.join(root, "vault");
+    createCompleteMarkdownVault(vault);
+    const destination = path.join(root, "journal-link-raced.db");
+    const journal = `${destination}-journal`;
+    const originalLink = fs.linkSync;
+    const linkSpy = vi.spyOn(fs, "linkSync").mockImplementation((sourcePath, destinationPath) => {
+      fs.writeFileSync(journal, "racing hot journal", { mode: 0o600 });
+      return originalLink(sourcePath, destinationPath);
+    });
+
+    let failure: unknown;
+    try {
+      migrateMarkdownToSqlite({ source: vault, destination });
+    } catch (error) {
+      failure = error;
+    } finally {
+      linkSpy.mockRestore();
+    }
+
+    expect(failure).toBeInstanceOf(PublishedDurabilityUnconfirmedError);
+    expect(fs.existsSync(destination)).toBe(true);
+    expect(fs.readFileSync(journal, "utf8")).toBe("racing hot journal");
+    expect(fs.readdirSync(root).some((entry) => entry.includes("junban-migrate"))).toBe(true);
+    fs.unlinkSync(journal);
+    expect(verifyPublishedMarkdownMigration(destination).status).toBe("migrated");
+  });
+
   it("removes temporary data after an injected pre-publication failure", () => {
     const root = temporaryDirectory("junban-storage-migrate-failure-");
     const vault = path.join(root, "vault");
@@ -396,6 +661,137 @@ describe("dedicated Markdown-to-SQLite migration", () => {
     ).toThrow("injected copy failure");
     expect(fs.existsSync(destination)).toBe(false);
     expect(fs.readdirSync(root).some((entry) => entry.includes("junban-migrate"))).toBe(false);
+  });
+
+  it("retains and verifies published state after a real destination-directory fsync failure", () => {
+    const root = temporaryDirectory("junban-storage-migrate-durability-");
+    const vault = path.join(root, "vault");
+    createCompleteMarkdownVault(vault);
+    const destination = path.join(root, "published.db");
+    const originalFsync = fs.fsyncSync;
+    let failDirectorySync = false;
+    const fsyncSpy = vi.spyOn(fs, "fsyncSync").mockImplementation((descriptor) => {
+      if (failDirectorySync && fs.fstatSync(descriptor).isDirectory()) {
+        const error = new Error(
+          "injected destination directory I/O failure",
+        ) as NodeJS.ErrnoException;
+        error.code = "EIO";
+        throw error;
+      }
+      return originalFsync(descriptor);
+    });
+
+    let failure: unknown;
+    try {
+      migrateMarkdownToSqlite({
+        source: vault,
+        destination,
+        onPhase: (phase) => {
+          if (phase === "published") failDirectorySync = true;
+        },
+      });
+    } catch (error) {
+      failure = error;
+    } finally {
+      fsyncSpy.mockRestore();
+    }
+
+    expect(failure).toBeInstanceOf(PublishedDurabilityUnconfirmedError);
+    expect((failure as PublishedDurabilityUnconfirmedError).code).toBe(
+      "PUBLISHED_DURABILITY_UNCONFIRMED",
+    );
+    expect(fs.existsSync(destination)).toBe(true);
+    expect(cleanupInterruptedMarkdownMigration(destination)).toBe(0);
+    expect(getMarkdownMigrationDurabilityStatus(destination)).toEqual({
+      status: "pending",
+      destination,
+      inventory: {
+        tasks: 2,
+        projects: 2,
+        tags: 1,
+        taskTags: 1,
+        pluginSettings: 1,
+        appSettings: 4,
+        chatSessions: 1,
+        chatMessages: 2,
+        pluginPermissions: 1,
+        templates: 1,
+        sections: 1,
+        taskComments: 1,
+        taskActivity: 1,
+        taskRelations: 1,
+        dailyStats: 1,
+        aiMemories: 1,
+      },
+      inventoryMatch: true,
+      checksumMatch: true,
+      sqliteIntegrity: "ok",
+      foreignKeyViolations: 0,
+      retryCommand: `junban storage migrate --destination ${destination} --verify`,
+    });
+    expect(fs.readdirSync(root).some((entry) => entry.includes("junban-migrate"))).toBe(true);
+
+    vi.stubEnv("STORAGE_MODE", "sqlite");
+    vi.stubEnv("DB_PATH", destination);
+    const statusLog = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    expect(reportPendingMigrationStorageStatus({ json: true })).toBe(true);
+    expect(JSON.parse(String(statusLog.mock.calls[0][0]))).toEqual({
+      mode: "sqlite",
+      path: destination,
+      currentCount: 2,
+      ceiling: null,
+      uncapped: true,
+      overLimit: false,
+      migrationDurability: getMarkdownMigrationDurabilityStatus(destination),
+    });
+    statusLog.mockRestore();
+
+    const verifyLog = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const report = migrateStorage({ destination, verify: true, json: true });
+    verifyLog.mockRestore();
+    expect(report.status).toBe("migrated");
+    expect(report.verificationRetry).toBe(true);
+    expect(report.validation.directorySync).toBe(
+      process.platform === "win32" ? "unsupported" : "confirmed",
+    );
+    expect(getMarkdownMigrationDurabilityStatus(destination)).toBeUndefined();
+    expect(fs.existsSync(destination)).toBe(true);
+    expect(fs.readdirSync(root).some((entry) => entry.includes("junban-migrate"))).toBe(false);
+  });
+
+  it("refuses pending Markdown recovery without reading or mutating uncommitted source bytes", () => {
+    const root = temporaryDirectory("junban-storage-migrate-source-recovery-");
+    const vault = path.join(root, "vault");
+    createCompleteMarkdownVault(vault);
+    const destination = path.join(root, "recovered.db");
+    const crashFixture = path.resolve("tests/storage/fixtures/markdown-crash-writer.ts");
+
+    const child = spawnSync(
+      process.execPath,
+      ["--import", "tsx", crashFixture, vault, "metadata"],
+      {
+        env: process.env,
+        encoding: "utf8",
+      },
+    );
+    expect(child.status, child.stderr).toBe(86);
+    const uncommittedVault = vaultState(vault);
+    const stateHome =
+      process.platform === "win32" ? process.env.LOCALAPPDATA! : process.env.XDG_STATE_HOME!;
+    const recoveryState = vaultState(stateHome);
+
+    expect(() => migrateMarkdownToSqlite({ source: vault, destination })).toThrow(
+      /open the vault normally.*authenticated recovery first/i,
+    );
+    expect(vaultState(vault)).toEqual(uncommittedVault);
+    expect(vaultState(stateHome)).toEqual(recoveryState);
+    expect(fs.existsSync(destination)).toBe(false);
+
+    const recovered = new MarkdownBackend(vault);
+    recovered.initialize();
+    expect(recovered.getAppSetting("crash-key")).toBeUndefined();
+    const report = migrateMarkdownToSqlite({ source: vault, destination });
+    expect(report.status).toBe("migrated");
   });
 
   it("cleans authenticated temporary data left by a crashed migration", () => {

@@ -7,7 +7,10 @@ import {
   MARKDOWN_CAPACITY_MIGRATION_PROCEDURE,
 } from "../../storage/markdown/capacity.js";
 import {
+  getMarkdownMigrationDurabilityStatus,
   migrateMarkdownToSqlite,
+  verifyPublishedMarkdownMigration,
+  type MarkdownMigrationDurabilityStatus,
   type MarkdownToSqliteMigrationReport,
 } from "../../storage/markdown-to-sqlite-migration.js";
 
@@ -28,6 +31,7 @@ export interface StorageStatusReport {
     command: typeof MARKDOWN_CAPACITY_MIGRATION_COMMAND;
     procedure: readonly string[];
   };
+  migrationDurability?: MarkdownMigrationDurabilityStatus;
 }
 
 export function getStorageStatusReport(services: AppServices): StorageStatusReport {
@@ -51,21 +55,24 @@ export function getStorageStatusReport(services: AppServices): StorageStatusRepo
     };
   }
 
+  const sqlitePath = configuredPath === ":memory:" ? configuredPath : path.resolve(configuredPath);
   return {
     mode: "sqlite",
-    path: configuredPath === ":memory:" ? configuredPath : path.resolve(configuredPath),
+    path: sqlitePath,
     currentCount: services.storage.listTasks().length,
     ceiling: null,
     uncapped: true,
     overLimit: false,
+    ...(sqlitePath === ":memory:"
+      ? {}
+      : { migrationDurability: getMarkdownMigrationDurabilityStatus(sqlitePath) }),
   };
 }
 
-export function reportStorageStatus(
-  services: AppServices,
+function printStorageStatusReport(
+  report: StorageStatusReport,
   options: StorageStatusOptions = {},
 ): void {
-  const report = getStorageStatusReport(services);
   if (options.json) {
     console.log(JSON.stringify(report, null, 2));
     return;
@@ -76,6 +83,12 @@ export function reportStorageStatus(
   if (report.uncapped) {
     console.log(`Current tasks: ${report.currentCount.toLocaleString("en-US")}`);
     console.log("Ceiling: uncapped (SQLite)");
+    if (report.migrationDurability) {
+      console.log(
+        `Migration durability: pending (validated inventory=${report.migrationDurability.inventoryMatch ? "match" : "mismatch"}, checksum=${report.migrationDurability.checksumMatch ? "match" : "mismatch"})`,
+      );
+      console.log(`Retry safely: ${report.migrationDurability.retryCommand}`);
+    }
     return;
   }
 
@@ -91,11 +104,41 @@ export function reportStorageStatus(
   report.migration!.procedure.forEach((step, index) => console.log(`${index + 1}. ${step}`));
 }
 
+export function reportStorageStatus(
+  services: AppServices,
+  options: StorageStatusOptions = {},
+): void {
+  printStorageStatusReport(getStorageStatusReport(services), options);
+}
+
+/** Report retained publication state before normal SQLite bootstrap can create WAL/SHM. */
+export function reportPendingMigrationStorageStatus(options: StorageStatusOptions = {}): boolean {
+  const env = loadEnv(process.env);
+  if (env.STORAGE_MODE !== "sqlite" || env.DB_PATH === ":memory:") return false;
+  const sqlitePath = path.resolve(env.DB_PATH);
+  const migrationDurability = getMarkdownMigrationDurabilityStatus(sqlitePath);
+  if (!migrationDurability) return false;
+  printStorageStatusReport(
+    {
+      mode: "sqlite",
+      path: sqlitePath,
+      currentCount: migrationDurability.inventory.tasks,
+      ceiling: null,
+      uncapped: true,
+      overLimit: false,
+      migrationDurability,
+    },
+    options,
+  );
+  return true;
+}
+
 export interface StorageMigrateOptions {
-  source: string;
+  source?: string;
   destination?: string;
   profile?: "daily" | "dev";
   dryRun?: boolean;
+  verify?: boolean;
   json?: boolean;
 }
 
@@ -121,7 +164,11 @@ export function resolveMigrationDestination(options: StorageMigrateOptions): str
 
 function reportHumanMigration(report: MarkdownToSqliteMigrationReport): void {
   console.log(
-    report.dryRun ? "Markdown migration dry run passed." : "Markdown migration completed.",
+    report.dryRun
+      ? "Markdown migration dry run passed."
+      : report.verificationRetry
+        ? "Markdown migration publication verified; durability is confirmed."
+        : "Markdown migration completed with confirmed durability.",
   );
   console.log(`Source (read-only): ${report.source.path}`);
   console.log(`Destination: ${report.destination.path}`);
@@ -149,7 +196,7 @@ function reportHumanMigration(report: MarkdownToSqliteMigrationReport): void {
       report.validation.checksumMatch ? "match" : "mismatch"
     }, source=${report.validation.sourceStable ? "stable" : "changed"}, SQLite=${
       report.validation.sqliteIntegrity
-    }, foreign-keys=${report.validation.foreignKeyViolations}`,
+    }, foreign-keys=${report.validation.foreignKeyViolations}, directory-sync=${report.validation.directorySync}`,
   );
   if (report.synthesized.chatMessageIds > 0) {
     console.log(
@@ -173,11 +220,21 @@ function reportHumanMigration(report: MarkdownToSqliteMigrationReport): void {
 
 /** Dedicated full-fidelity Markdown migration; intentionally does not bootstrap active storage. */
 export function migrateStorage(options: StorageMigrateOptions): MarkdownToSqliteMigrationReport {
-  const report = migrateMarkdownToSqlite({
-    source: options.source,
-    destination: resolveMigrationDestination(options),
-    dryRun: options.dryRun,
-  });
+  const destination = resolveMigrationDestination(options);
+  let report: MarkdownToSqliteMigrationReport;
+  if (options.verify) {
+    if (options.dryRun) throw new Error("--verify cannot be combined with --dry-run");
+    report = verifyPublishedMarkdownMigration(destination);
+  } else {
+    if (!options.source?.trim()) {
+      throw new Error("Markdown migration requires --source <vault> unless --verify is used");
+    }
+    report = migrateMarkdownToSqlite({
+      source: options.source,
+      destination,
+      dryRun: options.dryRun,
+    });
+  }
   if (options.json) console.log(JSON.stringify(report, null, 2));
   else reportHumanMigration(report);
   return report;

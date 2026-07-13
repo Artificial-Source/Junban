@@ -80,17 +80,19 @@ storage
   .description("Report current size, Markdown ceiling, and verified migration command")
   .option("--json", "Output as JSON")
   .action(async (options) => {
-    const { reportStorageStatus } = await import("./commands/storage.js");
-    reportStorageStatus(getServices(), options);
+    const { reportPendingMigrationStorageStatus, reportStorageStatus } =
+      await import("./commands/storage.js");
+    if (!reportPendingMigrationStorageStatus(options)) reportStorageStatus(getServices(), options);
   });
 
 storage
   .command("migrate")
-  .description("Safely migrate every representable Markdown record to a new SQLite database")
-  .requiredOption("--source <vault>", "Explicit source Markdown vault (always read-only)")
+  .description("Migrate Markdown to new SQLite or verify a retained published migration")
+  .option("--source <vault>", "Explicit source Markdown vault (always read-only)")
   .option("--destination <path>", "Explicit absent/new destination SQLite path")
   .option("--profile <profile>", "Explicit destination profile: daily or dev")
   .option("--dry-run", "Read, inventory, checksum, and validate without creating a destination")
+  .option("--verify", "Validate retained publication state and retry destination-directory fsync")
   .option("--json", "Output a machine-readable validation report")
   .action(async (options) => {
     const { migrateStorage } = await import("./commands/storage.js");

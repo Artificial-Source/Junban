@@ -1,5 +1,6 @@
 import {
   eq,
+  asc,
   desc,
   inArray,
   and,
@@ -236,6 +237,7 @@ export function createQueries(
         .select()
         .from(schema.chatMessages)
         .where(eq(schema.chatMessages.sessionId, sessionId))
+        .orderBy(asc(schema.chatMessages.id))
         .all(),
 
     insertChatMessage: (msg: typeof schema.chatMessages.$inferInsert) =>
@@ -273,6 +275,7 @@ export function createQueries(
         .where(
           and(eq(schema.chatMessages.sessionId, sessionId), eq(schema.chatMessages.role, "user")),
         )
+        .orderBy(asc(schema.chatMessages.id))
         .limit(1)
         .get(),
 

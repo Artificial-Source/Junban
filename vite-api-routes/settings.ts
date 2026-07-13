@@ -1,10 +1,6 @@
+import { ValidationError } from "../src/core/errors.js";
 import type { RouteRegistrar } from "./types.js";
 import { getBodyParseErrorStatus, parseBody } from "./types.js";
-import {
-  isWritableSettingKey,
-  listSettingsForClient,
-  readSettingForClient,
-} from "../src/core/settings-policy.js";
 
 export const registerSettingsRoutes: RouteRegistrar = (server, getServices) => {
   // GET /api/settings — return all settings as a key-value object (sensitive keys excluded)
@@ -13,7 +9,7 @@ export const registerSettingsRoutes: RouteRegistrar = (server, getServices) => {
 
     const svc = await getServices();
     res.setHeader("Content-Type", "application/json");
-    res.end(JSON.stringify(listSettingsForClient(svc.storage.listAllAppSettings())));
+    res.end(JSON.stringify(svc.appSettingsService.listForClient()));
   });
 
   // GET /api/settings/storage — storage mode info
@@ -40,27 +36,14 @@ export const registerSettingsRoutes: RouteRegistrar = (server, getServices) => {
       const svc = await getServices();
 
       if (req.method === "GET") {
-        const row = svc.storage.getAppSetting(key);
         res.setHeader("Content-Type", "application/json");
-        res.end(JSON.stringify({ value: readSettingForClient(key, row?.value) }));
+        res.end(JSON.stringify({ value: svc.appSettingsService.getForClient(key) }));
         return;
       }
 
       if (req.method === "PUT") {
         const body = await parseBody(req);
-        if (!isWritableSettingKey(key)) {
-          res.statusCode = 400;
-          res.setHeader("Content-Type", "application/json");
-          res.end(JSON.stringify({ error: `Setting key "${key}" is not allowed` }));
-          return;
-        }
-        if (typeof body.value !== "string") {
-          res.statusCode = 400;
-          res.setHeader("Content-Type", "application/json");
-          res.end(JSON.stringify({ error: "value must be a string" }));
-          return;
-        }
-        svc.storage.setAppSetting(key, body.value as string);
+        svc.appSettingsService.setForClient(key, body);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ ok: true }));
         return;
@@ -69,7 +52,7 @@ export const registerSettingsRoutes: RouteRegistrar = (server, getServices) => {
       next();
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Internal server error";
-      res.statusCode = getBodyParseErrorStatus(err) ?? 500;
+      res.statusCode = err instanceof ValidationError ? 400 : (getBodyParseErrorStatus(err) ?? 500);
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ error: message }));
     }

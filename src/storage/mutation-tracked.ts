@@ -126,8 +126,8 @@ export const STORAGE_METHOD_CLASSIFICATIONS: StorageMethodClassifications = {
   listDailyStats: { kind: "read" },
 
   listAiMemories: { kind: "read" },
-  insertAiMemory: { kind: "write", dirty: "success" },
-  updateAiMemory: { kind: "write", dirty: "success" },
+  insertAiMemory: { kind: "write", dirty: "changes" },
+  updateAiMemory: { kind: "write", dirty: "changes" },
   deleteAiMemory: { kind: "write", dirty: "changes" },
 
   runInTransaction: { kind: "transaction" },

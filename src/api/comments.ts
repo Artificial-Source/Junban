@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { AppServices } from "../bootstrap.js";
-import { CommentContentInput } from "../core/types.js";
+import { ValidationError } from "../core/errors.js";
 
 export function commentRoutes(services: AppServices): Hono {
   const app = new Hono();
@@ -8,22 +8,19 @@ export function commentRoutes(services: AppServices): Hono {
   // PATCH /comments/:id
   app.patch("/:id", async (c) => {
     const commentId = decodeURIComponent(c.req.param("id"));
-    const body = await c.req.json();
-    const parsed = CommentContentInput.safeParse(body);
-    if (!parsed.success) {
-      return c.json({ error: "Validation failed", details: parsed.error.flatten() }, 400);
+    try {
+      services.taskCommentService.update(commentId, await c.req.json());
+      return c.json({ ok: true });
+    } catch (err) {
+      if (err instanceof ValidationError) return c.json({ error: err.message }, 400);
+      throw err;
     }
-    services.storage.updateTaskComment(commentId, {
-      content: parsed.data.content,
-      updatedAt: new Date().toISOString(),
-    });
-    return c.json({ ok: true });
   });
 
   // DELETE /comments/:id
   app.delete("/:id", async (c) => {
     const commentId = decodeURIComponent(c.req.param("id"));
-    services.storage.deleteTaskComment(commentId);
+    services.taskCommentService.delete(commentId);
     return c.body(null, 204);
   });
 

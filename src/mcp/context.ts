@@ -14,5 +14,6 @@ export function createToolContext(services: AppServices): ToolContext {
     tagService: services.tagService,
     statsService: services.statsService,
     storage: services.storage,
+    aiMemoryService: services.aiMemoryService,
   };
 }

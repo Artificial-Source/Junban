@@ -129,8 +129,8 @@ describe("Chat Persistence", () => {
     expect(messages.some((m) => m.role === "assistant" && m.content === "Hello!")).toBe(true);
   });
 
-  it("clearSession deletes from DB", async () => {
-    const { taskService, projectService, storage } = createTestServices();
+  it("ChatSessionService clears persisted and in-memory state", async () => {
+    const { taskService, projectService, storage, chatSessionService } = createTestServices();
     const executor = createMockExecutor([{ content: "Hello!" }]);
     const services = { taskService, projectService };
     const toolRegistry = createToolRegistry();
@@ -149,8 +149,8 @@ describe("Chat Persistence", () => {
     // Verify messages exist
     expect(storage.listChatMessages(sessionId).length).toBeGreaterThan(0);
 
-    // Clear and verify deletion
-    manager.clearSession(storage);
+    // Clear through the application service and verify deletion
+    chatSessionService.clearCurrent(manager);
     expect(storage.listChatMessages(sessionId).length).toBe(0);
     expect(manager.getSession()).toBeNull();
   });

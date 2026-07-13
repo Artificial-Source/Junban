@@ -475,12 +475,13 @@ export function listAiMemories(idx: MarkdownIndexes): AiMemoryRow[] {
   return Array.from(idx.aiMemoryIndex.values());
 }
 
-export function insertAiMemory(idx: MarkdownIndexes, row: AiMemoryRow): void {
+export function insertAiMemory(idx: MarkdownIndexes, row: AiMemoryRow): MutationResult {
   if (idx.aiMemoryIndex.has(row.id)) {
     throw new StorageError(`AI memory "${row.id}" already exists`);
   }
   idx.aiMemoryIndex.set(row.id, row);
   persistAiMemories(idx);
+  return OK;
 }
 
 export function updateAiMemory(
@@ -488,9 +489,9 @@ export function updateAiMemory(
   id: string,
   content: string,
   category: AiMemoryRow["category"],
-): void {
+): MutationResult {
   const existing = idx.aiMemoryIndex.get(id);
-  if (!existing) return;
+  if (!existing) return NOOP;
   idx.aiMemoryIndex.set(id, {
     ...existing,
     content,
@@ -498,6 +499,7 @@ export function updateAiMemory(
     updatedAt: new Date().toISOString(),
   });
   persistAiMemories(idx);
+  return OK;
 }
 
 export function deleteAiMemory(idx: MarkdownIndexes, id: string): MutationResult {

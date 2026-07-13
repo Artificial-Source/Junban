@@ -8,11 +8,8 @@ import {
 import { getServices } from "../direct-services.js";
 import type { AIChatMessage, ChatSessionInfo } from "./ai-types.js";
 import { deserializeChatMessages } from "../../../ai/message-utils.js";
-import { createLogger } from "../../../utils/logger.js";
 import { getStoredBaseUrl } from "../../../api/ai-contracts.js";
 import { getSecureSetting } from "../../../storage/encrypted-settings.js";
-
-const log = createLogger("ai-sessions");
 
 function normalizeAuthType(value: string | undefined): "api-key" | "oauth" | undefined {
   return value === "api-key" || value === "oauth" ? value : undefined;
@@ -21,7 +18,7 @@ function normalizeAuthType(value: string | undefined): "api-key" | "oauth" | und
 export async function listChatSessions(): Promise<ChatSessionInfo[]> {
   if (useDirectServices()) {
     const svc = await getServices();
-    return svc.storage.listChatSessions();
+    return svc.chatSessionService.list();
   }
   const res = await apiFetch(`${BASE}/ai/sessions`);
   return handleResponse<ChatSessionInfo[]>(res);
@@ -30,7 +27,7 @@ export async function listChatSessions(): Promise<ChatSessionInfo[]> {
 export async function renameChatSession(sessionId: string, title: string): Promise<void> {
   if (useDirectServices()) {
     const svc = await getServices();
-    svc.storage.renameChatSession(sessionId, title);
+    svc.chatSessionService.rename(sessionId, { title });
     return;
   }
   await handleVoidResponse(
@@ -45,9 +42,7 @@ export async function renameChatSession(sessionId: string, title: string): Promi
 export async function deleteChatSession(sessionId: string): Promise<void> {
   if (useDirectServices()) {
     const svc = await getServices();
-    svc.storage.deleteChatSession(sessionId);
-    // Also remove the title override
-    svc.storage.deleteAppSetting(`chat_session_title:${sessionId}`);
+    svc.chatSessionService.delete(sessionId);
     return;
   }
   await handleVoidResponse(
@@ -61,15 +56,7 @@ export async function switchChatSession(sessionId: string): Promise<AIChatMessag
   if (useDirectServices()) {
     const svc = await getServices();
     const ai = await svc.getAIRuntime();
-    // Fire-and-forget memory extraction from current session
-    const currentSession = ai.chatManager.getSession();
-    if (currentSession) {
-      currentSession.extractMemories().catch((err: unknown) =>
-        log.warn("Memory extraction failed", {
-          error: err instanceof Error ? err.message : String(err),
-        }),
-      );
-    }
+    const rows = svc.chatSessionService.beginSwitch(ai.chatManager, sessionId);
     const providerSetting = svc.storage.getAppSetting("ai_provider");
     if (!providerSetting?.value) return [];
 
@@ -88,7 +75,6 @@ export async function switchChatSession(sessionId: string): Promise<AIChatMessag
       oauthToken: oauthToken ?? undefined,
     });
 
-    const rows = svc.storage.listChatMessages(sessionId);
     if (rows.length === 0) return [];
 
     const toolServices = {
@@ -97,6 +83,7 @@ export async function switchChatSession(sessionId: string): Promise<AIChatMessag
       tagService: svc.tagService,
       statsService: svc.statsService,
       storage: svc.storage,
+      aiMemoryService: svc.aiMemoryService,
     };
 
     // Build system message and create a session from stored messages
@@ -116,8 +103,7 @@ export async function switchChatSession(sessionId: string): Promise<AIChatMessag
 
     session.restoreMessages(deserializeChatMessages(rows));
 
-    ai.chatManager.setSession(session);
-    return session.getMessages() as AIChatMessage[];
+    return svc.chatSessionService.activate(ai.chatManager, session) as AIChatMessage[];
   }
 
   const res = await apiFetch(`${BASE}/ai/sessions/${encodeURIComponent(sessionId)}/switch`, {
@@ -130,18 +116,7 @@ export async function createNewChatSession(): Promise<string> {
   if (useDirectServices()) {
     const svc = await getServices();
     const ai = await svc.getAIRuntime();
-    // Fire-and-forget memory extraction from current session
-    const currentSession = ai.chatManager.getSession();
-    if (currentSession) {
-      currentSession.extractMemories().catch((err: unknown) =>
-        log.warn("Memory extraction failed", {
-          error: err instanceof Error ? err.message : String(err),
-        }),
-      );
-    }
-    // Clear current session without deleting from DB
-    ai.chatManager.setSession(null);
-    return "";
+    return svc.chatSessionService.startNew(ai.chatManager).sessionId;
   }
   const res = await apiFetch(`${BASE}/ai/sessions/new`, { method: "POST" });
   const data = await handleResponse<{ sessionId: string }>(res);

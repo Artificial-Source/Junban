@@ -7,26 +7,14 @@ import { DEFAULT_LMSTUDIO_BASE_URL } from "../config/defaults.js";
 import {
   AiChatInput,
   AiConfigInput,
-  AiMemoryUpdateInput,
   AiModelActionInput,
-  AiSessionTitleInput,
   applyAiConfigUpdate,
-  applyAiMemoryUpdate,
   getStoredBaseUrl,
   readAiConfig,
   validationErrorBody,
 } from "./ai-contracts.js";
-import { createLogger } from "../utils/logger.js";
-import { getSafeIdSegmentDescription, isSafeIdSegment } from "../utils/safe-id.js";
 import { getSecureSetting } from "../storage/encrypted-settings.js";
 import { isAllowedAIBaseUrl } from "../ai/base-url-policy.js";
-
-const logger = createLogger("api:ai");
-
-function isValidRouteId(id: string, label: string): { ok: true } | { ok: false; error: string } {
-  if (isSafeIdSegment(id)) return { ok: true };
-  return { ok: false, error: getSafeIdSegmentDescription(label) };
-}
 
 export function aiRoutes(services: AppServices): Hono {
   const app = new Hono();
@@ -58,8 +46,8 @@ export function aiRoutes(services: AppServices): Hono {
     if (!parsed.success) {
       return c.json(validationErrorBody(parsed.error), 400);
     }
-    await applyAiConfigUpdate(services.storage, parsed.data);
-    services.chatManager.clearSession(services.storage);
+    await applyAiConfigUpdate(services.appSettingsService, services.storage, parsed.data);
+    services.chatSessionService.clearCurrent(services.chatManager);
     return c.json({ ok: true });
   });
 
@@ -186,6 +174,7 @@ export function aiRoutes(services: AppServices): Hono {
         tagService: services.tagService,
         statsService: services.statsService,
         storage: services.storage,
+        aiMemoryService: services.aiMemoryService,
       };
 
       const isLocalProvider =
@@ -259,6 +248,7 @@ export function aiRoutes(services: AppServices): Hono {
               tagService: services.tagService,
               statsService: services.statsService,
               storage: services.storage,
+              aiMemoryService: services.aiMemoryService,
             },
             services.storage,
             {
@@ -279,56 +269,31 @@ export function aiRoutes(services: AppServices): Hono {
 
   // POST /ai/clear
   app.post("/clear", async (c) => {
-    services.chatManager.clearSession(services.storage);
+    services.chatSessionService.clearCurrent(services.chatManager);
     return c.json({ ok: true });
   });
 
   // GET /ai/sessions
   app.get("/sessions", async (c) => {
-    const sessions = services.storage.listChatSessions();
-    return c.json(sessions);
+    return c.json(services.chatSessionService.list());
   });
 
   // POST /ai/sessions/new
   app.post("/sessions/new", async (c) => {
-    const currentSession = services.chatManager.getSession();
-    if (currentSession) {
-      currentSession
-        .extractMemories()
-        .catch((err: unknown) =>
-          logger.warn(`Memory extraction failed: ${err instanceof Error ? err.message : err}`),
-        );
-    }
-    services.chatManager.setSession(null);
-    return c.json({ sessionId: "" });
+    return c.json(services.chatSessionService.startNew(services.chatManager));
   });
 
   // PUT /ai/sessions/:id/title
   app.put("/sessions/:id/title", async (c) => {
     const sessionId = decodeURIComponent(c.req.param("id"));
-    const valid = isValidRouteId(sessionId, "chat session ID");
-    if (!valid.ok) return c.json({ error: valid.error }, 400);
-    const parsed = AiSessionTitleInput.safeParse(await c.req.json());
-    if (!parsed.success) {
-      return c.json(validationErrorBody(parsed.error), 400);
-    }
-    services.storage.renameChatSession(sessionId, parsed.data.title);
+    services.chatSessionService.rename(sessionId, await c.req.json());
     return c.json({ ok: true });
   });
 
   // POST /ai/sessions/:id/switch
   app.post("/sessions/:id/switch", async (c) => {
-    const currentSession = services.chatManager.getSession();
-    if (currentSession) {
-      currentSession
-        .extractMemories()
-        .catch((err: unknown) =>
-          logger.warn(`Memory extraction failed: ${err instanceof Error ? err.message : err}`),
-        );
-    }
     const sessionId = decodeURIComponent(c.req.param("id"));
-    const valid = isValidRouteId(sessionId, "chat session ID");
-    if (!valid.ok) return c.json({ error: valid.error }, 400);
+    const rows = services.chatSessionService.beginSwitch(services.chatManager, sessionId);
     const providerSetting = services.storage.getAppSetting("ai_provider");
     if (!providerSetting?.value) {
       return c.json([]);
@@ -349,7 +314,6 @@ export function aiRoutes(services: AppServices): Hono {
       oauthToken: oauthToken ?? undefined,
     });
 
-    const rows = services.storage.listChatMessages(sessionId);
     if (rows.length === 0) {
       return c.json([]);
     }
@@ -360,6 +324,7 @@ export function aiRoutes(services: AppServices): Hono {
       tagService: services.tagService,
       statsService: services.statsService,
       storage: services.storage,
+      aiMemoryService: services.aiMemoryService,
     };
 
     const systemMessage = services.chatManager.buildSystemMessage(
@@ -378,42 +343,32 @@ export function aiRoutes(services: AppServices): Hono {
 
     session.restoreMessages(deserializeChatMessages(rows));
 
-    services.chatManager.setSession(session);
-    const messages = session.getMessages();
-    return c.json(messages);
+    return c.json(services.chatSessionService.activate(services.chatManager, session));
   });
 
   // DELETE /ai/sessions/:id
   app.delete("/sessions/:id", async (c) => {
     const sessionId = decodeURIComponent(c.req.param("id"));
-    const valid = isValidRouteId(sessionId, "chat session ID");
-    if (!valid.ok) return c.json({ error: valid.error }, 400);
-    services.storage.deleteChatSession(sessionId);
-    services.storage.deleteAppSetting(`chat_session_title:${sessionId}`);
+    services.chatSessionService.delete(sessionId);
     return c.json({ ok: true });
   });
 
   // GET /ai/memories
   app.get("/memories", async (c) => {
-    const memories = services.storage.listAiMemories();
-    return c.json(memories);
+    return c.json(services.aiMemoryService.list());
   });
 
   // PUT /ai/memories/:id
   app.put("/memories/:id", async (c) => {
     const id = decodeURIComponent(c.req.param("id"));
-    const parsed = AiMemoryUpdateInput.safeParse(await c.req.json());
-    if (!parsed.success) {
-      return c.json(validationErrorBody(parsed.error), 400);
-    }
-    applyAiMemoryUpdate(services.storage, id, parsed.data);
+    services.aiMemoryService.update(id, await c.req.json());
     return c.json({ ok: true });
   });
 
   // DELETE /ai/memories/:id
   app.delete("/memories/:id", async (c) => {
     const id = decodeURIComponent(c.req.param("id"));
-    services.storage.deleteAiMemory(id);
+    services.aiMemoryService.delete(id);
     return c.json({ ok: true });
   });
 

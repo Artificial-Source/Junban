@@ -7,15 +7,11 @@ import {
   AiChatInput,
   AiConfigInput,
   applyAiConfigUpdate,
-  applyAiMemoryUpdate,
-  AiMemoryUpdateInput,
   AiModelActionInput,
-  AiSessionTitleInput,
   getStoredBaseUrl,
   readAiConfig,
   validationErrorBody,
 } from "../src/api/ai-contracts.js";
-import { isSafeIdSegment } from "../src/utils/safe-id.js";
 import { ValidationError } from "../src/core/errors.js";
 
 function normalizeAuthType(value: string | undefined): "api-key" | "oauth" | undefined {
@@ -34,22 +30,6 @@ function sendJson(
   res.statusCode = status;
   res.setHeader("Content-Type", "application/json");
   res.end(JSON.stringify(body));
-}
-
-function safeIdOr400(
-  id: string,
-  label: string,
-  res: {
-    statusCode: number;
-    setHeader: (name: string, value: string) => void;
-    end: (chunk: string) => void;
-  },
-): boolean {
-  if (isSafeIdSegment(id)) return true;
-  sendJson(res, 400, {
-    error: `${label} must not contain slashes, path traversal, or control characters`,
-  });
-  return false;
 }
 
 function routeErrorStatus(err: unknown, fallback = 500): number {
@@ -112,9 +92,9 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
           sendJson(res, 400, validationErrorBody(parsed.error));
           return;
         }
-        await applyAiConfigUpdate(svc.storage, parsed.data);
+        await applyAiConfigUpdate(svc.appSettingsService, svc.storage, parsed.data);
         // Reset chat session when provider config changes
-        svc.chatManager.clearSession(svc.storage);
+        svc.chatSessionService.clearCurrent(svc.chatManager);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ ok: true }));
       } catch (err) {
@@ -260,6 +240,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
         tagService: svc.tagService,
         statsService: svc.statsService,
         storage: svc.storage,
+        aiMemoryService: svc.aiMemoryService,
       };
 
       // Gather context for new sessions
@@ -338,6 +319,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
               tagService: svc.tagService,
               statsService: svc.statsService,
               storage: svc.storage,
+              aiMemoryService: svc.aiMemoryService,
             },
             svc.storage,
             {
@@ -362,7 +344,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
     if (req.url !== "/api/ai/clear" || req.method !== "POST") return next();
 
     const svc = await getServices();
-    svc.chatManager.clearSession(svc.storage);
+    svc.chatSessionService.clearCurrent(svc.chatManager);
     res.setHeader("Content-Type", "application/json");
     res.end(JSON.stringify({ ok: true }));
   });
@@ -374,9 +356,8 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
     if (req.url !== "/api/ai/sessions" || req.method !== "GET") return next();
 
     const svc = await getServices();
-    const sessions = svc.storage.listChatSessions();
     res.setHeader("Content-Type", "application/json");
-    res.end(JSON.stringify(sessions));
+    res.end(JSON.stringify(svc.chatSessionService.list()));
   });
 
   // POST /api/ai/sessions/new — start a new chat session
@@ -384,14 +365,8 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
     if (req.url !== "/api/ai/sessions/new" || req.method !== "POST") return next();
 
     const svc = await getServices();
-    // Fire-and-forget memory extraction from current session
-    const currentSession = svc.chatManager.getSession();
-    if (currentSession) {
-      currentSession.extractMemories().catch(() => {});
-    }
-    svc.chatManager.setSession(null);
     res.setHeader("Content-Type", "application/json");
-    res.end(JSON.stringify({ sessionId: "" }));
+    res.end(JSON.stringify(svc.chatSessionService.startNew(svc.chatManager)));
   });
 
   // AI session operations: rename, delete, switch, unload
@@ -402,13 +377,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
       try {
         const svc = await getServices();
         const sessionId = decodeURIComponent(titleMatch[1]);
-        if (!safeIdOr400(sessionId, "sessionId", res)) return;
-        const parsed = AiSessionTitleInput.safeParse(await parseBody(req));
-        if (!parsed.success) {
-          sendJson(res, 400, validationErrorBody(parsed.error));
-          return;
-        }
-        svc.storage.renameChatSession(sessionId, parsed.data.title);
+        svc.chatSessionService.rename(sessionId, await parseBody(req));
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ ok: true }));
       } catch (err: unknown) {
@@ -425,13 +394,8 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
     if (switchMatch && req.method === "POST") {
       try {
         const svc = await getServices();
-        // Fire-and-forget memory extraction from current session
-        const currentSession = svc.chatManager.getSession();
-        if (currentSession) {
-          currentSession.extractMemories().catch(() => {});
-        }
         const sessionId = decodeURIComponent(switchMatch[1]);
-        if (!safeIdOr400(sessionId, "sessionId", res)) return;
+        const rows = svc.chatSessionService.beginSwitch(svc.chatManager, sessionId);
         const providerSetting = svc.storage.getAppSetting("ai_provider");
         if (!providerSetting?.value) {
           res.setHeader("Content-Type", "application/json");
@@ -454,7 +418,6 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
           oauthToken: oauthToken ?? undefined,
         });
 
-        const rows = svc.storage.listChatMessages(sessionId);
         if (rows.length === 0) {
           res.setHeader("Content-Type", "application/json");
           res.end(JSON.stringify([]));
@@ -467,6 +430,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
           tagService: svc.tagService,
           statsService: svc.statsService,
           storage: svc.storage,
+          aiMemoryService: svc.aiMemoryService,
         };
 
         const systemMessage = svc.chatManager.buildSystemMessage(
@@ -486,8 +450,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
         const { deserializeChatMessages } = await import("../src/ai/message-utils.js");
         session.restoreMessages(deserializeChatMessages(rows));
 
-        svc.chatManager.setSession(session);
-        const messages = session.getMessages();
+        const messages = svc.chatSessionService.activate(svc.chatManager, session);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify(messages));
       } catch (err: unknown) {
@@ -505,9 +468,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
       try {
         const svc = await getServices();
         const sessionId = decodeURIComponent(deleteMatch[1]);
-        if (!safeIdOr400(sessionId, "sessionId", res)) return;
-        svc.storage.deleteChatSession(sessionId);
-        svc.storage.deleteAppSetting(`chat_session_title:${sessionId}`);
+        svc.chatSessionService.delete(sessionId);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ ok: true }));
       } catch (err: unknown) {
@@ -570,9 +531,8 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
     if (req.url !== "/api/ai/memories" || req.method !== "GET") return next();
 
     const svc = await getServices();
-    const memories = svc.storage.listAiMemories();
     res.setHeader("Content-Type", "application/json");
-    res.end(JSON.stringify(memories));
+    res.end(JSON.stringify(svc.aiMemoryService.list()));
   });
 
   // AI memory operations: update, delete
@@ -583,13 +543,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
       try {
         const svc = await getServices();
         const id = decodeURIComponent(updateMatch[1]);
-        if (!safeIdOr400(id, "memoryId", res)) return;
-        const parsed = AiMemoryUpdateInput.safeParse(await parseBody(req));
-        if (!parsed.success) {
-          sendJson(res, 400, validationErrorBody(parsed.error));
-          return;
-        }
-        applyAiMemoryUpdate(svc.storage, id, parsed.data);
+        svc.aiMemoryService.update(id, await parseBody(req));
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ ok: true }));
       } catch (err: unknown) {
@@ -607,8 +561,7 @@ export const registerAIRoutes: RouteRegistrar = (server, getServices) => {
       try {
         const svc = await getServices();
         const id = decodeURIComponent(deleteMatch[1]);
-        if (!safeIdOr400(id, "memoryId", res)) return;
-        svc.storage.deleteAiMemory(id);
+        svc.aiMemoryService.delete(id);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ ok: true }));
       } catch (err: unknown) {

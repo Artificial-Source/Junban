@@ -1,4 +1,3 @@
-import { AiMemoryUpdateInput, applyAiMemoryUpdate } from "../../../api/ai-contracts.js";
 import {
   useDirectServices,
   BASE,
@@ -12,7 +11,7 @@ import type { AiMemoryRow } from "../../../storage/interface.js";
 export async function getAiMemories(): Promise<AiMemoryRow[]> {
   if (useDirectServices()) {
     const svc = await getServices();
-    return svc.storage.listAiMemories();
+    return svc.aiMemoryService.list();
   }
   const res = await apiFetch(`${BASE}/ai/memories`);
   return handleResponse<AiMemoryRow[]>(res);
@@ -24,10 +23,8 @@ export async function updateAiMemory(
   category: AiMemoryRow["category"],
 ): Promise<void> {
   if (useDirectServices()) {
-    const parsed = AiMemoryUpdateInput.safeParse({ content, category });
-    if (!parsed.success) throw new Error("Validation failed");
     const svc = await getServices();
-    applyAiMemoryUpdate(svc.storage, id, parsed.data);
+    svc.aiMemoryService.update(id, { content, category });
     return;
   }
   await handleVoidResponse(
@@ -42,7 +39,7 @@ export async function updateAiMemory(
 export async function deleteAiMemory(id: string): Promise<void> {
   if (useDirectServices()) {
     const svc = await getServices();
-    svc.storage.deleteAiMemory(id);
+    svc.aiMemoryService.delete(id);
     return;
   }
   await handleVoidResponse(
@@ -55,10 +52,7 @@ export async function deleteAiMemory(id: string): Promise<void> {
 export async function deleteAllAiMemories(): Promise<void> {
   if (useDirectServices()) {
     const svc = await getServices();
-    const memories = svc.storage.listAiMemories();
-    for (const m of memories) {
-      svc.storage.deleteAiMemory(m.id);
-    }
+    svc.aiMemoryService.deleteAll();
     return;
   }
   // Delete one by one since we don't have a bulk endpoint

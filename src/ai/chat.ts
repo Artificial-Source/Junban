@@ -430,11 +430,9 @@ export class ChatManager {
     this.session = session;
   }
 
-  clearSession(queries?: IStorage): void {
+  /** In-memory invalidation only; ChatSessionService owns durable deletion. */
+  clearSession(): void {
     logger.info("Chat session cleared", { sessionId: this.session?.sessionId });
-    if (this.session && queries) {
-      queries.deleteChatSession(this.session.sessionId);
-    }
     this.session = null;
   }
 

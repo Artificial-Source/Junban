@@ -3,7 +3,6 @@
  * Registers: save_memory, recall_memories, forget_memory
  */
 
-import { generateId } from "../../../utils/ids.js";
 import type { ToolRegistry } from "../registry.js";
 
 export function registerMemoryTools(registry: ToolRegistry): void {
@@ -30,22 +29,19 @@ export function registerMemoryTools(registry: ToolRegistry): void {
       },
     },
     async (args, ctx) => {
-      if (!ctx.storage) {
-        return JSON.stringify({ error: "Storage not available" });
+      if (!ctx.aiMemoryService) {
+        return JSON.stringify({ error: "AI memory service not available" });
       }
-      const content = args.content as string;
-      const category = (args.category as string) || "context";
-      const now = new Date().toISOString();
-
-      const row = {
-        id: generateId(),
-        content,
-        category: category as "preference" | "habit" | "context" | "instruction" | "pattern",
-        createdAt: now,
-        updatedAt: now,
-      };
-      ctx.storage.insertAiMemory(row);
-      return JSON.stringify({ success: true, id: row.id, content, category });
+      const row = ctx.aiMemoryService.create({
+        content: args.content,
+        category: args.category ?? "context",
+      });
+      return JSON.stringify({
+        success: true,
+        id: row.id,
+        content: row.content,
+        category: row.category,
+      });
     },
   );
 
@@ -60,10 +56,10 @@ export function registerMemoryTools(registry: ToolRegistry): void {
       },
     },
     async (_args, ctx) => {
-      if (!ctx.storage) {
-        return JSON.stringify({ error: "Storage not available" });
+      if (!ctx.aiMemoryService) {
+        return JSON.stringify({ error: "AI memory service not available" });
       }
-      const memories = ctx.storage.listAiMemories();
+      const memories = ctx.aiMemoryService.list();
       return JSON.stringify({
         count: memories.length,
         memories: memories.map((m) => ({
@@ -93,14 +89,12 @@ export function registerMemoryTools(registry: ToolRegistry): void {
       },
     },
     async (args, ctx) => {
-      if (!ctx.storage) {
-        return JSON.stringify({ error: "Storage not available" });
+      if (!ctx.aiMemoryService) {
+        return JSON.stringify({ error: "AI memory service not available" });
       }
       const memoryId = args.memoryId as string;
-      const result = ctx.storage.deleteAiMemory(memoryId);
-      if (result.changes === 0) {
-        return JSON.stringify({ error: "Memory not found" });
-      }
+      const outcome = ctx.aiMemoryService.delete(memoryId);
+      if (!outcome.changed) return JSON.stringify({ error: "Memory not found" });
       return JSON.stringify({ success: true, deleted: memoryId });
     },
   );

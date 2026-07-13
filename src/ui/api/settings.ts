@@ -1,10 +1,5 @@
 import type { Task, Project } from "../../core/types.js";
 import {
-  isWritableSettingKey,
-  listSettingsForClient,
-  readSettingForClient,
-} from "../../core/settings-policy.js";
-import {
   useDirectServices,
   BASE,
   handleResponse,
@@ -41,7 +36,7 @@ export async function exportAllData(): Promise<{
 export async function getAllSettings(): Promise<Record<string, string>> {
   if (useDirectServices()) {
     const svc = await getServices();
-    return listSettingsForClient(svc.storage.listAllAppSettings());
+    return svc.appSettingsService.listForClient();
   }
   const res = await apiFetch(`${BASE}/settings`);
   return handleResponse<Record<string, string>>(res);
@@ -50,8 +45,7 @@ export async function getAllSettings(): Promise<Record<string, string>> {
 export async function getAppSetting(key: string): Promise<string | null> {
   if (useDirectServices()) {
     const svc = await getServices();
-    const row = svc.storage.getAppSetting(key);
-    return readSettingForClient(key, row?.value);
+    return svc.appSettingsService.getForClient(key);
   }
   const res = await apiFetch(`${BASE}/settings/${key}`);
   if (!res.ok) return null;
@@ -70,11 +64,8 @@ export async function getStorageInfo(): Promise<{ mode: string; path: string }> 
 
 export async function setAppSetting(key: string, value: string): Promise<void> {
   if (useDirectServices()) {
-    if (!isWritableSettingKey(key)) {
-      throw new Error(`Setting key "${key}" is not allowed`);
-    }
     const svc = await getServices();
-    svc.storage.setAppSetting(key, value);
+    svc.appSettingsService.setForClient(key, value);
     return;
   }
   await handleVoidResponse(

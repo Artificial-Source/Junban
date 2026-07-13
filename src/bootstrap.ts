@@ -9,6 +9,10 @@ import { TemplateService } from "./core/templates.js";
 import { SectionService } from "./core/sections.js";
 import { StatsService } from "./core/stats.js";
 import { EventBus } from "./core/event-bus.js";
+import { AppSettingsService } from "./core/app-settings.js";
+import { TaskCommentService } from "./core/task-comments.js";
+import { AiMemoryService } from "./ai/memories.js";
+import { ChatSessionService } from "./ai/chat-sessions.js";
 import { PluginLoader } from "./plugins/loader.js";
 import { PluginSettingsManager } from "./plugins/settings.js";
 import { CommandRegistry } from "./plugins/command-registry.js";
@@ -55,6 +59,10 @@ export interface AppServices {
   templateService: TemplateService;
   sectionService: SectionService;
   statsService: StatsService;
+  appSettingsService: AppSettingsService;
+  taskCommentService: TaskCommentService;
+  aiMemoryService: AiMemoryService;
+  chatSessionService: ChatSessionService;
   eventBus: EventBus;
   pluginLoader: PluginLoader;
   settingsManager: PluginSettingsManager;
@@ -93,6 +101,10 @@ export function bootstrap(env: Env = loadEnv()): AppServices {
   const templateService = new TemplateService(storage, taskService);
   const sectionService = new SectionService(storage, eventBus);
   const statsService = new StatsService(storage);
+  const appSettingsService = new AppSettingsService(storage, eventBus);
+  const taskCommentService = new TaskCommentService(storage, taskService, eventBus);
+  const aiMemoryService = new AiMemoryService(storage, eventBus);
+  const chatSessionService = new ChatSessionService(storage, eventBus);
 
   const settingsManager = new PluginSettingsManager(storage);
   const commandRegistry = new CommandRegistry();
@@ -133,6 +145,10 @@ export function bootstrap(env: Env = loadEnv()): AppServices {
     templateService,
     sectionService,
     statsService,
+    appSettingsService,
+    taskCommentService,
+    aiMemoryService,
+    chatSessionService,
     eventBus,
     pluginLoader,
     settingsManager,

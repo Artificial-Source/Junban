@@ -1,0 +1,131 @@
+import { describe, expect, it, vi } from "vitest";
+import { ChatManager } from "../../src/ai/chat.js";
+import { createTestServices } from "../integration/helpers.js";
+
+function insertChatMessage(
+  services: ReturnType<typeof createTestServices>,
+  sessionId = "session-1",
+): void {
+  services.storage.insertChatMessage({
+    sessionId,
+    role: "user",
+    content: "hello",
+    toolCallId: null,
+    toolCalls: null,
+    createdAt: "2026-07-12T00:00:00.000Z",
+  });
+}
+
+describe("application service contracts", () => {
+  it("keeps raw client settings validation and redaction in one service", () => {
+    const services = createTestServices();
+    services.appSettingsService.setForClient("font_size", "18");
+    services.appSettingsService.setRaw("ai_api_key", "secret");
+
+    expect(services.appSettingsService.getForClient("font_size")).toBe("18");
+    expect(services.appSettingsService.getForClient("ai_api_key")).toBe("[REDACTED]");
+    expect(services.appSettingsService.listForClient()).toEqual({ font_size: "18" });
+    expect(() => services.appSettingsService.setForClient("ai_api_key", "exposed")).toThrow(
+      'Setting key "ai_api_key" is not allowed',
+    );
+    expect(() => services.appSettingsService.setForClient("font_size", 18)).toThrow(
+      "value must be a string",
+    );
+    expect(() => services.appSettingsService.setForClient("font_size", { value: 18 })).toThrow(
+      "value must be a string",
+    );
+  });
+
+  it("owns comment validation, task existence, and canonical mutation outcomes", async () => {
+    const services = createTestServices();
+    await expect(services.taskCommentService.create("missing", { content: "hi" })).rejects.toThrow(
+      "Task not found: missing",
+    );
+    await expect(services.taskCommentService.create("missing", { content: "" })).rejects.toThrow(
+      "Validation failed",
+    );
+
+    const task = await services.taskService.create({ title: "Comment target" });
+    const comment = await services.taskCommentService.create(task.id, { content: "first" });
+    expect(services.taskCommentService.list(task.id)).toEqual([comment]);
+    expect(services.taskCommentService.update(comment.id, { content: "edited" })).toEqual({
+      commentId: comment.id,
+      changed: true,
+    });
+    expect(services.taskCommentService.update("missing", { content: "edited" }).changed).toBe(
+      false,
+    );
+    expect(services.taskCommentService.delete(comment.id)).toEqual({
+      commentId: comment.id,
+      changed: true,
+    });
+    expect(services.taskCommentService.delete(comment.id).changed).toBe(false);
+  });
+
+  it("owns AI memory validation and atomic bulk deletion", () => {
+    const services = createTestServices();
+    expect(() => services.aiMemoryService.create({ content: "", category: "context" })).toThrow(
+      "Validation failed",
+    );
+    const first = services.aiMemoryService.create({ content: "Prefers focus time" });
+    const second = services.aiMemoryService.create({
+      content: "Works mornings",
+      category: "pattern",
+    });
+
+    const updated = services.aiMemoryService.update(first.id, {
+      content: "Prefers quiet focus time",
+      category: "preference",
+    });
+    expect(updated).toMatchObject({ memoryId: first.id, changed: true });
+    expect(updated.memory).toMatchObject({
+      content: "Prefers quiet focus time",
+      category: "preference",
+    });
+    expect(
+      services.aiMemoryService.update("missing", {
+        content: "none",
+        category: "context",
+      }).changed,
+    ).toBe(false);
+    expect(services.aiMemoryService.deleteAll()).toEqual({ deleted: 2 });
+    expect(services.aiMemoryService.list()).toEqual([]);
+    expect(second.id).toBeTruthy();
+  });
+
+  it("owns chat title validation and composite session deletion", () => {
+    const services = createTestServices();
+    insertChatMessage(services);
+
+    expect(() => services.chatSessionService.rename("session-1", { title: "" })).toThrow(
+      "Validation failed",
+    );
+    expect(services.chatSessionService.rename("session-1", { title: "Renamed" })).toEqual({
+      sessionId: "session-1",
+      changed: true,
+    });
+    expect(services.chatSessionService.list()[0].title).toBe("Renamed");
+
+    const outcome = services.chatSessionService.delete("session-1");
+    expect(outcome).toEqual({ sessionId: "session-1", changed: true });
+    expect(services.storage.listChatMessages("session-1")).toEqual([]);
+    expect(services.storage.getAppSetting("chat_session_title:session-1")).toBeUndefined();
+  });
+
+  it("does not invalidate an active chat when durable clear fails", () => {
+    const services = createTestServices();
+    const manager = new ChatManager();
+    const session = {
+      sessionId: "session-1",
+      extractMemories: vi.fn(),
+    };
+    vi.spyOn(manager, "getSession").mockReturnValue(session as never);
+    const clear = vi.spyOn(manager, "clearSession");
+    vi.spyOn(services.storage, "deleteChatSession").mockImplementation(() => {
+      throw new Error("persistence failed");
+    });
+
+    expect(() => services.chatSessionService.clearCurrent(manager)).toThrow("persistence failed");
+    expect(clear).not.toHaveBeenCalled();
+  });
+});

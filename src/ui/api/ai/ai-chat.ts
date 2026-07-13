@@ -60,6 +60,7 @@ export async function sendChatMessage(
         tagService: svc.tagService,
         statsService: svc.statsService,
         storage: svc.storage,
+        aiMemoryService: svc.aiMemoryService,
       };
 
       const isLocalProvider =
@@ -154,6 +155,7 @@ export async function getChatMessages(): Promise<AIChatMessage[]> {
               tagService: svc.tagService,
               statsService: svc.statsService,
               storage: svc.storage,
+              aiMemoryService: svc.aiMemoryService,
             },
             svc.storage,
             {
@@ -179,7 +181,7 @@ export async function clearChat(): Promise<void> {
   if (useDirectServices()) {
     const svc = await getServices();
     const ai = await svc.getAIRuntime();
-    ai.chatManager.clearSession(svc.storage);
+    svc.chatSessionService.clearCurrent(ai.chatManager);
     return;
   }
   await handleVoidResponse(await apiFetch(`${BASE}/ai/clear`, { method: "POST" }));

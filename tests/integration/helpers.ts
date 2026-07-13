@@ -8,6 +8,10 @@ import { TaskService } from "../../src/core/tasks.js";
 import { ProjectService } from "../../src/core/projects.js";
 import { TagService } from "../../src/core/tags.js";
 import { EventBus } from "../../src/core/event-bus.js";
+import { AppSettingsService } from "../../src/core/app-settings.js";
+import { TaskCommentService } from "../../src/core/task-comments.js";
+import { AiMemoryService } from "../../src/ai/memories.js";
+import { ChatSessionService } from "../../src/ai/chat-sessions.js";
 import { SQLiteBackend } from "../../src/storage/sqlite-backend.js";
 import type { IStorage } from "../../src/storage/interface.js";
 
@@ -27,6 +31,21 @@ export function createTestServices() {
   const projectService = new ProjectService(storage);
   const eventBus = new EventBus();
   const taskService = new TaskService(storage, tagService, eventBus);
+  const appSettingsService = new AppSettingsService(storage, eventBus);
+  const taskCommentService = new TaskCommentService(storage, taskService, eventBus);
+  const aiMemoryService = new AiMemoryService(storage, eventBus);
+  const chatSessionService = new ChatSessionService(storage, eventBus);
 
-  return { db, storage, taskService, projectService, tagService, eventBus };
+  return {
+    db,
+    storage,
+    taskService,
+    projectService,
+    tagService,
+    appSettingsService,
+    taskCommentService,
+    aiMemoryService,
+    chatSessionService,
+    eventBus,
+  };
 }

@@ -6,6 +6,10 @@ import { TemplateService } from "./core/templates.js";
 import { SectionService } from "./core/sections.js";
 import { StatsService } from "./core/stats.js";
 import { EventBus } from "./core/event-bus.js";
+import { AppSettingsService } from "./core/app-settings.js";
+import { TaskCommentService } from "./core/task-comments.js";
+import { AiMemoryService } from "./ai/memories.js";
+import { ChatSessionService } from "./ai/chat-sessions.js";
 import type { WebAIRuntime } from "./bootstrap-web-ai-runtime.js";
 import { PluginSettingsManager } from "./plugins/settings.js";
 import { CommandRegistry } from "./plugins/command-registry.js";
@@ -65,6 +69,10 @@ export interface WebAppServices {
   templateService: TemplateService;
   sectionService: SectionService;
   statsService: StatsService;
+  appSettingsService: AppSettingsService;
+  taskCommentService: TaskCommentService;
+  aiMemoryService: AiMemoryService;
+  chatSessionService: ChatSessionService;
   eventBus: EventBus;
   settingsManager: PluginSettingsManager;
   commandRegistry: CommandRegistry;
@@ -161,6 +169,10 @@ async function createWebServices(): Promise<WebServicesRuntime> {
     const templateService = new TemplateService(storage, taskService);
     const sectionService = new SectionService(storage, eventBus);
     const statsService = new StatsService(storage);
+    const appSettingsService = new AppSettingsService(storage, eventBus);
+    const taskCommentService = new TaskCommentService(storage, taskService, eventBus);
+    const aiMemoryService = new AiMemoryService(storage, eventBus);
+    const chatSessionService = new ChatSessionService(storage, eventBus);
     const {
       manager: settingsManager,
       cleanupWriter: cleanupSettingsWriter,
@@ -776,6 +788,10 @@ async function createWebServices(): Promise<WebServicesRuntime> {
         templateService,
         sectionService,
         statsService,
+        appSettingsService,
+        taskCommentService,
+        aiMemoryService,
+        chatSessionService,
         eventBus,
         settingsManager,
         commandRegistry,

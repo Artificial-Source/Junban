@@ -1,6 +1,7 @@
 import { Readable } from "node:stream";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { registerAIRoutes } from "../../vite-api-routes/ai.js";
+import { ValidationError } from "../../src/core/errors.js";
 
 const modelDiscoveryMocks = vi.hoisted(() => ({
   fetchAvailableModels: vi.fn(),
@@ -18,24 +19,41 @@ type Handler = (
 function createHarness() {
   const handlers: Handler[] = [];
   const settings = new Map<string, { value: string }>();
+  const storage = {
+    getAppSetting: vi.fn((key: string) => settings.get(key)),
+    setAppSetting: vi.fn((key: string, value: string) => settings.set(key, { value })),
+    deleteAppSetting: vi.fn((key: string) => settings.delete(key)),
+    listAiMemories: vi.fn(() => []),
+    updateAiMemory: vi.fn(),
+    deleteAiMemory: vi.fn(),
+    listChatSessions: vi.fn(() => []),
+    renameChatSession: vi.fn(),
+    deleteChatSession: vi.fn(),
+    listChatMessages: vi.fn(() => []),
+  };
+  const chatManager = {
+    clearSession: vi.fn(),
+    getSession: vi.fn(() => null),
+    setSession: vi.fn(),
+  };
   const svc = {
-    storage: {
-      getAppSetting: vi.fn((key: string) => settings.get(key)),
-      setAppSetting: vi.fn((key: string, value: string) => settings.set(key, { value })),
-      deleteAppSetting: vi.fn((key: string) => settings.delete(key)),
-      listAiMemories: vi.fn(() => []),
-      updateAiMemory: vi.fn(),
-      deleteAiMemory: vi.fn(),
-      listChatSessions: vi.fn(() => []),
-      renameChatSession: vi.fn(),
-      deleteChatSession: vi.fn(),
-      listChatMessages: vi.fn(() => []),
+    storage,
+    appSettingsService: {
+      setRaw: vi.fn((key: string, value: string) => storage.setAppSetting(key, value)),
+      deleteRaw: vi.fn((key: string) => storage.deleteAppSetting(key)),
     },
-    chatManager: {
-      clearSession: vi.fn(),
-      getSession: vi.fn(() => null),
-      setSession: vi.fn(),
+    chatSessionService: {
+      clearCurrent: vi.fn(() => chatManager.clearSession()),
     },
+    aiMemoryService: {
+      update: vi.fn((_id: string, input: { content: string; category: string }) => {
+        const categories = ["preference", "habit", "context", "instruction", "pattern"];
+        if (!input.content || !categories.includes(input.category)) {
+          throw new ValidationError("Validation failed");
+        }
+      }),
+    },
+    chatManager,
     aiProviderRegistry: {
       getAll: vi.fn(() => []),
       createExecutor: vi.fn(() => ({})),

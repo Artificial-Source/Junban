@@ -231,7 +231,7 @@ vite-api-routes/     -- Inline /api route handlers used when VITE_USE_BACKEND is
   - `PATCH /api/comments/:commentId`
   - `DELETE /api/comments/:commentId`
   - `GET /api/tasks/:taskId/activity`
-- **Notes:** In direct-services mode, comment create/update uses the same `CommentContentInput` validation and shared comment operation helpers as the Hono/Vite routes. Creates verify the task exists before inserting; mutation-tracked storage marks the resulting write dirty. Uses `TaskComment` and `TaskActivity` types from `core/types.js`.
+- **Notes:** Hono, Vite inline, and direct-services mutation adapters all call `TaskCommentService`. The service validates content, verifies task existence for creates, owns timestamps/transactions, and emits post-commit invalidations; adapters do not write comment storage or emit events. Uses `TaskComment` and `TaskActivity` types from `core/types.js`.
 
 ---
 
@@ -393,7 +393,7 @@ interface StorePluginInfo {
 | `getAiMemories`        | `() => Promise<AiMemoryRow[]>`                              | List persisted AI memories                    |
 | `updateAiMemory`       | `(id, content, category) => Promise<void>`                  | Update memory content/category                |
 | `deleteAiMemory`       | `(id) => Promise<void>`                                     | Delete one memory                             |
-| `deleteAllAiMemories`  | `() => Promise<void>`                                       | Delete all memories by listing then deleting  |
+| `deleteAllAiMemories`  | `() => Promise<void>`                                       | Delete all memories atomically in direct mode |
 
 - **Key Interfaces:**
 
@@ -462,7 +462,7 @@ interface ModelDiscoveryInfo {
   - `DELETE /api/ai/memories/:id`
 
 - **SSE Stream Format:** `sendChatMessage` returns a `ReadableStream<Uint8Array>`. In direct-services mode, this is constructed in-process by iterating over the chat session's async generator. Each SSE event is `data: {JSON}\n\n` with types: `token`, `tool_call`, `tool_result`, `done`, `error`.
-- **Notes:** In direct-services mode, `sendChatMessage` builds the entire AI pipeline in-process: loads provider, gathers context (compact mode for local providers), creates/restores session, and streams events. The `voiceCall` option passes a flag to the context gatherer for voice-optimized prompts. `updateAIConfig` validates `baseUrl` with the same AI base URL policy as the Hono API path and clears the chat session when the provider changes. `getChatMessages` attempts to restore the session from storage if no active session exists. `switchChatSession` in direct-services mode manually reconstructs a `ChatSession` from stored messages. `deleteChatSession` also removes the title override setting. `createNewChatSession` in direct-services mode clears the in-memory session without deleting from the database. In direct-services mode, API key and OAuth token reads/writes use the same encrypted setting helpers as the Hono API path. AI memory updates use the shared `AiMemoryUpdateInput`/operation helper before direct storage writes; memory APIs use `/api/ai/memories` endpoints in fetch mode, and `deleteAllAiMemories` lists then deletes memories because there is no bulk endpoint.
+- **Notes:** In direct-services mode, `sendChatMessage` builds the provider pipeline in-process while `ChatSessionService` owns session title/delete/clear/new/switch persistence and active-session invalidation. Provider-specific reconstruction still creates a `ChatSession`, then activates it through the service. `AiMemoryService` owns memory validation and mutation for Hono, Vite, direct UI, AI tools, and MCP; direct delete-all is one transaction, while fetch mode retains the existing per-item HTTP contract. `updateAIConfig` uses trusted `AppSettingsService` writes, encrypted secret helpers, and chat-session invalidation. Adapters do not manually save or emit mutation events.
 
 ---
 
@@ -485,7 +485,7 @@ interface ModelDiscoveryInfo {
   - `GET /api/settings/:key`
   - `PUT /api/settings/:key`
   - `GET /api/settings/storage`
-- **Notes:** In direct-services mode, `getStorageInfo` returns the packaged desktop SQLite location (`AppData/ASF Junban/junban.db`). In server mode, `exportAllData` extracts unique tags from task data since there is no dedicated tags export endpoint. Settings are key-value pairs stored in the app_settings table. Used for keyboard shortcuts, notification preferences, AI config, and general settings. In direct-services mode, settings access mirrors the Hono settings policy: `getAllSettings` filters sensitive keys, `getAppSetting` redacts sensitive values, and `setAppSetting` enforces the writable-key allowlist.
+- **Notes:** Hono, Vite inline, and direct-services settings adapters all call `AppSettingsService`. Generic writes share one allowlist/value-validation transaction, reads share one sensitive-key redaction policy, and post-commit events contain only the key. Dedicated authorized contracts (AI config and community-plugin mode) use trusted raw service writes rather than exposing those keys through the generic endpoint. In direct mode, `getStorageInfo` returns the packaged desktop SQLite location (`AppData/ASF Junban/junban.db`).
 
 ## 9+ remediation notes
 

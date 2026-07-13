@@ -41,16 +41,15 @@ Validation notes:
 
 ---
 
+### `app-settings.ts`
+
+**Path:** `src/core/app-settings.ts`
+**Purpose:** Application-service boundary for raw application settings. `AppSettingsService` owns generic-client key allowlisting, value validation, sensitive-value redaction, trusted raw writes, storage transactions, canonical write outcomes, and post-commit `setting:change` invalidations. Dedicated contracts such as AI configuration may use trusted writes, while generic transports can only call `setForClient`.
+
 ### `task-comments.ts`
 
 **Path:** `src/core/task-comments.ts`
-**Purpose:** Shared task-comment mutation helpers used by Hono routes, Vite inline routes, and direct-services API calls so comment creation and updates do not drift across transports.
-**Key Exports:**
-
-- `createTaskComment(services, taskId, content)` -- verifies the task exists, creates the timestamped comment row, and inserts it through storage.
-- `updateTaskCommentContent(services, commentId, content)` -- updates comment content and `updatedAt` consistently.
-  **Key Dependencies:** `IStorage`, `TaskService`, `NotFoundError`, `generateId`
-  **Used By:** `src/api/tasks.ts`, `vite-api-routes/comments.ts`, `src/ui/api/comments.ts`
+**Purpose:** Application-service boundary for task comments. `TaskCommentService` owns content validation, task-existence checks, timestamps, transactional insert/update/delete behavior, canonical `{ commentId, changed }` outcomes, and privacy-preserving post-commit `comment:change` invalidations. Hono, Vite inline, and direct-services adapters delegate mutations to the service and never write comment storage themselves. The `createTaskComment` compatibility entry keeps the task route on the same service while route ownership is split.
 
 ---
 
@@ -132,6 +131,10 @@ Delete operations run through `IStorage.runInTransaction()` because Markdown tag
 - `src/bootstrap.ts`, `src/bootstrap-web.ts`, `src/ai/tools/builtin/productivity-stats.ts`
 
 ---
+
+## Application events
+
+`EventBus` includes privacy-preserving invalidation events for settings, comments, AI sessions, and AI memories. Payloads contain identifiers/operation metadata, not setting values, comment text, or memory content. Application services emit mutation events only after `IStorage.runInTransaction()` returns successfully; rolled-back work exposes no success event.
 
 ## Logic
 

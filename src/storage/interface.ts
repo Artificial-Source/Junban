@@ -261,8 +261,8 @@ export interface IStorage {
 
   // ── AI Memories ──
   listAiMemories(): AiMemoryRow[];
-  insertAiMemory(row: AiMemoryRow): void;
-  updateAiMemory(id: string, content: string, category: AiMemoryRow["category"]): void;
+  insertAiMemory(row: AiMemoryRow): MutationResult;
+  updateAiMemory(id: string, content: string, category: AiMemoryRow["category"]): MutationResult;
   deleteAiMemory(id: string): MutationResult;
 
   // ── Transaction support ──

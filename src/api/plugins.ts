@@ -146,7 +146,7 @@ export function pluginRoutes(services: AppServices): Hono {
         return c.json({ error: confirmation.error }, 403);
       }
     }
-    services.storage.setAppSetting("community_plugins_enabled", enabled ? "true" : "false");
+    services.appSettingsService.setRaw("community_plugins_enabled", enabled ? "true" : "false");
     return c.json({ ok: true, enabled });
   });
 

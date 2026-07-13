@@ -52,6 +52,7 @@ Defined in `interface.ts`. All methods are synchronous (both backends return val
 | Plugin Settings    | `loadPluginSettings`, `savePluginSettings`                                                                                                                                                                                     |
 | Plugin Permissions | `getPluginPermissions`, `setPluginPermissions`, `deletePluginPermissions`                                                                                                                                                      |
 | App Settings       | `getAppSetting`, `setAppSetting`, `deleteAppSetting`                                                                                                                                                                           |
+| AI Memories        | `listAiMemories`, `insertAiMemory`, `updateAiMemory`, `deleteAiMemory`; mutations return `MutationResult` so no-op writes remain clean                                                                                         |
 | Transactions       | `runInTransaction`                                                                                                                                                                                                             |
 
 ## Shared backend contract

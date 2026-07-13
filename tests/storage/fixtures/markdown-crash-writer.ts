@@ -119,7 +119,7 @@ storage.runInTransaction(() => {
         (entry.relativePath.includes(".junban-tmp-") ||
           entry.relativePath.includes(".junban-old-")),
     );
-  if (!artifactEntry && operation !== "rmdir") {
+  if (!artifactEntry && operation !== "delete" && operation !== "rmdir") {
     throw new Error("crash fixture found no transaction-owned artifact entry");
   }
   if (!artifactEntry) process.exit(86);

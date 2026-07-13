@@ -90,6 +90,13 @@ export type MarkdownTransactionMetrics = {
   stateBytes: number;
 };
 
+/** Lock-scoped logical recognized paths used to enforce the vault ceiling before writes. */
+export type MarkdownTransactionCapacity = {
+  ceiling: number;
+  caseInsensitivePaths: boolean;
+  recognizedPaths: Set<string>;
+};
+
 export type MarkdownTransaction = {
   marker: TransactionMarker;
   vaultPath: MarkdownVaultPath;
@@ -118,6 +125,8 @@ export type MarkdownTransaction = {
   mutatedStorageParents: Set<string>;
   journalEntries: number;
   journalPayloadBytes: number;
+  /** Installed only after the locked authoritative recognized-file refresh. */
+  capacity?: MarkdownTransactionCapacity;
   /** Initial mode repair is already rollback-safe through retained descriptors. */
   preparingInitialLoad?: boolean;
 };

@@ -13,6 +13,7 @@ import {
   ensureMarkdownDirectory,
   preflightMarkdownPath,
   preserveSharedMarkdownMetadata,
+  reserveMarkdownFileReplacement,
   writeMarkdownFile,
 } from "./private-persistence.js";
 
@@ -149,8 +150,9 @@ export function updateProject(
     const priorMetaPath = path.join(entry.dirPath, "_project.yaml");
     const canonicalMetaPath = path.join(canonicalDirPath, "_project.yaml");
     if (pathChanged) {
-      // Shared ownership/group failures must be known before publishing a new
-      // directory or metadata file.
+      // Capacity and shared ownership/group failures must be known before
+      // publishing a new directory or metadata file.
+      reserveMarkdownFileReplacement(idx, priorMetaPath, canonicalMetaPath);
       preflightMarkdownPath(idx, priorMetaPath);
       preflightMarkdownPath(idx, entry.dirPath);
     }

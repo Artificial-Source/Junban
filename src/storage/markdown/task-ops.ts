@@ -12,6 +12,7 @@ import {
   ensureMarkdownDirectory,
   preflightMarkdownPath,
   preserveSharedMarkdownMetadata,
+  reserveMarkdownFileReplacement,
   writeMarkdownFile,
 } from "./private-persistence.js";
 
@@ -207,6 +208,7 @@ export function updateTask(
   const content = serializeTaskFile(newRow, newRow.title, newDescription, tagNames);
   try {
     if (requiresPathChange && newFilePath !== entry.filePath) {
+      reserveMarkdownFileReplacement(idx, entry.filePath, newFilePath);
       preflightMarkdownPath(idx, entry.filePath);
     }
     ensureMarkdownDirectory(idx, path.dirname(newFilePath));
@@ -263,10 +265,11 @@ export function deleteTask(idx: MarkdownIndexes, id: string): MutationResult {
   idx.taskCommentIndex.delete(id);
   idx.taskActivityIndex.delete(id);
   persistTaskMeta(idx, id);
+  const relationsBefore = idx.taskRelationList.length;
   idx.taskRelationList = idx.taskRelationList.filter(
     (relation) => relation.taskId !== id && relation.relatedTaskId !== id,
   );
-  persistTaskRelations(idx);
+  if (idx.taskRelationList.length !== relationsBefore) persistTaskRelations(idx);
   return OK;
 }
 

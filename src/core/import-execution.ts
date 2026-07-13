@@ -46,11 +46,13 @@ function projectedImportFileGrowth(storage: IStorage, importedTasks: ImportedTas
       return normalized.length > 0 && !existingTagNames.has(normalized);
     }),
   );
+  const tagAggregateExists =
+    isMarkdownCapacityStorage(storage) && storage.hasRecognizedFileKind?.("tags") === true;
 
   return (
     importedTasks.length +
     newProjectNames.size +
-    (createsFirstTagFile && existingTagNames.size === 0 ? 1 : 0)
+    (createsFirstTagFile && existingTagNames.size === 0 && !tagAggregateExists ? 1 : 0)
   );
 }
 

@@ -9,9 +9,9 @@ import { isSafeIdSegment } from "../../utils/safe-id.js";
 import { assertSafeMarkdownId, legacyMetadataPath, safeMetadataPath } from "./path-safety.js";
 import {
   deleteMarkdownFile,
-  ensureMarkdownDirectory,
   preflightMarkdownPath,
   preserveSharedMarkdownMetadata,
+  reserveMarkdownFileReplacement,
   writeMarkdownFile,
 } from "./private-persistence.js";
 import type {
@@ -254,6 +254,7 @@ function migrateLegacyMetadataFile(
 
   assertMetadataDestinationOwned(idx, paths, owner, canonicalPath, description);
   try {
+    reserveMarkdownFileReplacement(idx, sourcePath, canonicalPath);
     preflightMarkdownPath(idx, sourcePath);
     writeMarkdownFile(idx, canonicalPath, content);
     preserveSharedMarkdownMetadata(idx, sourcePath, canonicalPath, true);
@@ -328,6 +329,10 @@ export function persistTags(idx: MarkdownIndexes): void {
   const tags = Array.from(idx.tagIndex.values()).sort((a, b) => a.name.localeCompare(b.name));
   const filePath = path.join(idx.basePath, "_tags.yaml");
   try {
+    if (tags.length === 0) {
+      deleteMarkdownFile(idx, filePath);
+      return;
+    }
     writeMarkdownFile(idx, filePath, YAML.stringify(tags));
   } catch (err) {
     throw new StorageError(`write ${filePath}`, err instanceof Error ? err : undefined);
@@ -343,6 +348,10 @@ export function persistAppSettings(idx: MarkdownIndexes): void {
   }
   const filePath = path.join(idx.basePath, "_settings.yaml");
   try {
+    if (idx.appSettings.size === 0) {
+      deleteMarkdownFile(idx, filePath);
+      return;
+    }
     writeMarkdownFile(idx, filePath, YAML.stringify(obj));
   } catch (err) {
     throw new StorageError(`write ${filePath}`, err instanceof Error ? err : undefined);
@@ -356,6 +365,10 @@ export function persistPluginPermissions(idx: MarkdownIndexes): void {
   }
   const filePath = path.join(idx.basePath, "_plugins", "permissions.yaml");
   try {
+    if (idx.pluginPermissions.size === 0) {
+      deleteMarkdownFile(idx, filePath);
+      return;
+    }
     writeMarkdownFile(idx, filePath, YAML.stringify(obj));
   } catch (err) {
     throw new StorageError(`write ${filePath}`, err instanceof Error ? err : undefined);
@@ -393,6 +406,10 @@ export function persistTemplates(idx: MarkdownIndexes): void {
   );
   const filePath = path.join(idx.basePath, "_templates.yaml");
   try {
+    if (templates.length === 0) {
+      deleteMarkdownFile(idx, filePath);
+      return;
+    }
     writeMarkdownFile(idx, filePath, YAML.stringify(templates));
   } catch (err) {
     throw new StorageError(`write ${filePath}`, err instanceof Error ? err : undefined);
@@ -403,6 +420,10 @@ export function persistSections(idx: MarkdownIndexes): void {
   const sections = Array.from(idx.sectionIndex.values());
   const filePath = path.join(idx.basePath, "_sections.yaml");
   try {
+    if (sections.length === 0) {
+      deleteMarkdownFile(idx, filePath);
+      return;
+    }
     writeMarkdownFile(idx, filePath, YAML.stringify(sections));
   } catch (err) {
     throw new StorageError(`write ${filePath}`, err instanceof Error ? err : undefined);
@@ -415,11 +436,6 @@ export function persistTaskMeta(idx: MarkdownIndexes, taskId: string): void {
   const metaDir = path.join(idx.basePath, "_task_meta");
   const filePath = safeMetadataPath(metaDir, taskId, ".yaml", "task ID");
   const currentPath = idx.taskMetaPaths.get(taskId);
-  try {
-    ensureMarkdownDirectory(idx, metaDir);
-  } catch {
-    // directory may already exist
-  }
 
   if (comments.length === 0 && activities.length === 0) {
     if (!currentPath) return;
@@ -463,6 +479,10 @@ export function persistDailyStats(idx: MarkdownIndexes): void {
 export function persistTaskRelations(idx: MarkdownIndexes): void {
   const filePath = path.join(idx.basePath, "_task_relations.yaml");
   try {
+    if (idx.taskRelationList.length === 0) {
+      deleteMarkdownFile(idx, filePath);
+      return;
+    }
     writeMarkdownFile(idx, filePath, YAML.stringify(idx.taskRelationList));
   } catch (err) {
     throw new StorageError(`write ${filePath}`, err instanceof Error ? err : undefined);
@@ -473,6 +493,10 @@ export function persistAiMemories(idx: MarkdownIndexes): void {
   const memories = Array.from(idx.aiMemoryIndex.values());
   const filePath = path.join(idx.basePath, "_ai_memories.json");
   try {
+    if (memories.length === 0) {
+      deleteMarkdownFile(idx, filePath);
+      return;
+    }
     writeMarkdownFile(idx, filePath, JSON.stringify(memories, null, 2));
   } catch (err) {
     throw new StorageError(`write ${filePath}`, err instanceof Error ? err : undefined);

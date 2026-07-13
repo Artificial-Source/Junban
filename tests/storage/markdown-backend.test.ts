@@ -342,21 +342,21 @@ describe("MarkdownBackend", () => {
       expect(transactionArtifacts(tmpDir)).toEqual([]);
     });
 
-    it("blocks every mutation before its callback for a pre-existing over-limit vault", () => {
+    it("allows a non-writing transaction callback for a pre-existing over-limit vault", () => {
       backend.insertTask(makeTask({ id: "over-limit-1", title: "One" }));
       backend.insertTask(makeTask({ id: "over-limit-2", title: "Two" }));
       const limited = new MarkdownBackend(tmpDir, true, {
         recognizedFileCeilingForTests: 1,
       });
       limited.initialize();
-      const operation = vi.fn();
+      const operation = vi.fn(() => "read-only result");
       const before = fs
         .readdirSync(path.join(tmpDir, "inbox"))
         .map((name) => [name, fs.readFileSync(path.join(tmpDir, "inbox", name), "utf8")]);
 
-      expect(() => limited.runInTransaction(operation)).toThrow(MarkdownVaultCapacityError);
+      expect(limited.runInTransaction(operation)).toBe("read-only result");
 
-      expect(operation).not.toHaveBeenCalled();
+      expect(operation).toHaveBeenCalledOnce();
       expect(
         fs
           .readdirSync(path.join(tmpDir, "inbox"))

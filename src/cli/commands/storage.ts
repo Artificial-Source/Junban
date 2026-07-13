@@ -95,7 +95,9 @@ function printStorageStatusReport(
   console.log(`Recognized Junban files: ${report.currentCount.toLocaleString("en-US")}`);
   console.log(`Recognized task files: ${report.recognizedTaskFiles!.toLocaleString("en-US")}`);
   console.log(`Supported ceiling: ${report.ceiling!.toLocaleString("en-US")}`);
-  console.log(`Status: ${report.overLimit ? "over limit — mutations disabled" : "supported"}`);
+  console.log(
+    `Status: ${report.overLimit ? "over limit — recognized-file growth blocked; cleanup writes allowed" : "supported"}`,
+  );
   console.log(
     `Remaining recognized-file capacity: ${report.remainingFiles!.toLocaleString("en-US")}`,
   );

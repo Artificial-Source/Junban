@@ -114,10 +114,10 @@ export function setAppSetting(idx: MarkdownIndexes, key: string, value: string):
 }
 
 export function deleteAppSetting(idx: MarkdownIndexes, key: string): MutationResult {
-  const had = idx.appSettings.has(key);
+  if (!idx.appSettings.has(key)) return NOOP;
   idx.appSettings.delete(key);
   persistAppSettings(idx);
-  return had ? OK : NOOP;
+  return OK;
 }
 
 // ── Chat Messages ──
@@ -208,10 +208,10 @@ export function setPluginPermissions(
 }
 
 export function deletePluginPermissions(idx: MarkdownIndexes, pluginId: string): MutationResult {
-  const had = idx.pluginPermissions.has(pluginId);
+  if (!idx.pluginPermissions.has(pluginId)) return NOOP;
   idx.pluginPermissions.delete(pluginId);
   persistPluginPermissions(idx);
-  return had ? OK : NOOP;
+  return OK;
 }
 
 // ── Task Templates ──
@@ -253,10 +253,10 @@ export function updateTemplate(
 }
 
 export function deleteTemplate(idx: MarkdownIndexes, id: string): MutationResult {
-  const had = idx.templateIndex.has(id);
+  if (!idx.templateIndex.has(id)) return NOOP;
   idx.templateIndex.delete(id);
   persistTemplates(idx);
-  return had ? OK : NOOP;
+  return OK;
 }
 
 // ── Sections ──
@@ -298,7 +298,7 @@ export function updateSection(
 }
 
 export function deleteSection(idx: MarkdownIndexes, id: string): MutationResult {
-  const had = idx.sectionIndex.has(id);
+  if (!idx.sectionIndex.has(id)) return NOOP;
   idx.sectionIndex.delete(id);
   // Clear sectionId on tasks that referenced this section
   for (const [taskId, entry] of idx.taskIndex) {
@@ -307,7 +307,7 @@ export function deleteSection(idx: MarkdownIndexes, id: string): MutationResult 
     }
   }
   persistSections(idx);
-  return had ? OK : NOOP;
+  return OK;
 }
 
 // ── Task Comments ──
@@ -499,8 +499,8 @@ export function updateAiMemory(
 }
 
 export function deleteAiMemory(idx: MarkdownIndexes, id: string): MutationResult {
-  const had = idx.aiMemoryIndex.has(id);
+  if (!idx.aiMemoryIndex.has(id)) return NOOP;
   idx.aiMemoryIndex.delete(id);
   persistAiMemories(idx);
-  return had ? OK : NOOP;
+  return OK;
 }

@@ -1,7 +1,25 @@
-import { describe, expect, it, vi } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { importTasksWithRollback } from "../../src/core/import-execution.js";
 import type { ImportedTask } from "../../src/core/import.js";
 import { createTestServices } from "../integration/helpers.js";
+import { MarkdownBackend } from "../../src/storage/markdown-backend.js";
+import {
+  MARKDOWN_VAULT_CAPACITY_ERROR_CODE,
+  MarkdownVaultCapacityError,
+} from "../../src/core/errors.js";
+import { EventBus } from "../../src/core/event-bus.js";
+
+const temporaryPaths: string[] = [];
+
+afterEach(() => {
+  for (const temporaryPath of temporaryPaths.splice(0)) {
+    fs.rmSync(temporaryPath, { recursive: true, force: true });
+  }
+  vi.unstubAllEnvs();
+});
 
 function makeImportedTask(overrides: Partial<ImportedTask> = {}): ImportedTask {
   return {
@@ -46,6 +64,35 @@ describe("importTasksWithRollback", () => {
     expect(result.imported).toBe(0);
     expect(result.errors[0]).toContain("Import validation failed");
     expect(storage.listTasks()).toHaveLength(0);
+  });
+
+  it("preflights projected Markdown size atomically and emits no events on rejection", async () => {
+    const vault = fs.mkdtempSync(path.join(os.tmpdir(), "junban-import-capacity-"));
+    const state = fs.mkdtempSync(path.join(os.tmpdir(), "junban-import-capacity-state-"));
+    temporaryPaths.push(vault, state);
+    vi.stubEnv("XDG_STATE_HOME", state);
+    vi.stubEnv("LOCALAPPDATA", state);
+    const storage = new MarkdownBackend(vault, true, { recognizedFileCeilingForTests: 1 });
+    storage.initialize();
+    const eventBus = new EventBus();
+    const created = vi.fn();
+    eventBus.on("task:create", created);
+
+    await expect(
+      importTasksWithRollback({ storage, eventBus }, [
+        makeImportedTask({ title: "First" }),
+        makeImportedTask({ title: "Second" }),
+      ]),
+    ).rejects.toMatchObject({
+      code: MARKDOWN_VAULT_CAPACITY_ERROR_CODE,
+      recognizedFiles: 0,
+      ceiling: 1,
+      projectedRecognizedFiles: 2,
+    } satisfies Partial<MarkdownVaultCapacityError>);
+
+    expect(storage.listTasks()).toEqual([]);
+    expect(fs.readdirSync(path.join(vault, "inbox"))).toEqual([]);
+    expect(created).not.toHaveBeenCalled();
   });
 
   it("rolls back all rows and emits no success events when a later write fails", async () => {

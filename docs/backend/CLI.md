@@ -38,6 +38,7 @@ CLI Entry (index.ts)
 - `junban done <id>` -- complete a task
 - `junban edit <id>` -- edit a task
 - `junban delete <id>` -- delete a task
+- `junban storage status [--json]` -- report the active backend's current count and ceiling; Markdown output includes the lossless backup/export/SQLite migration procedure
 - `junban recovery list [--db <path>] [--json]` -- list retained SQLite migration snapshots plus any restore marker, ownership lock, and live/stale connection leases without bootstrapping application storage
 - `junban recovery restore <backup> [--db <path>] [--json]` -- explicitly restore one operator-selected snapshot through the locked, durable main/WAL/SHM protocol
 
@@ -48,6 +49,12 @@ CLI Entry (index.ts)
 Task commands bootstrap the same hardened Node storage path as the server and MCP process. On POSIX, the CLI creates/repairs the SQLite parent as `0700`, the database and WAL/SHM files as `0600`, and generated diagnostics/key files as `0600`. Markdown mode applies `0700`/`0600` to recognized Junban-owned roots and files unless `JUNBAN_MARKDOWN_PRIVATE=false` is explicitly selected for an externally managed shared vault. Sensitive final-path and ancestor symlinks are rejected, as are non-sticky group/other-writable private-path ancestors; sticky temporary roots remain supported. Existing data is not deleted when permission repair fails; correct ownership/permissions or choose a dedicated per-user path and retry.
 
 Windows uses Node-supported path checks but inherits filesystem ACLs from the chosen directory; POSIX modes are not an NTFS ACL control. The CLI does not invoke platform shell permission commands.
+
+## Storage capacity diagnostics
+
+`junban storage status` bootstraps the selected backend and reports its path and current size. Markdown output reports total recognized Junban files, the recognized task-file subset, the 15,000-file supported ceiling, remaining capacity, over-limit state, and the backup/export/SQLite migration procedure. `--json` emits the same fields for diagnostics tooling. SQLite reports its task count and `ceiling: null`/`uncapped: true`.
+
+An over-limit Markdown vault still bootstraps for reads and Settings > Data export, so this command remains available. It does not mutate records or attempt an automatic conversion. Back up the complete vault, export JSON while Markdown mode is active, select a new SQLite `DB_PATH`, import, verify counts and representative records, and retain the backup. Repository invocation is `pnpm cli storage status`; installed packages use `junban storage status`.
 
 ## SQLite recovery commands
 

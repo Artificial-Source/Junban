@@ -3,7 +3,13 @@
  * Converts Junban error classes to MCP-compatible error content.
  */
 
-import { NotFoundError, ValidationError, StorageError } from "../core/errors.js";
+import {
+  MARKDOWN_VAULT_CAPACITY_ERROR_CODE,
+  MarkdownVaultCapacityError,
+  NotFoundError,
+  StorageError,
+  ValidationError,
+} from "../core/errors.js";
 
 export interface McpErrorContent {
   [key: string]: unknown;
@@ -23,6 +29,18 @@ export function toMcpError(err: unknown): McpErrorContent {
   if (err instanceof ValidationError) {
     return {
       content: [{ type: "text", text: `Validation error: ${err.message}` }],
+      isError: true,
+    };
+  }
+
+  if (err instanceof MarkdownVaultCapacityError) {
+    return {
+      content: [
+        {
+          type: "text",
+          text: `${MARKDOWN_VAULT_CAPACITY_ERROR_CODE}: ${err.message}`,
+        },
+      ],
       isError: true,
     };
   }

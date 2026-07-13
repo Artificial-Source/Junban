@@ -3,7 +3,11 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import { describe, expect, it, vi } from "vitest";
-import { ConflictError } from "../../src/core/errors.js";
+import {
+  ConflictError,
+  MARKDOWN_VAULT_CAPACITY_ERROR_CODE,
+  MarkdownVaultCapacityError,
+} from "../../src/core/errors.js";
 import {
   ApplicationOperationError,
   RequestBodyTooLargeError,
@@ -291,6 +295,32 @@ describe("application transport parity", () => {
     expect(response).toMatchObject({
       status: 400,
       body: { error: "Validation failed", code: "VALIDATION_ERROR" },
+    });
+    expect(directServices.flush).not.toHaveBeenCalled();
+  });
+
+  it("converges Markdown capacity errors as an actionable conflict", async () => {
+    const { response, directServices } = await expectParity(
+      {
+        method: "POST",
+        path: "/api/tasks",
+        body: { title: "Over capacity" },
+        successStatus: 201,
+        direct: (operations) => operations.tasks.create({ title: "Over capacity" }),
+      },
+      (services) => {
+        services.taskService.create.mockRejectedValue(
+          new MarkdownVaultCapacityError(15_000, 15_000, 15_001),
+        );
+      },
+    );
+
+    expect(response).toMatchObject({
+      status: 409,
+      body: {
+        code: MARKDOWN_VAULT_CAPACITY_ERROR_CODE,
+        error: expect.stringMatching(/junban storage status.*SQLite/i),
+      },
     });
     expect(directServices.flush).not.toHaveBeenCalled();
   });

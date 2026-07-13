@@ -16,7 +16,11 @@ import {
   validateApiExposure,
 } from "./config/api-exposure.js";
 import type { Env } from "./config/env.js";
-import { NotFoundError, ValidationError } from "./core/errors.js";
+import {
+  MARKDOWN_VAULT_CAPACITY_ERROR_CODE,
+  NotFoundError,
+  ValidationError,
+} from "./core/errors.js";
 import { ApplicationOperationError, RequestBodyTooLargeError } from "./application/operations.js";
 import { operationErrorEnvelope } from "./api/operation-error.js";
 import { createLogger, type Logger } from "./utils/logger.js";
@@ -330,7 +334,12 @@ export function createServerApplication({
 
   // Global error handler
   app.onError((err, c) => {
-    if (isConvergedOperationPath(c.req.path)) {
+    const isMarkdownCapacityError =
+      typeof err === "object" &&
+      err !== null &&
+      "code" in err &&
+      err.code === MARKDOWN_VAULT_CAPACITY_ERROR_CODE;
+    if (isConvergedOperationPath(c.req.path) || isMarkdownCapacityError) {
       const operationError =
         err instanceof HTTPException && err.status === 413 ? new RequestBodyTooLargeError() : err;
       const mapped = operationErrorEnvelope(operationError);

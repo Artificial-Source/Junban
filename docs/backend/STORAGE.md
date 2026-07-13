@@ -111,22 +111,40 @@ Key design decisions:
 - `_chat/id-<full-session-id-token>.yaml` and `_task_meta/id-<full-task-id-token>.yaml` persist their owning IDs inside the YAML document. Unsafe IDs, duplicate ownership, and case-fold-equivalent occupied paths on Windows/macOS-like filesystems are rejected before disk writes/deletes
 - Task comment and activity metadata writes verify that the task exists first; empty task metadata files are removed so deleted comments do not reappear after reload
 
+### Supported Markdown vault size and lossless migration
+
+Markdown vault mutations are supported through **15,000 recognized Junban files per vault**. This is a total recognized-file ceiling, not only a task-row ceiling: task Markdown, project metadata, chat sessions, task comment/activity metadata, plugin settings, and aggregate Junban metadata all consume the same allowance. Attachments, `.git`, and other unrecognized files do not count. SQLite remains uncapped.
+
+The ceiling is evidence-based and deliberately conservative. A locked single-task mutation measured about 783 ms with 20,000 recognized task files, while 50,000 took about 1.95 seconds and exceeded the existing 1,000 ms transaction budget. A 15,000 total-file ceiling keeps the supported scan population 25% below the measured 20,000-task case and makes project/chat/metadata files consume that reserve rather than silently erode it. This safeguard avoids a complex watcher subsystem while retaining authoritative under-lock filesystem discovery.
+
+Startup and reads do not reject an existing over-limit vault. Task/project/tag reads and Settings > Data exports remain available, and Junban never deletes or truncates records to force the vault under the limit. Every ordinary mutation first refreshes the recognized-file count under the existing vault lock. An already over-limit vault is rejected before the mutation callback; a write that would create a recognized file beyond the ceiling is rejected with `MARKDOWN_VAULT_CAPACITY_EXCEEDED`. Transaction rollback and event buffering prevent failed composite writes from publishing files or success events. Imports additionally preflight their full projected task, new-project, and first-tag-metadata growth before the first imported write.
+
+Run `junban storage status` (or `pnpm cli storage status` from a source checkout) to report the current recognized count, task-file subset, ceiling, remaining capacity, and migration procedure. To migrate without data loss:
+
+1. Stop other Junban processes and copy the entire Markdown vault to a separate backup location.
+2. Keep Markdown mode active and use **Settings > Data > Export JSON**. Over-limit reads/exports are intentionally supported.
+3. Retain both the vault backup and JSON export; configure `STORAGE_MODE=sqlite` with a **new** `DB_PATH`, then restart Junban.
+4. Import the JSON in Settings > Data, verify task/project/tag counts and representative records, and retain the backup until verification is complete.
+
+If a capacity error occurs, do not delete arbitrary Markdown or recovery files. Export from the readable vault and follow the procedure above. See [Troubleshooting](../guides/TROUBLESHOOTING.md) for recovery details.
+
 ### Measured changed-file refresh and touched-path amplification
 
 Outer Markdown writes use a write-ahead journal for only the paths they may mutate. Before the first create, update, delete, task path change, directory change, or metadata rewrite, Junban records the original object type, bytes or verbatim symlink target, mode/owner/group, timestamps, and containing-directory metadata. A hash-bound ready record is synced before the mutation begins. Repeated writes to the same path reuse its first entry.
 
 Each recognized file also has a cache entry containing device/inode identity, size, mtime/ctime, SHA-256, parsed value, and cache generation. Under the cross-process lock Junban enumerates recognized paths to detect additions/deletes, reuses unchanged generations without reading or parsing them, hashes metadata-changed files, and reparses only files whose bytes changed. Index integrity is revalidated before the callback. The cache is never authoritative over disk.
 
-`pnpm measure:markdown-transactions` builds disposable 100/500/1,000/5,000-task vaults, adds unrelated 64 KiB attachments and `.git` data, reads tasks, and updates one task three times per size. It fails unless at most one file is parsed/hashed per warmed single-task write, targeted/full-list reads stay below 250 µs/100 ms, journal state remains bounded, median transaction latency stays below 1,000 ms, and latency growth remains below `2 × sqrt(task-count growth)`. Evidence measured on 2026-07-13 with Node v22.22.2, Linux x64:
+`pnpm measure:markdown-transactions` builds disposable 100/500/1,000/5,000/15,000-task vaults, adds unrelated 64 KiB attachments and `.git` data, reads tasks, and updates one task three times per size. The largest case is exactly the supported recognized-file ceiling. It fails unless at most one file is parsed/hashed per warmed single-task write, targeted/full-list reads stay below 250 µs/100 ms, journal state remains bounded, median transaction latency stays below 1,000 ms, and latency growth remains below `2 × sqrt(task-count growth)`. Evidence measured on 2026-07-13 with Node v22.22.2, Linux x64:
 
-| Tasks | Recognized | Parsed / hashed | Single read | List all |  Refresh | Transaction median / max | Journal payload / state |
-| ----: | ---------: | --------------: | ----------: | -------: | -------: | -----------------------: | ----------------------: |
-|   100 |        100 |           1 / 1 |      0.6 µs |   0.0 ms |   7.4 ms |           42.5 / 48.0 ms |           465 / 2,019 B |
-|   500 |        500 |           1 / 1 |      0.5 µs |   0.0 ms |  21.5 ms |           56.6 / 57.5 ms |           465 / 2,023 B |
-| 1,000 |      1,000 |           1 / 1 |      0.5 µs |   0.0 ms |  37.9 ms |           73.3 / 76.0 ms |           465 / 2,021 B |
-| 5,000 |      5,000 |           1 / 1 |      0.8 µs |   0.3 ms | 182.9 ms |         231.7 / 236.4 ms |           465 / 2,021 B |
+|  Tasks | Recognized | Parsed / hashed | Single read | List all |  Refresh | Transaction median / max | Journal payload / state |
+| -----: | ---------: | --------------: | ----------: | -------: | -------: | -----------------------: | ----------------------: |
+|    100 |        100 |           1 / 1 |      0.7 µs |   0.0 ms |   5.7 ms |           38.8 / 42.1 ms |           465 / 2,020 B |
+|    500 |        500 |           1 / 1 |      0.5 µs |   0.0 ms |  18.8 ms |           52.5 / 53.3 ms |           465 / 2,023 B |
+|  1,000 |      1,000 |           1 / 1 |      0.5 µs |   0.0 ms |  34.0 ms |           68.2 / 69.2 ms |           465 / 2,024 B |
+|  5,000 |      5,000 |           1 / 1 |      0.9 µs |   0.3 ms | 170.0 ms |         222.6 / 222.7 ms |           465 / 2,024 B |
+| 15,000 |     15,000 |           1 / 1 |      1.5 µs |   1.0 ms | 500.8 ms |         578.1 / 591.8 ms |           465 / 2,021 B |
 
-The four journal entries are the task's containing directory, task file, and transaction-owned atomic-replacement siblings. Journal payload remains one 465-byte task while the task count grows 50x; median transaction latency grows about 5.5x. Unrelated attachments and `.git` objects are neither cached as recognized records nor copied into recovery state. Timing budgets intentionally retain generous cross-machine headroom.
+The four journal entries are the task's containing directory, task file, and transaction-owned atomic-replacement siblings. Journal payload remains one 465-byte task while the measured task count grows 150x; the supported-ceiling median remains 421.9 ms below budget. Unrelated attachments and `.git` objects are neither cached as recognized records nor copied into recovery state. Timing budgets intentionally retain cross-machine headroom.
 
 ### Full-ID path migration
 

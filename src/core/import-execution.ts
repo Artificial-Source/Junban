@@ -2,6 +2,8 @@ import { ImportedTaskInput, type ImportedTask, type ImportResult } from "./impor
 import type { EventBus } from "./event-bus.js";
 import type { Task } from "./types.js";
 import type { IStorage, ProjectRow, TagRow, TaskRow } from "../storage/interface.js";
+import { isMarkdownCapacityStorage } from "../storage/markdown/capacity.js";
+import { MarkdownVaultCapacityError } from "./errors.js";
 import { generateId } from "../utils/ids.js";
 
 export interface ImportExecutionServices {
@@ -15,6 +17,32 @@ function messageForError(err: unknown): string {
 
 function normalizeTagName(name: string): string {
   return name.toLowerCase().trim();
+}
+
+/** Conservative recognized-file growth for one all-new task import. */
+function projectedImportFileGrowth(storage: IStorage, importedTasks: ImportedTask[]): number {
+  const existingProjectNames = new Set(storage.listProjects().map((project) => project.name));
+  const newProjectNames = new Set(
+    importedTasks
+      .map((task) => task.projectName)
+      .filter(
+        (name): name is string =>
+          typeof name === "string" && name.length > 0 && !existingProjectNames.has(name),
+      ),
+  );
+  const existingTagNames = new Set(storage.listTags().map((tag) => normalizeTagName(tag.name)));
+  const createsFirstTagFile = importedTasks.some((task) =>
+    task.tagNames.some((name) => {
+      const normalized = normalizeTagName(name);
+      return normalized.length > 0 && !existingTagNames.has(normalized);
+    }),
+  );
+
+  return (
+    importedTasks.length +
+    newProjectNames.size +
+    (createsFirstTagFile && existingTagNames.size === 0 ? 1 : 0)
+  );
 }
 
 /**
@@ -41,6 +69,12 @@ export async function importTasksWithRollback(
   const events: Array<{ type: "create" | "complete"; task: Task }> = [];
   try {
     services.storage.runInTransaction(() => {
+      if (isMarkdownCapacityStorage(services.storage)) {
+        services.storage.preflightRecognizedFileCapacity(
+          projectedImportFileGrowth(services.storage, parsedImportedTasks.data),
+        );
+      }
+
       const projectIdByName = new Map<string, string>();
       const tagByName = new Map<string, TagRow>();
 
@@ -132,6 +166,7 @@ export async function importTasksWithRollback(
       }
     });
   } catch (err) {
+    if (err instanceof MarkdownVaultCapacityError) throw err;
     return {
       imported: 0,
       errors: [`Import aborted and rolled back: ${messageForError(err)}`],

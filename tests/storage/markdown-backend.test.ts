@@ -11,7 +11,11 @@ import {
   projectDirectoryName,
   taskFilename,
 } from "../../src/storage/markdown-utils.js";
-import { StorageError } from "../../src/core/errors.js";
+import {
+  MARKDOWN_VAULT_CAPACITY_ERROR_CODE,
+  MarkdownVaultCapacityError,
+  StorageError,
+} from "../../src/core/errors.js";
 import { canonicalizeMarkdownVaultPath } from "../../src/storage/markdown/vault-path.js";
 import type { TaskRow, ProjectRow, TagRow, TemplateRow } from "../../src/storage/interface.js";
 
@@ -236,6 +240,130 @@ describe("MarkdownBackend", () => {
     vi.unstubAllEnvs();
     fs.rmSync(tmpDir, { recursive: true, force: true });
     fs.rmSync(recoveryStateDir, { recursive: true, force: true });
+  });
+
+  describe("capacity safeguard", () => {
+    it("allows reads and export serialization for a pre-existing over-limit vault", () => {
+      backend.insertTask(makeTask({ id: "capacity-1", title: "Capacity one" }));
+      backend.insertTask(makeTask({ id: "capacity-2", title: "Capacity two" }));
+      backend.insertTask(makeTask({ id: "capacity-3", title: "Capacity three" }));
+
+      const limited = new MarkdownBackend(tmpDir, true, {
+        recognizedFileCeilingForTests: 2,
+      });
+      limited.initialize();
+
+      const tasks = limited.listTasks();
+      expect(tasks).toHaveLength(3);
+      expect(() =>
+        JSON.stringify({
+          tasks: tasks.map((task) => ({ ...task, tags: [] })),
+          projects: limited.listProjects(),
+          tags: limited.listTags(),
+        }),
+      ).not.toThrow();
+      expect(limited.getCapacityInfo()).toMatchObject({
+        recognizedFiles: 3,
+        recognizedTaskFiles: 3,
+        ceiling: 2,
+        overLimit: true,
+      });
+    });
+
+    it("counts projects, chat, and task metadata against the shared ceiling", () => {
+      backend.insertProject(makeProject({ id: "capacity-project", name: "Capacity project" }));
+      backend.insertTask(
+        makeTask({
+          id: "capacity-metadata-task",
+          title: "Metadata task",
+          projectId: "capacity-project",
+        }),
+      );
+      backend.insertChatMessage({
+        sessionId: "capacity-chat",
+        role: "user",
+        content: "Capacity chat",
+        toolCallId: null,
+        toolCalls: null,
+        createdAt: now,
+      });
+      backend.insertTaskComment({
+        id: "capacity-comment",
+        taskId: "capacity-metadata-task",
+        content: "Capacity comment",
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      const limited = new MarkdownBackend(tmpDir, true, {
+        recognizedFileCeilingForTests: 4,
+      });
+      limited.initialize();
+
+      expect(limited.getCapacityInfo()).toMatchObject({
+        recognizedFiles: 4,
+        recognizedTaskFiles: 1,
+        ceiling: 4,
+        remainingFiles: 0,
+        overLimit: false,
+      });
+    });
+
+    it("permits non-growing writes at the ceiling and rejects growth without changing files", () => {
+      backend.insertTag(makeTag());
+      backend.insertTask(makeTask({ id: "capacity-threshold", title: "At threshold" }));
+      const limited = new MarkdownBackend(tmpDir, true, {
+        recognizedFileCeilingForTests: 2,
+      });
+      limited.initialize();
+
+      expect(() =>
+        limited.updateTask("capacity-threshold", { priority: 2, updatedAt: now }),
+      ).not.toThrow();
+      const before = fs.readdirSync(path.join(tmpDir, "inbox")).sort();
+
+      let error: unknown;
+      try {
+        limited.insertTask(makeTask({ id: "capacity-over", title: "Must not be written" }));
+      } catch (caught) {
+        error = caught;
+      }
+
+      expect(error).toBeInstanceOf(MarkdownVaultCapacityError);
+      expect(error).toMatchObject({
+        code: MARKDOWN_VAULT_CAPACITY_ERROR_CODE,
+        recognizedFiles: 2,
+        ceiling: 2,
+        projectedRecognizedFiles: 3,
+      });
+      expect((error as Error).message).toMatch(/junban storage status.*SQLite/i);
+      expect(fs.readdirSync(path.join(tmpDir, "inbox")).sort()).toEqual(before);
+      expect(limited.getTask("capacity-over")).toHaveLength(0);
+      expect(transactionArtifacts(tmpDir)).toEqual([]);
+    });
+
+    it("blocks every mutation before its callback for a pre-existing over-limit vault", () => {
+      backend.insertTask(makeTask({ id: "over-limit-1", title: "One" }));
+      backend.insertTask(makeTask({ id: "over-limit-2", title: "Two" }));
+      const limited = new MarkdownBackend(tmpDir, true, {
+        recognizedFileCeilingForTests: 1,
+      });
+      limited.initialize();
+      const operation = vi.fn();
+      const before = fs
+        .readdirSync(path.join(tmpDir, "inbox"))
+        .map((name) => [name, fs.readFileSync(path.join(tmpDir, "inbox", name), "utf8")]);
+
+      expect(() => limited.runInTransaction(operation)).toThrow(MarkdownVaultCapacityError);
+
+      expect(operation).not.toHaveBeenCalled();
+      expect(
+        fs
+          .readdirSync(path.join(tmpDir, "inbox"))
+          .map((name) => [name, fs.readFileSync(path.join(tmpDir, "inbox", name), "utf8")]),
+      ).toEqual(before);
+      expect(transactionArtifacts(tmpDir)).toEqual([]);
+    });
   });
 
   describe("initialize", () => {

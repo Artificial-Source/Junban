@@ -31,6 +31,7 @@ import { SQLiteBackend } from "./storage/sqlite-backend.js";
 import { MarkdownBackend } from "./storage/markdown-backend.js";
 import type { IStorage } from "./storage/interface.js";
 import { createLogger } from "./utils/logger.js";
+import { recordDiagnostic } from "./utils/diagnostics.js";
 
 const logger = createLogger("bootstrap");
 
@@ -94,7 +95,29 @@ export function bootstrap(env: Env = loadEnv()): AppServices {
     const backend = new MarkdownBackend(mdPath, env.JUNBAN_MARKDOWN_PRIVATE);
     backend.initialize();
     storage = backend;
-    logger.info("Markdown backend initialized", { path: mdPath });
+    const capacity = backend.getCapacityInfo();
+    recordDiagnostic(
+      "markdown-capacity",
+      capacity.overLimit
+        ? "Markdown vault exceeds the supported mutation ceiling; reads and exports remain available"
+        : "Markdown vault capacity checked",
+      {
+        path: mdPath,
+        recognizedFiles: capacity.recognizedFiles,
+        recognizedTaskFiles: capacity.recognizedTaskFiles,
+        ceiling: capacity.ceiling,
+        remainingFiles: capacity.remainingFiles,
+        overLimit: capacity.overLimit,
+        migrationCommand: capacity.statusCommand,
+        migrationProcedure: capacity.migrationProcedure,
+      },
+      capacity.overLimit ? "warn" : "info",
+    );
+    logger.info("Markdown backend initialized", {
+      path: mdPath,
+      recognizedFiles: capacity.recognizedFiles,
+      recognizedFileCeiling: capacity.ceiling,
+    });
   } else {
     const resolvedPath = env.DB_PATH;
     storage = withNodeRestoreLock(resolvedPath, "startup", () => {

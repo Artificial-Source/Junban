@@ -38,7 +38,7 @@ Validation notes:
 ### `import-execution.ts`
 
 **Path:** `src/core/import-execution.ts`
-**Purpose:** Validates an import, resolves or creates its projects/tags, inserts every task, and applies imported completion state in one synchronous storage transaction. Events are buffered until commit. On any write failure SQLite rolls back the SQL transaction and Markdown restores its transaction snapshot, so a retry begins from the unchanged pre-import state; compensating best-effort deletes are not used.
+**Purpose:** Validates an import, resolves or creates its projects/tags, inserts every task, and applies imported completion state in one synchronous storage transaction. Events are buffered until commit. Markdown imports preflight projected task files, new project metadata, and first-tag metadata against the locked authoritative recognized-file count before the first insert; capacity rejection remains a typed `MARKDOWN_VAULT_CAPACITY_EXCEEDED` transport failure. On any later write failure SQLite rolls back the SQL transaction and Markdown restores its transaction snapshot, so a retry begins from the unchanged pre-import state; compensating best-effort deletes are not used.
 
 ---
 

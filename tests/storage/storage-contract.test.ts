@@ -26,25 +26,31 @@ defineStorageContract("SQLite", () => {
   };
 });
 
-defineStorageContract("Markdown", () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "junban-storage-contract-"));
-  const state = fs.mkdtempSync(path.join(os.tmpdir(), "junban-storage-contract-state-"));
-  const previousXdgState = process.env.XDG_STATE_HOME;
-  const previousLocalAppData = process.env.LOCALAPPDATA;
-  process.env.XDG_STATE_HOME = state;
-  process.env.LOCALAPPDATA = state;
+defineStorageContract(
+  "Markdown",
+  () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "junban-storage-contract-"));
+    const state = fs.mkdtempSync(path.join(os.tmpdir(), "junban-storage-contract-state-"));
+    const previousXdgState = process.env.XDG_STATE_HOME;
+    const previousLocalAppData = process.env.LOCALAPPDATA;
+    process.env.XDG_STATE_HOME = state;
+    process.env.LOCALAPPDATA = state;
 
-  const storage = new MarkdownBackend(root, true, { caseInsensitivePaths: true });
-  storage.initialize();
-  return {
-    storage,
-    cleanup: () => {
-      if (previousXdgState === undefined) delete process.env.XDG_STATE_HOME;
-      else process.env.XDG_STATE_HOME = previousXdgState;
-      if (previousLocalAppData === undefined) delete process.env.LOCALAPPDATA;
-      else process.env.LOCALAPPDATA = previousLocalAppData;
-      fs.rmSync(root, { recursive: true, force: true });
-      fs.rmSync(state, { recursive: true, force: true });
-    },
-  };
-});
+    const storage = new MarkdownBackend(root, true, { caseInsensitivePaths: true });
+    storage.initialize();
+    return {
+      storage,
+      cleanup: () => {
+        if (previousXdgState === undefined) delete process.env.XDG_STATE_HOME;
+        else process.env.XDG_STATE_HOME = previousXdgState;
+        if (previousLocalAppData === undefined) delete process.env.LOCALAPPDATA;
+        else process.env.LOCALAPPDATA = previousLocalAppData;
+        fs.rmSync(root, { recursive: true, force: true });
+        fs.rmSync(state, { recursive: true, force: true });
+      },
+    };
+  },
+  // Private Markdown transactions fsync real files and can exceed Vitest's
+  // generic 5 s default when the full suite saturates CI disk I/O.
+  { testTimeout: 15_000 },
+);

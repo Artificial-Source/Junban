@@ -9,12 +9,13 @@ import type {
 import type { TaskRow } from "../src/storage/interface.js";
 import { serializeTaskFile, taskFilename } from "../src/storage/markdown-utils.js";
 import { setDefaultLogLevel } from "../src/utils/logger.js";
+import { MARKDOWN_RECOGNIZED_FILE_CEILING } from "../src/storage/markdown/capacity.js";
 
 setDefaultLogLevel("error");
 const { MarkdownBackend } = await import("../src/storage/markdown-backend.js");
 
 const NOW = "2026-07-12T12:00:00.000Z";
-const DEFAULT_SIZES = [100, 500, 1_000, 5_000];
+const DEFAULT_SIZES = [100, 500, 1_000, 5_000, MARKDOWN_RECOGNIZED_FILE_CEILING];
 
 type Metrics = Parameters<NonNullable<MarkdownBackendOptions["onTransactionMetrics"]>>[0];
 
@@ -77,6 +78,11 @@ function parseSizes(): number[] {
 
 function assertBudgets(results: Array<Record<string, number>>): void {
   for (const result of results) {
+    if (result.recognizedFiles > MARKDOWN_RECOGNIZED_FILE_CEILING) {
+      throw new Error(
+        `measurement exceeded the supported Markdown ceiling: ${result.recognizedFiles}`,
+      );
+    }
     if (result.journalEntries > 4) {
       throw new Error(
         `journal entry regression at ${result.tasks} tasks: ${result.journalEntries}`,
@@ -256,10 +262,11 @@ console.log(
       operation: "update one task inside runInTransaction after a cached initialization",
       accounting:
         "authenticated touched-path journal plus recognized-file generation cache parse/hash counts",
+      supportedRecognizedFileCeiling: MARKDOWN_RECOGNIZED_FILE_CEILING,
       budgets:
-        "<=1 changed file parsed/hashed, <=250 us target read, <=100 ms list read, <=1000 ms median transaction, <=2*sqrt(task-growth) latency growth, bounded journal state",
+        "at the <=15000 recognized-file ceiling: <=1 changed file parsed/hashed, <=250 us target read, <=100 ms list read, <=1000 ms median transaction, <=2*sqrt(task-growth) latency growth, bounded journal state",
       regression:
-        "passed: changed-file parsing and journal state remain bounded as vault size grows",
+        "passed: the supported ceiling remains inside the transaction budget while changed-file parsing and journal state stay bounded",
       results,
     },
     null,

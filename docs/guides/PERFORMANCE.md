@@ -109,18 +109,21 @@ Run the disposable storage measurement after changing Markdown persistence, path
 pnpm measure:markdown-transactions
 ```
 
-The script creates 100/500/1,000/5,000-task vaults plus unrelated attachments and `.git` objects, initializes the recognized-file generation cache, measures targeted and full-list reads, and performs three one-task updates at each size. It exits nonzero if a warmed update parses or hashes more than one changed file, targeted reads exceed 250 µs, full-list reads exceed 100 ms, median transaction latency exceeds 1,000 ms, latency growth exceeds `2 × sqrt(task-count growth)`, or touched journal state grows with vault size.
+The script creates 100/500/1,000/5,000/15,000-task vaults plus unrelated attachments and `.git` objects, initializes the recognized-file generation cache, measures targeted and full-list reads, and performs three one-task updates at each size. The 15,000-file case is the supported Markdown ceiling. It exits nonzero if the ceiling is exceeded, a warmed update parses or hashes more than one changed file, targeted reads exceed 250 µs, full-list reads exceed 100 ms, median transaction latency exceeds 1,000 ms, latency growth exceeds `2 × sqrt(task-count growth)`, or touched journal state grows with vault size.
+
+The ceiling is total recognized Junban files, so project, chat, task-metadata, plugin, and aggregate metadata files consume capacity alongside task files. It is intentionally below the observed 20,000-task locked mutation (~783 ms); 50,000 tasks measured ~1.95 seconds and failed the 1,000 ms budget. SQLite is uncapped. See [Storage](../backend/STORAGE.md#supported-markdown-vault-size-and-lossless-migration) for migration and recovery steps.
 
 Linux x64 / Node v22.22.2 evidence from 2026-07-13:
 
-| Tasks | Parsed / hashed | Target read | List all |  Refresh | Transaction median / max | Journal state |
-| ----: | --------------: | ----------: | -------: | -------: | -----------------------: | ------------: |
-|   100 |           1 / 1 |      0.6 µs |   0.0 ms |   7.4 ms |           42.5 / 48.0 ms |       2,019 B |
-|   500 |           1 / 1 |      0.5 µs |   0.0 ms |  21.5 ms |           56.6 / 57.5 ms |       2,023 B |
-| 1,000 |           1 / 1 |      0.5 µs |   0.0 ms |  37.9 ms |           73.3 / 76.0 ms |       2,021 B |
-| 5,000 |           1 / 1 |      0.8 µs |   0.3 ms | 182.9 ms |         231.7 / 236.4 ms |       2,021 B |
+|  Tasks | Parsed / hashed | Target read | List all |  Refresh | Transaction median / max | Journal state |
+| -----: | --------------: | ----------: | -------: | -------: | -----------------------: | ------------: |
+|    100 |           1 / 1 |      0.7 µs |   0.0 ms |   5.7 ms |           38.8 / 42.1 ms |       2,020 B |
+|    500 |           1 / 1 |      0.5 µs |   0.0 ms |  18.8 ms |           52.5 / 53.3 ms |       2,023 B |
+|  1,000 |           1 / 1 |      0.5 µs |   0.0 ms |  34.0 ms |           68.2 / 69.2 ms |       2,024 B |
+|  5,000 |           1 / 1 |      0.9 µs |   0.3 ms | 170.0 ms |         222.6 / 222.7 ms |       2,024 B |
+| 15,000 |           1 / 1 |      1.5 µs |   1.0 ms | 500.8 ms |         578.1 / 591.8 ms |       2,021 B |
 
-The task count grows 50x while median end-to-end transaction latency grows about 5.5x and parsing remains fixed at the one file changed by the preceding write. The 1,000 ms limit is intentional CI/cross-machine headroom, not a target to consume. Keep both the parse-count and latency-growth checks: bounded journal bytes alone does not prevent a full-vault reparse regression.
+At the supported ceiling, median end-to-end transaction latency is 578.1 ms (421.9 ms below budget), and parsing remains fixed at the one file changed by the preceding write. The 1,000 ms limit is intentional CI/cross-machine headroom, not a target to consume. Keep both the parse-count and latency-growth checks: bounded journal bytes alone does not prevent a full-vault reparse regression.
 
 ## Current Low-Risk Optimizations
 

@@ -1,4 +1,10 @@
-export type DomainErrorCode = "NOT_FOUND" | "VALIDATION_ERROR" | "CONFLICT";
+export const MARKDOWN_VAULT_CAPACITY_ERROR_CODE = "MARKDOWN_VAULT_CAPACITY_EXCEEDED" as const;
+
+export type DomainErrorCode =
+  | "NOT_FOUND"
+  | "VALIDATION_ERROR"
+  | "CONFLICT"
+  | typeof MARKDOWN_VAULT_CAPACITY_ERROR_CODE;
 
 export class NotFoundError extends Error {
   readonly code = "NOT_FOUND" as const;
@@ -35,6 +41,26 @@ export class StorageError extends Error {
     super(`Storage operation failed: ${operation}${cause ? ` — ${cause.message}` : ""}`);
     this.name = "StorageError";
     if (cause) this.cause = cause;
+  }
+}
+
+/** A Markdown write was rejected before commit to keep vault scans inside the supported budget. */
+export class MarkdownVaultCapacityError extends StorageError {
+  readonly code = MARKDOWN_VAULT_CAPACITY_ERROR_CODE;
+
+  constructor(
+    readonly recognizedFiles: number,
+    readonly ceiling: number,
+    readonly projectedRecognizedFiles = recognizedFiles,
+  ) {
+    const state =
+      recognizedFiles > ceiling
+        ? `contains ${recognizedFiles.toLocaleString("en-US")} recognized Junban files, above the supported ${ceiling.toLocaleString("en-US")}-file ceiling`
+        : `has ${recognizedFiles.toLocaleString("en-US")} recognized Junban files and this write would reach ${projectedRecognizedFiles.toLocaleString("en-US")}, above the supported ${ceiling.toLocaleString("en-US")}-file ceiling`;
+    super(
+      `Markdown vault ${state}. No files were changed; the vault remains readable and exportable. Run "junban storage status" for the backup/export procedure, then migrate to uncapped SQLite.`,
+    );
+    this.name = "MarkdownVaultCapacityError";
   }
 }
 

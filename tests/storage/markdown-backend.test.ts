@@ -1201,6 +1201,122 @@ describe("MarkdownBackend", () => {
   });
 
   describe("Markdown transaction rollback", () => {
+    describe.each([
+      { label: "private", privateFiles: true },
+      { label: "shared", privateFiles: false },
+    ])("$label per-vault write coordination", ({ privateFiles }) => {
+      it.skipIf(process.platform === "win32" && !privateFiles)(
+        "coordinates two backends across transactions and ordinary task/tag/settings writes",
+        () => {
+          const vaultPath = path.join(
+            tmpDir,
+            privateFiles ? "private-coordinated-vault" : "shared-coordinated-vault",
+          );
+          const first = new MarkdownBackend(vaultPath, privateFiles);
+          const second = new MarkdownBackend(vaultPath, privateFiles);
+          first.initialize();
+          second.initialize();
+
+          const originalRename = fs.renameSync;
+          let overlapChecks = 0;
+          const overlapTransaction = vi.fn(() => {
+            second.insertTask(makeTask({ id: "overlap-transaction", title: "Must not run" }));
+          });
+          const renameSpy = vi.spyOn(fs, "renameSync").mockImplementation((oldPath, newPath) => {
+            if (
+              overlapChecks === 0 &&
+              String(newPath).startsWith(vaultPath) &&
+              String(newPath).endsWith(".md")
+            ) {
+              overlapChecks += 1;
+              expect(() =>
+                second.insertTask(makeTask({ id: "overlap-task", title: "Must not commit" })),
+              ).toThrow(/already locked/i);
+              expect(() => second.insertTag(makeTag({ id: "overlap-tag" }))).toThrow(
+                /already locked/i,
+              );
+              expect(() => second.setAppSetting("overlap-setting", "must-not-commit")).toThrow(
+                /already locked/i,
+              );
+              expect(() => second.runInTransaction(overlapTransaction)).toThrow(/already locked/i);
+            }
+            return originalRename(oldPath, newPath);
+          });
+
+          first.insertTask(makeTask({ id: "ordinary-holder", title: "Ordinary holder" }));
+          renameSpy.mockRestore();
+          expect(overlapChecks).toBe(1);
+          expect(overlapTransaction).not.toHaveBeenCalled();
+
+          expect(() =>
+            first.runInTransaction(() => {
+              first.runInTransaction(() => {
+                first.insertTask(makeTask({ id: "rolled-back", title: "Rolled back" }));
+                first.setAppSetting("rolled-back", "discard");
+              });
+              throw new Error("roll back first backend");
+            }),
+          ).toThrow(/roll back first backend/);
+
+          // These stale ordinary writes run only after rollback releases the
+          // vault lock, refresh from disk, and must preserve the first commit.
+          second.insertTask(makeTask({ id: "later-task", title: "Committed later" }));
+          second.insertTag(makeTag({ id: "later-tag", name: "later" }));
+          second.setAppSetting("later-setting", "committed");
+
+          const reloaded = new MarkdownBackend(vaultPath, privateFiles);
+          reloaded.initialize();
+          expect(reloaded.getTask("ordinary-holder")).toHaveLength(1);
+          expect(reloaded.getTask("rolled-back")).toHaveLength(0);
+          expect(reloaded.getTask("overlap-task")).toHaveLength(0);
+          expect(reloaded.getTask("overlap-transaction")).toHaveLength(0);
+          expect(reloaded.getTask("later-task")).toHaveLength(1);
+          expect(reloaded.listTags()).toEqual([expect.objectContaining({ id: "later-tag" })]);
+          expect(reloaded.getAppSetting("overlap-setting")).toBeUndefined();
+          expect(reloaded.getAppSetting("rolled-back")).toBeUndefined();
+          expect(reloaded.getAppSetting("later-setting")?.value).toBe("committed");
+        },
+      );
+
+      it.skipIf(process.platform === "win32" && !privateFiles)(
+        "refreshes stale indexes before each ordinary mutation",
+        () => {
+          const vaultPath = path.join(
+            tmpDir,
+            privateFiles ? "private-refresh-vault" : "shared-refresh-vault",
+          );
+          const first = new MarkdownBackend(vaultPath, privateFiles);
+          const stale = new MarkdownBackend(vaultPath, privateFiles);
+          first.initialize();
+          stale.initialize();
+
+          first.insertTask(makeTask({ id: "first-task", title: "First" }));
+          stale.insertTask(makeTask({ id: "second-task", title: "Second" }));
+          first.insertTag(makeTag({ id: "first-tag", name: "first" }));
+          stale.insertTag(makeTag({ id: "second-tag", name: "second" }));
+          first.setAppSetting("first-setting", "first");
+          stale.setAppSetting("second-setting", "second");
+
+          const reloaded = new MarkdownBackend(vaultPath, privateFiles);
+          reloaded.initialize();
+          expect(
+            reloaded
+              .listTasks()
+              .map((task) => task.id)
+              .sort(),
+          ).toEqual(["first-task", "second-task"]);
+          expect(
+            reloaded
+              .listTags()
+              .map((tag) => tag.id)
+              .sort(),
+          ).toEqual(["first-tag", "second-tag"]);
+          expect(reloaded.getAppSetting("first-setting")?.value).toBe("first");
+          expect(reloaded.getAppSetting("second-setting")?.value).toBe("second");
+        },
+      );
+    });
+
     it("refreshes stale task, project, and metadata indexes before a transaction callback", () => {
       backend.insertProject(makeProject());
       backend.insertTask(makeTask({ projectId: "proj-1" }));

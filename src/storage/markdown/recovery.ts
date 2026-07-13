@@ -19,6 +19,7 @@ const TRANSACTION_ID_PATTERN = /^[a-f0-9]{64}$/;
 const MARKER_FILE = "marker.json";
 const BACKUP_DIRECTORY = "backup";
 const RECOVERY_VERSION = 1;
+const PRIVATE_WRITE_LOCK_FILE = "write.lock";
 const IS_POSIX = process.platform !== "win32";
 const NO_FOLLOW = IS_POSIX ? (fs.constants.O_NOFOLLOW ?? 0) : 0;
 const DIRECTORY_ONLY = IS_POSIX ? (fs.constants.O_DIRECTORY ?? 0) : 0;
@@ -32,6 +33,15 @@ type TransactionMarker = {
 };
 
 type PathIdentity = { dev: number; ino: number };
+
+type PrivateWriteLockMarker = {
+  version: typeof RECOVERY_VERSION;
+  lockId: string;
+  basePath: string;
+  pid: number;
+};
+
+const activePrivateWriteLocks = new Set<string>();
 
 type SharedPathMetadata = {
   relativePath: string;
@@ -59,6 +69,9 @@ export type MarkdownTransaction = {
   sharedMetadata?: SharedPathMetadata[];
   sharedNoticeIdentity?: PathIdentity;
   sharedLockIdentity?: PathIdentity;
+  privateLockPath?: string;
+  privateLockIdentity?: PathIdentity;
+  privateLockId?: string;
   restoreIdentity?: PathIdentity;
   failedIdentity?: PathIdentity;
 };
@@ -94,17 +107,23 @@ function statsIfPresent(targetPath: string): fs.Stats | undefined {
   }
 }
 
-function writeSharedNotice(targetPath: string, content: string): PathIdentity {
-  assertTrustedPathSync(targetPath, { requireTrustedParents: false });
+function writeExclusiveFile(
+  targetPath: string,
+  content: string,
+  mode: number,
+  requireTrustedParents: boolean,
+): PathIdentity {
+  assertTrustedPathSync(targetPath, { requireTrustedParents });
   let descriptor: number | undefined;
   try {
     descriptor = fs.openSync(
       targetPath,
       fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | NO_FOLLOW,
-      0o666,
+      mode,
     );
     const opened = fs.fstatSync(descriptor);
-    if (!opened.isFile()) throw new StorageError(`refuse non-file shared notice ${targetPath}`);
+    if (!opened.isFile()) throw new StorageError(`refuse non-file lock or notice ${targetPath}`);
+    if (IS_POSIX && requireTrustedParents) fs.fchmodSync(descriptor, mode);
     fs.writeFileSync(descriptor, content, "utf-8");
     fs.fsyncSync(descriptor);
     const current = fs.lstatSync(targetPath);
@@ -114,12 +133,16 @@ function writeSharedNotice(targetPath: string, content: string): PathIdentity {
       current.dev !== opened.dev ||
       current.ino !== opened.ino
     ) {
-      throw new StorageError(`shared Markdown notice changed while creating ${targetPath}`);
+      throw new StorageError(`lock or notice changed while creating ${targetPath}`);
     }
     return { dev: opened.dev, ino: opened.ino };
   } finally {
     if (descriptor !== undefined) fs.closeSync(descriptor);
   }
+}
+
+function writeSharedNotice(targetPath: string, content: string): PathIdentity {
+  return writeExclusiveFile(targetPath, content, 0o666, false);
 }
 
 function assertSharedNotice(transaction: MarkdownTransaction): fs.Stats | undefined {
@@ -199,6 +222,115 @@ function acquireSharedLock(basePath: string): { path: string; identity: PathIden
       `acquire shared Markdown transaction lock ${lockPath}`,
       err instanceof Error ? err : undefined,
     );
+  }
+}
+
+function privateWriteLockPath(basePath: string): string {
+  return path.join(vaultRecoveryPath(basePath), PRIVATE_WRITE_LOCK_FILE);
+}
+
+function acquirePrivateWriteLock(basePath: string): {
+  path: string;
+  identity: PathIdentity;
+  lockId: string;
+} {
+  const lockPath = privateWriteLockPath(basePath);
+  const lockId = randomId();
+  const marker: PrivateWriteLockMarker = {
+    version: RECOVERY_VERSION,
+    lockId,
+    basePath,
+    pid: process.pid,
+  };
+  try {
+    const identity = writeExclusiveFile(lockPath, JSON.stringify(marker), PRIVATE_FILE_MODE, true);
+    activePrivateWriteLocks.add(lockId);
+    return { path: lockPath, identity, lockId };
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+      throw new StorageError(
+        `private Markdown vault is already locked by another writer: ${lockPath}`,
+      );
+    }
+    throw new StorageError(
+      `acquire private Markdown write lock ${lockPath}`,
+      err instanceof Error ? err : undefined,
+    );
+  }
+}
+
+function parsePrivateWriteLock(basePath: string): {
+  marker: PrivateWriteLockMarker;
+  path: string;
+  identity: PathIdentity;
+} {
+  const lockPath = privateWriteLockPath(basePath);
+  const stats = assertPrivateFile(lockPath);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(fs.readFileSync(lockPath, "utf-8"));
+  } catch (err) {
+    throw new StorageError(
+      `read private Markdown write lock ${lockPath}`,
+      err instanceof Error ? err : undefined,
+    );
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new StorageError(`refuse invalid private Markdown write lock ${lockPath}`);
+  }
+  const value = parsed as Record<string, unknown>;
+  const exactKeys = ["basePath", "lockId", "pid", "version"];
+  if (
+    Object.keys(value).sort().join("\0") !== exactKeys.join("\0") ||
+    value.version !== RECOVERY_VERSION ||
+    typeof value.lockId !== "string" ||
+    !TRANSACTION_ID_PATTERN.test(value.lockId) ||
+    typeof value.basePath !== "string" ||
+    path.resolve(value.basePath) !== path.resolve(basePath) ||
+    typeof value.pid !== "number" ||
+    !Number.isSafeInteger(value.pid) ||
+    value.pid <= 0
+  ) {
+    throw new StorageError(`refuse invalid private Markdown write lock ${lockPath}`);
+  }
+  return {
+    marker: value as PrivateWriteLockMarker,
+    path: lockPath,
+    identity: { dev: stats.dev, ino: stats.ino },
+  };
+}
+
+function processMayBeRunning(pid: number): boolean {
+  if (pid === process.pid) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ESRCH") return false;
+    if (code === "EPERM") return true;
+    throw err;
+  }
+}
+
+function assertPrivateWriteLock(transaction: MarkdownTransaction): fs.Stats | undefined {
+  if (!transaction.privateLockIdentity || !transaction.privateLockPath) return undefined;
+  const stats = assertPrivateFile(transaction.privateLockPath);
+  const expected = transaction.privateLockIdentity;
+  if (stats.dev !== expected.dev || stats.ino !== expected.ino) {
+    throw new StorageError(`refuse replaced private Markdown lock ${transaction.privateLockPath}`);
+  }
+  return stats;
+}
+
+function removePrivateWriteLock(transaction: MarkdownTransaction): void {
+  if (!transaction.privateLockId) return;
+  try {
+    if (assertPrivateWriteLock(transaction)) {
+      fs.rmSync(transaction.privateLockPath!, { force: true });
+    }
+  } finally {
+    activePrivateWriteLocks.delete(transaction.privateLockId);
   }
 }
 
@@ -738,6 +870,7 @@ function completeRollback(transaction: MarkdownTransaction, privateFiles: boolea
     throw new StorageError(`shared Markdown notice remained after rollback`);
   }
   removeSharedLock(transaction);
+  removePrivateWriteLock(transaction);
 }
 
 function rollbackExistingVault(transaction: MarkdownTransaction, privateFiles: boolean): void {
@@ -810,9 +943,36 @@ export function recoverMarkdownTransactions(basePath: string, privateFiles: bool
   if (!vaultStats) return;
   assertPrivateDirectory(vaultPath, vaultStats);
 
+  let stalePrivateLock:
+    | { marker: PrivateWriteLockMarker; path: string; identity: PathIdentity }
+    | undefined;
+  if (privateFiles && statsIfPresent(privateWriteLockPath(resolvedBasePath))) {
+    stalePrivateLock = parsePrivateWriteLock(resolvedBasePath);
+    if (
+      activePrivateWriteLocks.has(stalePrivateLock.marker.lockId) ||
+      processMayBeRunning(stalePrivateLock.marker.pid)
+    ) {
+      throw new StorageError(
+        `private Markdown vault is already locked by another writer: ${stalePrivateLock.path}`,
+      );
+    }
+  }
+  const removeStalePrivateLock = (): void => {
+    if (!stalePrivateLock) return;
+    const current = assertPrivateFile(stalePrivateLock.path);
+    if (
+      current.dev !== stalePrivateLock.identity.dev ||
+      current.ino !== stalePrivateLock.identity.ino
+    ) {
+      throw new StorageError(`refuse replaced private Markdown lock ${stalePrivateLock.path}`);
+    }
+    fs.rmSync(stalePrivateLock.path, { force: true });
+  };
+
   const marked: MarkdownTransaction[] = [];
   const unmarked: string[] = [];
   for (const entry of transactionEntries(vaultPath)) {
+    if (privateFiles && entry === PRIVATE_WRITE_LOCK_FILE) continue;
     if (!entry.startsWith(TRANSACTION_PREFIX)) {
       throw new StorageError(
         `refuse unexpected Markdown recovery state ${path.join(vaultPath, entry)}`,
@@ -875,7 +1035,10 @@ export function recoverMarkdownTransactions(basePath: string, privateFiles: bool
     assertPrivateDirectory(transactionPath);
     fs.rmSync(transactionPath, { recursive: true, force: true });
   }
-  if (marked.length === 0) return;
+  if (marked.length === 0) {
+    removeStalePrivateLock();
+    return;
+  }
 
   const transaction = marked[0];
   logger.warn("Recovering private Markdown vault from authenticated transaction state", {
@@ -896,10 +1059,12 @@ export function recoverMarkdownTransactions(basePath: string, privateFiles: bool
     }
     assertPrivateDirectory(transaction.transactionPath);
     fs.rmSync(transaction.transactionPath, { recursive: true, force: true });
+    removeStalePrivateLock();
     return;
   }
 
   rollbackExistingVault(transaction, true);
+  removeStalePrivateLock();
 }
 
 function randomId(): string {
@@ -928,14 +1093,24 @@ export function beginMarkdownTransaction(
 ): MarkdownTransaction {
   const resolvedBasePath = path.resolve(basePath);
   assertStorageParent(resolvedBasePath, privateFiles);
-  let acquiredLock: { path: string; identity: PathIdentity } | undefined;
+  let acquiredSharedLock: { path: string; identity: PathIdentity } | undefined;
+  let acquiredPrivateLock: { path: string; identity: PathIdentity; lockId: string } | undefined;
   let transaction: MarkdownTransaction | undefined;
 
   try {
-    // This fixed O_EXCL lock is acquired before shared metadata capture. It is
-    // therefore impossible for two Junban processes to enter callbacks for the
-    // same shared vault with snapshots that can later overwrite one another.
-    if (!privateFiles) acquiredLock = acquireSharedLock(resolvedBasePath);
+    // Acquire one fixed O_EXCL lock before metadata capture, backup, index
+    // refresh, or callback execution. Private locks live in authenticated
+    // per-user recovery state; shared locks remain beside the vault so every
+    // collaborating account sees the same crash stop signal.
+    if (privateFiles) {
+      const rootPath = recoveryRootPath();
+      createAndValidatePrivateDirectory(rootPath, true);
+      const vaultPath = vaultRecoveryPath(resolvedBasePath);
+      createAndValidatePrivateDirectory(vaultPath);
+      acquiredPrivateLock = acquirePrivateWriteLock(resolvedBasePath);
+    } else {
+      acquiredSharedLock = acquireSharedLock(resolvedBasePath);
+    }
 
     const liveStats = assertLiveDirectory(resolvedBasePath, privateFiles);
     const hadBasePath = Boolean(liveStats);
@@ -973,7 +1148,12 @@ export function beginMarkdownTransaction(
       hadBasePath,
     };
     transaction = transactionFromMarker(allocated.path, marker, runtimeMetadata);
-    if (acquiredLock) transaction.sharedLockIdentity = acquiredLock.identity;
+    if (acquiredSharedLock) transaction.sharedLockIdentity = acquiredSharedLock.identity;
+    if (acquiredPrivateLock) {
+      transaction.privateLockPath = acquiredPrivateLock.path;
+      transaction.privateLockIdentity = acquiredPrivateLock.identity;
+      transaction.privateLockId = acquiredPrivateLock.lockId;
+    }
 
     if (hadBasePath) {
       assertTrustedPathSync(resolvedBasePath, { requireTrustedParents: privateFiles });
@@ -1024,7 +1204,7 @@ export function beginMarkdownTransaction(
     // An ordinary setup failure happens before the callback and can release its
     // own lock only after all artifacts it created are proven cleaned. A crash
     // skips this path; an ambiguous cleanup deliberately leaves the lock.
-    if (!acquiredLock) throw err;
+    if (!acquiredSharedLock && !acquiredPrivateLock) throw err;
     try {
       if (transaction) {
         removeSharedNotice(transaction);
@@ -1036,20 +1216,24 @@ export function beginMarkdownTransaction(
           fs.rmSync(transaction.transactionPath, { recursive: true, force: true });
         }
         removeSharedLock(transaction);
+        removePrivateWriteLock(transaction);
       } else {
-        const current = statsIfPresent(acquiredLock.path);
+        const acquired = acquiredSharedLock ?? acquiredPrivateLock!;
+        const current = statsIfPresent(acquired.path);
         if (
           !current ||
           current.isSymbolicLink() ||
           !current.isFile() ||
-          current.dev !== acquiredLock.identity.dev ||
-          current.ino !== acquiredLock.identity.ino
+          current.dev !== acquired.identity.dev ||
+          current.ino !== acquired.identity.ino
         ) {
-          throw new StorageError(`refuse replaced shared Markdown lock ${acquiredLock.path}`);
+          throw new StorageError(`refuse replaced Markdown lock ${acquired.path}`);
         }
-        fs.rmSync(acquiredLock.path, { force: true });
+        fs.rmSync(acquired.path, { force: true });
+        if (acquiredPrivateLock) activePrivateWriteLocks.delete(acquiredPrivateLock.lockId);
       }
     } catch (cleanupError) {
+      if (acquiredPrivateLock) activePrivateWriteLocks.delete(acquiredPrivateLock.lockId);
       throw new StorageError(
         `prepare Markdown transaction and clean trusted artifacts ${resolvedBasePath}`,
         new AggregateError([err, cleanupError], "transaction setup and cleanup failed"),
@@ -1061,26 +1245,32 @@ export function beginMarkdownTransaction(
 
 export function commitMarkdownTransaction(transaction: MarkdownTransaction): void {
   // Removing the private marker is the commit point. Cleanup after that point is
-  // best-effort, but a shared lock is retained unless every commit artifact was
-  // verified and removed so collaborators cannot start from ambiguous state.
-  assertPrivateFile(transaction.markerPath);
-  fs.rmSync(transaction.markerPath, { force: true });
+  // best-effort, but the write lock is retained unless every commit artifact was
+  // verified and removed so another writer cannot start from ambiguous state.
   try {
-    assertSharedNotice(transaction);
-    assertSharedLock(transaction);
-    assertPrivateDirectory(transaction.transactionPath);
-    fs.rmSync(transaction.transactionPath, { recursive: true, force: true });
-    removeSharedNotice(transaction);
-    if (statsIfPresent(transaction.sharedNoticePath)) {
-      throw new StorageError(`shared Markdown notice remained after commit`);
+    assertPrivateFile(transaction.markerPath);
+    fs.rmSync(transaction.markerPath, { force: true });
+    try {
+      assertSharedNotice(transaction);
+      assertSharedLock(transaction);
+      assertPrivateWriteLock(transaction);
+      assertPrivateDirectory(transaction.transactionPath);
+      fs.rmSync(transaction.transactionPath, { recursive: true, force: true });
+      removeSharedNotice(transaction);
+      if (statsIfPresent(transaction.sharedNoticePath)) {
+        throw new StorageError(`shared Markdown notice remained after commit`);
+      }
+      removeSharedLock(transaction);
+      removePrivateWriteLock(transaction);
+    } catch (err) {
+      logger.warn("Committed Markdown transaction left cleanup artifacts", {
+        basePath: transaction.marker.basePath,
+        transactionPath: transaction.transactionPath,
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
-    removeSharedLock(transaction);
-  } catch (err) {
-    logger.warn("Committed Markdown transaction left cleanup artifacts", {
-      basePath: transaction.marker.basePath,
-      transactionPath: transaction.transactionPath,
-      error: err instanceof Error ? err.message : String(err),
-    });
+  } finally {
+    if (transaction.privateLockId) activePrivateWriteLocks.delete(transaction.privateLockId);
   }
 }
 
@@ -1088,26 +1278,32 @@ export function rollbackMarkdownTransaction(
   transaction: MarkdownTransaction,
   privateFiles: boolean,
 ): void {
-  assertExactTransactionContents(transaction);
-  if (transaction.marker.hadBasePath) {
-    rollbackExistingVault(transaction, privateFiles);
-    return;
-  }
+  try {
+    assertExactTransactionContents(transaction);
+    if (transaction.marker.hadBasePath) {
+      rollbackExistingVault(transaction, privateFiles);
+      return;
+    }
 
-  // This state belongs to the currently running operation, so a newly created
-  // path is transaction output rather than an unauthenticated startup artifact.
-  const liveStats = assertLiveDirectory(transaction.marker.basePath, privateFiles);
-  if (liveStats) {
-    assertTrustedPathSync(transaction.marker.basePath, { requireTrustedParents: privateFiles });
-    fs.rmSync(transaction.marker.basePath, { recursive: true, force: true });
+    // This state belongs to the currently running operation, so a newly created
+    // path is transaction output rather than an unauthenticated startup artifact.
+    const liveStats = assertLiveDirectory(transaction.marker.basePath, privateFiles);
+    if (liveStats) {
+      assertTrustedPathSync(transaction.marker.basePath, { requireTrustedParents: privateFiles });
+      fs.rmSync(transaction.marker.basePath, { recursive: true, force: true });
+    }
+    assertSharedNotice(transaction);
+    assertSharedLock(transaction);
+    assertPrivateWriteLock(transaction);
+    assertPrivateDirectory(transaction.transactionPath);
+    fs.rmSync(transaction.transactionPath, { recursive: true, force: true });
+    removeSharedNotice(transaction);
+    if (statsIfPresent(transaction.sharedNoticePath)) {
+      throw new StorageError(`shared Markdown notice remained after rollback`);
+    }
+    removeSharedLock(transaction);
+    removePrivateWriteLock(transaction);
+  } finally {
+    if (transaction.privateLockId) activePrivateWriteLocks.delete(transaction.privateLockId);
   }
-  assertSharedNotice(transaction);
-  assertSharedLock(transaction);
-  assertPrivateDirectory(transaction.transactionPath);
-  fs.rmSync(transaction.transactionPath, { recursive: true, force: true });
-  removeSharedNotice(transaction);
-  if (statsIfPresent(transaction.sharedNoticePath)) {
-    throw new StorageError(`shared Markdown notice remained after rollback`);
-  }
-  removeSharedLock(transaction);
 }

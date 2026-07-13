@@ -186,6 +186,14 @@ Purpose:
 
 - stripped-down capture flow for the quick-capture window
 - minimal chrome, optimized for rapid entry
+- acknowledgement-driven delivery to the main Tauri webview without optimistic draft loss
+
+Behavior:
+
+- One generated request ID belongs to one logical draft and is retained across only safe retries. The sender registers its targeted acknowledgement listener before emitting the versioned targeted request to `main`.
+- Enter/concurrent submission is suppressed while unresolved. Blur and Escape cannot hide an unresolved or error state, and missing window/event APIs leave the controlled draft intact.
+- Only `durably-acknowledged` clears and hides. A known applied-but-persistence-pending acknowledgement keeps the draft as a disabled visible reference, explains that recovery continues in the main app, and offers no domain resubmit. Failed, timeout, listener, and emit outcomes expose bounded safe text in `role="alert"`; Retry appears only when the same idempotent submission is safe to check again.
+- Attempt listeners and timers are fenced on cleanup. Mismatched, malformed, stale, and late acknowledgements cannot clear a newer draft.
 
 ## AI And Plugin Views
 

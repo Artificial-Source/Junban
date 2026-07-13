@@ -7,6 +7,7 @@ import React, {
   useMemo,
   useRef,
 } from "react";
+import type { ApplicationMutationOptions } from "../../application/operations.js";
 import type { Task, CreateTaskInput, UpdateTaskInput } from "../../core/types.js";
 import {
   completeManyTasks as completeManyTasksApi,
@@ -88,8 +89,14 @@ function taskReducer(state: TaskState, action: TaskAction): TaskState {
       return state.hasLoaded
         ? { ...state, loading: false, refreshError: action.error }
         : { ...state, loading: false, loadError: action.error };
-    case "TASK_ADDED":
-      return { ...state, tasks: [...state.tasks, action.task] };
+    case "TASK_ADDED": {
+      const existingIndex = state.tasks.findIndex((task) => task.id === action.task.id);
+      if (existingIndex < 0) return { ...state, tasks: [...state.tasks, action.task] };
+      return {
+        ...state,
+        tasks: state.tasks.map((task, index) => (index === existingIndex ? action.task : task)),
+      };
+    }
     case "TASK_UPDATED":
       return {
         ...state,
@@ -121,7 +128,10 @@ function taskReducer(state: TaskState, action: TaskAction): TaskState {
 
 export interface TaskContextValue {
   state: TaskState;
-  createTask: (input: CreateTaskInput) => Promise<TaskMutationOutcome<Task>>;
+  createTask: (
+    input: CreateTaskInput,
+    mutation?: ApplicationMutationOptions,
+  ) => Promise<TaskMutationOutcome<Task>>;
   updateTask: (id: string, input: UpdateTaskInput) => Promise<TaskMutationOutcome<Task>>;
   completeTask: (id: string) => Promise<TaskMutationOutcome<Task>>;
   deleteTask: (id: string) => Promise<TaskMutationOutcome<void>>;
@@ -190,10 +200,13 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
   }, [refreshTasks]);
 
   const createTask = useCallback(
-    async (input: CreateTaskInput): Promise<TaskMutationOutcome<Task>> =>
+    async (
+      input: CreateTaskInput,
+      mutation?: ApplicationMutationOptions,
+    ): Promise<TaskMutationOutcome<Task>> =>
       measureAsync("junban:task-create", async () => {
         try {
-          const task = await createTaskApi(input);
+          const task = mutation ? await createTaskApi(input, mutation) : await createTaskApi(input);
           dispatch({ type: "TASK_ADDED", task });
           return durablyAcknowledgedTaskMutation("tasks.create", task);
         } catch (err) {

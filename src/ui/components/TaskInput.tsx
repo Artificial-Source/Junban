@@ -7,11 +7,15 @@ import { useGeneralSettings } from "../context/SettingsContext.js";
 const PRIORITY_MAP: Record<string, number> = { p1: 1, p2: 2, p3: 3, p4: 4 };
 
 interface TaskInputProps {
-  onSubmit: (input: ParsedTask) => void;
+  onSubmit: (input: ParsedTask, submittedValue: string) => void;
   placeholder?: string;
   autoFocusTrigger?: number;
   defaultDueDate?: Date;
   autoFocus?: boolean;
+  value?: string;
+  onValueChange?: (value: string) => void;
+  disabled?: boolean;
+  inputAriaDescribedBy?: string;
 }
 
 let parseTaskLoader: Promise<typeof import("../../parser/task-parser.js")> | null = null;
@@ -29,8 +33,14 @@ export function TaskInput({
   autoFocusTrigger,
   defaultDueDate,
   autoFocus = false,
+  value: controlledValue,
+  onValueChange,
+  disabled = false,
+  inputAriaDescribedBy,
 }: TaskInputProps) {
-  const [value, setValue] = useState("");
+  const [uncontrolledValue, setUncontrolledValue] = useState("");
+  const value = controlledValue ?? uncontrolledValue;
+  const controlled = controlledValue !== undefined;
   const [preview, setPreview] = useState<ParsedTask | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const { settings } = useGeneralSettings();
@@ -73,10 +83,11 @@ export function TaskInput({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!value.trim()) return;
+    if (disabled || !value.trim()) return;
 
+    const submittedValue = value;
     const { parseTask } = await loadTaskParser();
-    const parsed = parseTask(value);
+    const parsed = parseTask(submittedValue);
     // Apply default priority from settings if user didn't specify one
     if (parsed.priority === null && settings.default_priority !== "none") {
       parsed.priority = PRIORITY_MAP[settings.default_priority] ?? null;
@@ -85,12 +96,12 @@ export function TaskInput({
     if (parsed.dueDate === null && defaultDueDate) {
       parsed.dueDate = defaultDueDate;
     }
-    onSubmit(parsed);
-    setValue("");
+    onSubmit(parsed, submittedValue);
+    if (!controlled) setUncontrolledValue("");
   };
 
   return (
-    <form onSubmit={handleSubmit} className="mb-4">
+    <form onSubmit={handleSubmit} className="mb-4" aria-busy={disabled || undefined}>
       <div className="relative">
         <div className="absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-muted">
           <Plus size={18} />
@@ -100,7 +111,13 @@ export function TaskInput({
           data-autofocus={autoFocus ? "true" : undefined}
           type="text"
           value={value}
-          onChange={(e) => setValue(e.target.value)}
+          onChange={(e) => {
+            const nextValue = e.target.value;
+            if (!controlled) setUncontrolledValue(nextValue);
+            onValueChange?.(nextValue);
+          }}
+          disabled={disabled}
+          aria-describedby={inputAriaDescribedBy}
           placeholder={placeholder ?? 'Add a task... (e.g., "buy milk tomorrow p1 #groceries")'}
           className="w-full pl-10 pr-4 py-2.5 border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent transition-shadow"
         />

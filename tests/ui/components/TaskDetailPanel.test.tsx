@@ -211,6 +211,62 @@ describe("TaskDetailPanel", () => {
     expect(onDelete).toHaveBeenCalledWith("t1");
   });
 
+  it("shows comments and activity load failure with retry instead of false empty states", () => {
+    const onRetryCommentsActivity = vi.fn();
+    render(
+      <TaskDetailPanel
+        {...defaultProps}
+        comments={[]}
+        activity={[]}
+        commentsActivityLoadState={{
+          status: "error",
+          hasData: false,
+          error: "offline",
+          scopeId: "t1",
+        }}
+        onRetryCommentsActivity={onRetryCommentsActivity}
+      />,
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Comments and activity could not be loaded",
+    );
+    expect(screen.queryByText("No comments yet.")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry comments and activity" }));
+    expect(onRetryCommentsActivity).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Activity" }));
+    expect(screen.queryByText("No activity recorded.")).not.toBeInTheDocument();
+  });
+
+  it("retains last-known comments when their refresh fails", () => {
+    render(
+      <TaskDetailPanel
+        {...defaultProps}
+        comments={[
+          {
+            id: "comment-1",
+            taskId: "t1",
+            content: "Previously loaded comment",
+            createdAt: "2026-02-20T10:00:00.000Z",
+            updatedAt: "2026-02-20T10:00:00.000Z",
+          },
+        ]}
+        activity={[]}
+        commentsActivityLoadState={{
+          status: "error",
+          hasData: true,
+          error: "offline",
+          scopeId: "t1",
+        }}
+      />,
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Showing the last known data");
+    expect(screen.getByText("Previously loaded comment")).toBeInTheDocument();
+    expect(screen.queryByText("No comments yet.")).not.toBeInTheDocument();
+  });
+
   it("clears a submitted comment immediately without clearing a newer draft on success", async () => {
     const firstSave = deferred<void>();
     const onAddComment = vi.fn().mockReturnValue(firstSave.promise);

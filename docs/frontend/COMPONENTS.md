@@ -90,7 +90,7 @@
   - `onAddComment?, onUpdateComment?, onDeleteComment?` -- awaited comment mutation callbacks
 - **Key Dependencies:** `SubtaskSection.tsx`, `TaskMetadataSidebar.tsx`, `MarkdownMessage.tsx`, `TaskCommentsActivity.tsx`, `lucide-react`
 - **Used By:** `App.tsx` (rendered as overlay when a task is selected)
-- **Notes:** Title is inline-editable. Description toggles between Markdown preview (using `MarkdownMessage`) and edit mode (textarea) — click preview or pencil icon to edit, blur to save. Comment create/edit state clears only after its awaited service mutation succeeds; failures remain visible in a local `role="alert"` so the user can retry without retyping. Arrow key navigation between tasks in the list. Focus is trapped in the dialog while open. Closes on Escape. Mobile-responsive -- stacks columns vertically on small screens.
+- **Notes:** Title is inline-editable. Description toggles between Markdown preview (using `MarkdownMessage`) and edit mode (textarea) — click preview or pencil icon to edit, blur to save. Comment create/edit state clears only after its awaited service mutation succeeds; failures remain visible in a local `role="alert"` so the user can retry without retyping. Comment/activity loads have explicit loading/error state, retain same-task last-known data on refresh failure, and offer local retry instead of rendering failed loads as empty history. Tag suggestions use the same visible recovery pattern. Arrow key navigation between tasks in the list. Focus is trapped in the dialog while open. Closes on Escape. Mobile-responsive -- stacks columns vertically on small screens.
 
 ---
 
@@ -621,7 +621,7 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
   - `onRevoke?: () => void`
 - **Key Dependencies:** `plugin-browser/StorePluginCard.tsx`, `plugin-browser/SettingsPluginCard.tsx`, `plugin-browser/PluginSettingsPanel.tsx`, and `plugin-browser/gradient-utils.tsx`
 - **Used By:** `PluginBrowser.tsx` (utilities), `PluginsTab.tsx` (settings view)
-- **Notes:** `PluginCard` delegates to `StorePluginCard` when `mode === "store"` and to `SettingsPluginCard` otherwise. `GradientBanner` renders a colored gradient header using a 12-color palette deterministically derived from the plugin ID via `hashString` and uses `PluginIcon` for token/custom icon rendering. `PluginSettings` fetches and manages per-plugin settings via `api.getPluginSettings()` / `api.updatePluginSetting()`, rendering text, number, boolean, and select inputs. Store mode cards show install/uninstall/activate buttons, tags, download count, and version. Settings mode cards show enable/disable toggle (for built-in), permission approval/revoke buttons (for community), and inline settings. Both modes have expandable detail sections with permissions display and repository links.
+- **Notes:** `PluginCard` delegates to `StorePluginCard` when `mode === "store"` and to `SettingsPluginCard` otherwise. `GradientBanner` renders a colored gradient header using a 12-color palette deterministically derived from the plugin ID via `hashString` and uses `PluginIcon` for token/custom icon rendering. `PluginSettings` fetches and manages per-plugin settings via `api.getPluginSettings()` / `api.updatePluginSetting()`, rendering text, number, boolean, and select inputs. Read failure replaces the loader with an alert and retry. Writes are serialized per key; rejected writes retain the user's draft as explicitly unsaved and retry the exact value, while sequence fencing prevents an older response from appearing to save a newer draft. Store mode cards show install/uninstall/activate buttons, tags, download count, and version. Settings mode cards show enable/disable toggle (for built-in), permission approval/revoke buttons (for community), and inline settings. Both modes have expandable detail sections with permissions display and repository links.
 
 ---
 
@@ -802,15 +802,16 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
 
 ### OnboardingModal.tsx
 
-- **Path:** `src/ui/components/OnboardingModal.tsx` (102 lines)
-- **Purpose:** First-run onboarding wizard with 3 steps: Welcome, Task Syntax Demo, and All Set.
+- **Path:** `src/ui/components/OnboardingModal.tsx`
+- **Purpose:** Five-step first-run wizard for theme/accent, feature preset, optional AI setup, and readiness.
 - **Key Exports:** `OnboardingModal`
 - **Props:**
   - `open: boolean`
-  - `onClose: () => void`
-- **Key Dependencies:** `lucide-react`, `api` (setAppSetting)
-- **Used By:** `App.tsx` (checks `onboarding_completed` setting on mount)
-- **Notes:** Progress dots for step indicator. Skip/Back/Next/Get Started navigation. Sets `onboarding_completed` app setting to `"true"` on completion. Step 2 shows task input syntax examples (priorities, tags, dates, projects).
+  - `onComplete: () => void`
+  - `onRequestOpenSettings?: (tab: string) => void`
+- **Key Dependencies:** `SettingsContext`, plugin permission and app-setting APIs, onboarding step modules
+- **Used By:** `AppModals.tsx` after `App.tsx` checks `onboarding_completed`
+- **Notes:** Completion awaits every preset/accent write and every required built-in plugin approval, then persists `onboarding_completed` last. Any rejected operation keeps the wizard open with selections intact and an actionable **Retry setup** alert; `onComplete` is never called for partial setup. In-flight attempts are fenced across close/unmount and StrictMode cleanup.
 
 ---
 

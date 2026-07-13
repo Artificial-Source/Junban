@@ -4,10 +4,22 @@ import type { ViewInfo } from "../api/plugins.js";
 import type { View } from "../hooks/useRouting.js";
 import type { GeneralSettings } from "./SettingsContext.js";
 
+export interface DataLoadState {
+  status: "loading" | "ready" | "error";
+  hasData: boolean;
+  error: string | null;
+}
+
+export interface ScopedDataLoadState extends DataLoadState {
+  scopeId: string | null;
+}
+
 /** Read-only app state shared across views via context. */
 export interface AppState {
   currentView: View;
   projects: ProjectType[];
+  projectLoadState: DataLoadState;
+  retryProjects: () => void;
   selectedProjectId: string | null;
   selectedRouteTaskId: string | null;
   selectedPluginViewId: string | null;
@@ -17,7 +29,11 @@ export interface AppState {
   featureSettings: GeneralSettings;
   pluginViews: ViewInfo[];
   sections: Section[];
+  sectionLoadState: ScopedDataLoadState;
+  retrySections: () => void;
   availableTags: string[];
+  tagLoadState: DataLoadState;
+  retryTags: () => void;
   tasks: Task[];
 }
 

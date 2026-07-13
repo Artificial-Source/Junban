@@ -2,6 +2,12 @@
 
 Start by stopping all Junban server, CLI, MCP, Vite/Tauri development, and packaged desktop processes that use the affected storage. Preserve the live database/vault and diagnostics before changing anything. Never test recovery against development or daily-use data; copy it to a disposable directory first.
 
+## UI load or save failure
+
+Do not interpret an inline load error as deletion. Projects, sections, labels, plugins, comments, and activity distinguish failed loading from a confirmed empty/missing result and retain scoped last-known data where available. Use the local **Retry** action first. A failed optimistic setting remains visibly unsaved and does not authorize reminder delivery; its retry writes the retained exact value. Onboarding remains open until every setting write, plugin approval, and completion marker is acknowledged.
+
+Open **Settings > About > Error Logs** after reproducing the problem and copy the support output before clearing browser/app data or restarting services. UI recovery diagnostics identify the resource/stage and sanitized failure category; URL credentials, query values, and fragments are removed. They intentionally do not prove that a project/plugin/comment was deleted. For an updater message saying the update is installed and awaiting restart, use **Restart now**: do not rerun the installer or start another update check.
+
 ## SQLite migration or startup failure
 
 Node SQLite startup validates `PRAGMA integrity_check` before migrations. Open, corruption, backup, migration, and post-migration health failures are recorded in `diagnostics.json` beside the configured database by default (or at `JUNBAN_DIAGNOSTICS_PATH`). The thrown error states that existing data was left in place and, when available, includes the exact retained backup and rollback command.

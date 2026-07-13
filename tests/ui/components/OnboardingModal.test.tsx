@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 vi.mock("lucide-react", () => ({
   CheckCircle2: (props: any) => <svg data-testid="icon-check" {...props} />,
@@ -17,14 +17,31 @@ vi.mock("lucide-react", () => ({
   Check: (props: any) => <svg data-testid="icon-check-small" {...props} />,
 }));
 
-const mockUpdateSetting = vi.fn();
+const onboardingMocks = vi.hoisted(() => ({
+  updateSetting: vi.fn(),
+  approvePluginPermissions: vi.fn(),
+  setAppSetting: vi.fn(),
+  diagnostic: vi.fn(),
+}));
 
 vi.mock("../../../src/ui/context/SettingsContext.js", () => ({
   useGeneralSettings: () => ({
     settings: { accent_color: "#3b82f6" },
     loaded: true,
-    updateSetting: mockUpdateSetting,
+    updateSetting: (...args: any[]) => onboardingMocks.updateSetting(...args),
   }),
+}));
+
+vi.mock("../../../src/ui/api/plugins.js", () => ({
+  approvePluginPermissions: (...args: any[]) => onboardingMocks.approvePluginPermissions(...args),
+}));
+
+vi.mock("../../../src/ui/api/settings.js", () => ({
+  setAppSetting: (...args: any[]) => onboardingMocks.setAppSetting(...args),
+}));
+
+vi.mock("../../../src/utils/diagnostics.js", () => ({
+  recordDiagnostic: (...args: any[]) => onboardingMocks.diagnostic(...args),
 }));
 
 vi.mock("../../../src/ui/themes/manager.js", () => ({
@@ -35,9 +52,23 @@ vi.mock("../../../src/ui/themes/manager.js", () => ({
 
 import { OnboardingModal } from "../../../src/ui/components/OnboardingModal.js";
 
+function settingSuccess(key: string, value: unknown) {
+  return Promise.resolve({ ok: true, key, value });
+}
+
+function goToReadyStep() {
+  fireEvent.click(screen.getByText("Get Started"));
+  fireEvent.click(screen.getByText("Next"));
+  fireEvent.click(screen.getByText("Next"));
+  fireEvent.click(screen.getByText("Set up later"));
+}
+
 describe("OnboardingModal", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    onboardingMocks.updateSetting.mockImplementation(settingSuccess);
+    onboardingMocks.approvePluginPermissions.mockResolvedValue(undefined);
+    onboardingMocks.setAppSetting.mockResolvedValue(undefined);
   });
 
   it("renders nothing when closed", () => {
@@ -58,22 +89,22 @@ describe("OnboardingModal", () => {
 
   it("navigates to preset step from theme step", () => {
     render(<OnboardingModal open={true} onComplete={vi.fn()} />);
-    fireEvent.click(screen.getByText("Get Started")); // step 0 -> 1
-    fireEvent.click(screen.getByText("Next")); // step 1 -> 2
+    fireEvent.click(screen.getByText("Get Started"));
+    fireEvent.click(screen.getByText("Next"));
     expect(screen.getByText("How much do you want to see?")).toBeDefined();
   });
 
   it("navigates back from theme step to welcome", () => {
     render(<OnboardingModal open={true} onComplete={vi.fn()} />);
-    fireEvent.click(screen.getByText("Get Started")); // step 0 -> 1
-    fireEvent.click(screen.getByText("Back")); // step 1 -> 0
+    fireEvent.click(screen.getByText("Get Started"));
+    fireEvent.click(screen.getByText("Back"));
     expect(screen.getByText("Welcome to Junban")).toBeDefined();
   });
 
   it("shows preset options on step 2", () => {
     render(<OnboardingModal open={true} onComplete={vi.fn()} />);
-    fireEvent.click(screen.getByText("Get Started")); // 0 -> 1
-    fireEvent.click(screen.getByText("Next")); // 1 -> 2
+    fireEvent.click(screen.getByText("Get Started"));
+    fireEvent.click(screen.getByText("Next"));
     expect(screen.getByText("Minimal")).toBeDefined();
     expect(screen.getByText("Standard")).toBeDefined();
     expect(screen.getByText("Everything")).toBeDefined();
@@ -85,24 +116,104 @@ describe("OnboardingModal", () => {
 
   it("navigates through AI step to ready step", () => {
     render(<OnboardingModal open={true} onComplete={vi.fn()} />);
-    fireEvent.click(screen.getByText("Get Started")); // 0 -> 1
-    fireEvent.click(screen.getByText("Next")); // 1 -> 2
-    fireEvent.click(screen.getByText("Next")); // 2 -> 3
+    fireEvent.click(screen.getByText("Get Started"));
+    fireEvent.click(screen.getByText("Next"));
+    fireEvent.click(screen.getByText("Next"));
     expect(screen.getByText("AI Assistant")).toBeDefined();
-    fireEvent.click(screen.getByText("Set up later")); // 3 -> 4
+    fireEvent.click(screen.getByText("Set up later"));
     expect(screen.getByText("You're all set!")).toBeDefined();
   });
 
-  it("calls onComplete on Start using Junban", async () => {
+  it("awaits setting writes and the completion marker before calling onComplete", async () => {
+    let completeMarker!: () => void;
+    onboardingMocks.setAppSetting.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (completeMarker = resolve)),
+    );
     const onComplete = vi.fn();
     render(<OnboardingModal open={true} onComplete={onComplete} />);
-    fireEvent.click(screen.getByText("Get Started")); // 0 -> 1
-    fireEvent.click(screen.getByText("Next")); // 1 -> 2
-    fireEvent.click(screen.getByText("Next")); // 2 -> 3
-    fireEvent.click(screen.getByText("Set up later")); // 3 -> 4
+    goToReadyStep();
     fireEvent.click(screen.getByText("Start using Junban"));
-    await waitFor(() => {
-      expect(onComplete).toHaveBeenCalledTimes(1);
-    });
+
+    await waitFor(() =>
+      expect(onboardingMocks.setAppSetting).toHaveBeenCalledWith("onboarding_completed", "true"),
+    );
+    expect(onComplete).not.toHaveBeenCalled();
+
+    completeMarker();
+    await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
+  });
+
+  it("keeps selections open and does not mark completion after a partial setting failure", async () => {
+    onboardingMocks.updateSetting.mockImplementation((key: string, value: unknown) =>
+      Promise.resolve(
+        key === "nudge_enabled"
+          ? { ok: false, key, value, error: "offline" }
+          : { ok: true, key, value },
+      ),
+    );
+    const onComplete = vi.fn();
+    render(<OnboardingModal open={true} onComplete={onComplete} />);
+    fireEvent.click(screen.getByText("Get Started"));
+    fireEvent.click(screen.getByText("Next"));
+    fireEvent.click(screen.getByText("Standard"));
+    fireEvent.click(screen.getByText("Next"));
+    fireEvent.click(screen.getByText("Set up later"));
+    fireEvent.click(screen.getByText("Start using Junban"));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("retry setup");
+    expect(screen.getByText("You're all set!")).toBeInTheDocument();
+    expect(onboardingMocks.approvePluginPermissions).toHaveBeenCalledTimes(4);
+    expect(onboardingMocks.setAppSetting).not.toHaveBeenCalled();
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it("awaits every plugin approval and offers retry when one approval fails", async () => {
+    onboardingMocks.approvePluginPermissions.mockRejectedValueOnce(new Error("approval failed"));
+    const onComplete = vi.fn();
+    render(<OnboardingModal open={true} onComplete={onComplete} />);
+    fireEvent.click(screen.getByText("Get Started"));
+    fireEvent.click(screen.getByText("Next"));
+    fireEvent.click(screen.getByText("Standard"));
+    fireEvent.click(screen.getByText("Next"));
+    fireEvent.click(screen.getByText("Set up later"));
+    fireEvent.click(screen.getByText("Start using Junban"));
+
+    await screen.findByRole("button", { name: "Retry setup" });
+    expect(onboardingMocks.approvePluginPermissions).toHaveBeenCalledTimes(4);
+    expect(onboardingMocks.setAppSetting).not.toHaveBeenCalled();
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it("does not complete after an in-flight attempt is unmounted", async () => {
+    const pendingWrites: Array<() => void> = [];
+    onboardingMocks.updateSetting.mockImplementation(
+      (key: string, value: unknown) =>
+        new Promise((resolve) => pendingWrites.push(() => resolve({ ok: true, key, value }))),
+    );
+    const onComplete = vi.fn();
+    const { unmount } = render(<OnboardingModal open={true} onComplete={onComplete} />);
+    goToReadyStep();
+    fireEvent.click(screen.getByText("Start using Junban"));
+    expect(pendingWrites).toHaveLength(5);
+
+    unmount();
+    await act(async () => pendingWrites.forEach((resolve) => resolve()));
+
+    expect(onboardingMocks.setAppSetting).not.toHaveBeenCalled();
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it("retries the completion marker without closing the modal", async () => {
+    onboardingMocks.setAppSetting
+      .mockRejectedValueOnce(new Error("marker failed"))
+      .mockResolvedValueOnce(undefined);
+    const onComplete = vi.fn();
+    render(<OnboardingModal open={true} onComplete={onComplete} />);
+    goToReadyStep();
+    fireEvent.click(screen.getByText("Start using Junban"));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Retry setup" }));
+    await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
+    expect(onboardingMocks.setAppSetting).toHaveBeenCalledTimes(2);
   });
 });

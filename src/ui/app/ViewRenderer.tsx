@@ -99,6 +99,8 @@ export function ViewRenderer({
     currentView,
     tasks,
     projects,
+    projectLoadState,
+    retryProjects,
     selectedProjectId,
     selectedRouteTaskId,
     selectedPluginViewId,
@@ -107,7 +109,11 @@ export function ViewRenderer({
     multiSelectedIds,
     pluginViews,
     sections,
+    sectionLoadState,
+    retrySections,
     availableTags,
+    tagLoadState,
+    retryTags,
   } = useAppState();
   const reducedMotion = useReducedMotion();
   const viewKey = `${currentView}-${selectedProjectId ?? ""}-${selectedPluginViewId ?? ""}-${selectedFilterId ?? ""}`;
@@ -199,32 +205,73 @@ export function ViewRenderer({
           />,
         );
       case "project": {
-        const project = projects.find((p) => p.id === selectedProjectId);
+        const project = projects.find((item) => item.id === selectedProjectId);
         if (!project) {
+          if (projectLoadState.status === "loading") {
+            return (
+              <p className="text-on-surface-muted" role="status">
+                Loading project...
+              </p>
+            );
+          }
+          if (projectLoadState.status === "error") {
+            return (
+              <div role="alert" className="rounded-lg border border-error/30 bg-error/5 p-4">
+                <p className="text-sm text-error">
+                  This project could not be loaded. It has not been confirmed missing.
+                </p>
+                <button
+                  type="button"
+                  className="mt-2 rounded border border-border px-3 py-1.5 text-sm text-on-surface-secondary hover:bg-surface-secondary"
+                  onClick={retryProjects}
+                >
+                  Retry projects
+                </button>
+              </div>
+            );
+          }
           return <p className="text-on-surface-muted">Project not found.</p>;
         }
         return wrapLazyView(
-          <Project
-            project={project}
-            tasks={tasks}
-            onCreateTask={handleCreateTask}
-            onToggleTask={handleToggleTask}
-            onSelectTask={handleSelectTask}
-            selectedTaskId={selectedTaskId}
-            selectedTaskIds={multiSelectedIds}
-            onMultiSelect={handleMultiSelect}
-            onReorder={handleReorder}
-            onAddSubtask={handleAddSubtask}
-            onUpdateDueDate={handleUpdateDueDate}
-            onContextMenu={handleContextMenu}
-            autoFocusTrigger={addTaskTrigger}
-            viewStyle={project.viewStyle}
-            sections={sections}
-            onCreateSection={handleCreateSection}
-            onUpdateSection={handleUpdateSection}
-            onDeleteSection={handleDeleteSection}
-            onMoveTask={handleMoveTask}
-          />,
+          <>
+            {projectLoadState.status === "error" && (
+              <div role="alert" className="mb-4 rounded-lg border border-error/30 bg-error/5 p-3">
+                <p className="text-sm text-error">
+                  Project data could not be refreshed. Showing the last known project.
+                </p>
+                <button
+                  type="button"
+                  className="mt-2 rounded border border-border px-2.5 py-1 text-xs text-on-surface-secondary hover:bg-surface-secondary"
+                  onClick={retryProjects}
+                >
+                  Retry projects
+                </button>
+              </div>
+            )}
+            <Project
+              project={project}
+              tasks={tasks}
+              onCreateTask={handleCreateTask}
+              onToggleTask={handleToggleTask}
+              onSelectTask={handleSelectTask}
+              selectedTaskId={selectedTaskId}
+              selectedTaskIds={multiSelectedIds}
+              onMultiSelect={handleMultiSelect}
+              onReorder={handleReorder}
+              onAddSubtask={handleAddSubtask}
+              onUpdateDueDate={handleUpdateDueDate}
+              onContextMenu={handleContextMenu}
+              autoFocusTrigger={addTaskTrigger}
+              viewStyle={project.viewStyle}
+              sections={sections}
+              sectionLoadState={sectionLoadState}
+              onRetrySections={retrySections}
+              onCreateSection={handleCreateSection}
+              onUpdateSection={handleUpdateSection}
+              onDeleteSection={handleDeleteSection}
+              onMoveTask={handleMoveTask}
+            />
+          </>,
         );
       }
       case "task": {
@@ -250,6 +297,8 @@ export function ViewRenderer({
             onToggleSubtask={handleToggleTask}
             onReorder={handleReorder}
             availableTags={availableTags}
+            tagLoadState={tagLoadState}
+            onRetryTags={retryTags}
           />,
         );
       }
@@ -302,6 +351,22 @@ export function ViewRenderer({
 
   return (
     <div key={viewKey} className={`flex-1 flex flex-col ${reducedMotion ? "" : "animate-fade-in"}`}>
+      {currentView !== "project" && projectLoadState.status === "error" && (
+        <div role="alert" className="mb-4 rounded-lg border border-error/30 bg-error/5 p-3">
+          <p className="text-sm text-error">
+            {projectLoadState.hasData
+              ? "Projects could not be refreshed. Showing the last known projects."
+              : "Projects could not be loaded. An empty project list has not been confirmed."}
+          </p>
+          <button
+            type="button"
+            className="mt-2 rounded border border-border px-2.5 py-1 text-xs text-on-surface-secondary hover:bg-surface-secondary"
+            onClick={retryProjects}
+          >
+            Retry projects
+          </button>
+        </div>
+      )}
       {viewContent}
     </div>
   );

@@ -17,20 +17,24 @@ import { SettingsProvider, useGeneralSettings } from "../../../src/ui/context/Se
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((resolvePromise) => {
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
     resolve = resolvePromise;
+    reject = rejectPromise;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 function TestConsumer() {
   const [returnedDensity, setReturnedDensity] = useState("none");
+  const [writeOutcome, setWriteOutcome] = useState("none");
   const {
     settings,
     authoritativeSettings,
     loaded,
     hydrationStatus,
     updateSetting,
+    retrySetting,
     refreshSettings,
   } = useGeneralSettings();
   return (
@@ -44,6 +48,7 @@ function TestConsumer() {
       <span data-testid="accent">{settings.accent_color}</span>
       <span data-testid="density">{settings.density}</span>
       <span data-testid="returned-density">{returnedDensity}</span>
+      <span data-testid="write-outcome">{writeOutcome}</span>
       <span data-testid="font-size">{settings.font_size}</span>
       <span data-testid="reduce-animations">{settings.reduce_animations}</span>
       <span data-testid="date-format">{settings.date_format}</span>
@@ -59,14 +64,24 @@ function TestConsumer() {
       <button data-testid="set-accent" onClick={() => updateSetting("accent_color", "#ef4444")}>
         Set accent
       </button>
-      <button data-testid="set-density" onClick={() => updateSetting("density", "compact")}>
+      <button
+        data-testid="set-density"
+        onClick={() =>
+          void updateSetting("density", "compact").then((outcome) =>
+            setWriteOutcome(outcome.ok ? "acknowledged" : "failed"),
+          )
+        }
+      >
         Set density
       </button>
       <button
         data-testid="set-density-comfortable"
-        onClick={() => updateSetting("density", "comfortable")}
+        onClick={() => void updateSetting("density", "comfortable")}
       >
         Set comfortable density
+      </button>
+      <button data-testid="retry-density" onClick={() => void retrySetting("density")}>
+        Retry density
       </button>
       <button data-testid="set-font-size" onClick={() => updateSetting("font_size", "large")}>
         Set font size
@@ -244,6 +259,33 @@ describe("SettingsContext", () => {
     );
   });
 
+  it("returns a failed outcome, keeps delivery authority unchanged, and retries the exact value", async () => {
+    settingsApiMocks.setAppSetting.mockRejectedValueOnce(new Error("settings backend offline"));
+
+    render(
+      <SettingsProvider>
+        <TestConsumer />
+      </SettingsProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId("hydration-status")).toHaveTextContent("ready"));
+
+    act(() => screen.getByTestId("set-density").click());
+    expect(screen.getByTestId("density")).toHaveTextContent("compact");
+
+    await waitFor(() => expect(screen.getByTestId("write-outcome")).toHaveTextContent("failed"));
+    expect(screen.getByTestId("authoritative-density")).toHaveTextContent("default");
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not save density");
+
+    settingsApiMocks.setAppSetting.mockResolvedValueOnce(undefined);
+    act(() => screen.getByRole("button", { name: "Retry" }).click());
+
+    await waitFor(() =>
+      expect(screen.getByTestId("authoritative-density")).toHaveTextContent("compact"),
+    );
+    expect(settingsApiMocks.setAppSetting).toHaveBeenNthCalledWith(2, "density", "compact");
+    expect(screen.queryByText("Could not save density.")).not.toBeInTheDocument();
+  });
+
   it("serializes local writes so an older acknowledgement cannot overwrite a newer value", async () => {
     render(
       <SettingsProvider>
@@ -274,6 +316,39 @@ describe("SettingsContext", () => {
     await waitFor(() =>
       expect(screen.getByTestId("authoritative-density")).toHaveTextContent("comfortable"),
     );
+  });
+
+  it("does not surface an older rejected write after a newer queued value succeeds", async () => {
+    render(
+      <SettingsProvider>
+        <TestConsumer />
+      </SettingsProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId("hydration-status")).toHaveTextContent("ready"));
+
+    const firstWrite = deferred<void>();
+    const secondWrite = deferred<void>();
+    settingsApiMocks.setAppSetting.mockReset();
+    settingsApiMocks.setAppSetting
+      .mockImplementationOnce(() => firstWrite.promise)
+      .mockImplementationOnce(() => secondWrite.promise);
+
+    act(() => {
+      screen.getByTestId("set-density").click();
+      screen.getByTestId("set-density-comfortable").click();
+    });
+    await waitFor(() => expect(settingsApiMocks.setAppSetting).toHaveBeenCalledTimes(1));
+
+    await act(async () => firstWrite.reject(new Error("older write failed")));
+    await waitFor(() => expect(settingsApiMocks.setAppSetting).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText("Could not save density.")).not.toBeInTheDocument();
+    expect(screen.getByText("Saving density.")).toBeInTheDocument();
+
+    await act(async () => secondWrite.resolve());
+    await waitFor(() =>
+      expect(screen.getByTestId("authoritative-density")).toHaveTextContent("comfortable"),
+    );
+    expect(screen.queryByText("Saving density.")).not.toBeInTheDocument();
   });
 
   it("ignores an older hydration response that resolves after a newer refresh", async () => {

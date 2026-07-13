@@ -16,6 +16,9 @@ import { getAppSetting } from "../api/settings.js";
 import { toDateKey } from "../../utils/format-date.js";
 import { isTauri } from "../../utils/tauri.js";
 import { AI_DATA_MUTATED_EVENT } from "../context/ai-events.js";
+import { recordDiagnostic } from "../../utils/diagnostics.js";
+import { sanitizeUrlsInTextForLogging } from "../../utils/url-sanitizer.js";
+import type { DataLoadState, ScopedDataLoadState } from "../context/AppStateContext.js";
 import type {
   Project as ProjectType,
   Section,
@@ -25,6 +28,12 @@ import type {
 import type { View } from "../hooks/useRouting.js";
 
 const SIDEBAR_COLLAPSED_STORAGE_KEY = "junban.ui.sidebar.collapsed";
+
+function dataLoadError(error: unknown): string {
+  return sanitizeUrlsInTextForLogging(
+    error instanceof Error ? error.message : "Data is temporarily unavailable",
+  );
+}
 
 /**
  * Encapsulates all app-level UI state, data fetching, and computed values.
@@ -49,6 +58,18 @@ export function useAppState(routing: {
 
   const { settings: featureSettings } = useGeneralSettings();
   const [projects, setProjects] = useState<ProjectType[]>([]);
+  const [projectLoadState, setProjectLoadState] = useState<DataLoadState>({
+    status: "loading",
+    hasData: false,
+    error: null,
+  });
+  const [tagLoadState, setTagLoadState] = useState<DataLoadState>({
+    status: "loading",
+    hasData: false,
+    error: null,
+  });
+  const projectRequestSequence = useRef(0);
+  const tagRequestSequence = useRef(0);
 
   // ── UI state ──
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
@@ -73,8 +94,28 @@ export function useAppState(routing: {
     Array<{ id: string; name: string; query: string; color?: string }>
   >([]);
   const [sections, setSections] = useState<Section[]>([]);
+  const [sectionLoadState, setSectionLoadState] = useState<ScopedDataLoadState>({
+    status: "ready",
+    hasData: true,
+    error: null,
+    scopeId: null,
+  });
+  const sectionScopeRef = useRef<string | null>(null);
+  const sectionHasDataRef = useRef(true);
+  const sectionRequestSequence = useRef(0);
   const [taskComments, setTaskComments] = useState<TaskComment[]>([]);
   const [taskActivity, setTaskActivity] = useState<TaskActivity[]>([]);
+  const [commentsActivityLoadState, setCommentsActivityLoadState] = useState<ScopedDataLoadState>({
+    status: "ready",
+    hasData: true,
+    error: null,
+    scopeId: null,
+  });
+  const commentsActivityScopeRef = useRef<string | null>(null);
+  const commentsActivityHasDataRef = useRef(true);
+  const lastKnownCommentsRef = useRef<TaskComment[]>([]);
+  const lastKnownActivityRef = useRef<TaskActivity[]>([]);
+  const commentsActivityRequestSequence = useRef(0);
   const [blockedTaskIds, setBlockedTaskIds] = useState<Set<string>>(new Set());
 
   // ── Context hooks ──
@@ -94,20 +135,60 @@ export function useAppState(routing: {
 
   // ── Data fetching ──
   const fetchProjects = useCallback(async () => {
+    const requestSequence = ++projectRequestSequence.current;
+    setProjectLoadState((current) => ({
+      status: "loading",
+      hasData: current.hasData,
+      error: null,
+    }));
     try {
-      const p = await listProjects();
-      setProjects(p);
-    } catch {
-      /* Non-critical */
+      const nextProjects = await listProjects();
+      if (requestSequence !== projectRequestSequence.current) return;
+      setProjects(nextProjects);
+      setProjectLoadState({ status: "ready", hasData: true, error: null });
+    } catch (error) {
+      if (requestSequence !== projectRequestSequence.current) return;
+      const message = dataLoadError(error);
+      setProjectLoadState((current) => ({
+        status: "error",
+        hasData: current.hasData,
+        error: message,
+      }));
+      recordDiagnostic(
+        "ui-data",
+        "Projects could not be refreshed; last-known data was retained",
+        { error: message },
+        "warn",
+      );
     }
   }, []);
 
   const fetchTags = useCallback(async () => {
+    const requestSequence = ++tagRequestSequence.current;
+    setTagLoadState((current) => ({
+      status: "loading",
+      hasData: current.hasData,
+      error: null,
+    }));
     try {
       const tags = await listTags();
-      setAvailableTags(tags.map((t) => t.name));
-    } catch {
-      /* Non-critical */
+      if (requestSequence !== tagRequestSequence.current) return;
+      setAvailableTags(tags.map((tag) => tag.name));
+      setTagLoadState({ status: "ready", hasData: true, error: null });
+    } catch (error) {
+      if (requestSequence !== tagRequestSequence.current) return;
+      const message = dataLoadError(error);
+      setTagLoadState((current) => ({
+        status: "error",
+        hasData: current.hasData,
+        error: message,
+      }));
+      recordDiagnostic(
+        "ui-data",
+        "Tags could not be refreshed; last-known data was retained",
+        { error: message },
+        "warn",
+      );
     }
   }, []);
 
@@ -233,29 +314,118 @@ export function useAppState(routing: {
   }, [currentView, selectedProjectId, selectedPluginViewId, selectedFilterId]);
 
   const fetchSections = useCallback(async (projectId: string) => {
-    try {
-      const s = await listSections(projectId);
-      setSections(s);
-    } catch {
+    const requestSequence = ++sectionRequestSequence.current;
+    const sameScope = sectionScopeRef.current === projectId;
+    if (!sameScope) {
+      sectionScopeRef.current = projectId;
+      sectionHasDataRef.current = false;
       setSections([]);
+    }
+    setSectionLoadState({
+      status: "loading",
+      hasData: sameScope && sectionHasDataRef.current,
+      error: null,
+      scopeId: projectId,
+    });
+    try {
+      const nextSections = await listSections(projectId);
+      if (requestSequence !== sectionRequestSequence.current) return;
+      setSections(nextSections);
+      sectionHasDataRef.current = true;
+      setSectionLoadState({
+        status: "ready",
+        hasData: true,
+        error: null,
+        scopeId: projectId,
+      });
+    } catch (error) {
+      if (requestSequence !== sectionRequestSequence.current) return;
+      const message = dataLoadError(error);
+      setSectionLoadState({
+        status: "error",
+        hasData: sectionHasDataRef.current,
+        error: message,
+        scopeId: projectId,
+      });
+      recordDiagnostic(
+        "ui-data",
+        "Project sections could not be refreshed; last-known data was retained",
+        { error: message },
+        "warn",
+      );
     }
   }, []);
   useEffect(() => {
-    if (currentView === "project" && selectedProjectId) fetchSections(selectedProjectId);
-    else setSections([]);
+    if (currentView === "project" && selectedProjectId) {
+      void fetchSections(selectedProjectId);
+    } else {
+      sectionRequestSequence.current += 1;
+      sectionScopeRef.current = null;
+      sectionHasDataRef.current = true;
+      setSections([]);
+      setSectionLoadState({
+        status: "ready",
+        hasData: true,
+        error: null,
+        scopeId: null,
+      });
+    }
   }, [currentView, selectedProjectId, fetchSections]);
 
   const fetchCommentsAndActivity = useCallback(async (taskId: string) => {
+    const requestSequence = ++commentsActivityRequestSequence.current;
+    const sameScope = commentsActivityScopeRef.current === taskId;
+    if (!sameScope) {
+      commentsActivityScopeRef.current = taskId;
+      commentsActivityHasDataRef.current = false;
+      lastKnownCommentsRef.current = [];
+      lastKnownActivityRef.current = [];
+      setTaskComments([]);
+      setTaskActivity([]);
+    } else if (commentsActivityHasDataRef.current) {
+      // Closing the detail panel clears its render state. Restore the scoped
+      // last-known snapshot when the same task is reopened or refreshed.
+      setTaskComments(lastKnownCommentsRef.current);
+      setTaskActivity(lastKnownActivityRef.current);
+    }
+    setCommentsActivityLoadState({
+      status: "loading",
+      hasData: sameScope && commentsActivityHasDataRef.current,
+      error: null,
+      scopeId: taskId,
+    });
     try {
       const [comments, activity] = await Promise.all([
         listTaskComments(taskId),
         listTaskActivity(taskId),
       ]);
+      if (requestSequence !== commentsActivityRequestSequence.current) return;
       setTaskComments(comments);
       setTaskActivity(activity);
-    } catch {
-      setTaskComments([]);
-      setTaskActivity([]);
+      lastKnownCommentsRef.current = comments;
+      lastKnownActivityRef.current = activity;
+      commentsActivityHasDataRef.current = true;
+      setCommentsActivityLoadState({
+        status: "ready",
+        hasData: true,
+        error: null,
+        scopeId: taskId,
+      });
+    } catch (error) {
+      if (requestSequence !== commentsActivityRequestSequence.current) return;
+      const message = dataLoadError(error);
+      setCommentsActivityLoadState({
+        status: "error",
+        hasData: commentsActivityHasDataRef.current,
+        error: message,
+        scopeId: taskId,
+      });
+      recordDiagnostic(
+        "ui-data",
+        "Task comments or activity could not be refreshed; last-known data was retained",
+        { error: message },
+        "warn",
+      );
     }
   }, []);
 
@@ -392,16 +562,20 @@ export function useAppState(routing: {
 
     // Data
     projects,
+    projectLoadState,
     state,
     refreshTasks,
     createTask,
     availableTags,
+    tagLoadState,
     savedFilters,
     sections,
+    sectionLoadState,
     taskComments,
     setTaskComments,
     taskActivity,
     setTaskActivity,
+    commentsActivityLoadState,
     blockedTaskIds,
     visibleTasks,
 
@@ -451,6 +625,7 @@ export function useAppState(routing: {
 
     // Fetchers
     fetchProjects,
+    fetchTags,
     fetchSections,
     fetchCommentsAndActivity,
   };

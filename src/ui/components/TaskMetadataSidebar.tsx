@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { Task, UpdateTaskInput } from "../../core/types.js";
+import type { DataLoadState } from "../context/AppStateContext.js";
 import { useGeneralSettings } from "../context/SettingsContext.js";
 import { StatusSection } from "./task-metadata/StatusSection.js";
 import { DateFields } from "./task-metadata/DateFields.js";
@@ -21,6 +22,8 @@ interface TaskMetadataSidebarProps {
   onUpdate: (id: string, input: UpdateTaskInput) => void;
   onDelete: (id: string) => void;
   availableTags?: string[];
+  tagLoadState?: DataLoadState;
+  onRetryTags?: () => void;
 }
 
 export function TaskMetadataSidebar({
@@ -28,6 +31,8 @@ export function TaskMetadataSidebar({
   onUpdate,
   onDelete,
   availableTags = [],
+  tagLoadState,
+  onRetryTags,
 }: TaskMetadataSidebarProps) {
   const { settings } = useGeneralSettings();
 
@@ -91,6 +96,32 @@ export function TaskMetadataSidebar({
         </div>
 
         <div className="rounded-2xl border border-border/70 bg-surface/72 px-4 py-3 shadow-[0_8px_24px_-22px_rgba(0,0,0,0.4)]">
+          {tagLoadState?.status === "error" && (
+            <div
+              role="alert"
+              className="mb-2 rounded border border-error/30 bg-error/5 p-2 text-xs"
+            >
+              <p className="text-error">
+                {tagLoadState.hasData
+                  ? "Tag suggestions could not be refreshed; showing the last known tags."
+                  : "Tag suggestions could not be loaded."}
+              </p>
+              {onRetryTags && (
+                <button
+                  type="button"
+                  className="mt-1 rounded border border-border px-2 py-1 text-on-surface-secondary hover:bg-surface-secondary"
+                  onClick={onRetryTags}
+                >
+                  Retry tags
+                </button>
+              )}
+            </div>
+          )}
+          {tagLoadState?.status === "loading" && !tagLoadState.hasData && (
+            <p className="mb-2 text-xs text-on-surface-muted" role="status">
+              Loading tag suggestions...
+            </p>
+          )}
           <TagsSection task={task} onUpdate={onUpdate} availableTags={availableTags} />
         </div>
 

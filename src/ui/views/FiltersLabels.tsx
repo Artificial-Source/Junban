@@ -1,8 +1,9 @@
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { SlidersHorizontal, Tag, ChevronDown, ChevronRight, Plus, X, Filter } from "lucide-react";
 import { api } from "../api/index.js";
 import type { Task } from "../../core/types.js";
 import { createLogger } from "../../utils/logger.js";
+import { sanitizeUrlsInTextForLogging } from "../../utils/url-sanitizer.js";
 
 const log = createLogger("filters");
 
@@ -33,6 +34,13 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
   const [newFilterQuery, setNewFilterQuery] = useState("");
   const [showAddTag, setShowAddTag] = useState(false);
   const [newTagName, setNewTagName] = useState("");
+  const [tagLoadState, setTagLoadState] = useState<{
+    status: "loading" | "ready" | "error";
+    hasData: boolean;
+    error: string | null;
+  }>({ status: "loading", hasData: false, error: null });
+  const mountedRef = useRef(false);
+  const tagLoadSequenceRef = useRef(0);
 
   // Load saved filters from app settings
   useEffect(() => {
@@ -47,17 +55,41 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
     });
   }, []);
 
-  // Load tags
-  useEffect(() => {
-    api
-      .listTags()
-      .then(setTags)
-      .catch((err: unknown) =>
-        log.error("Failed to load tags", {
-          error: err instanceof Error ? err.message : String(err),
-        }),
+  const loadTags = useCallback(async () => {
+    const sequence = ++tagLoadSequenceRef.current;
+    setTagLoadState((current) => ({
+      status: "loading",
+      hasData: current.hasData,
+      error: null,
+    }));
+    try {
+      const nextTags = await api.listTags();
+      if (!mountedRef.current || sequence !== tagLoadSequenceRef.current) return;
+      setTags(nextTags);
+      setTagLoadState({ status: "ready", hasData: true, error: null });
+    } catch (error) {
+      if (!mountedRef.current || sequence !== tagLoadSequenceRef.current) return;
+      const message = sanitizeUrlsInTextForLogging(
+        error instanceof Error ? error.message : String(error),
       );
+      log.error("Failed to load tags", { error: message });
+      setTagLoadState((current) => ({
+        status: "error",
+        hasData: current.hasData,
+        error: message,
+      }));
+    }
   }, []);
+
+  // Load tags without replacing a previously successful list on failure.
+  useEffect(() => {
+    mountedRef.current = true;
+    void loadTags();
+    return () => {
+      mountedRef.current = false;
+      tagLoadSequenceRef.current += 1;
+    };
+  }, [loadTags]);
 
   const persistFilters = useCallback((filters: SavedFilter[]) => {
     setSavedFilters(filters);
@@ -216,7 +248,28 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
 
         {labelsExpanded && (
           <div className="ml-1">
-            {tags.length === 0 && !showAddTag && (
+            {tagLoadState.status === "loading" && !tagLoadState.hasData && (
+              <p className="text-sm text-on-surface-muted py-2 px-3" role="status">
+                Loading labels...
+              </p>
+            )}
+            {tagLoadState.status === "error" && (
+              <div className="mx-3 my-2 rounded border border-error/30 bg-error/5 p-2" role="alert">
+                <p className="text-sm text-error">
+                  {tagLoadState.hasData
+                    ? "Labels could not be refreshed. Showing the last known labels."
+                    : "Labels could not be loaded."}
+                </p>
+                <button
+                  type="button"
+                  className="mt-2 rounded border border-border px-2 py-1 text-xs text-on-surface-secondary hover:bg-surface-secondary"
+                  onClick={() => void loadTags()}
+                >
+                  Retry labels
+                </button>
+              </div>
+            )}
+            {tagLoadState.hasData && tags.length === 0 && !showAddTag && (
               <p className="text-sm text-on-surface-muted py-2 px-3">
                 No labels yet. Labels are created when you add tags to tasks.
               </p>

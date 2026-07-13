@@ -1,7 +1,12 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { api, type SettingDefinitionInfo } from "../../api/index.js";
+import { sanitizeUrlsInTextForLogging } from "../../../utils/url-sanitizer.js";
 
 // ── Plugin Settings ──────────────────────────────────
+
+type PluginSettingWriteState =
+  | { status: "pending"; value: unknown }
+  | { status: "error"; value: unknown; error: string };
 
 export function PluginSettings({
   pluginId,
@@ -11,29 +16,171 @@ export function PluginSettings({
   definitions: SettingDefinitionInfo[];
 }) {
   const [values, setValues] = useState<Record<string, unknown>>({});
-  const [loaded, setLoaded] = useState(false);
+  const [loadState, setLoadState] = useState<{
+    status: "loading" | "ready" | "error";
+    error: string | null;
+  }>({ status: "loading", error: null });
+  const [writeStates, setWriteStates] = useState<Record<string, PluginSettingWriteState>>({});
+  const mountedRef = useRef(false);
+  const currentPluginIdRef = useRef<string | null>(null);
+  const loadSequenceRef = useRef(0);
+  const writeSequenceRef = useRef(0);
+  const latestKeyWriteRef = useRef<Record<string, number>>({});
+  const writeTailsRef = useRef(new Map<string, Promise<void>>());
+  const writeStatesRef = useRef(writeStates);
+
+  const updateWriteStates = useCallback(
+    (
+      updater: (
+        current: Record<string, PluginSettingWriteState>,
+      ) => Record<string, PluginSettingWriteState>,
+    ) => {
+      setWriteStates((current) => {
+        const next = updater(current);
+        writeStatesRef.current = next;
+        return next;
+      });
+    },
+    [],
+  );
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      loadSequenceRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    currentPluginIdRef.current = pluginId;
+    return () => {
+      if (currentPluginIdRef.current === pluginId) currentPluginIdRef.current = null;
+    };
+  }, [pluginId]);
 
   const loadSettings = useCallback(async () => {
+    const loadSequence = ++loadSequenceRef.current;
+    setLoadState({ status: "loading", error: null });
     try {
       const data = await api.getPluginSettings(pluginId);
+      if (!mountedRef.current || loadSequence !== loadSequenceRef.current) return;
       setValues(data);
-      setLoaded(true);
-    } catch {
-      // Non-critical
+      setWriteStates({});
+      writeStatesRef.current = {};
+      setLoadState({ status: "ready", error: null });
+    } catch (error) {
+      if (!mountedRef.current || loadSequence !== loadSequenceRef.current) return;
+      const message = sanitizeUrlsInTextForLogging(
+        error instanceof Error ? error.message : "Plugin settings are temporarily unavailable",
+      );
+      setLoadState({ status: "error", error: message });
     }
   }, [pluginId]);
 
   useEffect(() => {
-    loadSettings();
+    setValues({});
+    setWriteStates({});
+    writeStatesRef.current = {};
+    void loadSettings();
   }, [loadSettings]);
 
-  const handleChange = async (key: string, value: unknown) => {
-    setValues((prev) => ({ ...prev, [key]: value }));
-    await api.updatePluginSetting(pluginId, key, value);
-  };
+  const writeSetting = useCallback(
+    (key: string, value: unknown) => {
+      const writeSequence = ++writeSequenceRef.current;
+      latestKeyWriteRef.current[key] = writeSequence;
+      updateWriteStates((current) => ({
+        ...current,
+        [key]: { status: "pending", value },
+      }));
 
-  if (!loaded) {
-    return <p className="text-xs text-on-surface-muted">Loading settings...</p>;
+      const queueKey = `${pluginId}:${key}`;
+      const prior = writeTailsRef.current.get(queueKey);
+      const persisted = prior
+        ? prior.then(() => api.updatePluginSetting(pluginId, key, value))
+        : api.updatePluginSetting(pluginId, key, value);
+      const settled = persisted.catch(() => undefined);
+      writeTailsRef.current.set(queueKey, settled);
+      void settled.finally(() => {
+        if (writeTailsRef.current.get(queueKey) === settled) {
+          writeTailsRef.current.delete(queueKey);
+        }
+      });
+
+      void persisted.then(
+        () => {
+          if (
+            !mountedRef.current ||
+            currentPluginIdRef.current !== pluginId ||
+            latestKeyWriteRef.current[key] !== writeSequence
+          )
+            return;
+          updateWriteStates((current) => {
+            const next = { ...current };
+            delete next[key];
+            return next;
+          });
+        },
+        (error: unknown) => {
+          if (
+            !mountedRef.current ||
+            currentPluginIdRef.current !== pluginId ||
+            latestKeyWriteRef.current[key] !== writeSequence
+          )
+            return;
+          const message = sanitizeUrlsInTextForLogging(
+            error instanceof Error ? error.message : "This setting could not be saved",
+          );
+          updateWriteStates((current) => ({
+            ...current,
+            [key]: { status: "error", value, error: message },
+          }));
+        },
+      );
+    },
+    [pluginId, updateWriteStates],
+  );
+
+  const handleChange = useCallback(
+    (key: string, value: unknown) => {
+      setValues((current) => ({ ...current, [key]: value }));
+      writeSetting(key, value);
+    },
+    [writeSetting],
+  );
+
+  const retryWrite = useCallback(
+    (key: string) => {
+      const failed = writeStatesRef.current[key];
+      if (!failed || failed.status !== "error") return;
+      writeSetting(key, failed.value);
+    },
+    [writeSetting],
+  );
+
+  if (loadState.status === "loading") {
+    return (
+      <p className="text-xs text-on-surface-muted" role="status">
+        Loading settings...
+      </p>
+    );
+  }
+
+  if (loadState.status === "error") {
+    return (
+      <div role="alert" className="rounded-md border border-error/30 bg-error/5 p-2 text-xs">
+        <p className="text-error">
+          Plugin settings could not be loaded.{loadState.error ? ` ${loadState.error}` : ""}
+        </p>
+        <button
+          type="button"
+          className="mt-2 rounded border border-border px-2 py-1 font-medium text-on-surface-secondary hover:bg-surface-secondary"
+          onClick={() => void loadSettings()}
+        >
+          Retry settings
+        </button>
+      </div>
+    );
   }
 
   return (
@@ -43,7 +190,9 @@ export function PluginSettings({
           key={def.id}
           definition={def}
           value={values[def.id] ?? def.default}
-          onChange={(v) => handleChange(def.id, v)}
+          writeState={writeStates[def.id]}
+          onChange={(value) => handleChange(def.id, value)}
+          onRetry={() => retryWrite(def.id)}
         />
       ))}
     </div>
@@ -53,11 +202,15 @@ export function PluginSettings({
 function SettingField({
   definition,
   value,
+  writeState,
   onChange,
+  onRetry,
 }: {
   definition: SettingDefinitionInfo;
   value: unknown;
+  writeState: PluginSettingWriteState | undefined;
   onChange: (value: unknown) => void;
+  onRetry: () => void;
 }) {
   return (
     <div>
@@ -70,24 +223,29 @@ function SettingField({
       {definition.type === "text" && (
         <input
           type="text"
+          aria-label={definition.name}
           value={String(value ?? "")}
           placeholder={definition.placeholder}
-          onChange={(e) => onChange(e.target.value)}
+          onChange={(event) => onChange(event.target.value)}
           className="w-full px-2 py-1 text-sm border border-border rounded bg-surface text-on-surface"
         />
       )}
       {definition.type === "number" && (
         <input
           type="number"
+          aria-label={definition.name}
           value={Number(value ?? 0)}
           min={definition.min}
           max={definition.max}
-          onChange={(e) => onChange(Number(e.target.value))}
+          onChange={(event) => onChange(Number(event.target.value))}
           className="w-24 px-2 py-1 text-sm border border-border rounded bg-surface text-on-surface"
         />
       )}
       {definition.type === "boolean" && (
         <button
+          type="button"
+          aria-label={definition.name}
+          aria-pressed={Boolean(value)}
           onClick={() => onChange(!value)}
           className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
             value ? "bg-accent" : "bg-surface-tertiary"
@@ -102,16 +260,36 @@ function SettingField({
       )}
       {definition.type === "select" && (
         <select
+          aria-label={definition.name}
           value={String(value ?? "")}
-          onChange={(e) => onChange(e.target.value)}
+          onChange={(event) => onChange(event.target.value)}
           className="px-2 py-1 text-sm border border-border rounded bg-surface text-on-surface"
         >
-          {definition.options?.map((opt) => (
-            <option key={opt} value={opt}>
-              {opt}
+          {definition.options?.map((option) => (
+            <option key={option} value={option}>
+              {option}
             </option>
           ))}
         </select>
+      )}
+      {writeState?.status === "pending" && (
+        <p className="mt-1 text-xs text-on-surface-muted" role="status">
+          Saving {definition.name}...
+        </p>
+      )}
+      {writeState?.status === "error" && (
+        <div className="mt-1 text-xs text-error" role="alert">
+          <p>
+            {definition.name} is not saved. Your draft is retained. {writeState.error}
+          </p>
+          <button
+            type="button"
+            className="mt-1 rounded border border-current px-2 py-1 font-medium hover:bg-error/10"
+            onClick={onRetry}
+          >
+            Retry {definition.name}
+          </button>
+        </div>
       )}
     </div>
   );

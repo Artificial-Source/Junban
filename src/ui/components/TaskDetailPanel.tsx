@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import type { Task, UpdateTaskInput, TaskComment, TaskActivity } from "../../core/types.js";
+import type { DataLoadState, ScopedDataLoadState } from "../context/AppStateContext.js";
 import * as taskApi from "../api/tasks.js";
 import { SubtaskSection } from "./SubtaskSection.js";
 import { TaskMetadataSidebar } from "./TaskMetadataSidebar.js";
@@ -29,8 +30,12 @@ interface TaskDetailPanelProps {
   hasNext?: boolean;
   projectName?: string;
   availableTags?: string[];
+  tagLoadState?: DataLoadState;
+  onRetryTags?: () => void;
   comments?: TaskComment[];
   activity?: TaskActivity[];
+  commentsActivityLoadState?: ScopedDataLoadState;
+  onRetryCommentsActivity?: () => void;
   onAddComment?: (taskId: string, content: string) => Promise<void>;
   onUpdateComment?: (commentId: string, content: string) => Promise<void>;
   onDeleteComment?: (commentId: string) => Promise<void>;
@@ -55,8 +60,12 @@ export function TaskDetailPanel({
   hasNext = false,
   projectName = "Inbox",
   availableTags = [],
+  tagLoadState,
+  onRetryTags,
   comments,
   activity,
+  commentsActivityLoadState,
+  onRetryCommentsActivity,
   onAddComment,
   onUpdateComment,
   onDeleteComment,
@@ -314,6 +323,8 @@ export function TaskDetailPanel({
                 setActiveTab={setActiveTab}
                 comments={comments}
                 activity={activity}
+                loadState={commentsActivityLoadState}
+                onRetryLoad={onRetryCommentsActivity}
                 newComment={newComment}
                 setNewComment={handleNewCommentChange}
                 editingCommentId={editingCommentId}
@@ -336,6 +347,8 @@ export function TaskDetailPanel({
             onUpdate={onUpdate}
             onDelete={onDelete}
             availableTags={availableTags}
+            tagLoadState={tagLoadState}
+            onRetryTags={onRetryTags}
           />
         </div>
       </div>

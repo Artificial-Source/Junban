@@ -79,6 +79,8 @@ Purpose:
 - layout selection for different project views
 - section-aware project organization
 
+Project and section hydration use explicit loading/error/last-known states. A failed project-list request is shown as **load failed** with retry and is never mislabeled **Project not found**; the missing state appears only after a successful project response. Failed section refreshes retain same-project section data, never reuse another project's sections, and do not flatten unknown section data into a genuine unsectioned task list.
+
 Related helpers live in `src/ui/views/project/`.
 
 ### Board
@@ -149,6 +151,8 @@ Purpose:
 Purpose:
 
 - saved filters and label/tag management
+
+Label loading distinguishes initial/loading/error from a successful empty list, retains known labels across refresh failure, and exposes **Retry labels** instead of claiming no labels exist.
 
 ### Filter View
 
@@ -232,10 +236,11 @@ Month navigation clamps to the last valid day in the target month when moving fr
 - `Essentials` keeps baseline task-app preferences like date/time and task defaults.
 - `Advanced` collects optional workflow tweaks like quick capture, sound, notifications, nudges, and feature toggles so first-run settings feel lighter. Its notification section preserves `notif_browser` as the system-channel preference, uses native permission status in Tauri and browser permission on the web, validates boolean/offset values, and labels each runtime honestly. It explains close-to-tray, sleep catch-up, full-exit, browser throttling, Windows installation, and toast/sound fallback semantics without exposing lease or retry policy as user configuration.
 - The surrounding tab labels are intentionally product-facing: `AI`, `Voice`, `Extensions`, `Templates`, `Data`, and `About`.
+- The `Extensions` tab consumes explicit plugin resource state. Initial failure is not rendered as an empty plugin catalog; refresh failure keeps last-known cards, shows an alert, and offers retry. Plugin mutation follow-up refresh failures remain visible and retryable.
 - First-run copy intentionally nudges users toward the `Minimal` preset, and `Templates` now sits later in the settings flow so it does not crowd the first-run essentials.
 - The `Data` tab includes storage information, browser/source-run Server Connection controls, required standalone-token guidance, shared-backend warnings, and import/export tools. Persisted client URLs can switch between local and remote. When `VITE_API_URL` controls a source client, the tab instead shows the effective environment-managed URL read-only, omits the misleading local selector, and explains that returning local requires removing the env setting and restarting Vite. Every Tauri runtime hides arbitrary Remote Server controls: production stays on local direct services, while Tauri dev is pinned to the isolated local Hono backend/profile.
 - The `About` tab includes app/version metadata, Tauri update controls, system info, and a saved Error Logs panel where users can copy captured frontend errors plus backend diagnostics (storage/migration/auth/API events), app version, runtime, a sanitized current URL, and user-agent details for support/debugging. URL userinfo, query parameters, and fragments are omitted so signed links and API-key query values are not copied into support reports. In Tauri the frontend error log is stored under app data; backend diagnostics are included from the shared diagnostics helper and browser/Tauri direct-services mode persists them in localStorage.
-- Updater check, install, and restart failures are recorded in the diagnostics log and displayed inline so packaged-app users can report the native updater error rather than a generic failure. Restart goes through the renderer-shell lifecycle and is acknowledged to Tauri only after direct-runtime mutations are quiesced, plugin transitions drain, unload cleanup runs once, and its final sql.js flush succeeds. A preparation/flush failure cancels restart, keeps irreversible resources open, and restores the coherent runtime before resuming writes. If a required plugin cannot reactivate, Junban remains quiesced, retains the snapshot for retry, and shows the persistent lifecycle alert rather than presenting a partially restored runtime as usable. Linux updates retain the installed package type: AppImage updates replace the writable image, while `.deb` and `.rpm` updates use their matching package installer and may request administrator approval.
+- Updater check, install, and restart failures are recorded in the diagnostics log and displayed with URL credentials/query/fragment values removed. Update checking stays disabled throughout installation/restart. Once installation succeeds, a restart failure enters `installed-awaiting-restart` and offers **Restart now**; it cannot race another check or execute the installer again. Restart goes through the renderer-shell lifecycle and is acknowledged to Tauri only after direct-runtime mutations are quiesced, plugin transitions drain, unload cleanup runs once, and its final sql.js flush succeeds. A preparation/flush failure cancels restart, keeps irreversible resources open, and restores the coherent runtime before resuming writes. If a required plugin cannot reactivate, Junban remains quiesced, retains the snapshot for retry, and shows the persistent lifecycle alert rather than presenting a partially restored runtime as usable. Linux updates retain the installed package type: AppImage updates replace the writable image, while `.deb` and `.rpm` updates use their matching package installer and may request administrator approval.
 
 It is responsible for:
 

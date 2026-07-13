@@ -1,3 +1,4 @@
+import { useId } from "react";
 import type { VoiceSettings } from "../../../../ui/context/VoiceContext.js";
 
 /** Maps a voice provider ID to the settings key holding its API key. */
@@ -31,6 +32,7 @@ export function ProviderApiKeyInput({
   settings: VoiceSettings;
   updateSettings: (patch: Partial<VoiceSettings>) => void;
 }) {
+  const inputId = useId();
   const info = PROVIDER_KEY_MAP[providerId];
   if (!info) return null;
 
@@ -38,11 +40,12 @@ export function ProviderApiKeyInput({
 
   return (
     <div>
-      <label className="block text-xs font-medium text-on-surface-secondary mb-1">
+      <label htmlFor={inputId} className="block text-xs font-medium text-on-surface-secondary mb-1">
         API Key
         {currentValue && <span className="font-normal text-success ml-2">Set</span>}
       </label>
       <input
+        id={inputId}
         type="password"
         value={currentValue}
         onChange={(e) => updateSettings({ [info.settingsKey]: e.target.value })}

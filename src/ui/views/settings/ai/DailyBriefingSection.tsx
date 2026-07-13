@@ -50,10 +50,14 @@ export function DailyBriefingSection() {
         </label>
 
         <div>
-          <label className="block text-xs font-medium text-on-surface-secondary mb-1">
+          <label
+            htmlFor="ai-default-energy"
+            className="block text-xs font-medium text-on-surface-secondary mb-1"
+          >
             Default energy level
           </label>
           <select
+            id="ai-default-energy"
             value={energy}
             onChange={(e) => handleEnergyChange(e.target.value)}
             className="px-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface"

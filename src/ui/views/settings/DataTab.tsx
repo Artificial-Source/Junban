@@ -147,7 +147,7 @@ function LocalDevBackendSection() {
         <div className="flex flex-wrap gap-3">
           <button
             onClick={handleSave}
-            className="px-4 py-2 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover"
+            className="rounded-lg bg-on-surface px-4 py-2 text-sm text-surface transition-opacity hover:opacity-90"
           >
             Save Token
           </button>
@@ -249,6 +249,7 @@ function ConfigurableRemoteServerSection() {
           </div>
         ) : (
           <SegmentedControl
+            label="Server mode"
             options={[
               { value: "local" as const, label: "Local only" },
               { value: "remote" as const, label: "Remote server" },
@@ -370,7 +371,7 @@ function ConfigurableRemoteServerSection() {
           )}
           <button
             onClick={handleSave}
-            className="px-4 py-2 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover"
+            className="rounded-lg bg-on-surface px-4 py-2 text-sm text-surface transition-opacity hover:opacity-90"
           >
             {environmentManaged ? "Save Token" : "Save Connection"}
           </button>
@@ -526,8 +527,11 @@ function DataSection() {
         <div className="flex items-center gap-2 mb-2">
           <h3 className="text-sm font-medium text-on-surface-secondary">Export</h3>
           <button
+            type="button"
             onClick={() => setShowFilters(!showFilters)}
-            className="flex items-center gap-1 text-xs text-accent hover:text-accent-hover"
+            aria-expanded={showFilters}
+            aria-controls="settings-export-filters"
+            className="flex items-center gap-1 rounded px-1 text-xs font-medium text-on-surface-secondary hover:bg-surface-tertiary hover:text-on-surface"
           >
             Filters
             {showFilters ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
@@ -535,10 +539,14 @@ function DataSection() {
         </div>
 
         {showFilters && (
-          <div className="mb-3 p-3 border border-border rounded-lg bg-surface-secondary space-y-3 max-w-md">
+          <div
+            id="settings-export-filters"
+            className="mb-3 p-3 border border-border rounded-lg bg-surface-secondary space-y-3 max-w-md"
+          >
             <div className="flex items-center justify-between gap-4">
               <span className="text-sm text-on-surface-secondary">Status</span>
               <SegmentedControl
+                label="Status"
                 options={[
                   { value: "all" as const, label: "All" },
                   { value: "pending" as const, label: "Pending" },
@@ -551,6 +559,7 @@ function DataSection() {
             <div className="flex items-center justify-between gap-4">
               <span className="text-sm text-on-surface-secondary">Project</span>
               <select
+                aria-label="Project"
                 value={projectFilter}
                 onChange={(e) => setProjectFilter(e.target.value)}
                 className="px-3 py-1.5 text-sm border border-border rounded-lg bg-surface text-on-surface"
@@ -651,7 +660,7 @@ function DataSection() {
             <div className="flex gap-2">
               <button
                 onClick={handleImport}
-                className="px-4 py-1.5 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover"
+                className="rounded-lg bg-on-surface px-4 py-1.5 text-sm text-surface transition-opacity hover:opacity-90"
               >
                 Import
               </button>
@@ -686,7 +695,7 @@ function DataSection() {
             )}
             <button
               onClick={handleImportReset}
-              className="mt-2 text-xs text-accent hover:text-accent-hover"
+              className="mt-2 text-xs font-medium text-on-surface-secondary underline hover:text-on-surface"
             >
               Import another file
             </button>

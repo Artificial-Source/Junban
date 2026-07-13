@@ -32,18 +32,21 @@ export function SoundSection() {
       <div className="space-y-4 max-w-md">
         <SettingRow label="Enable sound effects" description="Play sounds for task events">
           <Toggle
+            label="Enable sound effects"
             enabled={enabled}
             onToggle={() => updateSetting("sound_enabled", enabled ? "false" : "true")}
           />
         </SettingRow>
 
-        <div className={enabled ? "" : "opacity-50 pointer-events-none"}>
-          <SettingRow label="Volume" description={`${volume}%`}>
+        <div className={enabled ? "" : "opacity-50"}>
+          <SettingRow label="Volume" description={`${volume}%`} controlId="settings-sound-volume">
             <input
+              id="settings-sound-volume"
               type="range"
               min="0"
               max="100"
               value={volume}
+              disabled={!enabled}
               onChange={(e) => updateSetting("sound_volume", e.target.value)}
               className="w-32 accent-[var(--color-accent)]"
             />
@@ -53,11 +56,13 @@ export function SoundSection() {
         {SOUND_EVENTS.map(({ event, settingKey, label }) => (
           <div
             key={event}
-            className={`flex items-center justify-between gap-4 ${enabled ? "" : "opacity-50 pointer-events-none"}`}
+            className={`flex items-center justify-between gap-4 ${enabled ? "" : "opacity-50"}`}
           >
             <div className="flex items-center gap-3 min-w-0">
               <Toggle
+                label={label}
                 enabled={settings[settingKey] === "true"}
+                disabled={!enabled}
                 onToggle={() =>
                   updateSetting(settingKey, settings[settingKey] === "true" ? "false" : "true")
                 }
@@ -65,8 +70,11 @@ export function SoundSection() {
               <span className="text-sm text-on-surface">{label}</span>
             </div>
             <button
+              type="button"
               onClick={() => handlePreview(event)}
-              className="text-xs text-accent hover:text-accent-hover px-2 py-1 rounded transition-colors"
+              disabled={!enabled}
+              aria-label={`Preview ${label.toLowerCase()} sound`}
+              className="rounded px-2 py-1 text-xs font-medium text-on-surface-secondary transition-colors hover:bg-surface-tertiary hover:text-on-surface disabled:cursor-not-allowed disabled:opacity-50"
             >
               Preview
             </button>

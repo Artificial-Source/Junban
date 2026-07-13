@@ -76,11 +76,9 @@ describe("GeneralTab", () => {
     expect(screen.queryByText("Quick Capture")).toBeNull();
   });
 
-  it("renders week start dropdown", async () => {
+  it("renders a labeled week start dropdown", async () => {
     renderGeneralTab();
-    await waitFor(() => {
-      expect(screen.getByText("Week starts on")).toBeDefined();
-    });
+    expect(await screen.findByRole("combobox", { name: "Week starts on" })).toBeDefined();
   });
 
   it("renders date format dropdown with preview", async () => {
@@ -95,9 +93,10 @@ describe("GeneralTab", () => {
   it("renders time format segmented control", async () => {
     renderGeneralTab();
     await waitFor(() => {
-      expect(screen.getByText("12-hour")).toBeDefined();
+      expect(screen.getByRole("group", { name: "Time format" })).toBeDefined();
     });
-    expect(screen.getByText("24-hour")).toBeDefined();
+    expect(screen.getByRole("radio", { name: "12-hour" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "24-hour" })).not.toBeChecked();
   });
 
   it("time format control persists value", async () => {
@@ -130,10 +129,10 @@ describe("GeneralTab", () => {
     expect(settingsApiMocks.setAppSetting).toHaveBeenCalledWith("default_priority", "p2");
   });
 
-  it("renders a named, stateful confirm delete toggle", async () => {
+  it("renders a labeled, stateful confirm delete checkbox", async () => {
     renderGeneralTab();
-    const toggle = await screen.findByRole("button", { name: "Disable delete confirmation" });
-    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    const toggle = await screen.findByRole("checkbox", { name: "Confirm before deleting" });
+    expect(toggle).toBeChecked();
   });
 
   it("confirm delete toggle persists value", async () => {
@@ -141,7 +140,7 @@ describe("GeneralTab", () => {
     await waitFor(() => {
       expect(screen.getByText("Confirm before deleting")).toBeDefined();
     });
-    const toggle = screen.getByRole("button", { name: "Disable delete confirmation" });
+    const toggle = screen.getByRole("checkbox", { name: "Confirm before deleting" });
     fireEvent.click(toggle);
     expect(settingsApiMocks.setAppSetting).toHaveBeenCalledWith("confirm_delete", "false");
   });

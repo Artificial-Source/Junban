@@ -7,6 +7,7 @@ import { PROVIDER_HELP } from "./ai/ai-tab-constants.js";
 import { MemorySection } from "./ai/MemorySection.js";
 import { CustomInstructionsSection } from "./ai/CustomInstructionsSection.js";
 import { DailyBriefingSection } from "./ai/DailyBriefingSection.js";
+import { SegmentedControl } from "./components.js";
 
 export function AITab() {
   return (
@@ -181,10 +182,14 @@ function AITabContent() {
 
         <div className="space-y-4 max-w-md">
           <div>
-            <label className="block text-xs font-medium text-on-surface-secondary mb-1">
+            <label
+              htmlFor="ai-provider"
+              className="block text-xs font-medium text-on-surface-secondary mb-1"
+            >
               Provider
             </label>
             <select
+              id="ai-provider"
               value={provider}
               onChange={(e) => handleProviderChange(e.target.value)}
               className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface"
@@ -205,39 +210,24 @@ function AITabContent() {
                 <div>
                   {currentProvider?.supportsOAuth && (
                     <div className="mb-3">
-                      <label className="block text-xs font-medium text-on-surface-secondary mb-1">
-                        Authentication
-                      </label>
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setAuthType("api-key")}
-                          className={`px-3 py-1.5 text-xs rounded-lg border ${
-                            authType === "api-key"
-                              ? "bg-accent text-white border-accent"
-                              : "bg-surface text-on-surface-secondary border-border hover:border-on-surface-muted"
-                          }`}
-                        >
-                          API Key
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAuthType("oauth")}
-                          className={`px-3 py-1.5 text-xs rounded-lg border ${
-                            authType === "oauth"
-                              ? "bg-accent text-white border-accent"
-                              : "bg-surface text-on-surface-secondary border-border hover:border-on-surface-muted"
-                          }`}
-                        >
-                          OAuth Token
-                        </button>
-                      </div>
+                      <SegmentedControl
+                        label="Authentication"
+                        options={[
+                          { value: "api-key", label: "API Key" },
+                          { value: "oauth", label: "OAuth Token" },
+                        ]}
+                        value={authType}
+                        onChange={setAuthType}
+                      />
                     </div>
                   )}
 
                   {authType === "api-key" ? (
                     <>
-                      <label className="block text-xs font-medium text-on-surface-secondary mb-1">
+                      <label
+                        htmlFor="ai-api-key"
+                        className="block text-xs font-medium text-on-surface-secondary mb-1"
+                      >
                         API Key
                         {currentProvider?.optionalApiKey && !currentProvider?.needsApiKey && (
                           <span className="font-normal text-on-surface-muted ml-1">(optional)</span>
@@ -247,6 +237,7 @@ function AITabContent() {
                         )}
                       </label>
                       <input
+                        id="ai-api-key"
                         type="password"
                         value={apiKey}
                         onChange={(e) => setApiKey(e.target.value)}
@@ -267,13 +258,17 @@ function AITabContent() {
                     </>
                   ) : (
                     <>
-                      <label className="block text-xs font-medium text-on-surface-secondary mb-1">
+                      <label
+                        htmlFor="ai-oauth-token"
+                        className="block text-xs font-medium text-on-surface-secondary mb-1"
+                      >
                         OAuth Token
                         {config?.hasOAuthToken && (
                           <span className="font-normal text-success ml-2">Set</span>
                         )}
                       </label>
                       <input
+                        id="ai-oauth-token"
                         type="password"
                         value={oauthToken}
                         onChange={(e) => setOauthToken(e.target.value)}
@@ -303,7 +298,10 @@ function AITabContent() {
               )}
 
               <div>
-                <label className="block text-xs font-medium text-on-surface-secondary mb-1">
+                <label
+                  htmlFor="ai-model"
+                  className="block text-xs font-medium text-on-surface-secondary mb-1"
+                >
                   Model
                   {modelsLoading && (
                     <span className="font-normal text-on-surface-muted ml-2">Loading...</span>
@@ -312,6 +310,7 @@ function AITabContent() {
                 {showDropdown ? (
                   <>
                     <select
+                      id="ai-model"
                       value={model}
                       onChange={(e) => handleModelSelect(e.target.value)}
                       disabled={!!modelLoadingId}
@@ -333,6 +332,7 @@ function AITabContent() {
                 ) : (
                   <>
                     <input
+                      id="ai-model"
                       type="text"
                       value={model}
                       onChange={(e) => setModel(e.target.value)}
@@ -369,10 +369,14 @@ function AITabContent() {
 
               {currentProvider?.showBaseUrl && (
                 <div>
-                  <label className="block text-xs font-medium text-on-surface-secondary mb-1">
+                  <label
+                    htmlFor="ai-base-url"
+                    className="block text-xs font-medium text-on-surface-secondary mb-1"
+                  >
                     Base URL
                   </label>
                   <input
+                    id="ai-base-url"
                     type="text"
                     value={baseUrl}
                     onChange={(e) => setBaseUrl(e.target.value)}
@@ -383,6 +387,7 @@ function AITabContent() {
               )}
 
               <button
+                type="button"
                 onClick={handleSave}
                 className="px-4 py-2 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover"
               >

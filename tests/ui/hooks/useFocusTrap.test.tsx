@@ -26,6 +26,26 @@ function TabIndexHarness({ active }: { active: boolean }) {
   ) : null;
 }
 
+function NestedTrapHarness({ nested }: { nested: boolean }) {
+  const outerRef = useRef<HTMLDivElement | null>(null);
+  const innerRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(outerRef, true);
+  useFocusTrap(innerRef, nested);
+
+  return (
+    <div ref={outerRef} role="dialog" aria-modal="true" aria-label="Outer">
+      <button>Outer first</button>
+      <button>Outer last</button>
+      {nested && (
+        <div ref={innerRef} role="dialog" aria-modal="true" aria-label="Inner">
+          <button>Inner first</button>
+          <button>Inner last</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 describe("useFocusTrap", () => {
   it("focuses the autofocus target, cycles Tab, and restores previous focus", () => {
     const { rerender } = render(
@@ -74,5 +94,35 @@ describe("useFocusTrap", () => {
 
     fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
     expect(document.activeElement).toBe(first);
+  });
+
+  it("returns programmatically escaped focus to the correct trap edge", () => {
+    render(
+      <>
+        <button>Outside</button>
+        <TrapHarness active={true} />
+      </>,
+    );
+
+    const outside = screen.getByRole("button", { name: "Outside" });
+    outside.focus();
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "First" }));
+
+    outside.focus();
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Last" }));
+  });
+
+  it("defers containment to a nested modal trap", () => {
+    const { rerender } = render(<NestedTrapHarness nested={false} />);
+    rerender(<NestedTrapHarness nested />);
+
+    const innerFirst = screen.getByRole("button", { name: "Inner first" });
+    const innerLast = screen.getByRole("button", { name: "Inner last" });
+    innerLast.focus();
+    fireEvent.keyDown(document, { key: "Tab" });
+
+    expect(document.activeElement).toBe(innerFirst);
   });
 });

@@ -30,6 +30,7 @@ export function DateTimeSection() {
       <div className="space-y-4 max-w-md">
         <SettingRow label="Week starts on">
           <SettingSelect
+            label="Week starts on"
             value={settings.week_start}
             onChange={(v) => updateSetting("week_start", v)}
             options={[
@@ -42,6 +43,7 @@ export function DateTimeSection() {
 
         <SettingRow label="Date format" description={dateFormatPreview(settings.date_format, now)}>
           <SettingSelect
+            label="Date format"
             value={settings.date_format}
             onChange={(v) => updateSetting("date_format", v)}
             options={[
@@ -56,8 +58,10 @@ export function DateTimeSection() {
         <SettingRow
           label="Time format"
           description={settings.time_format === "12h" ? "e.g. 2:30 PM" : "e.g. 14:30"}
+          group
         >
           <SegmentedControl
+            label="Time format"
             options={[
               { value: "12h" as const, label: "12-hour" },
               { value: "24h" as const, label: "24-hour" },
@@ -70,8 +74,10 @@ export function DateTimeSection() {
         <SettingRow
           label="Default calendar view"
           description="Initial view mode when opening the calendar"
+          group
         >
           <SegmentedControl
+            label="Default calendar view"
             options={[
               { value: "day" as const, label: "Day" },
               { value: "week" as const, label: "Week" },

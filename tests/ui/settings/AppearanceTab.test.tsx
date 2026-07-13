@@ -62,8 +62,11 @@ describe("AppearanceTab", () => {
       // "System" appears in both theme and font family controls
       expect(screen.getAllByText("System").length).toBeGreaterThanOrEqual(1);
     });
-    expect(screen.getByText("Light")).toBeDefined();
-    expect(screen.getByText("Dark")).toBeDefined();
+    const colorScheme = screen.getByRole("group", { name: "Color scheme" });
+    expect(colorScheme).toBeDefined();
+    expect(colorScheme.querySelector('input[value="system"]')).toBeChecked();
+    expect(screen.getByRole("radio", { name: "Light" })).not.toBeChecked();
+    expect(screen.getByRole("radio", { name: "Dark" })).not.toBeChecked();
   });
 
   it("theme control calls themeManager.setTheme", async () => {
@@ -142,9 +145,7 @@ describe("AppearanceTab", () => {
     await waitFor(() => {
       expect(screen.getByText("Reduce animations")).toBeDefined();
     });
-    const label = screen.getByText("Reduce animations");
-    const row = label.closest(".flex")!;
-    const toggle = row.querySelector("button")!;
+    const toggle = screen.getByRole("checkbox", { name: "Reduce animations" });
     fireEvent.click(toggle);
     expect(settingsApiMocks.setAppSetting).toHaveBeenCalledWith("reduce_animations", "true");
   });

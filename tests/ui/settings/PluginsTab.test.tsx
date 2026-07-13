@@ -121,10 +121,14 @@ vi.mock("../../../src/ui/context/SettingsContext.js", () => ({
 }));
 
 vi.mock("../../../src/ui/views/settings/components.js", () => ({
-  Toggle: ({ enabled, onToggle }: any) => (
-    <button data-testid="toggle-component" onClick={onToggle}>
-      {enabled ? "on" : "off"}
-    </button>
+  Toggle: ({ enabled, onToggle, label }: any) => (
+    <input
+      data-testid="toggle-component"
+      type="checkbox"
+      aria-label={label}
+      checked={enabled}
+      onChange={onToggle}
+    />
   ),
 }));
 
@@ -141,10 +145,11 @@ describe("PluginsTab", () => {
     expect(screen.getByText("Pomodoro Timer")).toBeDefined();
   });
 
-  it("renders community plugins section", () => {
+  it("renders community plugins with a named checked-state control", () => {
     render(<PluginsTab />);
     expect(screen.getByText("Community Plugins")).toBeDefined();
     expect(screen.getByText("Community Plugin")).toBeDefined();
+    expect(screen.getByRole("checkbox", { name: "Community plugins" })).not.toBeChecked();
   });
 
   it("renders search input", () => {

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 vi.mock("lucide-react", () => ({
   BarChart3: (props: any) => <svg data-testid="bar-chart-icon" {...props} />,
@@ -9,6 +9,7 @@ vi.mock("lucide-react", () => ({
   Compass: (props: any) => <svg data-testid="compass-icon" {...props} />,
   Download: (props: any) => <svg data-testid="download-icon" {...props} />,
   Lightbulb: (props: any) => <svg data-testid="lightbulb-icon" {...props} />,
+  Lock: (props: any) => <svg data-testid="lock-icon" {...props} />,
   List: (props: any) => <svg data-testid="list-icon" {...props} />,
   Trash2: (props: any) => <svg data-testid="trash-icon" {...props} />,
   Loader2: (props: any) => <svg data-testid="loader-icon" {...props} />,
@@ -92,24 +93,21 @@ describe("PluginCard — settings mode", () => {
     expect(screen.getByText("Inactive")).toBeDefined();
   });
 
-  it("renders toggle switch for built-in plugin", () => {
-    const onToggle = vi.fn();
+  it("renders a named, checked toggle for a built-in plugin", () => {
     render(
       <PluginCard
         mode="settings"
         plugin={settingsPlugin}
         expanded={false}
         onToggleExpand={vi.fn()}
-        onToggle={onToggle}
+        onToggle={vi.fn()}
       />,
     );
-    // Find the toggle button (a rounded-full button)
-    const buttons = screen.getAllByRole("button");
-    const toggleBtn = buttons.find((b) => b.className.includes("rounded-full"));
-    expect(toggleBtn).toBeDefined();
+
+    expect(screen.getByRole("checkbox", { name: "Pomodoro Timer" })).toBeChecked();
   });
 
-  it("calls onToggle when toggle is clicked", () => {
+  it("calls onToggle when the native checkbox is activated", () => {
     const onToggle = vi.fn();
     render(
       <PluginCard
@@ -120,12 +118,9 @@ describe("PluginCard — settings mode", () => {
         onToggle={onToggle}
       />,
     );
-    const buttons = screen.getAllByRole("button");
-    const toggleBtn = buttons.find((b) => b.className.includes("rounded-full"));
-    if (toggleBtn) {
-      fireEvent.click(toggleBtn);
-      expect(onToggle).toHaveBeenCalled();
-    }
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Pomodoro Timer" }));
+    expect(onToggle).toHaveBeenCalled();
   });
 
   it("renders version info", () => {
@@ -150,13 +145,60 @@ describe("PluginCard — settings mode", () => {
         onToggleExpand={onToggleExpand}
       />,
     );
-    // Find the expand button (chevron button)
-    const expandBtn = screen
-      .getAllByRole("button")
-      .find((b) => b.querySelector("[data-testid='chevron-down']"));
-    if (expandBtn) {
-      fireEvent.click(expandBtn);
-      expect(onToggleExpand).toHaveBeenCalled();
-    }
+    const expandBtn = screen.getByRole("button", { name: "Expand Pomodoro Timer" });
+    expect(expandBtn).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(expandBtn);
+    expect(onToggleExpand).toHaveBeenCalled();
+  });
+
+  it("uses native labels and checked state for plugin-defined controls", async () => {
+    const pluginWithSettings = {
+      ...settingsPlugin,
+      settings: [
+        { id: "enabled", name: "Automatic sessions", type: "boolean", default: true },
+        {
+          id: "duration",
+          name: "Session duration",
+          type: "number",
+          default: 25,
+          min: 5,
+          max: 120,
+        },
+      ],
+    } as PluginInfo;
+
+    render(
+      <PluginCard mode="settings" plugin={pluginWithSettings} expanded onToggleExpand={vi.fn()} />,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole("checkbox", { name: "Automatic sessions" })).toBeChecked(),
+    );
+    expect(screen.getByRole("spinbutton", { name: "Session duration" })).toHaveValue(25);
+  });
+
+  it("actually disables restricted community plugin controls", async () => {
+    const communityPlugin = {
+      ...settingsPlugin,
+      id: "community-timer",
+      name: "Community Timer",
+      builtin: false,
+      settings: [{ id: "enabled", name: "Automatic sessions", type: "boolean", default: true }],
+    } as PluginInfo;
+
+    render(
+      <PluginCard
+        mode="settings"
+        plugin={communityPlugin}
+        expanded
+        isRestricted
+        onToggleExpand={vi.fn()}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole("checkbox", { name: "Automatic sessions" })).toBeDisabled(),
+    );
+    expect(screen.getByRole("button", { name: "Collapse Community Timer" })).toBeDisabled();
   });
 });

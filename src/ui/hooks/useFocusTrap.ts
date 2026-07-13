@@ -30,22 +30,33 @@ export function useFocusTrap(
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Tab") return;
 
+      // A nested modal owns focus while it is present. Its own trap handles
+      // both normal cycling and any programmatic escape without the parent
+      // trap moving focus back into the underlying dialog.
+      if (container.querySelector('[role="dialog"][aria-modal="true"]')) return;
+
       const focusable = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
       if (focusable.length === 0) return;
 
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
+      const activeElement = document.activeElement;
 
-      if (e.shiftKey) {
-        if (document.activeElement === first) {
-          e.preventDefault();
-          last.focus();
-        }
-      } else {
-        if (document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
-        }
+      // If focus was moved outside the modal programmatically, the next Tab
+      // returns it to the appropriate edge rather than allowing focus to stay
+      // in the inert background.
+      if (!(activeElement instanceof Node) || !container.contains(activeElement)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+        return;
+      }
+
+      if (e.shiftKey && activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && activeElement === last) {
+        e.preventDefault();
+        first.focus();
       }
     };
 

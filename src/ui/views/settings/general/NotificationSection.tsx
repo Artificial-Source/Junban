@@ -128,7 +128,7 @@ export function NotificationSection() {
             enabled={browserEnabled}
             onToggle={() => void handleSystemToggle()}
             disabled={!browserEnabled && unavailable}
-            label={`${browserEnabled ? "Disable" : "Enable"} ${systemName.toLowerCase()}`}
+            label={systemName}
           />
         </div>
         <p className="text-xs text-on-surface-muted">
@@ -160,7 +160,7 @@ export function NotificationSection() {
           <Toggle
             enabled={toastEnabled}
             onToggle={() => updateSetting("notif_toast", toastEnabled ? "false" : "true")}
-            label={`${toastEnabled ? "Disable" : "Enable"} in-app toast notifications`}
+            label="In-app toast notifications"
           />
         </div>
 

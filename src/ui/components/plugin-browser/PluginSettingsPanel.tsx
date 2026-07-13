@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useId } from "react";
 import { api, type SettingDefinitionInfo } from "../../api/index.js";
 
 // ── Plugin Settings ──────────────────────────────────
@@ -6,9 +6,11 @@ import { api, type SettingDefinitionInfo } from "../../api/index.js";
 export function PluginSettings({
   pluginId,
   definitions,
+  disabled = false,
 }: {
   pluginId: string;
   definitions: SettingDefinitionInfo[];
+  disabled?: boolean;
 }) {
   const [values, setValues] = useState<Record<string, unknown>>({});
   const [loaded, setLoaded] = useState(false);
@@ -43,6 +45,7 @@ export function PluginSettings({
           key={def.id}
           definition={def}
           value={values[def.id] ?? def.default}
+          disabled={disabled}
           onChange={(v) => handleChange(def.id, v)}
         />
       ))}
@@ -54,14 +57,18 @@ function SettingField({
   definition,
   value,
   onChange,
+  disabled,
 }: {
   definition: SettingDefinitionInfo;
   value: unknown;
   onChange: (value: unknown) => void;
+  disabled: boolean;
 }) {
+  const inputId = useId();
+
   return (
     <div>
-      <label className="block text-xs font-medium text-on-surface-secondary mb-1">
+      <label htmlFor={inputId} className="block text-xs font-medium text-on-surface-secondary mb-1">
         {definition.name}
         {definition.description && (
           <span className="font-normal text-on-surface-muted ml-1">— {definition.description}</span>
@@ -69,8 +76,10 @@ function SettingField({
       </label>
       {definition.type === "text" && (
         <input
+          id={inputId}
           type="text"
           value={String(value ?? "")}
+          disabled={disabled}
           placeholder={definition.placeholder}
           onChange={(e) => onChange(e.target.value)}
           className="w-full px-2 py-1 text-sm border border-border rounded bg-surface text-on-surface"
@@ -78,8 +87,10 @@ function SettingField({
       )}
       {definition.type === "number" && (
         <input
+          id={inputId}
           type="number"
           value={Number(value ?? 0)}
+          disabled={disabled}
           min={definition.min}
           max={definition.max}
           onChange={(e) => onChange(Number(e.target.value))}
@@ -87,22 +98,33 @@ function SettingField({
         />
       )}
       {definition.type === "boolean" && (
-        <button
-          onClick={() => onChange(!value)}
-          className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
+        <label
+          htmlFor={inputId}
+          className={`relative inline-flex h-5 w-9 cursor-pointer items-center rounded-full transition-colors focus-within:ring-2 focus-within:ring-accent focus-within:ring-offset-2 ${
             value ? "bg-accent" : "bg-surface-tertiary"
           }`}
         >
+          <input
+            id={inputId}
+            type="checkbox"
+            checked={Boolean(value)}
+            disabled={disabled}
+            onChange={(event) => onChange(event.target.checked)}
+            className="peer sr-only"
+          />
           <span
+            aria-hidden="true"
             className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
               value ? "translate-x-4.5" : "translate-x-0.5"
             }`}
           />
-        </button>
+        </label>
       )}
       {definition.type === "select" && (
         <select
+          id={inputId}
           value={String(value ?? "")}
+          disabled={disabled}
           onChange={(e) => onChange(e.target.value)}
           className="px-2 py-1 text-sm border border-border rounded bg-surface text-on-surface"
         >

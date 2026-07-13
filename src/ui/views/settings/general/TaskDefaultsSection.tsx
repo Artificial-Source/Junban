@@ -13,6 +13,7 @@ export function TaskDefaultsSection() {
           description="Applied when creating tasks without an explicit priority"
         >
           <SettingSelect
+            label="Default priority"
             value={settings.default_priority}
             onChange={(v) => updateSetting("default_priority", v)}
             options={[
@@ -31,7 +32,7 @@ export function TaskDefaultsSection() {
         >
           <Toggle
             enabled={settings.confirm_delete === "true"}
-            label={`${settings.confirm_delete === "true" ? "Disable" : "Enable"} delete confirmation`}
+            label="Confirm before deleting"
             onToggle={() =>
               updateSetting("confirm_delete", settings.confirm_delete === "true" ? "false" : "true")
             }
@@ -40,6 +41,7 @@ export function TaskDefaultsSection() {
 
         <SettingRow label="Start screen" description="Default view when opening the app">
           <SettingSelect
+            label="Start screen"
             value={settings.start_view}
             onChange={(v) => updateSetting("start_view", v)}
             options={[
@@ -55,6 +57,7 @@ export function TaskDefaultsSection() {
           description="Target work hours per day (shown in Today view)"
         >
           <SettingSelect
+            label="Daily capacity"
             value={settings.daily_capacity_minutes}
             onChange={(v) => updateSetting("daily_capacity_minutes", v)}
             options={[

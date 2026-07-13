@@ -49,18 +49,6 @@ vi.mock("../../../src/core/import.js", () => ({
   }),
 }));
 
-vi.mock("../../../src/ui/views/settings/components.js", () => ({
-  SegmentedControl: ({ options, value: _value, onChange }: any) => (
-    <div data-testid="segmented-control">
-      {options.map((opt: any) => (
-        <button key={opt.value} onClick={() => onChange(opt.value)}>
-          {opt.label}
-        </button>
-      ))}
-    </div>
-  ),
-}));
-
 import { DataTab } from "../../../src/ui/views/settings/DataTab.js";
 
 describe("DataTab", () => {
@@ -96,6 +84,19 @@ describe("DataTab", () => {
     });
     expect(screen.getByText("Export CSV")).toBeDefined();
     expect(screen.getByText("Export Markdown")).toBeDefined();
+  });
+
+  it("labels server mode and export filter controls with native state", async () => {
+    const user = userEvent.setup();
+    render(<DataTab />);
+
+    expect(screen.getByRole("group", { name: "Server mode" })).toBeDefined();
+    expect(screen.getByRole("radio", { name: "Local only" })).toBeChecked();
+
+    await user.click(screen.getByRole("button", { name: "Filters" }));
+    expect(screen.getByRole("group", { name: "Status" })).toBeDefined();
+    expect(screen.getByRole("radio", { name: "All" })).toBeChecked();
+    expect(screen.getByRole("combobox", { name: "Project" })).toBeDefined();
   });
 
   it("hides arbitrary Remote Server configuration in every desktop runtime", async () => {

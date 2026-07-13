@@ -38,7 +38,7 @@ export function ErrorLogPanel() {
           <button
             type="button"
             onClick={() => void handleCopy()}
-            className="px-3 py-1.5 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover transition-colors"
+            className="rounded-lg bg-on-surface px-3 py-1.5 text-sm text-surface transition-opacity hover:opacity-90"
           >
             {copyStatus === "copied" ? "Copied" : "Copy Logs"}
           </button>

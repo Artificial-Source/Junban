@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { ChevronDown, ChevronUp, Lock, Shield } from "lucide-react";
 import type { PluginInfo } from "../../api/index.js";
 import { GradientBanner } from "./gradient-utils.js";
@@ -30,6 +31,8 @@ export function SettingsPluginCard({
   onRevoke,
   isRestricted,
 }: SettingsCardProps) {
+  const detailsId = useId();
+  const toggleId = useId();
   const isBuiltin = plugin.builtin;
   const isPending = !plugin.enabled && plugin.permissions.length > 0 && !isBuiltin;
 
@@ -44,7 +47,7 @@ export function SettingsPluginCard({
             <div className="flex items-center gap-2 flex-wrap">
               <h3 className="font-semibold text-sm text-on-surface truncate">{plugin.name}</h3>
               {isBuiltin && (
-                <span className="text-xs px-1.5 py-0.5 rounded bg-accent/10 text-accent shrink-0">
+                <span className="shrink-0 rounded bg-surface-tertiary px-1.5 py-0.5 text-xs text-on-surface-secondary">
                   Built-in
                 </span>
               )}
@@ -69,22 +72,28 @@ export function SettingsPluginCard({
 
           {/* Action: toggle switch for built-in, or nothing for community (actions in expanded) */}
           {isBuiltin && onToggle && (
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                onToggle();
-              }}
-              disabled={toggling}
-              className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors shrink-0 ml-2 ${
+            <label
+              htmlFor={toggleId}
+              className={`relative ml-2 inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-within:ring-2 focus-within:ring-accent focus-within:ring-offset-2 ${
                 plugin.enabled ? "bg-accent" : "bg-surface-tertiary"
-              } ${toggling ? "opacity-50" : ""}`}
+              } ${toggling ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}
             >
+              <span className="sr-only">{plugin.name}</span>
+              <input
+                id={toggleId}
+                type="checkbox"
+                checked={plugin.enabled}
+                disabled={toggling}
+                onChange={onToggle}
+                className="peer sr-only"
+              />
               <span
+                aria-hidden="true"
                 className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
                   plugin.enabled ? "translate-x-4.5" : "translate-x-0.5"
                 }`}
               />
-            </button>
+            </label>
           )}
         </div>
 
@@ -95,8 +104,13 @@ export function SettingsPluginCard({
         <div className="flex items-center justify-between mt-3">
           <span className="text-xs text-on-surface-muted">v{plugin.version}</span>
           <button
+            type="button"
             onClick={onToggleExpand}
-            className="text-on-surface-muted hover:text-on-surface p-1 transition-colors"
+            disabled={isRestricted}
+            aria-expanded={expanded}
+            aria-controls={detailsId}
+            aria-label={`${expanded ? "Collapse" : "Expand"} ${plugin.name}`}
+            className="text-on-surface-muted hover:text-on-surface p-1 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
           >
             {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
           </button>
@@ -105,7 +119,7 @@ export function SettingsPluginCard({
 
       {/* Expanded detail section */}
       {expanded && (
-        <div className="px-4 pb-4 pt-0 border-t border-border space-y-3">
+        <div id={detailsId} className="px-4 pb-4 pt-0 border-t border-border space-y-3">
           <div className="pt-3">
             {/* Permissions */}
             {plugin.permissions.length > 0 && (
@@ -138,6 +152,7 @@ export function SettingsPluginCard({
             {/* Approval / Revoke buttons for community plugins */}
             {isPending && !isRestricted && onRequestApproval && (
               <button
+                type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   onRequestApproval();
@@ -150,11 +165,13 @@ export function SettingsPluginCard({
 
             {!isBuiltin && plugin.enabled && plugin.permissions.length > 0 && onRevoke && (
               <button
+                type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   onRevoke();
                 }}
-                className="mt-2 px-3 py-1 text-xs text-error border border-error/30 rounded hover:bg-error/10"
+                disabled={isRestricted}
+                className="mt-2 px-3 py-1 text-xs text-error border border-error/30 rounded hover:bg-error/10 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Revoke Permissions
               </button>
@@ -164,7 +181,11 @@ export function SettingsPluginCard({
             {plugin.enabled && plugin.settings.length > 0 ? (
               <div className="mt-3">
                 <p className="text-xs font-medium text-on-surface-secondary mb-2">Settings</p>
-                <PluginSettings pluginId={plugin.id} definitions={plugin.settings} />
+                <PluginSettings
+                  pluginId={plugin.id}
+                  definitions={plugin.settings}
+                  disabled={isRestricted}
+                />
               </div>
             ) : plugin.settings.length === 0 ? (
               <p className="text-xs text-on-surface-muted mt-2">No configurable settings.</p>

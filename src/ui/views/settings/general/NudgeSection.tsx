@@ -55,6 +55,7 @@ export function NudgeSection() {
           description="Proactive alerts based on your task data (no AI needed)"
         >
           <Toggle
+            label="Enable smart nudges"
             enabled={enabled}
             onToggle={() => updateSetting("nudge_enabled", enabled ? "false" : "true")}
           />
@@ -63,11 +64,13 @@ export function NudgeSection() {
         {NUDGE_TYPES.map(({ settingKey, label, description }) => (
           <div
             key={settingKey}
-            className={`flex items-center justify-between gap-4 ${enabled ? "" : "opacity-50 pointer-events-none"}`}
+            className={`flex items-center justify-between gap-4 ${enabled ? "" : "opacity-50"}`}
           >
             <div className="flex items-center gap-3 min-w-0">
               <Toggle
+                label={label}
                 enabled={settings[settingKey] === "true"}
+                disabled={!enabled}
                 onToggle={() =>
                   updateSetting(settingKey, settings[settingKey] === "true" ? "false" : "true")
                 }

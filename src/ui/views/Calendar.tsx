@@ -80,6 +80,7 @@ export function Calendar({
         </div>
         <div className="flex items-center gap-2">
           <SegmentedControl
+            label="Calendar view"
             options={[
               { value: "day" as CalendarMode, label: "Day" },
               { value: "week" as CalendarMode, label: "Week" },

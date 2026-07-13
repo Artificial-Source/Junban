@@ -52,10 +52,14 @@ function VoiceTabContent() {
           <legend className="text-sm font-semibold text-on-surface mb-2">Speech-to-Text</legend>
 
           <div>
-            <label className="block text-xs font-medium text-on-surface-secondary mb-1">
+            <label
+              htmlFor="voice-stt-provider"
+              className="block text-xs font-medium text-on-surface-secondary mb-1"
+            >
               STT Provider
             </label>
             <select
+              id="voice-stt-provider"
               value={settings.sttProviderId}
               onChange={(e) => updateSettings({ sttProviderId: e.target.value })}
               className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface"
@@ -85,10 +89,14 @@ function VoiceTabContent() {
           <legend className="text-sm font-semibold text-on-surface mb-2">Text-to-Speech</legend>
 
           <div>
-            <label className="block text-xs font-medium text-on-surface-secondary mb-1">
+            <label
+              htmlFor="voice-tts-provider"
+              className="block text-xs font-medium text-on-surface-secondary mb-1"
+            >
               TTS Provider
             </label>
             <select
+              id="voice-tts-provider"
               value={settings.ttsProviderId}
               onChange={(e) => updateSettings({ ttsProviderId: e.target.value })}
               className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface"
@@ -111,10 +119,14 @@ function VoiceTabContent() {
 
           {ttsModels.length > 0 && (
             <div>
-              <label className="block text-xs font-medium text-on-surface-secondary mb-1">
+              <label
+                htmlFor="voice-tts-model"
+                className="block text-xs font-medium text-on-surface-secondary mb-1"
+              >
                 Model
               </label>
               <select
+                id="voice-tts-model"
                 value={settings.ttsModel}
                 onChange={(e) => updateSettings({ ttsModel: e.target.value })}
                 className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface"
@@ -130,11 +142,15 @@ function VoiceTabContent() {
 
           {ttsVoices.length > 0 && (
             <div>
-              <label className="block text-xs font-medium text-on-surface-secondary mb-1">
+              <label
+                htmlFor="voice-tts-voice"
+                className="block text-xs font-medium text-on-surface-secondary mb-1"
+              >
                 Voice
               </label>
               <div className="flex items-center gap-2">
                 <select
+                  id="voice-tts-voice"
                   value={settings.ttsVoice}
                   onChange={(e) => updateSettings({ ttsVoice: e.target.value })}
                   className="flex-1 px-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface"
@@ -225,10 +241,14 @@ function VoiceTabContent() {
           </label>
           {settings.smartEndpoint && (
             <div>
-              <label className="block text-xs font-medium text-on-surface-secondary mb-1">
+              <label
+                htmlFor="voice-grace-period"
+                className="block text-xs font-medium text-on-surface-secondary mb-1"
+              >
                 Grace period: {(settings.gracePeriodMs / 1000).toFixed(1)}s
               </label>
               <input
+                id="voice-grace-period"
                 type="range"
                 min={500}
                 max={3000}

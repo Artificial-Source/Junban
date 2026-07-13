@@ -75,7 +75,7 @@ describe("AITab", () => {
     await waitFor(() => {
       expect(screen.getByText("Provider")).toBeDefined();
     });
-    const select = getProviderSelect();
+    const select = screen.getByRole("combobox", { name: "Provider" });
     expect(select).toBeDefined();
     expect(screen.getByText("None (disabled)")).toBeDefined();
   });
@@ -96,7 +96,7 @@ describe("AITab", () => {
     const select = getProviderSelect();
     fireEvent.change(select, { target: { value: "openai" } });
     await waitFor(() => {
-      expect(screen.getByText("API Key")).toBeDefined();
+      expect(screen.getByLabelText("API Key")).toBeDefined();
     });
   });
 
@@ -108,7 +108,7 @@ describe("AITab", () => {
     const select = getProviderSelect();
     fireEvent.change(select, { target: { value: "openai" } });
     await waitFor(() => {
-      expect(screen.getByText("Model")).toBeDefined();
+      expect(screen.getByRole("textbox", { name: "Model" })).toBeDefined();
     });
   });
 

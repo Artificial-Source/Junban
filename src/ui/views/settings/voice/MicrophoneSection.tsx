@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useId } from "react";
 import { Mic, RefreshCw, AlertCircle, CheckCircle2 } from "lucide-react";
 import {
   enumerateMicrophones,
@@ -14,6 +14,7 @@ export function MicrophoneSection({
   selectedId: string;
   onSelect: (patch: Partial<VoiceSettings>) => void;
 }) {
+  const microphoneSelectId = useId();
   const [microphones, setMicrophones] = useState<MicrophoneInfo[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -146,7 +147,7 @@ export function MicrophoneSection({
               <button
                 type="button"
                 onClick={handleRequestPermission}
-                className="flex items-center gap-2 px-3 py-1.5 text-xs bg-accent text-white rounded-lg hover:bg-accent-hover transition-colors"
+                className="flex items-center gap-2 rounded-lg bg-on-surface px-3 py-1.5 text-xs text-surface transition-opacity hover:opacity-90"
               >
                 <Mic size={14} />
                 Try again
@@ -160,7 +161,7 @@ export function MicrophoneSection({
               <button
                 type="button"
                 onClick={handleRequestPermission}
-                className="flex items-center gap-2 px-3 py-2 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover transition-colors"
+                className="flex items-center gap-2 rounded-lg bg-on-surface px-3 py-2 text-sm text-surface transition-opacity hover:opacity-90"
               >
                 <Mic size={14} />
                 Allow microphone access
@@ -195,7 +196,7 @@ export function MicrophoneSection({
           <button
             type="button"
             onClick={refreshMicrophones}
-            className="px-3 py-1.5 text-xs bg-accent text-white rounded-lg hover:bg-accent-hover transition-colors"
+            className="rounded-lg bg-on-surface px-3 py-1.5 text-xs text-surface transition-opacity hover:opacity-90"
           >
             Try again
           </button>
@@ -212,7 +213,11 @@ export function MicrophoneSection({
           </div>
 
           <div className="flex items-center gap-2">
+            <label htmlFor={microphoneSelectId} className="sr-only">
+              Microphone
+            </label>
             <select
+              id={microphoneSelectId}
               value={selectedId}
               onChange={(e) => onSelect({ microphoneId: e.target.value })}
               className="flex-1 px-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface"
@@ -228,6 +233,7 @@ export function MicrophoneSection({
               type="button"
               onClick={refreshMicrophones}
               disabled={loading}
+              aria-label="Refresh microphones"
               title="Refresh microphones"
               className="shrink-0 p-2 text-on-surface-muted hover:text-on-surface rounded-lg hover:bg-surface-secondary transition-colors disabled:opacity-50"
             >

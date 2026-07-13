@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useCallback, useRef } from "react";
+import { useEffect, useMemo, useCallback, useRef, useState } from "react";
 import { useRouting } from "./hooks/useRouting.js";
 import { useTaskHandlers } from "./hooks/useTaskHandlers.js";
 import { useMultiSelect } from "./hooks/useMultiSelect.js";
@@ -267,18 +267,42 @@ function AppContent() {
     handleNavigate,
     featureSettings.feature_chords !== "false",
   );
+  const [settingsReturnFocusTarget, setSettingsReturnFocusTarget] = useState<HTMLElement | null>(
+    null,
+  );
+  const rememberSettingsTrigger = useCallback(() => {
+    setSettingsReturnFocusTarget(
+      document.activeElement instanceof HTMLElement ? document.activeElement : null,
+    );
+  }, []);
   const handleOpenSettings = useCallback(() => {
+    rememberSettingsTrigger();
     beginNamedPerfSpan("junban:settings-open");
     setSettingsOpen(true);
-  }, [setSettingsOpen]);
+  }, [rememberSettingsTrigger, setSettingsOpen]);
   const handleOpenSettingsTab = useCallback(
     (tab: SettingsTab) => {
+      rememberSettingsTrigger();
       beginNamedPerfSpan("junban:settings-open");
       openSettingsTab(tab);
       setSettingsOpen(true);
     },
-    [openSettingsTab, setSettingsOpen],
+    [openSettingsTab, rememberSettingsTrigger, setSettingsOpen],
   );
+  const handleCloseSettings = useCallback(() => {
+    const returnFocusTarget = settingsReturnFocusTarget;
+    setSettingsOpen(false);
+
+    // The mobile Settings trigger lives in the navigation drawer. Reopen that
+    // drawer before the final focus handoff so the exact trigger is available
+    // and visible again.
+    if (isMobile && returnFocusTarget?.closest('[role="dialog"][aria-label="Navigation drawer"]')) {
+      setDrawerOpen(true);
+      requestAnimationFrame(() => {
+        if (returnFocusTarget.isConnected) returnFocusTarget.focus({ preventScroll: true });
+      });
+    }
+  }, [isMobile, setDrawerOpen, setSettingsOpen, settingsReturnFocusTarget]);
   const commands = useAppCommands(
     handleNavigate,
     handleOpenSettingsTab,
@@ -407,7 +431,8 @@ function AppContent() {
         <AppModals
           settingsOpen={settingsOpen}
           settingsTab={settingsTab}
-          onCloseSettings={() => setSettingsOpen(false)}
+          settingsReturnFocusTarget={settingsReturnFocusTarget}
+          onCloseSettings={handleCloseSettings}
           focusModeOpen={focusModeOpen}
           tasks={state.tasks}
           handleToggleTask={handleToggleTask}

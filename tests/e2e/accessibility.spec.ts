@@ -3,13 +3,7 @@ import {
   expectNoUnexpectedAxeViolations,
   type KnownAccessibilityFinding,
 } from "./accessibility.js";
-import {
-  createTaskViaApi,
-  navigateTo,
-  openSettings,
-  openTaskDetail,
-  setupPage,
-} from "./helpers.js";
+import { createTaskViaApi, navigateTo, openTaskDetail, setupPage } from "./helpers.js";
 
 const TASK_ROW_HTML =
   '<div role="button" tabindex="0" aria-label="Task: Accessibility gate task" class="group relative flex items-center gap-2 px-3 py-2 border-b border-border/30 cursor-pointer transition-all duration-150  hover:bg-surface-secondary ">';
@@ -114,100 +108,6 @@ const INBOX_MILESTONE_5_FINDINGS: KnownAccessibilityFinding[] = [
   },
 ];
 
-const SELECT_CLASS =
-  "px-3 py-1.5 text-sm border border-border rounded-lg bg-surface text-on-surface";
-
-const SETTINGS_MILESTONE_5_FINDINGS: KnownAccessibilityFinding[] = [
-  {
-    findingId: "A11Y-001",
-    ruleId: "select-name",
-    fingerprint: {
-      target: [
-        "section:nth-child(2) > .space-y-4.max-w-md > .gap-4.justify-between.items-center:nth-child(1) > .flex-shrink-0 > select",
-      ],
-      html: `<select class="${SELECT_CLASS}"><option value="sunday">Sunday</option><option value="monday">Monday</option><option value="saturday">Saturday</option></select>`,
-    },
-    rationale:
-      "The Week Starts On select is not associated programmatically with its visible label; remediation belongs to Milestone 5.",
-  },
-  {
-    findingId: "A11Y-001",
-    ruleId: "select-name",
-    fingerprint: {
-      target: [".gap-4.justify-between.items-center:nth-child(2) > .flex-shrink-0 > select"],
-      html: `<select class="${SELECT_CLASS}"><option value="relative">Relative</option><option value="short">Short</option><option value="long">Long</option><option value="iso">ISO</option></select>`,
-    },
-    rationale:
-      "The Date Format select is not associated programmatically with its visible label; remediation belongs to Milestone 5.",
-  },
-  {
-    findingId: "A11Y-001",
-    ruleId: "select-name",
-    fingerprint: {
-      target: [
-        "section:nth-child(3) > .space-y-4.max-w-md > .gap-4.justify-between.items-center:nth-child(1) > .flex-shrink-0 > select",
-      ],
-      html: `<select class="${SELECT_CLASS}"><option value="none">None</option><option value="p1">P1 — Urgent</option><option value="p2">P2 — High</option><option value="p3">P3 — Medium</option><option value="p4">P4 — Low</option></select>`,
-    },
-    rationale:
-      "The Default Priority select is not associated programmatically with its visible label; remediation belongs to Milestone 5.",
-  },
-  {
-    findingId: "A11Y-001",
-    ruleId: "select-name",
-    fingerprint: {
-      target: [".gap-4.justify-between.items-center:nth-child(3) > .flex-shrink-0 > select"],
-      html: `<select class="${SELECT_CLASS}"><option value="inbox">Inbox</option><option value="today">Today</option><option value="upcoming">Upcoming</option></select>`,
-    },
-    rationale:
-      "The Default View select is not associated programmatically with its visible label; remediation belongs to Milestone 5.",
-  },
-  {
-    findingId: "A11Y-001",
-    ruleId: "select-name",
-    fingerprint: {
-      target: [".gap-4.justify-between.items-center:nth-child(4) > .flex-shrink-0 > select"],
-      html: `<select class="${SELECT_CLASS}"><option value="240">4 hours</option><option value="360">6 hours</option><option value="480">8 hours</option><option value="600">10 hours</option></select>`,
-    },
-    rationale:
-      "The Daily Capacity select is not associated programmatically with its visible label; remediation belongs to Milestone 5.",
-  },
-  {
-    findingId: "A11Y-001",
-    ruleId: "color-contrast",
-    fingerprint: {
-      target: ["li:nth-child(1) > .bg-accent\\/10.text-accent.font-medium"],
-      html: '<button class="w-full flex items-center gap-2.5 px-3 py-2 text-sm rounded-lg transition-colors bg-accent/10 text-accent font-medium">',
-    },
-    rationale:
-      "The selected Essentials tab uses the registered Settings styling that Milestone 5 will remediate.",
-  },
-  {
-    findingId: "A11Y-001",
-    ruleId: "color-contrast",
-    fingerprint: {
-      target: [
-        ".gap-4.justify-between.items-center:nth-child(3) > .flex-shrink-0 > .inline-flex.p-0\\.5.bg-surface-secondary > .shadow-sm.text-white.bg-accent",
-      ],
-      html: '<button class="px-3 py-1.5 text-sm rounded-md transition-colors bg-accent text-white shadow-sm">12-hour</button>',
-    },
-    rationale:
-      "The selected 12-hour segmented control uses the registered Settings styling that Milestone 5 will remediate.",
-  },
-  {
-    findingId: "A11Y-001",
-    ruleId: "color-contrast",
-    fingerprint: {
-      target: [
-        ".gap-4.justify-between.items-center:nth-child(4) > .flex-shrink-0 > .inline-flex.p-0\\.5.bg-surface-secondary > .shadow-sm.text-white.bg-accent",
-      ],
-      html: '<button class="px-3 py-1.5 text-sm rounded-md transition-colors bg-accent text-white shadow-sm">Week</button>',
-    },
-    rationale:
-      "The selected Week segmented control uses the registered Settings styling that Milestone 5 will remediate.",
-  },
-];
-
 test.describe("critical workflow accessibility", () => {
   test.beforeEach(async ({ page }) => {
     await setupPage(page);
@@ -295,34 +195,117 @@ test.describe("critical workflow accessibility", () => {
     await expect(trigger).toBeFocused();
   });
 
-  test("Settings path gates new axe regressions while A11Y-001 remains explicit", async ({
+  test("Settings exposes one modal contract and every desktop tab passes axe", async ({
     page,
   }, testInfo) => {
-    testInfo.annotations.push({
-      type: "known-accessibility-finding",
-      description:
-        "A11Y-001: Settings dialog/focus semantics and named/stateful controls remain assigned to Milestone 5.",
-    });
+    const trigger = page.getByRole("button", { name: "Settings" });
+    await trigger.click();
 
-    await openSettings(page);
-    await expect(page.getByText("Date & Time")).toBeVisible();
-
-    const settingsSurface = page.getByTestId("settings-surface");
-    await expect(settingsSurface).toBeVisible();
+    const dialog = page.getByRole("dialog", { name: "Settings" });
+    const closeButton = dialog.getByRole("button", { name: "Close settings" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toHaveAttribute("aria-modal", "true");
     await expect(page.getByRole("navigation", { name: "Settings tabs" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Close settings" })).toBeVisible();
+    await expect(closeButton).toBeFocused();
+    expect(
+      await page.locator("#main-content").evaluate((main) => Boolean(main.closest("[inert]"))),
+    ).toBe(true);
 
-    // Axe cannot infer that this modal-looking surface should be a dialog. Keep
-    // that registered gap visible until Milestone 5 rather than silently passing it.
-    await expect(
-      settingsSurface,
-      "A11Y-001 characterization: remove when Settings gains complete dialog semantics",
-    ).not.toHaveAttribute("role", "dialog");
+    const tabContent: Array<[string, string]> = [
+      ["Essentials", "Date & Time"],
+      ["Appearance", "Theme"],
+      ["Advanced", "Sound Effects"],
+      ["Keyboard", "Keyboard Shortcuts"],
+      ["Templates", "Task Templates"],
+      ["AI", "AI Assistant"],
+      ["Voice", "Voice"],
+      ["Extensions", "Built-in Extensions"],
+      ["Data", "Storage"],
+      ["About", "ASF Junban"],
+    ];
+
+    for (const [tab, content] of tabContent) {
+      const tabButton = page.getByRole("button", { name: tab, exact: true });
+      await tabButton.click();
+      await expect(tabButton).toHaveAttribute("aria-current", "page");
+      await expect(page.getByTestId("settings-content").getByText(content).first()).toBeVisible();
+      await expectNoUnexpectedAxeViolations(page, testInfo, {
+        name: `settings-${tab.toLowerCase()}`,
+        include: '[data-testid="settings-surface"]',
+        knownFindings: [],
+      });
+    }
+
+    await page.getByRole("button", { name: "Essentials", exact: true }).click();
+    const timeFormat = dialog.getByRole("group", { name: "Time format" });
+    const twelveHour = timeFormat.getByRole("radio", { name: "12-hour" });
+    const twentyFourHour = timeFormat.getByRole("radio", { name: "24-hour" });
+    await twelveHour.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(twentyFourHour).toBeChecked();
+    await expect(dialog.getByRole("combobox", { name: "Week starts on" })).toBeVisible();
+    await expect(dialog.getByRole("checkbox", { name: "Confirm before deleting" })).toBeChecked();
+
+    await closeButton.focus();
+    await page.keyboard.press("Tab");
+    expect(await dialog.evaluate((element) => element.contains(document.activeElement))).toBe(true);
+
+    await page.keyboard.press("Escape");
+    await expect(dialog).not.toBeVisible();
+    await expect(trigger).toBeFocused();
+
+    await trigger.click();
+    const backdrop = page.getByTestId("settings-backdrop");
+    await backdrop.click({ position: { x: 4, y: 4 } });
+    await expect(page.getByRole("dialog", { name: "Settings" })).not.toBeVisible();
+    await expect(trigger).toBeFocused();
+  });
+
+  test("mobile Settings remains contained at 320x240 and restores its drawer trigger", async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width: 320, height: 240 });
+    await page.getByRole("button", { name: "Menu" }).click();
+
+    const drawer = page.getByRole("dialog", { name: "Navigation drawer" });
+    const trigger = drawer.getByRole("button", { name: "Settings" });
+    await expect(drawer).toBeVisible();
+    await trigger.focus();
+    await trigger.press("Enter");
+
+    const dialog = page.getByRole("dialog", { name: "Settings" });
+    const closeButton = dialog.getByRole("button", { name: "Close settings" });
+    await expect(dialog).toHaveAttribute("aria-modal", "true");
+    await expect(closeButton).toBeFocused();
+
+    const box = await dialog.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.y).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(320);
+    expect(box!.y + box!.height).toBeLessThanOrEqual(240);
+
+    await closeButton.press("Shift+Tab");
+    expect(await dialog.evaluate((element) => element.contains(document.activeElement))).toBe(true);
 
     await expectNoUnexpectedAxeViolations(page, testInfo, {
-      name: "settings-essentials",
+      name: "settings-mobile-index-320x240",
       include: '[data-testid="settings-surface"]',
-      knownFindings: SETTINGS_MILESTONE_5_FINDINGS,
+      knownFindings: [],
     });
+
+    await dialog.getByRole("button", { name: "Essentials", exact: true }).click();
+    const essentialsDialog = page.getByRole("dialog", { name: "Essentials" });
+    await expect(essentialsDialog.getByText("Date & Time")).toBeVisible();
+    await expectNoUnexpectedAxeViolations(page, testInfo, {
+      name: "settings-mobile-essentials-320x240",
+      include: '[data-testid="settings-surface"]',
+      knownFindings: [],
+    });
+
+    await page.keyboard.press("Escape");
+    await expect(essentialsDialog).not.toBeVisible();
+    await expect(drawer).toBeVisible();
+    await expect(trigger).toBeFocused();
   });
 });

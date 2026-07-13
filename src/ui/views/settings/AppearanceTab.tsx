@@ -21,8 +21,13 @@ export function AppearanceTab() {
       <section>
         <h2 className="text-lg font-semibold mb-3 text-on-surface">Theme</h2>
         <div className="space-y-4 max-w-md">
-          <SettingRow label="Color scheme" description="Choose light, dark, or match your system">
+          <SettingRow
+            label="Color scheme"
+            description="Choose light, dark, or match your system"
+            group
+          >
             <SegmentedControl
+              label="Color scheme"
               options={[
                 { value: "system", label: "System" },
                 { value: "light", label: "Light" },
@@ -34,14 +39,12 @@ export function AppearanceTab() {
             />
           </SettingRow>
 
-          <div>
-            <p className="text-sm text-on-surface mb-2">Accent color</p>
-            <ColorSwatchPicker
-              colors={DEFAULT_PROJECT_COLORS}
-              value={settings.accent_color}
-              onChange={(color) => updateSetting("accent_color", color)}
-            />
-          </div>
+          <ColorSwatchPicker
+            label="Accent color"
+            colors={DEFAULT_PROJECT_COLORS}
+            value={settings.accent_color}
+            onChange={(color) => updateSetting("accent_color", color)}
+          />
         </div>
       </section>
 
@@ -49,8 +52,9 @@ export function AppearanceTab() {
       <section>
         <h2 className="text-lg font-semibold mb-3 text-on-surface">Layout</h2>
         <div className="space-y-4 max-w-md">
-          <SettingRow label="Density" description="Adjust UI spacing">
+          <SettingRow label="Density" description="Adjust UI spacing" group>
             <SegmentedControl
+              label="Density"
               options={[
                 { value: "compact" as const, label: "Compact" },
                 { value: "default" as const, label: "Default" },
@@ -61,8 +65,9 @@ export function AppearanceTab() {
             />
           </SettingRow>
 
-          <SettingRow label="Font size" description="Adjust base text size">
+          <SettingRow label="Font size" description="Adjust base text size" group>
             <SegmentedControl
+              label="Font size"
               options={[
                 { value: "small" as const, label: "Small" },
                 { value: "default" as const, label: "Default" },
@@ -73,8 +78,9 @@ export function AppearanceTab() {
             />
           </SettingRow>
 
-          <SettingRow label="Font family" description="Choose the typeface for the app">
+          <SettingRow label="Font family" description="Choose the typeface for the app" group>
             <SegmentedControl
+              label="Font family"
               options={[
                 { value: "outfit" as const, label: "Outfit" },
                 { value: "inter" as const, label: "Inter" },
@@ -93,6 +99,7 @@ export function AppearanceTab() {
         <div className="space-y-4 max-w-md">
           <SettingRow label="Reduce animations" description="Minimize motion for accessibility">
             <Toggle
+              label="Reduce animations"
               enabled={settings.reduce_animations === "true"}
               onToggle={() =>
                 updateSetting(

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { Toast } from "../../../src/ui/components/Toast.js";
 import { UndoProvider, useUndoContext } from "../../../src/ui/context/UndoContext.js";
 
@@ -40,8 +41,10 @@ function QueuedToastConsumer({ onAction }: { onAction: (message: string) => void
 function TestConsumer({ actionLog = [] }: { actionLog?: string[] }) {
   const { undoManager, undo, redo, canUndo, canRedo, toast, dismissToast, showToast } =
     useUndoContext();
+  const [operationError, setOperationError] = useState<string | null>(null);
   return (
     <div>
+      <span data-testid="operation-error">{operationError ?? "none"}</span>
       <span data-testid="can-undo">{String(canUndo)}</span>
       <span data-testid="can-redo">{String(canRedo)}</span>
       <span data-testid="toast">{toast ? JSON.stringify(toast) : "null"}</span>
@@ -53,6 +56,12 @@ function TestConsumer({ actionLog = [] }: { actionLog?: string[] }) {
       </button>
       <button data-testid="redo" onClick={() => redo()}>
         Redo
+      </button>
+      <button
+        data-testid="safe-undo"
+        onClick={() => void undo().catch((error: Error) => setOperationError(error.message))}
+      >
+        Safe undo
       </button>
       <button data-testid="dismiss" onClick={() => toast && dismissToast(toast.id)}>
         Dismiss
@@ -86,6 +95,18 @@ function TestConsumer({ actionLog = [] }: { actionLog?: string[] }) {
         }}
       >
         Perform
+      </button>
+      <button
+        data-testid="perform-failing-undo"
+        onClick={async () => {
+          await undoManager.perform({
+            description: "Failing undo",
+            execute: vi.fn().mockResolvedValue(undefined),
+            undo: vi.fn().mockRejectedValue(new Error("undo rejected")),
+          });
+        }}
+      >
+        Perform failing undo
       </button>
       <button
         data-testid="perform-action-a"
@@ -238,6 +259,24 @@ describe("UndoContext", () => {
     // Toast should remain null (no action to undo)
     expect(screen.getByTestId("toast").textContent).toBe("null");
     expect(screen.getByTestId("can-undo").textContent).toBe("false");
+  });
+
+  it("does not show a success toast or change flags when undo rejects", async () => {
+    render(
+      <UndoProvider>
+        <TestConsumer />
+      </UndoProvider>,
+    );
+    await act(async () => screen.getByTestId("perform-failing-undo").click());
+
+    act(() => screen.getByTestId("safe-undo").click());
+    await waitFor(() =>
+      expect(screen.getByTestId("operation-error")).toHaveTextContent("undo rejected"),
+    );
+
+    expect(screen.getByTestId("toast")).toHaveTextContent("null");
+    expect(screen.getByTestId("can-undo")).toHaveTextContent("true");
+    expect(screen.getByTestId("can-redo")).toHaveTextContent("false");
   });
 
   it("redo does nothing when redo stack is empty", async () => {

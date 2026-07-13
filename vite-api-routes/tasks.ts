@@ -1,17 +1,49 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { AppServices } from "../src/bootstrap.js";
 import type { RouteRegistrar } from "./types.js";
 import { parseBody, requestUrl } from "./types.js";
-import { operationIdFromUrl } from "../src/application/operations.js";
-import { applicationOperationResponse } from "./operation-response.js";
+import {
+  applicationMutationOptionsFromIdempotencyKey,
+  createApplicationMutationReplayGateway,
+  createApplicationOperations,
+  operationIdFromUrl,
+  type ApplicationMutationGateway,
+  type ApplicationMutationOptions,
+  type ApplicationOperations,
+} from "../src/application/operations.js";
+import { operationResponse } from "./operation-response.js";
+
+function mutationOptions(req: IncomingMessage): ApplicationMutationOptions | undefined {
+  return applicationMutationOptionsFromIdempotencyKey(req.headers["idempotency-key"]);
+}
 
 export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
+  const gateways = new WeakMap<AppServices, ApplicationMutationGateway>();
+  const getOperations = async (): Promise<ApplicationOperations> => {
+    const services = await getServices();
+    let mutationGateway = gateways.get(services);
+    if (!mutationGateway) {
+      mutationGateway = createApplicationMutationReplayGateway();
+      gateways.set(services, mutationGateway);
+    }
+    return createApplicationOperations(services, { mutationGateway });
+  };
+  const taskOperationResponse = <T>(
+    res: ServerResponse,
+    operation: (operations: ApplicationOperations) => Promise<T>,
+    successStatus = 200,
+  ): Promise<void> =>
+    operationResponse(res, async () => operation(await getOperations()), successStatus);
+
   server.middlewares.use(async (req, res, next) => {
     const url = requestUrl(req);
     if (url.pathname !== "/api/tasks" && !url.pathname.startsWith("/api/tasks/")) return next();
     const body = () => parseBody(req, { allowEmpty: false });
+    const mutation = () => mutationOptions(req);
 
     if (url.pathname === "/api/tasks") {
       if (req.method === "GET") {
-        await applicationOperationResponse(res, getServices, (operations) =>
+        await taskOperationResponse(res, (operations) =>
           operations.tasks.list({
             ...(url.searchParams.get("search") ? { search: url.searchParams.get("search") } : {}),
             ...(url.searchParams.get("projectId")
@@ -23,10 +55,9 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
         return;
       }
       if (req.method === "POST") {
-        await applicationOperationResponse(
+        await taskOperationResponse(
           res,
-          getServices,
-          async (operations) => operations.tasks.create(await body()),
+          async (operations) => operations.tasks.create(await body(), mutation()),
           201,
         );
         return;
@@ -35,95 +66,96 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
     }
 
     if (url.pathname === "/api/tasks/relations" && req.method === "GET") {
-      await applicationOperationResponse(res, getServices, (operations) =>
-        operations.tasks.listRelations(),
-      );
+      await taskOperationResponse(res, (operations) => operations.tasks.listRelations());
       return;
     }
     if (url.pathname === "/api/tasks/reminders/due" && req.method === "GET") {
-      await applicationOperationResponse(res, getServices, (operations) =>
-        operations.tasks.dueReminders(),
-      );
+      await taskOperationResponse(res, (operations) => operations.tasks.dueReminders());
       return;
     }
     if (url.pathname === "/api/tasks/tree" && req.method === "GET") {
-      await applicationOperationResponse(res, getServices, (operations) => operations.tasks.tree());
+      await taskOperationResponse(res, (operations) => operations.tasks.tree());
       return;
     }
     if (url.pathname === "/api/tasks/bulk/complete" && req.method === "POST") {
-      await applicationOperationResponse(res, getServices, async (operations) =>
-        operations.tasks.bulkComplete(await body()),
+      await taskOperationResponse(res, async (operations) =>
+        operations.tasks.bulkComplete(await body(), mutation()),
       );
       return;
     }
     if (url.pathname === "/api/tasks/bulk/delete" && req.method === "POST") {
-      await applicationOperationResponse(res, getServices, async (operations) => {
-        await operations.tasks.bulkDelete(await body());
+      await taskOperationResponse(res, async (operations) => {
+        await operations.tasks.bulkDelete(await body(), mutation());
         return { ok: true };
       });
       return;
     }
     if (url.pathname === "/api/tasks/bulk/update" && req.method === "POST") {
-      await applicationOperationResponse(res, getServices, async (operations) =>
-        operations.tasks.bulkUpdate(await body()),
+      await taskOperationResponse(res, async (operations) =>
+        operations.tasks.bulkUpdate(await body(), mutation()),
       );
       return;
     }
     if (url.pathname === "/api/tasks/reorder" && req.method === "POST") {
-      await applicationOperationResponse(res, getServices, async (operations) => {
-        await operations.tasks.reorder(await body());
+      await taskOperationResponse(res, async (operations) => {
+        await operations.tasks.reorder(await body(), mutation());
         return { ok: true };
       });
       return;
     }
+    if (url.pathname === "/api/tasks/import" && req.method === "POST") {
+      await taskOperationResponse(res, async (operations) =>
+        operations.tasks.import(await body(), mutation()),
+      );
+      return;
+    }
     if (url.pathname === "/api/tasks/restore" && req.method === "POST") {
-      await applicationOperationResponse(
+      await taskOperationResponse(
         res,
-        getServices,
-        async (operations) => operations.tasks.restore(await body()),
+        async (operations) => operations.tasks.restore(await body(), mutation()),
         201,
       );
       return;
     }
 
     if (/^\/api\/tasks\/[^/]+\/complete$/.test(url.pathname) && req.method === "POST") {
-      await applicationOperationResponse(res, getServices, (operations) =>
-        operations.tasks.complete(operationIdFromUrl(req.url!, 1)),
+      await taskOperationResponse(res, (operations) =>
+        operations.tasks.complete(operationIdFromUrl(req.url!, 1), mutation()),
       );
       return;
     }
     if (/^\/api\/tasks\/[^/]+\/uncomplete$/.test(url.pathname) && req.method === "POST") {
-      await applicationOperationResponse(res, getServices, (operations) =>
-        operations.tasks.uncomplete(operationIdFromUrl(req.url!, 1)),
+      await taskOperationResponse(res, (operations) =>
+        operations.tasks.uncomplete(operationIdFromUrl(req.url!, 1), mutation()),
       );
       return;
     }
     if (/^\/api\/tasks\/[^/]+\/indent$/.test(url.pathname) && req.method === "POST") {
-      await applicationOperationResponse(res, getServices, (operations) =>
-        operations.tasks.indent(operationIdFromUrl(req.url!, 1)),
+      await taskOperationResponse(res, (operations) =>
+        operations.tasks.indent(operationIdFromUrl(req.url!, 1), mutation()),
       );
       return;
     }
     if (/^\/api\/tasks\/[^/]+\/outdent$/.test(url.pathname) && req.method === "POST") {
-      await applicationOperationResponse(res, getServices, (operations) =>
-        operations.tasks.outdent(operationIdFromUrl(req.url!, 1)),
+      await taskOperationResponse(res, (operations) =>
+        operations.tasks.outdent(operationIdFromUrl(req.url!, 1), mutation()),
       );
       return;
     }
     if (/^\/api\/tasks\/[^/]+\/children$/.test(url.pathname) && req.method === "GET") {
-      await applicationOperationResponse(res, getServices, (operations) =>
+      await taskOperationResponse(res, (operations) =>
         operations.tasks.children(operationIdFromUrl(req.url!, 1)),
       );
       return;
     }
     if (/^\/api\/tasks\/[^/]+\/relations\/[^/]+$/.test(url.pathname) && req.method === "DELETE") {
-      await applicationOperationResponse(
+      await taskOperationResponse(
         res,
-        getServices,
         (operations) =>
           operations.tasks.removeRelation(
             operationIdFromUrl(req.url!, 2),
             operationIdFromUrl(req.url!),
+            mutation(),
           ),
         204,
       );
@@ -131,17 +163,20 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
     }
     if (/^\/api\/tasks\/[^/]+\/relations$/.test(url.pathname)) {
       if (req.method === "GET") {
-        await applicationOperationResponse(res, getServices, (operations) =>
+        await taskOperationResponse(res, (operations) =>
           operations.tasks.getRelations(operationIdFromUrl(req.url!, 1)),
         );
         return;
       }
       if (req.method === "POST") {
-        await applicationOperationResponse(
+        await taskOperationResponse(
           res,
-          getServices,
           async (operations) => {
-            await operations.tasks.addRelation(operationIdFromUrl(req.url!, 1), await body());
+            await operations.tasks.addRelation(
+              operationIdFromUrl(req.url!, 1),
+              await body(),
+              mutation(),
+            );
             return { ok: true };
           },
           201,
@@ -152,22 +187,21 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
 
     if (/^\/api\/tasks\/[^/]+$/.test(url.pathname)) {
       if (req.method === "GET") {
-        await applicationOperationResponse(res, getServices, (operations) =>
+        await taskOperationResponse(res, (operations) =>
           operations.tasks.get(operationIdFromUrl(req.url!)),
         );
         return;
       }
       if (req.method === "PATCH") {
-        await applicationOperationResponse(res, getServices, async (operations) =>
-          operations.tasks.update(operationIdFromUrl(req.url!), await body()),
+        await taskOperationResponse(res, async (operations) =>
+          operations.tasks.update(operationIdFromUrl(req.url!), await body(), mutation()),
         );
         return;
       }
       if (req.method === "DELETE") {
-        await applicationOperationResponse(
+        await taskOperationResponse(
           res,
-          getServices,
-          (operations) => operations.tasks.delete(operationIdFromUrl(req.url!)),
+          (operations) => operations.tasks.delete(operationIdFromUrl(req.url!), mutation()),
           204,
         );
         return;

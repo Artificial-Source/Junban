@@ -5,6 +5,21 @@ const mockPlaySound = vi.fn();
 const mockListTaskRelations = vi.fn().mockResolvedValue([]);
 const mockAddTaskRelation = vi.fn().mockResolvedValue(undefined);
 
+const acknowledged = (value: unknown = undefined) => ({
+  state: "durably-acknowledged" as const,
+  operation: "tasks.bulkUpdate" as const,
+  committed: true as const,
+  durablyAcknowledged: true as const,
+  value,
+});
+const failed = {
+  state: "failed" as const,
+  operation: "tasks.bulkUpdate" as const,
+  committed: undefined,
+  message: "bulk mutation failed",
+  retryable: false,
+};
+
 // Undo manager mock — tracks perform calls and executes the action
 const mockPerform = vi.fn().mockImplementation(async (action: any) => {
   await action.execute();
@@ -42,15 +57,15 @@ const mockTaskContext = {
       },
     ],
   },
-  completeTask: vi.fn().mockResolvedValue(undefined),
-  deleteTask: vi.fn().mockResolvedValue(undefined),
-  createTask: vi.fn().mockResolvedValue(undefined),
-  restoreTask: vi.fn().mockResolvedValue(undefined),
-  completeManyTasks: vi.fn().mockResolvedValue([]),
-  deleteManyTasks: vi.fn().mockResolvedValue(undefined),
-  updateManyTasks: vi.fn().mockResolvedValue([]),
-  updateTask: vi.fn().mockResolvedValue(undefined),
-  refreshTasks: vi.fn().mockResolvedValue(undefined),
+  completeTask: vi.fn().mockResolvedValue(acknowledged({ id: "completed" })),
+  deleteTask: vi.fn().mockResolvedValue(acknowledged()),
+  createTask: vi.fn().mockResolvedValue(acknowledged({ id: "created" })),
+  restoreTask: vi.fn().mockResolvedValue(acknowledged({ id: "restored" })),
+  completeManyTasks: vi.fn().mockResolvedValue(acknowledged([])),
+  deleteManyTasks: vi.fn().mockResolvedValue(acknowledged()),
+  updateManyTasks: vi.fn().mockResolvedValue(acknowledged([])),
+  updateTask: vi.fn().mockResolvedValue(acknowledged({ id: "updated" })),
+  refreshTasks: vi.fn().mockResolvedValue({ state: "loaded", tasks: [] }),
 };
 
 vi.mock("../../../src/ui/context/TaskContext.js", () => ({
@@ -79,6 +94,14 @@ describe("useBulkActions", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mockTaskContext.completeTask.mockResolvedValue(acknowledged({ id: "completed" }));
+    mockTaskContext.deleteTask.mockResolvedValue(acknowledged());
+    mockTaskContext.createTask.mockResolvedValue(acknowledged({ id: "created" }));
+    mockTaskContext.restoreTask.mockResolvedValue(acknowledged({ id: "restored" }));
+    mockTaskContext.completeManyTasks.mockResolvedValue(acknowledged([]));
+    mockTaskContext.deleteManyTasks.mockResolvedValue(acknowledged());
+    mockTaskContext.updateManyTasks.mockResolvedValue(acknowledged([]));
+    mockTaskContext.updateTask.mockResolvedValue(acknowledged({ id: "updated" }));
     clearSelection = vi.fn();
   });
 
@@ -96,6 +119,43 @@ describe("useBulkActions", () => {
     expect(mockTaskContext.completeManyTasks).toHaveBeenCalledWith(["t1", "t2"]);
     expect(mockPlaySound).toHaveBeenCalledWith("complete");
     expect(clearSelection).toHaveBeenCalled();
+  });
+
+  it("keeps selection and suppresses feedback when bulk completion fails", async () => {
+    mockTaskContext.completeManyTasks.mockResolvedValueOnce({
+      ...failed,
+      operation: "tasks.bulkComplete",
+    });
+    const { result } = renderHook(() => useBulkActions(new Set(["t1"]), clearSelection));
+
+    await expect(
+      act(async () => {
+        await result.current.handleBulkComplete();
+      }),
+    ).rejects.toThrow("bulk mutation failed");
+
+    expect(clearSelection).not.toHaveBeenCalled();
+    expect(mockPlaySound).not.toHaveBeenCalled();
+  });
+
+  it("accepts a known committed-pending bulk completion without reissuing it", async () => {
+    mockTaskContext.completeManyTasks.mockResolvedValueOnce({
+      state: "committed-persistence-pending",
+      operation: "tasks.bulkComplete",
+      committed: true,
+      durablyAcknowledged: false,
+      message: "save pending",
+      retryable: true,
+    });
+    const { result } = renderHook(() => useBulkActions(new Set(["t1"]), clearSelection));
+
+    await act(async () => {
+      await result.current.handleBulkComplete();
+    });
+
+    expect(mockTaskContext.completeManyTasks).toHaveBeenCalledTimes(1);
+    expect(clearSelection).toHaveBeenCalledOnce();
+    expect(mockPlaySound).toHaveBeenCalledWith("complete");
   });
 
   it("handleBulkDelete pushes bulk delete action via undo manager", async () => {

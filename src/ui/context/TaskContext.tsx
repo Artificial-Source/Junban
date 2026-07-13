@@ -19,14 +19,44 @@ import {
   updateManyTasks as updateManyTasksApi,
   updateTask as updateTaskApi,
 } from "../api/tasks.js";
+import {
+  durablyAcknowledgedTaskMutation,
+  taskMutationErrorOutcome,
+  type TaskMutationOperation,
+  type TaskMutationOutcome,
+} from "../task-mutations.js";
 import { endNamedPerfSpan, markPerf, measureAsync } from "../../utils/perf.js";
 import { getErrorMessage, recordError } from "../errors/error-log.js";
 
-interface TaskState {
+export type {
+  AppliedTaskMutation,
+  DurablyAcknowledgedTaskMutation,
+  FailedTaskMutation,
+  PendingTaskMutation,
+  TaskMutationOperation,
+  TaskMutationOutcome,
+} from "../task-mutations.js";
+export {
+  isTaskMutationApplied,
+  isTaskMutationDurablyAcknowledged,
+  requireTaskMutationApplied,
+  TaskMutationCommandError,
+} from "../task-mutations.js";
+
+export interface TaskState {
   tasks: Task[];
+  /** True after at least one complete task snapshot has loaded successfully. */
+  hasLoaded: boolean;
   loading: boolean;
-  error: string | null;
+  /** Blocks the task view only when no task snapshot has ever loaded. */
+  loadError: string | null;
+  /** A non-destructive read/reconciliation error after a snapshot has loaded. */
+  refreshError: string | null;
 }
+
+export type TaskRefreshOutcome =
+  | { state: "loaded"; tasks: Task[] }
+  | { state: "failed"; error: string; initial: boolean };
 
 type TaskAction =
   | { type: "LOAD_START" }
@@ -41,35 +71,47 @@ type TaskAction =
 function taskReducer(state: TaskState, action: TaskAction): TaskState {
   switch (action.type) {
     case "LOAD_START":
-      return { ...state, loading: true, error: null };
+      return {
+        ...state,
+        loading: true,
+        ...(state.hasLoaded ? { refreshError: null } : { loadError: null }),
+      };
     case "LOAD_SUCCESS":
-      return { tasks: action.tasks, loading: false, error: null };
+      return {
+        tasks: action.tasks,
+        hasLoaded: true,
+        loading: false,
+        loadError: null,
+        refreshError: null,
+      };
     case "LOAD_ERROR":
-      return { ...state, loading: false, error: action.error };
+      return state.hasLoaded
+        ? { ...state, loading: false, refreshError: action.error }
+        : { ...state, loading: false, loadError: action.error };
     case "TASK_ADDED":
       return { ...state, tasks: [...state.tasks, action.task] };
     case "TASK_UPDATED":
       return {
         ...state,
-        tasks: state.tasks.map((t) => (t.id === action.task.id ? action.task : t)),
+        tasks: state.tasks.map((task) => (task.id === action.task.id ? action.task : task)),
       };
     case "TASK_REMOVED":
       return {
         ...state,
-        tasks: state.tasks.filter((t) => t.id !== action.id),
+        tasks: state.tasks.filter((task) => task.id !== action.id),
       };
     case "TASKS_UPDATED": {
-      const updatedMap = new Map(action.tasks.map((t) => [t.id, t]));
+      const updatedMap = new Map(action.tasks.map((task) => [task.id, task]));
       return {
         ...state,
-        tasks: state.tasks.map((t) => updatedMap.get(t.id) ?? t),
+        tasks: state.tasks.map((task) => updatedMap.get(task.id) ?? task),
       };
     }
     case "TASKS_REMOVED": {
       const removedIds = new Set(action.ids);
       return {
         ...state,
-        tasks: state.tasks.filter((t) => !removedIds.has(t.id)),
+        tasks: state.tasks.filter((task) => !removedIds.has(task.id)),
       };
     }
     default:
@@ -77,40 +119,55 @@ function taskReducer(state: TaskState, action: TaskAction): TaskState {
   }
 }
 
-interface TaskContextValue {
+export interface TaskContextValue {
   state: TaskState;
-  createTask: (input: CreateTaskInput) => Promise<void>;
-  updateTask: (id: string, input: UpdateTaskInput) => Promise<void>;
-  completeTask: (id: string) => Promise<void>;
-  deleteTask: (id: string) => Promise<void>;
-  restoreTask: (task: Task) => Promise<void>;
-  completeManyTasks: (ids: string[]) => Promise<void>;
-  deleteManyTasks: (ids: string[]) => Promise<void>;
-  updateManyTasks: (ids: string[], changes: UpdateTaskInput) => Promise<void>;
-  refreshTasks: () => Promise<void>;
+  createTask: (input: CreateTaskInput) => Promise<TaskMutationOutcome<Task>>;
+  updateTask: (id: string, input: UpdateTaskInput) => Promise<TaskMutationOutcome<Task>>;
+  completeTask: (id: string) => Promise<TaskMutationOutcome<Task>>;
+  deleteTask: (id: string) => Promise<TaskMutationOutcome<void>>;
+  restoreTask: (task: Task) => Promise<TaskMutationOutcome<Task>>;
+  completeManyTasks: (ids: string[]) => Promise<TaskMutationOutcome<Task[]>>;
+  deleteManyTasks: (ids: string[]) => Promise<TaskMutationOutcome<void>>;
+  updateManyTasks: (
+    ids: string[],
+    changes: UpdateTaskInput,
+  ) => Promise<TaskMutationOutcome<Task[]>>;
+  refreshTasks: () => Promise<TaskRefreshOutcome>;
 }
 
 const TaskContext = createContext<TaskContextValue | null>(null);
 
-function reportTaskError(source: string, err: unknown, prefix?: string): string {
-  recordError(source, err);
-  const message = getErrorMessage(err);
-  return prefix ? `${prefix}: ${message}` : message;
+function reportTaskReadError(err: unknown): string {
+  recordError("tasks.refresh", err);
+  return getErrorMessage(err);
+}
+
+function reportTaskMutationError<T>(
+  operation: TaskMutationOperation,
+  err: unknown,
+): TaskMutationOutcome<T> {
+  recordError(operation, err);
+  return taskMutationErrorOutcome<T>(operation, err);
 }
 
 export function TaskProvider({ children }: { children: React.ReactNode }) {
   const [state, dispatch] = useReducer(taskReducer, {
     tasks: [],
+    hasLoaded: false,
     loading: true,
-    error: null,
+    loadError: null,
+    refreshError: null,
   });
   const initialLoadMeasuredRef = useRef(false);
+  const hasLoadedRef = useRef(false);
 
-  const refreshTasks = useCallback(async () => {
-    await measureAsync("junban:tasks-refresh", async () => {
+  const refreshTasks = useCallback(async (): Promise<TaskRefreshOutcome> => {
+    const wasInitialLoad = !hasLoadedRef.current;
+    return measureAsync("junban:tasks-refresh", async () => {
       dispatch({ type: "LOAD_START" });
       try {
         const tasks = await listTasks();
+        hasLoadedRef.current = true;
         dispatch({ type: "LOAD_SUCCESS", tasks });
 
         if (!initialLoadMeasuredRef.current) {
@@ -118,133 +175,166 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
           markPerf("junban:startup-ready");
           endNamedPerfSpan("junban:startup", { taskCount: tasks.length });
         }
+        return { state: "loaded", tasks };
       } catch (err) {
-        dispatch({ type: "LOAD_ERROR", error: reportTaskError("tasks.refresh", err) });
+        const error = reportTaskReadError(err);
+        dispatch({ type: "LOAD_ERROR", error });
+        return { state: "failed", error, initial: wasInitialLoad };
       }
     });
   }, []);
 
-  const createTask = useCallback(async (input: CreateTaskInput) => {
-    await measureAsync("junban:task-create", async () => {
+  /** Reconcile a known commit by reading state; never repeat the domain mutation. */
+  const reconcilePendingMutation = useCallback(async () => {
+    await refreshTasks();
+  }, [refreshTasks]);
+
+  const createTask = useCallback(
+    async (input: CreateTaskInput): Promise<TaskMutationOutcome<Task>> =>
+      measureAsync("junban:task-create", async () => {
+        try {
+          const task = await createTaskApi(input);
+          dispatch({ type: "TASK_ADDED", task });
+          return durablyAcknowledgedTaskMutation("tasks.create", task);
+        } catch (err) {
+          const outcome = reportTaskMutationError<Task>("tasks.create", err);
+          if (outcome.state === "committed-persistence-pending") {
+            await reconcilePendingMutation();
+          }
+          return outcome;
+        }
+      }),
+    [reconcilePendingMutation],
+  );
+
+  const updateTask = useCallback(
+    async (id: string, input: UpdateTaskInput): Promise<TaskMutationOutcome<Task>> => {
       try {
-        const task = await createTaskApi(input);
-        dispatch({ type: "TASK_ADDED", task });
+        const task = await updateTaskApi(id, input);
+        dispatch({ type: "TASK_UPDATED", task });
+        return durablyAcknowledgedTaskMutation("tasks.update", task);
       } catch (err) {
-        dispatch({
-          type: "LOAD_ERROR",
-          error: reportTaskError("tasks.create", err, "Failed to create task"),
-        });
+        const outcome = reportTaskMutationError<Task>("tasks.update", err);
+        if (outcome.state === "committed-persistence-pending") {
+          await reconcilePendingMutation();
+        }
+        return outcome;
       }
-    });
-  }, []);
-
-  const updateTask = useCallback(async (id: string, input: UpdateTaskInput) => {
-    try {
-      const task = await updateTaskApi(id, input);
-      dispatch({ type: "TASK_UPDATED", task });
-    } catch (err) {
-      dispatch({
-        type: "LOAD_ERROR",
-        error: reportTaskError("tasks.update", err, "Failed to update task"),
-      });
-    }
-  }, []);
+    },
+    [reconcilePendingMutation],
+  );
 
   const completeTask = useCallback(
-    async (id: string) => {
-      await measureAsync("junban:task-complete", async () => {
+    async (id: string): Promise<TaskMutationOutcome<Task>> =>
+      measureAsync("junban:task-complete", async () => {
         try {
           const task = await completeTaskApi(id);
-          // If the task has recurrence, refresh to pick up the new occurrence
-          if (task.recurrence) {
-            await refreshTasks();
-          } else {
-            dispatch({ type: "TASK_UPDATED", task });
-          }
+          // Keep the exact committed value even when recurrence reconciliation later fails.
+          dispatch({ type: "TASK_UPDATED", task });
+          if (task.recurrence) await refreshTasks();
+          return durablyAcknowledgedTaskMutation("tasks.complete", task);
         } catch (err) {
-          dispatch({
-            type: "LOAD_ERROR",
-            error: reportTaskError("tasks.complete", err, "Failed to complete task"),
-          });
+          const outcome = reportTaskMutationError<Task>("tasks.complete", err);
+          if (outcome.state === "committed-persistence-pending") {
+            await reconcilePendingMutation();
+          }
+          return outcome;
         }
-      });
-    },
-    [refreshTasks],
+      }),
+    [reconcilePendingMutation, refreshTasks],
   );
 
-  const deleteTask = useCallback(async (id: string) => {
-    try {
-      await deleteTaskApi(id);
-      dispatch({ type: "TASK_REMOVED", id });
-    } catch (err) {
-      dispatch({
-        type: "LOAD_ERROR",
-        error: reportTaskError("tasks.delete", err, "Failed to delete task"),
-      });
-    }
-  }, []);
-
-  const restoreTask = useCallback(async (task: Task) => {
-    try {
-      const restored = await restoreTaskApi(task);
-      dispatch({ type: "TASK_ADDED", task: restored });
-    } catch (err) {
-      dispatch({
-        type: "LOAD_ERROR",
-        error: reportTaskError("tasks.restore", err, "Failed to restore task"),
-      });
-    }
-  }, []);
-
-  const completeManyTasks = useCallback(
-    async (ids: string[]) => {
+  const deleteTask = useCallback(
+    async (id: string): Promise<TaskMutationOutcome<void>> => {
       try {
-        const tasks = await completeManyTasksApi(ids);
-        // If any had recurrence, refresh all
-        if (tasks.some((t) => t.recurrence)) {
-          await refreshTasks();
-        } else {
-          dispatch({ type: "TASKS_UPDATED", tasks });
-        }
+        const value = await deleteTaskApi(id);
+        dispatch({ type: "TASK_REMOVED", id });
+        return durablyAcknowledgedTaskMutation("tasks.delete", value);
       } catch (err) {
-        dispatch({
-          type: "LOAD_ERROR",
-          error: reportTaskError("tasks.completeMany", err, "Failed to complete tasks"),
-        });
+        const outcome = reportTaskMutationError<void>("tasks.delete", err);
+        if (outcome.state === "committed-persistence-pending") {
+          await reconcilePendingMutation();
+        }
+        return outcome;
       }
     },
-    [refreshTasks],
+    [reconcilePendingMutation],
   );
 
-  const deleteManyTasks = useCallback(async (ids: string[]) => {
-    try {
-      await deleteManyTasksApi(ids);
-      dispatch({ type: "TASKS_REMOVED", ids });
-    } catch (err) {
-      dispatch({
-        type: "LOAD_ERROR",
-        error: reportTaskError("tasks.deleteMany", err, "Failed to delete tasks"),
-      });
-    }
-  }, []);
+  const restoreTask = useCallback(
+    async (task: Task): Promise<TaskMutationOutcome<Task>> => {
+      try {
+        const restored = await restoreTaskApi(task);
+        dispatch({ type: "TASK_ADDED", task: restored });
+        return durablyAcknowledgedTaskMutation("tasks.restore", restored);
+      } catch (err) {
+        const outcome = reportTaskMutationError<Task>("tasks.restore", err);
+        if (outcome.state === "committed-persistence-pending") {
+          await reconcilePendingMutation();
+        }
+        return outcome;
+      }
+    },
+    [reconcilePendingMutation],
+  );
 
-  const updateManyTasks = useCallback(async (ids: string[], changes: UpdateTaskInput) => {
-    try {
-      const tasks = await updateManyTasksApi(ids, changes);
-      dispatch({ type: "TASKS_UPDATED", tasks });
-    } catch (err) {
-      dispatch({
-        type: "LOAD_ERROR",
-        error: reportTaskError("tasks.updateMany", err, "Failed to update tasks"),
-      });
-    }
-  }, []);
+  const completeManyTasks = useCallback(
+    async (ids: string[]): Promise<TaskMutationOutcome<Task[]>> => {
+      try {
+        const tasks = await completeManyTasksApi(ids);
+        dispatch({ type: "TASKS_UPDATED", tasks });
+        if (tasks.some((task) => task.recurrence)) await refreshTasks();
+        return durablyAcknowledgedTaskMutation("tasks.bulkComplete", tasks);
+      } catch (err) {
+        const outcome = reportTaskMutationError<Task[]>("tasks.bulkComplete", err);
+        if (outcome.state === "committed-persistence-pending") {
+          await reconcilePendingMutation();
+        }
+        return outcome;
+      }
+    },
+    [reconcilePendingMutation, refreshTasks],
+  );
+
+  const deleteManyTasks = useCallback(
+    async (ids: string[]): Promise<TaskMutationOutcome<void>> => {
+      try {
+        const value = await deleteManyTasksApi(ids);
+        dispatch({ type: "TASKS_REMOVED", ids });
+        return durablyAcknowledgedTaskMutation("tasks.bulkDelete", value);
+      } catch (err) {
+        const outcome = reportTaskMutationError<void>("tasks.bulkDelete", err);
+        if (outcome.state === "committed-persistence-pending") {
+          await reconcilePendingMutation();
+        }
+        return outcome;
+      }
+    },
+    [reconcilePendingMutation],
+  );
+
+  const updateManyTasks = useCallback(
+    async (ids: string[], changes: UpdateTaskInput): Promise<TaskMutationOutcome<Task[]>> => {
+      try {
+        const tasks = await updateManyTasksApi(ids, changes);
+        dispatch({ type: "TASKS_UPDATED", tasks });
+        return durablyAcknowledgedTaskMutation("tasks.bulkUpdate", tasks);
+      } catch (err) {
+        const outcome = reportTaskMutationError<Task[]>("tasks.bulkUpdate", err);
+        if (outcome.state === "committed-persistence-pending") {
+          await reconcilePendingMutation();
+        }
+        return outcome;
+      }
+    },
+    [reconcilePendingMutation],
+  );
 
   useEffect(() => {
     void refreshTasks();
   }, [refreshTasks]);
 
-  const contextValue = useMemo(
+  const contextValue = useMemo<TaskContextValue>(
     () => ({
       state,
       createTask,
@@ -274,7 +364,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
   return <TaskContext.Provider value={contextValue}>{children}</TaskContext.Provider>;
 }
 
-export function useTaskContext() {
+export function useTaskContext(): TaskContextValue {
   const ctx = useContext(TaskContext);
   if (!ctx) throw new Error("useTaskContext must be used within TaskProvider");
   return ctx;

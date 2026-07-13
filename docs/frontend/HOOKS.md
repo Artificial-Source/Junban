@@ -48,9 +48,9 @@
   - `handleIndent: (id: string) => Promise<void>`
   - `handleOutdent: (id: string) => Promise<void>`
   - `handleReorder: (orderedIds: string[]) => Promise<void>`
-- **Key Dependencies:** `useTaskContext`, `useSoundEffect`, `api` (indentTask, outdentTask, reorderTasks)
+- **Key Dependencies:** `useTaskContext`, `useUndoContext`, `requireTaskMutationApplied`, `useSoundEffect`, and direct task APIs for indent/outdent/reorder/relation snapshots
 - **Used By:** `App.tsx` (provides handlers to all views)
-- **Notes:** Sound effects triggered on create, complete, and delete (if enabled in settings). `handleDeleteTask` also clears `selectedTaskId`. `handleCreateTask` accepts a parsed task object (output of the NLP parser). `handleUpdateDueDate` is a convenience wrapper that converts date strings to ISO format. Indent/outdent/reorder silently catch errors as non-critical.
+- **Notes:** The core-action adapter consumes real typed context outcomes; it no longer manufactures placeholder `Task` values. A durable acknowledgement or known committed-persistence-pending result counts as applied, while a failed outcome rejects the command. Undo entries, create/complete/delete sounds, and detail-selection clearing occur only after an applied result. Pending persistence is not described as durably saved and the handler never repeats that mutation. Direct indent/outdent/reorder errors reject instead of being silently swallowed. `handleCreateTask` accepts parsed task input, and `handleUpdateDueDate` converts date strings to ISO format.
 
 ---
 
@@ -104,9 +104,9 @@
   - `handleBulkDelete: () => Promise<void>`
   - `handleBulkMoveToProject: (projectId: string | null) => Promise<void>`
   - `handleBulkAddTag: (tag: string) => Promise<void>`
-- **Key Dependencies:** `useTaskContext` (completeManyTasks, deleteManyTasks, updateManyTasks, updateTask), `useSoundEffect`
+- **Key Dependencies:** `useTaskContext`, `useUndoContext`, `requireTaskMutationApplied`, and `useSoundEffect`
 - **Used By:** `App.tsx` (passed to `BulkActionBar`)
-- **Notes:** All operations convert the `Set<string>` to an array of IDs, call the appropriate TaskContext method, and clear selection on completion. `handleBulkComplete` and `handleBulkDelete` play sound effects. `handleBulkAddTag` iterates tasks individually to append the tag to each task's existing tags (avoids replacing existing tags). `handleBulkMoveToProject` accepts `null` to remove tasks from a project.
+- **Notes:** Operations convert the selection to IDs and consume typed mutation outcomes. Selection clearing and complete/delete sounds happen only after every required mutation is semantically applied; failed outcomes reject and retain selection. Known committed-persistence-pending bulk actions count as applied and remain undoable when snapshots make that safe, but are not presented as durably saved and are never reissued. `handleBulkAddTag` appends per-task tags without replacing existing tags; a partial loop failure retains selection for recovery. `handleBulkMoveToProject` accepts `null` to move tasks to Inbox.
 
 ---
 

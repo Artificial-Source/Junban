@@ -14,6 +14,21 @@ const mockReorderTasks = vi.fn();
 const mockListTaskRelations = vi.fn().mockResolvedValue([]);
 const mockAddTaskRelation = vi.fn();
 
+const acknowledged = (value: unknown = undefined) => ({
+  state: "durably-acknowledged" as const,
+  operation: "tasks.update" as const,
+  committed: true as const,
+  durablyAcknowledged: true as const,
+  value,
+});
+const failed = {
+  state: "failed" as const,
+  operation: "tasks.update" as const,
+  committed: undefined,
+  message: "mutation failed",
+  retryable: false,
+};
+
 // Undo manager mock — tracks perform calls
 const mockPerform = vi.fn().mockImplementation(async (action: any) => {
   await action.execute();
@@ -87,6 +102,12 @@ import { useTaskHandlers } from "../../../src/ui/hooks/useTaskHandlers.js";
 describe("useTaskHandlers", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockCreateTask.mockResolvedValue(acknowledged({ id: "created" }));
+    mockUpdateTask.mockResolvedValue(acknowledged({ id: "updated" }));
+    mockCompleteTask.mockResolvedValue(acknowledged({ id: "completed" }));
+    mockDeleteTask.mockResolvedValue(acknowledged());
+    mockRestoreTask.mockResolvedValue(acknowledged({ id: "restored" }));
+    mockRefreshTasks.mockResolvedValue({ state: "loaded", tasks: [] });
   });
 
   it("handleCreateTask calls createTask with parsed input and plays sound", async () => {
@@ -164,6 +185,40 @@ describe("useTaskHandlers", () => {
     expect(mockPlaySound).toHaveBeenCalledWith("complete");
   });
 
+  it("does not play completion feedback when the mutation outcome fails", async () => {
+    mockCompleteTask.mockResolvedValueOnce(failed);
+    const { result } = renderHook(() => useTaskHandlers(null));
+
+    await expect(
+      act(async () => {
+        await result.current.handleToggleTask("t1");
+      }),
+    ).rejects.toThrow("mutation failed");
+
+    expect(mockPlaySound).not.toHaveBeenCalledWith("complete");
+  });
+
+  it("treats committed-persistence-pending completion as applied without retrying it", async () => {
+    mockCompleteTask.mockResolvedValueOnce({
+      state: "committed-persistence-pending",
+      operation: "tasks.complete",
+      committed: true,
+      durablyAcknowledged: false,
+      code: "POST_COMMIT_DURABILITY_FAILED",
+      message: "save pending",
+      retryable: true,
+    });
+    const { result } = renderHook(() => useTaskHandlers(null));
+
+    await act(async () => {
+      await result.current.handleToggleTask("t1");
+    });
+
+    expect(mockCompleteTask).toHaveBeenCalledTimes(1);
+    expect(mockPerform).toHaveBeenCalledTimes(1);
+    expect(mockPlaySound).toHaveBeenCalledWith("complete");
+  });
+
   it("handleToggleTask uncompletes a completed task via undo manager", async () => {
     const { result } = renderHook(() => useTaskHandlers(null));
 
@@ -201,6 +256,21 @@ describe("useTaskHandlers", () => {
     const action = mockPerform.mock.calls[0][0];
     expect(action.description).toBe('Delete "Task 1"');
     expect(mockPlaySound).toHaveBeenCalledWith("delete");
+  });
+
+  it("keeps task selection and suppresses delete feedback when deletion fails", async () => {
+    mockDeleteTask.mockResolvedValueOnce({ ...failed, operation: "tasks.delete" });
+    const { result } = renderHook(() => useTaskHandlers(null));
+    act(() => result.current.handleSelectTask("t1"));
+
+    await expect(
+      act(async () => {
+        await result.current.handleDeleteTask("t1");
+      }),
+    ).rejects.toThrow("mutation failed");
+
+    expect(result.current.selectedTaskId).toBe("t1");
+    expect(mockPlaySound).not.toHaveBeenCalledWith("delete");
   });
 
   it("handleUpdateTask captures old fields and pushes update action via undo manager", async () => {
@@ -304,6 +374,17 @@ describe("useTaskHandlers", () => {
     });
 
     expect(mockOutdentTask).toHaveBeenCalledWith("t1");
+  });
+
+  it("surfaces direct indent, outdent, and reorder failures", async () => {
+    const { result } = renderHook(() => useTaskHandlers(null));
+    mockIndentTask.mockRejectedValueOnce(new Error("indent failed"));
+    mockOutdentTask.mockRejectedValueOnce(new Error("outdent failed"));
+    mockReorderTasks.mockRejectedValueOnce(new Error("reorder failed"));
+
+    await expect(result.current.handleIndent("t1")).rejects.toThrow("indent failed");
+    await expect(result.current.handleOutdent("t1")).rejects.toThrow("outdent failed");
+    await expect(result.current.handleReorder(["t1"])).rejects.toThrow("reorder failed");
   });
 
   it("handleReorder calls api.reorderTasks", async () => {

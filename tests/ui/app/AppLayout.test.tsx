@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 
 vi.mock("../../../src/ui/components/Sidebar.js", () => ({
   Sidebar: () => <nav aria-label="Sidebar" />,
@@ -22,8 +22,11 @@ function makeProps(overrides: Record<string, unknown> = {}) {
     tasks: [],
     projects: [],
     availableTags: [],
+    hasLoaded: true,
     loading: false,
-    error: null,
+    loadError: null,
+    refreshError: null,
+    onRetryTasks: noop,
     sidebarCollapsed: false,
     onToggleSidebar: noop,
     panels: [],
@@ -93,6 +96,42 @@ describe("AppLayout accessibility semantics", () => {
     expect(screen.getAllByRole("main")).toHaveLength(1);
     expect(screen.getByRole("main")).toHaveAttribute("id", "main-content");
     expect(screen.getByRole("main")).toHaveAttribute("tabindex", "-1");
+  });
+
+  it("offers Retry when the initial task load fails", () => {
+    const onRetryTasks = vi.fn();
+    render(
+      <AppLayout
+        {...makeProps({
+          hasLoaded: false,
+          loadError: "network offline",
+          onRetryTasks,
+        })}
+      />,
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not load tasks: network offline");
+    expect(screen.queryByText("Rendered view")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetryTasks).toHaveBeenCalledOnce();
+  });
+
+  it("retains rendered content and surfaces a later refresh failure", () => {
+    const onRetryTasks = vi.fn();
+    render(
+      <AppLayout
+        {...makeProps({
+          tasks: [{ id: "task-1", title: "Retained" }],
+          refreshError: "read failed",
+          onRetryTasks,
+        })}
+      />,
+    );
+
+    expect(screen.getByText("Rendered view")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Showing the last loaded snapshot");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetryTasks).toHaveBeenCalledOnce();
   });
 
   it("moves focus to main content when the route changes", () => {

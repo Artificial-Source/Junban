@@ -130,6 +130,24 @@ describe("createTask", () => {
     expect(result).toEqual(created);
   });
 
+  it("sends a caller-retained idempotency key for HTTP retries", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve({ id: "t2", title: "New task" }),
+    });
+
+    await createTask({ title: "New task" }, { idempotencyKey: " create-task-1 " });
+
+    expect(mockFetch).toHaveBeenCalledWith("/api/tasks", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": "create-task-1",
+      },
+      body: JSON.stringify({ title: "New task" }),
+    });
+  });
+
   it("throws on error response", async () => {
     mockFetch.mockResolvedValueOnce({
       ok: false,

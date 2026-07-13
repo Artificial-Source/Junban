@@ -1,6 +1,9 @@
 import type { Task, CreateTaskInput, UpdateTaskInput } from "../../core/types.js";
 import type { ImportedTask, ImportResult } from "../../core/import.js";
-import type { ApplicationMutationOptions } from "../../application/operations.js";
+import {
+  applicationMutationOptionsFromIdempotencyKey,
+  type ApplicationMutationOptions,
+} from "../../application/operations.js";
 import {
   useDirectServices,
   BASE,
@@ -10,6 +13,16 @@ import {
   apiFetch,
 } from "./helpers.js";
 import { executeDirectOperationMutation, getOperations } from "./direct-services.js";
+
+function taskMutationHeaderInit(
+  mutation: ApplicationMutationOptions | undefined,
+  json = false,
+): Pick<RequestInit, "headers"> {
+  const headers: Record<string, string> = json ? { "Content-Type": "application/json" } : {};
+  const retained = applicationMutationOptionsFromIdempotencyKey(mutation?.idempotencyKey);
+  if (retained?.idempotencyKey) headers["Idempotency-Key"] = retained.idempotencyKey;
+  return Object.keys(headers).length > 0 ? { headers } : {};
+}
 
 export async function listTasks(params?: {
   search?: string;
@@ -46,7 +59,7 @@ export async function createTask(
   return handleResponse<Task>(
     await apiFetch(`${BASE}/tasks`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      ...taskMutationHeaderInit(mutation, true),
       body: JSON.stringify(input),
     }),
   );
@@ -63,7 +76,10 @@ export async function completeTask(
     );
   }
   return handleResponse<Task>(
-    await apiFetch(`${BASE}/tasks/${encodeURIComponent(id)}/complete`, { method: "POST" }),
+    await apiFetch(`${BASE}/tasks/${encodeURIComponent(id)}/complete`, {
+      method: "POST",
+      ...taskMutationHeaderInit(mutation),
+    }),
   );
 }
 
@@ -81,7 +97,7 @@ export async function updateTask(
   return handleResponse<Task>(
     await apiFetch(`${BASE}/tasks/${encodeURIComponent(id)}`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
+      ...taskMutationHeaderInit(mutation, true),
       body: JSON.stringify(input),
     }),
   );
@@ -95,7 +111,10 @@ export async function deleteTask(id: string, mutation?: ApplicationMutationOptio
     );
   }
   await handleVoidResponse(
-    await apiFetch(`${BASE}/tasks/${encodeURIComponent(id)}`, { method: "DELETE" }),
+    await apiFetch(`${BASE}/tasks/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      ...taskMutationHeaderInit(mutation),
+    }),
   );
 }
 
@@ -112,7 +131,7 @@ export async function restoreTask(
   return handleResponse<Task>(
     await apiFetch(`${BASE}/tasks/restore`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      ...taskMutationHeaderInit(mutation, true),
       body: JSON.stringify(task),
     }),
   );
@@ -131,7 +150,7 @@ export async function completeManyTasks(
   return handleResponse<Task[]>(
     await apiFetch(`${BASE}/tasks/bulk/complete`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      ...taskMutationHeaderInit(mutation, true),
       body: JSON.stringify({ ids }),
     }),
   );
@@ -150,7 +169,7 @@ export async function deleteManyTasks(
   await handleVoidResponse(
     await apiFetch(`${BASE}/tasks/bulk/delete`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      ...taskMutationHeaderInit(mutation, true),
       body: JSON.stringify({ ids }),
     }),
   );
@@ -170,7 +189,7 @@ export async function updateManyTasks(
   return handleResponse<Task[]>(
     await apiFetch(`${BASE}/tasks/bulk/update`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      ...taskMutationHeaderInit(mutation, true),
       body: JSON.stringify({ ids, changes }),
     }),
   );
@@ -201,7 +220,10 @@ export async function indentTask(id: string, mutation?: ApplicationMutationOptio
     );
   }
   return handleResponse<Task>(
-    await apiFetch(`${BASE}/tasks/${encodeURIComponent(id)}/indent`, { method: "POST" }),
+    await apiFetch(`${BASE}/tasks/${encodeURIComponent(id)}/indent`, {
+      method: "POST",
+      ...taskMutationHeaderInit(mutation),
+    }),
   );
 }
 
@@ -216,7 +238,10 @@ export async function outdentTask(
     );
   }
   return handleResponse<Task>(
-    await apiFetch(`${BASE}/tasks/${encodeURIComponent(id)}/outdent`, { method: "POST" }),
+    await apiFetch(`${BASE}/tasks/${encodeURIComponent(id)}/outdent`, {
+      method: "POST",
+      ...taskMutationHeaderInit(mutation),
+    }),
   );
 }
 
@@ -233,7 +258,7 @@ export async function reorderTasks(
   await handleVoidResponse(
     await apiFetch(`${BASE}/tasks/reorder`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      ...taskMutationHeaderInit(mutation, true),
       body: JSON.stringify({ orderedIds }),
     }),
   );
@@ -253,7 +278,7 @@ export async function importTasks(
   return handleResponse<ImportResult>(
     await apiFetch(`${BASE}/tasks/import`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      ...taskMutationHeaderInit(mutation, true),
       body: JSON.stringify({ tasks }),
     }),
   );
@@ -297,7 +322,7 @@ export async function addTaskRelation(
   await handleVoidResponse(
     await apiFetch(`${BASE}/tasks/${encodeURIComponent(taskId)}/relations`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      ...taskMutationHeaderInit(mutation, true),
       body: JSON.stringify({ relatedTaskId, type }),
     }),
   );
@@ -317,7 +342,7 @@ export async function removeTaskRelation(
   await handleVoidResponse(
     await apiFetch(
       `${BASE}/tasks/${encodeURIComponent(taskId)}/relations/${encodeURIComponent(relatedTaskId)}`,
-      { method: "DELETE" },
+      { method: "DELETE", ...taskMutationHeaderInit(mutation) },
     ),
   );
 }

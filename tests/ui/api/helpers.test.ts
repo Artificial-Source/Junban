@@ -156,6 +156,25 @@ describe("response helpers", () => {
     }
   });
 
+  it("preserves canonical committed and retryable metadata", async () => {
+    const response = new Response(
+      JSON.stringify({
+        error: "Save pending",
+        code: "POST_COMMIT_DURABILITY_FAILED",
+        committed: true,
+        retryable: true,
+      }),
+      { status: 503 },
+    );
+
+    await expect(handleResponse(response)).rejects.toMatchObject({
+      name: "ApiError",
+      code: "POST_COMMIT_DURABILITY_FAILED",
+      committed: true,
+      retryable: true,
+    });
+  });
+
   it("throws ApiError for void responses without JSON bodies", async () => {
     const response = new Response("not-json", { status: 503 });
 

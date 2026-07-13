@@ -15,6 +15,7 @@ import {
   createUpdateAction,
 } from "../../core/actions.js";
 import type { Task, CreateTaskInput, UpdateTaskInput } from "../../core/types.js";
+import { requireTaskMutationApplied } from "../task-mutations.js";
 
 export function useTaskHandlers(
   selectedProjectId: string | null,
@@ -29,34 +30,33 @@ export function useTaskHandlers(
   // O(1) task lookups instead of O(n) per lookup
   const taskMap = useMemo(() => new Map(state.tasks.map((t) => [t.id, t])), [state.tasks]);
 
-  // Adapter: bridges TaskContext methods to the ActionAPI shape expected by action creators.
-  // The action creators call through this, getting both the API call AND local state dispatch.
-  // On undo, refreshTasks re-syncs state from the server.
+  // Command bridge: known-applied outcomes resolve (and may be undone), while
+  // pre-commit/unknown failures reject so UndoManager never records false success.
   const actionApi = useMemo(
     () => ({
       completeTask: async (id: string) => {
-        await completeTask(id);
-        return {} as Task;
+        requireTaskMutationApplied(await completeTask(id));
       },
-      deleteTask,
+      deleteTask: async (id: string) => {
+        requireTaskMutationApplied(await deleteTask(id));
+      },
       updateTask: async (id: string, input: UpdateTaskInput) => {
-        await updateTask(id, input);
-        return {} as Task;
+        requireTaskMutationApplied(await updateTask(id, input));
       },
       createTask: async (input: CreateTaskInput) => {
-        await createTask(input);
-        return {} as Task;
+        requireTaskMutationApplied(await createTask(input));
       },
       restoreTask: async (task: Task) => {
-        await restoreTask(task);
-        return {} as Task;
+        requireTaskMutationApplied(await restoreTask(task));
       },
       listTaskRelations,
       addTaskRelation,
       completeManyTasks: async () => {},
       deleteManyTasks: async () => {},
-      updateManyTasks: async () => [] as Task[],
-      refreshTasks,
+      updateManyTasks: async () => {},
+      refreshTasks: async () => {
+        await refreshTasks();
+      },
     }),
     [completeTask, deleteTask, updateTask, createTask, restoreTask, refreshTasks],
   );
@@ -80,7 +80,7 @@ export function useTaskHandlers(
       const match = projects.find((p) => p.name.toLowerCase() === parsed.project!.toLowerCase());
       if (match) projectId = match.id;
     }
-    await createTask({
+    const outcome = await createTask({
       title: parsed.title,
       priority: parsed.priority,
       dueDate: parsed.dueDate?.toISOString() ?? null,
@@ -93,6 +93,7 @@ export function useTaskHandlers(
       isSomeday: parsed.isSomeday ?? undefined,
       dreadLevel: parsed.dreadLevel ?? undefined,
     });
+    requireTaskMutationApplied(outcome);
     playSound("create");
   };
 
@@ -128,7 +129,7 @@ export function useTaskHandlers(
     const task = taskMap.get(id);
     if (!task) {
       // Fallback: no snapshot available, just update without undo
-      await updateTask(id, input);
+      requireTaskMutationApplied(await updateTask(id, input));
       return;
     }
     // Snapshot old fields for the keys being changed
@@ -150,7 +151,7 @@ export function useTaskHandlers(
     if (task) {
       await undoManager.perform(createDeleteAction(actionApi, task as Task));
     } else {
-      await deleteTask(id);
+      requireTaskMutationApplied(await deleteTask(id));
     }
     playSound("delete");
     setSelectedTaskId(null);
@@ -170,7 +171,7 @@ export function useTaskHandlers(
         };
         await undoManager.perform(createUpdateAction(actionApi, taskId, oldFields, newFields));
       } else {
-        await updateTask(taskId, newFields);
+        requireTaskMutationApplied(await updateTask(taskId, newFields));
       }
     },
     [updateTask, undoManager, actionApi, taskMap],
@@ -178,41 +179,31 @@ export function useTaskHandlers(
 
   const handleAddSubtask = useCallback(
     async (parentId: string, title: string) => {
-      await createTask({
-        title,
-        priority: null,
-        dueDate: null,
-        dueTime: false,
-        tags: [],
-        projectId: selectedProjectId,
-        parentId,
-      });
+      requireTaskMutationApplied(
+        await createTask({
+          title,
+          priority: null,
+          dueDate: null,
+          dueTime: false,
+          tags: [],
+          projectId: selectedProjectId,
+          parentId,
+        }),
+      );
     },
     [createTask, selectedProjectId],
   );
 
   const handleIndent = useCallback(async (id: string) => {
-    try {
-      await indentTask(id);
-    } catch {
-      // Non-critical
-    }
+    await indentTask(id);
   }, []);
 
   const handleOutdent = useCallback(async (id: string) => {
-    try {
-      await outdentTask(id);
-    } catch {
-      // Non-critical
-    }
+    await outdentTask(id);
   }, []);
 
   const handleReorder = useCallback(async (orderedIds: string[]) => {
-    try {
-      await reorderTasks(orderedIds);
-    } catch {
-      // Non-critical — visual order already reflects the change
-    }
+    await reorderTasks(orderedIds);
   }, []);
 
   const selectedTask = selectedTaskId ? (taskMap.get(selectedTaskId) ?? null) : null;

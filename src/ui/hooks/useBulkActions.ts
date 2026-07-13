@@ -9,6 +9,7 @@ import {
 } from "../../core/actions.js";
 import { addTaskRelation, listTaskRelations } from "../api/tasks.js";
 import type { Task, CreateTaskInput, UpdateTaskInput } from "../../core/types.js";
+import { requireTaskMutationApplied } from "../task-mutations.js";
 
 export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: () => void) {
   const {
@@ -26,35 +27,39 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
   const { undoManager } = useUndoContext();
   const playSound = useSoundEffect();
 
-  // Adapter: bridges TaskContext methods to the ActionAPI shape expected by action creators.
+  // Command bridge rejects only non-applied outcomes. A known commit pending
+  // persistence remains undoable, but is never represented as a durable save.
   const actionApi = useMemo(
     () => ({
       completeTask: async (id: string) => {
-        await completeTask(id);
-        return {} as Task;
+        requireTaskMutationApplied(await completeTask(id));
       },
-      deleteTask,
+      deleteTask: async (id: string) => {
+        requireTaskMutationApplied(await deleteTask(id));
+      },
       updateTask: async (id: string, input: UpdateTaskInput) => {
-        await updateTask(id, input);
-        return {} as Task;
+        requireTaskMutationApplied(await updateTask(id, input));
       },
       createTask: async (input: CreateTaskInput) => {
-        await createTask(input);
-        return {} as Task;
+        requireTaskMutationApplied(await createTask(input));
       },
       restoreTask: async (task: Task) => {
-        await restoreTask(task);
-        return {} as Task;
+        requireTaskMutationApplied(await restoreTask(task));
       },
       listTaskRelations,
       addTaskRelation,
-      completeManyTasks,
-      deleteManyTasks,
-      updateManyTasks: async (ids: string[], changes: UpdateTaskInput) => {
-        await updateManyTasks(ids, changes);
-        return [] as Task[];
+      completeManyTasks: async (ids: string[]) => {
+        requireTaskMutationApplied(await completeManyTasks(ids));
       },
-      refreshTasks,
+      deleteManyTasks: async (ids: string[]) => {
+        requireTaskMutationApplied(await deleteManyTasks(ids));
+      },
+      updateManyTasks: async (ids: string[], changes: UpdateTaskInput) => {
+        requireTaskMutationApplied(await updateManyTasks(ids, changes));
+      },
+      refreshTasks: async () => {
+        await refreshTasks();
+      },
     }),
     [
       completeTask,
@@ -75,7 +80,7 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
     if (tasks.length > 0) {
       await undoManager.perform(createBulkCompleteAction(actionApi, tasks));
     } else {
-      await completeManyTasks(ids);
+      requireTaskMutationApplied(await completeManyTasks(ids));
     }
     playSound("complete");
     clearSelection();
@@ -87,7 +92,7 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
     if (tasks.length > 0) {
       await undoManager.perform(createBulkDeleteAction(actionApi, tasks));
     } else {
-      await deleteManyTasks(ids);
+      requireTaskMutationApplied(await deleteManyTasks(ids));
     }
     playSound("delete");
     clearSelection();
@@ -99,7 +104,7 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
     if (tasks.length > 0) {
       await undoManager.perform(createBulkUpdateAction(actionApi, tasks, { projectId }));
     } else {
-      await updateManyTasks(ids, { projectId });
+      requireTaskMutationApplied(await updateManyTasks(ids, { projectId }));
     }
     clearSelection();
   };
@@ -112,7 +117,7 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
       if (task) {
         const existingTags = task.tags.map((t) => t.name);
         if (!existingTags.includes(tag)) {
-          await updateTask(id, { tags: [...existingTags, tag] });
+          requireTaskMutationApplied(await updateTask(id, { tags: [...existingTags, tag] }));
         }
       }
     }

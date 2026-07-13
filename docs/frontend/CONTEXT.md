@@ -28,28 +28,27 @@ This nesting order still matters because inner providers can depend on outer one
 
 ## TaskContext.tsx
 
-- **Path:** `src/ui/context/TaskContext.tsx` (235 lines)
-- **Purpose:** Central task state management. Provides all tasks and CRUD operations to the component tree via a reducer-based state pattern.
+- **Path:** `src/ui/context/TaskContext.tsx`
+- **Purpose:** Central task snapshot and mutation contract. It keeps read lifecycle state separate from mutation outcomes.
 - **Key Exports:**
-  - `TaskProvider` -- context provider component
-  - `useTaskContext()` -- hook to consume the context
+  - `TaskProvider` and `useTaskContext()`
+  - `TaskState`, `TaskRefreshOutcome`, and the re-exported typed mutation outcome/helpers from `src/ui/task-mutations.ts`
 - **Context Value:**
-  - `state: TaskState` -- task state object containing:
-    - `tasks: Task[]` -- all tasks in the system
-    - `loading: boolean` -- initial load state
-    - `error: string | null` -- last error message
-  - `createTask: (input: CreateTaskInput) => Promise<void>` -- create a new task (optimistic add)
-  - `updateTask: (id, input: UpdateTaskInput) => Promise<void>` -- update task fields
-  - `completeTask: (id) => Promise<void>` -- mark task as completed (triggers full refresh if task has recurrence)
-  - `deleteTask: (id) => Promise<void>` -- delete a task
-  - `completeManyTasks: (ids) => Promise<void>` -- bulk complete (triggers full refresh if any have recurrence)
-  - `deleteManyTasks: (ids) => Promise<void>` -- bulk delete
-  - `updateManyTasks: (ids, changes: UpdateTaskInput) => Promise<void>` -- bulk update
-  - `refreshTasks: () => Promise<void>` -- re-fetch all tasks from the API
-- **State Management:** Uses `useReducer` with actions: `LOAD_START`, `LOAD_SUCCESS`, `LOAD_ERROR`, `TASK_ADDED`, `TASK_UPDATED`, `TASK_REMOVED`, `TASKS_UPDATED`, `TASKS_REMOVED`
-- **Key Dependencies:** `api` (listTasks, createTask, completeTask, updateTask, deleteTask, completeManyTasks, deleteManyTasks, updateManyTasks)
-- **Used By:** Nearly every view and many components that display or modify tasks. AIContext depends on `refreshTasks` for syncing AI-created tasks.
-- **Notes:** Fetches all tasks on mount via `refreshTasks`, but schedules that first refresh just after the initial paint (`requestIdleCallback` with a short timeout or a minimal timer fallback) so the shell can render its skeleton immediately. Each CRUD operation dispatches an optimistic update to the reducer and calls the API in the background. Errors are captured via `LOAD_ERROR` dispatches rather than thrown, and task API failures are also recorded in the saved diagnostics log shown from Settings -> About. The `TASKS_UPDATED` and `TASKS_REMOVED` actions use `Map`/`Set` for efficient bulk operations. All callbacks are memoized with `useCallback`, and the context value is wrapped in `useMemo`.
+  - `state.tasks: Task[]` -- the last complete task snapshot plus exact acknowledged mutation values applied since that read
+  - `state.hasLoaded` -- whether any complete snapshot has loaded
+  - `state.loading` -- whether a task read is active
+  - `state.loadError` -- blocking initial-read error only
+  - `state.refreshError` -- non-destructive later refresh/reconciliation error
+  - Task create/update/complete/delete/restore and bulk methods return `Promise<TaskMutationOutcome<T>>`, where `T` is the real API value (`Task`, `Task[]`, or `void`)
+  - `refreshTasks(): Promise<TaskRefreshOutcome>` -- records the correct initial/later read state and retains existing tasks on failure
+- **Mutation outcome states:**
+  - `durably-acknowledged` -- committed and durably acknowledged, with the actual returned value
+  - `committed-persistence-pending` -- the domain change is known applied but durability recovery remains pending; callers must not repeat the domain mutation
+  - `failed` -- pre-commit or commit-unknown failure with operation, optional canonical code/commit knowledge, message, and retryability metadata
+- **Command helpers:** `isTaskMutationApplied`, `isTaskMutationDurablyAcknowledged`, and `requireTaskMutationApplied`. The last helper resolves both applied states but throws `TaskMutationCommandError` for `failed`, giving action/command bridges rejection semantics without inventing task values.
+- **Key Dependencies:** Typed task API functions and the saved diagnostics log.
+- **Used By:** Task views/handlers, bulk actions, feature-scoped AI refresh, plugins, and app state.
+- **Notes:** Mutation failures never enter initial-load state. A pending-persistence outcome performs only a read reconciliation; it never reissues the mutation, and the direct runtime keeps its lifecycle **Retry save** recovery visible. Recurring completions apply the exact completed value first, so a failed follow-up recurrence read remains a committed action and is reported through `refreshError`. `Map`/`Set` are used for efficient bulk reducer updates.
 
 ---
 
@@ -190,7 +189,7 @@ This nesting order still matters because inner providers can depend on outer one
   - `undoToken?: number` -- exact redo-stack entry identity for an undo action toast
 - **Key Dependencies:** `UndoManager` from `core/undo.js`
 - **Used By:** `App.tsx` (renders Toast from undo context), `useTaskHandlers.ts` (pushes undo entries for task completion/deletion)
-- **Notes:** The `UndoManager` is created once via `useState` initializer. The context subscribes to `undoManager.subscribe()` to reactively update `canUndo`/`canRedo` state and invalidate undo toasts whose exact redo token is no longer stack-top. A newer undo replaces the stale undo-action kind while ordinary/reminder toasts retain FIFO order. All dismissal paths filter by stable ID, so a manually dismissed async action cannot later remove its successor. `showToast` acknowledges queue submission only; a reminder's channel delivery never waits for the user to activate **View**. The context value is memoized with `useMemo`.
+- **Notes:** The `UndoManager` is created once via `useState` initializer. Undo and redo peek and await their operation before moving the exact tokenized stack entry; a rejected operation leaves the source stack and `canUndo`/`canRedo` flags unchanged, so the context cannot emit a false success toast. The context subscribes to stack changes and invalidates undo toasts whose exact redo token is no longer stack-top. A newer undo replaces the stale undo-action kind while ordinary/reminder toasts retain FIFO order. All dismissal paths filter by stable ID. `showToast` acknowledges queue submission only; reminder delivery never waits for the user to activate **View**.
 
 ---
 

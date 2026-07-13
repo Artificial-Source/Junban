@@ -171,7 +171,7 @@ test.describe("Advanced sound and notification settings", () => {
     await openSettings(page, "Advanced");
     const content = settingsContent(page);
     await expect(content.getByRole("heading", { name: "Notifications" })).toBeVisible();
-    await expect(content.getByText("Browser notifications", { exact: true })).toBeVisible();
+    await expect(content.getByText("Browser system notifications", { exact: true })).toBeVisible();
     await expect(content.getByText("In-app toast notifications")).toBeVisible();
     await expect(content.getByText("Default reminder offset")).toBeVisible();
   });

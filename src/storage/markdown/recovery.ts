@@ -12,6 +12,13 @@ import {
   ensurePrivateDirectorySync,
   writePrivateFileSync,
 } from "../../utils/private-fs.js";
+import {
+  markdownVaultIdentityPath,
+  refreshMarkdownVaultPath,
+  validateMarkdownVaultPath,
+  type MarkdownPathIdentity,
+  type MarkdownVaultPath,
+} from "./vault-path.js";
 
 const logger = createLogger("storage-md");
 const TRANSACTION_PREFIX = "transaction-";
@@ -40,7 +47,7 @@ type TransactionMarker = {
   hadBasePath: boolean;
 };
 
-type PathIdentity = { dev: number; ino: number };
+type PathIdentity = MarkdownPathIdentity;
 
 type PrivateWriteLockMarker = {
   version: RecoveryVersion;
@@ -85,6 +92,7 @@ export type MarkdownTransactionMetrics = {
 
 export type MarkdownTransaction = {
   marker: TransactionMarker;
+  vaultPath: MarkdownVaultPath;
   transactionPath: string;
   markerPath: string;
   backupPath: string;
@@ -110,6 +118,8 @@ export type MarkdownTransaction = {
   mutatedStorageParents: Set<string>;
   journalEntries: number;
   journalPayloadBytes: number;
+  /** Initial mode repair is already rollback-safe through retained descriptors. */
+  preparingInitialLoad?: boolean;
 };
 
 function stateHomePath(): string {
@@ -129,9 +139,45 @@ function recoveryRootPath(): string {
   return path.join(stateHomePath(), "junban", "markdown-recovery");
 }
 
-function vaultRecoveryPath(basePath: string): string {
-  const vaultId = createHash("sha256").update(path.resolve(basePath)).digest("hex");
+function recoveryPathForIdentity(identityPath: string): string {
+  const vaultId = createHash("sha256").update(identityPath).digest("hex");
   return path.join(recoveryRootPath(), vaultId);
+}
+
+function vaultRecoveryPath(vaultPath: MarkdownVaultPath): string {
+  return recoveryPathForIdentity(vaultPath.identityPath);
+}
+
+function migrateLegacyVaultRecoveryPath(vaultPath: MarkdownVaultPath): string {
+  const canonicalPath = vaultRecoveryPath(vaultPath);
+  const legacyPath = recoveryPathForIdentity(path.resolve(vaultPath.legacyIdentityPath));
+  if (legacyPath === canonicalPath) return canonicalPath;
+
+  const legacyStats = statsIfPresent(legacyPath);
+  if (!legacyStats) return canonicalPath;
+  assertPrivateDirectory(legacyPath, legacyStats);
+  const legacyEntries = fs.readdirSync(legacyPath);
+  if (legacyEntries.length === 0) {
+    removeDirectoryTreeDurably(legacyPath);
+    return canonicalPath;
+  }
+
+  const canonicalStats = statsIfPresent(canonicalPath);
+  if (canonicalStats) {
+    assertPrivateDirectory(canonicalPath, canonicalStats);
+    if (fs.readdirSync(canonicalPath).length > 0) {
+      throw new StorageError(
+        `refuse ambiguous canonical and pre-canonical Markdown recovery state for ${vaultPath.basePath}`,
+      );
+    }
+    removeDirectoryTreeDurably(canonicalPath);
+  }
+
+  assertTrustedPathSync(canonicalPath);
+  fs.renameSync(legacyPath, canonicalPath);
+  assertPrivateDirectory(canonicalPath);
+  syncDirectory(path.dirname(canonicalPath));
+  return canonicalPath;
 }
 
 function statsIfPresent(targetPath: string): fs.Stats | undefined {
@@ -211,11 +257,11 @@ function removeSharedNotice(transaction: MarkdownTransaction): void {
   syncDirectory(path.dirname(transaction.sharedNoticePath));
 }
 
-function sharedLockPath(basePath: string): string {
-  return path.join(
-    path.dirname(basePath),
-    `.${path.basename(basePath)}.junban-shared-transaction.lock`,
-  );
+function sharedLockPath(vaultPath: MarkdownVaultPath): string {
+  const lockName = vaultPath.caseInsensitive
+    ? path.basename(vaultPath.identityPath)
+    : path.basename(vaultPath.basePath);
+  return path.join(path.dirname(vaultPath.basePath), `.${lockName}.junban-shared-transaction.lock`);
 }
 
 function assertSharedLock(transaction: MarkdownTransaction): fs.Stats | undefined {
@@ -241,8 +287,12 @@ function removeSharedLock(transaction: MarkdownTransaction): void {
   syncDirectory(path.dirname(transaction.sharedLockPath));
 }
 
-function acquireSharedLock(basePath: string): { path: string; identity: PathIdentity } {
-  const lockPath = sharedLockPath(basePath);
+function acquireSharedLock(vaultPath: MarkdownVaultPath): {
+  path: string;
+  identity: PathIdentity;
+} {
+  const { basePath } = vaultPath;
+  const lockPath = sharedLockPath(vaultPath);
   try {
     return {
       path: lockPath,
@@ -264,16 +314,17 @@ function acquireSharedLock(basePath: string): { path: string; identity: PathIden
   }
 }
 
-function privateWriteLockPath(basePath: string): string {
-  return path.join(vaultRecoveryPath(basePath), PRIVATE_WRITE_LOCK_FILE);
+function privateWriteLockPath(vaultPath: MarkdownVaultPath): string {
+  return path.join(vaultRecoveryPath(vaultPath), PRIVATE_WRITE_LOCK_FILE);
 }
 
-function acquirePrivateWriteLock(basePath: string): {
+function acquirePrivateWriteLock(vaultPath: MarkdownVaultPath): {
   path: string;
   identity: PathIdentity;
   lockId: string;
 } {
-  const lockPath = privateWriteLockPath(basePath);
+  const { basePath } = vaultPath;
+  const lockPath = privateWriteLockPath(vaultPath);
   const lockId = randomId();
   const marker: PrivateWriteLockMarker = {
     version: RECOVERY_VERSION,
@@ -298,12 +349,12 @@ function acquirePrivateWriteLock(basePath: string): {
   }
 }
 
-function parsePrivateWriteLock(basePath: string): {
+function parsePrivateWriteLock(vaultPath: MarkdownVaultPath): {
   marker: PrivateWriteLockMarker;
   path: string;
   identity: PathIdentity;
 } {
-  const lockPath = privateWriteLockPath(basePath);
+  const lockPath = privateWriteLockPath(vaultPath);
   const stats = assertPrivateFile(lockPath);
   let parsed: unknown;
   try {
@@ -325,7 +376,8 @@ function parsePrivateWriteLock(basePath: string): {
     typeof value.lockId !== "string" ||
     !TRANSACTION_ID_PATTERN.test(value.lockId) ||
     typeof value.basePath !== "string" ||
-    path.resolve(value.basePath) !== path.resolve(basePath) ||
+    markdownVaultIdentityPath(value.basePath, vaultPath.caseInsensitive) !==
+      vaultPath.identityPath ||
     typeof value.pid !== "number" ||
     !Number.isSafeInteger(value.pid) ||
     value.pid <= 0
@@ -538,7 +590,7 @@ function applySharedTreeMetadata(
 }
 
 function localArtifactPaths(
-  basePath: string,
+  vaultPath: MarkdownVaultPath,
   promotionId: string,
   transactionId: string,
 ): {
@@ -547,8 +599,8 @@ function localArtifactPaths(
   sharedNoticePath: string;
   sharedLockPath: string;
 } {
-  const parent = path.dirname(basePath);
-  const baseName = path.basename(basePath);
+  const parent = path.dirname(vaultPath.basePath);
+  const baseName = path.basename(vaultPath.basePath);
   return {
     restorePath: path.join(parent, `.${baseName}.junban-restore-${promotionId}`),
     failedPath: path.join(parent, `.${baseName}.junban-failed-${promotionId}`),
@@ -556,22 +608,23 @@ function localArtifactPaths(
       parent,
       `.${baseName}.junban-shared-recovery-${transactionId}.json`,
     ),
-    sharedLockPath: sharedLockPath(basePath),
+    sharedLockPath: sharedLockPath(vaultPath),
   };
 }
 
 function transactionFromMarker(
   transactionPath: string,
   marker: TransactionMarker,
+  vaultPath: MarkdownVaultPath,
   runtimeMetadata: Pick<
     MarkdownTransaction,
     "originalRootMode" | "originalRootUid" | "originalRootGid" | "sharedMetadata"
   > = {},
 ): MarkdownTransaction {
-  const basePath = marker.basePath;
-  const localPaths = localArtifactPaths(basePath, marker.promotionId, marker.transactionId);
+  const localPaths = localArtifactPaths(vaultPath, marker.promotionId, marker.transactionId);
   return {
     marker,
+    vaultPath,
     transactionPath,
     markerPath: path.join(transactionPath, MARKER_FILE),
     backupPath: path.join(transactionPath, BACKUP_DIRECTORY),
@@ -587,7 +640,10 @@ function transactionFromMarker(
   };
 }
 
-function parseMarker(transactionPath: string, expectedBasePath: string): TransactionMarker {
+function parseMarker(
+  transactionPath: string,
+  expectedVaultPath: MarkdownVaultPath,
+): TransactionMarker {
   const markerPath = path.join(transactionPath, MARKER_FILE);
   assertPrivateFile(markerPath);
 
@@ -616,7 +672,8 @@ function parseMarker(transactionPath: string, expectedBasePath: string): Transac
     typeof value.promotionId !== "string" ||
     !TRANSACTION_ID_PATTERN.test(value.promotionId) ||
     typeof value.basePath !== "string" ||
-    path.resolve(value.basePath) !== path.resolve(expectedBasePath) ||
+    markdownVaultIdentityPath(value.basePath, expectedVaultPath.caseInsensitive) !==
+      expectedVaultPath.identityPath ||
     typeof value.hadBasePath !== "boolean"
   ) {
     throw new StorageError(`refuse invalid Markdown recovery marker values ${markerPath}`);
@@ -694,6 +751,53 @@ function syncRegularFile(targetPath: string): void {
   } finally {
     if (descriptor !== undefined) fs.closeSync(descriptor);
   }
+}
+
+/** Fail before pathname mutation when the selected physical vault changed. */
+export function assertMarkdownTransactionVaultPath(transaction: MarkdownTransaction): void {
+  transaction.vaultPath = validateMarkdownVaultPath(transaction.vaultPath);
+}
+
+/**
+ * Create a selected absent root only while its canonical lock is held. mkdir's
+ * existence result is checked so a child that appears in the validation-to-
+ * creation gap is never adopted as transaction-owned.
+ */
+export function ensureMarkdownTransactionVaultRoot(
+  transaction: MarkdownTransaction,
+  privateFiles: boolean,
+): void {
+  if (transaction.vaultPath.rootIdentity) {
+    assertMarkdownTransactionVaultPath(transaction);
+    return;
+  }
+  validateMarkdownVaultPath(transaction.vaultPath);
+  let created: string | undefined;
+  try {
+    created = fs.mkdirSync(transaction.vaultPath.basePath, {
+      recursive: true,
+      mode: privateFiles ? PRIVATE_DIRECTORY_MODE : 0o777,
+    });
+  } catch (error) {
+    throw new StorageError(
+      `create directory for canonical Markdown vault ${transaction.vaultPath.basePath}`,
+      error instanceof Error ? error : undefined,
+    );
+  }
+  if (created === undefined) {
+    throw new StorageError(
+      `formerly absent Markdown vault appeared during locked creation: ${transaction.vaultPath.basePath}`,
+    );
+  }
+  const refreshed = refreshMarkdownVaultPath(transaction.vaultPath);
+  if (!refreshed.rootIdentity) {
+    throw new StorageError(
+      `Markdown vault root was not created as a real path: ${transaction.vaultPath.basePath}`,
+    );
+  }
+  transaction.vaultPath = refreshed;
+  syncDirectory(transaction.vaultPath.basePath);
+  syncDirectory(path.dirname(transaction.vaultPath.basePath));
 }
 
 /** Record the live object and containing directory whose namespace was mutated. */
@@ -1511,7 +1615,8 @@ function transactionEntries(vaultPath: string): string[] {
   return fs.readdirSync(vaultPath).sort();
 }
 
-function sharedRecoveryNotices(basePath: string): string[] {
+function sharedRecoveryNotices(vaultPath: MarkdownVaultPath): string[] {
+  const { basePath } = vaultPath;
   const parentPath = path.dirname(basePath);
   const parentStats = statsIfPresent(parentPath);
   if (!parentStats?.isDirectory() || parentStats.isSymbolicLink()) return [];
@@ -1544,16 +1649,22 @@ function isUnmarkedTransactionSafeToClean(transactionPath: string): boolean {
  * private application state. Predictable legacy sibling artifacts are never
  * scanned, promoted, or deleted.
  */
-export function recoverMarkdownTransactions(basePath: string, privateFiles: boolean): void {
-  const resolvedBasePath = path.resolve(basePath);
+export function recoverMarkdownTransactions(
+  selectedVaultPath: MarkdownVaultPath,
+  privateFiles: boolean,
+): MarkdownVaultPath {
+  let canonicalVaultPath = validateMarkdownVaultPath(selectedVaultPath, {
+    allowCreatedRoot: true,
+  });
+  const resolvedBasePath = canonicalVaultPath.basePath;
   assertStorageParent(resolvedBasePath, privateFiles);
   // Private startup may still need to repair an owned 0755/0644 vault. The
   // ancestor chain is trusted above; final-mode repair happens as one batch.
   assertLiveDirectory(resolvedBasePath, false);
 
   if (!privateFiles) {
-    const lockPath = sharedLockPath(resolvedBasePath);
-    const notices = sharedRecoveryNotices(resolvedBasePath);
+    const lockPath = sharedLockPath(canonicalVaultPath);
+    const notices = sharedRecoveryNotices(canonicalVaultPath);
     const stopSignals = [...(statsIfPresent(lockPath) ? [lockPath] : []), ...notices];
     if (stopSignals.length > 0) {
       throw new StorageError(
@@ -1567,19 +1678,19 @@ export function recoverMarkdownTransactions(basePath: string, privateFiles: bool
   const rootPath = recoveryRootPath();
   assertTrustedPathSync(rootPath);
   const rootStats = statsIfPresent(rootPath);
-  if (!rootStats) return;
+  if (!rootStats) return canonicalVaultPath;
   assertPrivateDirectory(rootPath, rootStats);
 
-  const vaultPath = vaultRecoveryPath(resolvedBasePath);
-  const vaultStats = statsIfPresent(vaultPath);
-  if (!vaultStats) return;
-  assertPrivateDirectory(vaultPath, vaultStats);
+  const recoveryPath = migrateLegacyVaultRecoveryPath(canonicalVaultPath);
+  const vaultStats = statsIfPresent(recoveryPath);
+  if (!vaultStats) return canonicalVaultPath;
+  assertPrivateDirectory(recoveryPath, vaultStats);
 
   let stalePrivateLock:
     | { marker: PrivateWriteLockMarker; path: string; identity: PathIdentity }
     | undefined;
-  if (privateFiles && statsIfPresent(privateWriteLockPath(resolvedBasePath))) {
-    stalePrivateLock = parsePrivateWriteLock(resolvedBasePath);
+  if (privateFiles && statsIfPresent(privateWriteLockPath(canonicalVaultPath))) {
+    stalePrivateLock = parsePrivateWriteLock(canonicalVaultPath);
     if (
       activePrivateWriteLocks.has(stalePrivateLock.marker.lockId) ||
       processMayBeRunning(stalePrivateLock.marker.pid)
@@ -1603,18 +1714,18 @@ export function recoverMarkdownTransactions(basePath: string, privateFiles: bool
 
   const marked: MarkdownTransaction[] = [];
   const unmarked: string[] = [];
-  for (const entry of transactionEntries(vaultPath)) {
+  for (const entry of transactionEntries(recoveryPath)) {
     if (privateFiles && entry === PRIVATE_WRITE_LOCK_FILE) continue;
     if (!entry.startsWith(TRANSACTION_PREFIX)) {
       throw new StorageError(
-        `refuse unexpected Markdown recovery state ${path.join(vaultPath, entry)}`,
+        `refuse unexpected Markdown recovery state ${path.join(recoveryPath, entry)}`,
       );
     }
     const transactionId = entry.slice(TRANSACTION_PREFIX.length);
     if (!TRANSACTION_ID_PATTERN.test(transactionId)) {
       throw new StorageError(`refuse invalid Markdown recovery transaction name ${entry}`);
     }
-    const transactionPath = path.join(vaultPath, entry);
+    const transactionPath = path.join(recoveryPath, entry);
     assertPrivateDirectory(transactionPath);
     if (!statsIfPresent(path.join(transactionPath, MARKER_FILE))) {
       if (!isUnmarkedTransactionSafeToClean(transactionPath)) {
@@ -1625,8 +1736,8 @@ export function recoverMarkdownTransactions(basePath: string, privateFiles: bool
       unmarked.push(transactionPath);
       continue;
     }
-    const marker = parseMarker(transactionPath, resolvedBasePath);
-    const transaction = transactionFromMarker(transactionPath, marker);
+    const marker = parseMarker(transactionPath, canonicalVaultPath);
+    const transaction = transactionFromMarker(transactionPath, marker, canonicalVaultPath);
     assertExactTransactionContents(transaction);
     marked.push(transaction);
   }
@@ -1664,7 +1775,7 @@ export function recoverMarkdownTransactions(basePath: string, privateFiles: bool
         `automatic recovery is disabled for shared Markdown vault ${resolvedBasePath}; preserve the live path and reconcile manually from ${recoveryPath}`,
       );
     }
-    return;
+    return canonicalVaultPath;
   }
 
   for (const transactionPath of unmarked) {
@@ -1673,7 +1784,7 @@ export function recoverMarkdownTransactions(basePath: string, privateFiles: bool
   }
   if (marked.length === 0) {
     removeStalePrivateLock();
-    return;
+    return canonicalVaultPath;
   }
 
   const transaction = marked[0];
@@ -1701,7 +1812,8 @@ export function recoverMarkdownTransactions(basePath: string, privateFiles: bool
     assertPrivateDirectory(transaction.transactionPath);
     removeDirectoryTreeDurably(transaction.transactionPath);
     removeStalePrivateLock();
-    return;
+    canonicalVaultPath = refreshMarkdownVaultPath(canonicalVaultPath);
+    return canonicalVaultPath;
   }
 
   if (!transaction.marker.hadBasePath) {
@@ -1713,11 +1825,14 @@ export function recoverMarkdownTransactions(basePath: string, privateFiles: bool
     assertPrivateDirectory(transaction.transactionPath);
     removeDirectoryTreeDurably(transaction.transactionPath);
     removeStalePrivateLock();
-    return;
+    canonicalVaultPath = refreshMarkdownVaultPath(canonicalVaultPath);
+    return canonicalVaultPath;
   }
 
   rollbackExistingVault(transaction, true);
   removeStalePrivateLock();
+  canonicalVaultPath = refreshMarkdownVaultPath(canonicalVaultPath);
+  return canonicalVaultPath;
 }
 
 function randomId(): string {
@@ -1743,10 +1858,14 @@ function createTransactionDirectory(vaultPath: string): { transactionId: string;
 }
 
 export function beginMarkdownTransaction(
-  basePath: string,
+  selectedVaultPath: MarkdownVaultPath,
   privateFiles: boolean,
+  options: { allowPrivateRootModeRepair?: boolean } = {},
 ): MarkdownTransaction {
-  const resolvedBasePath = path.resolve(basePath);
+  let canonicalVaultPath = validateMarkdownVaultPath(selectedVaultPath, {
+    allowCreatedRoot: true,
+  });
+  const resolvedBasePath = canonicalVaultPath.basePath;
   assertStorageParent(resolvedBasePath, privateFiles);
   let acquiredSharedLock: { path: string; identity: PathIdentity } | undefined;
   let acquiredPrivateLock: { path: string; identity: PathIdentity; lockId: string } | undefined;
@@ -1760,14 +1879,21 @@ export function beginMarkdownTransaction(
     if (privateFiles) {
       const rootPath = recoveryRootPath();
       createAndValidatePrivateDirectory(rootPath, true);
-      const vaultPath = vaultRecoveryPath(resolvedBasePath);
-      createAndValidatePrivateDirectory(vaultPath);
-      acquiredPrivateLock = acquirePrivateWriteLock(resolvedBasePath);
+      const recoveryPath = vaultRecoveryPath(canonicalVaultPath);
+      createAndValidatePrivateDirectory(recoveryPath);
+      acquiredPrivateLock = acquirePrivateWriteLock(canonicalVaultPath);
     } else {
-      acquiredSharedLock = acquireSharedLock(resolvedBasePath);
+      acquiredSharedLock = acquireSharedLock(canonicalVaultPath);
     }
 
-    const liveStats = assertLiveDirectory(resolvedBasePath, privateFiles);
+    // The fixed lock is based on the canonical identity selected above. Check
+    // the physical root/ancestor again after exclusive creation so an absent
+    // child cannot be redirected or replaced in the selection-to-lock gap.
+    canonicalVaultPath = validateMarkdownVaultPath(canonicalVaultPath);
+    const liveStats = assertLiveDirectory(
+      resolvedBasePath,
+      privateFiles && !options.allowPrivateRootModeRepair,
+    );
     const hadBasePath = Boolean(liveStats);
     if (!privateFiles && process.platform === "win32" && liveStats) {
       throw new StorageError(
@@ -1777,10 +1903,10 @@ export function beginMarkdownTransaction(
 
     const rootPath = recoveryRootPath();
     createAndValidatePrivateDirectory(rootPath, true);
-    const vaultPath = vaultRecoveryPath(resolvedBasePath);
-    createAndValidatePrivateDirectory(vaultPath);
+    const recoveryPath = vaultRecoveryPath(canonicalVaultPath);
+    createAndValidatePrivateDirectory(recoveryPath);
 
-    const allocated = createTransactionDirectory(vaultPath);
+    const allocated = createTransactionDirectory(recoveryPath);
     const marker: TransactionMarker = {
       version: RECOVERY_VERSION,
       transactionId: allocated.transactionId,
@@ -1788,7 +1914,7 @@ export function beginMarkdownTransaction(
       basePath: resolvedBasePath,
       hadBasePath,
     };
-    transaction = transactionFromMarker(allocated.path, marker);
+    transaction = transactionFromMarker(allocated.path, marker, canonicalVaultPath);
     if (acquiredSharedLock) transaction.sharedLockIdentity = acquiredSharedLock.identity;
     if (acquiredPrivateLock) {
       transaction.privateLockPath = acquiredPrivateLock.path;
@@ -1863,6 +1989,7 @@ export function commitMarkdownTransaction(transaction: MarkdownTransaction): voi
   try {
     // All payload/inode and namespace changes must reach stable storage while
     // the ready journal still authorizes rollback.
+    assertMarkdownTransactionVaultPath(transaction);
     syncMutatedVaultState(transaction);
     assertPrivateFile(transaction.markerPath);
     removeFileDurably(transaction.markerPath);

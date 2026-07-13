@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { MarkdownBackend } from "../../src/storage/markdown-backend.js";
 import {
   legacyTaskFilename,
@@ -12,6 +12,7 @@ import {
   taskFilename,
 } from "../../src/storage/markdown-utils.js";
 import { StorageError } from "../../src/core/errors.js";
+import { canonicalizeMarkdownVaultPath } from "../../src/storage/markdown/vault-path.js";
 import type { TaskRow, ProjectRow, TagRow, TemplateRow } from "../../src/storage/interface.js";
 
 const now = "2025-01-01T00:00:00.000Z";
@@ -27,11 +28,69 @@ const crashOperations = [
 const recoveryTransactionId = "a".repeat(64);
 const recoveryPromotionId = "b".repeat(64);
 
-function recoveryVaultPath(basePath: string): string {
+function recoveryStateRoot(): string {
   const stateHome =
     process.platform === "win32" ? process.env.LOCALAPPDATA! : process.env.XDG_STATE_HOME!;
+  return path.join(stateHome, "junban", "markdown-recovery");
+}
+
+function recoveryVaultPath(basePath: string, caseInsensitive?: boolean): string {
+  const vault = canonicalizeMarkdownVaultPath(basePath, caseInsensitive);
+  const vaultId = createHash("sha256").update(vault.identityPath).digest("hex");
+  return path.join(recoveryStateRoot(), vaultId);
+}
+
+function lexicalRecoveryVaultPath(basePath: string): string {
   const vaultId = createHash("sha256").update(path.resolve(basePath)).digest("hex");
-  return path.join(stateHome, "junban", "markdown-recovery", vaultId);
+  return path.join(recoveryStateRoot(), vaultId);
+}
+
+async function waitForPath(targetPath: string, child: ChildProcess): Promise<void> {
+  const deadline = Date.now() + 10_000;
+  while (!fs.existsSync(targetPath)) {
+    if (child.exitCode !== null) {
+      throw new Error(`lock holder exited before becoming ready (${child.exitCode})`);
+    }
+    if (Date.now() >= deadline) throw new Error(`timed out waiting for ${targetPath}`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+async function stopLockHolder(
+  child: ChildProcess,
+  releasePath: string,
+): Promise<{ code: number | null; stderr: string }> {
+  let stderr = "";
+  child.stderr?.on("data", (chunk) => {
+    stderr += String(chunk);
+  });
+  fs.writeFileSync(releasePath, "release");
+  const code =
+    child.exitCode ?? (await new Promise<number | null>((resolve) => child.once("exit", resolve)));
+  return { code, stderr };
+}
+
+function startLockHolder(
+  vaultPath: string,
+  privateFiles: boolean,
+  readyPath: string,
+  releasePath: string,
+  caseInsensitive = false,
+): ChildProcess {
+  return spawn(
+    process.execPath,
+    [
+      "--import",
+      "tsx",
+      path.resolve("tests/storage/fixtures/markdown-lock-holder.ts"),
+      vaultPath,
+      String(privateFiles),
+      readyPath,
+      releasePath,
+      String(caseInsensitive),
+    ],
+    { env: process.env, stdio: ["ignore", "ignore", "pipe"] },
+  );
 }
 
 function plantAuthenticatedRecovery(
@@ -237,7 +296,7 @@ describe("MarkdownBackend", () => {
     );
 
     it.skipIf(process.platform === "win32")(
-      "rejects an intermediate symlink before creating a private Markdown root",
+      "canonicalizes a symlinked parent before creating a private Markdown root",
       () => {
         const parent = path.dirname(tmpDir);
         const external = path.join(parent, `${path.basename(tmpDir)}-external-root`);
@@ -245,10 +304,13 @@ describe("MarkdownBackend", () => {
         fs.mkdirSync(external, { mode: 0o700 });
         fs.symlinkSync(external, linkedParent, "dir");
         try {
-          expect(() => new MarkdownBackend(path.join(linkedParent, "vault")).initialize()).toThrow(
-            /ancestor|real directory/i,
-          );
-          expect(fs.existsSync(path.join(external, "vault"))).toBe(false);
+          const aliased = new MarkdownBackend(path.join(linkedParent, "vault"));
+          aliased.initialize();
+          aliased.insertTask(makeTask({ id: "through-alias", title: "Through alias" }));
+          expect(fs.existsSync(path.join(external, "vault", "inbox"))).toBe(true);
+          expect(() =>
+            new MarkdownBackend(path.join(external, "vault")).initialize(),
+          ).not.toThrow();
         } finally {
           fs.rmSync(linkedParent, { force: true });
           fs.rmSync(external, { recursive: true, force: true });
@@ -324,6 +386,248 @@ describe("MarkdownBackend", () => {
         }
       },
     );
+  });
+
+  describe("physical vault identity", () => {
+    describe.each([
+      { label: "private", privateFiles: true },
+      { label: "shared", privateFiles: false },
+    ])("$label mode", ({ privateFiles }) => {
+      it.skipIf(process.platform === "win32")(
+        "uses one cross-process lock through a symlink alias",
+        async () => {
+          const physicalPath = path.join(tmpDir, `${privateFiles ? "private" : "shared"}-physical`);
+          const aliasPath = path.join(tmpDir, `${privateFiles ? "private" : "shared"}-alias`);
+          const physical = new MarkdownBackend(physicalPath, privateFiles);
+          physical.initialize();
+          fs.symlinkSync(physicalPath, aliasPath, "dir");
+          const aliased = new MarkdownBackend(aliasPath, privateFiles);
+          aliased.initialize();
+          expect(recoveryVaultPath(aliasPath)).toBe(recoveryVaultPath(physicalPath));
+
+          const readyPath = path.join(tmpDir, `holder-${privateFiles}-ready`);
+          const releasePath = path.join(tmpDir, `holder-${privateFiles}-release`);
+          const child = startLockHolder(aliasPath, privateFiles, readyPath, releasePath);
+          await waitForPath(readyPath, child);
+          expect(() =>
+            physical.insertTask(
+              makeTask({ id: `alias-blocked-${privateFiles}`, title: "Must not run" }),
+            ),
+          ).toThrow(/already locked/i);
+
+          const stopped = await stopLockHolder(child, releasePath);
+          expect(stopped.code, stopped.stderr).toBe(0);
+          physical.insertTask(
+            makeTask({
+              id: `alias-committed-${privateFiles}`,
+              title: "Committed after alias lock",
+            }),
+          );
+          const reloaded = new MarkdownBackend(aliasPath, privateFiles);
+          reloaded.initialize();
+          expect(reloaded.getTask(`alias-committed-${privateFiles}`)).toHaveLength(1);
+        },
+      );
+
+      it.skipIf(process.platform === "win32" && !privateFiles)(
+        "simulates an insensitive filesystem and locks case aliases together",
+        async () => {
+          const physicalPath = path.join(tmpDir, `${privateFiles ? "Private" : "Shared"}CaseVault`);
+          const caseAlias = path.join(tmpDir, `${privateFiles ? "private" : "shared"}casevault`);
+          fs.mkdirSync(physicalPath, { mode: privateFiles ? 0o700 : 0o755 });
+          const options = { caseInsensitivePaths: true } as const;
+          const physical = new MarkdownBackend(physicalPath, privateFiles, options);
+          physical.initialize();
+          const aliased = new MarkdownBackend(caseAlias, privateFiles, options);
+          aliased.initialize();
+          expect(recoveryVaultPath(caseAlias, true)).toBe(recoveryVaultPath(physicalPath, true));
+
+          const readyPath = path.join(tmpDir, `case-holder-${privateFiles}-ready`);
+          const releasePath = path.join(tmpDir, `case-holder-${privateFiles}-release`);
+          const child = startLockHolder(caseAlias, privateFiles, readyPath, releasePath, true);
+          await waitForPath(readyPath, child);
+          expect(() =>
+            physical.insertTask(
+              makeTask({ id: `case-blocked-${privateFiles}`, title: "Must not run" }),
+            ),
+          ).toThrow(/already locked/i);
+
+          const stopped = await stopLockHolder(child, releasePath);
+          expect(stopped.code, stopped.stderr).toBe(0);
+          aliased.insertTask(
+            makeTask({ id: `case-committed-${privateFiles}`, title: "Case alias commit" }),
+          );
+          expect(physical.runInTransaction(() => physical.listTasks())).toEqual([
+            expect.objectContaining({ id: `case-committed-${privateFiles}` }),
+          ]);
+        },
+      );
+
+      it.skipIf(process.platform === "win32")(
+        "locks an absent root before canonical creation through a parent alias",
+        async () => {
+          const physicalParent = path.join(
+            tmpDir,
+            `${privateFiles ? "private" : "shared"}-absent-parent`,
+          );
+          const aliasParent = path.join(
+            tmpDir,
+            `${privateFiles ? "private" : "shared"}-absent-parent-alias`,
+          );
+          fs.mkdirSync(physicalParent, { mode: 0o700 });
+          fs.symlinkSync(physicalParent, aliasParent, "dir");
+          const physicalPath = path.join(physicalParent, "vault");
+          const aliasPath = path.join(aliasParent, "vault");
+          const contender = new MarkdownBackend(physicalPath, privateFiles);
+
+          const readyPath = path.join(tmpDir, `absent-holder-${privateFiles}-ready`);
+          const releasePath = path.join(tmpDir, `absent-holder-${privateFiles}-release`);
+          const child = startLockHolder(aliasPath, privateFiles, readyPath, releasePath);
+          await waitForPath(readyPath, child);
+          expect(() => contender.initialize()).toThrow(/already locked|manual reconciliation/i);
+          expect(fs.existsSync(physicalPath)).toBe(false);
+
+          const stopped = await stopLockHolder(child, releasePath);
+          expect(stopped.code, stopped.stderr).toBe(0);
+          contender.initialize();
+          expect(fs.statSync(physicalPath).isDirectory()).toBe(true);
+        },
+      );
+
+      it.skipIf(process.platform === "win32")(
+        "routes an absent-root crash signal through the physical parent alias",
+        () => {
+          const physicalParent = path.join(
+            tmpDir,
+            `${privateFiles ? "private" : "shared"}-crash-parent`,
+          );
+          const aliasParent = path.join(
+            tmpDir,
+            `${privateFiles ? "private" : "shared"}-crash-parent-alias`,
+          );
+          fs.mkdirSync(physicalParent, { mode: 0o700 });
+          fs.symlinkSync(physicalParent, aliasParent, "dir");
+          const physicalPath = path.join(physicalParent, "vault");
+          const aliasPath = path.join(aliasParent, "vault");
+          const child = spawnSync(
+            process.execPath,
+            [
+              "--import",
+              "tsx",
+              path.resolve("tests/storage/fixtures/markdown-crash-writer.ts"),
+              aliasPath,
+              "absent-create",
+              String(privateFiles),
+            ],
+            { env: process.env, encoding: "utf-8" },
+          );
+          expect(child.status, child.stderr).toBe(86);
+          expect(fs.statSync(physicalPath).isDirectory()).toBe(true);
+
+          const recovered = new MarkdownBackend(physicalPath, privateFiles);
+          if (privateFiles) {
+            recovered.initialize();
+            recovered.insertTask(
+              makeTask({ id: "absent-crash-recovered", title: "Recovered physical vault" }),
+            );
+            const viaAlias = new MarkdownBackend(aliasPath, privateFiles);
+            viaAlias.initialize();
+            expect(viaAlias.getTask("absent-crash-recovered")).toHaveLength(1);
+            expect(fs.existsSync(path.join(recoveryVaultPath(physicalPath), "write.lock"))).toBe(
+              false,
+            );
+          } else {
+            expect(() => recovered.initialize()).toThrow(/manual reconciliation/i);
+          }
+        },
+      );
+    });
+
+    it.skipIf(process.platform !== "linux")(
+      "migrates interrupted pre-canonical case-alias recovery state",
+      async () => {
+        const physicalPath = path.join(tmpDir, "LegacyCaseVault");
+        fs.mkdirSync(physicalPath, { mode: 0o700 });
+        const options = { caseInsensitivePaths: true } as const;
+        new MarkdownBackend(physicalPath, true, options).initialize();
+
+        const readyPath = path.join(tmpDir, "legacy-holder-ready");
+        const releasePath = path.join(tmpDir, "legacy-holder-release");
+        const child = startLockHolder(physicalPath, true, readyPath, releasePath, true);
+        await waitForPath(readyPath, child);
+        child.kill("SIGKILL");
+        if (child.exitCode === null) {
+          await new Promise((resolve) => child.once("exit", resolve));
+        }
+
+        const canonicalState = recoveryVaultPath(physicalPath, true);
+        const legacyState = lexicalRecoveryVaultPath(physicalPath);
+        expect(canonicalState).not.toBe(legacyState);
+        fs.renameSync(canonicalState, legacyState);
+
+        const recovered = new MarkdownBackend(physicalPath, true, options);
+        recovered.initialize();
+        expect(fs.existsSync(legacyState)).toBe(false);
+        expect(fs.existsSync(path.join(canonicalState, "write.lock"))).toBe(false);
+        recovered.insertTask(makeTask({ id: "legacy-state-recovered", title: "Recovered" }));
+        expect(recovered.getTask("legacy-state-recovered")).toHaveLength(1);
+      },
+    );
+
+    it.skipIf(process.platform !== "linux")(
+      "does not conflate distinct case-sensitive Linux vaults by default",
+      () => {
+        const upper = new MarkdownBackend(path.join(tmpDir, "DistinctVault"));
+        const lower = new MarkdownBackend(path.join(tmpDir, "distinctvault"));
+        upper.initialize();
+        lower.initialize();
+        upper.insertTask(makeTask({ id: "upper-vault", title: "Upper vault" }));
+        lower.insertTask(makeTask({ id: "lower-vault", title: "Lower vault" }));
+        expect(upper.listTasks().map((task) => task.id)).toEqual(["upper-vault"]);
+        expect(lower.listTasks().map((task) => task.id)).toEqual(["lower-vault"]);
+      },
+    );
+
+    it.skipIf(process.platform === "win32")(
+      "fails closed when an absent root appears during locked creation",
+      () => {
+        const physicalPath = path.join(tmpDir, "toctou-vault");
+        const externalPath = path.join(tmpDir, "toctou-external");
+        fs.mkdirSync(externalPath, { mode: 0o700 });
+        fs.writeFileSync(path.join(externalPath, "keep.txt"), "keep");
+        const selected = new MarkdownBackend(physicalPath);
+        const originalMkdir = fs.mkdirSync;
+        let injected = false;
+        vi.spyOn(fs, "mkdirSync").mockImplementation((target, options) => {
+          if (!injected && path.resolve(String(target)) === path.resolve(physicalPath)) {
+            injected = true;
+            fs.symlinkSync(externalPath, physicalPath, "dir");
+          }
+          return originalMkdir(target, options as never);
+        });
+
+        expect(() => selected.initialize()).toThrow(/appeared during locked creation/i);
+        expect(fs.readFileSync(path.join(externalPath, "keep.txt"), "utf-8")).toBe("keep");
+        expect(fs.lstatSync(physicalPath).isSymbolicLink()).toBe(true);
+      },
+    );
+
+    it("fails closed when the selected physical root or absent parent is replaced", () => {
+      const existingPath = path.join(tmpDir, "replace-existing");
+      const existing = new MarkdownBackend(existingPath);
+      existing.initialize();
+      const staleExisting = new MarkdownBackend(existingPath);
+      fs.renameSync(existingPath, `${existingPath}-moved`);
+      fs.mkdirSync(existingPath, { mode: 0o700 });
+      expect(() => staleExisting.initialize()).toThrow(/ancestor changed|identity changed/i);
+
+      const parentPath = path.join(tmpDir, "replace-parent");
+      fs.mkdirSync(parentPath, { mode: 0o700 });
+      const staleAbsent = new MarkdownBackend(path.join(parentPath, "vault"));
+      fs.renameSync(parentPath, `${parentPath}-moved`);
+      fs.mkdirSync(parentPath, { mode: 0o700 });
+      expect(() => staleAbsent.initialize()).toThrow(/ancestor changed/i);
+    });
   });
 
   describe("Tasks", () => {

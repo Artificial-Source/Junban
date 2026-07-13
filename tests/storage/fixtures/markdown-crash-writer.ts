@@ -4,9 +4,11 @@ import path from "node:path";
 import { MarkdownBackend } from "../../../src/storage/markdown-backend.js";
 import {
   beginMarkdownTransaction,
+  ensureMarkdownTransactionVaultRoot,
   journalMarkdownPath,
 } from "../../../src/storage/markdown/recovery.js";
 import type { TaskRow } from "../../../src/storage/interface.js";
+import { canonicalizeMarkdownVaultPath } from "../../../src/storage/markdown/vault-path.js";
 import { setDefaultLogLevel } from "../../../src/utils/logger.js";
 
 setDefaultLogLevel("error");
@@ -40,15 +42,25 @@ function task(id: string, title: string): TaskRow {
   };
 }
 
-const [vaultPath, operation] = process.argv.slice(2);
+const [vaultPath, operation, privateValue] = process.argv.slice(2);
 if (!vaultPath || !operation) throw new Error("expected vault path and crash operation");
+const privateFiles = privateValue !== "false";
+
+if (operation === "absent-create") {
+  const transaction = beginMarkdownTransaction(
+    canonicalizeMarkdownVaultPath(vaultPath),
+    privateFiles,
+  );
+  ensureMarkdownTransactionVaultRoot(transaction, privateFiles);
+  process.exit(86);
+}
 
 const storage = new MarkdownBackend(vaultPath);
 storage.initialize();
 
 if (operation === "symlink") {
   const linkPath = path.join(vaultPath, "crash-symlink");
-  const transaction = beginMarkdownTransaction(vaultPath, true);
+  const transaction = beginMarkdownTransaction(canonicalizeMarkdownVaultPath(vaultPath), true);
   journalMarkdownPath(transaction, linkPath);
   fs.unlinkSync(linkPath);
   process.exit(86);
@@ -83,7 +95,9 @@ storage.runInTransaction(() => {
   // a surviving artifact without scanning or copying unrelated vault files.
   const stateHome =
     process.platform === "win32" ? process.env.LOCALAPPDATA! : process.env.XDG_STATE_HOME!;
-  const vaultId = createHash("sha256").update(path.resolve(vaultPath)).digest("hex");
+  const vaultId = createHash("sha256")
+    .update(canonicalizeMarkdownVaultPath(vaultPath).identityPath)
+    .digest("hex");
   const vaultState = path.join(stateHome, "junban", "markdown-recovery", vaultId);
   const transactionName = fs
     .readdirSync(vaultState)

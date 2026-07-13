@@ -32,6 +32,7 @@ import * as projectOps from "./markdown/project-ops.js";
 import * as metadataOps from "./markdown/metadata-ops.js";
 import { prepareMarkdownStorage } from "./markdown/private-persistence.js";
 import { legacyTaskFilename, slugify } from "./markdown-utils.js";
+import { canonicalizeMarkdownVaultPath, type MarkdownVaultPath } from "./markdown/vault-path.js";
 import {
   beginMarkdownTransaction,
   commitMarkdownTransaction,
@@ -62,16 +63,16 @@ import {
 const logger = createLogger("storage-md");
 
 function createMarkdownIndexes(
-  basePath: string,
+  vaultPath: MarkdownVaultPath,
   privateFiles: boolean,
   transaction?: MarkdownTransaction,
   previousGeneration?: MarkdownGenerationCache,
-  caseInsensitivePaths = process.platform === "win32" || process.platform === "darwin",
 ): MarkdownIndexes {
   return {
-    basePath,
+    basePath: vaultPath.basePath,
+    vaultPath,
     privateFiles,
-    caseInsensitivePaths,
+    caseInsensitivePaths: vaultPath.caseInsensitive,
     transaction,
     generationCache: {
       generation: (previousGeneration?.generation ?? 0) + 1,
@@ -123,20 +124,13 @@ function migrateLegacyMarkdownPaths(idx: MarkdownIndexes): void {
 }
 
 function loadMarkdownIndexes(
-  basePath: string,
+  vaultPath: MarkdownVaultPath,
   privateFiles: boolean,
   transaction?: MarkdownTransaction,
   previousGeneration?: MarkdownGenerationCache,
   onRefreshMetrics?: (metrics: MarkdownRefreshMetrics) => void,
-  caseInsensitivePaths = process.platform === "win32" || process.platform === "darwin",
 ): MarkdownIndexes {
-  const idx = createMarkdownIndexes(
-    basePath,
-    privateFiles,
-    transaction,
-    previousGeneration,
-    caseInsensitivePaths,
-  );
+  const idx = createMarkdownIndexes(vaultPath, privateFiles, transaction, previousGeneration);
   prepareMarkdownStorage(idx);
   loadTags(idx);
   loadProjects(idx);
@@ -169,7 +163,10 @@ export type MarkdownBackendOptions = {
   onTransactionMetrics?: (metrics: MarkdownTransactionMetrics) => void;
   /** Reports recognized-file cache generations and changed-file parsing work. */
   onRefreshMetrics?: (metrics: MarkdownRefreshMetrics) => void;
-  /** Test/portability override; defaults to true on Windows and macOS. */
+  /**
+   * Test/portability override for metadata and physical vault path folding.
+   * Defaults to true on Windows and is detected per target filesystem on macOS.
+   */
   caseInsensitivePaths?: boolean;
 };
 
@@ -190,34 +187,78 @@ export class MarkdownBackend implements IStorage {
     privateFiles = true,
     private readonly options: MarkdownBackendOptions = {},
   ) {
-    this._idx = createMarkdownIndexes(
-      basePath,
-      privateFiles,
-      undefined,
-      undefined,
-      options.caseInsensitivePaths,
-    );
+    const vaultPath = canonicalizeMarkdownVaultPath(basePath, options.caseInsensitivePaths);
+    this._idx = createMarkdownIndexes(vaultPath, privateFiles);
   }
 
   /** Scan directory tree, parse all files, build in-memory indexes. */
   initialize(): void {
-    const { basePath, privateFiles } = this._idx;
-    logger.info("Initializing markdown backend", { basePath });
-    recoverMarkdownTransactions(basePath, privateFiles);
+    const current = this._idx;
+    const { privateFiles } = current;
+    logger.info("Initializing markdown backend", { basePath: current.basePath });
+    const recoveredVaultPath = recoverMarkdownTransactions(current.vaultPath, privateFiles);
+
+    // Existing shared Windows vaults remain readable, but Node cannot reproduce
+    // inherited ACLs for transaction rollback. Preserve the established
+    // read-only initialization contract; any later coordinated write still
+    // fails before its callback.
+    if (process.platform === "win32" && !privateFiles && recoveredVaultPath.rootIdentity) {
+      try {
+        this._idx = loadMarkdownIndexes(
+          recoveredVaultPath,
+          privateFiles,
+          undefined,
+          current.generationCache,
+          this.options.onRefreshMetrics,
+        );
+      } catch (err) {
+        throw new StorageError(
+          `prepare and load markdown storage ${current.basePath}`,
+          err instanceof Error ? err : undefined,
+        );
+      }
+      this.poisonError = undefined;
+      logger.info("Markdown backend ready", {
+        tasks: this._idx.taskIndex.size,
+        projects: this._idx.projectIndex.size,
+        tags: this._idx.tagIndex.size,
+      });
+      return;
+    }
+
+    const transaction = beginMarkdownTransaction(recoveredVaultPath, privateFiles, {
+      allowPrivateRootModeRepair: true,
+    });
+    transaction.preparingInitialLoad = true;
 
     let idx: MarkdownIndexes;
     try {
       idx = loadMarkdownIndexes(
-        basePath,
+        transaction.vaultPath,
         privateFiles,
-        undefined,
-        this._idx.generationCache,
+        transaction,
+        current.generationCache,
         this.options.onRefreshMetrics,
-        this._idx.caseInsensitivePaths,
       );
+      commitMarkdownTransaction(transaction);
+      idx.transaction = undefined;
+      idx.vaultPath = transaction.vaultPath;
+      idx.basePath = transaction.vaultPath.basePath;
     } catch (err) {
+      try {
+        rollbackMarkdownTransaction(transaction, privateFiles);
+      } catch (rollbackError) {
+        this.poisonError = new StorageError(
+          `prepare and load markdown storage ${current.basePath}; initialization rollback failed and backend is poisoned`,
+          new AggregateError(
+            [err, rollbackError],
+            "Markdown initialization and rollback both failed",
+          ),
+        );
+        throw this.poisonError;
+      }
       throw new StorageError(
-        `prepare and load markdown storage ${basePath}`,
+        `prepare and load markdown storage ${current.basePath}`,
         err instanceof Error ? err : undefined,
       );
     }
@@ -564,7 +605,7 @@ export class MarkdownBackend implements IStorage {
     const current = this.idx;
     let transaction;
     try {
-      transaction = beginMarkdownTransaction(current.basePath, current.privateFiles);
+      transaction = beginMarkdownTransaction(current.vaultPath, current.privateFiles);
     } catch (error) {
       if (error instanceof StorageError) throw error;
       throw new StorageError(
@@ -579,12 +620,11 @@ export class MarkdownBackend implements IStorage {
       // mutation. The transaction is attached so low-level file operations can
       // capture each original path lazily before its first change.
       const authoritative = loadMarkdownIndexes(
-        current.basePath,
+        transaction.vaultPath,
         current.privateFiles,
         transaction,
         current.generationCache,
         this.options.onRefreshMetrics,
-        current.caseInsensitivePaths,
       );
       this._idx = authoritative;
       authoritativeLoaded = true;
@@ -604,6 +644,8 @@ export class MarkdownBackend implements IStorage {
       }
       commitMarkdownTransaction(transaction);
       this._idx.transaction = undefined;
+      this._idx.vaultPath = transaction.vaultPath;
+      this._idx.basePath = transaction.vaultPath.basePath;
       return result;
     } catch (operationError) {
       this.writeDepth = 0;
@@ -615,12 +657,11 @@ export class MarkdownBackend implements IStorage {
         // the prior read snapshot available and can be retried later.
         this._idx = authoritativeLoaded
           ? loadMarkdownIndexes(
-              current.basePath,
+              transaction.vaultPath,
               current.privateFiles,
               undefined,
               this._idx.generationCache,
               this.options.onRefreshMetrics,
-              current.caseInsensitivePaths,
             )
           : current;
       } catch (rollbackError) {

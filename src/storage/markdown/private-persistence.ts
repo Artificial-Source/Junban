@@ -7,7 +7,12 @@ import {
   repairPrivatePathsSync,
   writePrivateFileSync,
 } from "../../utils/private-fs.js";
-import { journalMarkdownPath, markMarkdownPathMutated } from "./recovery.js";
+import {
+  assertMarkdownTransactionVaultPath,
+  ensureMarkdownTransactionVaultRoot,
+  journalMarkdownPath,
+  markMarkdownPathMutated,
+} from "./recovery.js";
 import type { MarkdownIndexes } from "./types.js";
 
 const IS_POSIX = process.platform !== "win32";
@@ -111,17 +116,33 @@ export function preserveSharedMarkdownMetadata(
 }
 
 export function ensureMarkdownDirectory(idx: MarkdownIndexes, directoryPath: string): void {
+  if (idx.transaction) assertMarkdownTransactionVaultPath(idx.transaction);
   for (const candidate of directoryChain(idx.basePath, directoryPath)) {
     const stats = lstatIfPresent(candidate);
     if (!stats) {
+      if (candidate === path.resolve(idx.basePath) && idx.transaction) {
+        // Root creation itself contains no user data. Create it atomically only
+        // after the canonical lock, then journal every child/data mutation in
+        // the usual write-ahead order. A crash in this tiny boundary may leave
+        // an empty owned root, which restart validates instead of deleting.
+        markMarkdownPathMutated(idx.transaction, candidate);
+        ensureMarkdownTransactionVaultRoot(idx.transaction, idx.privateFiles);
+        idx.vaultPath = idx.transaction.vaultPath;
+        continue;
+      }
       journalParentDirectory(idx, candidate);
       journalMarkdownPath(idx.transaction, candidate);
       markMarkdownPathMutated(idx.transaction, candidate);
-    } else if (idx.privateFiles && (stats.mode & 0o7777) !== PRIVATE_DIRECTORY_MODE) {
+    } else if (
+      idx.privateFiles &&
+      !idx.transaction?.preparingInitialLoad &&
+      (stats.mode & 0o7777) !== PRIVATE_DIRECTORY_MODE
+    ) {
       journalMarkdownPath(idx.transaction, candidate);
       markMarkdownPathMutated(idx.transaction, candidate);
     }
   }
+  if (idx.transaction) assertMarkdownTransactionVaultPath(idx.transaction);
   ensurePrivateDirectorySync(directoryPath, { enforceMode: idx.privateFiles });
 }
 
@@ -130,6 +151,7 @@ export function writeMarkdownFile(idx: MarkdownIndexes, filePath: string, conten
   journalParentDirectory(idx, filePath);
   journalMarkdownPath(idx.transaction, filePath);
   markMarkdownPathMutated(idx.transaction, filePath);
+  if (idx.transaction) assertMarkdownTransactionVaultPath(idx.transaction);
   writePrivateFileSync(filePath, content, {
     encoding: "utf-8",
     enforceMode: idx.privateFiles,
@@ -145,6 +167,7 @@ export function deleteMarkdownFile(idx: MarkdownIndexes, filePath: string): bool
   journalParentDirectory(idx, filePath);
   journalMarkdownPath(idx.transaction, filePath);
   markMarkdownPathMutated(idx.transaction, filePath);
+  if (idx.transaction) assertMarkdownTransactionVaultPath(idx.transaction);
   fs.unlinkSync(filePath);
   return true;
 }
@@ -154,6 +177,7 @@ export function deleteMarkdownDirectory(idx: MarkdownIndexes, directoryPath: str
   journalParentDirectory(idx, directoryPath);
   journalMarkdownPath(idx.transaction, directoryPath);
   markMarkdownPathMutated(idx.transaction, directoryPath);
+  if (idx.transaction) assertMarkdownTransactionVaultPath(idx.transaction);
   fs.rmdirSync(directoryPath);
   return true;
 }
@@ -179,6 +203,12 @@ function collectKnownFiles(
  * partially lock collaborators out of a vault.
  */
 export function prepareMarkdownStorage(idx: MarkdownIndexes): void {
+  // Root creation is a canonical lock-bound operation, not part of the later
+  // batch mode repair. Keeping it outside that wrapper also preserves the
+  // actionable create-directory error from the filesystem boundary.
+  if (idx.transaction && !idx.transaction.vaultPath.rootIdentity) {
+    ensureMarkdownDirectory(idx, idx.basePath);
+  }
   const specs: PrivatePathSpec[] = [{ path: idx.basePath, type: "directory", allowMissing: true }];
 
   for (const fileName of ROOT_METADATA_FILES) {
@@ -214,7 +244,7 @@ export function prepareMarkdownStorage(idx: MarkdownIndexes): void {
     }
   }
 
-  if (idx.privateFiles && idx.transaction) {
+  if (idx.privateFiles && idx.transaction && !idx.transaction.preparingInitialLoad) {
     for (const spec of specs) {
       const stats = lstatIfPresent(spec.path);
       const expectedMode = spec.type === "directory" ? PRIVATE_DIRECTORY_MODE : PRIVATE_FILE_MODE;

@@ -31,9 +31,9 @@ interface TaskDetailPanelProps {
   availableTags?: string[];
   comments?: TaskComment[];
   activity?: TaskActivity[];
-  onAddComment?: (taskId: string, content: string) => void;
-  onUpdateComment?: (commentId: string, content: string) => void;
-  onDeleteComment?: (commentId: string) => void;
+  onAddComment?: (taskId: string, content: string) => Promise<void>;
+  onUpdateComment?: (commentId: string, content: string) => Promise<void>;
+  onDeleteComment?: (commentId: string) => Promise<void>;
 }
 
 export function TaskDetailPanel({
@@ -71,6 +71,7 @@ export function TaskDetailPanel({
   const [newComment, setNewComment] = useState("");
   const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
   const [editingCommentContent, setEditingCommentContent] = useState("");
+  const [commentError, setCommentError] = useState<string | null>(null);
 
   // Subtask inline edit state
   const [editingSubtaskId, setEditingSubtaskId] = useState<string | null>(null);
@@ -158,22 +159,45 @@ export function TaskDetailPanel({
   // Comment handlers
   const handleSubmitComment = useCallback(() => {
     const trimmed = newComment.trim();
-    if (trimmed && onAddComment) {
-      onAddComment(task.id, trimmed);
-      setNewComment("");
-    }
+    if (!trimmed || !onAddComment) return;
+    setCommentError(null);
+    void onAddComment(task.id, trimmed)
+      .then(() => setNewComment(""))
+      .catch((error: unknown) => {
+        setCommentError(error instanceof Error ? error.message : "The comment could not be saved.");
+      });
   }, [newComment, onAddComment, task.id]);
 
   const handleSaveCommentEdit = useCallback(
     (commentId: string) => {
       const trimmed = editingCommentContent.trim();
-      if (trimmed && onUpdateComment) {
-        onUpdateComment(commentId, trimmed);
-      }
-      setEditingCommentId(null);
-      setEditingCommentContent("");
+      if (!trimmed || !onUpdateComment) return;
+      setCommentError(null);
+      void onUpdateComment(commentId, trimmed)
+        .then(() => {
+          setEditingCommentId(null);
+          setEditingCommentContent("");
+        })
+        .catch((error: unknown) => {
+          setCommentError(
+            error instanceof Error ? error.message : "The comment edit could not be saved.",
+          );
+        });
     },
     [editingCommentContent, onUpdateComment],
+  );
+
+  const handleDeleteComment = useCallback(
+    (commentId: string) => {
+      if (!onDeleteComment) return;
+      setCommentError(null);
+      void onDeleteComment(commentId).catch((error: unknown) => {
+        setCommentError(
+          error instanceof Error ? error.message : "The comment could not be deleted.",
+        );
+      });
+    },
+    [onDeleteComment],
   );
 
   const showCommentsActivity =
@@ -277,7 +301,8 @@ export function TaskDetailPanel({
                 onSubmitComment={handleSubmitComment}
                 onSaveCommentEdit={handleSaveCommentEdit}
                 onUpdateComment={onUpdateComment}
-                onDeleteComment={onDeleteComment}
+                onDeleteComment={onDeleteComment ? handleDeleteComment : undefined}
+                commentError={commentError}
                 showAddComment={!!onAddComment}
               />
             )}

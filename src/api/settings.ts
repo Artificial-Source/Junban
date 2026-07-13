@@ -1,6 +1,10 @@
 import { Hono } from "hono";
 import type { AppServices } from "../bootstrap.js";
-import { ValidationError } from "../core/errors.js";
+import {
+  PostCommitDurabilityError,
+  ValidationError,
+  postCommitDurabilityErrorBody,
+} from "../core/errors.js";
 
 export function settingsRoutes(services: AppServices): Hono {
   const app = new Hono();
@@ -28,10 +32,13 @@ export function settingsRoutes(services: AppServices): Hono {
     const key = decodeURIComponent(c.req.param("key"));
     const body = await c.req.json();
     try {
-      services.appSettingsService.setForClient(key, body);
+      await services.appSettingsService.setForClient(key, body);
       return c.json({ ok: true });
     } catch (err) {
       if (err instanceof ValidationError) return c.json({ error: err.message }, 400);
+      if (err instanceof PostCommitDurabilityError) {
+        return c.json(postCommitDurabilityErrorBody(err), 503);
+      }
       throw err;
     }
   });

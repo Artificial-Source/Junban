@@ -6,7 +6,7 @@ import {
   handleVoidResponse,
   apiFetch,
 } from "./helpers.js";
-import { getServices } from "./direct-services.js";
+import { executeDirectMutation, getServices } from "./direct-services.js";
 
 export async function listTaskComments(taskId: string): Promise<TaskComment[]> {
   if (useDirectServices()) {
@@ -20,7 +20,7 @@ export async function listTaskComments(taskId: string): Promise<TaskComment[]> {
 export async function addTaskComment(taskId: string, content: string): Promise<TaskComment> {
   if (useDirectServices()) {
     const svc = await getServices();
-    return svc.taskCommentService.create(taskId, { content });
+    return executeDirectMutation(() => svc.taskCommentService.create(taskId, { content }));
   }
   const res = await apiFetch(`${BASE}/tasks/${taskId}/comments`, {
     method: "POST",
@@ -33,7 +33,7 @@ export async function addTaskComment(taskId: string, content: string): Promise<T
 export async function updateTaskComment(commentId: string, content: string): Promise<void> {
   if (useDirectServices()) {
     const svc = await getServices();
-    svc.taskCommentService.update(commentId, { content });
+    await executeDirectMutation(() => svc.taskCommentService.update(commentId, { content }));
     return;
   }
   await handleVoidResponse(
@@ -48,7 +48,7 @@ export async function updateTaskComment(commentId: string, content: string): Pro
 export async function deleteTaskComment(commentId: string): Promise<void> {
   if (useDirectServices()) {
     const svc = await getServices();
-    svc.taskCommentService.delete(commentId);
+    await executeDirectMutation(() => svc.taskCommentService.delete(commentId));
     return;
   }
   await handleVoidResponse(await apiFetch(`${BASE}/comments/${commentId}`, { method: "DELETE" }));

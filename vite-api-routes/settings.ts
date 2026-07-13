@@ -1,4 +1,8 @@
-import { ValidationError } from "../src/core/errors.js";
+import {
+  PostCommitDurabilityError,
+  ValidationError,
+  postCommitDurabilityErrorBody,
+} from "../src/core/errors.js";
 import type { RouteRegistrar } from "./types.js";
 import { getBodyParseErrorStatus, parseBody } from "./types.js";
 
@@ -43,7 +47,7 @@ export const registerSettingsRoutes: RouteRegistrar = (server, getServices) => {
 
       if (req.method === "PUT") {
         const body = await parseBody(req);
-        svc.appSettingsService.setForClient(key, body);
+        await svc.appSettingsService.setForClient(key, body);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ ok: true }));
         return;
@@ -52,9 +56,20 @@ export const registerSettingsRoutes: RouteRegistrar = (server, getServices) => {
       next();
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Internal server error";
-      res.statusCode = err instanceof ValidationError ? 400 : (getBodyParseErrorStatus(err) ?? 500);
+      res.statusCode =
+        err instanceof ValidationError
+          ? 400
+          : err instanceof PostCommitDurabilityError
+            ? 503
+            : (getBodyParseErrorStatus(err) ?? 500);
       res.setHeader("Content-Type", "application/json");
-      res.end(JSON.stringify({ error: message }));
+      res.end(
+        JSON.stringify(
+          err instanceof PostCommitDurabilityError
+            ? postCommitDurabilityErrorBody(err)
+            : { error: message },
+        ),
+      );
     }
   });
 };

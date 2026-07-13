@@ -169,8 +169,12 @@ async function createWebServices(): Promise<WebServicesRuntime> {
     const templateService = new TemplateService(storage, taskService);
     const sectionService = new SectionService(storage, eventBus);
     const statsService = new StatsService(storage);
-    const appSettingsService = new AppSettingsService(storage, eventBus);
-    const taskCommentService = new TaskCommentService(storage, taskService, eventBus);
+    const directMutationOptions = {
+      postCommit: lifecycle.flush,
+      eventPublisher: eventBus,
+    };
+    const appSettingsService = new AppSettingsService(storage, directMutationOptions);
+    const taskCommentService = new TaskCommentService(storage, taskService, directMutationOptions);
     const aiMemoryService = new AiMemoryService(storage, eventBus);
     const chatSessionService = new ChatSessionService(storage, eventBus);
     const {

@@ -6,7 +6,7 @@ import {
   handleVoidResponse,
   apiFetch,
 } from "./helpers.js";
-import { getServices } from "./direct-services.js";
+import { executeDirectMutation, getServices } from "./direct-services.js";
 import { listTasks } from "./tasks.js";
 import { listProjects } from "./projects.js";
 
@@ -65,7 +65,7 @@ export async function getStorageInfo(): Promise<{ mode: string; path: string }> 
 export async function setAppSetting(key: string, value: string): Promise<void> {
   if (useDirectServices()) {
     const svc = await getServices();
-    svc.appSettingsService.setForClient(key, value);
+    await executeDirectMutation(() => svc.appSettingsService.setForClient(key, value));
     return;
   }
   await handleVoidResponse(

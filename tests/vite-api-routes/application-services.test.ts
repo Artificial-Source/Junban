@@ -1,6 +1,10 @@
 import { Readable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
-import { ValidationError } from "../../src/core/errors.js";
+import {
+  POST_COMMIT_DURABILITY_ERROR_CODE,
+  PostCommitDurabilityError,
+  ValidationError,
+} from "../../src/core/errors.js";
 import { registerCommentRoutes } from "../../vite-api-routes/comments.js";
 import { registerSettingsRoutes } from "../../vite-api-routes/settings.js";
 
@@ -100,5 +104,27 @@ describe("Vite application-service adapter parity", () => {
     await expect(
       request("PATCH", "/api/comments/comment-1", { content: "edited" }),
     ).resolves.toEqual({ status: 500, json: { error: "persistence failed" } });
+  });
+
+  it("awaits and preserves the committed durability failure envelope", async () => {
+    const { request, appSettingsService, taskCommentService } = createHarness();
+    appSettingsService.setForClient.mockImplementationOnce(() =>
+      Promise.reject(new PostCommitDurabilityError(new Error("disk full"))),
+    );
+    taskCommentService.update.mockImplementationOnce(() =>
+      Promise.reject(new PostCommitDurabilityError(new Error("disk full"))),
+    );
+
+    for (const response of [
+      await request("PUT", "/api/settings/font_size", { value: "18" }),
+      await request("PATCH", "/api/comments/comment-1", { content: "edited" }),
+    ]) {
+      expect(response.status).toBe(503);
+      expect(response.json).toMatchObject({
+        code: POST_COMMIT_DURABILITY_ERROR_CODE,
+        committed: true,
+        retryable: true,
+      });
+    }
   });
 });

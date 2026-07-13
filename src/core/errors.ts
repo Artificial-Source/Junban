@@ -34,3 +34,47 @@ export class StorageError extends Error {
     if (cause) this.cause = cause;
   }
 }
+
+export const POST_COMMIT_DURABILITY_ERROR_CODE = "POST_COMMIT_DURABILITY_FAILED" as const;
+
+/**
+ * The storage transaction committed to the active runtime, but its external
+ * durability hook failed. This is distinct from a transaction/rollback error:
+ * retrying the same service mutation retries persistence without writing again.
+ */
+export class PostCommitDurabilityError extends Error {
+  readonly code = POST_COMMIT_DURABILITY_ERROR_CODE;
+  readonly committed = true;
+  readonly retryable = true;
+
+  constructor(
+    cause: unknown,
+    /** Retries only the retained durability boundary, never the storage mutation. */
+    readonly retryDurability?: () => Promise<void>,
+  ) {
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    super(
+      `Your change is pending because Junban could not save it to disk: ${detail}. Check free disk space and file permissions, then retry; retrying will not duplicate the change.`,
+    );
+    this.name = "PostCommitDurabilityError";
+    this.cause = cause;
+  }
+}
+
+export interface PostCommitDurabilityErrorBody {
+  error: string;
+  code: typeof POST_COMMIT_DURABILITY_ERROR_CODE;
+  committed: true;
+  retryable: true;
+}
+
+export function postCommitDurabilityErrorBody(
+  error: PostCommitDurabilityError,
+): PostCommitDurabilityErrorBody {
+  return {
+    error: error.message,
+    code: error.code,
+    committed: error.committed,
+    retryable: error.retryable,
+  };
+}

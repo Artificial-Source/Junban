@@ -18,7 +18,7 @@ ApplicationLifecycleProvider
             <AppContent />
 ```
 
-`ApplicationLifecycleProvider` ensures the renderer-shell native bridge is installed in every Tauri transport, then eagerly starts the packaged direct runtime when applicable. The bridge is also installed from `main.tsx` before React so direct-runtime bootstrap failure cannot strand a tray/OS request. The provider exposes `flush`, `quit`, and `restart`, and renders a dismissible `role="alert"` when preparation or persistence blocks shutdown. It does not dispose on React unmount, so Strict Mode's development remount cannot tear down the application runtime.
+`ApplicationLifecycleProvider` ensures the renderer-shell native bridge is installed in every Tauri transport, then eagerly starts the packaged direct runtime when applicable. The bridge is also installed from `main.tsx` before React so direct-runtime bootstrap failure cannot strand a tray/OS request. The provider exposes `flush`, `quit`, and `restart`, and renders a `role="alert"` when preparation or persistence fails. A packaged settings/comment mutation that committed in memory but failed its AppData flush supplies a **Retry save** action; the action retries the service's retained durability state, not the storage mutation, and the alert clears only after that retry succeeds. Other lifecycle alerts remain dismissible. The provider does not dispose on React unmount, so Strict Mode's development remount cannot tear down the application runtime.
 
 `AIProvider` and `VoiceProvider` are now feature-scoped instead of app-global. They mount only around AI/voice entry points like `AIChat`, `AITab`, and `VoiceTab`, which keeps those chunks off the default startup path while preserving the same feature APIs.
 
@@ -223,7 +223,7 @@ This nesting order still matters because inner providers can depend on outer one
   - `reduce_animations` -> toggles `reduce-motion` class on `<html>`
 - **Key Dependencies:** `api` (getAppSetting, setAppSetting)
 - **Used By:** `GeneralTab.tsx`, `AppearanceTab.tsx`, `DatePicker.tsx`, `useSoundEffect.ts`, `Today.tsx`, `Project.tsx`, and any component that reads user preferences
-- **Notes:** The provider loads settings via one batch fetch on mount, but no longer hides the whole app while waiting. Visual defaults come from `DEFAULT_SETTINGS` plus early theme/bootstrap work in `main.tsx`, then persisted settings replace them as soon as the fetch resolves. All setting values are stored as strings in the backend. The `darkenColor` helper converts hex to HSL, reduces lightness, and converts back. The context is created with default values so `useGeneralSettings()` can be called without a provider (returns defaults).
+- **Notes:** The provider loads settings via one batch fetch on mount, but no longer hides the whole app while waiting. Visual defaults come from `DEFAULT_SETTINGS` plus early theme/bootstrap work in `main.tsx`, then persisted settings replace them as soon as the fetch resolves. Updates remain visually immediate, but packaged direct persistence no longer reports durable success early: `setAppSetting` rejects a post-commit flush failure and `ApplicationLifecycleProvider` shows the retained safe retry action. All setting values are stored as strings in the backend. The `darkenColor` helper converts hex to HSL, reduces lightness, and converts back. The context is created with default values so `useGeneralSettings()` can be called without a provider (returns defaults).
 
 ---
 

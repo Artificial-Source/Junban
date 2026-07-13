@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { AppServices } from "../bootstrap.js";
 import { CommentContentInput } from "../core/types.js";
 import { createTaskComment } from "../core/task-comments.js";
+import { PostCommitDurabilityError, postCommitDurabilityErrorBody } from "../core/errors.js";
 import { createApplicationOperations, operationIdFromUrl } from "../application/operations.js";
 import { operationJsonBody, operationResponse } from "./operation-response.js";
 
@@ -110,7 +111,14 @@ export function taskRoutes(services: AppServices): Hono {
     if (!parsed.success) {
       return c.json({ error: "Validation failed", details: parsed.error.flatten() }, 400);
     }
-    return c.json(await createTaskComment(services, taskId, parsed.data.content), 201);
+    try {
+      return c.json(await createTaskComment(services, taskId, parsed.data.content), 201);
+    } catch (error) {
+      if (error instanceof PostCommitDurabilityError) {
+        return c.json(postCommitDurabilityErrorBody(error), 503);
+      }
+      throw error;
+    }
   });
   app.get("/:id/activity", async (c) => {
     const taskId = operationIdFromUrl(c.req.url, 1);

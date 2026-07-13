@@ -1,5 +1,6 @@
 import type { WebAppServices } from "../../bootstrap-web.js";
 import type { ApplicationShutdownAction } from "../../application-lifecycle.js";
+import { PostCommitDurabilityError } from "../../core/errors.js";
 import {
   createApplicationOperations,
   normalizeOperationError,
@@ -18,6 +19,11 @@ interface DirectMutationRecord {
   value: unknown;
   persistenceError?: unknown;
   persisted: boolean;
+}
+
+export interface DirectDurabilityFailureDetail {
+  message: string;
+  retry: () => Promise<void>;
 }
 
 let disposal: Promise<void> | null = null;
@@ -156,6 +162,33 @@ export async function getOperations(): Promise<ApplicationOperations> {
     return createDirectApplicationOperations(await getServices());
   } catch (error) {
     throw normalizeOperationError(error);
+  }
+}
+
+/** Report a committed-but-pending direct mutation and retain a safe retry action. */
+export async function executeDirectMutation<T>(operation: () => Promise<T>): Promise<T> {
+  try {
+    const result = await operation();
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("junban:lifecycle-recovered"));
+    }
+    return result;
+  } catch (error) {
+    if (error instanceof PostCommitDurabilityError && typeof window !== "undefined") {
+      const detail: DirectDurabilityFailureDetail = {
+        message: error.message,
+        retry: async () => {
+          if (error.retryDurability) {
+            await error.retryDurability();
+          } else {
+            await operation();
+          }
+          window.dispatchEvent(new CustomEvent("junban:lifecycle-recovered"));
+        },
+      };
+      window.dispatchEvent(new CustomEvent("junban:lifecycle-error", { detail }));
+    }
+    throw error;
   }
 }
 

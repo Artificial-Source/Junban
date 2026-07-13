@@ -12,6 +12,7 @@ vi.mock("../../../src/ui/api/helpers.js", () => ({
 
 vi.mock("../../../src/ui/api/direct-services.js", () => ({
   getServices: () => mockGetServices(),
+  executeDirectMutation: (operation: () => Promise<unknown>) => operation(),
 }));
 
 import {

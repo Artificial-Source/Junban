@@ -45,12 +45,17 @@ Validation notes:
 ### `app-settings.ts`
 
 **Path:** `src/core/app-settings.ts`
-**Purpose:** Application-service boundary for raw application settings. `AppSettingsService` owns generic-client key allowlisting, value validation, sensitive-value redaction, trusted raw writes, storage transactions, canonical write outcomes, and post-commit `setting:change` invalidations. Dedicated contracts such as AI configuration may use trusted writes, while generic transports can only call `setForClient`.
+**Purpose:** Application-service boundary for raw application settings. `AppSettingsService` owns generic-client key allowlisting, value validation, sensitive-value redaction, trusted raw writes, storage transactions, canonical write outcomes, and `setting:change` invalidations. Generic `setForClient` writes accept an injected post-commit durability hook and event publisher. Packaged direct services inject the sql.js AppData flush; Node/Hono and Vite use the same async result contract with no external flush. A transaction failure propagates as the rollback/storage error and emits nothing. A later flush failure raises `PostCommitDurabilityError` (`committed: true`, `retryable: true`), retains the committed result/event, and lets an identical retry flush and return that result without another setting write. Dedicated authorized raw writers such as AI configuration remain separate from this bounded generic-settings adapter contract.
+
+### `post-commit.ts`
+
+**Path:** `src/core/post-commit.ts`
+**Purpose:** Small service-level coordinator for settings/comments mutations that cross an external durability boundary. It serializes each service's mutations, retains committed results and invalidations after hook failure, replays an identical failed request without repeating storage work, and publishes queued invalidations only after a later hook succeeds. It does not wrap transaction failures, so callers can distinguish rollback from committed-but-pending durability.
 
 ### `task-comments.ts`
 
 **Path:** `src/core/task-comments.ts`
-**Purpose:** Application-service boundary for task comments. `TaskCommentService` owns content validation, task-existence checks, timestamps, transactional insert/update/delete behavior, canonical `{ commentId, changed }` outcomes, and privacy-preserving post-commit `comment:change` invalidations. Hono, Vite inline, and direct-services adapters delegate mutations to the service and never write comment storage themselves. The `createTaskComment` compatibility entry keeps the task route on the same service while route ownership is split.
+**Purpose:** Application-service boundary for task comments. `TaskCommentService` owns content validation, task-existence checks, timestamps, transactional insert/update/delete behavior, canonical `{ commentId, changed }` outcomes, and privacy-preserving `comment:change` invalidations. Its injected post-commit hook is a no-op for Node/Hono and Vite but is the sql.js AppData flush in packaged direct mode. Create/update/delete resolve and emit only after that hook succeeds. If the transaction rolls back, the original error escapes with no pending result or event. If only the flush fails, the committed result is retained; retrying the same mutation retries the flush and returns the original comment ID/outcome without another insert/update/delete. Hono, Vite inline, and direct-services adapters await this shared contract. The `createTaskComment` compatibility entry keeps the task route on the same service while route ownership is split.
 
 ---
 
@@ -137,7 +142,7 @@ Section delete and reorder use storage transactions so a thrown write cannot lea
 
 ## Application events
 
-`EventBus` includes privacy-preserving invalidation events for settings, comments, AI sessions, and AI memories. Payloads contain identifiers/operation metadata, not setting values, comment text, or memory content. Application services emit mutation events only after `IStorage.runInTransaction()` returns successfully; rolled-back work exposes no success event.
+`EventBus` includes privacy-preserving invalidation events for settings, comments, AI sessions, and AI memories. Payloads contain identifiers/operation metadata, not setting values, comment text, or memory content. Settings/client and comment services publish through their post-commit coordinator, after both `IStorage.runInTransaction()` and any injected external durability hook succeed. A failed hook queues the invalidation for a successful retry; rolled-back work exposes no success event or pending committed result. Other application services retain their documented transaction-level event boundary.
 
 ## Logic
 

@@ -21,6 +21,7 @@ interface TaskCommentsActivityProps {
   onSaveCommentEdit: (commentId: string) => void;
   onUpdateComment?: (commentId: string, content: string) => void;
   onDeleteComment?: (commentId: string) => void;
+  commentError: string | null;
   showAddComment: boolean;
 }
 
@@ -39,6 +40,7 @@ export function TaskCommentsActivity({
   onSaveCommentEdit,
   onUpdateComment,
   onDeleteComment,
+  commentError,
   showAddComment,
 }: TaskCommentsActivityProps) {
   return (
@@ -144,6 +146,12 @@ export function TaskCommentsActivity({
 
           {comments && comments.length === 0 && (
             <p className="text-xs text-on-surface-muted italic">No comments yet.</p>
+          )}
+
+          {commentError && (
+            <p role="alert" className="text-xs text-error">
+              {commentError}
+            </p>
           )}
 
           {/* Add comment */}

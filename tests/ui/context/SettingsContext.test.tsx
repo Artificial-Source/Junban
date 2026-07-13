@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, act, waitFor } from "@testing-library/react";
 
@@ -14,7 +15,16 @@ vi.mock("../../../src/utils/diagnostics.js", () => ({
 
 import { SettingsProvider, useGeneralSettings } from "../../../src/ui/context/SettingsContext.js";
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((resolvePromise) => {
+    resolve = resolvePromise;
+  });
+  return { promise, resolve };
+}
+
 function TestConsumer() {
+  const [returnedDensity, setReturnedDensity] = useState("none");
   const {
     settings,
     authoritativeSettings,
@@ -28,8 +38,12 @@ function TestConsumer() {
       <span data-testid="loaded">{String(loaded)}</span>
       <span data-testid="hydration-status">{hydrationStatus}</span>
       <span data-testid="authoritative">{String(authoritativeSettings !== null)}</span>
+      <span data-testid="authoritative-density">
+        {authoritativeSettings?.density ?? "unavailable"}
+      </span>
       <span data-testid="accent">{settings.accent_color}</span>
       <span data-testid="density">{settings.density}</span>
+      <span data-testid="returned-density">{returnedDensity}</span>
       <span data-testid="font-size">{settings.font_size}</span>
       <span data-testid="reduce-animations">{settings.reduce_animations}</span>
       <span data-testid="date-format">{settings.date_format}</span>
@@ -48,6 +62,12 @@ function TestConsumer() {
       <button data-testid="set-density" onClick={() => updateSetting("density", "compact")}>
         Set density
       </button>
+      <button
+        data-testid="set-density-comfortable"
+        onClick={() => updateSetting("density", "comfortable")}
+      >
+        Set comfortable density
+      </button>
       <button data-testid="set-font-size" onClick={() => updateSetting("font_size", "large")}>
         Set font size
       </button>
@@ -57,7 +77,14 @@ function TestConsumer() {
       >
         Set reduce animations
       </button>
-      <button data-testid="refresh" onClick={() => void refreshSettings()}>
+      <button
+        data-testid="refresh"
+        onClick={() =>
+          void refreshSettings()
+            .then((snapshot) => setReturnedDensity(snapshot.density))
+            .catch(() => undefined)
+        }
+      >
         Refresh
       </button>
     </div>
@@ -212,7 +239,95 @@ describe("SettingsContext", () => {
     });
 
     expect(screen.getByTestId("accent").textContent).toBe("#ef4444");
-    expect(settingsApiMocks.setAppSetting).toHaveBeenCalledWith("accent_color", "#ef4444");
+    await waitFor(() =>
+      expect(settingsApiMocks.setAppSetting).toHaveBeenCalledWith("accent_color", "#ef4444"),
+    );
+  });
+
+  it("serializes local writes so an older acknowledgement cannot overwrite a newer value", async () => {
+    render(
+      <SettingsProvider>
+        <TestConsumer />
+      </SettingsProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId("hydration-status")).toHaveTextContent("ready"));
+
+    const firstWrite = deferred<void>();
+    const secondWrite = deferred<void>();
+    settingsApiMocks.setAppSetting.mockReset();
+    settingsApiMocks.setAppSetting
+      .mockImplementationOnce(() => firstWrite.promise)
+      .mockImplementationOnce(() => secondWrite.promise);
+
+    act(() => {
+      screen.getByTestId("set-density").click();
+      screen.getByTestId("set-density-comfortable").click();
+    });
+    expect(screen.getByTestId("density")).toHaveTextContent("comfortable");
+    await waitFor(() => expect(settingsApiMocks.setAppSetting).toHaveBeenCalledTimes(1));
+    expect(settingsApiMocks.setAppSetting).toHaveBeenNthCalledWith(1, "density", "compact");
+
+    await act(async () => firstWrite.resolve());
+    await waitFor(() => expect(settingsApiMocks.setAppSetting).toHaveBeenCalledTimes(2));
+    expect(settingsApiMocks.setAppSetting).toHaveBeenNthCalledWith(2, "density", "comfortable");
+    await act(async () => secondWrite.resolve());
+    await waitFor(() =>
+      expect(screen.getByTestId("authoritative-density")).toHaveTextContent("comfortable"),
+    );
+  });
+
+  it("ignores an older hydration response that resolves after a newer refresh", async () => {
+    render(
+      <SettingsProvider>
+        <TestConsumer />
+      </SettingsProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId("hydration-status")).toHaveTextContent("ready"));
+
+    const older = deferred<Record<string, string>>();
+    const newer = deferred<Record<string, string>>();
+    settingsApiMocks.getAllSettings
+      .mockImplementationOnce(() => older.promise)
+      .mockImplementationOnce(() => newer.promise);
+    act(() => {
+      screen.getByTestId("refresh").click();
+      screen.getByTestId("refresh").click();
+    });
+    await waitFor(() => expect(settingsApiMocks.getAllSettings).toHaveBeenCalledTimes(3));
+
+    await act(async () => newer.resolve({ density: "comfortable" }));
+    await waitFor(() => expect(screen.getByTestId("density")).toHaveTextContent("comfortable"));
+    expect(screen.getByTestId("returned-density")).toHaveTextContent("comfortable");
+    await act(async () => older.resolve({ density: "compact" }));
+    expect(screen.getByTestId("density")).toHaveTextContent("comfortable");
+    expect(screen.getByTestId("authoritative-density")).toHaveTextContent("comfortable");
+  });
+
+  it("refetches when a delayed refresh races a newer acknowledged write", async () => {
+    render(
+      <SettingsProvider>
+        <TestConsumer />
+      </SettingsProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId("hydration-status")).toHaveTextContent("ready"));
+
+    const staleRefresh = deferred<Record<string, string>>();
+    settingsApiMocks.getAllSettings
+      .mockImplementationOnce(() => staleRefresh.promise)
+      .mockResolvedValueOnce({ density: "compact" });
+    settingsApiMocks.setAppSetting.mockResolvedValue(undefined);
+
+    act(() => screen.getByTestId("refresh").click());
+    await waitFor(() => expect(settingsApiMocks.getAllSettings).toHaveBeenCalledTimes(2));
+    act(() => screen.getByTestId("set-density").click());
+    await waitFor(() =>
+      expect(screen.getByTestId("authoritative-density")).toHaveTextContent("compact"),
+    );
+
+    await act(async () => staleRefresh.resolve({ density: "comfortable" }));
+    await waitFor(() => expect(settingsApiMocks.getAllSettings).toHaveBeenCalledTimes(3));
+    expect(screen.getByTestId("density")).toHaveTextContent("compact");
+    expect(screen.getByTestId("authoritative-density")).toHaveTextContent("compact");
   });
 
   it("accent color change applies CSS variable to documentElement", async () => {
@@ -271,7 +386,9 @@ describe("SettingsContext", () => {
     expect(screen.getByTestId("font-size").textContent).toBe("large");
     expect(document.documentElement.classList.contains("font-large")).toBe(true);
     expect(document.documentElement.classList.contains("font-small")).toBe(false);
-    expect(settingsApiMocks.setAppSetting).toHaveBeenCalledWith("font_size", "large");
+    await waitFor(() =>
+      expect(settingsApiMocks.setAppSetting).toHaveBeenCalledWith("font_size", "large"),
+    );
   });
 
   it("reduce animations change applies CSS class to documentElement", async () => {
@@ -291,6 +408,8 @@ describe("SettingsContext", () => {
 
     expect(screen.getByTestId("reduce-animations").textContent).toBe("true");
     expect(document.documentElement.classList.contains("reduce-motion")).toBe(true);
-    expect(settingsApiMocks.setAppSetting).toHaveBeenCalledWith("reduce_animations", "true");
+    await waitFor(() =>
+      expect(settingsApiMocks.setAppSetting).toHaveBeenCalledWith("reduce_animations", "true"),
+    );
   });
 });

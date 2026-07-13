@@ -1,6 +1,14 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  REMINDER_OWNER_LEASE_DURATION_MS,
+  ReminderDeliveryService,
+} from "../../../src/core/reminder-delivery.js";
 import type { Task } from "../../../src/core/types.js";
+import { MarkdownBackend } from "../../../src/storage/markdown-backend.js";
 import type { ReminderOccurrenceRow } from "../../../src/storage/interface.js";
 
 const state = vi.hoisted(() => ({
@@ -121,6 +129,19 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+const backendDirectories: string[] = [];
+
+function realReminderBackend(clock: () => Date): {
+  storage: MarkdownBackend;
+  service: ReminderDeliveryService;
+} {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "junban-ui-reminder-"));
+  backendDirectories.push(directory);
+  const storage = new MarkdownBackend(directory);
+  storage.initialize();
+  return { storage, service: new ReminderDeliveryService(storage, { now: clock }) };
+}
+
 async function flush(): Promise<void> {
   await act(async () => {
     for (let index = 0; index < 16; index += 1) await Promise.resolve();
@@ -133,15 +154,17 @@ function renderWorker(
     onToast?: ReturnType<typeof vi.fn>;
     onSound?: ReturnType<typeof vi.fn>;
     onFeedback?: ReturnType<typeof vi.fn>;
+    refreshSettings?: ReturnType<typeof vi.fn>;
   } = {},
 ) {
   const onToast = callbacks.onToast ?? vi.fn();
   const onSound = callbacks.onSound ?? vi.fn();
   const onFeedback = callbacks.onFeedback ?? vi.fn();
+  const refreshSettings = callbacks.refreshSettings ?? vi.fn(async () => settings);
   const result = renderHook(() =>
-    useReminders({ settings, onToast, onSound, onFeedback, enabled: true }),
+    useReminders({ refreshSettings, onToast, onSound, onFeedback, enabled: true }),
   );
-  return { ...result, onToast, onSound, onFeedback };
+  return { ...result, onToast, onSound, onFeedback, refreshSettings };
 }
 
 async function dispatchLifecycleJoin(eventName: string): Promise<void> {
@@ -202,6 +225,9 @@ describe("useReminders durable owner worker", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    for (const directory of backendDirectories.splice(0)) {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it("elects one tab, renews it, then fails over after release", async () => {
@@ -295,6 +321,29 @@ describe("useReminders durable owner worker", () => {
     expect(maximumClaims).toBe(1);
   });
 
+  it("requires another acquisition when a resume signal crosses an in-flight response", async () => {
+    const staleAcquire = deferred<{ acquired: boolean; lease: ReturnType<typeof lease> }>();
+    state.acquire
+      .mockReturnValueOnce(staleAcquire.promise)
+      .mockImplementation(async (ownerId: string) => ({ acquired: true, lease: lease(ownerId) }));
+    renderWorker();
+    await flush();
+    expect(state.acquire).toHaveBeenCalledTimes(1);
+
+    window.dispatchEvent(new Event("pageshow"));
+    staleAcquire.resolve({
+      acquired: true,
+      lease: lease(state.acquire.mock.calls[0][0] as string),
+    });
+    await flush();
+
+    expect(state.acquire).toHaveBeenCalledTimes(2);
+    expect(state.claim).toHaveBeenCalledTimes(1);
+    expect(state.acquire.mock.invocationCallOrder[1]).toBeLessThan(
+      state.claim.mock.invocationCallOrder[0],
+    );
+  });
+
   it("uses native heartbeat while hidden and catches due work after a sleep-sized time jump", async () => {
     state.tauri = true;
     state.claim.mockResolvedValueOnce([]).mockResolvedValueOnce([occurrence()]);
@@ -317,6 +366,44 @@ describe("useReminders durable owner worker", () => {
     );
   });
 
+  it("revalidates after sleep when monotonic time is frozen and a backend owner took over", async () => {
+    state.tauri = true;
+    let backendNow = Date.now();
+    const clock = () => new Date(backendNow);
+    const { storage, service } = realReminderBackend(clock);
+    const secondOwner = new ReminderDeliveryService(storage, { now: clock });
+    vi.spyOn(performance, "now").mockReturnValue(42);
+    state.acquire.mockImplementation(async (ownerId: string) => service.acquireOwner(ownerId));
+    state.renew.mockImplementation(async (ownerId: string) => service.renewOwner(ownerId));
+    state.release.mockImplementation(async (ownerId: string) => service.releaseOwner(ownerId));
+    state.claim.mockResolvedValueOnce([occurrence()]);
+    const taskRead = deferred<Task>();
+    state.getTask.mockReturnValueOnce(taskRead.promise);
+
+    const { onToast } = renderWorker({ system: false, toast: true, sound: false });
+    await flush();
+    expect(state.claim).toHaveBeenCalledTimes(1);
+    expect(state.getTask).toHaveBeenCalledTimes(1);
+
+    backendNow += REMINDER_OWNER_LEASE_DURATION_MS;
+    expect(secondOwner.acquireOwner("second-renderer").acquired).toBe(true);
+    vi.setSystemTime(backendNow);
+    taskRead.resolve(task());
+    await flush();
+    expect(state.renew).not.toHaveBeenCalled();
+    expect(onToast).not.toHaveBeenCalled();
+    expect(state.delivered).not.toHaveBeenCalled();
+
+    for (const handler of state.heartbeatHandlers) {
+      handler({ sequence: 101, emittedAtMs: backendNow });
+    }
+    await flush();
+
+    expect(performance.now()).toBe(42);
+    expect(state.acquire).toHaveBeenCalledTimes(2);
+    expect(state.claim).toHaveBeenCalledTimes(1);
+  });
+
   it("falls back accessibly when web notification permission is denied", async () => {
     installWebNotification("denied");
     state.claim.mockResolvedValueOnce([occurrence()]);
@@ -332,6 +419,43 @@ describe("useReminders durable owner worker", () => {
       expect.any(String),
     );
     expect(state.failed).not.toHaveBeenCalled();
+  });
+
+  it("uses a fresh persisted snapshot for each batch and honors an external client disable", async () => {
+    let persisted = { system: false, toast: true, sound: false };
+    const refreshSettings = vi.fn(async () => ({ ...persisted }));
+    state.claim.mockResolvedValueOnce([]).mockResolvedValueOnce([occurrence()]);
+    const { onToast } = renderWorker(persisted, { refreshSettings });
+    await flush();
+
+    persisted = { system: false, toast: false, sound: false };
+    window.dispatchEvent(new Event("online"));
+    await flush();
+
+    expect(refreshSettings).toHaveBeenCalledTimes(2);
+    expect(onToast).not.toHaveBeenCalled();
+    expect(state.delivered).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.any(String),
+      "suppressed",
+      expect.any(String),
+    );
+  });
+
+  it("pauses before ownership and claims when the persisted settings refresh fails", async () => {
+    const refreshSettings = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("settings unavailable"))
+      .mockResolvedValue({ system: false, toast: false, sound: false });
+    renderWorker({ system: false, toast: false, sound: false }, { refreshSettings });
+    await flush();
+    expect(state.acquire).not.toHaveBeenCalled();
+    expect(state.claim).not.toHaveBeenCalled();
+
+    window.dispatchEvent(new Event("online"));
+    await flush();
+    expect(state.acquire).toHaveBeenCalledTimes(1);
+    expect(state.claim).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -399,7 +523,7 @@ describe("useReminders durable owner worker", () => {
     const { rerender } = renderHook(
       ({ enabled }) =>
         useReminders({
-          settings: { system: false, toast: true, sound: false },
+          refreshSettings: async () => ({ system: false, toast: true, sound: false }),
           onToast,
           onSound,
           enabled,
@@ -559,7 +683,7 @@ describe("useReminders durable owner worker", () => {
     const { rerender } = renderHook(
       ({ enabled }) =>
         useReminders({
-          settings: { system: false, toast: true, sound: false },
+          refreshSettings: async () => ({ system: false, toast: true, sound: false }),
           onToast,
           onSound,
           enabled,
@@ -639,10 +763,49 @@ describe("useReminders durable owner worker", () => {
     await expect(dispatchLifecycleJoin(RENDERER_SHUTDOWN_PREPARATION_EVENT)).rejects.toThrow(
       "storage unavailable",
     );
+    const releaseKey = state.release.mock.calls[0][1];
     const claimsBeforeCancellation = state.claim.mock.calls.length;
     await dispatchLifecycleJoin(RENDERER_SHUTDOWN_CANCELLATION_EVENT);
 
+    expect(state.release.mock.calls[1][1]).toBe(releaseKey);
     expect(state.claim.mock.calls.length).toBeGreaterThan(claimsBeforeCancellation);
+  });
+
+  it("resolves a lost release before reacquiring and uses a fresh release on second shutdown", async () => {
+    const clock = () => new Date(Date.now());
+    const { service } = realReminderBackend(clock);
+    const releaseResults = new Map<string, { released: boolean }>();
+    let loseFirstResponse = true;
+    state.acquire.mockImplementation(async (ownerId: string) => service.acquireOwner(ownerId));
+    state.renew.mockImplementation(async (ownerId: string) => service.renewOwner(ownerId));
+    state.release.mockImplementation(async (ownerId: string, identity: string) => {
+      const replay = releaseResults.get(identity);
+      if (replay) return replay;
+      const outcome = service.releaseOwner(ownerId);
+      releaseResults.set(identity, outcome);
+      if (loseFirstResponse) {
+        loseFirstResponse = false;
+        throw new Error("release response lost");
+      }
+      return outcome;
+    });
+
+    renderWorker();
+    await flush();
+    await expect(dispatchLifecycleJoin(RENDERER_SHUTDOWN_PREPARATION_EVENT)).rejects.toThrow(
+      "release response lost",
+    );
+    const firstReleaseKey = state.release.mock.calls[0][1] as string;
+
+    await dispatchLifecycleJoin(RENDERER_SHUTDOWN_CANCELLATION_EVENT);
+    expect(state.release.mock.calls[1][1]).toBe(firstReleaseKey);
+    expect(state.acquire).toHaveBeenCalledTimes(2);
+
+    await dispatchLifecycleJoin(RENDERER_SHUTDOWN_PREPARATION_EVENT);
+    const secondReleaseKey = state.release.mock.calls[2][1] as string;
+    expect(secondReleaseKey).not.toBe(firstReleaseKey);
+    expect(releaseResults.get(secondReleaseKey)).toEqual({ released: true });
+    expect(service.acquireOwner("post-shutdown-owner").acquired).toBe(true);
   });
 
   it.each([

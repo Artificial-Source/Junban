@@ -17,8 +17,11 @@ const DIRECT_MUTATION_CACHE_LIMIT = 512;
 
 interface DirectMutationRecord {
   value: unknown;
+  revision: number;
   persistenceError?: unknown;
   persisted: boolean;
+  /** A failed caller still needs one durable replay of its retained value. */
+  replayRequired: boolean;
 }
 
 export interface DirectDurabilityFailureDetail {
@@ -48,21 +51,55 @@ export function createDirectMutationGateway(
   flush: () => Promise<void>,
   cacheLimit = DIRECT_MUTATION_CACHE_LIMIT,
 ): ApplicationMutationGateway {
+  if (!Number.isSafeInteger(cacheLimit) || cacheLimit < 1) {
+    throw new RangeError("Direct mutation cache limit must be a positive safe integer");
+  }
+
   const records = new Map<string, DirectMutationRecord>();
   const inFlight = new Map<string, Promise<ApplicationMutationOutcome<unknown>>>();
+  let currentRevision = 0;
+  let reservedRecordSlots = 0;
 
   const touch = (key: string, record: DirectMutationRecord): void => {
     records.delete(key);
     records.set(key, record);
   };
 
-  const trim = (): void => {
-    if (records.size <= cacheLimit) return;
+  const evictOldestAcknowledged = (): boolean => {
     for (const [key, record] of records) {
-      if (!record.persisted) continue;
+      if (!record.persisted || record.replayRequired || inFlight.has(key)) continue;
       records.delete(key);
-      if (records.size <= cacheLimit) return;
+      return true;
     }
+    return false;
+  };
+
+  const trim = (): void => {
+    while (records.size > cacheLimit) {
+      if (!evictOldestAcknowledged()) return;
+    }
+  };
+
+  const reserveRecordSlot = (): boolean => {
+    if (records.size + reservedRecordSlots < cacheLimit) {
+      reservedRecordSlots += 1;
+      return true;
+    }
+
+    // At capacity, replace the deterministic oldest acknowledged inactive
+    // entry. Pending persistence and active retry outcomes are never evicted.
+    if (!evictOldestAcknowledged()) return false;
+    reservedRecordSlots += 1;
+    return true;
+  };
+
+  const acknowledgeThrough = (revision: number): void => {
+    for (const record of records.values()) {
+      if (record.revision > revision) continue;
+      record.persisted = true;
+      record.persistenceError = undefined;
+    }
+    trim();
   };
 
   const retryPersistence = async <T>(
@@ -70,18 +107,25 @@ export function createDirectMutationGateway(
     record: DirectMutationRecord,
   ): Promise<ApplicationMutationOutcome<T>> => {
     if (!record.persisted) {
+      // The lifecycle flush writes the complete sql.js image. Capture the
+      // gateway revision visible before it starts so one success acknowledges
+      // every retained mutation represented by that image, not just this key.
+      const flushRevision = currentRevision;
       try {
         await flush();
-        record.persisted = true;
-        record.persistenceError = undefined;
+        acknowledgeThrough(flushRevision);
       } catch (persistenceError) {
-        record.persistenceError = persistenceError;
+        // A newer overlapping whole-image flush may already have acknowledged
+        // this record while the older attempt was failing.
+        if (!record.persisted) record.persistenceError = persistenceError;
       }
     }
 
     if (record.persisted) {
+      record.replayRequired = false;
       return { state: "committed", identity, value: record.value as T };
     }
+    record.replayRequired = true;
     return {
       state: "committed-persistence-pending",
       identity,
@@ -98,32 +142,65 @@ export function createDirectMutationGateway(
       const pending = inFlight.get(key);
       if (pending) return pending as Promise<ApplicationMutationOutcome<T>>;
 
-      const committed = records.get(key);
-      if (committed) {
-        touch(key, committed);
-        return retryPersistence<T>(request.identity, committed);
-      }
+      // Defer execution by one microtask so the in-flight entry is installed
+      // before either a new command or an acknowledged replay can settle.
+      const execution = Promise.resolve().then(async (): Promise<ApplicationMutationOutcome<T>> => {
+        const committed = records.get(key);
+        if (committed) {
+          touch(key, committed);
+          return retryPersistence<T>(request.identity, committed);
+        }
 
-      const execution = (async (): Promise<ApplicationMutationOutcome<T>> => {
+        if (!reserveRecordSlot()) {
+          // Give a saturated pending cache one whole-image recovery attempt
+          // before rejecting this still-unstarted mutation. This preserves
+          // every committed retry outcome without allowing unbounded growth.
+          const flushRevision = currentRevision;
+          try {
+            await flush();
+            acknowledgeThrough(flushRevision);
+          } catch (error) {
+            return { state: "pre-commit-failure", identity: request.identity, error };
+          }
+          if (!reserveRecordSlot()) {
+            return {
+              state: "pre-commit-failure",
+              identity: request.identity,
+              error: new Error(
+                "Direct mutation retry cache is busy; retry after active mutations complete",
+              ),
+            };
+          }
+        }
+
         let value: T;
         try {
           value = await request.execute();
         } catch (error) {
+          reservedRecordSlots -= 1;
           return { state: "pre-commit-failure", identity: request.identity, error };
         }
 
-        // Record the committed value before crossing the fallible persistence boundary.
-        const record: DirectMutationRecord = { value, persisted: false };
+        // Exchange the reserved slot for the committed record synchronously
+        // before crossing the fallible persistence boundary.
+        reservedRecordSlots -= 1;
+        const record: DirectMutationRecord = {
+          value,
+          revision: ++currentRevision,
+          persisted: false,
+          replayRequired: false,
+        };
         records.set(key, record);
         trim();
         return retryPersistence<T>(request.identity, record);
-      })();
+      });
 
       inFlight.set(key, execution as Promise<ApplicationMutationOutcome<unknown>>);
       try {
         return await execution;
       } finally {
-        inFlight.delete(key);
+        if (inFlight.get(key) === execution) inFlight.delete(key);
+        trim();
       }
     },
   };

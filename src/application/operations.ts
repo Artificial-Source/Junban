@@ -87,6 +87,20 @@ export class RequestBodyTooLargeError extends ApplicationOperationError {
   }
 }
 
+function isPostCommitDurabilityError(
+  error: unknown,
+): error is Error & { code: "POST_COMMIT_DURABILITY_FAILED"; committed: true; retryable: true } {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    error.code === "POST_COMMIT_DURABILITY_FAILED" &&
+    "committed" in error &&
+    error.committed === true &&
+    "retryable" in error &&
+    error.retryable === true
+  );
+}
+
 function hasOperationErrorCode(
   error: unknown,
 ): error is Error & { code: OperationErrorCode; details?: unknown } {
@@ -354,6 +368,27 @@ export interface ApplicationMutationOptions {
   idempotencyKey?: string;
 }
 
+const APPLICATION_MUTATION_IDENTITY_MAX_LENGTH = 200;
+
+/** Parse the shared HTTP/direct mutation identity contract before domain work starts. */
+export function applicationMutationOptionsFromIdempotencyKey(
+  raw: string | string[] | undefined,
+): ApplicationMutationOptions | undefined {
+  if (raw === undefined) return undefined;
+  if (Array.isArray(raw) && raw.length !== 1) {
+    throw new ApplicationOperationError("VALIDATION_ERROR", "Invalid Idempotency-Key header");
+  }
+  const value = (Array.isArray(raw) ? raw[0] : raw).trim();
+  const hasControlCharacter = Array.from(value).some((character) => {
+    const code = character.charCodeAt(0);
+    return code <= 31 || code === 127;
+  });
+  if (!value || value.length > APPLICATION_MUTATION_IDENTITY_MAX_LENGTH || hasControlCharacter) {
+    throw new ApplicationOperationError("VALIDATION_ERROR", "Invalid Idempotency-Key header");
+  }
+  return { idempotencyKey: value };
+}
+
 export interface ApplicationMutationRequest<T> {
   identity: string;
   operation: string;
@@ -540,7 +575,9 @@ export function createApplicationOperations(
     mutation: ApplicationMutationOptions | undefined,
     operation: () => Promise<T>,
   ): Promise<T> => {
-    const retainedIdentity = mutation?.idempotencyKey?.trim();
+    const retainedIdentity = applicationMutationOptionsFromIdempotencyKey(
+      mutation?.idempotencyKey,
+    )?.idempotencyKey;
     const request: ApplicationMutationRequest<T> = {
       identity: retainedIdentity || generateId(),
       operation: operationName,
@@ -569,7 +606,10 @@ export function createApplicationOperations(
       }
       return outcome.value;
     } catch (error) {
-      if (error instanceof PostCommitDurabilityError) throw error;
+      // The structural check preserves metadata across Vite SSR module instances.
+      if (error instanceof PostCommitDurabilityError || isPostCommitDurabilityError(error)) {
+        throw error;
+      }
       throw normalizeOperationError(error);
     }
   };

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, act, waitFor } from "@testing-library/react";
+import { useState } from "react";
 
 const taskApiMocks = vi.hoisted(() => ({
   listTasks: vi.fn().mockResolvedValue([]),
@@ -47,25 +48,38 @@ import { TaskProvider, useTaskContext } from "../../../src/ui/context/TaskContex
 function TestConsumer() {
   const { state, createTask, updateTask, completeTask, deleteTask, refreshTasks } =
     useTaskContext();
+  const [lastOutcome, setLastOutcome] = useState<unknown>(null);
   return (
     <div>
+      <span data-testid="has-loaded">{String(state.hasLoaded)}</span>
       <span data-testid="loading">{String(state.loading)}</span>
-      <span data-testid="error">{state.error ?? "null"}</span>
+      <span data-testid="load-error">{state.loadError ?? "null"}</span>
+      <span data-testid="refresh-error">{state.refreshError ?? "null"}</span>
+      <span data-testid="outcome">{JSON.stringify(lastOutcome)}</span>
       <span data-testid="task-count">{state.tasks.length}</span>
       <span data-testid="tasks">{JSON.stringify(state.tasks)}</span>
-      <button data-testid="create" onClick={() => createTask({ title: "New task" })}>
+      <button
+        data-testid="create"
+        onClick={async () => setLastOutcome(await createTask({ title: "New task" }))}
+      >
         Create
       </button>
-      <button data-testid="update" onClick={() => updateTask("task-1", { priority: "high" })}>
+      <button
+        data-testid="update"
+        onClick={async () => setLastOutcome(await updateTask("task-1", { priority: "high" }))}
+      >
         Update
       </button>
-      <button data-testid="complete" onClick={() => completeTask("task-1")}>
+      <button
+        data-testid="complete"
+        onClick={async () => setLastOutcome(await completeTask("task-1"))}
+      >
         Complete
       </button>
-      <button data-testid="delete" onClick={() => deleteTask("task-1")}>
+      <button data-testid="delete" onClick={async () => setLastOutcome(await deleteTask("task-1"))}>
         Delete
       </button>
-      <button data-testid="refresh" onClick={() => refreshTasks()}>
+      <button data-testid="refresh" onClick={async () => setLastOutcome(await refreshTasks())}>
         Refresh
       </button>
     </div>
@@ -129,7 +143,7 @@ describe("TaskContext", () => {
 
     // Initially loading
     expect(screen.getByTestId("loading").textContent).toBe("true");
-    expect(screen.getByTestId("error").textContent).toBe("null");
+    expect(screen.getByTestId("load-error").textContent).toBe("null");
 
     await act(async () => {
       resolveFetch([]);
@@ -151,7 +165,8 @@ describe("TaskContext", () => {
       expect(screen.getByTestId("loading").textContent).toBe("false");
     });
 
-    expect(screen.getByTestId("error").textContent).toContain("Network error");
+    expect(screen.getByTestId("has-loaded").textContent).toBe("false");
+    expect(screen.getByTestId("load-error").textContent).toContain("Network error");
   });
 
   it("createTask calls api and adds task to state", async () => {
@@ -171,6 +186,8 @@ describe("TaskContext", () => {
 
     expect(taskApiMocks.createTask).toHaveBeenCalledWith({ title: "New task" });
     expect(screen.getByTestId("task-count").textContent).toBe("1");
+    expect(screen.getByTestId("outcome").textContent).toContain('"state":"durably-acknowledged"');
+    expect(screen.getByTestId("outcome").textContent).toContain('"id":"task-1"');
   });
 
   it("createTask sets error on api failure", async () => {
@@ -190,7 +207,46 @@ describe("TaskContext", () => {
       screen.getByTestId("create").click();
     });
 
-    expect(screen.getByTestId("error").textContent).toContain("Failed to create task");
+    expect(screen.getByTestId("load-error").textContent).toBe("null");
+    expect(screen.getByTestId("refresh-error").textContent).toBe("null");
+    expect(screen.getByTestId("outcome").textContent).toContain('"state":"failed"');
+    expect(screen.getByTestId("outcome").textContent).toContain('"operation":"tasks.create"');
+    expect(screen.getByTestId("outcome").textContent).toContain("Create failed");
+  });
+
+  it("returns committed-persistence-pending metadata and reconciles without reissuing", async () => {
+    const pendingError = Object.assign(new Error("disk unavailable"), {
+      code: "POST_COMMIT_DURABILITY_FAILED",
+      committed: true,
+      retryable: true,
+    });
+    taskApiMocks.createTask.mockRejectedValue(pendingError);
+    taskApiMocks.listTasks.mockResolvedValue([]);
+
+    render(
+      <TaskProvider>
+        <TestConsumer />
+      </TaskProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId("has-loaded")).toHaveTextContent("true"));
+    taskApiMocks.listTasks.mockClear();
+
+    await act(async () => {
+      screen.getByTestId("create").click();
+    });
+
+    const outcome = JSON.parse(screen.getByTestId("outcome").textContent!);
+    expect(outcome).toMatchObject({
+      state: "committed-persistence-pending",
+      operation: "tasks.create",
+      committed: true,
+      durablyAcknowledged: false,
+      code: "POST_COMMIT_DURABILITY_FAILED",
+      retryable: true,
+    });
+    expect(taskApiMocks.createTask).toHaveBeenCalledTimes(1);
+    expect(taskApiMocks.listTasks).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("load-error")).toHaveTextContent("null");
   });
 
   it("updateTask calls api and updates task in state", async () => {
@@ -238,7 +294,10 @@ describe("TaskContext", () => {
       screen.getByTestId("update").click();
     });
 
-    expect(screen.getByTestId("error").textContent).toContain("Failed to update task");
+    expect(screen.getByTestId("load-error").textContent).toBe("null");
+    expect(screen.getByTestId("refresh-error").textContent).toBe("null");
+    expect(screen.getByTestId("outcome").textContent).toContain('"state":"failed"');
+    expect(screen.getByTestId("outcome").textContent).toContain('"operation":"tasks.update"');
   });
 
   it("completeTask calls api and updates task in state (non-recurring)", async () => {
@@ -301,6 +360,29 @@ describe("TaskContext", () => {
     expect(taskApiMocks.listTasks).toHaveBeenCalled();
   });
 
+  it("keeps a recurring completion committed when follow-up reconciliation fails", async () => {
+    const existingTask = { id: "task-1", title: "Recurring", status: "pending", priority: "none" };
+    const completedTask = { ...existingTask, status: "completed", recurrence: "daily" };
+    taskApiMocks.listTasks.mockResolvedValueOnce([existingTask]);
+    taskApiMocks.completeTask.mockResolvedValue(completedTask);
+
+    render(
+      <TaskProvider>
+        <TestConsumer />
+      </TaskProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId("has-loaded")).toHaveTextContent("true"));
+    taskApiMocks.listTasks.mockRejectedValueOnce(new Error("reconciliation unavailable"));
+
+    await act(async () => {
+      screen.getByTestId("complete").click();
+    });
+
+    expect(screen.getByTestId("outcome")).toHaveTextContent('"state":"durably-acknowledged"');
+    expect(screen.getByTestId("refresh-error")).toHaveTextContent("reconciliation unavailable");
+    expect(JSON.parse(screen.getByTestId("tasks").textContent!)[0].status).toBe("completed");
+  });
+
   it("deleteTask calls api and removes task from state", async () => {
     const existingTask = { id: "task-1", title: "Task", status: "pending", priority: "none" };
     taskApiMocks.listTasks.mockResolvedValue([existingTask]);
@@ -340,7 +422,32 @@ describe("TaskContext", () => {
       screen.getByTestId("delete").click();
     });
 
-    expect(screen.getByTestId("error").textContent).toContain("Failed to delete task");
+    expect(screen.getByTestId("load-error").textContent).toBe("null");
+    expect(screen.getByTestId("refresh-error").textContent).toBe("null");
+    expect(screen.getByTestId("outcome").textContent).toContain('"state":"failed"');
+    expect(screen.getByTestId("outcome").textContent).toContain('"operation":"tasks.delete"');
+  });
+
+  it("retains the last task snapshot when a later refresh fails", async () => {
+    const existingTask = { id: "t1", title: "Retained task", status: "pending" };
+    taskApiMocks.listTasks.mockResolvedValueOnce([existingTask]);
+
+    render(
+      <TaskProvider>
+        <TestConsumer />
+      </TaskProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId("task-count")).toHaveTextContent("1"));
+    taskApiMocks.listTasks.mockRejectedValueOnce(new Error("refresh offline"));
+
+    await act(async () => {
+      screen.getByTestId("refresh").click();
+    });
+
+    expect(screen.getByTestId("has-loaded")).toHaveTextContent("true");
+    expect(screen.getByTestId("task-count")).toHaveTextContent("1");
+    expect(screen.getByTestId("load-error")).toHaveTextContent("null");
+    expect(screen.getByTestId("refresh-error")).toHaveTextContent("refresh offline");
   });
 
   it("refreshTasks reloads tasks from api", async () => {

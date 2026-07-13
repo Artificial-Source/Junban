@@ -816,6 +816,15 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
 
 ## UI Chrome
 
+### AppLayout.tsx
+
+- **Path:** `src/ui/app/AppLayout.tsx`
+- **Purpose:** Composes global navigation, the main task view, bulk controls, detail surfaces, and mobile chrome.
+- **Task read-state behavior:** Before any snapshot loads, it renders `ViewSkeleton`; an initial `loadError` replaces the empty task surface with diagnostics guidance and an explicit **Retry** button. Once `hasLoaded` is true, a later `refreshError` is shown as a non-destructive alert above the still-rendered last-known task content, with its own **Retry** action. Mutation failures are not routed through this initial-load UI.
+- **Accessibility:** The skip link targets the single focusable `#main-content` landmark, and route changes focus that landmark without scrolling.
+
+---
+
 ### BulkActionBar.tsx
 
 - **Path:** `src/ui/components/BulkActionBar.tsx` (124 lines)

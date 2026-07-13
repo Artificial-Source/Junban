@@ -1,5 +1,93 @@
 import { describe, it, expect, vi } from "vitest";
 import { taskRoutes } from "../../src/api/tasks.js";
+import { PostCommitDurabilityError } from "../../src/core/errors.js";
+
+function createTaskRequest(title: string, idempotencyKey?: string): Request {
+  return new Request("http://localhost/", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(idempotencyKey === undefined ? {} : { "Idempotency-Key": idempotencyKey }),
+    },
+    body: JSON.stringify({ title }),
+  });
+}
+
+describe("taskRoutes idempotency", () => {
+  it("replays same-key results and treats a lost response as the same operation", async () => {
+    const task = { id: "task-1", title: "One", status: "pending" };
+    const services = { taskService: { create: vi.fn().mockResolvedValue(task) } } as any;
+    const app = taskRoutes(services);
+
+    const lostResponse = await app.request(createTaskRequest("One", "create-1"));
+    const replay = await app.request(createTaskRequest("One", "create-1"));
+
+    expect(lostResponse.status).toBe(201);
+    expect(replay.status).toBe(201);
+    await expect(replay.json()).resolves.toEqual(task);
+    expect(services.taskService.create).toHaveBeenCalledOnce();
+  });
+
+  it("joins concurrent duplicates and conflicts changed payload reuse", async () => {
+    let resolveCreate!: (value: unknown) => void;
+    const task = { id: "task-1", title: "One", status: "pending" };
+    const services = {
+      taskService: {
+        create: vi.fn(() => new Promise((resolve) => (resolveCreate = resolve))),
+      },
+    } as any;
+    const app = taskRoutes(services);
+
+    const first = app.request(createTaskRequest("One", "create-2"));
+    const duplicate = app.request(createTaskRequest("One", "create-2"));
+    await vi.waitFor(() => expect(services.taskService.create).toHaveBeenCalledOnce());
+    const conflict = await app.request(createTaskRequest("Changed", "create-2"));
+    resolveCreate(task);
+
+    expect((await first).status).toBe(201);
+    expect((await duplicate).status).toBe(201);
+    expect(conflict.status).toBe(409);
+    await expect(conflict.json()).resolves.toMatchObject({ code: "CONFLICT" });
+    expect(services.taskService.create).toHaveBeenCalledOnce();
+  });
+
+  it("uses a unique operation identity when the header is omitted", async () => {
+    const services = {
+      taskService: {
+        create: vi.fn().mockResolvedValue({ id: "task-1", title: "One", status: "pending" }),
+      },
+    } as any;
+    const app = taskRoutes(services);
+
+    await app.request(createTaskRequest("One"));
+    await app.request(createTaskRequest("One"));
+
+    expect(services.taskService.create).toHaveBeenCalledTimes(2);
+  });
+
+  it("validates keys and preserves post-commit durability metadata", async () => {
+    const services = {
+      taskService: {
+        create: vi
+          .fn()
+          .mockRejectedValue(new PostCommitDurabilityError(new Error("disk unavailable"))),
+      },
+    } as any;
+    const app = taskRoutes(services);
+
+    const invalid = await app.request(createTaskRequest("One", "x".repeat(201)));
+    expect(invalid.status).toBe(400);
+    expect(services.taskService.create).not.toHaveBeenCalled();
+
+    const pending = await app.request(createTaskRequest("One", "create-pending"));
+    expect(pending.status).toBe(503);
+    await expect(pending.json()).resolves.toMatchObject({
+      code: "POST_COMMIT_DURABILITY_FAILED",
+      committed: true,
+      retryable: true,
+    });
+  });
+});
 
 describe("taskRoutes import validation", () => {
   it("rejects /tasks/import when tasks is not an array", async () => {

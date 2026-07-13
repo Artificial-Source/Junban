@@ -347,8 +347,11 @@ function AppContent() {
         tasks={state.tasks}
         projects={projects}
         availableTags={availableTags}
+        hasLoaded={state.hasLoaded}
         loading={state.loading}
-        error={state.error}
+        loadError={state.loadError}
+        refreshError={state.refreshError}
+        onRetryTasks={refreshTasks}
         sidebarCollapsed={sidebarCollapsed}
         onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
         panels={panels}

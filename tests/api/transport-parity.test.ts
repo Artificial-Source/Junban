@@ -411,6 +411,75 @@ describe("application transport parity", () => {
     expect(directServices.reminderDeliveryService.claimDue).toHaveBeenCalledTimes(1);
   });
 
+  it("replays same-key task creates and conflicts changed payloads in every transport", async () => {
+    const original: ContractRequest = {
+      method: "POST",
+      path: "/api/tasks",
+      body: { title: "Parity task" },
+      idempotencyKey: "task-create-replay-1",
+      successStatus: 201,
+      direct: (operations) =>
+        operations.tasks.create(
+          { title: "Parity task" },
+          { idempotencyKey: "task-create-replay-1" },
+        ),
+    };
+    const changed: ContractRequest = {
+      ...original,
+      body: { title: "Changed task" },
+      direct: (operations) =>
+        operations.tasks.create(
+          { title: "Changed task" },
+          { idempotencyKey: "task-create-replay-1" },
+        ),
+    };
+
+    const honoServices = createServices();
+    const honoRequest = createHonoRequest(honoServices);
+    expect(await honoRequest(original)).toEqual(await honoRequest(original));
+    expect((await honoRequest(changed)).status).toBe(409);
+    expect(honoServices.taskService.create).toHaveBeenCalledOnce();
+
+    const viteServices = createServices();
+    const viteRequest = createViteRequest(viteServices);
+    expect(await viteRequest(original)).toEqual(await viteRequest(original));
+    expect((await viteRequest(changed)).status).toBe(409);
+    expect(viteServices.taskService.create).toHaveBeenCalledOnce();
+
+    const directServices = createServices();
+    const operations = createDirectApplicationOperations(directServices as never);
+    expect(await original.direct(operations)).toEqual(await original.direct(operations));
+    await expect(changed.direct(operations)).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(directServices.taskService.create).toHaveBeenCalledOnce();
+  });
+
+  it("does not accidentally deduplicate keyless task operations in any transport", async () => {
+    const request: ContractRequest = {
+      method: "POST",
+      path: "/api/tasks",
+      body: { title: "Parity task" },
+      successStatus: 201,
+      direct: (operations) => operations.tasks.create({ title: "Parity task" }),
+    };
+
+    const honoServices = createServices();
+    const honoRequest = createHonoRequest(honoServices);
+    await honoRequest(request);
+    await honoRequest(request);
+    expect(honoServices.taskService.create).toHaveBeenCalledTimes(2);
+
+    const viteServices = createServices();
+    const viteRequest = createViteRequest(viteServices);
+    await viteRequest(request);
+    await viteRequest(request);
+    expect(viteServices.taskService.create).toHaveBeenCalledTimes(2);
+
+    const directServices = createServices();
+    await request.direct(createDirectApplicationOperations(directServices as never));
+    await request.direct(createDirectApplicationOperations(directServices as never));
+    expect(directServices.taskService.create).toHaveBeenCalledTimes(2);
+  });
+
   it("bounds reminder owner IDs before any transport reaches the service", async () => {
     const ownerId = "x".repeat(129);
     const { response, directServices } = await expectParity({
@@ -633,6 +702,42 @@ describe("application transport parity", () => {
     expect(response).toEqual({
       status: 500,
       body: { error: "Internal server error", code: "INTERNAL_ERROR" },
+    });
+  });
+
+  it("preserves task post-commit durability metadata across all transports", async () => {
+    const { response } = await expectParity(
+      {
+        method: "POST",
+        path: "/api/tasks",
+        body: { title: "Parity task" },
+        idempotencyKey: "pending-create-1",
+        successStatus: 201,
+        direct: (operations) =>
+          operations.tasks.create({ title: "Parity task" }, { idempotencyKey: "pending-create-1" }),
+      },
+      (services) => {
+        services.taskService.create.mockRejectedValue(
+          new (class extends Error {
+            readonly code = "POST_COMMIT_DURABILITY_FAILED";
+            readonly committed = true;
+            readonly retryable = true;
+          })(
+            "Your change is pending because Junban could not save it to disk: save pending. Check free disk space and file permissions, then retry; retrying will not duplicate the change.",
+          ),
+        );
+      },
+    );
+
+    expect(response).toEqual({
+      status: 503,
+      body: {
+        error:
+          "Your change is pending because Junban could not save it to disk: save pending. Check free disk space and file permissions, then retry; retrying will not duplicate the change.",
+        code: "POST_COMMIT_DURABILITY_FAILED",
+        committed: true,
+        retryable: true,
+      },
     });
   });
 

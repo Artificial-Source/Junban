@@ -18,13 +18,23 @@ function createHarness(services: unknown) {
 
   registerTaskRoutes(server, async () => services);
 
-  return async function request(method: string, url: string, body?: unknown, raw = false) {
+  return async function request(
+    method: string,
+    url: string,
+    body?: unknown,
+    raw = false,
+    idempotencyKey?: string,
+  ) {
     const chunks =
       body === undefined ? [] : [Buffer.from(raw ? String(body) : JSON.stringify(body))];
     const req = Readable.from(chunks) as Record<string, unknown>;
     req.method = method;
     req.url = url;
-    req.headers = { host: "localhost", "content-type": "application/json" };
+    req.headers = {
+      host: "localhost",
+      "content-type": "application/json",
+      ...(idempotencyKey === undefined ? {} : { "idempotency-key": idempotencyKey }),
+    };
 
     let ended = false;
     let text = "";
@@ -63,6 +73,54 @@ function createHarness(services: unknown) {
 }
 
 describe("vite task routes", () => {
+  it("replays same-key task mutations, including a lost response", async () => {
+    const task = { id: "task-1", title: "One", status: "pending" };
+    const services = { taskService: { create: vi.fn().mockResolvedValue(task) } };
+    const request = createHarness(services);
+
+    const first = await request("POST", "/api/tasks", { title: "One" }, false, "create-1");
+    const replay = await request("POST", "/api/tasks", { title: "One" }, false, "create-1");
+
+    expect(first).toMatchObject({ status: 201, json: task });
+    expect(replay).toMatchObject({ status: 201, json: task });
+    expect(services.taskService.create).toHaveBeenCalledOnce();
+  });
+
+  it("joins concurrent task duplicates and conflicts changed payload reuse", async () => {
+    let resolveCreate!: (value: unknown) => void;
+    const services = {
+      taskService: {
+        create: vi.fn(() => new Promise((resolve) => (resolveCreate = resolve))),
+      },
+    };
+    const request = createHarness(services);
+    const first = request("POST", "/api/tasks", { title: "One" }, false, "create-2");
+    const duplicate = request("POST", "/api/tasks", { title: "One" }, false, "create-2");
+    await vi.waitFor(() => expect(services.taskService.create).toHaveBeenCalledOnce());
+
+    const conflict = await request("POST", "/api/tasks", { title: "Changed" }, false, "create-2");
+    resolveCreate({ id: "task-1", title: "One", status: "pending" });
+
+    expect((await first).status).toBe(201);
+    expect((await duplicate).status).toBe(201);
+    expect(conflict).toMatchObject({ status: 409, json: { code: "CONFLICT" } });
+    expect(services.taskService.create).toHaveBeenCalledOnce();
+  });
+
+  it("does not deduplicate task mutations when the key is omitted", async () => {
+    const services = {
+      taskService: {
+        create: vi.fn().mockResolvedValue({ id: "task-1", title: "One", status: "pending" }),
+      },
+    };
+    const request = createHarness(services);
+
+    await request("POST", "/api/tasks", { title: "One" });
+    await request("POST", "/api/tasks", { title: "One" });
+
+    expect(services.taskService.create).toHaveBeenCalledTimes(2);
+  });
+
   it("routes /api/tasks query strings to the list handler", async () => {
     const services = {
       taskService: {

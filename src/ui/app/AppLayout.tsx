@@ -44,8 +44,11 @@ interface AppLayoutProps {
   tasks: Task[];
   projects: ProjectType[];
   availableTags: string[];
+  hasLoaded: boolean;
   loading: boolean;
-  error: string | null;
+  loadError: string | null;
+  refreshError: string | null;
+  onRetryTasks: () => void | Promise<unknown>;
 
   // Sidebar
   sidebarCollapsed: boolean;
@@ -133,8 +136,11 @@ export function AppLayout({
   tasks,
   projects,
   availableTags,
+  hasLoaded,
   loading,
-  error,
+  loadError,
+  refreshError,
+  onRetryTasks,
   sidebarCollapsed,
   onToggleSidebar,
   panels,
@@ -256,27 +262,56 @@ export function AppLayout({
                 />
               </Suspense>
             )}
-            {loading && tasks.length === 0 ? (
+            {loading && !hasLoaded ? (
               <ViewSkeleton view={currentView} />
-            ) : error ? (
+            ) : !hasLoaded && loadError ? (
               <div role="alert" className="rounded-lg border border-error/30 bg-error/5 p-4">
-                <p className="text-sm font-medium text-error">Error: {error}</p>
+                <p className="text-sm font-medium text-error">Could not load tasks: {loadError}</p>
                 <p className="mt-1 text-sm text-on-surface-secondary">
-                  The error has been captured in this session's diagnostics log.
+                  No task snapshot is available. Retry the read or inspect the diagnostics log.
                 </p>
-                <button
-                  type="button"
-                  onClick={() => handleOpenSettingsTab("about")}
-                  className="mt-3 px-3 py-1.5 text-sm border border-border rounded-lg text-on-surface-secondary hover:bg-surface-secondary transition-colors"
-                >
-                  Open Error Logs
-                </button>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void onRetryTasks()}
+                    className="px-3 py-1.5 text-sm rounded-lg bg-accent text-white hover:bg-accent-hover transition-colors"
+                  >
+                    Retry
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenSettingsTab("about")}
+                    className="px-3 py-1.5 text-sm border border-border rounded-lg text-on-surface-secondary hover:bg-surface-secondary transition-colors"
+                  >
+                    Open Error Logs
+                  </button>
+                </div>
               </div>
             ) : (
               <ErrorBoundary
                 key={`${currentView}-${selectedProjectId ?? ""}-${selectedPluginViewId ?? ""}`}
               >
                 <div className="animate-fade-in flex-1 flex flex-col">
+                  {refreshError && (
+                    <div
+                      role="alert"
+                      className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-error/30 bg-error/5 p-3"
+                    >
+                      <p className="text-sm text-on-surface-secondary">
+                        <span className="font-medium text-error">
+                          Tasks could not be refreshed.
+                        </span>{" "}
+                        Showing the last loaded snapshot. {refreshError}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void onRetryTasks()}
+                        className="shrink-0 px-3 py-1.5 text-sm border border-border rounded-lg text-on-surface-secondary hover:bg-surface-secondary transition-colors"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
                   {(currentView === "project" || currentView === "task") && (
                     <Breadcrumb
                       items={(() => {

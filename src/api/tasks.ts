@@ -1,14 +1,26 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import type { AppServices } from "../bootstrap.js";
 import { CommentContentInput } from "../core/types.js";
 import { createTaskComment } from "../core/task-comments.js";
 import { PostCommitDurabilityError, postCommitDurabilityErrorBody } from "../core/errors.js";
-import { createApplicationOperations, operationIdFromUrl } from "../application/operations.js";
+import {
+  applicationMutationOptionsFromIdempotencyKey,
+  createApplicationMutationReplayGateway,
+  createApplicationOperations,
+  operationIdFromUrl,
+  type ApplicationMutationOptions,
+} from "../application/operations.js";
 import { operationJsonBody, operationResponse } from "./operation-response.js";
+
+function mutationOptions(c: Context): ApplicationMutationOptions | undefined {
+  return applicationMutationOptionsFromIdempotencyKey(c.req.header("Idempotency-Key"));
+}
 
 export function taskRoutes(services: AppServices): Hono {
   const app = new Hono();
-  const operations = createApplicationOperations(services);
+  const operations = createApplicationOperations(services, {
+    mutationGateway: createApplicationMutationReplayGateway(),
+  });
 
   app.get("/", (c) =>
     operationResponse(c, () =>
@@ -21,51 +33,73 @@ export function taskRoutes(services: AppServices): Hono {
   );
 
   app.post("/", (c) =>
-    operationResponse(c, async () => operations.tasks.create(await operationJsonBody(c)), 201),
+    operationResponse(
+      c,
+      async () => operations.tasks.create(await operationJsonBody(c), mutationOptions(c)),
+      201,
+    ),
   );
   app.get("/relations", (c) => operationResponse(c, () => operations.tasks.listRelations()));
   app.get("/reminders/due", (c) => operationResponse(c, () => operations.tasks.dueReminders()));
   app.get("/tree", (c) => operationResponse(c, () => operations.tasks.tree()));
 
   app.post("/bulk/complete", (c) =>
-    operationResponse(c, async () => operations.tasks.bulkComplete(await operationJsonBody(c))),
+    operationResponse(c, async () =>
+      operations.tasks.bulkComplete(await operationJsonBody(c), mutationOptions(c)),
+    ),
   );
   app.post("/bulk/delete", (c) =>
     operationResponse(c, async () => {
-      await operations.tasks.bulkDelete(await operationJsonBody(c));
+      await operations.tasks.bulkDelete(await operationJsonBody(c), mutationOptions(c));
       return { ok: true };
     }),
   );
   app.post("/bulk/update", (c) =>
-    operationResponse(c, async () => operations.tasks.bulkUpdate(await operationJsonBody(c))),
+    operationResponse(c, async () =>
+      operations.tasks.bulkUpdate(await operationJsonBody(c), mutationOptions(c)),
+    ),
   );
   app.post("/reorder", (c) =>
     operationResponse(c, async () => {
-      await operations.tasks.reorder(await operationJsonBody(c));
+      await operations.tasks.reorder(await operationJsonBody(c), mutationOptions(c));
       return { ok: true };
     }),
   );
   app.post("/import", (c) =>
-    operationResponse(c, async () => operations.tasks.import(await operationJsonBody(c))),
+    operationResponse(c, async () =>
+      operations.tasks.import(await operationJsonBody(c), mutationOptions(c)),
+    ),
   );
   app.post("/restore", (c) =>
-    operationResponse(c, async () => operations.tasks.restore(await operationJsonBody(c)), 201),
+    operationResponse(
+      c,
+      async () => operations.tasks.restore(await operationJsonBody(c), mutationOptions(c)),
+      201,
+    ),
   );
 
   app.get("/:id", (c) =>
     operationResponse(c, () => operations.tasks.get(operationIdFromUrl(c.req.url))),
   );
   app.post("/:id/complete", (c) =>
-    operationResponse(c, () => operations.tasks.complete(operationIdFromUrl(c.req.url, 1))),
+    operationResponse(c, () =>
+      operations.tasks.complete(operationIdFromUrl(c.req.url, 1), mutationOptions(c)),
+    ),
   );
   app.post("/:id/uncomplete", (c) =>
-    operationResponse(c, () => operations.tasks.uncomplete(operationIdFromUrl(c.req.url, 1))),
+    operationResponse(c, () =>
+      operations.tasks.uncomplete(operationIdFromUrl(c.req.url, 1), mutationOptions(c)),
+    ),
   );
   app.post("/:id/indent", (c) =>
-    operationResponse(c, () => operations.tasks.indent(operationIdFromUrl(c.req.url, 1))),
+    operationResponse(c, () =>
+      operations.tasks.indent(operationIdFromUrl(c.req.url, 1), mutationOptions(c)),
+    ),
   );
   app.post("/:id/outdent", (c) =>
-    operationResponse(c, () => operations.tasks.outdent(operationIdFromUrl(c.req.url, 1))),
+    operationResponse(c, () =>
+      operations.tasks.outdent(operationIdFromUrl(c.req.url, 1), mutationOptions(c)),
+    ),
   );
   app.get("/:id/children", (c) =>
     operationResponse(c, () => operations.tasks.children(operationIdFromUrl(c.req.url, 1))),
@@ -80,6 +114,7 @@ export function taskRoutes(services: AppServices): Hono {
         await operations.tasks.addRelation(
           operationIdFromUrl(c.req.url, 1),
           await operationJsonBody(c),
+          mutationOptions(c),
         );
         return { ok: true };
       },
@@ -93,6 +128,7 @@ export function taskRoutes(services: AppServices): Hono {
         operations.tasks.removeRelation(
           operationIdFromUrl(c.req.url, 2),
           operationIdFromUrl(c.req.url),
+          mutationOptions(c),
         ),
       204,
     ),
@@ -127,11 +163,19 @@ export function taskRoutes(services: AppServices): Hono {
 
   app.patch("/:id", (c) =>
     operationResponse(c, async () =>
-      operations.tasks.update(operationIdFromUrl(c.req.url), await operationJsonBody(c)),
+      operations.tasks.update(
+        operationIdFromUrl(c.req.url),
+        await operationJsonBody(c),
+        mutationOptions(c),
+      ),
     ),
   );
   app.delete("/:id", (c) =>
-    operationResponse(c, () => operations.tasks.delete(operationIdFromUrl(c.req.url)), 204),
+    operationResponse(
+      c,
+      () => operations.tasks.delete(operationIdFromUrl(c.req.url), mutationOptions(c)),
+      204,
+    ),
   );
 
   return app;

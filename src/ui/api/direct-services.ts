@@ -2,6 +2,7 @@ import type { WebAppServices } from "../../bootstrap-web.js";
 import type { ApplicationShutdownAction } from "../../application-lifecycle.js";
 import { ConflictError, PostCommitDurabilityError } from "../../core/errors.js";
 import {
+  applicationMutationOptionsFromIdempotencyKey,
   createApplicationOperations,
   normalizeOperationError,
   type ApplicationMutationGateway,
@@ -293,7 +294,9 @@ export function executeDirectOperationMutation<T>(
   mutation: ApplicationMutationOptions = {},
 ): Promise<T> {
   const retainedMutation = {
-    idempotencyKey: mutation.idempotencyKey?.trim() || generateId(),
+    idempotencyKey:
+      applicationMutationOptionsFromIdempotencyKey(mutation.idempotencyKey)?.idempotencyKey ??
+      generateId(),
   };
   return executeDirectMutation(async () => operation(await getOperations(), retainedMutation));
 }

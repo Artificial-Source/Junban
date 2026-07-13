@@ -47,9 +47,11 @@ export class UndoManager {
   /** Undo the most recent action and return its stable stack identity. */
   async undoWithToken(): Promise<UndoStackEntry | null> {
     return this.runExclusive(async () => {
-      const entry = this.undoStack.pop();
+      const entry = this.undoStack.at(-1);
       if (!entry) return null;
+      // Keep the exact source entry and stack flags intact until the operation succeeds.
       await entry.action.undo();
+      this.undoStack.pop();
       this.redoStack.push(entry);
       this.notify();
       return entry;
@@ -72,8 +74,9 @@ export class UndoManager {
     return this.runExclusive(async () => {
       const entry = this.redoStack.at(-1);
       if (!entry || (expectedToken !== undefined && entry.token !== expectedToken)) return null;
-      this.redoStack.pop();
+      // A failed redo remains the exact redo candidate; do not publish false stack success.
       await entry.action.execute();
+      this.redoStack.pop();
       this.undoStack.push(entry);
       this.notify();
       return entry;

@@ -244,6 +244,50 @@ describe("UndoManager", () => {
     expect(log).toEqual(["exec:a:start", "exec:a:end", "exec:b", "undo:b", "undo:a"]);
   });
 
+  it("retains the exact undo entry and flags when undo fails", async () => {
+    const mgr = new UndoManager();
+    let shouldFail = true;
+    const action: UndoableAction = {
+      description: "recoverable undo",
+      execute: vi.fn().mockResolvedValue(undefined),
+      undo: vi.fn(async () => {
+        if (shouldFail) throw new Error("undo failed");
+      }),
+    };
+    await mgr.perform(action);
+
+    await expect(mgr.undoWithToken()).rejects.toThrow("undo failed");
+    expect(mgr.canUndo()).toBe(true);
+    expect(mgr.canRedo()).toBe(false);
+
+    shouldFail = false;
+    const retained = await mgr.undoWithToken();
+    expect(retained?.action).toBe(action);
+    expect(mgr.peekRedo()).toBe(retained);
+    expect(mgr.canUndo()).toBe(false);
+    expect(mgr.canRedo()).toBe(true);
+  });
+
+  it("retains the exact redo entry and flags when redo fails", async () => {
+    const mgr = new UndoManager();
+    let execution = 0;
+    const action: UndoableAction = {
+      description: "recoverable redo",
+      execute: vi.fn(async () => {
+        execution += 1;
+        if (execution === 2) throw new Error("redo failed");
+      }),
+      undo: vi.fn().mockResolvedValue(undefined),
+    };
+    await mgr.perform(action);
+    const undone = await mgr.undoWithToken();
+
+    await expect(mgr.redoWithToken(undone!.token)).rejects.toThrow("redo failed");
+    expect(mgr.peekRedo()).toBe(undone);
+    expect(mgr.canUndo()).toBe(false);
+    expect(mgr.canRedo()).toBe(true);
+  });
+
   it("continues processing queued operations after a failure", async () => {
     const mgr = new UndoManager();
     const log: string[] = [];

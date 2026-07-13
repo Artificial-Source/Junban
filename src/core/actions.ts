@@ -2,18 +2,18 @@ import type { UndoableAction } from "./undo.js";
 import type { Task, CreateTaskInput, UpdateTaskInput } from "./types.js";
 
 interface ActionAPI {
-  completeTask: (id: string) => Promise<Task>;
+  completeTask: (id: string) => Promise<void>;
   deleteTask: (id: string) => Promise<void>;
-  updateTask: (id: string, input: UpdateTaskInput) => Promise<Task>;
-  createTask: (input: CreateTaskInput) => Promise<Task>;
-  restoreTask: (task: Task) => Promise<Task>;
+  updateTask: (id: string, input: UpdateTaskInput) => Promise<void>;
+  createTask: (input: CreateTaskInput) => Promise<void>;
+  restoreTask: (task: Task) => Promise<void>;
   listTaskRelations: () => Promise<
     Array<{ taskId: string; relatedTaskId: string; type: "blocks" }>
   >;
   addTaskRelation: (taskId: string, relatedTaskId: string, type?: "blocks") => Promise<void>;
   completeManyTasks: (ids: string[]) => Promise<void>;
   deleteManyTasks: (ids: string[]) => Promise<void>;
-  updateManyTasks: (ids: string[], changes: UpdateTaskInput) => Promise<Task[]>;
+  updateManyTasks: (ids: string[], changes: UpdateTaskInput) => Promise<void>;
   refreshTasks: () => Promise<void>;
 }
 

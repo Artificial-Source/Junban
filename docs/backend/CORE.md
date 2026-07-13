@@ -326,7 +326,7 @@ Section delete and reorder use storage transactions so a thrown write cannot lea
 **Key Exports:**
 
 - `UndoableAction` -- interface: `{ description: string; execute(): Promise<void>; undo(): Promise<void> }`
-- `UndoManager` -- class with methods: `perform`, `undo`, `redo`, `canUndo`, `canRedo`, `subscribe`
+- `UndoManager` -- class with serialized `perform`, token-aware `undoWithToken`/`redoWithToken`, convenience `undo`/`redo`, stack peeks/flags, and subscriptions. Undo/redo peek and await before moving an entry; rejection retains the exact source token and stack flags.
   **Key Dependencies:** None
   **Used By:**
 - `src/core/actions.ts` (creates undoable actions), UI components

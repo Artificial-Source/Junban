@@ -196,14 +196,26 @@ export class ApiError extends Error {
   readonly details: unknown;
   readonly headers: Headers;
   readonly code?: string;
+  readonly committed?: boolean;
+  readonly retryable?: boolean;
 
-  constructor(message: string, status: number, details: unknown, headers: Headers, code?: string) {
+  constructor(
+    message: string,
+    status: number,
+    details: unknown,
+    headers: Headers,
+    code?: string,
+    committed?: boolean,
+    retryable?: boolean,
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.details = details;
     this.headers = headers;
     this.code = code;
+    this.committed = committed;
+    this.retryable = retryable;
   }
 }
 
@@ -259,15 +271,33 @@ async function createApiError(res: Response): Promise<ApiError> {
   let message = `HTTP ${res.status}`;
   let details: unknown;
   let code: string | undefined;
+  let committed: boolean | undefined;
+  let retryable: boolean | undefined;
   try {
-    const body = (await res.json()) as { error?: unknown; details?: unknown; code?: unknown };
+    const body = (await res.json()) as {
+      error?: unknown;
+      details?: unknown;
+      code?: unknown;
+      committed?: unknown;
+      retryable?: unknown;
+    };
     if (typeof body.error === "string" && body.error) message = body.error;
     details = body.details;
     if (typeof body.code === "string" && body.code) code = body.code;
+    if (typeof body.committed === "boolean") committed = body.committed;
+    if (typeof body.retryable === "boolean") retryable = body.retryable;
   } catch {
     // Use the status code message when the response body is not JSON.
   }
-  return new ApiError(message, res.status, details, new Headers(res.headers), code);
+  return new ApiError(
+    message,
+    res.status,
+    details,
+    new Headers(res.headers),
+    code,
+    committed,
+    retryable,
+  );
 }
 
 export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {

@@ -371,5 +371,5 @@ When changing this codebase:
 ## 9+ remediation notes
 
 - The production target for this remediation is trusted local-first desktop/web usage, not a public multi-user SaaS or untrusted plugin marketplace. Protected standalone and Vite-inline API access always requires an explicit `API_TOKEN`; no network-derived cookie/bootstrap mode remains.
-- Hono and Vite remain separate adapters, but new contract-sensitive work should move toward shared schemas/helpers and parity tests rather than duplicating casts at each transport.
+- Hono and Vite remain separate route adapters. Tasks, projects, tags, sections, templates, and stats now share typed transport-neutral operations, canonical error/status mapping, URL/ID parsing, and a three-adapter parity suite. Packaged direct mutations inject a durable post-commit flush. Other domains should converge incrementally without moving authentication into application operations.
 - Community plugins are a trusted-code extension mechanism until process/OS isolation exists. Rich built-ins remain first-party extensions.

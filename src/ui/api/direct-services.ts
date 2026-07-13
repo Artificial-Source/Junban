@@ -1,5 +1,9 @@
 import type { WebAppServices } from "../../bootstrap-web.js";
 import type { ApplicationShutdownAction } from "../../application-lifecycle.js";
+import {
+  createApplicationOperations,
+  type ApplicationOperations,
+} from "../../application/operations.js";
 
 export type WebServices = WebAppServices;
 
@@ -9,6 +13,16 @@ export async function getServices(): Promise<WebServices> {
   if (disposal) await disposal;
   const { bootstrapWeb } = await import("../../bootstrap-web.js");
   return bootstrapWeb();
+}
+
+/** Build the direct adapter; mutations resolve only after the runtime flush commits. */
+export function createDirectApplicationOperations(services: WebServices): ApplicationOperations {
+  return createApplicationOperations(services, { postCommit: services.flush });
+}
+
+/** Shared application operations with a durable direct-runtime commit boundary. */
+export async function getOperations(): Promise<ApplicationOperations> {
+  return createDirectApplicationOperations(await getServices());
 }
 
 /**

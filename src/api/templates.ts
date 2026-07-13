@@ -1,61 +1,32 @@
 import { Hono } from "hono";
 import type { AppServices } from "../bootstrap.js";
-import {
-  CreateTemplateInput,
-  UpdateTemplateInput,
-  InstantiateTemplateInput,
-} from "../core/types.js";
+import { createApplicationOperations, operationIdFromUrl } from "../application/operations.js";
+import { operationResponse } from "./operation-response.js";
 
 export function templateRoutes(services: AppServices): Hono {
   const app = new Hono();
+  const operations = createApplicationOperations(services);
 
-  // GET /templates
-  app.get("/", async (c) => {
-    const templates = await services.templateService.list();
-    return c.json(templates);
-  });
-
-  // POST /templates
-  app.post("/", async (c) => {
-    const body = await c.req.json();
-    const parsed = CreateTemplateInput.safeParse(body);
-    if (!parsed.success) {
-      return c.json({ error: "Validation failed", details: parsed.error.flatten() }, 400);
-    }
-    const template = await services.templateService.create(parsed.data);
-    return c.json(template, 201);
-  });
-
-  // POST /templates/:id/instantiate
-  app.post("/:id/instantiate", async (c) => {
-    const id = c.req.param("id");
-    const body = await c.req.json();
-    const parsed = InstantiateTemplateInput.safeParse(body);
-    if (!parsed.success) {
-      return c.json({ error: "Validation failed", details: parsed.error.flatten() }, 400);
-    }
-    const task = await services.templateService.instantiate(id, parsed.data.variables);
-    return c.json(task, 201);
-  });
-
-  // PATCH /templates/:id
-  app.patch("/:id", async (c) => {
-    const id = c.req.param("id");
-    const body = await c.req.json();
-    const parsed = UpdateTemplateInput.safeParse(body);
-    if (!parsed.success) {
-      return c.json({ error: "Validation failed", details: parsed.error.flatten() }, 400);
-    }
-    const template = await services.templateService.update(id, parsed.data);
-    return c.json(template);
-  });
-
-  // DELETE /templates/:id
-  app.delete("/:id", async (c) => {
-    const id = c.req.param("id");
-    await services.templateService.delete(id);
-    return c.body(null, 204);
-  });
+  app.get("/", (c) => operationResponse(c, () => operations.templates.list()));
+  app.post("/", (c) =>
+    operationResponse(c, async () => operations.templates.create(await c.req.json()), 201),
+  );
+  app.post("/:id/instantiate", (c) =>
+    operationResponse(
+      c,
+      async () =>
+        operations.templates.instantiate(operationIdFromUrl(c.req.url, 1), await c.req.json()),
+      201,
+    ),
+  );
+  app.patch("/:id", (c) =>
+    operationResponse(c, async () =>
+      operations.templates.update(operationIdFromUrl(c.req.url), await c.req.json()),
+    ),
+  );
+  app.delete("/:id", (c) =>
+    operationResponse(c, () => operations.templates.delete(operationIdFromUrl(c.req.url)), 204),
+  );
 
   return app;
 }

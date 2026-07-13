@@ -17,6 +17,7 @@ import {
 } from "./config/api-exposure.js";
 import type { Env } from "./config/env.js";
 import { NotFoundError, ValidationError } from "./core/errors.js";
+import { operationErrorEnvelope } from "./application/operations.js";
 import { createLogger, type Logger } from "./utils/logger.js";
 import { recordDiagnostic } from "./utils/diagnostics.js";
 import { taskRoutes } from "./api/tasks.js";
@@ -192,6 +193,12 @@ export function createServerApplication({
     return pathName === "/api/voice" || pathName.startsWith("/api/voice/");
   }
 
+  function isConvergedOperationPath(pathName: string): boolean {
+    return ["tasks", "projects", "tags", "sections", "templates", "stats"].some(
+      (domain) => pathName === `/api/${domain}` || pathName.startsWith(`/api/${domain}/`),
+    );
+  }
+
   function getHttpExceptionMessage(status: ContentfulStatusCode): string {
     switch (status) {
       case 413:
@@ -338,6 +345,11 @@ export function createServerApplication({
       { path: c.req.path, status },
       status >= 500 ? "error" : "warn",
     );
+    if (isConvergedOperationPath(c.req.path)) {
+      const mapped = operationErrorEnvelope(err);
+      return c.json(mapped.body, mapped.status);
+    }
+
     // Only expose specific error messages for client errors; hide internal details for 500s
     const clientMessage = status >= 500 ? "Internal server error" : message;
     return c.json({ error: clientMessage }, status);

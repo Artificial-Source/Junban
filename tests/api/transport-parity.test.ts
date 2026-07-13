@@ -1,0 +1,312 @@
+import { Readable } from "node:stream";
+import { Hono } from "hono";
+import { describe, expect, it, vi } from "vitest";
+import { ValidationError } from "../../src/core/errors.js";
+import { operationErrorEnvelope } from "../../src/application/operations.js";
+import { projectRoutes } from "../../src/api/projects.js";
+import { sectionRoutes } from "../../src/api/sections.js";
+import { statsRoutes } from "../../src/api/stats.js";
+import { tagRoutes } from "../../src/api/tags.js";
+import { taskRoutes } from "../../src/api/tasks.js";
+import { templateRoutes } from "../../src/api/templates.js";
+import { createDirectApplicationOperations } from "../../src/ui/api/direct-services.js";
+import { registerRoutes } from "../../vite-api-routes/index.js";
+
+interface ContractResponse {
+  status: number;
+  body?: unknown;
+}
+
+interface ContractRequest {
+  method: string;
+  path: string;
+  body?: unknown;
+  direct: (operations: ReturnType<typeof createDirectApplicationOperations>) => Promise<unknown>;
+  successStatus?: number;
+}
+
+function createServices() {
+  const task = { id: "task-1", title: "Parity task", status: "pending" };
+  return {
+    taskService: {
+      list: vi.fn().mockResolvedValue([task]),
+      create: vi.fn().mockResolvedValue(task),
+      get: vi.fn(async (id: string) => (id === "missing" ? null : task)),
+      addRelation: vi.fn().mockResolvedValue(undefined),
+    },
+    projectService: {
+      list: vi.fn().mockResolvedValue([]),
+      create: vi.fn().mockResolvedValue({ id: "project-1", name: "Work" }),
+      update: vi.fn(),
+      delete: vi.fn(),
+    },
+    tagService: {
+      list: vi.fn().mockResolvedValue([]),
+      create: vi.fn().mockResolvedValue({ id: "tag-1", name: "urgent", color: "#fff" }),
+      delete: vi.fn(),
+    },
+    sectionService: {
+      list: vi.fn().mockResolvedValue([]),
+      create: vi.fn().mockResolvedValue({ id: "section-1", projectId: "project-1", name: "Now" }),
+      update: vi.fn(),
+      delete: vi.fn(),
+      reorder: vi.fn(),
+    },
+    templateService: {
+      list: vi.fn().mockResolvedValue([]),
+      create: vi.fn().mockResolvedValue({ id: "template-1", name: "Review", title: "Review" }),
+      update: vi.fn(),
+      delete: vi.fn(),
+      instantiate: vi.fn(),
+    },
+    statsService: {
+      getStats: vi.fn().mockResolvedValue([{ date: "2026-07-12", tasksCompleted: 1 }]),
+      getToday: vi.fn(),
+    },
+    storage: {},
+    eventBus: {},
+    flush: vi.fn().mockResolvedValue(undefined),
+  };
+}
+
+type Services = ReturnType<typeof createServices>;
+
+function createHonoRequest(services: Services) {
+  const app = new Hono();
+  app.route("/api/tasks", taskRoutes(services as never));
+  app.route("/api/projects", projectRoutes(services as never));
+  app.route("/api/tags", tagRoutes(services as never));
+  app.route("/api/sections", sectionRoutes(services as never));
+  app.route("/api/templates", templateRoutes(services as never));
+  app.route("/api/stats", statsRoutes(services as never));
+
+  return async ({ method, path, body }: ContractRequest): Promise<ContractResponse> => {
+    const response = await app.request(`http://localhost${path}`, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const text = await response.text();
+    return { status: response.status, ...(text ? { body: JSON.parse(text) as unknown } : {}) };
+  };
+}
+
+function createViteRequest(services: Services) {
+  type Handler = (
+    req: Record<string, unknown>,
+    res: Record<string, unknown>,
+    next: (error?: unknown) => void,
+  ) => unknown;
+  const handlers: Handler[] = [];
+  const server = {
+    middlewares: { use: (handler: Handler) => handlers.push(handler) },
+  } as never;
+  registerRoutes(server, async () => services as never);
+
+  return async ({ method, path, body }: ContractRequest): Promise<ContractResponse> => {
+    const req = Readable.from(
+      body === undefined ? [] : [Buffer.from(JSON.stringify(body))],
+    ) as Record<string, unknown>;
+    req.method = method;
+    req.url = path;
+    req.headers = { host: "localhost", "content-type": "application/json" };
+
+    let ended = false;
+    let text = "";
+    const res = {
+      statusCode: 200,
+      setHeader: vi.fn(),
+      end(chunk?: string) {
+        ended = true;
+        if (chunk) text += chunk;
+      },
+    } as Record<string, unknown>;
+
+    async function dispatch(index: number): Promise<void> {
+      if (ended || index >= handlers.length) return;
+      let nextPromise: Promise<void> | undefined;
+      await Promise.resolve(
+        handlers[index](req, res, (error?: unknown) => {
+          if (error) throw error;
+          nextPromise = dispatch(index + 1);
+        }),
+      );
+      if (nextPromise) await nextPromise;
+    }
+
+    await dispatch(0);
+    return {
+      status: res.statusCode as number,
+      ...(text ? { body: JSON.parse(text) as unknown } : {}),
+    };
+  };
+}
+
+async function directRequest(
+  services: Services,
+  request: ContractRequest,
+): Promise<ContractResponse> {
+  const operations = createDirectApplicationOperations(services as never);
+  try {
+    const body = await request.direct(operations);
+    return {
+      status: request.successStatus ?? 200,
+      ...(body === undefined ? {} : { body }),
+    };
+  } catch (error) {
+    const mapped = operationErrorEnvelope(error);
+    return { status: mapped.status, body: mapped.body };
+  }
+}
+
+async function expectParity(
+  request: ContractRequest,
+  configure?: (services: Services) => void,
+): Promise<{ response: ContractResponse; directServices: Services }> {
+  const honoServices = createServices();
+  const viteServices = createServices();
+  const directServices = createServices();
+  configure?.(honoServices);
+  configure?.(viteServices);
+  configure?.(directServices);
+
+  const responses = await Promise.all([
+    createHonoRequest(honoServices)(request),
+    createViteRequest(viteServices)(request),
+    directRequest(directServices, request),
+  ]);
+  expect(responses[1]).toEqual(responses[0]);
+  expect(responses[2]).toEqual(responses[0]);
+  return { response: responses[0], directServices };
+}
+
+describe("application transport parity", () => {
+  it.each<ContractRequest>([
+    {
+      method: "POST",
+      path: "/api/tasks",
+      body: { title: "Parity task" },
+      successStatus: 201,
+      direct: (operations) => operations.tasks.create({ title: "Parity task" }),
+    },
+    {
+      method: "POST",
+      path: "/api/projects",
+      body: { name: "Work" },
+      successStatus: 201,
+      direct: (operations) => operations.projects.create({ name: "Work" }),
+    },
+    {
+      method: "POST",
+      path: "/api/tags",
+      body: { name: "urgent", color: "#fff" },
+      successStatus: 201,
+      direct: (operations) => operations.tags.create({ name: "urgent", color: "#fff" }),
+    },
+    {
+      method: "DELETE",
+      path: "/api/tags/id%20with%2Fslash%25",
+      successStatus: 204,
+      direct: (operations) => operations.tags.delete("id with/slash%"),
+    },
+    {
+      method: "POST",
+      path: "/api/sections",
+      body: { projectId: "project-1", name: "Now" },
+      successStatus: 201,
+      direct: (operations) => operations.sections.create({ projectId: "project-1", name: "Now" }),
+    },
+    {
+      method: "POST",
+      path: "/api/templates",
+      body: { name: "Review", title: "Review" },
+      successStatus: 201,
+      direct: (operations) => operations.templates.create({ name: "Review", title: "Review" }),
+    },
+    {
+      method: "GET",
+      path: "/api/stats/daily?startDate=2026-07-12&endDate=2026-07-12",
+      direct: (operations) =>
+        operations.stats.daily({ startDate: "2026-07-12", endDate: "2026-07-12" }),
+    },
+  ])("converges success for $path", async (request) => {
+    const { response, directServices } = await expectParity(request);
+    expect(response.status).toBe(request.successStatus ?? 200);
+    expect(directServices.flush).toHaveBeenCalledTimes(request.method === "GET" ? 0 : 1);
+  });
+
+  it("converges validation errors", async () => {
+    const { response, directServices } = await expectParity({
+      method: "POST",
+      path: "/api/tasks",
+      body: { title: "" },
+      successStatus: 201,
+      direct: (operations) => operations.tasks.create({ title: "" }),
+    });
+    expect(response).toMatchObject({
+      status: 400,
+      body: { error: "Validation failed", code: "VALIDATION_ERROR" },
+    });
+    expect(directServices.flush).not.toHaveBeenCalled();
+  });
+
+  it("converges not-found errors", async () => {
+    const { response } = await expectParity({
+      method: "GET",
+      path: "/api/tasks/missing",
+      direct: (operations) => operations.tasks.get("missing"),
+    });
+    expect(response).toEqual({
+      status: 404,
+      body: { error: "Task not found: missing", code: "NOT_FOUND" },
+    });
+  });
+
+  it("does not expose direct mutation success before post-commit persistence", async () => {
+    const services = createServices();
+    services.flush.mockRejectedValue(new Error("disk unavailable"));
+    const response = await directRequest(services, {
+      method: "POST",
+      path: "/api/tasks",
+      body: { title: "Parity task" },
+      successStatus: 201,
+      direct: (operations) => operations.tasks.create({ title: "Parity task" }),
+    });
+
+    expect(services.taskService.create).toHaveBeenCalledOnce();
+    expect(services.flush).toHaveBeenCalledOnce();
+    expect(response).toEqual({
+      status: 500,
+      body: { error: "Internal server error", code: "INTERNAL_ERROR" },
+    });
+  });
+
+  it("converges conflicts without running post-commit work", async () => {
+    const { response, directServices } = await expectParity(
+      {
+        method: "POST",
+        path: "/api/tasks/task-1/relations",
+        body: { relatedTaskId: "task-2", type: "blocks" },
+        successStatus: 201,
+        direct: (operations) =>
+          operations.tasks.addRelation("task-1", {
+            relatedTaskId: "task-2",
+            type: "blocks",
+          }),
+      },
+      (services) => {
+        services.taskService.addRelation.mockRejectedValue(
+          new ValidationError("Cannot create relation: would create a cycle"),
+        );
+      },
+    );
+    expect(response).toEqual({
+      status: 409,
+      body: {
+        error: "Cannot create relation: would create a cycle",
+        code: "CONFLICT",
+      },
+    });
+    expect(directServices.flush).not.toHaveBeenCalled();
+  });
+});

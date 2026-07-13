@@ -6,22 +6,16 @@ import {
   handleVoidResponse,
   apiFetch,
 } from "./helpers.js";
-import { getServices } from "./direct-services.js";
+import { getOperations } from "./direct-services.js";
 
 export async function listTags(): Promise<{ id: string; name: string; color: string }[]> {
-  if (useDirectServices()) {
-    const svc = await getServices();
-    return svc.tagService.list();
-  }
+  if (useDirectServices()) return (await getOperations()).tags.list();
   const res = await apiFetch(`${BASE}/tags`);
   return handleResponse<{ id: string; name: string; color: string }[]>(res);
 }
 
 export async function listProjects(): Promise<Project[]> {
-  if (useDirectServices()) {
-    const svc = await getServices();
-    return svc.projectService.list();
-  }
+  if (useDirectServices()) return (await getOperations()).projects.list();
   const res = await apiFetch(`${BASE}/projects`);
   return handleResponse<Project[]>(res);
 }
@@ -35,18 +29,14 @@ export async function createProject(
   viewStyle?: "list" | "board" | "calendar",
 ): Promise<Project> {
   if (useDirectServices()) {
-    const svc = await getServices();
-    const project = await svc.projectService.create(name, {
+    return (await getOperations()).projects.create({
+      name,
       color,
+      icon,
       parentId,
       isFavorite,
       viewStyle,
     });
-    if (icon) {
-      const updated = await svc.projectService.update(project.id, { icon });
-      return updated ?? project;
-    }
-    return project;
   }
   const res = await apiFetch(`${BASE}/projects`, {
     method: "POST",
@@ -61,26 +51,18 @@ export async function updateProject(
   data: Partial<
     Pick<Project, "name" | "color" | "icon" | "archived" | "parentId" | "isFavorite" | "viewStyle">
   >,
-): Promise<Project | null> {
-  if (useDirectServices()) {
-    const svc = await getServices();
-    const project = await svc.projectService.update(id, data);
-    return project;
-  }
+): Promise<Project> {
+  if (useDirectServices()) return (await getOperations()).projects.update(id, data);
   const res = await apiFetch(`${BASE}/projects/${encodeURIComponent(id)}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
   });
-  return handleResponse<Project | null>(res);
+  return handleResponse<Project>(res);
 }
 
 export async function deleteProject(id: string): Promise<void> {
-  if (useDirectServices()) {
-    const svc = await getServices();
-    await svc.projectService.delete(id);
-    return;
-  }
+  if (useDirectServices()) return (await getOperations()).projects.delete(id);
   await handleVoidResponse(
     await apiFetch(`${BASE}/projects/${encodeURIComponent(id)}`, {
       method: "DELETE",

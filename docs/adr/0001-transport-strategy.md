@@ -22,14 +22,20 @@ Keep the Hono standalone server and Vite inline API path as separate adapters fo
 Hono remains the standalone/Remote Server API surface. The Vite inline path keeps the
 default source-run developer loop simple without requiring a second backend process.
 
-Contract-sensitive route changes should prefer shared schemas/helpers and targeted parity
-tests instead of broad transport consolidation. The first reusable pattern is the tags
-parity test in `tests/vite-api-routes/tags.test.ts`, which executes Hono and Vite
-transports against the same representative cases and compares status, body, and service
-calls.
+Contract-sensitive domains use typed, transport-neutral operations rather than duplicating
+validation and service orchestration. Tasks, projects, tags, sections, templates, and stats
+now delegate to `src/application/operations.ts`, which owns Zod/input parsing, URL/ID
+decoding, canonical errors/statuses, and the optional post-commit hook. Hono and Vite keep
+their separate route matchers and explicit security middleware; packaged direct services
+inject their persistence flush as the post-commit hook.
+
+`tests/api/transport-parity.test.ts` executes equivalent success, validation, not-found,
+and conflict contracts through all three adapters. Unmigrated domains continue to use
+targeted shared helpers and parity tests until their ownership milestones converge them.
 
 ## Consequences
 
-- The codebase accepts some adapter duplication as a developer-experience trade-off.
-- Parity risk is real and must be managed with tests and shared validation helpers.
-- No broad Hono/Vite transport refactor is implied by this ADR.
+- The codebase accepts route-matching duplication as a developer-experience trade-off, but not duplicated application validation or error policy in converged domains.
+- Parity risk is managed by the three-adapter contract suite and focused route tests.
+- Authentication remains outside application operations and cannot be bypassed by transport convergence.
+- Remaining domains can migrate incrementally without a wholesale server rewrite.

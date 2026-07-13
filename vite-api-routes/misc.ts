@@ -1,8 +1,9 @@
 import type { RouteRegistrar } from "./types.js";
 import { getBodyParseErrorStatus, parseBody } from "./types.js";
 import { isLoopbackAddress } from "../src/config/api-exposure.js";
-import { importTasksWithRollback } from "../src/core/import-execution.js";
+import { createApplicationOperations } from "../src/application/operations.js";
 import { isTestResetAllowed, resetE2EState } from "../src/api/test-reset.js";
+import { operationResponse } from "./operation-response.js";
 
 export { isTestResetAllowed };
 
@@ -45,28 +46,9 @@ export const registerMiscRoutes: RouteRegistrar = (server, getServices) => {
   // POST /api/tasks/import — import tasks from external formats
   server.middlewares.use(async (req, res, next) => {
     if (req.url !== "/api/tasks/import" || req.method !== "POST") return next();
-    try {
-      const svc = await getServices();
-      const body = await parseBody(req);
-      if (!body || !Array.isArray(body.tasks)) {
-        res.statusCode = 400;
-        res.setHeader("Content-Type", "application/json");
-        res.end(JSON.stringify({ error: "tasks must be an array" }));
-        return;
-      }
-
-      const result = await importTasksWithRollback(
-        { storage: svc.storage, eventBus: svc.eventBus },
-        body.tasks,
-      );
-
-      res.setHeader("Content-Type", "application/json");
-      res.end(JSON.stringify(result));
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Internal server error";
-      res.statusCode = getBodyParseErrorStatus(err) ?? 500;
-      res.setHeader("Content-Type", "application/json");
-      res.end(JSON.stringify({ error: message }));
-    }
+    const operations = createApplicationOperations(await getServices());
+    await operationResponse(res, async () =>
+      operations.tasks.import(await parseBody(req, { allowEmpty: false })),
+    );
   });
 };

@@ -1,11 +1,10 @@
 import type { DailyStat } from "../../core/types.js";
 import { useDirectServices, BASE, buildApiUrl, handleResponse, apiFetch } from "./helpers.js";
-import { getServices } from "./direct-services.js";
+import { getOperations } from "./direct-services.js";
 
 export async function getDailyStats(startDate: string, endDate: string): Promise<DailyStat[]> {
   if (useDirectServices()) {
-    const svc = await getServices();
-    return svc.statsService.getStats(startDate, endDate);
+    return (await getOperations()).stats.daily({ startDate, endDate });
   }
   const res = await apiFetch(
     buildApiUrl("/stats/daily", {
@@ -17,10 +16,7 @@ export async function getDailyStats(startDate: string, endDate: string): Promise
 }
 
 export async function getTodayStats(): Promise<DailyStat> {
-  if (useDirectServices()) {
-    const svc = await getServices();
-    return svc.statsService.getToday();
-  }
+  if (useDirectServices()) return (await getOperations()).stats.today();
   const res = await apiFetch(`${BASE}/stats/today`);
   return handleResponse<DailyStat>(res);
 }

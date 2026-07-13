@@ -137,7 +137,10 @@ describe("server application composition", () => {
       body: "{}",
     });
     expect(oversizedDefault.status).toBe(413);
-    await expect(oversizedDefault.json()).resolves.toEqual({ error: "Request body too large" });
+    await expect(oversizedDefault.json()).resolves.toEqual({
+      error: "Request body too large",
+      code: "PAYLOAD_TOO_LARGE",
+    });
 
     const allowedByVoiceLimit = await app.request("http://localhost/api/voice/transcribe", {
       method: "POST",

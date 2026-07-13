@@ -491,14 +491,15 @@ These hooks are equivalent to `this.app.events.on("task:create", ...)` but with 
 this.app.commands.register({
   id: "do-thing",          // Prefixed with pluginId automatically: "my-plugin:do-thing"
   name: "Do the Thing",    // Shown in command palette
-  callback: () => {
-    // Called when the user runs this command
+  callback: async () => {
+    // Return void or Promise<void>. The host awaits async work and failures.
+    await doThing();
   },
   hotkey: "Ctrl+Shift+T",  // Optional keyboard shortcut
 });
 ```
 
-Commands appear in the command palette (Ctrl+K). They are auto-removed when the plugin is unloaded.
+Commands appear in the command palette (Ctrl+K). Callbacks may return `void` or `Promise<void>`; Junban awaits completion through the command's activation-generation guard. A rejected callback is reported as a failed command instead of a successful execution, and a callback that finishes after its plugin was unloaded or reactivated is rejected as stale. Commands are auto-removed when the plugin is unloaded.
 
 ## 8. UI
 

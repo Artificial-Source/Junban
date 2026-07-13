@@ -12,7 +12,7 @@ import type { ParsedTaskInput } from "./ViewRenderer.js";
 interface AppCommand {
   id: string;
   name: string;
-  callback: () => void;
+  callback: () => void | Promise<void>;
   hotkey?: string;
 }
 

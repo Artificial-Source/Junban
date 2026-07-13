@@ -25,15 +25,15 @@ import { executeTimeblockingRpc } from "../plugins/timeblocking-rpc.js";
 import { operationResponse } from "./operation-response.js";
 
 /** Execute a raw-URL command ID under the canonical transport error contract. */
-export function executePluginCommand(
+export async function executePluginCommand(
   commandRegistry: AppServices["commandRegistry"],
   requestUrl: string,
-): void {
+): Promise<void> {
   const commandId = operationIdFromUrl(requestUrl);
   if (!commandRegistry.get(commandId)) {
     throw new ApplicationOperationError("NOT_FOUND", `Command "${commandId}" not found`);
   }
-  commandRegistry.execute(commandId);
+  await commandRegistry.execute(commandId);
 }
 
 export function pluginRoutes(services: AppServices): Hono {
@@ -66,7 +66,7 @@ export function pluginRoutes(services: AppServices): Hono {
   app.post("/commands/:id", (c) =>
     operationResponse(c, async () => {
       await ensurePlugins();
-      executePluginCommand(services.commandRegistry, c.req.url);
+      await executePluginCommand(services.commandRegistry, c.req.url);
       return { ok: true };
     }),
   );

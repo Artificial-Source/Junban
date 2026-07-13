@@ -187,7 +187,7 @@ export async function listPluginCommands(): Promise<PluginCommandInfo[]> {
 export async function executePluginCommand(id: string): Promise<void> {
   if (useDirectServices()) {
     const svc = await getServices();
-    svc.commandRegistry.execute(id);
+    await svc.commandRegistry.execute(id);
     return;
   }
   await handleVoidResponse(

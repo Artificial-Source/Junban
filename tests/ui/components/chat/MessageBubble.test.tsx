@@ -53,11 +53,12 @@ describe("MessageBubble", () => {
     expect(screen.getByText("Hi from AI")).toBeDefined();
   });
 
-  it("renders error message with alert icon", () => {
+  it("renders error message as an assertive accessible alert", () => {
     const msg = makeMessage({ isError: true, content: "Something went wrong" });
     render(<MessageBubble message={msg} />);
     expect(screen.getByTestId("alert-icon")).toBeDefined();
     expect(screen.getByText("Something went wrong")).toBeDefined();
+    expect(screen.getByRole("alert").getAttribute("aria-live")).toBe("assertive");
   });
 
   it("shows retry button for error messages when onRetry provided", () => {
@@ -90,6 +91,19 @@ describe("MessageBubble", () => {
     });
     render(<MessageBubble message={msg} />);
     expect(screen.getByText("Check your API key in Settings.")).toBeDefined();
+  });
+
+  it.each([
+    ["conflict", "Send it again as a new message."],
+    ["persistence", "Check free disk space and file permissions"],
+    ["lifecycle", "Wait a moment, then retry."],
+  ])("shows retry guidance for %s chat failures", (errorCategory, guidance) => {
+    render(
+      <MessageBubble
+        message={makeMessage({ isError: true, content: "Chat failed", errorCategory })}
+      />,
+    );
+    expect(screen.getByText(new RegExp(guidance))).toBeDefined();
   });
 
   it("renders tool call badges when present", () => {

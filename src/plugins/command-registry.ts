@@ -2,7 +2,7 @@ export interface PluginCommand {
   id: string;
   name: string;
   pluginId: string;
-  callback: () => void;
+  callback: () => void | Promise<void>;
   hotkey?: string;
 }
 
@@ -40,11 +40,11 @@ export class CommandRegistry {
     return Array.from(this.commands.values());
   }
 
-  execute(id: string): void {
+  async execute(id: string): Promise<void> {
     const cmd = this.commands.get(id);
     if (!cmd) {
       throw new Error(`Command "${id}" not found`);
     }
-    cmd.callback();
+    await cmd.callback();
   }
 }

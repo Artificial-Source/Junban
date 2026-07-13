@@ -238,16 +238,16 @@
 
 ### CommandPalette.tsx
 
-- **Path:** `src/ui/components/CommandPalette.tsx` (150 lines)
-- **Purpose:** Fuzzy search command palette (triggered by Ctrl+K). Filters commands by query, supports keyboard navigation (arrow keys, Enter, Escape).
+- **Path:** `src/ui/components/CommandPalette.tsx`
+- **Purpose:** Searchable command palette (triggered by Ctrl+K). Filters commands by query and supports keyboard navigation (arrow keys, Enter, Escape).
 - **Key Exports:** `CommandPalette`
 - **Props:**
-  - `commands: { id, label, icon?, action }[]`
-  - `open: boolean`
+  - `commands: { id, name, callback: () => void | Promise<void>, hotkey? }[]`
+  - `isOpen: boolean`
   - `onClose: () => void`
 - **Key Dependencies:** `lucide-react` (Search icon)
 - **Used By:** `App.tsx`
-- **Notes:** Case-insensitive fuzzy matching on command labels. Auto-focuses input on open and traps focus while open. Closes on Escape or backdrop click. Each command can optionally have an icon string. Keyboard selection uses focus-visible styles for accessibility.
+- **Notes:** Case-insensitive matching on command names. Auto-focuses input on open and traps focus while open. Closes on Escape or backdrop click. Selection awaits async callbacks and closes only after success; a rejection stays contained, leaves the palette open, and appears in an assertive `role="alert"` with retry guidance instead of becoming an unhandled promise rejection.
 
 ---
 
@@ -386,7 +386,7 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
   - `onRegenerate?: () => void`
 - **Key Dependencies:** `ToolCallBadge.tsx`, `MarkdownMessage.tsx`, `ChatToolResultCard.tsx`, `ChatTaskCard.tsx`, `MessageActions.tsx`, `lucide-react` (AlertTriangle, RotateCcw, Bot), `AIChatMessage` from `../../api/index.js`
 - **Used By:** `AIChatPanel.tsx`
-- **Notes:** User messages render right-aligned with accent background. Assistant messages render left-aligned with Bot avatar and surface-tertiary background. Error messages show with red background, error category hint (auth, rate_limit, network, server, timeout), and retry button. Extracts inline task cards from `create_task`, `update_task`, `complete_task` tool calls via internal `extractTasksFromMessage` helper. Tool messages (`role === "tool"`) return null. Latest message gets `animate-message-enter` animation. Streaming indicator pulses the Bot avatar.
+- **Notes:** User messages render right-aligned with accent background. Assistant messages render left-aligned with Bot avatar and surface-tertiary background. Error messages are assertive `role="alert"` regions with red styling, category-specific guidance (including identity conflict, persistence, and lifecycle availability), and a retry button only when the outcome is safe to retry. Extracts inline task cards from `create_task`, `update_task`, `complete_task` tool calls via internal `extractTasksFromMessage` helper. Tool messages (`role === "tool"`) return null. Latest message gets `animate-message-enter` animation. Streaming indicator pulses the Bot avatar.
 
 ---
 
@@ -560,12 +560,12 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
 
 ### StructuredContentRenderer.tsx
 
-- **Path:** `src/ui/components/StructuredContentRenderer.tsx` (145 lines)
-- **Purpose:** JSON-to-React renderer for plugin structured content. Accepts a JSON root structure and renders interactive UI elements.
+- **Path:** `src/ui/components/StructuredContentRenderer.tsx`
+- **Purpose:** JSON-to-React renderer for plugin structured content. Accepts a parsed root structure and renders interactive UI elements.
 - **Key Exports:** `StructuredContentRenderer`
 - **Props:**
-  - `content: string` -- JSON string with root structure `{ layout: "stack" | "center", elements: UIElement[] }`
-  - `onCommand?: (commandId: string) => void` -- callback for button clicks
+  - `content: StructuredContent` -- parsed root structure `{ layout: "stack" | "center", elements: UIElement[] }`
+  - `onCommand?: (commandId: string) => void | Promise<void>` -- callback for button clicks
 - **Key Dependencies:** None (self-contained with Tailwind classes)
 - **Used By:** `PluginView.tsx`
 - **Notes:** Supports 7 UI primitives:
@@ -576,7 +576,7 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
   - `divider` — horizontal rule
   - `row` — flex container with nested elements, configurable gap and justify
   - `spacer` — vertical spacing (sm=8px, md=16px, lg=24px)
-    Unknown element types are silently skipped for forward compatibility. Recursive rendering via internal `RenderElement` component.
+    Unknown element types are silently skipped for forward compatibility. Recursive rendering uses the internal `RenderElement` component. Command buttons await the execution promise; rejected commands are contained in an assertive alert with a `Retry command` action.
 
 ---
 

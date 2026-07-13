@@ -21,6 +21,25 @@ function streamError(message: string): ReadableStream<Uint8Array> {
   });
 }
 
+function directChatError(error: unknown): string {
+  const message = error instanceof Error ? error.message : "Unknown error";
+  const code =
+    error !== null && typeof error === "object" && "code" in error
+      ? (error as { code?: unknown }).code
+      : undefined;
+
+  if (code === "CONFLICT") {
+    return JSON.stringify({ message, category: "conflict", retryable: false });
+  }
+  if (code === "POST_COMMIT_DURABILITY_FAILED") {
+    return JSON.stringify({ message, category: "persistence", retryable: true });
+  }
+  if (message.includes("preparing to shut down")) {
+    return JSON.stringify({ message, category: "lifecycle", retryable: true });
+  }
+  return message;
+}
+
 export async function sendChatMessage(
   message: string,
   options?: { voiceCall?: boolean; focusedTaskId?: string; requestId?: string },
@@ -52,7 +71,7 @@ export async function sendChatMessage(
         },
       });
     } catch (err: unknown) {
-      return streamError(err instanceof Error ? err.message : "Unknown error");
+      return streamError(directChatError(err));
     }
   }
 
@@ -65,6 +84,10 @@ export async function sendChatMessage(
       focusedTaskId: options?.focusedTaskId,
     }),
   });
+  // Chat failures use the same canonical JSON envelope as other mutations.
+  // Parse it before exposing a body as SSE so 409/503 responses cannot be
+  // consumed as an apparently successful stream.
+  await handleVoidResponse(res);
   return res.body;
 }
 

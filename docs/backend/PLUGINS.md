@@ -258,7 +258,11 @@ It exists so commands can be:
 
 - registered without directly coupling to the UI layer
 - executed programmatically
+- awaited when callbacks return `Promise<void>`, with rejections propagated to the invoking adapter
+- kept under the activation-generation guard until async completion, so stale commands cannot report success
 - cleaned up per plugin on unload
+
+Hono, Vite inline, and frontend direct-services execution all await the registry promise. The HTTP adapters expose a command only at `POST /plugins/commands/:id` (or `/api/plugins/commands/:id`) with exactly one encoded ID segment; extra literal slash segments fall through instead of aliasing the final segment. Callback failures use the canonical masked operation-error envelope.
 
 ## UI Registry
 

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 // jsdom doesn't implement scrollIntoView
 Element.prototype.scrollIntoView = vi.fn();
@@ -105,14 +105,14 @@ describe("CommandPalette", () => {
     expect(secondOption?.getAttribute("aria-selected")).toBe("true");
   });
 
-  it("executes command on Enter and closes", () => {
+  it("executes command on Enter and closes", async () => {
     render(<CommandPalette commands={commands} isOpen={true} onClose={onClose} />);
 
     const dialog = screen.getByRole("dialog").querySelector("div[class*='bg-surface']")!;
     fireEvent.keyDown(dialog, { key: "Enter" });
 
     expect(commands[0].callback).toHaveBeenCalled();
-    expect(onClose).toHaveBeenCalled();
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 
   it("closes on Escape", () => {
@@ -131,12 +131,42 @@ describe("CommandPalette", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it("executes command on click", () => {
+  it("executes command on click", async () => {
     render(<CommandPalette commands={commands} isOpen={true} onClose={onClose} />);
 
     fireEvent.click(screen.getByText("Go to Today"));
     expect(commands[1].callback).toHaveBeenCalled();
-    expect(onClose).toHaveBeenCalled();
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
+  it("waits for an async command before closing", async () => {
+    let resolve!: () => void;
+    const pending = new Promise<void>((done) => {
+      resolve = done;
+    });
+    commands[0].callback.mockReturnValueOnce(pending);
+    render(<CommandPalette commands={commands} isOpen={true} onClose={onClose} />);
+
+    fireEvent.click(screen.getByText("Go to Inbox"));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByText("Go to Inbox").closest("button")?.getAttribute("aria-busy")).toBe(
+      "true",
+    );
+
+    resolve();
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
+  it("catches async command failures and exposes retry guidance accessibly", async () => {
+    commands[0].callback.mockRejectedValueOnce(new Error("secret plugin detail"));
+    render(<CommandPalette commands={commands} isOpen={true} onClose={onClose} />);
+
+    fireEvent.click(screen.getByText("Go to Inbox"));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Check the command and try again");
+    expect(alert.textContent).not.toContain("secret plugin detail");
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("shows hotkey when defined", () => {

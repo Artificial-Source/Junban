@@ -11,7 +11,7 @@ export function useAppCommands(
   setTemplateSelectorOpen: React.Dispatch<React.SetStateAction<boolean>>,
   projects: Project[],
   pluginCommands: PluginCommandInfo[],
-  executeCommand: (id: string) => void,
+  executeCommand: (id: string) => Promise<void>,
   setQuickAddOpen?: React.Dispatch<React.SetStateAction<boolean>>,
   setExtractTasksOpen?: React.Dispatch<React.SetStateAction<boolean>>,
 ) {

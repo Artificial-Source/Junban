@@ -26,9 +26,6 @@ import {
 import { executeTimeblockingRpc } from "../src/plugins/timeblocking-rpc.js";
 import { operationResponse, useCanonicalAsyncRoutes } from "./operation-response.js";
 
-// Plugin initialization lock — shared across all plugin routes
-let pluginInitPromise: Promise<void> | null = null;
-
 function statusFromError(message: string, err: unknown): number {
   const bodyStatus = getBodyParseErrorStatus(err);
   if (bodyStatus) return bodyStatus;
@@ -39,6 +36,10 @@ function statusFromError(message: string, err: unknown): number {
 }
 
 export function createEnsurePlugins(server: ViteDevServer, getServices: GetServices) {
+  // Initialization belongs to this registered Vite server/runtime. Sharing this
+  // promise at module scope would let one server skip another server's loader.
+  let pluginInitPromise: Promise<void> | null = null;
+
   return async function ensurePlugins() {
     if (!pluginInitPromise) {
       pluginInitPromise = (async () => {
@@ -259,13 +260,13 @@ export function registerPluginRoutes(server: ViteDevServer, getServices: GetServ
 
   // POST /api/plugins/commands/:id — execute a command
   use(async (req, res, next) => {
-    const match = requestPathname(req).match(/^\/api\/plugins\/commands\/(.+)$/);
+    const match = requestPathname(req).match(/^\/api\/plugins\/commands\/([^/]+)$/);
     if (!match || req.method !== "POST") return next();
 
     await operationResponse(res, async () => {
       const svc = await getServices();
       await ensurePlugins();
-      executePluginCommand(svc.commandRegistry, req.url ?? requestPathname(req));
+      await executePluginCommand(svc.commandRegistry, req.url ?? requestPathname(req));
       return { ok: true };
     });
   });

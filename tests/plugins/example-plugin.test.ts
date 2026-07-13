@@ -32,9 +32,9 @@ class CounterPlugin extends Plugin {
     this.app.commands.register({
       id: "increment",
       name: "Counter: Increment",
-      callback: () => {
+      callback: async () => {
         const current = this.settings.get<number>("count");
-        this.settings.set("count", current + 1);
+        await this.settings.set("count", current + 1);
       },
     });
 
@@ -118,8 +118,8 @@ describe("Example plugin (integration)", () => {
       expect(counterCmd!.name).toBe("Counter: Increment");
     });
 
-    it("executes registered commands", () => {
-      env.commandRegistry.execute("test-plugin:increment");
+    it("awaits async registered commands", async () => {
+      await env.commandRegistry.execute("test-plugin:increment");
       expect(env.api.settings.get<number>("count")).toBe(1);
     });
   });

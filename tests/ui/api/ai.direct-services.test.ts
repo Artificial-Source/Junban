@@ -177,4 +177,26 @@ describe("ui/api/ai direct services", () => {
     const text = await readStreamText(await sendChatMessage("hello"));
     expect(text).toContain("Stored AI baseUrl is no longer allowed");
   });
+
+  it.each([
+    { code: "CONFLICT", category: "conflict", retryable: false },
+    {
+      code: "POST_COMMIT_DURABILITY_FAILED",
+      category: "persistence",
+      retryable: true,
+    },
+  ])("classifies direct $code chat-start failures for the shared UI", async (expected) => {
+    aiChatService.startMessage.mockRejectedValueOnce(
+      Object.assign(new Error("direct start failed"), { code: expected.code }),
+    );
+
+    const text = await readStreamText(await sendChatMessage("hello"));
+    const event = JSON.parse(text.slice("data: ".length)) as { data: string };
+
+    expect(JSON.parse(event.data)).toEqual({
+      message: "direct start failed",
+      category: expected.category,
+      retryable: expected.retryable,
+    });
+  });
 });

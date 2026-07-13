@@ -10,7 +10,7 @@ import { t } from "../i18n/index.js";
 interface Command {
   id: string;
   name: string;
-  callback: () => void;
+  callback: () => void | Promise<void>;
   hotkey?: string;
 }
 
@@ -23,6 +23,8 @@ interface CommandPaletteProps {
 export function CommandPalette({ commands, isOpen, onClose }: CommandPaletteProps) {
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [executingCommandId, setExecutingCommandId] = useState<string | null>(null);
+  const [executionError, setExecutionError] = useState<string | null>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(dialogRef, isOpen);
@@ -31,6 +33,8 @@ export function CommandPalette({ commands, isOpen, onClose }: CommandPaletteProp
     if (isOpen) {
       setQuery("");
       setSelectedIndex(0);
+      setExecutingCommandId(null);
+      setExecutionError(null);
     }
   }, [isOpen]);
 
@@ -51,11 +55,20 @@ export function CommandPalette({ commands, isOpen, onClose }: CommandPaletteProp
   }, [isOpen, filtered, selectedIndex]);
 
   const handleSelect = useCallback(
-    (command: Command) => {
-      command.callback();
-      onClose();
+    async (command: Command) => {
+      if (executingCommandId) return;
+      setExecutingCommandId(command.id);
+      setExecutionError(null);
+      try {
+        await command.callback();
+        onClose();
+      } catch {
+        setExecutionError(`Could not run “${command.name}”. Check the command and try again.`);
+      } finally {
+        setExecutingCommandId(null);
+      }
     },
-    [onClose],
+    [executingCommandId, onClose],
   );
 
   const handleKeyDown = useCallback(
@@ -72,7 +85,7 @@ export function CommandPalette({ commands, isOpen, onClose }: CommandPaletteProp
         case "Enter":
           e.preventDefault();
           if (filtered[selectedIndex]) {
-            handleSelect(filtered[selectedIndex]);
+            void handleSelect(filtered[selectedIndex]);
           }
           break;
         case "Escape":
@@ -142,9 +155,11 @@ export function CommandPalette({ commands, isOpen, onClose }: CommandPaletteProp
                   aria-selected={index === selectedIndex}
                 >
                   <button
-                    onClick={() => handleSelect(cmd)}
+                    onClick={() => void handleSelect(cmd)}
+                    disabled={executingCommandId !== null}
+                    aria-busy={executingCommandId === cmd.id}
                     tabIndex={-1}
-                    className={`w-full text-left px-4 py-2 flex justify-between text-sm transition-colors ${
+                    className={`w-full text-left px-4 py-2 flex justify-between text-sm transition-colors disabled:opacity-60 ${
                       index === selectedIndex
                         ? "bg-accent/10 text-accent"
                         : "text-on-surface hover:bg-surface-secondary"
@@ -165,6 +180,15 @@ export function CommandPalette({ commands, isOpen, onClose }: CommandPaletteProp
                 </li>
               )}
             </ul>
+            {executionError && (
+              <p
+                role="alert"
+                aria-live="assertive"
+                className="border-t border-error/20 bg-error/10 px-4 py-2 text-sm text-error"
+              >
+                {executionError}
+              </p>
+            )}
           </motion.div>
         </motion.div>
       )}

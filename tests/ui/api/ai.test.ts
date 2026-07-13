@@ -231,6 +231,7 @@ describe("sendChatMessage", () => {
   it("POSTs to /api/ai/chat and returns response body", async () => {
     const mockBody = new ReadableStream();
     mockFetch.mockResolvedValueOnce({
+      ok: true,
       body: mockBody,
     });
 
@@ -250,6 +251,7 @@ describe("sendChatMessage", () => {
   it("passes voiceCall option", async () => {
     const mockBody = new ReadableStream();
     mockFetch.mockResolvedValueOnce({
+      ok: true,
       body: mockBody,
     });
 
@@ -261,12 +263,67 @@ describe("sendChatMessage", () => {
 
   it("returns null body when response has no body", async () => {
     mockFetch.mockResolvedValueOnce({
+      ok: true,
       body: null,
     });
 
     const result = await sendChatMessage("test");
 
     expect(result).toBeNull();
+  });
+
+  it("parses a canonical 409 conflict before treating the body as SSE", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      headers: new Headers(),
+      json: () =>
+        Promise.resolve({
+          error: "AI request identity was reused with a different payload",
+          code: "CONFLICT",
+        }),
+    });
+
+    await expect(
+      sendChatMessage("changed message", { requestId: "reused-request" }),
+    ).rejects.toMatchObject({
+      name: "ApiError",
+      status: 409,
+      code: "CONFLICT",
+      message: "AI request identity was reused with a different payload",
+    });
+  });
+
+  it.each([
+    {
+      body: {
+        error: "Your change is pending because Junban could not save it to disk",
+        code: "POST_COMMIT_DURABILITY_FAILED",
+        committed: true,
+        retryable: true,
+      },
+      code: "POST_COMMIT_DURABILITY_FAILED",
+    },
+    {
+      body: { error: "The AI runtime is preparing to shut down", code: "INTERNAL_ERROR" },
+      code: "INTERNAL_ERROR",
+    },
+  ])("parses a canonical 503 response with code $code before SSE", async ({ body, code }) => {
+    mockFetch.mockResolvedValueOnce({
+      ok: false,
+      status: 503,
+      headers: new Headers(),
+      json: () => Promise.resolve(body),
+    });
+
+    await expect(sendChatMessage("retry me", { requestId: "retry-request" })).rejects.toMatchObject(
+      {
+        name: "ApiError",
+        status: 503,
+        code,
+        message: body.error,
+      },
+    );
   });
 });
 

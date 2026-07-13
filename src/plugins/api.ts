@@ -359,19 +359,32 @@ export function createPluginAPI(options: PluginAPIOptions) {
     // ── Command API ──────────────────────────────────────────────────
     commands: {
       register: has("commands")
-        ? (command: { id: string; name: string; callback: () => void; hotkey?: string }) => {
+        ? (command: {
+            id: string;
+            name: string;
+            callback: () => void | Promise<void>;
+            hotkey?: string;
+          }) => {
             lifecycle.assertActive();
             commandRegistry.register({
               ...command,
               id: `${pluginId}:${command.id}`,
               pluginId,
-              callback: () => {
+              callback: async () => {
                 lifecycle.assertActive();
-                command.callback();
+                await command.callback();
+                // A command that outlives its activation must not report a
+                // successful result for a stale plugin generation.
+                lifecycle.assertActive();
               },
             });
           }
-        : (denied(pluginId, "commands", "commands.register()") as unknown as (command: { id: string; name: string; callback: () => void; hotkey?: string }) => void),
+        : (denied(pluginId, "commands", "commands.register()") as unknown as (command: {
+            id: string;
+            name: string;
+            callback: () => void | Promise<void>;
+            hotkey?: string;
+          }) => void),
     },
 
     // ── UI API ────────────────────────────────────────────────────────

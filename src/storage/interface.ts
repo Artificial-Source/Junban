@@ -198,8 +198,10 @@ export interface ReminderLeaseMutationResult extends MutationResult {
 
 export interface ReminderReconcileResult extends MutationResult {
   materialized: number;
+  reactivated: number;
   cancelled: number;
   releasedClaims: number;
+  compacted: number;
 }
 
 export interface ReminderClaimMutationResult extends MutationResult {

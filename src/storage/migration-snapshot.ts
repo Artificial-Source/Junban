@@ -67,7 +67,9 @@ export type MigrationCategory =
   | "taskActivity"
   | "taskRelations"
   | "dailyStats"
-  | "aiMemories";
+  | "aiMemories"
+  | "reminderOccurrences"
+  | "reminderDeliveryLeases";
 
 export type MigrationInventory = Record<MigrationCategory, number>;
 
@@ -544,6 +546,8 @@ export function migrationInventory(snapshot: StorageMigrationSnapshot): Migratio
     taskRelations: snapshot.taskRelations.length,
     dailyStats: snapshot.dailyStats.length,
     aiMemories: snapshot.aiMemories.length,
+    reminderOccurrences: snapshot.reminderOccurrences.length,
+    reminderDeliveryLeases: snapshot.reminderDeliveryLease ? 1 : 0,
   };
 }
 

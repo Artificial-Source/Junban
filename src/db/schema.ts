@@ -246,6 +246,12 @@ export const reminderOccurrences = sqliteTable(
     uniqueIndex("idx_reminder_occurrences_task_scheduled").on(table.taskId, table.scheduledAt),
     index("idx_reminder_occurrences_due").on(table.status, table.nextAttemptAt, table.scheduledAt),
     index("idx_reminder_occurrences_claim_expiry").on(table.status, table.claimExpiresAt),
+    index("idx_reminder_occurrences_owner_claim").on(
+      table.status,
+      table.claimOwner,
+      table.claimExpiresAt,
+    ),
+    index("idx_reminder_occurrences_terminal_updated").on(table.status, table.updatedAt, table.id),
     index("idx_reminder_occurrences_task_status").on(table.taskId, table.status),
     check(
       "reminder_occurrences_status",

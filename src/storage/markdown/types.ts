@@ -117,6 +117,8 @@ export interface MarkdownIndexes {
   aiMemoryIndex: Map<string, AiMemoryRow>;
   reminderOccurrenceIndex: Map<string, ReminderOccurrenceRow>;
   reminderDeliveryLease: ReminderDeliveryLeaseRow | null;
+  /** True until a loaded v1 aggregate lease is atomically split into its dedicated file. */
+  legacyReminderLeaseInAggregate: boolean;
 }
 
 export const OK: MutationResult = { changes: 1 };

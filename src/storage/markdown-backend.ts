@@ -81,6 +81,7 @@ import {
   loadTaskRelations,
   loadAiMemories,
   loadReminders,
+  loadReminderLease,
   validateLoadedIntegrity,
   finalizeMarkdownGenerationCache,
   migrateLegacyMetadataPaths,
@@ -148,6 +149,7 @@ function createMarkdownIndexes(
     aiMemoryIndex: new Map(),
     reminderOccurrenceIndex: new Map(),
     reminderDeliveryLease: null,
+    legacyReminderLeaseInAggregate: false,
   };
 }
 
@@ -195,6 +197,7 @@ function loadMarkdownIndexes(
   loadTaskRelations(idx);
   loadAiMemories(idx);
   loadReminders(idx);
+  loadReminderLease(idx);
   validateLoadedIntegrity(idx);
   const metrics = finalizeMarkdownGenerationCache(idx);
   try {

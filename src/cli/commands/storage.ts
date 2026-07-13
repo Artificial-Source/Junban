@@ -235,6 +235,7 @@ export function migrateStorage(options: StorageMigrateOptions): MarkdownToSqlite
       source: options.source,
       destination,
       dryRun: options.dryRun,
+      sourcePrivateFiles: loadEnv(process.env).JUNBAN_MARKDOWN_PRIVATE,
     });
   }
   if (options.json) console.log(JSON.stringify(report, null, 2));

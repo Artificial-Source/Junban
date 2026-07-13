@@ -16,7 +16,12 @@ import {
   repairPrivateFileSync,
 } from "../utils/private-fs.js";
 import { MarkdownBackend, type MarkdownBackendOptions } from "./markdown-backend.js";
-import { assertMarkdownMigrationRecoveryClear } from "./markdown/recovery.js";
+import {
+  assertMarkdownMigrationRecoveryClear,
+  beginMarkdownTransaction,
+  rollbackMarkdownTransaction,
+  type MarkdownTransaction,
+} from "./markdown/recovery.js";
 import { canonicalizeMarkdownVaultPath } from "./markdown/vault-path.js";
 import {
   assertMigrationIntegrity,
@@ -58,6 +63,8 @@ export interface MarkdownToSqliteMigrationOptions {
   source: string;
   destination: string;
   dryRun?: boolean;
+  /** Must match the source vault's normal writer mode so migration owns its canonical lock. */
+  sourcePrivateFiles?: boolean;
   /** Internal deterministic characterization hook; production callers omit it. */
   sourceBackendOptions?: Pick<
     MarkdownBackendOptions,
@@ -234,6 +241,25 @@ function safeRemoveRegularFile(targetPath: string): boolean {
   return true;
 }
 
+const LEGACY_MIGRATION_INVENTORY_KEYS = [
+  "tasks",
+  "projects",
+  "tags",
+  "taskTags",
+  "pluginSettings",
+  "appSettings",
+  "chatSessions",
+  "chatMessages",
+  "pluginPermissions",
+  "templates",
+  "sections",
+  "taskComments",
+  "taskActivity",
+  "taskRelations",
+  "dailyStats",
+  "aiMemories",
+] as const;
+
 const MIGRATION_INVENTORY_KEYS: Array<keyof MigrationInventory> = [
   "tasks",
   "projects",
@@ -251,14 +277,21 @@ const MIGRATION_INVENTORY_KEYS: Array<keyof MigrationInventory> = [
   "taskRelations",
   "dailyStats",
   "aiMemories",
+  "reminderOccurrences",
+  "reminderDeliveryLeases",
 ];
 
 function isStoredInventory(value: unknown): value is MigrationInventory {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const inventory = value as Record<string, unknown>;
+  const keys = Object.keys(inventory).sort().join("\0");
+  const currentKeys = [...MIGRATION_INVENTORY_KEYS].sort().join("\0");
+  const legacyKeys = [...LEGACY_MIGRATION_INVENTORY_KEYS].sort().join("\0");
+  const recognizedKeys =
+    keys === currentKeys ? MIGRATION_INVENTORY_KEYS : LEGACY_MIGRATION_INVENTORY_KEYS;
   return (
-    Object.keys(inventory).sort().join("\0") === [...MIGRATION_INVENTORY_KEYS].sort().join("\0") &&
-    MIGRATION_INVENTORY_KEYS.every(
+    (keys === currentKeys || keys === legacyKeys) &&
+    recognizedKeys.every(
       (key) => Number.isSafeInteger(inventory[key]) && (inventory[key] as number) >= 0,
     )
   );
@@ -674,7 +707,11 @@ function publishWithoutReplace(temporaryDatabase: string, destination: string): 
 }
 
 function inventoriesMatch(left: MigrationInventory, right: MigrationInventory): boolean {
-  return MIGRATION_INVENTORY_KEYS.every((key) => left[key] === right[key]);
+  // Retained v2 publication markers from releases before reminder inventory categories remain
+  // verifiable through their complete legacy inventory plus the normalized full-snapshot checksum.
+  return (Object.keys(left) as Array<keyof MigrationInventory>).every(
+    (key) => left[key] === right[key],
+  );
 }
 
 type PendingPublishedMigration = {
@@ -840,7 +877,8 @@ export function migrateMarkdownToSqlite(
   if (!options.dryRun) cleanupInterruptedMarkdownMigration(destination);
   assertDestinationAbsent(destination);
 
-  const source = new MarkdownBackend(sourcePath.basePath, true, {
+  const sourcePrivateFiles = options.sourcePrivateFiles ?? true;
+  const source = new MarkdownBackend(sourcePath.basePath, sourcePrivateFiles, {
     ...options.sourceBackendOptions,
     readOnly: true,
   });
@@ -934,6 +972,14 @@ export function migrateMarkdownToSqlite(
   let sqlite: NativeDatabase | undefined;
   let published = false;
   let durabilityConfirmed = false;
+  let sourceCutoverLock: MarkdownTransaction | undefined;
+  const releaseSourceCutoverLock = (): void => {
+    if (!sourceCutoverLock) return;
+    const lock = sourceCutoverLock;
+    sourceCutoverLock = undefined;
+    // The cutover transaction journals no source path; rollback is a strict lock/state cleanup.
+    rollbackMarkdownTransaction(lock, sourcePrivateFiles);
+  };
 
   try {
     preparePrivateSqlitePathSync(temporaryDatabase);
@@ -966,12 +1012,13 @@ export function migrateMarkdownToSqlite(
     }
     options.onPhase?.("destination-verified");
 
-    // Re-enumerate and re-hash recognized source files after the complete copy.
-    // Recovery state is checked on both sides so pending rollback bytes are
-    // never accepted as a publishable source snapshot.
-    assertMarkdownMigrationRecoveryClear(sourcePath);
+    // Close the last check-to-publish race with the canonical lock for the source writer mode.
+    // Lock acquisition never recovers or mutates source records and fails closed
+    // if any writer owns the vault. Hold it across the final reload/hash, no-replace link, and
+    // destination-parent fsync so every reported destination has one cutover source generation.
+    sourcePath = assertMarkdownMigrationRecoveryClear(sourcePath);
+    sourceCutoverLock = beginMarkdownTransaction(sourcePath, sourcePrivateFiles);
     source.initialize();
-    assertMarkdownMigrationRecoveryClear(sourcePath);
     const sourceStable = source.getRecognizedContentChecksum() === sourceContentChecksum;
     if (!sourceStable) {
       throw new Error("Markdown source changed during migration; destination was not published");
@@ -989,6 +1036,7 @@ export function migrateMarkdownToSqlite(
     const directorySync = syncDirectory(directory);
     durabilityConfirmed = true;
     options.onPhase?.("durability-confirmed");
+    releaseSourceCutoverLock();
 
     return {
       ...expectedReport,
@@ -1007,11 +1055,20 @@ export function migrateMarkdownToSqlite(
       },
     };
   } catch (error) {
-    if (published && !durabilityConfirmed) {
-      if (error instanceof PublishedDurabilityUnconfirmedError) throw error;
-      throw new PublishedDurabilityUnconfirmedError(destination, error);
+    let failure: unknown = error;
+    try {
+      releaseSourceCutoverLock();
+    } catch (releaseError) {
+      failure = new AggregateError(
+        [error, releaseError],
+        "Markdown migration failed and source cutover lock cleanup also failed",
+      );
     }
-    throw error;
+    if (published && !durabilityConfirmed) {
+      if (failure instanceof PublishedDurabilityUnconfirmedError) throw failure;
+      throw new PublishedDurabilityUnconfirmedError(destination, failure);
+    }
+    throw failure;
   } finally {
     try {
       sqlite?.close();

@@ -30,7 +30,11 @@ interface TaskItemProps {
   expanded?: boolean;
   onToggleExpand?: (id: string) => void;
   onUpdateDueDate?: (taskId: string, dueDate: string | null) => void;
-  onContextMenu?: (taskId: string, position: { x: number; y: number }) => void;
+  onContextMenu?: (
+    taskId: string,
+    position: { x: number; y: number },
+    returnFocusTarget: HTMLElement,
+  ) => void;
   isBlocked?: boolean;
 }
 
@@ -151,7 +155,7 @@ export const TaskItem = React.memo(function TaskItem({
       onContextMenu={(e) => {
         if (onContextMenu) {
           e.preventDefault();
-          onContextMenu(task.id, { x: e.clientX, y: e.clientY });
+          onContextMenu(task.id, { x: e.clientX, y: e.clientY }, e.currentTarget);
         }
       }}
     >

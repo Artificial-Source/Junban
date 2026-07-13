@@ -1,6 +1,40 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, act } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { Toast } from "../../../src/ui/components/Toast.js";
 import { UndoProvider, useUndoContext } from "../../../src/ui/context/UndoContext.js";
+
+function QueuedToastConsumer({ onAction }: { onAction: (message: string) => void }) {
+  const { toast, dismissToast, showToast } = useUndoContext();
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          showToast("First reminder", {
+            label: "View first",
+            onClick: () => onAction("first"),
+          });
+          showToast("Second reminder", {
+            label: "View second",
+            onClick: () => onAction("second"),
+          });
+        }}
+      >
+        Queue reminders
+      </button>
+      {toast && (
+        <Toast
+          key={toast.id}
+          message={toast.message}
+          actionLabel={toast.actionLabel}
+          onAction={toast.onAction}
+          onDismiss={dismissToast}
+          returnFocusTarget={toast.returnFocusTarget}
+        />
+      )}
+    </>
+  );
+}
 
 function TestConsumer() {
   const { undoManager, undo, redo, canUndo, canRedo, toast, dismissToast, showToast } =
@@ -26,6 +60,15 @@ function TestConsumer() {
         onClick={() => showToast("Custom message", { label: "Do it", onClick: () => {} })}
       >
         Show Toast
+      </button>
+      <button
+        data-testid="show-batched-toasts"
+        onClick={() => {
+          showToast("First reminder", { label: "View", onClick: () => {} });
+          showToast("Second reminder", { label: "View", onClick: () => {} });
+        }}
+      >
+        Show Batched Toasts
       </button>
       <button
         data-testid="perform"
@@ -163,7 +206,11 @@ describe("UndoContext", () => {
     expect(screen.getByTestId("can-redo").textContent).toBe("false");
     expect(screen.getByTestId("can-undo").textContent).toBe("true");
 
-    // Toast should show "Redone: Delete task"
+    // Redo feedback queues behind the still-visible undo action.
+    expect(screen.getByTestId("toast-message").textContent).toBe("Undone: Delete task");
+    act(() => {
+      screen.getByTestId("dismiss").click();
+    });
     expect(screen.getByTestId("toast-message").textContent).toBe("Redone: Delete task");
   });
 
@@ -241,6 +288,59 @@ describe("UndoContext", () => {
     expect(screen.getByTestId("toast-action-label").textContent).toBe("Do it");
   });
 
+  it("keeps batched actionable toasts available and restores focus for each", async () => {
+    const onAction = vi.fn();
+    render(
+      <UndoProvider>
+        <QueuedToastConsumer onAction={onAction} />
+      </UndoProvider>,
+    );
+    const trigger = screen.getByRole("button", { name: "Queue reminders" });
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    const firstAction = screen.getByRole("button", { name: "View first" });
+    firstAction.focus();
+    fireEvent.click(firstAction);
+    await act(async () => undefined);
+
+    expect(onAction).toHaveBeenNthCalledWith(1, "first");
+    expect(screen.getByRole("button", { name: "View second" })).toBeInTheDocument();
+    await waitFor(() => expect(trigger).toHaveFocus());
+
+    const secondAction = screen.getByRole("button", { name: "View second" });
+    secondAction.focus();
+    fireEvent.click(secondAction);
+    await act(async () => undefined);
+
+    expect(onAction).toHaveBeenNthCalledWith(2, "second");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it("queues batched reminder toasts without overwriting either delivery", () => {
+    render(
+      <UndoProvider>
+        <TestConsumer />
+      </UndoProvider>,
+    );
+
+    act(() => {
+      screen.getByTestId("show-batched-toasts").click();
+    });
+    expect(screen.getByTestId("toast-message")).toHaveTextContent("First reminder");
+
+    act(() => {
+      screen.getByTestId("dismiss").click();
+    });
+    expect(screen.getByTestId("toast-message")).toHaveTextContent("Second reminder");
+
+    act(() => {
+      screen.getByTestId("dismiss").click();
+    });
+    expect(screen.getByTestId("toast")).toHaveTextContent("null");
+  });
+
   it("multiple actions build up undo stack", async () => {
     render(
       <UndoProvider>
@@ -267,11 +367,15 @@ describe("UndoContext", () => {
     expect(screen.getByTestId("toast-message").textContent).toBe("Undone: Create task B");
     expect(screen.getByTestId("can-undo").textContent).toBe("true"); // A still in stack
 
-    // Undo A
+    // Undo A. Its feedback queues behind the still-actionable toast for B.
     await act(async () => {
       screen.getByTestId("undo").click();
     });
+    expect(screen.getByTestId("toast-message").textContent).toBe("Undone: Create task B");
 
+    act(() => {
+      screen.getByTestId("dismiss").click();
+    });
     expect(screen.getByTestId("toast-message").textContent).toBe("Undone: Create task A");
     expect(screen.getByTestId("can-undo").textContent).toBe("false"); // stack empty
     expect(screen.getByTestId("can-redo").textContent).toBe("true"); // both in redo stack

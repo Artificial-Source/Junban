@@ -3,14 +3,22 @@ import { useEffect, useRef } from "react";
 const FOCUSABLE_SELECTOR =
   'a[href]:not([tabindex="-1"]), button:not([disabled]):not([tabindex="-1"]), textarea:not([disabled]):not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), select:not([disabled]):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])';
 
-export function useFocusTrap(containerRef: React.RefObject<HTMLElement | null>, active: boolean) {
+export function useFocusTrap(
+  containerRef: React.RefObject<HTMLElement | null>,
+  active: boolean,
+  returnFocusTarget?: HTMLElement | null,
+  returnFocusRef?: React.RefObject<HTMLElement | null>,
+) {
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (!active || !containerRef.current) return;
 
-    // Save the currently focused element
-    previousFocusRef.current = document.activeElement as HTMLElement | null;
+    // Prefer an explicit trigger when the element that currently owns focus is about to unmount.
+    previousFocusRef.current =
+      returnFocusTarget ??
+      returnFocusRef?.current ??
+      (document.activeElement instanceof HTMLElement ? document.activeElement : null);
 
     // Focus the first focusable child
     const container = containerRef.current;
@@ -45,8 +53,10 @@ export function useFocusTrap(containerRef: React.RefObject<HTMLElement | null>, 
 
     return () => {
       document.removeEventListener("keydown", handleKeyDown);
-      // Restore focus on cleanup
-      previousFocusRef.current?.focus();
+      // Restore focus only while the original target remains part of the document.
+      if (previousFocusRef.current?.isConnected) {
+        previousFocusRef.current.focus({ preventScroll: true });
+      }
     };
-  }, [active, containerRef]);
+  }, [active, containerRef, returnFocusRef, returnFocusTarget]);
 }

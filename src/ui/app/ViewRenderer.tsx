@@ -63,7 +63,11 @@ interface ViewRendererProps {
   handleReorder: (orderedIds: string[]) => void;
   handleAddSubtask: (parentId: string, title: string) => void;
   handleUpdateDueDate: (id: string, date: string | null) => void;
-  handleContextMenu: (taskId: string, position: { x: number; y: number }) => void;
+  handleContextMenu: (
+    taskId: string,
+    position: { x: number; y: number },
+    returnFocusTarget: HTMLElement,
+  ) => void;
   handleNavigate: (view: string, id?: string) => void;
   handleCreateSection: (name: string) => void;
   handleUpdateSection: (id: string, data: { name?: string; isCollapsed?: boolean }) => void;

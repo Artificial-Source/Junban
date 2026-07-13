@@ -31,6 +31,7 @@ export function TaskDefaultsSection() {
         >
           <Toggle
             enabled={settings.confirm_delete === "true"}
+            label={`${settings.confirm_delete === "true" ? "Disable" : "Enable"} delete confirmation`}
             onToggle={() =>
               updateSetting("confirm_delete", settings.confirm_delete === "true" ? "false" : "true")
             }

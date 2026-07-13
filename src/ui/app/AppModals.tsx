@@ -7,6 +7,7 @@ import { ErrorBoundary } from "../components/ErrorBoundary.js";
 import type { SettingsTab } from "../views/settings/types.js";
 import type { ContextMenuItem } from "../components/ContextMenu.js";
 import type { Task, Project as ProjectType, UpdateTaskInput } from "../../core/types.js";
+import type { ToastInfo } from "../context/UndoContext.js";
 import { useGeneralSettings } from "../context/SettingsContext.js";
 import { defaultReminderIso } from "../utils/local-wall-time.js";
 import type { ParsedTaskInput } from "./ViewRenderer.js";
@@ -124,29 +125,37 @@ interface AppModalsProps {
   handleOpenSettingsTab: (tab: SettingsTab) => void;
 
   // Toast
-  toast: {
-    message: string;
-    actionLabel?: string;
-    onAction?: () => void;
-  } | null;
+  toast: ToastInfo | null;
   dismissToast: () => void;
 
   // Context menu
-  contextMenu: { taskId: string; position: { x: number; y: number } } | null;
+  contextMenu: {
+    taskId: string;
+    position: { x: number; y: number };
+    returnFocusTarget: HTMLElement;
+  } | null;
   contextMenuItems: ContextMenuItem[];
-  setContextMenu: (menu: { taskId: string; position: { x: number; y: number } } | null) => void;
+  setContextMenu: (
+    menu: {
+      taskId: string;
+      position: { x: number; y: number };
+      returnFocusTarget: HTMLElement;
+    } | null,
+  ) => void;
 
   // Custom date picker
   customDatePicker: {
     taskId: string;
     mode: "dueDate" | "reminder";
     position: { x: number; y: number };
+    returnFocusTarget: HTMLElement;
   } | null;
   setCustomDatePicker: (
     picker: {
       taskId: string;
       mode: "dueDate" | "reminder";
       position: { x: number; y: number };
+      returnFocusTarget: HTMLElement;
     } | null,
   ) => void;
   handleUpdateTask: (id: string, data: UpdateTaskInput) => void;
@@ -311,10 +320,12 @@ export function AppModals({
       )}
       {toast && (
         <Toast
+          key={toast.id}
           message={toast.message}
           actionLabel={toast.actionLabel}
           onAction={toast.onAction}
           onDismiss={dismissToast}
+          returnFocusTarget={toast.returnFocusTarget}
         />
       )}
       {contextMenu && contextMenuItems.length > 0 && (
@@ -343,16 +354,19 @@ export function AppModals({
                     })
                   : undefined
               }
-              onChange={(date) => {
+              onChange={(date, metadata) => {
                 if (customDatePicker.mode === "dueDate") {
-                  const dueTime = date ? !date.endsWith("T00:00:00") : false;
-                  handleUpdateTask(customDatePicker.taskId, { dueDate: date, dueTime });
+                  handleUpdateTask(customDatePicker.taskId, {
+                    dueDate: date,
+                    dueTime: date ? metadata.hasTime : false,
+                  });
                 } else handleUpdateTask(customDatePicker.taskId, { remindAt: date });
                 setCustomDatePicker(null);
               }}
               showTime
               onClose={() => setCustomDatePicker(null)}
               fixedPosition={customDatePicker.position}
+              returnFocusTarget={customDatePicker.returnFocusTarget}
             />
           );
         })()}

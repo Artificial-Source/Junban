@@ -130,11 +130,10 @@ describe("GeneralTab", () => {
     expect(settingsApiMocks.setAppSetting).toHaveBeenCalledWith("default_priority", "p2");
   });
 
-  it("renders confirm delete toggle", async () => {
+  it("renders a named, stateful confirm delete toggle", async () => {
     renderGeneralTab();
-    await waitFor(() => {
-      expect(screen.getByText("Confirm before deleting")).toBeDefined();
-    });
+    const toggle = await screen.findByRole("button", { name: "Disable delete confirmation" });
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
   });
 
   it("confirm delete toggle persists value", async () => {
@@ -142,9 +141,7 @@ describe("GeneralTab", () => {
     await waitFor(() => {
       expect(screen.getByText("Confirm before deleting")).toBeDefined();
     });
-    const label = screen.getByText("Confirm before deleting");
-    const row = label.closest(".flex")!;
-    const toggle = row.querySelector("button")!;
+    const toggle = screen.getByRole("button", { name: "Disable delete confirmation" });
     fireEvent.click(toggle);
     expect(settingsApiMocks.setAppSetting).toHaveBeenCalledWith("confirm_delete", "false");
   });

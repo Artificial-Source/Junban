@@ -110,4 +110,21 @@ describe("AppLayout accessibility semantics", () => {
     expect(document.activeElement).toBe(main);
     opener.remove();
   });
+
+  it("moves focus when a full task route changes to another task", () => {
+    const { rerender } = render(
+      <AppLayout {...makeProps({ currentView: "task", selectedRouteTaskId: "task-before" })} />,
+    );
+    const main = screen.getByRole("main");
+    const previousTaskControl = document.createElement("button");
+    document.body.appendChild(previousTaskControl);
+    previousTaskControl.focus();
+
+    rerender(
+      <AppLayout {...makeProps({ currentView: "task", selectedRouteTaskId: "task-after" })} />,
+    );
+
+    expect(main).toHaveFocus();
+    previousTaskControl.remove();
+  });
 });

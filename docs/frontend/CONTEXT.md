@@ -178,16 +178,18 @@ This nesting order still matters because inner providers can depend on outer one
   - `redo: () => Promise<void>` -- redo the last undone action (shows toast with description)
   - `canUndo: boolean`
   - `canRedo: boolean`
-  - `toast: ToastInfo | null` -- current toast notification to display
-  - `dismissToast: () => void` -- dismiss the current toast
-  - `showToast: (message: string, action?: { label: string; onClick: () => void }) => void` -- show a custom toast notification
+  - `toast: ToastInfo | null` -- head of the FIFO toast queue
+  - `dismissToast: () => void` -- dismiss the current toast and reveal the next queued item
+  - `showToast: (message: string, action?: { label: string; onClick: () => void | Promise<void> }) => void` -- enqueue a custom toast notification
 - **ToastInfo Interface:**
+  - `id: string` -- stable queue/render identity
   - `message: string` -- text displayed in the toast
   - `actionLabel?: string` -- optional action button label (e.g., "Redo")
-  - `onAction?: () => void` -- callback for the action button
+  - `onAction?: () => void | Promise<void>` -- callback for the action button
+  - `returnFocusTarget?: HTMLElement | null` -- connected element focused when the toast was queued
 - **Key Dependencies:** `UndoManager` from `core/undo.js`
 - **Used By:** `App.tsx` (renders Toast from undo context), `useTaskHandlers.ts` (pushes undo entries for task completion/deletion)
-- **Notes:** The `UndoManager` is created once via `useState` initializer. The context subscribes to `undoManager.subscribe()` to reactively update `canUndo`/`canRedo` state. When undo is triggered, a toast appears with the description and a "Redo" action button. The context value is memoized with `useMemo`.
+- **Notes:** The `UndoManager` is created once via `useState` initializer. The context subscribes to `undoManager.subscribe()` to reactively update `canUndo`/`canRedo` state. Toasts use functional FIFO enqueueing, so batched reminder fallbacks, undo feedback, nudges, and ordinary feedback cannot overwrite one another. When undo is triggered, its queued toast includes a "Redo" action. The context value is memoized with `useMemo`.
 
 ---
 

@@ -152,7 +152,7 @@ describe("TaskItem", () => {
 
     const row = screen.getByRole("button", { name: /Task: My Task/ });
     fireEvent.contextMenu(row);
-    expect(onContextMenu).toHaveBeenCalledWith("t1", expect.any(Object));
+    expect(onContextMenu).toHaveBeenCalledWith("t1", expect.any(Object), row);
   });
 
   it("shows recurrence label when task has recurrence", () => {

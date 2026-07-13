@@ -12,12 +12,20 @@ import {
   parseLocalDateAndTime,
   resolveLocalWallTime,
   systemTimezoneOffset,
+  type LocalWallTime,
   type TimezoneOffsetResolver,
 } from "../utils/local-wall-time.js";
 
+export interface DatePickerChangeMetadata {
+  /** The exact local calendar fields selected by the user, before UTC serialization. */
+  localWallTime: LocalWallTime | null;
+  /** Whether the selected local wall time is meaningfully later than local midnight. */
+  hasTime: boolean;
+}
+
 interface DatePickerProps {
   value: string | null;
-  onChange: (date: string | null) => void;
+  onChange: (date: string | null, metadata: DatePickerChangeMetadata) => void;
   showTime?: boolean;
   onClose: () => void;
   /** Initial absolute instant used only for a new date/time draft (`value` remains authoritative). */
@@ -26,6 +34,10 @@ interface DatePickerProps {
   triggerRef?: React.RefObject<HTMLElement | null>;
   /** Fixed position for portal rendering without a trigger element (e.g. from context menu). */
   fixedPosition?: { x: number; y: number };
+  /** Explicit focus target for launchers, such as a task row, that disappear before mount. */
+  returnFocusTarget?: HTMLElement | null;
+  /** Existing modal subtree that should own this portal instead of document.body. */
+  portalTarget?: HTMLElement | null;
   /** Injectable host-timezone boundary for deterministic tests. */
   offsetResolver?: TimezoneOffsetResolver;
   /** Injectable accessible timezone name for deterministic tests. */
@@ -138,6 +150,8 @@ export function DatePicker({
   defaultValue,
   triggerRef,
   fixedPosition,
+  returnFocusTarget,
+  portalTarget,
   offsetResolver = systemTimezoneOffset,
   timezoneLabel,
 }: DatePickerProps) {
@@ -165,6 +179,7 @@ export function DatePicker({
     initialState.dateTime?.disambiguation ?? "earlier",
   );
   const ref = useRef<HTMLDivElement>(null);
+  const usePortal = fixedPosition != null || triggerRef != null;
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
   const titleId = useId();
   const dateLabelId = useId();
@@ -211,7 +226,7 @@ export function DatePicker({
   }, [updatePosition]);
 
   useClickOutside(ref, onClose);
-  useFocusTrap(ref, true);
+  useFocusTrap(ref, true, returnFocusTarget, triggerRef);
 
   // Capture Escape before parent dialogs so dismissing the picker does not also close task detail.
   useEffect(() => {
@@ -256,7 +271,10 @@ export function DatePicker({
         selectDraftDate(dateStr);
         return;
       }
-      onChange(`${dateStr}T00:00:00`);
+      onChange(`${dateStr}T00:00:00`, {
+        localWallTime: { year: viewYear, month: viewMonth + 1, day, hour: 0, minute: 0 },
+        hasTime: false,
+      });
     },
     [viewYear, viewMonth, showTime, selectDraftDate, onChange],
   );
@@ -271,7 +289,15 @@ export function DatePicker({
       }
       return;
     }
-    onChange(dateValue ? `${dateValue}T00:00:00` : null);
+    if (!dateValue) {
+      onChange(null, { localWallTime: null, hasTime: false });
+      return;
+    }
+    const [year, month, day] = dateValue.split("-").map(Number);
+    onChange(`${dateValue}T00:00:00`, {
+      localWallTime: { year, month, day, hour: 0, minute: 0 },
+      hasTime: false,
+    });
   };
 
   const wallTime = useMemo(
@@ -301,12 +327,15 @@ export function DatePicker({
   const handleApply = () => {
     if (!showTime || !canApply) return;
     if (draftDate === null) {
-      onChange(null);
+      onChange(null, { localWallTime: null, hasTime: false });
       onClose();
       return;
     }
-    if (!chosenCandidate) return;
-    onChange(chosenCandidate.iso);
+    if (!chosenCandidate || !wallTime) return;
+    onChange(chosenCandidate.iso, {
+      localWallTime: wallTime,
+      hasTime: wallTime.hour !== 0 || wallTime.minute !== 0,
+    });
     onClose();
   };
 
@@ -342,13 +371,12 @@ export function DatePicker({
   const resolvedTimezoneLabel = timezoneLabel ?? hostTimezoneLabel();
   const timezoneOffset = chosenCandidate?.offsetMinutes ?? offsetResolver(systemNow.getTime());
   const timezoneDescription = `${resolvedTimezoneLabel} (${formatUtcOffset(timezoneOffset)})`;
-  const usePortal = fixedPosition != null || triggerRef != null;
 
   const picker = (
     <div
       ref={ref}
       role="dialog"
-      aria-modal="false"
+      aria-modal={showTime ? "true" : "false"}
       aria-labelledby={titleId}
       aria-describedby={showTime ? `${timezoneId}${dateTimeError ? ` ${errorId}` : ""}` : undefined}
       data-testid="date-picker"
@@ -553,5 +581,5 @@ export function DatePicker({
     </div>
   );
 
-  return usePortal ? createPortal(picker, document.body) : picker;
+  return usePortal ? createPortal(picker, portalTarget ?? document.body) : picker;
 }

@@ -1,8 +1,8 @@
 import type { ViteDevServer } from "vite";
 import type { IncomingMessage } from "node:http";
+import type { AppServices } from "../src/bootstrap.js";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export type GetServices = () => Promise<any>;
+export type GetServices = () => Promise<AppServices>;
 
 export type RouteRegistrar = (server: ViteDevServer, getServices: GetServices) => void;
 

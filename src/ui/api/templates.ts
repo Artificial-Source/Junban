@@ -11,23 +11,16 @@ import {
   handleVoidResponse,
   apiFetch,
 } from "./helpers.js";
-import { getServices } from "./direct-services.js";
+import { getOperations } from "./direct-services.js";
 
 export async function listTemplates(): Promise<TaskTemplate[]> {
-  if (useDirectServices()) {
-    const svc = await getServices();
-    return svc.templateService.list();
-  }
+  if (useDirectServices()) return (await getOperations()).templates.list();
   const res = await apiFetch(`${BASE}/templates`);
   return handleResponse<TaskTemplate[]>(res);
 }
 
 export async function createTemplate(input: CreateTemplateInput): Promise<TaskTemplate> {
-  if (useDirectServices()) {
-    const svc = await getServices();
-    const template = await svc.templateService.create(input);
-    return template;
-  }
+  if (useDirectServices()) return (await getOperations()).templates.create(input);
   const res = await apiFetch(`${BASE}/templates`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -40,12 +33,8 @@ export async function updateTemplate(
   id: string,
   input: UpdateTemplateInput,
 ): Promise<TaskTemplate> {
-  if (useDirectServices()) {
-    const svc = await getServices();
-    const template = await svc.templateService.update(id, input);
-    return template;
-  }
-  const res = await apiFetch(`${BASE}/templates/${id}`, {
+  if (useDirectServices()) return (await getOperations()).templates.update(id, input);
+  const res = await apiFetch(`${BASE}/templates/${encodeURIComponent(id)}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
@@ -54,12 +43,10 @@ export async function updateTemplate(
 }
 
 export async function deleteTemplate(id: string): Promise<void> {
-  if (useDirectServices()) {
-    const svc = await getServices();
-    await svc.templateService.delete(id);
-    return;
-  }
-  await handleVoidResponse(await apiFetch(`${BASE}/templates/${id}`, { method: "DELETE" }));
+  if (useDirectServices()) return (await getOperations()).templates.delete(id);
+  await handleVoidResponse(
+    await apiFetch(`${BASE}/templates/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  );
 }
 
 export async function instantiateTemplate(
@@ -67,11 +54,9 @@ export async function instantiateTemplate(
   variables?: Record<string, string>,
 ): Promise<Task> {
   if (useDirectServices()) {
-    const svc = await getServices();
-    const task = await svc.templateService.instantiate(id, variables);
-    return task;
+    return (await getOperations()).templates.instantiate(id, { variables: variables ?? {} });
   }
-  const res = await apiFetch(`${BASE}/templates/${id}/instantiate`, {
+  const res = await apiFetch(`${BASE}/templates/${encodeURIComponent(id)}/instantiate`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ variables: variables ?? {} }),

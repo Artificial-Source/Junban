@@ -15,7 +15,21 @@ The standalone fetch transport is composed by `createServerApplication()` in `sr
 
 The mode is determined by `useDirectServices()` from `helpers.ts`. Browser/source-run builds can select fetch mode through `VITE_API_URL`, a stored remote server URL, or `VITE_USE_BACKEND=true`, in that precedence order. An effective `VITE_API_URL` is environment-managed: Settings shows it as the active read-only Remote Server URL and does not offer a false local selection. Returning local requires removing the env value and restarting Vite. Every Tauri runtime hides and ignores arbitrary renderer-configured Remote Server endpoints. Production packaged Tauri stays on direct services, keeping its CSP narrow. `pnpm tauri:dev` sets `VITE_TAURI_DEV=true`, preserves `VITE_USE_BACKEND=true`, and is pinned to Vite's local proxy plus the isolated dev Hono profile rather than installed AppData. The desktop settings UI exposes only a token field for that fixed local backend; `API_TOKEN` is not bundled into renderer code.
 
-In default `pnpm dev` mode, Vite handles `/api/*` through `vite-api-plugin.ts`, which registers handlers from `vite-api-routes/`. When `VITE_USE_BACKEND=true`, the plugin is skipped and Vite proxies `/api` to the standalone Hono server instead. Treat `vite-api-routes/` as the development transport counterpart to `src/api/`; contract-sensitive route changes should keep Hono, Vite inline, and direct-services behavior aligned. Standalone Hono changes belong in `src/server-app.ts`; `src/server.ts` should remain limited to executable lifecycle.
+In default `pnpm dev` mode, Vite handles `/api/*` through `vite-api-plugin.ts`, which registers handlers from `vite-api-routes/`. When `VITE_USE_BACKEND=true`, the plugin is skipped and Vite proxies `/api` to the standalone Hono server instead. Task, project, tag, section, template, and stats adapters now delegate to the typed operations in `src/application/operations.ts`; this is the contract source for shared Zod parsing, URL/ID decoding, service calls, errors, and post-commit behavior. Hono and Vite remain separate route matchers, while packaged direct-service mutations inject `WebAppServices.flush` as the operation post-commit boundary. Settings, comments, AI sessions/memories, plugins, and voice retain their separately owned contracts. Standalone Hono composition and explicit authentication remain in `src/server-app.ts`; `src/server.ts` remains limited to executable lifecycle.
+
+### Canonical operation errors
+
+The converged operation domains return a top-level JSON envelope so existing `error` readers remain useful while clients gain a stable discriminator:
+
+```json
+{
+  "error": "Task not found: task-1",
+  "code": "NOT_FOUND",
+  "details": {}
+}
+```
+
+`details` is optional and is normally present for Zod validation failures. The status mapping is fixed: `VALIDATION_ERROR`, `INVALID_JSON`, and `INVALID_URL_ENCODING` are 400; `NOT_FOUND` is 404; `CONFLICT` is 409; `PAYLOAD_TOO_LARGE` is 413; and `INTERNAL_ERROR` is 500. Internal errors are masked. Relation cycles and duplicate-resource failures are conflicts. `GET /api/stats/daily` validates both dates as `YYYY-MM-DD` and rejects reversed ranges. This is a breaking contract for clients that compared complete legacy error objects or error text; use `code` instead. Authentication failures remain owned by the server/security middleware and are intentionally unchanged.
 
 ```
 src/ui/api/
@@ -91,7 +105,7 @@ vite-api-routes/     -- Inline /api route handlers used when VITE_USE_BACKEND is
   - `disposeServices(): Promise<void>` -- durably flushes, tears down, and permits packaged graph recreation
   - `requestApplicationShutdown(action): Promise<void>` -- requests acknowledged native `quit` or `restart`
   - `WebServices` type -- the return type of `bootstrapWeb()`
-- **Notes:** Split out of `helpers.ts` so the common API helper path does not automatically drag the heavy in-process bootstrap loader into every startup module. `getServices()` and `disposeServices()` share disposal state with the bootstrap cache, so recreation waits until the old graph has finished teardown. Direct `IStorage` mutations are automatically tracked by the runtime; API modules no longer call a separate save method. `src/ui/native-lifecycle.ts` installs the native listener before direct bootstrap and in fetch-mode Tauri dev. Packaged mode delegates preparation to `WebServices.prepareShutdown()`; fetch mode dispatches `junban:prepare-shutdown` so renderer-local owners can join with `detail.waitUntil()`. Preparation blocks mutations/transitions, drains and unloads plugins once, includes unload cleanup writes in the final flush, and acknowledges native exit only afterward. A failure cancels visibly and resumes the still-open runtime; sql.js closure remains exclusive to committed `disposeServices()`.
+- **Notes:** Split out of `helpers.ts` so the common API helper path does not automatically drag the heavy in-process bootstrap loader into every startup module. `getServices()` and `disposeServices()` share disposal state with the bootstrap cache, so recreation waits until the old graph has finished teardown. `createDirectApplicationOperations()` injects `WebServices.flush` into the shared operation post-commit hook, so converged mutations do not report success before sql.js persistence completes; failed operations do not run the hook. Direct `IStorage` mutations remain tracked by the runtime. `src/ui/native-lifecycle.ts` installs the native listener before direct bootstrap and in fetch-mode Tauri dev. Packaged mode delegates preparation to `WebServices.prepareShutdown()`; fetch mode dispatches `junban:prepare-shutdown` so renderer-local owners can join with `detail.waitUntil()`. Preparation blocks mutations/transitions, drains and unloads plugins once, includes unload cleanup writes in the final flush, and acknowledges native exit only afterward. A failure cancels visibly and resumes the still-open runtime; sql.js closure remains exclusive to committed `disposeServices()`.
 
 ---
 
@@ -155,13 +169,13 @@ vite-api-routes/     -- Inline /api route handlers used when VITE_USE_BACKEND is
 - **Purpose:** Project CRUD and tag listing.
 - **Key Exports:**
 
-| Function        | Signature                                                                       | Description                                                                          |
-| --------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `listTags`      | `() => Promise<{ id, name, color }[]>`                                          | List all tags                                                                        |
-| `listProjects`  | `() => Promise<Project[]>`                                                      | List all projects                                                                    |
-| `createProject` | `(name, color?, icon?, parentId?, isFavorite?, viewStyle?) => Promise<Project>` | Create a project with optional hierarchy and display options                         |
-| `updateProject` | `(id, data) => Promise<Project \| null>`                                        | Update project fields (name, color, icon, archived, parentId, isFavorite, viewStyle) |
-| `deleteProject` | `(id) => Promise<void>`                                                         | Delete a project                                                                     |
+| Function        | Signature                                                                       | Description                                                               |
+| --------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `listTags`      | `() => Promise<{ id, name, color }[]>`                                          | List all tags                                                             |
+| `listProjects`  | `() => Promise<Project[]>`                                                      | List all projects                                                         |
+| `createProject` | `(name, color?, icon?, parentId?, isFavorite?, viewStyle?) => Promise<Project>` | Create a project with optional hierarchy and display options              |
+| `updateProject` | `(id, data) => Promise<Project>`                                                | Update project fields; throws canonical `NOT_FOUND` when the ID is absent |
+| `deleteProject` | `(id) => Promise<void>`                                                         | Delete a project                                                          |
 
 - **REST Endpoints (server mode):**
   - `GET /api/tags`

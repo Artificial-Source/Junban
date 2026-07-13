@@ -25,7 +25,10 @@ describe("taskRoutes import validation", () => {
     );
 
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toEqual({ error: "tasks must be an array" });
+    await expect(response.json()).resolves.toEqual({
+      error: "tasks must be an array",
+      code: "VALIDATION_ERROR",
+    });
     expect(services.taskService.create).not.toHaveBeenCalled();
   });
 });

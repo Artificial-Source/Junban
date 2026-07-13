@@ -64,7 +64,10 @@ describe("vite template routes", () => {
     const response = await request("PATCH", "/api/templates/template-1", "{", true);
 
     expect(response.status).toBe(400);
-    expect(response.json).toEqual({ error: "Invalid JSON in request body" });
+    expect(response.json).toEqual({
+      error: "Invalid JSON in request body",
+      code: "INVALID_JSON",
+    });
   });
 
   it("returns 413 for oversized PATCH JSON", async () => {

@@ -72,21 +72,22 @@ const textVariantClasses: Record<string, string> = {
 
 const badgeColorClasses: Record<string, string> = {
   default: "bg-surface-tertiary text-on-surface-secondary",
-  accent: "bg-accent/15 text-accent",
+  accent: "bg-accent-action/15 text-accent-foreground",
   success: "bg-success/15 text-success",
   warning: "bg-warning/15 text-warning",
   error: "bg-error/15 text-error",
 };
 
 const progressColorClasses: Record<string, string> = {
-  accent: "bg-accent",
+  accent: "bg-accent-action",
   success: "bg-success",
   warning: "bg-warning",
   error: "bg-error",
 };
 
 const buttonVariantClasses: Record<string, string> = {
-  primary: "bg-accent text-white hover:bg-accent-hover active:scale-[0.97] font-medium",
+  primary:
+    "bg-accent-action text-on-accent-action hover:bg-accent-action-hover active:scale-[0.97] font-medium",
   secondary:
     "bg-surface-tertiary text-on-surface hover:bg-surface-tertiary/80 active:scale-[0.97] border border-border",
   ghost:

@@ -16,7 +16,7 @@ export function WorkloadCapacityBar({ planned, capacity }: { planned: number; ca
       </div>
       <div className="h-1.5 rounded-full bg-surface-tertiary overflow-hidden">
         <div
-          className={`h-full rounded-full transition-all duration-500 ${over ? "bg-error" : "bg-accent"}`}
+          className={`h-full rounded-full transition-all duration-500 ${over ? "bg-error" : "bg-accent-action"}`}
           style={{ width: `${pct}%` }}
         />
       </div>

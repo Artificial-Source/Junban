@@ -195,8 +195,8 @@ export function ExtractTasksModal({
       >
         {/* Header */}
         <div className="flex items-center gap-3 px-6 pt-6 pb-4">
-          <div className="w-10 h-10 rounded-lg bg-accent/10 flex items-center justify-center">
-            <FileText size={20} className="text-accent" />
+          <div className="w-10 h-10 rounded-lg bg-accent-action/10 flex items-center justify-center">
+            <FileText size={20} className="text-accent-foreground" />
           </div>
           <div>
             <h2 className="text-lg font-semibold text-on-surface">Extract Tasks</h2>
@@ -216,7 +216,7 @@ export function ExtractTasksModal({
                 placeholder={
                   "Paste your text here...\n\nExample:\n- Review the Q4 report\n- Send follow-up email to Sarah\n- Schedule team standup for next week"
                 }
-                className="w-full h-48 px-3 py-2 text-sm bg-surface-secondary border border-border rounded-lg resize-none focus:outline-none focus:ring-2 focus:ring-accent text-on-surface placeholder-on-surface-muted"
+                className="w-full h-48 px-3 py-2 text-sm bg-surface-secondary border border-border rounded-lg resize-none focus:outline-none focus:ring-2 focus:ring-focus text-on-surface placeholder-on-surface-muted"
                 autoFocus
               />
 
@@ -232,7 +232,7 @@ export function ExtractTasksModal({
                   id="extract-project"
                   value={projectId ?? ""}
                   onChange={(e) => setProjectId(e.target.value || null)}
-                  className="flex-1 px-2 py-1.5 text-sm bg-surface-secondary border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-accent text-on-surface"
+                  className="flex-1 px-2 py-1.5 text-sm bg-surface-secondary border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-focus text-on-surface"
                 >
                   <option value="">None (Inbox)</option>
                   {projects.map((p) => (
@@ -254,7 +254,7 @@ export function ExtractTasksModal({
                 <button
                   onClick={handleExtract}
                   disabled={!text.trim()}
-                  className="px-5 py-2 text-sm font-medium bg-accent text-white rounded-lg hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="px-5 py-2 text-sm font-medium bg-accent-action text-on-accent-action rounded-lg hover:bg-accent-action-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Extract Tasks
                 </button>
@@ -265,7 +265,7 @@ export function ExtractTasksModal({
           {/* Loading phase */}
           {phase === "loading" && (
             <div className="flex flex-col items-center justify-center py-12">
-              <Loader2 size={32} className="text-accent animate-spin" />
+              <Loader2 size={32} className="text-accent-foreground animate-spin" />
               <p className="text-sm text-on-surface-muted mt-3">Extracting tasks...</p>
             </div>
           )}
@@ -290,7 +290,7 @@ export function ExtractTasksModal({
                       type="checkbox"
                       checked={task.selected}
                       onChange={() => handleToggleTask(index)}
-                      className="mt-0.5 rounded border-border text-accent focus:ring-accent"
+                      className="mt-0.5 rounded border-border text-accent-foreground focus:ring-focus"
                       aria-label={`Select task: ${task.title}`}
                     />
                     <div className="flex-1 min-w-0">
@@ -337,7 +337,7 @@ export function ExtractTasksModal({
                 <button
                   onClick={handleCreateSelected}
                   disabled={selectedCount === 0}
-                  className="px-5 py-2 text-sm font-medium bg-accent text-white rounded-lg hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="px-5 py-2 text-sm font-medium bg-accent-action text-on-accent-action rounded-lg hover:bg-accent-action-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Create {selectedCount} Task{selectedCount !== 1 ? "s" : ""}
                 </button>
@@ -359,7 +359,7 @@ export function ExtractTasksModal({
               </p>
               <button
                 onClick={handleClose}
-                className="mt-4 px-5 py-2 text-sm font-medium bg-accent text-white rounded-lg hover:bg-accent/90 transition-colors"
+                className="mt-4 px-5 py-2 text-sm font-medium bg-accent-action text-on-accent-action rounded-lg hover:bg-accent-action-hover transition-colors"
               >
                 Done
               </button>
@@ -378,7 +378,7 @@ export function ExtractTasksModal({
                   setPhase("input");
                   setErrorMessage("");
                 }}
-                className="mt-4 px-5 py-2 text-sm font-medium bg-accent text-white rounded-lg hover:bg-accent/90 transition-colors"
+                className="mt-4 px-5 py-2 text-sm font-medium bg-accent-action text-on-accent-action rounded-lg hover:bg-accent-action-hover transition-colors"
               >
                 Try Again
               </button>

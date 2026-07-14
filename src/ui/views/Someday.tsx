@@ -49,7 +49,7 @@ export function Someday({ tasks, onSelectTask, onActivateTask }: SomedayProps) {
               }
               className={`flex items-center gap-3 px-3 py-2.5 rounded-lg transition-colors ${
                 onSelectTask
-                  ? "cursor-pointer hover:bg-surface-secondary hover:ring-1 hover:ring-accent/30"
+                  ? "cursor-pointer hover:bg-surface-secondary hover:ring-1 hover:ring-accent-action/30"
                   : "hover:bg-surface-secondary"
               }`}
             >
@@ -61,7 +61,7 @@ export function Someday({ tasks, onSelectTask, onActivateTask }: SomedayProps) {
                     e.stopPropagation();
                     onActivateTask(task.id);
                   }}
-                  className="px-2.5 py-1 text-xs font-medium text-accent bg-accent/10 rounded-md hover:bg-accent/20 transition-colors flex-shrink-0"
+                  className="px-2.5 py-1 text-xs font-medium text-accent-foreground bg-accent-action/10 rounded-md hover:bg-accent-action/20 transition-colors flex-shrink-0"
                 >
                   Activate
                 </button>

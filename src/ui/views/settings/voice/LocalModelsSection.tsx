@@ -254,7 +254,7 @@ export function LocalModelsSection({ registry }: { registry: VoiceProviderRegist
                   <div className="mt-2">
                     <div className="w-full h-1.5 bg-surface-tertiary rounded-full overflow-hidden">
                       <div
-                        className="h-full bg-accent rounded-full transition-all duration-300"
+                        className="h-full bg-accent-action rounded-full transition-all duration-300"
                         style={{ width: `${model.progress}%` }}
                       />
                     </div>
@@ -303,7 +303,7 @@ export function LocalModelsSection({ registry }: { registry: VoiceProviderRegist
                     )}
                   </>
                 ) : model.status === "loading" ? (
-                  <Loader2 size={14} className="animate-spin text-accent" />
+                  <Loader2 size={14} className="animate-spin text-accent-foreground" />
                 ) : model.status === "error" ? (
                   <button
                     onClick={() => handlePreload(model)}
@@ -335,7 +335,7 @@ export function LocalModelsSection({ registry }: { registry: VoiceProviderRegist
                   <button
                     onClick={() => handlePreload(model)}
                     disabled={loadingId !== null}
-                    className="flex items-center gap-1 text-xs text-accent hover:text-accent-hover transition-colors disabled:opacity-50"
+                    className="flex items-center gap-1 text-xs text-accent-foreground hover:text-accent-foreground-hover transition-colors disabled:opacity-50"
                   >
                     <Download size={12} />
                     Download

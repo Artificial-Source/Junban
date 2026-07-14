@@ -28,6 +28,7 @@ interface UndoContextValue {
   canRedo: boolean;
   toast: ToastInfo | null;
   dismissToast: (id: string) => void;
+  setToastActionPending: (id: string, pending: boolean) => void;
   /** Enqueues synchronously and returns the stable ID after React accepts the queue update. */
   showToast: (
     message: string,
@@ -43,6 +44,7 @@ export function UndoProvider({ children }: { children: ReactNode }) {
   const [canRedo, setCanRedo] = useState(false);
   const [toastQueue, setToastQueue] = useState<ToastInfo[]>([]);
   const nextToastId = useRef(0);
+  const pendingToastIds = useRef(new Set<string>());
 
   // Subscribe to undo manager changes and discard any redo toast whose exact entry is no longer valid.
   useEffect(() => {
@@ -53,7 +55,9 @@ export function UndoProvider({ children }: { children: ReactNode }) {
       setToastQueue((current) =>
         current.filter(
           (queuedToast) =>
-            queuedToast.undoToken === undefined || queuedToast.undoToken === currentRedoToken,
+            pendingToastIds.current.has(queuedToast.id) ||
+            queuedToast.undoToken === undefined ||
+            queuedToast.undoToken === currentRedoToken,
         ),
       );
     });
@@ -83,7 +87,8 @@ export function UndoProvider({ children }: { children: ReactNode }) {
         if (undoToken === undefined) return [...current, nextToast];
 
         const firstUndoIndex = current.findIndex(
-          (queuedToast) => queuedToast.undoToken !== undefined,
+          (queuedToast) =>
+            queuedToast.undoToken !== undefined && !pendingToastIds.current.has(queuedToast.id),
         );
         if (firstUndoIndex === -1) return [...current, nextToast];
 
@@ -98,7 +103,13 @@ export function UndoProvider({ children }: { children: ReactNode }) {
   );
 
   const dismissToast = useCallback((id: string) => {
+    if (pendingToastIds.current.has(id)) return;
     setToastQueue((current) => current.filter((queuedToast) => queuedToast.id !== id));
+  }, []);
+
+  const setToastActionPending = useCallback((id: string, pending: boolean) => {
+    if (pending) pendingToastIds.current.add(id);
+    else pendingToastIds.current.delete(id);
   }, []);
 
   const showToast = useCallback(
@@ -134,8 +145,28 @@ export function UndoProvider({ children }: { children: ReactNode }) {
 
   const toast = toastQueue[0] ?? null;
   const value = useMemo(
-    () => ({ undoManager, undo, redo, canUndo, canRedo, toast, dismissToast, showToast }),
-    [undoManager, undo, redo, canUndo, canRedo, toast, dismissToast, showToast],
+    () => ({
+      undoManager,
+      undo,
+      redo,
+      canUndo,
+      canRedo,
+      toast,
+      dismissToast,
+      setToastActionPending,
+      showToast,
+    }),
+    [
+      undoManager,
+      undo,
+      redo,
+      canUndo,
+      canRedo,
+      toast,
+      dismissToast,
+      setToastActionPending,
+      showToast,
+    ],
   );
 
   return <UndoContext.Provider value={value}>{children}</UndoContext.Provider>;

@@ -40,7 +40,7 @@ export function TodayTaskList({
   return (
     <div>
       <h2 className="text-base font-bold text-on-surface mb-1 px-1">{formatTodayHeader()}</h2>
-      <div className="h-0.5 bg-accent mb-3 rounded-full" />
+      <div className="h-0.5 bg-accent-action mb-3 rounded-full" />
       <TaskList
         tasks={todayTasks}
         onToggle={onToggleTask}

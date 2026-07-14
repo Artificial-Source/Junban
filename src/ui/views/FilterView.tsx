@@ -123,8 +123,8 @@ export function FilterView({
   return (
     <div>
       <div className="flex items-center gap-3 mb-4 md:mb-6">
-        <div className="w-8 h-8 rounded-lg bg-accent/10 flex items-center justify-center">
-          <Filter size={16} className="text-accent" />
+        <div className="w-8 h-8 rounded-lg bg-accent-action/10 flex items-center justify-center">
+          <Filter size={16} className="text-accent-foreground" />
         </div>
         <div>
           <h1 className="text-2xl md:text-3xl font-bold text-on-surface">{savedFilter.name}</h1>

@@ -63,6 +63,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Made Markdown `_chat` and `_task_meta` filenames use injective full-ID tokens, with locked/journaled legacy migration and fail-closed case-fold ownership checks that preserve case-distinct IDs without overwriting existing data.
 - Fixed Vite dev plugin RPC parity for the built-in timeblocking plugin so `updateSlot` and `deleteSlot` behave like the Hono API route.
 - Improved modal/dialog focus management, route-change focus, mobile bottom-nav keyboard behavior, plugin safety dialog semantics, and theme contrast tokens.
+- Closed remaining UI accessibility gaps: pending toast/Focus Mode actions now guard every dismissal/navigation/unmount path with stable retry identity and focus recovery; sidebar/project/filter disclosures expose complete state/control relationships; and all content-bearing accent utilities use dynamic semantic action, foreground, hover, boundary, and focus roles across every exposed/acquired hex color, built-in themes, and forced-colors mode.
 
 ## [1.0.19] — 2026-06-29
 

@@ -125,11 +125,12 @@ export function renderSection(itemId: string, props: NavSectionRenderProps): Rea
             label="Favorite Views"
             expanded={favoriteViewsExpanded}
             onToggle={() => setFavoriteViewsExpanded(!favoriteViewsExpanded)}
+            controlsId="sidebar-section-favorite-views"
             trailing={<Heart size={11} className="text-on-surface-muted mr-1" />}
             dragHandleProps={dragListeners}
           />
           {favoriteViewsExpanded && (
-            <ul className="space-y-0.5">
+            <ul id="sidebar-section-favorite-views" className="space-y-0.5">
               {favoriteNavItems.map((item) => (
                 <li key={`fav-${item.id}`}>
                   {renderNavButton(
@@ -160,11 +161,12 @@ export function renderSection(itemId: string, props: NavSectionRenderProps): Rea
             label="Favorites"
             expanded={favoritesExpanded}
             onToggle={() => setFavoritesExpanded(!favoritesExpanded)}
+            controlsId="sidebar-section-favorites"
             trailing={<Star size={11} className="text-on-surface-muted mr-1" />}
             dragHandleProps={dragListeners}
           />
           {favoritesExpanded && (
-            <ul className="space-y-0.5">
+            <ul id="sidebar-section-favorites" className="space-y-0.5">
               {favoriteProjects.map((project) => (
                 <li key={project.id}>
                   <ProjectButton
@@ -191,6 +193,7 @@ export function renderSection(itemId: string, props: NavSectionRenderProps): Rea
             label="My Projects"
             expanded={projectsExpanded}
             onToggle={() => setProjectsExpanded(!projectsExpanded)}
+            controlsId="sidebar-section-projects"
             trailing={
               onOpenProjectModal && projectsExpanded ? (
                 <button
@@ -198,7 +201,7 @@ export function renderSection(itemId: string, props: NavSectionRenderProps): Rea
                   onClick={onOpenProjectModal}
                   aria-label="New project"
                   title="New project"
-                  className="flex h-6 w-6 items-center justify-center rounded text-on-surface-muted hover:text-on-surface-secondary hover:bg-surface-tertiary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+                  className="flex h-6 w-6 items-center justify-center rounded text-on-surface-muted hover:text-on-surface-secondary hover:bg-surface-tertiary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                 >
                   <Plus size={14} />
                 </button>
@@ -215,6 +218,7 @@ export function renderSection(itemId: string, props: NavSectionRenderProps): Rea
               projectTaskCounts={projectTaskCounts}
               projectCompletedCounts={projectCompletedCounts}
               collapsed={collapsed}
+              id="sidebar-section-projects"
             />
           )}
         </>
@@ -231,10 +235,11 @@ export function renderSection(itemId: string, props: NavSectionRenderProps): Rea
             label="My Views"
             expanded={filtersExpanded}
             onToggle={() => setFiltersExpanded(!filtersExpanded)}
+            controlsId="sidebar-section-my-views"
             dragHandleProps={dragListeners}
           />
           {filtersExpanded && (
-            <ul className="space-y-0.5">
+            <ul id="sidebar-section-my-views" className="space-y-0.5">
               {savedFilters.map((filter) => {
                 const isActive = currentView === "filter" && selectedFilterId === filter.id;
                 return (
@@ -266,10 +271,11 @@ export function renderSection(itemId: string, props: NavSectionRenderProps): Rea
             label="Tools"
             expanded={toolsExpanded}
             onToggle={() => setToolsExpanded(!toolsExpanded)}
+            controlsId="sidebar-section-tools"
             dragHandleProps={dragListeners}
           />
           {toolsExpanded && (
-            <>
+            <div id="sidebar-section-tools">
               {viewsBySlot.tools.length > 0 && (
                 <ul className="space-y-0.5">
                   {viewsBySlot.tools.map((view) => (
@@ -309,7 +315,7 @@ export function renderSection(itemId: string, props: NavSectionRenderProps): Rea
                   ))}
                 </div>
               )}
-            </>
+            </div>
           )}
         </>
       ),

@@ -79,13 +79,13 @@ export function BottomNavBar({
         onClick={() => onNavigate(item.id)}
         aria-current={isActive ? "page" : undefined}
         className={`flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[44px] transition-colors ${
-          isActive ? "text-accent" : "text-on-surface-muted"
+          isActive ? "text-accent-foreground" : "text-on-surface-muted"
         }`}
       >
         <span className="relative">
           <Icon size={20} strokeWidth={isActive ? 2.25 : 1.75} />
           {count !== undefined && count > 0 && (
-            <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 flex items-center justify-center text-[10px] font-bold bg-accent text-white rounded-full">
+            <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 flex items-center justify-center text-[10px] font-bold bg-accent-action text-on-accent-action rounded-full">
               {count > 99 ? "99+" : count}
             </span>
           )}
@@ -114,8 +114,8 @@ export function BottomNavBar({
             aria-label={t("nav.aiAssistant")}
             className={`-mt-5 w-12 h-12 rounded-full shadow-lg flex items-center justify-center transition-all active:scale-95 ${
               currentView === "ai-chat"
-                ? "bg-accent text-white shadow-accent/30"
-                : "bg-accent text-white shadow-accent/20"
+                ? "bg-accent-action text-on-accent-action shadow-accent-action/30"
+                : "bg-accent-action text-on-accent-action shadow-accent-action/20"
             }`}
           >
             <MessageCircle size={22} />

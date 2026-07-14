@@ -245,7 +245,7 @@ function ConfigurableRemoteServerSection() {
         </p>
 
         {environmentManaged ? (
-          <div className="inline-flex rounded-lg border border-accent/30 bg-accent/10 px-3 py-1.5 text-sm font-medium text-accent">
+          <div className="inline-flex rounded-lg border border-accent-action/30 bg-accent-action/10 px-3 py-1.5 text-sm font-medium text-accent-foreground">
             Environment-managed remote server
           </div>
         ) : (

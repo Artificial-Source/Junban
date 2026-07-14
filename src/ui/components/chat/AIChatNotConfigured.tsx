@@ -29,9 +29,9 @@ export function AIChatNotConfigured({ onClose, onOpenSettings, isView }: AIChatN
       )}
       <div className="flex-1 flex flex-col items-center justify-center p-6 text-center">
         <div
-          className={`${isView ? "w-16 h-16 mb-6" : "w-12 h-12 mb-4"} rounded-full bg-accent/10 flex items-center justify-center`}
+          className={`${isView ? "w-16 h-16 mb-6" : "w-12 h-12 mb-4"} rounded-full bg-accent-action/10 flex items-center justify-center`}
         >
-          <Bot size={isView ? 32 : 24} className="text-accent" />
+          <Bot size={isView ? 32 : 24} className="text-accent-foreground" />
         </div>
         <h4 className={`font-medium ${isView ? "text-lg mb-2" : "text-sm mb-2"} text-on-surface`}>
           AI Assistant
@@ -41,7 +41,7 @@ export function AIChatNotConfigured({ onClose, onOpenSettings, isView }: AIChatN
         </p>
         <button
           onClick={onOpenSettings}
-          className={`${isView ? "px-5 py-2.5" : "px-4 py-2"} text-sm bg-accent text-white rounded-lg hover:bg-accent-hover transition-colors flex items-center gap-2`}
+          className={`${isView ? "px-5 py-2.5" : "px-4 py-2"} text-sm bg-accent-action text-on-accent-action rounded-lg hover:bg-accent-action-hover transition-colors flex items-center gap-2`}
         >
           <Settings size={isView ? 16 : 14} />
           Open Settings

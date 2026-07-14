@@ -190,7 +190,7 @@ export function AddProjectModal({ open, onClose, onSubmit, projects }: AddProjec
                   onChange={(e) => setName(e.target.value.slice(0, MAX_NAME_LENGTH))}
                   placeholder="My project"
                   data-autofocus
-                  className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-accent"
+                  className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-focus"
                 />
                 <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-on-surface-muted">
                   {name.length}/{MAX_NAME_LENGTH}
@@ -270,7 +270,7 @@ export function AddProjectModal({ open, onClose, onSubmit, projects }: AddProjec
                   className={`w-28 px-2 py-1.5 text-sm font-mono border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 ${
                     customHex && !HEX_REGEX.test(customHex)
                       ? "border-error focus:ring-error"
-                      : "border-border focus:ring-accent"
+                      : "border-border focus:ring-focus"
                   }`}
                 />
                 {customHex && HEX_REGEX.test(customHex) && (
@@ -298,7 +298,7 @@ export function AddProjectModal({ open, onClose, onSubmit, projects }: AddProjec
               id="project-parent"
               value={parentId ?? ""}
               onChange={(e) => setParentId(e.target.value || null)}
-              className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface focus:outline-none focus:ring-2 focus:ring-accent appearance-none"
+              className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface focus:outline-none focus:ring-2 focus:ring-focus appearance-none"
             >
               <option value="">None</option>
               {rootProjects.map((p) => (
@@ -325,7 +325,7 @@ export function AddProjectModal({ open, onClose, onSubmit, projects }: AddProjec
               aria-checked={isFavorite}
               onClick={() => setIsFavorite(!isFavorite)}
               className={`relative w-10 h-5.5 rounded-full transition-colors ${
-                isFavorite ? "bg-accent" : "bg-surface-tertiary"
+                isFavorite ? "bg-accent-action" : "bg-surface-tertiary"
               }`}
             >
               <span
@@ -352,7 +352,7 @@ export function AddProjectModal({ open, onClose, onSubmit, projects }: AddProjec
                     onClick={() => setViewStyle(opt.value)}
                     className={`flex-1 flex items-center justify-center gap-1.5 py-2 text-xs font-medium transition-colors relative ${
                       isActive
-                        ? "bg-accent/10 text-accent"
+                        ? "bg-accent-action/10 text-accent-foreground"
                         : "text-on-surface-secondary hover:bg-surface-tertiary"
                     }`}
                   >
@@ -383,7 +383,7 @@ export function AddProjectModal({ open, onClose, onSubmit, projects }: AddProjec
             type="submit"
             onClick={handleSubmit}
             disabled={!canSubmit}
-            className="px-4 py-2 text-sm font-medium text-white bg-accent hover:bg-accent-hover rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            className="px-4 py-2 text-sm font-medium text-on-accent-action bg-accent-action hover:bg-accent-action-hover rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             Add
           </button>

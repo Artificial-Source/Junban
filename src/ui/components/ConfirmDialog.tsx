@@ -31,16 +31,12 @@ export function ConfirmDialog({
   pending = false,
   error = null,
 }: ConfirmDialogProps) {
-  const confirmRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(dialogRef, open);
 
-  // Focus confirm button on open, handle Escape key
+  // useFocusTrap owns initial focus; this effect only handles guarded Escape.
   useEffect(() => {
     if (!open) return;
-
-    // Small delay to ensure DOM is ready
-    const timer = setTimeout(() => confirmRef.current?.focus(), 50);
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !pending) {
@@ -49,10 +45,7 @@ export function ConfirmDialog({
       }
     };
     document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
+    return () => document.removeEventListener("keydown", handleKeyDown);
   }, [open, onCancel, pending]);
 
   if (!open) return null;
@@ -77,10 +70,13 @@ export function ConfirmDialog({
         <div className="flex items-start gap-3 mb-4">
           <div
             className={`shrink-0 w-10 h-10 rounded-full flex items-center justify-center ${
-              isDanger ? "bg-error/10" : "bg-accent/10"
+              isDanger ? "bg-error/10" : "bg-accent-action/10"
             }`}
           >
-            <AlertTriangle size={20} className={isDanger ? "text-error" : "text-accent"} />
+            <AlertTriangle
+              size={20}
+              className={isDanger ? "text-error" : "text-accent-foreground"}
+            />
           </div>
           <div>
             <h2 id="confirm-dialog-title" className="text-base font-semibold text-on-surface">
@@ -105,12 +101,13 @@ export function ConfirmDialog({
             {cancelLabel}
           </button>
           <button
-            ref={confirmRef}
             data-autofocus
             onClick={onConfirm}
             disabled={pending}
-            className={`px-4 py-2 text-sm font-medium text-white rounded-lg transition-colors ${
-              isDanger ? "bg-error hover:bg-error/90" : "bg-accent hover:bg-accent-hover"
+            className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
+              isDanger
+                ? "bg-error text-white hover:bg-error/90"
+                : "bg-accent-action text-on-accent-action hover:bg-accent-action-hover"
             }`}
           >
             {confirmLabel}

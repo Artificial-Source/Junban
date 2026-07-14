@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import type { Project } from "../../../core/types.js";
 import { ProjectIcon } from "../ProjectIcon.js";
@@ -12,6 +12,7 @@ interface ProjectTreeProps {
   projectTaskCounts?: Map<string, number>;
   projectCompletedCounts?: Map<string, number>;
   collapsed: boolean;
+  id?: string;
 }
 
 export function ProjectTree({
@@ -22,7 +23,10 @@ export function ProjectTree({
   projectTaskCounts,
   projectCompletedCounts,
   collapsed,
+  id,
 }: ProjectTreeProps) {
+  const generatedId = useId();
+  const treeId = id ?? `${generatedId}-project-tree`;
   const [expandedParents, setExpandedParents] = useState<Set<string>>(new Set());
 
   const nonArchived = projects.filter((p) => !p.archived);
@@ -46,20 +50,29 @@ export function ProjectTree({
   };
 
   return (
-    <ul className="space-y-0.5">
+    <ul id={treeId} className="space-y-0.5">
       {roots.map((project) => {
         const children = childrenMap.get(project.id) ?? [];
         const hasChildren = children.length > 0;
         const isParentExpanded = expandedParents.has(project.id);
+        const childRegionId = `${treeId}-${encodeURIComponent(project.id)}-children`;
         return (
           <li key={project.id}>
             <div className="flex items-center">
               {hasChildren && (
                 <button
+                  type="button"
                   onClick={() => toggleParentExpanded(project.id)}
-                  className="p-0.5 mr-0.5 rounded text-on-surface-muted hover:text-on-surface-secondary transition-colors"
+                  aria-label={`${isParentExpanded ? "Collapse" : "Expand"} ${project.name} subprojects`}
+                  aria-expanded={isParentExpanded}
+                  aria-controls={childRegionId}
+                  className="p-0.5 mr-0.5 rounded text-on-surface-muted hover:text-on-surface-secondary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                 >
-                  {isParentExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                  {isParentExpanded ? (
+                    <ChevronDown size={12} aria-hidden="true" />
+                  ) : (
+                    <ChevronRight size={12} aria-hidden="true" />
+                  )}
                 </button>
               )}
               <div className={`flex-1 ${!hasChildren ? "ml-5" : ""}`}>
@@ -74,7 +87,7 @@ export function ProjectTree({
               </div>
             </div>
             {hasChildren && isParentExpanded && (
-              <ul className="ml-4 space-y-0.5">
+              <ul id={childRegionId} className="ml-4 space-y-0.5">
                 {children.map((child) => (
                   <li key={child.id}>
                     <ProjectButton
@@ -124,7 +137,7 @@ export function ProjectButton({
         aria-current={isActive ? "page" : undefined}
         className={`group relative w-full flex items-center justify-center p-1.5 rounded-lg transition-colors ${
           isActive
-            ? "bg-accent/10 text-accent"
+            ? "bg-accent-action/10 text-accent-foreground"
             : "text-on-surface-secondary hover:bg-surface-tertiary hover:text-on-surface"
         }`}
       >
@@ -145,7 +158,7 @@ export function ProjectButton({
       aria-current={isActive ? "page" : undefined}
       className={`w-full text-left px-3 py-1.5 rounded-md text-sm flex items-center gap-3 transition-colors ${
         isActive
-          ? "bg-accent/10 text-accent font-medium"
+          ? "bg-accent-action/10 text-accent-foreground font-medium"
           : "text-on-surface-secondary hover:bg-surface-tertiary hover:text-on-surface"
       }`}
     >
@@ -158,7 +171,7 @@ export function ProjectButton({
             title={`${progressPct}% complete`}
           >
             <div
-              className="h-full rounded-full bg-accent/60 transition-all duration-300"
+              className="h-full rounded-full bg-accent-action/60 transition-all duration-300"
               style={{ width: `${progressPct}%` }}
             />
           </div>

@@ -89,7 +89,7 @@ export function RecurrenceEditor({ rule, onChange }: RecurrenceEditorProps) {
         onClick={() => setOpen(!open)}
         className={`flex items-center gap-1.5 px-2 py-1 text-xs rounded-md border transition-colors ${
           rule
-            ? "border-accent/30 bg-accent/10 text-accent"
+            ? "border-accent-action/30 bg-accent-action/10 text-accent-foreground"
             : "border-border bg-surface-secondary text-on-surface-secondary hover:bg-surface-tertiary"
         }`}
         data-testid="recurrence-trigger"
@@ -120,7 +120,7 @@ export function RecurrenceEditor({ rule, onChange }: RecurrenceEditorProps) {
             <select
               value={displayFrequency}
               onChange={(e) => handleFrequencyChange(e.target.value)}
-              className="w-full text-sm px-2 py-1.5 rounded-md border border-border bg-surface text-on-surface focus:outline-none focus:ring-1 focus:ring-accent"
+              className="w-full text-sm px-2 py-1.5 rounded-md border border-border bg-surface text-on-surface focus:outline-none focus:ring-1 focus:ring-focus"
               data-testid="recurrence-frequency"
             >
               {FREQUENCY_OPTIONS.map((opt) => (
@@ -142,13 +142,13 @@ export function RecurrenceEditor({ rule, onChange }: RecurrenceEditorProps) {
                   max={99}
                   value={interval}
                   onChange={(e) => handleIntervalChange(parseInt(e.target.value, 10) || 1)}
-                  className="w-16 text-sm px-2 py-1.5 rounded-md border border-border bg-surface text-on-surface focus:outline-none focus:ring-1 focus:ring-accent"
+                  className="w-16 text-sm px-2 py-1.5 rounded-md border border-border bg-surface text-on-surface focus:outline-none focus:ring-1 focus:ring-focus"
                   data-testid="recurrence-interval"
                 />
                 <select
                   value={rule.frequency}
                   onChange={(e) => onChange({ ...rule, frequency: e.target.value as RecurrenceRule["frequency"] })}
-                  className="flex-1 text-sm px-2 py-1.5 rounded-md border border-border bg-surface text-on-surface focus:outline-none focus:ring-1 focus:ring-accent"
+                  className="flex-1 text-sm px-2 py-1.5 rounded-md border border-border bg-surface text-on-surface focus:outline-none focus:ring-1 focus:ring-focus"
                   data-testid="recurrence-custom-unit"
                 >
                   <option value="daily">days</option>
@@ -170,7 +170,7 @@ export function RecurrenceEditor({ rule, onChange }: RecurrenceEditorProps) {
                     onClick={() => handleDayToggle(idx)}
                     className={`w-8 h-8 text-xs rounded-md font-medium transition-colors ${
                       (rule.daysOfWeek ?? []).includes(idx)
-                        ? "bg-accent text-white"
+                        ? "bg-accent-action text-on-accent-action"
                         : "bg-surface-secondary text-on-surface-secondary hover:bg-surface-tertiary"
                     }`}
                     data-testid={`recurrence-day-${idx}`}
@@ -190,7 +190,7 @@ export function RecurrenceEditor({ rule, onChange }: RecurrenceEditorProps) {
                 type="date"
                 value={endDate}
                 onChange={(e) => handleEndDateChange(e.target.value)}
-                className="w-full text-sm px-2 py-1.5 rounded-md border border-border bg-surface text-on-surface focus:outline-none focus:ring-1 focus:ring-accent"
+                className="w-full text-sm px-2 py-1.5 rounded-md border border-border bg-surface text-on-surface focus:outline-none focus:ring-1 focus:ring-focus"
                 data-testid="recurrence-end-date"
               />
             </div>

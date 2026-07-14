@@ -153,7 +153,7 @@ export function OnboardingModal({ open, onComplete, onRequestOpenSettings }: Onb
             <div
               key={i}
               className={`h-1.5 rounded-full transition-all ${
-                i === step ? "w-6 bg-accent" : "w-1.5 bg-surface-tertiary"
+                i === step ? "w-6 bg-accent-action" : "w-1.5 bg-surface-tertiary"
               }`}
             />
           ))}
@@ -187,7 +187,7 @@ export function OnboardingModal({ open, onComplete, onRequestOpenSettings }: Onb
               <div />
               <button
                 onClick={handleNext}
-                className="px-8 py-2.5 text-sm font-semibold bg-accent text-white rounded-xl hover:bg-accent/90 transition-colors"
+                className="px-8 py-2.5 text-sm font-semibold bg-accent-action text-on-accent-action rounded-xl hover:bg-accent-action-hover transition-colors"
               >
                 Get Started
               </button>
@@ -204,7 +204,7 @@ export function OnboardingModal({ open, onComplete, onRequestOpenSettings }: Onb
               </button>
               <button
                 onClick={handleNext}
-                className="px-6 py-2.5 text-sm font-semibold bg-accent text-white rounded-[10px] hover:bg-accent/90 transition-colors"
+                className="px-6 py-2.5 text-sm font-semibold bg-accent-action text-on-accent-action rounded-[10px] hover:bg-accent-action-hover transition-colors"
               >
                 Next
               </button>
@@ -228,7 +228,7 @@ export function OnboardingModal({ open, onComplete, onRequestOpenSettings }: Onb
               <button
                 onClick={() => void handleFinish()}
                 disabled={finishStatus === "saving"}
-                className="px-8 py-2.5 text-[15px] font-semibold bg-accent text-white rounded-xl hover:bg-accent/90 transition-colors disabled:opacity-60"
+                className="px-8 py-2.5 text-[15px] font-semibold bg-accent-action text-on-accent-action rounded-xl hover:bg-accent-action-hover transition-colors disabled:opacity-60"
               >
                 {finishStatus === "saving"
                   ? "Saving setup..."

@@ -141,7 +141,7 @@ export const TaskItem = React.memo(function TaskItem({
       ? "bg-success border-success"
       : showCheckbox && isMultiSelected
         ? "bg-accent-action border-accent-action"
-        : "border-accent-action hover:bg-accent/10",
+        : "border-accent-action hover:bg-accent-action/10",
   ]
     .filter(Boolean)
     .join(" ");
@@ -177,7 +177,7 @@ export const TaskItem = React.memo(function TaskItem({
               ? `Collapse sub-tasks for ${task.title}`
               : `Expand ${totalChildCount} sub-tasks for ${task.title}`
           }
-          className="flex h-6 w-6 items-center justify-center rounded text-on-surface-muted hover:bg-surface-tertiary hover:text-on-surface-secondary flex-shrink-0 -ml-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+          className="flex h-6 w-6 items-center justify-center rounded text-on-surface-muted hover:bg-surface-tertiary hover:text-on-surface-secondary flex-shrink-0 -ml-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         >
           {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
         </button>
@@ -195,7 +195,7 @@ export const TaskItem = React.memo(function TaskItem({
             dragHandleProps.onKeyDown?.(e);
           }}
           aria-label={`Reorder task ${task.title}`}
-          className="flex h-6 w-6 items-center justify-center rounded cursor-grab text-on-surface-muted hover:bg-surface-tertiary hover:text-on-surface-secondary select-none opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 transition-opacity duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+          className="flex h-6 w-6 items-center justify-center rounded cursor-grab text-on-surface-muted hover:bg-surface-tertiary hover:text-on-surface-secondary select-none opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 transition-opacity duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         >
           <GripVertical size={16} />
         </button>
@@ -227,7 +227,7 @@ export const TaskItem = React.memo(function TaskItem({
                 ? `Mark task incomplete: ${task.title}`
                 : `Complete task: ${task.title}${priority ? ` (${priority.label})` : ""}`
           }
-          className={`${checkboxClassName} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:cursor-wait disabled:opacity-60`}
+          className={`${checkboxClassName} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:cursor-wait disabled:opacity-60`}
         >
           {task.status === "completed" && (
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" className="text-surface">
@@ -276,7 +276,7 @@ export const TaskItem = React.memo(function TaskItem({
         type="button"
         aria-label={`Task: ${task.title}${depth > 0 ? ` (sub-task, level ${depth})` : ""}`}
         onClick={handleOpenTask}
-        className="min-w-0 flex-1 self-stretch rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+        className="min-w-0 flex-1 self-stretch rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
       >
         <TaskItemContent
           task={task}

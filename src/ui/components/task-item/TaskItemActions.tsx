@@ -31,7 +31,7 @@ export const TaskItemActions = React.memo(function TaskItemActions({
         }}
         onKeyDown={stopActionKeyPropagation}
         aria-label={`Edit task: ${task.title}`}
-        className="flex h-6 w-6 items-center justify-center rounded hover:bg-surface-tertiary text-on-surface-muted hover:text-on-surface transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+        className="flex h-6 w-6 items-center justify-center rounded hover:bg-surface-tertiary text-on-surface-muted hover:text-on-surface transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
       >
         <Pencil size={14} />
       </button>
@@ -43,7 +43,7 @@ export const TaskItemActions = React.memo(function TaskItemActions({
         }}
         onKeyDown={stopActionKeyPropagation}
         aria-label={`Set due date for ${task.title}`}
-        className="flex h-6 w-6 items-center justify-center rounded hover:bg-surface-tertiary text-on-surface-muted hover:text-on-surface transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+        className="flex h-6 w-6 items-center justify-center rounded hover:bg-surface-tertiary text-on-surface-muted hover:text-on-surface transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
       >
         <Calendar size={14} />
       </button>

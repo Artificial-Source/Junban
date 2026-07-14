@@ -326,7 +326,9 @@ function AITabContent() {
                       <option value="__custom__">Custom...</option>
                     </select>
                     {modelLoadingId && (
-                      <p className="mt-1 text-xs text-accent">Loading model into LM Studio...</p>
+                      <p className="mt-1 text-xs text-accent-foreground">
+                        Loading model into LM Studio...
+                      </p>
                     )}
                   </>
                 ) : (
@@ -349,7 +351,7 @@ function AITabContent() {
                             setModel((firstLoaded ?? availableModels[0]).id);
                           }
                         }}
-                        className="mt-1 text-xs text-accent hover:text-accent-hover"
+                        className="mt-1 text-xs text-accent-foreground hover:text-accent-foreground-hover"
                       >
                         Back to model list
                       </button>
@@ -389,7 +391,7 @@ function AITabContent() {
               <button
                 type="button"
                 onClick={handleSave}
-                className="px-4 py-2 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover"
+                className="px-4 py-2 text-sm bg-accent-action text-on-accent-action rounded-lg hover:bg-accent-action-hover"
               >
                 Save
               </button>
@@ -411,7 +413,7 @@ function AITabContent() {
                         checked ? "1" : "0",
                       );
                     }}
-                    className="accent-accent"
+                    className="accent-accent-action"
                   />
                   Auto-manage LM Studio models
                   <span className="text-xs text-on-surface-muted ml-1">

@@ -82,7 +82,7 @@ export function KeyboardTab() {
           placeholder="Search shortcuts..."
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          className="w-full pl-9 pr-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-accent"
+          className="w-full pl-9 pr-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-focus"
         />
       </div>
 
@@ -98,7 +98,7 @@ export function KeyboardTab() {
                   <kbd
                     className={`px-2 py-0.5 text-xs rounded border ${
                       recordingId === s.id
-                        ? "border-accent bg-accent/10 text-accent animate-pulse"
+                        ? "border-accent-action bg-accent-action/10 text-accent-foreground animate-pulse"
                         : "border-border bg-surface-secondary text-on-surface-secondary"
                     }`}
                   >

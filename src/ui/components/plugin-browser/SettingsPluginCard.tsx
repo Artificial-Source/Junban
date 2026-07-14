@@ -77,8 +77,8 @@ export function SettingsPluginCard({
           {isBuiltin && onToggle && (
             <label
               htmlFor={toggleId}
-              className={`relative ml-2 inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-within:ring-2 focus-within:ring-accent focus-within:ring-offset-2 ${
-                plugin.enabled ? "bg-accent" : "bg-surface-tertiary"
+              className={`relative ml-2 inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-within:ring-2 focus-within:ring-focus focus-within:ring-offset-2 ${
+                plugin.enabled ? "bg-accent-action" : "bg-surface-tertiary"
               } ${toggling || mutationDisabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}
             >
               <span className="sr-only">{plugin.name}</span>
@@ -161,7 +161,7 @@ export function SettingsPluginCard({
                   onRequestApproval();
                 }}
                 disabled={mutationDisabled}
-                className="mt-2 px-3 py-1 text-xs bg-accent text-white rounded hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
+                className="mt-2 px-3 py-1 text-xs bg-accent-action text-on-accent-action rounded hover:bg-accent-action-hover disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Approve Permissions
               </button>

@@ -113,7 +113,7 @@ export function DailyReviewModal({ open, onComplete, tasks, onUpdateTask }: Dail
           <div className="space-y-3">
             <div className="flex items-center justify-center gap-6 py-2">
               <div className="text-center">
-                <p className="text-3xl font-bold text-accent">{completedToday.length}</p>
+                <p className="text-3xl font-bold text-accent-foreground">{completedToday.length}</p>
                 <p className="text-xs text-on-surface-muted">completed</p>
               </div>
               {todayTotal > 0 && (
@@ -130,7 +130,7 @@ export function DailyReviewModal({ open, onComplete, tasks, onUpdateTask }: Dail
                     key={task.id}
                     className="flex items-center gap-2 p-2 rounded-lg bg-surface-secondary"
                   >
-                    <span className="text-accent">✓</span>
+                    <span className="text-accent-foreground">✓</span>
                     <span className="text-sm text-on-surface truncate">{task.title}</span>
                   </div>
                 ))}
@@ -162,7 +162,7 @@ export function DailyReviewModal({ open, onComplete, tasks, onUpdateTask }: Dail
                     <button
                       onClick={() => handleMoveToTomorrow(task.id)}
                       disabled={pending}
-                      className="px-2 py-1 text-xs font-medium rounded bg-accent/10 text-accent hover:bg-accent/20 transition-colors"
+                      className="px-2 py-1 text-xs font-medium rounded bg-accent-action/10 text-accent-foreground hover:bg-accent-action/20 transition-colors"
                     >
                       Move to Tomorrow
                     </button>
@@ -196,7 +196,7 @@ export function DailyReviewModal({ open, onComplete, tasks, onUpdateTask }: Dail
               )}
             </div>
             <div
-              className={`text-center text-sm font-medium ${heavy ? "text-warning" : "text-accent"}`}
+              className={`text-center text-sm font-medium ${heavy ? "text-warning" : "text-accent-foreground"}`}
             >
               {heavy ? "Heavy day ahead — consider trimming" : "Looks manageable"}
             </div>
@@ -246,7 +246,7 @@ export function DailyReviewModal({ open, onComplete, tasks, onUpdateTask }: Dail
             <div
               key={i}
               className={`h-1.5 rounded-full transition-all ${
-                i === step ? "w-6 bg-accent" : "w-1.5 bg-surface-tertiary"
+                i === step ? "w-6 bg-accent-action" : "w-1.5 bg-surface-tertiary"
               }`}
             />
           ))}
@@ -254,8 +254,8 @@ export function DailyReviewModal({ open, onComplete, tasks, onUpdateTask }: Dail
 
         {/* Icon + title */}
         <div className="flex justify-center mb-3">
-          <div className="w-12 h-12 rounded-xl bg-accent/10 flex items-center justify-center">
-            <Icon size={24} className="text-accent" />
+          <div className="w-12 h-12 rounded-xl bg-accent-action/10 flex items-center justify-center">
+            <Icon size={24} className="text-accent-foreground" />
           </div>
         </div>
         <h2 className="text-lg font-semibold text-on-surface text-center mb-4">
@@ -289,7 +289,7 @@ export function DailyReviewModal({ open, onComplete, tasks, onUpdateTask }: Dail
           <button
             onClick={isLast ? onComplete : () => setStep((s) => s + 1)}
             disabled={pending}
-            className="px-5 py-2 text-sm font-medium bg-accent text-white rounded-lg hover:bg-accent/90 transition-colors"
+            className="px-5 py-2 text-sm font-medium bg-accent-action text-on-accent-action rounded-lg hover:bg-accent-action-hover transition-colors"
           >
             {isLast ? "End My Day" : "Next"}
           </button>

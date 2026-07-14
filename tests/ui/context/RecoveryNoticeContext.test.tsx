@@ -126,7 +126,15 @@ describe("recovery notice focus ownership", () => {
   });
 
   it("keeps a forced Settings write retry inside the Settings keyboard scope", async () => {
-    recoveryMocks.setAppSetting.mockRejectedValueOnce(new Error("settings write failed"));
+    let resolveRetry!: () => void;
+    recoveryMocks.setAppSetting
+      .mockRejectedValueOnce(new Error("settings write failed"))
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveRetry = resolve;
+          }),
+      );
     const user = userEvent.setup();
     render(<SettingsFailureHarness />);
     await waitFor(() => expect(recoveryMocks.getAllSettings).toHaveBeenCalled());
@@ -141,7 +149,14 @@ describe("recovery notice focus ownership", () => {
     await user.tab();
     expect(retry).toHaveFocus();
     await user.keyboard("{Enter}");
+    await waitFor(() => expect(retry).toBeDisabled());
+    expect(retry).toHaveFocus();
+    expect(screen.getByRole("status")).toHaveAttribute("aria-busy", "true");
+
+    await act(async () => resolveRetry());
     await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save density" })).toHaveFocus());
+    expect(document.body).not.toHaveFocus();
   });
 
   it("keeps lifecycle Retry and Dismiss keyboard-reachable inside another modal", async () => {
@@ -165,6 +180,24 @@ describe("recovery notice focus ownership", () => {
     expect(screen.getByRole("button", { name: "Retry save" })).toHaveFocus();
     await user.tab();
     expect(screen.getByRole("button", { name: "Dismiss" })).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "Retry save" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Open nested modal" })).toHaveFocus(),
+    );
+    expect(trap).toContainElement(document.activeElement as HTMLElement);
+    expect(document.body).not.toHaveFocus();
+
+    dispatchDurabilityFailure();
+    const dismiss = await screen.findByRole("button", { name: "Dismiss" });
+    await user.click(dismiss);
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Open nested modal" })).toHaveFocus(),
+    );
+    expect(trap).toContainElement(document.activeElement as HTMLElement);
+    expect(document.body).not.toHaveFocus();
   });
 
   it("moves one alert to the topmost nested modal and restores nested focus", async () => {
@@ -218,13 +251,14 @@ describe("recovery notice focus ownership", () => {
     expect(screen.getAllByRole("alert")).toHaveLength(1);
     await waitFor(() => expect(screen.getByRole("button", { name: "Delete" })).toHaveFocus());
 
-    screen.getByRole("button", { name: "Cancel" }).focus();
-    await user.tab();
-    expect(screen.getByRole("button", { name: "Delete" })).toHaveFocus();
     await user.tab();
     expect(screen.getByRole("button", { name: "Retry save" })).toHaveFocus();
     await user.tab();
     expect(screen.getByRole("button", { name: "Dismiss" })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Delete" })).toHaveFocus();
 
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(parentTrap).toContainElement(alert));
@@ -235,7 +269,9 @@ describe("recovery notice focus ownership", () => {
     render(
       <RecoveryNoticeProvider>
         <ApplicationLifecycleProvider>
-          <div>Application</div>
+          <main id="main-content" tabIndex={-1}>
+            Application
+          </main>
         </ApplicationLifecycleProvider>
       </RecoveryNoticeProvider>,
     );
@@ -244,5 +280,10 @@ describe("recovery notice focus ownership", () => {
     const alert = await screen.findByRole("alert");
     expect(alert.closest('[role="dialog"]')).toBeNull();
     expect(screen.getAllByRole("alert")).toHaveLength(1);
+
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    await waitFor(() => expect(document.getElementById("main-content")).toHaveFocus());
+    expect(document.body).not.toHaveFocus();
   });
 });

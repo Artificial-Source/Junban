@@ -97,7 +97,7 @@ export function FocusTimer({ block, onComplete, onStatusUpdate }: FocusTimerProp
   if (focusing) {
     return (
       <div className="flex items-center gap-2" data-testid="focus-active">
-        <div className="flex items-center gap-1.5 px-2 py-1 rounded-md bg-accent/10 text-accent text-xs font-medium animate-pulse">
+        <div className="flex items-center gap-1.5 px-2 py-1 rounded-md bg-accent-action/10 text-accent-foreground text-xs font-medium animate-pulse">
           <Clock size={12} />
           <span>{formatRemaining(remainingMinutes)} remaining</span>
         </div>
@@ -118,7 +118,7 @@ export function FocusTimer({ block, onComplete, onStatusUpdate }: FocusTimerProp
   return (
     <button
       onClick={handleStartFocus}
-      className="flex items-center gap-1 px-2 py-1 text-xs rounded-md bg-accent/10 text-accent hover:bg-accent/20 transition-colors"
+      className="flex items-center gap-1 px-2 py-1 text-xs rounded-md bg-accent-action/10 text-accent-foreground hover:bg-accent-action/20 transition-colors"
       data-testid="focus-start"
     >
       <Play size={12} />

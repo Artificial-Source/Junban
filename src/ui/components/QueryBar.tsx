@@ -143,7 +143,7 @@ export function QueryBar({ onQueryChange, placeholder, value, onValueChange }: Q
           }
           onKeyDown={handleKeyDown}
           placeholder={placeholder ?? 'Search or filter... (e.g., "due today p1 #urgent")'}
-          className="w-full pl-9 pr-8 py-1.5 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent transition-shadow"
+          className="w-full pl-9 pr-8 py-1.5 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-focus focus:border-transparent transition-shadow"
         />
         {inputValue && (
           <button

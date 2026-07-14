@@ -227,7 +227,7 @@ export function AppLayout({
     <div className="flex flex-col h-screen bg-surface text-on-surface pb-[--height-bottom-nav] md:pb-0">
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2 focus:bg-accent focus:text-white focus:rounded-lg focus:text-sm"
+        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2 focus:bg-accent-action focus:text-on-accent-action focus:rounded-lg focus:text-sm"
       >
         Skip to main content
       </a>
@@ -266,7 +266,7 @@ export function AppLayout({
           id="main-content"
           ref={mainRef}
           tabIndex={-1}
-          className="flex-1 overflow-auto p-3 md:p-6 flex flex-col focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset"
+          className="flex-1 overflow-auto p-3 md:p-6 flex flex-col focus:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-inset"
         >
           <div className="max-w-7xl w-full mx-auto flex-1 flex flex-col">
             {multiSelectedIds.size > 0 && (
@@ -294,7 +294,7 @@ export function AppLayout({
                   <button
                     type="button"
                     onClick={() => void onRetryTasks()}
-                    className="px-3 py-1.5 text-sm rounded-lg bg-accent text-white hover:bg-accent-hover transition-colors"
+                    className="px-3 py-1.5 text-sm rounded-lg bg-accent-action text-on-accent-action hover:bg-accent-action-hover transition-colors"
                   >
                     Retry
                   </button>

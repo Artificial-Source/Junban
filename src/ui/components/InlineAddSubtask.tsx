@@ -60,7 +60,7 @@ export function InlineAddSubtask({ parentId, depth, onAdd }: InlineAddSubtaskPro
           setTimeout(() => inputRef.current?.focus(), 0);
         }}
         style={indentPadding}
-        className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-on-surface-muted hover:text-accent transition-colors w-full text-left"
+        className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-on-surface-muted hover:text-accent-foreground-hover transition-colors w-full text-left"
       >
         <Plus size={12} />
         Add sub-task

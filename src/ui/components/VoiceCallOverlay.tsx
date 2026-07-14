@@ -18,9 +18,13 @@ const STATE_CONFIG: Record<
   VoiceCallOverlayProps["callState"],
   { label: string; color: string; ringColor: string }
 > = {
-  greeting: { label: "Starting...", color: "bg-accent", ringColor: "ring-accent/30" },
+  greeting: { label: "Starting...", color: "bg-accent-action", ringColor: "ring-accent-action/30" },
   listening: { label: "Listening...", color: "bg-success", ringColor: "ring-success/30" },
-  processing: { label: "Thinking...", color: "bg-accent", ringColor: "ring-accent/30" },
+  processing: {
+    label: "Thinking...",
+    color: "bg-accent-action",
+    ringColor: "ring-accent-action/30",
+  },
   speaking: { label: "Speaking...", color: "bg-info", ringColor: "ring-info/30" },
 };
 

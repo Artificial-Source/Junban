@@ -52,7 +52,7 @@ function OverdueTaskRow({
   return (
     <div
       className={`relative flex items-start gap-3 rounded-lg border-b border-border/30 px-3 py-3 transition-colors last:border-b-0 ${
-        selected ? "bg-accent/5 ring-1 ring-accent/50" : "hover:bg-surface-secondary"
+        selected ? "bg-accent-action/5 ring-1 ring-accent-action/50" : "hover:bg-surface-secondary"
       }`}
     >
       <button
@@ -63,13 +63,13 @@ function OverdueTaskRow({
         aria-busy={completionPending || undefined}
         aria-describedby={completionError ? errorId : undefined}
         aria-label={`Complete task: ${task.title}`}
-        className={`mt-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full border-2 ${getPriorityBorderClass(task.priority)} transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60`}
+        className={`mt-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full border-2 ${getPriorityBorderClass(task.priority)} transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60`}
       />
       <button
         type="button"
         onClick={() => onSelectTask(task.id)}
         aria-label={`Open task: ${task.title}`}
-        className="min-w-0 flex-1 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+        className="min-w-0 flex-1 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
       >
         <span className="block truncate text-sm text-on-surface">{task.title}</span>
         <span className="mt-0.5 flex items-center gap-1 text-xs font-medium text-error">
@@ -122,7 +122,7 @@ export function OverdueSection({
           onClick={() => setExpanded(!expanded)}
           aria-expanded={expanded}
           aria-controls="overdue-task-list"
-          className="flex min-h-6 items-center gap-1 rounded text-sm font-semibold text-error transition-colors hover:text-error/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+          className="flex min-h-6 items-center gap-1 rounded text-sm font-semibold text-error transition-colors hover:text-error/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         >
           {expanded ? (
             <ChevronDown size={16} aria-hidden="true" />
@@ -136,7 +136,7 @@ export function OverdueSection({
         <button
           type="button"
           onClick={() => void onReschedule()}
-          className="ml-auto min-h-6 rounded px-1 text-xs font-medium text-accent transition-colors hover:text-accent/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+          className="ml-auto min-h-6 rounded px-1 text-xs font-medium text-accent-foreground transition-colors hover:text-accent-foreground-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         >
           Reschedule
         </button>

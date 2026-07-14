@@ -394,7 +394,7 @@ export function TaskListEnhanced(props: TaskListProps) {
               </SortableContext>
               <DragOverlay>
                 {activeDragTask ? (
-                  <div className="opacity-80 shadow-lg rounded-lg rotate-1 bg-surface border border-accent/30">
+                  <div className="opacity-80 shadow-lg rounded-lg rotate-1 bg-surface border border-accent-action/30">
                     <TaskItem
                       task={activeDragTask}
                       onToggle={props.onToggle}

@@ -96,7 +96,7 @@ export function CollapsedNav({
                   aria-current={isActive ? "page" : undefined}
                   className={`group relative w-full flex items-center justify-center p-1.5 rounded-lg transition-colors ${
                     isActive
-                      ? "bg-accent/10 text-accent"
+                      ? "bg-accent-action/10 text-accent-foreground"
                       : "text-on-surface-secondary hover:bg-surface-tertiary hover:text-on-surface"
                   }`}
                 >

@@ -101,7 +101,7 @@ export function MemorySection() {
                     <button
                       type="button"
                       onClick={handleSaveEdit}
-                      className="px-2 py-1 text-xs bg-accent text-white rounded hover:bg-accent-hover"
+                      className="px-2 py-1 text-xs bg-accent-action text-on-accent-action rounded hover:bg-accent-action-hover"
                     >
                       Save
                     </button>

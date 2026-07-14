@@ -116,7 +116,7 @@ export function TaskDetailHeader({
         {/* Left: Project / parent breadcrumb */}
         {task.parentId ? (
           <button
-            className="text-xs text-on-surface-muted hover:text-accent flex items-center gap-1.5 transition-colors"
+            className="text-xs text-on-surface-muted hover:text-accent-foreground-hover flex items-center gap-1.5 transition-colors"
             onClick={() => onSelect?.(task.parentId!)}
           >
             <ArrowLeft size={12} />

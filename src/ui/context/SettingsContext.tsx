@@ -13,7 +13,7 @@ import { recordDiagnostic } from "../../utils/diagnostics.js";
 import { createLogger } from "../../utils/logger.js";
 import { sanitizeUrlsInTextForLogging } from "../../utils/url-sanitizer.js";
 import { normalizeReminderOffset, type ReminderOffsetSetting } from "../utils/local-wall-time.js";
-import { RecoveryNoticePortal } from "./RecoveryNoticeContext.js";
+import { focusAfterRecoveryNoticeRemoval, RecoveryNoticePortal } from "./RecoveryNoticeContext.js";
 
 const log = createLogger("settings");
 
@@ -172,6 +172,7 @@ export type SettingWriteOutcome<K extends keyof GeneralSettings = keyof GeneralS
 
 export type SettingWriteState =
   | { status: "pending"; value: GeneralSettings[keyof GeneralSettings] }
+  | { status: "retrying"; value: GeneralSettings[keyof GeneralSettings]; error: string }
   | { status: "error"; value: GeneralSettings[keyof GeneralSettings]; error: string };
 
 export interface SettingsContextValue {
@@ -293,6 +294,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const [loaded, setLoaded] = useState(false);
   const [hydrationStatus, setHydrationStatus] = useState<SettingsHydrationStatus>("loading");
   const [hydrationError, setHydrationError] = useState<string | null>(null);
+  const [hydrationRetryPending, setHydrationRetryPending] = useState(false);
   const [settingWriteStates, setSettingWriteStates] = useState<
     Partial<Record<keyof GeneralSettings, SettingWriteState>>
   >({});
@@ -318,11 +320,17 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   );
 
   const loadSettings = useCallback(
-    async (shouldApply: () => boolean = () => true): Promise<GeneralSettings> => {
+    async (
+      shouldApply: () => boolean = () => true,
+      recoveryRetry = false,
+    ): Promise<GeneralSettings> => {
       const hydrationSequence = ++loadSequence.current;
       if (shouldApply()) {
-        setHydrationStatus("loading");
-        setHydrationError(null);
+        if (recoveryRetry) setHydrationRetryPending(true);
+        else {
+          setHydrationStatus("loading");
+          setHydrationError(null);
+        }
       }
       try {
         let next: GeneralSettings;
@@ -377,6 +385,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
           setHydrationStatus("error");
         }
         throw err;
+      } finally {
+        if (recoveryRetry) setHydrationRetryPending(false);
       }
     },
     [],
@@ -395,12 +405,15 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     <K extends keyof GeneralSettings>(
       key: K,
       value: GeneralSettings[K],
+      retryError?: string,
     ): Promise<SettingWriteOutcome<K>> => {
       const writeSequence = ++localWriteSequence.current;
       latestKeyWriteSequence.current[key] = writeSequence;
       updateWriteStates((current) => ({
         ...current,
-        [key]: { status: "pending", value },
+        [key]: retryError
+          ? { status: "retrying", value, error: retryError }
+          : { status: "pending", value },
       }));
       setSettings((prev) => {
         const next = { ...prev, [key]: value };
@@ -462,7 +475,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     <K extends keyof GeneralSettings>(key: K): Promise<SettingWriteOutcome<K> | null> => {
       const failed = settingWriteStatesRef.current[key];
       if (!failed || failed.status !== "error") return Promise.resolve(null);
-      return updateSetting(key, failed.value as GeneralSettings[K]);
+      return updateSetting(key, failed.value as GeneralSettings[K], failed.error);
     },
     [updateSetting],
   );
@@ -497,18 +510,25 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       {hydrationStatus === "error" && (
         <RecoveryNoticePortal>
           <div
-            role="alert"
+            role={hydrationRetryPending ? "status" : "alert"}
+            aria-busy={hydrationRetryPending || undefined}
             className="pointer-events-auto flex items-start justify-between gap-4 rounded-xl border border-amber-400/60 bg-amber-950 px-4 py-3 text-sm text-amber-50 shadow-xl"
           >
             <span>
-              Junban could not load persisted settings. Defaults are shown, but reminder delivery is
-              paused to avoid using the wrong channels.
-              {hydrationError ? ` ${hydrationError}` : ""}
+              {hydrationRetryPending
+                ? "Retrying persisted settings."
+                : "Junban could not load persisted settings. Defaults are shown, but reminder delivery is paused to avoid using the wrong channels."}
+              {hydrationError && !hydrationRetryPending ? ` ${hydrationError}` : ""}
             </span>
             <button
               type="button"
-              className="shrink-0 rounded bg-white/10 px-2 py-1 font-medium hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2"
-              onClick={() => void loadSettings().catch(() => undefined)}
+              className="shrink-0 rounded bg-white/10 px-2 py-1 font-medium hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-wait disabled:opacity-60"
+              onClick={() => {
+                void loadSettings(() => true, true)
+                  .then(() => focusAfterRecoveryNoticeRemoval())
+                  .catch(() => undefined);
+              }}
+              disabled={hydrationRetryPending}
             >
               Retry settings
             </button>
@@ -524,6 +544,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
               <div
                 key={key}
                 role={state.status === "error" ? "alert" : "status"}
+                aria-busy={state.status === "retrying" || undefined}
                 className={`rounded-lg border px-3 py-2 text-sm shadow-lg ${
                   state.status === "error"
                     ? "border-error/40 bg-surface text-error"
@@ -532,15 +553,24 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
               >
                 <div className="flex items-center justify-between gap-3">
                   <span>
-                    {state.status === "pending" ? "Saving" : "Could not save"}{" "}
+                    {state.status === "pending"
+                      ? "Saving"
+                      : state.status === "retrying"
+                        ? "Retrying"
+                        : "Could not save"}{" "}
                     {String(key).replaceAll("_", " ")}.
                     {state.status === "error" ? ` ${state.error}` : ""}
                   </span>
-                  {state.status === "error" && (
+                  {(state.status === "error" || state.status === "retrying") && (
                     <button
                       type="button"
-                      className="shrink-0 rounded border border-current px-2 py-1 font-medium hover:bg-error/10"
-                      onClick={() => void retrySetting(key)}
+                      disabled={state.status === "retrying"}
+                      className="shrink-0 rounded border border-current px-2 py-1 font-medium hover:bg-error/10 disabled:cursor-wait disabled:opacity-60"
+                      onClick={() => {
+                        void retrySetting(key).then((outcome) => {
+                          if (outcome?.ok) focusAfterRecoveryNoticeRemoval();
+                        });
+                      }}
                     >
                       Retry
                     </button>

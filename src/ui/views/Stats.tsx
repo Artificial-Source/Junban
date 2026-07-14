@@ -139,7 +139,7 @@ export function Stats({ tasks }: StatsProps) {
     <div>
       {/* Header */}
       <div className="flex items-center gap-3 mb-4 md:mb-6">
-        <BarChart3 size={24} className="text-accent" />
+        <BarChart3 size={24} className="text-accent-foreground" />
         <h1 className="text-xl md:text-2xl font-bold text-on-surface">Productivity</h1>
       </div>
 
@@ -217,7 +217,7 @@ export function Stats({ tasks }: StatsProps) {
               {/* Bar */}
               <div className="w-full flex justify-center" style={{ height: 120 }}>
                 <div
-                  className="w-full max-w-[40px] rounded-t-md bg-accent transition-all duration-300"
+                  className="w-full max-w-[40px] rounded-t-md bg-accent-action transition-all duration-300"
                   style={{
                     height: day.count > 0 ? (day.count / maxCount) * 120 : 2,
                     opacity: day.count > 0 ? 1 : 0.2,
@@ -228,7 +228,9 @@ export function Stats({ tasks }: StatsProps) {
               {/* Day label */}
               <span
                 className={`text-xs ${
-                  day.key === today ? "text-accent font-semibold" : "text-on-surface-muted"
+                  day.key === today
+                    ? "text-accent-foreground font-semibold"
+                    : "text-on-surface-muted"
                 }`}
               >
                 {day.label}

@@ -52,7 +52,7 @@ export function StorePluginCard({
             onActivate();
           }}
           disabled={activating}
-          className="text-xs px-2.5 py-1 rounded-md bg-accent text-white hover:bg-accent-hover disabled:opacity-50 flex items-center gap-1 transition-colors"
+          className="text-xs px-2.5 py-1 rounded-md bg-accent-action text-on-accent-action hover:bg-accent-action-hover disabled:opacity-50 flex items-center gap-1 transition-colors"
         >
           {activating ? (
             <>
@@ -98,7 +98,7 @@ export function StorePluginCard({
           onInstall();
         }}
         disabled={installing || !storePlugin.downloadUrl || !storePlugin.sha256}
-        className="text-xs px-2.5 py-1 rounded-md bg-accent text-white hover:bg-accent-hover disabled:opacity-50 flex items-center gap-1 transition-colors"
+        className="text-xs px-2.5 py-1 rounded-md bg-accent-action text-on-accent-action hover:bg-accent-action-hover disabled:opacity-50 flex items-center gap-1 transition-colors"
       >
         {installing ? (
           <>
@@ -126,7 +126,7 @@ export function StorePluginCard({
             <div className="flex items-center gap-2 flex-wrap">
               <h3 className="font-semibold text-sm text-on-surface truncate">{storePlugin.name}</h3>
               {isBuiltin && (
-                <span className="text-xs px-1.5 py-0.5 rounded bg-accent/10 text-accent shrink-0">
+                <span className="text-xs px-1.5 py-0.5 rounded bg-accent-action/10 text-accent-foreground shrink-0">
                   Built-in
                 </span>
               )}
@@ -203,7 +203,7 @@ export function StorePluginCard({
                 href={storePlugin.repository}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-xs text-accent hover:text-accent-hover mt-3"
+                className="inline-flex items-center gap-1 text-xs text-accent-foreground hover:text-accent-foreground-hover mt-3"
               >
                 <ExternalLink size={10} />
                 View Repository

@@ -178,7 +178,7 @@
 - **Key Exports:** `SettingRow`, `SettingSelect`, `Toggle`, `SegmentedControl`, `ColorSwatchPicker`
 - **Key Dependencies:** React `useId`/context and `lucide-react` for the selected-color mark.
 - **Used By:** Essentials, Appearance, Advanced, AI, Data, and Extensions settings; `SegmentedControl` is also reused by Calendar.
-- **Notes:** `SettingRow` associates visible labels/descriptions with its native control and supports group labels. `Toggle` requires a label and renders a native checkbox with checked/disabled state. `SegmentedControl` and `ColorSwatchPicker` render native radio groups, preserving arrow-key behavior and selected state. `SettingSelect` uses a native labeled select. Dependent controls must pass `disabled`; visual opacity or `pointer-events` is not a substitute.
+- **Notes:** `SettingRow` associates visible labels/descriptions with its native control and supports group labels. `Toggle` requires a label and renders a native checkbox with checked/disabled state. `SegmentedControl` and `ColorSwatchPicker` render native radio groups, preserving arrow-key behavior and selected state. Accent swatches isolate the arbitrary raw hex on an `aria-hidden` decorative child; selection and focus use semantic surface/focus roles. `SettingSelect` uses a native labeled select. Dependent controls must pass `disabled`; visual opacity or `pointer-events` is not a substitute.
 
 Extension cards and `plugin-browser/PluginSettingsPanel.tsx` use the same contract at the plugin boundary: built-in and plugin-defined boolean settings are native named checkboxes, plugin fields have `label`/`for` associations, and disclosure controls expose `aria-expanded`, `aria-controls`, and actual disabled state in restricted mode.
 
@@ -209,7 +209,7 @@ Extension cards and `plugin-browser/PluginSettingsPanel.tsx` use the same contra
   - `selectedFilterId?: string | null`
 - **Key Dependencies:** `lucide-react`, `core/types.js`, `api/index.js` (PanelInfo, ViewInfo), `ProjectIcon.tsx`, `PluginIcon.tsx`
 - **Used By:** `App.tsx`
-- **Notes:** The core sidebar stays intentionally lean by default: built-in nav items cover Inbox, Today, Upcoming, and Filters & Labels. Advanced built-in experiences appear only when their built-in plugin is enabled. Plugin views are grouped by navigation, tools, and workspace slots. Sortable item/section containers are presentation-only and never receive drag attributes or a tab stop; lazy DnD attaches pointer and keyboard activation to named 24px `Reorder …` buttons through `setActivatorNodeRef`. Section expand/collapse remains a separate action, and New project is a named 24px button. The expanded sidebar itself scrolls when height is constrained, keeping Workspace and Settings reachable. Collapsed mode shows icons with keyboard/hover tooltips. Badge counts and project progress remain available.
+- **Notes:** The core sidebar stays intentionally lean by default: built-in nav items cover Inbox, Today, Upcoming, and Filters & Labels. Advanced built-in experiences appear only when their built-in plugin is enabled. Plugin views are grouped by navigation, tools, and workspace slots. Sortable item/section containers are presentation-only and never receive drag attributes or a tab stop; lazy DnD attaches pointer and keyboard activation to named 24px `Reorder …` buttons through `setActivatorNodeRef`. Every section toggle exposes `aria-expanded` and a stable `aria-controls` region; project-parent toggles have project-specific expand/collapse names and control stable child-list regions. Collapsed content is removed from the DOM, and therefore from AT/tab traversal. New project remains a named 24px button. The expanded sidebar itself scrolls when height is constrained, keeping Workspace and Settings reachable. Collapsed mode shows icons with keyboard/hover tooltips. Badge counts and project progress remain available.
 
 ---
 
@@ -879,10 +879,10 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
   - `tasks: Task[]`
   - `onComplete: (id) => Promise<TaskMutationOutcome<Task>>`
   - `onClose: () => void`
-  - `onSkip?: () => void`
+  - `onPendingChange?: (pending: boolean) => void`
 - **Key Dependencies:** `lucide-react`, `core/types.js`
 - **Used By:** `App.tsx`
-- **Notes:** Keyboard shortcuts: Space to complete, N for next, P for previous, Escape to exit. Completion is awaited and duplicate activation disabled; rejection keeps the same task/current index, restores Complete focus, and announces the error. The priority label uses semantic text/boundary colors with only its `aria-hidden` dot retaining the raw priority color, and Complete uses the contrast-safe filled-action token pair across Light, Dark, Nord, and every selectable accent.
+- **Notes:** Keyboard shortcuts: Space to complete, N for next, P for previous, Escape to exit. Completion is awaited; while unresolved, Complete, Previous, Skip, Escape/Exit, route navigation, and parent unmount are guarded, the dialog/control expose `aria-busy`, and a live save-status message explains the lock. Rejection keeps the same task/current index, restores Complete focus, and remains retryable. A committed-persistence-pending outcome advances once as applied rather than repeating the domain mutation. The priority label uses semantic text/boundary colors with only its `aria-hidden` dot retaining the raw priority color, and Complete uses the contrast-safe filled-action token pair across every theme/accent.
 
 ---
 
@@ -938,11 +938,12 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
   - `actionLabel?: string`
   - `onAction?: () => void | Promise<void>`
   - `onDismiss: (id: string) => void` -- removes this toast only
+  - `onActionPendingChange?: (id: string, pending: boolean) => void` -- lets the queue guard external removal
   - `duration?: number` -- milliseconds for non-actionable feedback (default 5000)
   - `returnFocusTarget?: HTMLElement | null` -- queue-time focus fallback
 - **Key Dependencies:** `RecoveryNoticeContext.tsx` focus-owned portal
 - **Used By:** `App.tsx` (via UndoContext)
-- **Notes:** Uses `role="alert"` with assertive, atomic live-region semantics and exposes a labeled dismiss control. The same stable toast node is portaled into the exact topmost active `data-focus-trap-active` scope, including Settings and nested dialogs, then falls back globally under `body`; this keeps Undo/Redo/View in the active tab loop without changing queue identity or action semantics. Non-actionable feedback may auto-dismiss; actionable toasts remain until the user acts or dismisses them. While an async action is pending, repeat activation is guarded and its button is disabled. Fulfillment dismisses only that stable toast ID. Rejection is caught inside the component, leaves the exact action visible and enabled, shows a bounded error, and restores action focus for retry—there is no rejected event-handler promise. Keyboard focus returns to the prior connected element unless the action focused a new destination. Toast text, actions, and action boundaries use the inverse semantic surface pair rather than a raw accent foreground. `UndoContext` preserves reminder FIFO order and binds Redo to the exact stack token; rejected redo keeps both the action toast and redo entry. Reminder **View** resolves the current route when clicked, navigates between full task routes, and otherwise opens task detail; delivery acknowledgement occurs when this toast is enqueued, never when **View** is later activated.
+- **Notes:** Uses `role="alert"` with assertive, atomic live-region semantics and exposes a labeled dismiss control. The same stable toast node is portaled into the exact topmost active `data-focus-trap-active` scope, including Settings and nested dialogs, then falls back globally under `body`; this keeps Undo/Redo/View in the active tab loop without changing queue identity or action semantics. Non-actionable feedback may auto-dismiss; actionable toasts remain until the user acts or dismisses them. While an async action is pending, both Action and Dismiss are disabled, repeat activation and queue-side removal are guarded, and `aria-busy` remains exposed. Fulfillment dismisses only that stable toast ID. Rejection or ambiguous failure leaves the exact action visible/enabled with a bounded error and focused retry. After dismiss/success, focus stays on a stable control in the current topmost trap; only when no trap exists may the connected queue-time origin be restored, with a global app fallback preventing `body` focus. Toast text/actions use the inverse surface pair. `UndoContext` preserves FIFO order and binds Redo to the exact stack token; rejected redo keeps both the action toast and redo entry.
 
 ---
 

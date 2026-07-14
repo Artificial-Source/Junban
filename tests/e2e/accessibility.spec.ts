@@ -38,6 +38,10 @@ function contrastRatio(foreground: Rgb, background: Rgb): number {
 }
 
 const SELECTABLE_ACCENTS = Array.from(new Set([...DEFAULT_PROJECT_COLORS, ...ACCENT_COLORS]));
+const ARBITRARY_VALID_ACCENTS = ["#ffffff", "#000000", "#123456"];
+const ACCENT_MATRIX_COLORS = Array.from(
+  new Set([...SELECTABLE_ACCENTS, ...ARBITRARY_VALID_ACCENTS]),
+);
 
 async function waitForOpaqueTaskAncestors(page: Page, title: string): Promise<void> {
   await page.waitForFunction((taskTitle) => {
@@ -507,6 +511,9 @@ test.describe("critical workflow accessibility", () => {
               priority: colorsFor(priority),
               complete: colorsFor(complete),
               action: colorForToken("--color-accent-action"),
+              actionHover: colorForToken("--color-accent-action-hover"),
+              foregroundHover: colorForToken("--color-accent-foreground-hover"),
+              focus: colorForToken("--color-focus"),
               surface: colorForToken("--color-surface"),
               toastBackground: colorsFor(toastElement).background,
               toastAction: colorsFor(toastAction),
@@ -517,10 +524,10 @@ test.describe("critical workflow accessibility", () => {
         probe.remove();
         return rows;
       },
-      { accents: SELECTABLE_ACCENTS },
+      { accents: ACCENT_MATRIX_COLORS },
     );
 
-    expect(matrix).toHaveLength(3 * SELECTABLE_ACCENTS.length);
+    expect(matrix).toHaveLength(3 * ACCENT_MATRIX_COLORS.length);
     for (const row of matrix) {
       for (const token of [...row.previews, row.priority]) {
         expect(
@@ -541,8 +548,24 @@ test.describe("critical workflow accessibility", () => {
         `${row.theme}/${row.accent}: Focus complete text contrast`,
       ).toBeGreaterThanOrEqual(4.5);
       expect(
+        contrastRatio(row.complete.foreground, row.actionHover),
+        `${row.theme}/${row.accent}: filled-button hover text contrast`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(row.foregroundHover, row.surface),
+        `${row.theme}/${row.accent}: link hover text contrast`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
         contrastRatio(row.complete.background, row.surface),
         `${row.theme}/${row.accent}: Focus complete boundary contrast`,
+      ).toBeGreaterThanOrEqual(3);
+      expect(
+        contrastRatio(row.actionHover, row.surface),
+        `${row.theme}/${row.accent}: filled-button hover boundary contrast`,
+      ).toBeGreaterThanOrEqual(3);
+      expect(
+        contrastRatio(row.focus, row.surface),
+        `${row.theme}/${row.accent}: focus indicator contrast`,
       ).toBeGreaterThanOrEqual(3);
       expect(
         contrastRatio(row.toastAction.foreground, row.toastBackground),
@@ -594,6 +617,29 @@ test.describe("critical workflow accessibility", () => {
           const resolved = getComputedStyle(probe).color;
           return resolveColor(resolved);
         };
+        const colorsFor = (element: HTMLElement, base?: string) => {
+          const styles = getComputedStyle(element);
+          let background: [number, number, number];
+          if (base) {
+            context.clearRect(0, 0, 1, 1);
+            context.fillStyle = base;
+            context.fillRect(0, 0, 1, 1);
+            context.fillStyle = styles.backgroundColor;
+            context.fillRect(0, 0, 1, 1);
+            const [red, green, blue] = context.getImageData(0, 0, 1, 1).data;
+            background = [red, green, blue];
+          } else {
+            background = resolveColor(styles.backgroundColor);
+          }
+          return {
+            foreground: resolveColor(styles.color),
+            background,
+          };
+        };
+        const resolvedToken = (token: string): string => {
+          probe.style.color = `var(${token})`;
+          return getComputedStyle(probe).color;
+        };
 
         const taskOpen = document.querySelector<HTMLElement>(
           '[aria-label="Task: Contrast matrix task"]',
@@ -608,8 +654,26 @@ test.describe("critical workflow accessibility", () => {
         const priorityDecoration = completion?.querySelector<HTMLElement>(
           'span[aria-hidden="true"]',
         );
-        if (!taskOpen || !completion || !tag || !tagDecoration || !priorityDecoration) {
-          throw new Error("Seeded tagged P2 task probes were not rendered");
+        const fixture = document.createElement("div");
+        fixture.style.cssText = "position:fixed;left:-10000px;top:0";
+        const activeSelection = document.createElement("button");
+        activeSelection.type = "button";
+        activeSelection.setAttribute("aria-pressed", "true");
+        activeSelection.className =
+          "bg-accent-action/10 text-accent-foreground border border-accent-action";
+        activeSelection.textContent = "Selected accent fixture";
+        const accentLink = document.createElement("a");
+        accentLink.href = "#main-content";
+        accentLink.className =
+          "text-accent-foreground hover:text-accent-foreground-hover focus-visible:ring-2 focus-visible:ring-focus";
+        accentLink.textContent = "Accent link fixture";
+        fixture.append(activeSelection, accentLink);
+        document.body.append(fixture);
+        const addTask = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
+          (button) => button.textContent?.trim() === "Add task",
+        );
+        if (!taskOpen || !completion || !tag || !tagDecoration || !priorityDecoration || !addTask) {
+          throw new Error("Seeded task and representative accent probes were not rendered");
         }
 
         const rows: Array<{
@@ -619,6 +683,7 @@ test.describe("critical workflow accessibility", () => {
           action: [number, number, number];
           foreground: [number, number, number];
           onAction: [number, number, number];
+          focus: [number, number, number];
           surfaces: Array<[number, number, number]>;
           tagDecoration: [number, number, number];
           tagForeground: [number, number, number];
@@ -626,6 +691,9 @@ test.describe("critical workflow accessibility", () => {
           tagBoundary: [number, number, number];
           completionBoundary: [number, number, number];
           priorityDecoration: [number, number, number];
+          selection: { foreground: [number, number, number]; background: [number, number, number] };
+          link: { foreground: [number, number, number]; background: [number, number, number] };
+          addTask: { foreground: [number, number, number]; background: [number, number, number] };
         }> = [];
         const root = document.documentElement;
 
@@ -643,6 +711,7 @@ test.describe("critical workflow accessibility", () => {
               action: colorForToken("--color-accent-action"),
               foreground: colorForToken("--color-accent-foreground"),
               onAction: colorForToken("--color-on-accent-action"),
+              focus: colorForToken("--color-focus"),
               surfaces: [
                 colorForToken("--color-surface"),
                 colorForToken("--color-surface-secondary"),
@@ -656,17 +725,21 @@ test.describe("critical workflow accessibility", () => {
               priorityDecoration: resolveColor(
                 getComputedStyle(priorityDecoration).backgroundColor,
               ),
+              selection: colorsFor(activeSelection, resolvedToken("--color-surface")),
+              link: colorsFor(accentLink),
+              addTask: colorsFor(addTask),
             });
           }
         }
 
         probe.remove();
+        fixture.remove();
         return rows;
       },
-      { accents: SELECTABLE_ACCENTS },
+      { accents: ACCENT_MATRIX_COLORS },
     );
 
-    expect(matrix).toHaveLength(3 * SELECTABLE_ACCENTS.length);
+    expect(matrix).toHaveLength(3 * ACCENT_MATRIX_COLORS.length);
     for (const row of matrix) {
       expect(row.decorative, `${row.theme}/${row.accent}: selected accent remains intact`).toEqual(
         hexToRgb(row.accent),
@@ -680,11 +753,31 @@ test.describe("critical workflow accessibility", () => {
           contrastRatio(row.action, surface),
           `${row.theme}/${row.accent}: action boundary contrast`,
         ).toBeGreaterThanOrEqual(3);
+        expect(
+          contrastRatio(row.focus, surface),
+          `${row.theme}/${row.accent}: focus indicator contrast`,
+        ).toBeGreaterThanOrEqual(3);
       }
       expect(
         contrastRatio(row.onAction, row.action),
         `${row.theme}/${row.accent}: on-action text contrast`,
       ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(row.selection.foreground, row.selection.background),
+        `${row.theme}/${row.accent}: active selection text contrast`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(row.link.foreground, row.surfaces[0]),
+        `${row.theme}/${row.accent}: representative link text contrast`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(row.addTask.foreground, row.addTask.background),
+        `${row.theme}/${row.accent}: representative action text contrast`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(row.addTask.background, row.surfaces[0]),
+        `${row.theme}/${row.accent}: representative action boundary contrast`,
+      ).toBeGreaterThanOrEqual(3);
       expect(
         contrastRatio(row.tagForeground, row.tagBackground),
         `${row.theme}/${row.accent}: tag text contrast`,
@@ -700,6 +793,111 @@ test.describe("critical workflow accessibility", () => {
       expect(row.tagDecoration).toEqual(hexToRgb("#ffff00"));
       expect(row.priorityDecoration).not.toEqual(row.completionBoundary);
     }
+  });
+
+  test("arbitrary persisted accent keeps semantic actions independent from the raw color", async ({
+    page,
+  }) => {
+    const customAccent = "#123456";
+    await setAppSettingViaApi(page, "accent_color", customAccent);
+    await page.reload();
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          document.documentElement.style.getPropertyValue("--color-accent").trim().toLowerCase(),
+        ),
+      )
+      .toBe(customAccent);
+
+    const colors = await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 1;
+      canvas.height = 1;
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+      if (!context) throw new Error("Canvas 2D context unavailable");
+      const probe = document.createElement("span");
+      document.body.append(probe);
+      const resolve = (value: string): Rgb => {
+        context.fillStyle = value;
+        context.fillRect(0, 0, 1, 1);
+        const [red, green, blue] = context.getImageData(0, 0, 1, 1).data;
+        return [red, green, blue];
+      };
+      const token = (name: string) => {
+        probe.style.color = `var(${name})`;
+        return resolve(getComputedStyle(probe).color);
+      };
+      const result = {
+        persisted: document.documentElement.style.getPropertyValue("--color-accent").trim(),
+        raw: token("--color-accent"),
+        action: token("--color-accent-action"),
+        onAction: token("--color-on-accent-action"),
+        foreground: token("--color-accent-foreground"),
+        focus: token("--color-focus"),
+        surface: token("--color-surface"),
+      };
+      probe.remove();
+      return result;
+    });
+
+    expect(colors.persisted.toLowerCase()).toBe(customAccent);
+    expect(colors.raw).toEqual(hexToRgb(customAccent));
+    expect(contrastRatio(colors.onAction, colors.action)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(colors.foreground, colors.surface)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(colors.action, colors.surface)).toBeGreaterThanOrEqual(3);
+    expect(contrastRatio(colors.focus, colors.surface)).toBeGreaterThanOrEqual(3);
+  });
+
+  test("forced-colors mode preserves semantic actions, selection, and focus", async ({
+    page,
+  }, testInfo) => {
+    await page.emulateMedia({ forcedColors: "active", colorScheme: "dark" });
+    await page.reload();
+
+    const addTask = page.getByRole("button", { name: "Add task" });
+    await expect(addTask).toBeVisible();
+    await addTask.focus();
+    await expect(addTask).toBeFocused();
+
+    const metrics = await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 1;
+      canvas.height = 1;
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+      if (!context) throw new Error("Canvas 2D context unavailable");
+      const probe = document.createElement("span");
+      probe.style.forcedColorAdjust = "none";
+      document.body.append(probe);
+      const resolve = (value: string): Rgb => {
+        context.fillStyle = value;
+        context.fillRect(0, 0, 1, 1);
+        const [red, green, blue] = context.getImageData(0, 0, 1, 1).data;
+        return [red, green, blue];
+      };
+      const token = (name: string) => {
+        probe.style.color = `var(${name})`;
+        return resolve(getComputedStyle(probe).color);
+      };
+      const result = {
+        action: token("--color-accent-action"),
+        onAction: token("--color-on-accent-action"),
+        foreground: token("--color-accent-foreground"),
+        focus: token("--color-focus"),
+        surface: token("--color-surface"),
+      };
+      probe.remove();
+      return result;
+    });
+
+    expect(contrastRatio(metrics.onAction, metrics.action)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(metrics.foreground, metrics.surface)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(metrics.action, metrics.surface)).toBeGreaterThanOrEqual(3);
+    expect(contrastRatio(metrics.focus, metrics.surface)).toBeGreaterThanOrEqual(3);
+    await expectNoUnexpectedAxeViolations(page, testInfo, {
+      name: "forced-colors-shell",
+      include: "body",
+      knownFindings: [],
+    });
   });
 
   test("OS and app reduced-motion preferences stop infinite motion globally", async ({ page }) => {

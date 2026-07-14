@@ -181,7 +181,7 @@ function VoiceTabContent() {
               type="checkbox"
               checked={settings.ttsEnabled}
               onChange={(e) => updateSettings({ ttsEnabled: e.target.checked })}
-              className="accent-accent"
+              className="accent-accent-action"
             />
             Read AI responses aloud
           </label>
@@ -201,7 +201,7 @@ function VoiceTabContent() {
                     value={mode}
                     checked={settings.voiceMode === mode}
                     onChange={() => updateSettings({ voiceMode: mode })}
-                    className="accent-accent"
+                    className="accent-accent-action"
                   />
                   {mode === "off"
                     ? "Off"
@@ -225,7 +225,7 @@ function VoiceTabContent() {
               type="checkbox"
               checked={settings.autoSend}
               onChange={(e) => updateSettings({ autoSend: e.target.checked })}
-              className="accent-accent"
+              className="accent-accent-action"
             />
             Auto-send transcribed text to AI
           </label>
@@ -235,7 +235,7 @@ function VoiceTabContent() {
               type="checkbox"
               checked={settings.smartEndpoint}
               onChange={(e) => updateSettings({ smartEndpoint: e.target.checked })}
-              className="accent-accent"
+              className="accent-accent-action"
             />
             Smart endpoint detection
           </label>
@@ -255,7 +255,7 @@ function VoiceTabContent() {
                 step={100}
                 value={settings.gracePeriodMs}
                 onChange={(e) => updateSettings({ gracePeriodMs: Number(e.target.value) })}
-                className="w-full accent-accent"
+                className="w-full accent-accent-action"
               />
               <div className="flex justify-between text-[10px] text-on-surface-muted">
                 <span>0.5s</span>

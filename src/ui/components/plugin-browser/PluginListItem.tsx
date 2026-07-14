@@ -19,7 +19,7 @@ export function PluginListItem({
       onClick={onClick}
       className={`w-full text-left px-3 py-2.5 border-b border-border/50 transition-colors ${
         selected
-          ? "bg-accent/10 border-l-2 border-l-accent"
+          ? "bg-accent-action/10 border-l-2 border-l-accent-action"
           : "hover:bg-surface-secondary border-l-2 border-l-transparent"
       }`}
     >
@@ -29,7 +29,7 @@ export function PluginListItem({
           <div className="flex items-center gap-1.5">
             <span className="text-sm font-medium text-on-surface truncate">{plugin.name}</span>
             {plugin.installed && (
-              <span className="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-accent/10 text-accent font-medium">
+              <span className="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-accent-action/10 text-accent-foreground font-medium">
                 {plugin.enabled ? "Enabled" : "Installed"}
               </span>
             )}

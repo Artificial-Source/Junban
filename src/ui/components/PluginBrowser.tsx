@@ -341,7 +341,7 @@ export function PluginBrowser({ open, onClose }: PluginBrowserProps) {
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search plugins..."
-                  className="w-full pl-8 pr-3 py-1.5 text-sm border border-border rounded-md bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-accent"
+                  className="w-full pl-8 pr-3 py-1.5 text-sm border border-border rounded-md bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-focus"
                 />
               </div>
             </div>
@@ -354,7 +354,7 @@ export function PluginBrowser({ open, onClose }: PluginBrowserProps) {
                   onClick={() => setFilterTab(tab.key)}
                   className={`px-2.5 py-1 text-xs rounded-md transition-colors ${
                     filterTab === tab.key
-                      ? "bg-accent text-white"
+                      ? "bg-accent-action text-on-accent-action"
                       : "text-on-surface-muted hover:text-on-surface hover:bg-surface-secondary"
                   }`}
                 >

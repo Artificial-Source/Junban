@@ -15,6 +15,7 @@
   --color-accent-action-hover: oklch(from var(--color-accent) 0.39 0.14 h);
   --color-accent-foreground: oklch(from var(--color-accent) 0.42 0.14 h);
   --color-accent-foreground-hover: oklch(from var(--color-accent) 0.36 0.14 h);
+  --color-focus: oklch(from var(--color-accent) 0.42 0.14 h);
   --color-on-accent: #ffffff;
   --color-on-accent-action: #ffffff;
   --color-success: #28a745;

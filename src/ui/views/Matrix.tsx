@@ -52,8 +52,8 @@ const QUADRANTS: QuadrantConfig[] = [
     id: "q2",
     title: "Schedule",
     subtitle: "Important",
-    bgClass: "bg-accent/5",
-    borderClass: "border-accent/20",
+    bgClass: "bg-accent-action/5",
+    borderClass: "border-accent-action/20",
   },
   {
     id: "q3",
@@ -115,7 +115,7 @@ function DraggableTaskCard({
       aria-busy={completionPending || undefined}
       className={`group relative flex min-h-[44px] items-center gap-2 rounded-md border border-border bg-surface px-2.5 py-2.5 text-sm transition-all md:min-h-0 md:py-1.5 ${
         isDragging ? "opacity-30" : ""
-      } ${isSelected ? "ring-1 ring-accent bg-accent/5" : "hover:shadow-sm"}`}
+      } ${isSelected ? "ring-1 ring-accent-action bg-accent-action/5" : "hover:shadow-sm"}`}
     >
       <button
         type="button"
@@ -124,7 +124,7 @@ function DraggableTaskCard({
         ref={setActivatorNodeRef}
         id={`matrix-drag-${task.id}`}
         aria-label={`Move task ${task.title}`}
-        className="flex h-6 w-6 flex-shrink-0 cursor-grab items-center justify-center rounded text-on-surface-muted opacity-0 transition-opacity hover:text-on-surface-secondary group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+        className="flex h-6 w-6 flex-shrink-0 cursor-grab items-center justify-center rounded text-on-surface-muted opacity-0 transition-opacity hover:text-on-surface-secondary group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
       >
         <GripVertical size={14} aria-hidden="true" />
       </button>
@@ -136,13 +136,13 @@ function DraggableTaskCard({
         aria-busy={completionPending || undefined}
         aria-describedby={completionError ? completionErrorId : undefined}
         aria-label={`Complete task: ${task.title}`}
-        className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full border-2 border-accent-action transition-colors hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
+        className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full border-2 border-accent-action transition-colors hover:bg-accent-action/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
       />
       <button
         type="button"
         onClick={() => onSelect(task.id)}
         aria-label={`Open task: ${task.title}`}
-        className="min-h-6 min-w-0 flex-1 truncate rounded text-left text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+        className="min-h-6 min-w-0 flex-1 truncate rounded text-left text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
       >
         {task.title}
       </button>
@@ -180,7 +180,7 @@ function DroppableQuadrant({
       ref={setNodeRef}
       aria-labelledby={`matrix-${config.id}-heading`}
       className={`flex min-h-[150px] flex-col rounded-lg border p-2 transition-colors md:min-h-[200px] md:p-3 ${config.bgClass} ${config.borderClass} ${
-        isOver ? "ring-2 ring-accent" : ""
+        isOver ? "ring-2 ring-accent-action" : ""
       }`}
     >
       <div className="mb-2">
@@ -336,7 +336,7 @@ export function Matrix({
         </div>
         <DragOverlay>
           {draggedTask ? (
-            <div className="rounded-md border border-accent bg-surface px-2.5 py-1.5 text-sm text-on-surface shadow-lg">
+            <div className="rounded-md border border-accent-action bg-surface px-2.5 py-1.5 text-sm text-on-surface shadow-lg">
               {draggedTask.title}
             </div>
           ) : null}

@@ -172,7 +172,7 @@ export function DailyPlanningModal({
                     <button
                       onClick={() => void handleReschedule(task.id)}
                       disabled={pending}
-                      className="px-2 py-1 text-xs font-medium rounded bg-accent/10 text-accent hover:bg-accent/20 transition-colors"
+                      className="px-2 py-1 text-xs font-medium rounded bg-accent-action/10 text-accent-foreground hover:bg-accent-action/20 transition-colors"
                     >
                       Reschedule to today
                     </button>
@@ -212,7 +212,7 @@ export function DailyPlanningModal({
                       type="checkbox"
                       checked={!excluded}
                       onChange={() => handleToggleExclude(task.id)}
-                      className="rounded border-border text-accent focus:ring-accent"
+                      className="rounded border-border text-accent-foreground focus:ring-focus"
                     />
                     <span className="text-sm text-on-surface flex-1 truncate">{task.title}</span>
                   </label>
@@ -228,13 +228,15 @@ export function DailyPlanningModal({
           <div className="space-y-4">
             <div className="flex items-center justify-between text-sm">
               <span className="text-on-surface-muted">Total planned</span>
-              <span className={over ? "text-error font-medium" : "text-accent font-medium"}>
+              <span
+                className={over ? "text-error font-medium" : "text-accent-foreground font-medium"}
+              >
                 {formatDuration(totalPlanned)} / {formatDuration(capacityMinutes)}
               </span>
             </div>
             <div className="h-2 rounded-full bg-surface-tertiary overflow-hidden">
               <div
-                className={`h-full rounded-full transition-all ${over ? "bg-error" : "bg-accent"}`}
+                className={`h-full rounded-full transition-all ${over ? "bg-error" : "bg-accent-action"}`}
                 style={{ width: `${Math.min((totalPlanned / capacityMinutes) * 100, 100)}%` }}
               />
             </div>
@@ -257,7 +259,7 @@ export function DailyPlanningModal({
                           Math.max(0, parseInt(e.target.value, 10) || 0),
                         )
                       }
-                      className="w-16 text-xs text-center rounded border border-border bg-surface px-1 py-1 focus:outline-none focus:ring-1 focus:ring-accent"
+                      className="w-16 text-xs text-center rounded border border-border bg-surface px-1 py-1 focus:outline-none focus:ring-1 focus:ring-focus"
                     />
                     <span className="text-xs text-on-surface-muted">min</span>
                   </div>
@@ -297,7 +299,7 @@ export function DailyPlanningModal({
             <div
               key={i}
               className={`h-1.5 rounded-full transition-all ${
-                i === step ? "w-6 bg-accent" : "w-1.5 bg-surface-tertiary"
+                i === step ? "w-6 bg-accent-action" : "w-1.5 bg-surface-tertiary"
               }`}
             />
           ))}
@@ -305,8 +307,8 @@ export function DailyPlanningModal({
 
         {/* Icon + title */}
         <div className="flex justify-center mb-3">
-          <div className="w-12 h-12 rounded-xl bg-accent/10 flex items-center justify-center">
-            <Icon size={24} className="text-accent" />
+          <div className="w-12 h-12 rounded-xl bg-accent-action/10 flex items-center justify-center">
+            <Icon size={24} className="text-accent-foreground" />
           </div>
         </div>
         <h2 className="text-lg font-semibold text-on-surface text-center mb-4">
@@ -340,7 +342,7 @@ export function DailyPlanningModal({
           <button
             onClick={isLast ? () => void handleFinish() : () => setStep((s) => s + 1)}
             disabled={pending}
-            className="px-5 py-2.5 text-sm font-medium bg-accent text-white rounded-lg hover:bg-accent/90 transition-colors min-h-[44px]"
+            className="px-5 py-2.5 text-sm font-medium bg-accent-action text-on-accent-action rounded-lg hover:bg-accent-action-hover transition-colors min-h-[44px]"
           >
             {isLast ? "Start My Day" : "Next"}
           </button>

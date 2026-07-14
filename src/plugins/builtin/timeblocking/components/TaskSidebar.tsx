@@ -58,7 +58,7 @@ function DraggableTask({
       ref={setNodeRef}
       style={style}
       className={`p-2 rounded-md border border-border bg-surface cursor-grab select-none transition-all duration-150 ${
-        isDragging ? "opacity-30" : "hover:shadow-sm hover:border-accent/30"
+        isDragging ? "opacity-30" : "hover:shadow-sm hover:border-accent-action/30"
       }`}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
@@ -76,7 +76,7 @@ function DraggableTask({
           {task.title}
         </span>
         {isScheduled && (
-          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-accent/15 text-accent flex-shrink-0">
+          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-accent-action/15 text-accent-foreground flex-shrink-0">
             scheduled
           </span>
         )}

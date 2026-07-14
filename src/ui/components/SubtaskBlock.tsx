@@ -74,7 +74,7 @@ export function SubtaskBlock({
           {...dragHandleProps}
           ref={dragHandleRef}
           aria-label={`Reorder sub-task ${task.title}`}
-          className="flex h-6 w-6 flex-shrink-0 cursor-grab items-center justify-center rounded text-on-surface-muted opacity-0 transition-opacity hover:text-on-surface-muted group-hover/subtask:opacity-100 group-focus-within/subtask:opacity-100 focus:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+          className="flex h-6 w-6 flex-shrink-0 cursor-grab items-center justify-center rounded text-on-surface-muted opacity-0 transition-opacity hover:text-on-surface-muted group-hover/subtask:opacity-100 group-focus-within/subtask:opacity-100 focus:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         >
           <GripVertical size={14} aria-hidden="true" />
         </button>
@@ -93,10 +93,10 @@ export function SubtaskBlock({
             ? `Mark sub-task incomplete: ${task.title}`
             : `Complete sub-task: ${task.title}`
         }
-        className={`flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full border-2 transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60 ${
+        className={`flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full border-2 transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60 ${
           task.status === "completed"
             ? "bg-success border-success"
-            : "border-accent-action hover:bg-accent/10"
+            : "border-accent-action hover:bg-accent-action/10"
         }`}
       >
         {task.status === "completed" && <Check size={10} className="text-white" />}
@@ -124,14 +124,14 @@ export function SubtaskBlock({
           onBlur={() => void saveEdit()}
           disabled={editPending}
           autoFocus
-          className="flex-1 rounded bg-transparent text-sm text-on-surface outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+          className="flex-1 rounded bg-transparent text-sm text-on-surface outline-none focus-visible:ring-2 focus-visible:ring-focus"
         />
       ) : (
         <button
           type="button"
           onClick={onStartEdit}
           aria-label={`Edit sub-task: ${task.title}`}
-          className={`min-h-6 min-w-0 flex-1 truncate rounded text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action ${
+          className={`min-h-6 min-w-0 flex-1 truncate rounded text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${
             task.status === "completed" ? "line-through text-on-surface-muted" : "text-on-surface"
           }`}
         >
@@ -145,7 +145,7 @@ export function SubtaskBlock({
           type="button"
           onClick={() => onSelect(task.id)}
           aria-label={`Open sub-task: ${task.title}`}
-          className="flex h-6 w-6 items-center justify-center rounded text-on-surface-muted opacity-0 transition-all hover:text-on-surface group-hover/subtask:opacity-100 group-focus-within/subtask:opacity-100 focus:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+          className="flex h-6 w-6 items-center justify-center rounded text-on-surface-muted opacity-0 transition-all hover:text-on-surface group-hover/subtask:opacity-100 group-focus-within/subtask:opacity-100 focus:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         >
           <ArrowRight size={14} aria-hidden="true" />
         </button>

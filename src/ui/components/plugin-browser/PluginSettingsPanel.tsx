@@ -113,9 +113,9 @@ function SettingField({
       {definition.type === "boolean" && (
         <label
           htmlFor={inputId}
-          className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors focus-within:ring-2 focus-within:ring-accent focus-within:ring-offset-2 ${
+          className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors focus-within:ring-2 focus-within:ring-focus focus-within:ring-offset-2 ${
             fieldDisabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"
-          } ${value ? "bg-accent" : "bg-surface-tertiary"}`}
+          } ${value ? "bg-accent-action" : "bg-surface-tertiary"}`}
         >
           <input
             id={inputId}

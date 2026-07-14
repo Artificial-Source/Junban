@@ -10,7 +10,10 @@ import { useAppCommands } from "./hooks/useAppCommands.js";
 import { BlockedTaskIdsContext } from "./context/BlockedTaskIdsContext.js";
 import type { AppState } from "./context/AppStateContext.js";
 import { useGeneralSettings, type GeneralSettings } from "./context/SettingsContext.js";
-import { RecoveryNoticePortal } from "./context/RecoveryNoticeContext.js";
+import {
+  focusAfterRecoveryNoticeRemoval,
+  RecoveryNoticePortal,
+} from "./context/RecoveryNoticeContext.js";
 import type { SettingsTab } from "./views/Settings.js";
 import { shortcutManager } from "./shortcutManagerInstance.js";
 import { AppProviders } from "./app/AppProviders.js";
@@ -57,6 +60,23 @@ function AppContent() {
     registerNavigationBlocker,
     openSettingsTab,
   } = routing;
+  const focusModeMutationPendingRef = useRef(false);
+  const [focusModeMutationPending, setFocusModeMutationPending] = useState(false);
+
+  const handleFocusModePendingChange = useCallback((pending: boolean) => {
+    focusModeMutationPendingRef.current = pending;
+    setFocusModeMutationPending(pending);
+  }, []);
+
+  const handleCloseFocusMode = useCallback(() => {
+    if (focusModeMutationPendingRef.current) return;
+    setFocusModeOpen(false);
+  }, [setFocusModeOpen]);
+
+  useEffect(() => {
+    if (!focusModeOpen) return;
+    return registerNavigationBlocker(() => focusModeMutationPendingRef.current);
+  }, [focusModeOpen, registerNavigationBlocker]);
 
   // ── App state (data, UI state, computed values) ──
   const appState = useAppState(routing);
@@ -72,6 +92,7 @@ function AppContent() {
     tagLoadState,
     savedFilters,
     savedFiltersLoadState,
+    savedFiltersRetryPending,
     retrySavedFilters,
     sections,
     sectionLoadState,
@@ -109,11 +130,13 @@ function AppContent() {
     onboardingOpen,
     setOnboardingOpen,
     onboardingMarkerLoadState,
+    onboardingMarkerRetryPending,
     retryOnboardingMarker,
     undo,
     redo,
     toast,
     dismissToast,
+    setToastActionPending,
     showToast,
     pluginCommands,
     panels,
@@ -390,17 +413,27 @@ function AppContent() {
       {onboardingMarkerLoadState.status === "error" && (
         <RecoveryNoticePortal>
           <div
-            role="alert"
+            role={onboardingMarkerRetryPending ? "status" : "alert"}
+            aria-busy={onboardingMarkerRetryPending || undefined}
             className="pointer-events-auto flex items-start justify-between gap-4 rounded-xl border border-amber-400/60 bg-amber-950 px-4 py-3 text-sm text-amber-50 shadow-xl"
           >
             <span>
-              Junban could not determine whether setup is complete.
-              {onboardingMarkerLoadState.error ? ` ${onboardingMarkerLoadState.error}` : ""}
+              {onboardingMarkerRetryPending
+                ? "Retrying setup status."
+                : "Junban could not determine whether setup is complete."}
+              {onboardingMarkerLoadState.error && !onboardingMarkerRetryPending
+                ? ` ${onboardingMarkerLoadState.error}`
+                : ""}
             </span>
             <button
               type="button"
-              className="shrink-0 rounded bg-white/10 px-2 py-1 font-medium hover:bg-white/20"
-              onClick={() => void retryOnboardingMarker()}
+              className="shrink-0 rounded bg-white/10 px-2 py-1 font-medium hover:bg-white/20 disabled:cursor-wait disabled:opacity-60"
+              onClick={() => {
+                void retryOnboardingMarker().then((succeeded) => {
+                  if (succeeded) focusAfterRecoveryNoticeRemoval();
+                });
+              }}
+              disabled={onboardingMarkerRetryPending}
             >
               Retry setup status
             </button>
@@ -410,19 +443,29 @@ function AppContent() {
       {savedFiltersLoadState.status === "error" && (
         <RecoveryNoticePortal>
           <div
-            role="alert"
+            role={savedFiltersRetryPending ? "status" : "alert"}
+            aria-busy={savedFiltersRetryPending || undefined}
             className="pointer-events-auto flex items-start justify-between gap-4 rounded-xl border border-amber-400/60 bg-amber-950 px-4 py-3 text-sm text-amber-50 shadow-xl"
           >
             <span>
-              {savedFiltersLoadState.hasData
-                ? "Saved filters could not be refreshed. The last known filters are shown."
-                : "Saved filters could not be loaded."}
-              {savedFiltersLoadState.error ? ` ${savedFiltersLoadState.error}` : ""}
+              {savedFiltersRetryPending
+                ? "Retrying saved filters."
+                : savedFiltersLoadState.hasData
+                  ? "Saved filters could not be refreshed. The last known filters are shown."
+                  : "Saved filters could not be loaded."}
+              {savedFiltersLoadState.error && !savedFiltersRetryPending
+                ? ` ${savedFiltersLoadState.error}`
+                : ""}
             </span>
             <button
               type="button"
-              className="shrink-0 rounded bg-white/10 px-2 py-1 font-medium hover:bg-white/20"
-              onClick={() => void retrySavedFilters()}
+              className="shrink-0 rounded bg-white/10 px-2 py-1 font-medium hover:bg-white/20 disabled:cursor-wait disabled:opacity-60"
+              onClick={() => {
+                void retrySavedFilters().then((succeeded) => {
+                  if (succeeded) focusAfterRecoveryNoticeRemoval();
+                });
+              }}
+              disabled={savedFiltersRetryPending}
             >
               Retry saved filters
             </button>
@@ -513,7 +556,9 @@ function AppContent() {
           focusModeOpen={focusModeOpen}
           tasks={state.tasks}
           handleToggleTask={handleToggleTask}
-          onCloseFocusMode={() => setFocusModeOpen(false)}
+          onCloseFocusMode={handleCloseFocusMode}
+          onFocusModePendingChange={handleFocusModePendingChange}
+          focusModeMutationPending={focusModeMutationPending}
           templateSelectorOpen={templateSelectorOpen}
           onCloseTemplateSelector={() => setTemplateSelectorOpen(false)}
           refreshTasks={refreshTasks}
@@ -539,6 +584,7 @@ function AppContent() {
           handleOpenSettingsTab={handleOpenSettingsTab}
           toast={toast}
           dismissToast={dismissToast}
+          onToastActionPendingChange={setToastActionPending}
           contextMenu={contextMenu}
           contextMenuItems={contextMenuItems}
           setContextMenu={setContextMenu}

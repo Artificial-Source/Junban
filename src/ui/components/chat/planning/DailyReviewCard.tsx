@@ -143,7 +143,7 @@ export function DailyReviewCard({ data }: { data: Record<string, unknown> }) {
         <div className="space-y-1 pt-1 border-t border-border/50">
           {suggestions.map((s, i) => (
             <p key={i} className="text-[10px] text-on-surface-muted flex items-start gap-1.5">
-              <span className="text-accent mt-0.5">*</span>
+              <span className="text-accent-foreground mt-0.5">*</span>
               {s}
             </p>
           ))}

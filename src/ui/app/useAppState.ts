@@ -95,6 +95,7 @@ export function useAppState(routing: {
     status: "loading" | "ready" | "error";
     error: string | null;
   }>({ status: "loading", error: null });
+  const [onboardingMarkerRetryPending, setOnboardingMarkerRetryPending] = useState(false);
   const onboardingMarkerRequestSequence = useRef(0);
   const [savedFilters, setSavedFilters] = useState<SavedFilter[]>([]);
   const [savedFiltersLoadState, setSavedFiltersLoadState] = useState<DataLoadState>({
@@ -102,6 +103,7 @@ export function useAppState(routing: {
     hasData: false,
     error: null,
   });
+  const [savedFiltersRetryPending, setSavedFiltersRetryPending] = useState(false);
   const savedFiltersRequestSequence = useRef(0);
   const [sections, setSections] = useState<Section[]>([]);
   const [sectionLoadState, setSectionLoadState] = useState<ScopedDataLoadState>({
@@ -130,7 +132,7 @@ export function useAppState(routing: {
 
   // ── Context hooks ──
   const { state, refreshTasks, createTask } = useTaskContext();
-  const { undo, redo, toast, dismissToast, showToast } = useUndoContext();
+  const { undo, redo, toast, dismissToast, setToastActionPending, showToast } = useUndoContext();
   const {
     plugins,
     commands: pluginCommands,
@@ -260,19 +262,21 @@ export function useAppState(routing: {
   useEffect(() => {
     window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, sidebarCollapsed ? "1" : "0");
   }, [sidebarCollapsed]);
-  const loadOnboardingMarker = useCallback(async () => {
+  const loadOnboardingMarker = useCallback(async (recoveryRetry = false) => {
     const sequence = ++onboardingMarkerRequestSequence.current;
-    setOnboardingMarkerLoadState({ status: "loading", error: null });
+    if (recoveryRetry) setOnboardingMarkerRetryPending(true);
+    else setOnboardingMarkerLoadState({ status: "loading", error: null });
     try {
       const value = await getAppSetting("onboarding_completed");
-      if (sequence !== onboardingMarkerRequestSequence.current) return;
+      if (sequence !== onboardingMarkerRequestSequence.current) return false;
       setOnboardingMarkerLoadState({ status: "ready", error: null });
       // Only an acknowledged persisted "true" marker closes setup. Every
       // successful read decides both directions; failures leave the prior
       // decision untouched and surface retry instead of silently skipping it.
       setOnboardingOpen(value !== "true");
+      return true;
     } catch (error) {
-      if (sequence !== onboardingMarkerRequestSequence.current) return;
+      if (sequence !== onboardingMarkerRequestSequence.current) return false;
       const message = dataLoadError(error);
       setOnboardingMarkerLoadState({ status: "error", error: message });
       recordDiagnostic(
@@ -281,6 +285,9 @@ export function useAppState(routing: {
         { error: message },
         "warn",
       );
+      return false;
+    } finally {
+      if (recoveryRetry) setOnboardingMarkerRetryPending(false);
     }
   }, []);
 
@@ -304,21 +311,25 @@ export function useAppState(routing: {
     };
   }, [loadOnboardingMarker]);
 
-  const fetchSavedFilters = useCallback(async () => {
+  const fetchSavedFilters = useCallback(async (recoveryRetry = false) => {
     const sequence = ++savedFiltersRequestSequence.current;
-    setSavedFiltersLoadState((current) => ({
-      status: "loading",
-      hasData: current.hasData,
-      error: null,
-    }));
+    if (recoveryRetry) setSavedFiltersRetryPending(true);
+    else {
+      setSavedFiltersLoadState((current) => ({
+        status: "loading",
+        hasData: current.hasData,
+        error: null,
+      }));
+    }
     try {
       const value = await getAppSetting(SAVED_FILTERS_KEY);
       const parsed = parseSavedFilters(value);
-      if (sequence !== savedFiltersRequestSequence.current) return;
+      if (sequence !== savedFiltersRequestSequence.current) return false;
       setSavedFilters(parsed);
       setSavedFiltersLoadState({ status: "ready", hasData: true, error: null });
+      return true;
     } catch (error) {
-      if (sequence !== savedFiltersRequestSequence.current) return;
+      if (sequence !== savedFiltersRequestSequence.current) return false;
       const message = dataLoadError(error);
       setSavedFiltersLoadState((current) => ({
         status: "error",
@@ -331,6 +342,9 @@ export function useAppState(routing: {
         { error: message },
         "warn",
       );
+      return false;
+    } finally {
+      if (recoveryRetry) setSavedFiltersRetryPending(false);
     }
   }, []);
 
@@ -614,7 +628,8 @@ export function useAppState(routing: {
     tagLoadState,
     savedFilters,
     savedFiltersLoadState,
-    retrySavedFilters: fetchSavedFilters,
+    savedFiltersRetryPending,
+    retrySavedFilters: () => fetchSavedFilters(true),
     sections,
     sectionLoadState,
     taskComments,
@@ -657,13 +672,15 @@ export function useAppState(routing: {
     onboardingOpen,
     setOnboardingOpen,
     onboardingMarkerLoadState,
-    retryOnboardingMarker: loadOnboardingMarker,
+    onboardingMarkerRetryPending,
+    retryOnboardingMarker: () => loadOnboardingMarker(true),
 
     // Context values
     undo,
     redo,
     toast,
     dismissToast,
+    setToastActionPending,
     showToast,
     pluginCommands,
     panels,

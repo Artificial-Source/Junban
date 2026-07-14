@@ -182,7 +182,7 @@ export function TaskInput({
             undefined
           }
           placeholder={placeholder ?? 'Add a task... (e.g., "buy milk tomorrow p1 #groceries")'}
-          className="w-full pl-10 pr-4 py-2.5 border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent transition-shadow"
+          className="w-full pl-10 pr-4 py-2.5 border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-focus focus:border-transparent transition-shadow"
         />
       </div>
       <TaskMutationFeedback message={submitError} id={errorId} />
@@ -214,7 +214,7 @@ export function TaskInput({
           )}
           {preview.dueDate && (
             <span data-testid="task-input-preview-due-date" className={PREVIEW_TOKEN_CLASSES}>
-              <Calendar size={10} aria-hidden="true" className="text-accent" />
+              <Calendar size={10} aria-hidden="true" className="text-accent-foreground" />
               {preview.dueDate.toLocaleDateString()}
             </span>
           )}

@@ -44,11 +44,14 @@ function props(
   return {
     settingsOpen: false,
     settingsTab: null,
+    settingsReturnFocusTarget: null,
     onCloseSettings: vi.fn(),
     focusModeOpen: false,
     tasks: [task()],
     handleToggleTask: vi.fn(),
     onCloseFocusMode: vi.fn(),
+    onFocusModePendingChange: vi.fn(),
+    focusModeMutationPending: false,
     templateSelectorOpen: false,
     onCloseTemplateSelector: vi.fn(),
     refreshTasks: vi.fn(),
@@ -74,6 +77,7 @@ function props(
     handleOpenSettingsTab: vi.fn(),
     toast: null,
     dismissToast: vi.fn(),
+    onToastActionPendingChange: vi.fn(),
     contextMenu: null,
     contextMenuItems: [],
     setContextMenu: vi.fn(),
@@ -96,6 +100,21 @@ describe("AppModals custom reminder editor", () => {
   });
 
   afterEach(() => vi.useRealTimers());
+
+  it("keeps Focus Mode mounted when a route close races an unresolved completion", async () => {
+    vi.useRealTimers();
+    render(
+      <AppModals
+        {...props({
+          focusModeOpen: false,
+          focusModeMutationPending: true,
+        })}
+      />,
+    );
+
+    expect(await screen.findByRole("dialog", { name: "Focus mode" })).toBeInTheDocument();
+    expect(screen.getByText("Context task")).toBeInTheDocument();
+  });
 
   it("uses the task due datetime and current default offset without a premature update", () => {
     const componentProps = props();

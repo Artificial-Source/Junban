@@ -151,9 +151,10 @@ describe("SettingsContext", () => {
   });
 
   it("renders defaults but withholds authority after failure, then activates on accessible retry", async () => {
+    const retry = deferred<Record<string, string>>();
     settingsApiMocks.getAllSettings
       .mockRejectedValueOnce(new Error("settings backend offline"))
-      .mockResolvedValueOnce({ notif_browser: "true", notif_toast: "false" });
+      .mockImplementationOnce(() => retry.promise);
 
     render(
       <SettingsProvider>
@@ -173,11 +174,19 @@ describe("SettingsContext", () => {
       "warn",
     );
 
-    act(() => screen.getByRole("button", { name: "Retry settings" }).click());
+    const retryButton = screen.getByRole("button", { name: "Retry settings" });
+    retryButton.focus();
+    act(() => retryButton.click());
+    await waitFor(() => expect(retryButton).toBeDisabled());
+    expect(retryButton).toHaveFocus();
+    expect(screen.getByRole("status")).toHaveAttribute("aria-busy", "true");
+
+    await act(async () => retry.resolve({ notif_browser: "true", notif_toast: "false" }));
     await waitFor(() => expect(screen.getByTestId("hydration-status")).toHaveTextContent("ready"));
     expect(screen.getByTestId("authoritative")).toHaveTextContent("true");
     expect(screen.getByTestId("notif-browser")).toHaveTextContent("true");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await waitFor(() => expect(document.body).not.toHaveFocus());
   });
 
   it("loads settings from api on mount", async () => {

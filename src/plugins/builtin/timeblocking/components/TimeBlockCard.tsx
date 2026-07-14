@@ -69,7 +69,7 @@ export function TimeBlockCard({
   const top = ((startMin - dayStartMin) / 60) * pixelsPerHour;
   const height = (durationMinutes / 60) * pixelsPerHour;
 
-  const resolvedColor = color ?? block.color ?? "var(--color-accent)";
+  const resolvedColor = color ?? block.color ?? "var(--color-accent-action)";
 
   const style: React.CSSProperties = {
     top,
@@ -122,7 +122,7 @@ export function TimeBlockCard({
 
       {/* Top resize handle */}
       <div
-        className="absolute top-0 left-0 right-0 h-1 cursor-ns-resize z-20 hover:bg-accent/30 rounded-t-md"
+        className="absolute top-0 left-0 right-0 h-1 cursor-ns-resize z-20 hover:bg-accent-action/30 rounded-t-md"
         onPointerDown={(e) => {
           e.stopPropagation();
           onResizeStart(block.id, "top");
@@ -184,7 +184,7 @@ export function TimeBlockCard({
 
       {/* Bottom resize handle */}
       <div
-        className="absolute bottom-0 left-0 right-0 h-1 cursor-ns-resize z-20 hover:bg-accent/30 rounded-b-md"
+        className="absolute bottom-0 left-0 right-0 h-1 cursor-ns-resize z-20 hover:bg-accent-action/30 rounded-b-md"
         onPointerDown={(e) => {
           e.stopPropagation();
           onResizeStart(block.id, "bottom");

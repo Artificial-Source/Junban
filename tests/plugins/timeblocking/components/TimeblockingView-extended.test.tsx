@@ -84,7 +84,7 @@ describe("TimeblockingView - Extended", () => {
       screen.getByTestId("view-mode-selector");
       // Day button should have accent background
       const dayButton = screen.getByTestId("view-mode-1");
-      expect(dayButton.className).toContain("bg-accent");
+      expect(dayButton.className).toContain("bg-accent-action");
     });
 
     it("switches to week view via button", () => {
@@ -206,12 +206,12 @@ describe("TimeblockingView - Extended", () => {
 
     it("highlights active view mode", () => {
       renderView();
-      expect(screen.getByTestId("view-mode-1").className).toContain("bg-accent");
-      expect(screen.getByTestId("view-mode-7").className).not.toContain("bg-accent");
+      expect(screen.getByTestId("view-mode-1").className).toContain("bg-accent-action");
+      expect(screen.getByTestId("view-mode-7").className).not.toContain("bg-accent-action");
 
       fireEvent.click(screen.getByTestId("view-mode-7"));
-      expect(screen.getByTestId("view-mode-7").className).toContain("bg-accent");
-      expect(screen.getByTestId("view-mode-1").className).not.toContain("bg-accent");
+      expect(screen.getByTestId("view-mode-7").className).toContain("bg-accent-action");
+      expect(screen.getByTestId("view-mode-1").className).not.toContain("bg-accent-action");
     });
   });
 

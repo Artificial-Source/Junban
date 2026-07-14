@@ -130,7 +130,7 @@ export function CommandPalette({ commands, isOpen, onClose }: CommandPaletteProp
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={t("command.placeholder")}
-                className="w-full py-3 bg-transparent text-on-surface placeholder-on-surface-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface rounded-sm"
+                className="w-full py-3 bg-transparent text-on-surface placeholder-on-surface-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface rounded-sm"
                 data-autofocus
                 role="combobox"
                 aria-expanded={filtered.length > 0}
@@ -161,7 +161,7 @@ export function CommandPalette({ commands, isOpen, onClose }: CommandPaletteProp
                     tabIndex={-1}
                     className={`w-full text-left px-4 py-2 flex justify-between text-sm transition-colors disabled:opacity-60 ${
                       index === selectedIndex
-                        ? "bg-accent/10 text-accent"
+                        ? "bg-accent-action/10 text-accent-foreground"
                         : "text-on-surface hover:bg-surface-secondary"
                     }`}
                   >

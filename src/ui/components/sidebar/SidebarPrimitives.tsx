@@ -106,12 +106,14 @@ export function SectionHeader({
   label,
   expanded,
   onToggle,
+  controlsId,
   trailing,
   dragHandleProps,
 }: {
   label: string;
   expanded: boolean;
   onToggle: () => void;
+  controlsId: string;
   trailing?: ReactNode;
   dragHandleProps?: SidebarDragHandleProps;
 }) {
@@ -122,7 +124,7 @@ export function SectionHeader({
           type="button"
           {...dragHandleProps}
           aria-label={`Reorder ${label} section`}
-          className="flex h-6 w-6 -ml-1 mr-0.5 items-center justify-center rounded text-on-surface-muted/0 group-hover/section:text-on-surface-muted group-focus-within/section:text-on-surface-muted hover:!text-on-surface-secondary cursor-grab transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+          className="flex h-6 w-6 -ml-1 mr-0.5 items-center justify-center rounded text-on-surface-muted/0 group-hover/section:text-on-surface-muted group-focus-within/section:text-on-surface-muted hover:!text-on-surface-secondary cursor-grab transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         >
           <GripVertical size={12} />
         </button>
@@ -130,9 +132,15 @@ export function SectionHeader({
       <button
         type="button"
         onClick={onToggle}
-        className="flex min-h-6 items-center gap-1 text-[11px] font-semibold text-on-surface-muted uppercase tracking-wider text-left hover:text-on-surface-secondary transition-colors flex-1"
+        aria-expanded={expanded}
+        aria-controls={controlsId}
+        className="flex min-h-6 items-center gap-1 text-[11px] font-semibold text-on-surface-muted uppercase tracking-wider text-left hover:text-on-surface-secondary transition-colors flex-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
       >
-        {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        {expanded ? (
+          <ChevronDown size={12} aria-hidden="true" />
+        ) : (
+          <ChevronRight size={12} aria-hidden="true" />
+        )}
         {label}
       </button>
       {trailing}
@@ -159,7 +167,7 @@ export function renderNavButton(
         collapsed ? "justify-center" : "gap-3"
       } ${
         isActive
-          ? "bg-accent/10 text-accent-foreground font-medium"
+          ? "bg-accent-action/10 text-accent-foreground font-medium"
           : "text-on-surface-secondary hover:bg-surface-tertiary hover:text-on-surface"
       }`}
     >

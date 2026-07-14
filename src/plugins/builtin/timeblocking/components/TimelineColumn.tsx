@@ -94,7 +94,7 @@ function GridCell({
       data-time={time}
       data-date={dateStr}
       className={`border-b ${isHourBoundary ? "border-border" : "border-border/30"} ${
-        isOver ? "bg-accent/10" : ""
+        isOver ? "bg-accent-action/10" : ""
       }`}
       style={{ height }}
     />

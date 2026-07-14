@@ -224,7 +224,7 @@ export function PluginsTab() {
           placeholder="Search plugins..."
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          className="w-full pl-9 pr-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-accent"
+          className="w-full pl-9 pr-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-focus"
         />
       </div>
 
@@ -331,7 +331,7 @@ export function PluginsTab() {
           <button
             onClick={() => setBrowserOpen(true)}
             disabled={reconciliationState !== null}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-accent text-white hover:bg-accent-hover transition-colors text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-accent-action text-on-accent-action hover:bg-accent-action-hover transition-colors text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Puzzle size={16} />
             Browse Community Plugins
@@ -396,7 +396,7 @@ export function PluginsTab() {
               <button
                 data-autofocus="true"
                 onClick={() => setShowSafetyDialog(false)}
-                className="px-4 py-2 text-sm font-medium text-on-surface-secondary hover:bg-surface-tertiary rounded-lg focus:outline-none focus:ring-2 focus:ring-accent"
+                className="px-4 py-2 text-sm font-medium text-on-surface-secondary hover:bg-surface-tertiary rounded-lg focus:outline-none focus:ring-2 focus:ring-focus"
               >
                 Keep Restricted
               </button>
@@ -411,7 +411,7 @@ export function PluginsTab() {
                     });
                   setShowSafetyDialog(false);
                 }}
-                className="px-4 py-2 text-sm font-medium text-on-warning bg-warning hover:bg-warning/90 rounded-lg focus:outline-none focus:ring-2 focus:ring-accent"
+                className="px-4 py-2 text-sm font-medium text-on-warning bg-warning hover:bg-warning/90 rounded-lg focus:outline-none focus:ring-2 focus:ring-focus"
               >
                 I understand, enable
               </button>

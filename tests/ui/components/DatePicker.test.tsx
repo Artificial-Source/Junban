@@ -141,7 +141,7 @@ describe("DatePicker date-only behavior", () => {
     render(<DatePicker value="2026-03-15T00:00:00" onChange={onChange} onClose={onClose} />);
 
     expect(screen.getByText(/March.*2026|2026.*March/i)).toBeInTheDocument();
-    expect(dateButton("2026-03-15")).toHaveClass("bg-accent");
+    expect(dateButton("2026-03-15")).toHaveClass("bg-accent-action");
     fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
     expect(screen.getByText(/February.*2026|2026.*February/i)).toBeInTheDocument();
   });

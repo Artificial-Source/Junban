@@ -146,7 +146,7 @@ export function TagsInput({
                 type="button"
                 onClick={() => removeTag(tag)}
                 disabled={pending}
-                className="rounded text-on-surface-secondary transition-colors hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+                className="rounded text-on-surface-secondary transition-colors hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                 aria-label={`Remove tag ${tag}`}
               >
                 <X size={10} />
@@ -184,7 +184,7 @@ export function TagsInput({
               disabled={pending}
               className={`w-full text-left px-3 py-1.5 text-sm transition-colors ${
                 i === highlightIndex
-                  ? "bg-accent/10 text-accent"
+                  ? "bg-accent-action/10 text-accent-foreground"
                   : "text-on-surface-secondary hover:bg-surface-secondary"
               }`}
             >

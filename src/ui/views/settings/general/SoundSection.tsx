@@ -48,7 +48,7 @@ export function SoundSection() {
               value={volume}
               disabled={!enabled}
               onChange={(e) => updateSetting("sound_volume", e.target.value)}
-              className="w-32 accent-[var(--color-accent)]"
+              className="w-32 accent-accent-action focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
             />
           </SettingRow>
         </div>

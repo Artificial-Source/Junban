@@ -71,7 +71,7 @@ export function TaskListCard({
         <div className="flex items-center gap-1.5 text-[10px] text-on-surface-muted">
           {pendingCount > 0 && (
             <span className="flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-accent" />
+              <span className="w-1.5 h-1.5 rounded-full bg-accent-action" />
               {pendingCount} pending
             </span>
           )}
@@ -97,7 +97,7 @@ export function TaskListCard({
               {isCompleted ? (
                 <CheckCircle2 size={14} className="text-success shrink-0" />
               ) : (
-                <span className="w-3.5 h-3.5 rounded-full border-2 border-on-surface-muted/30 shrink-0 group-hover/row:border-accent transition-colors" />
+                <span className="w-3.5 h-3.5 rounded-full border-2 border-on-surface-muted/30 shrink-0 group-hover/row:border-accent-action transition-colors" />
               )}
               <span
                 className={`flex-1 min-w-0 truncate ${
@@ -129,7 +129,11 @@ export function TaskListCard({
               {task.tags && task.tags.length > 0 && (
                 <div className="shrink-0 flex items-center gap-0.5">
                   {task.tags.slice(0, 3).map((tag) => (
-                    <span key={tag} className="w-1.5 h-1.5 rounded-full bg-accent/50" title={tag} />
+                    <span
+                      key={tag}
+                      className="w-1.5 h-1.5 rounded-full bg-accent-action/50"
+                      title={tag}
+                    />
                   ))}
                 </div>
               )}
@@ -139,7 +143,7 @@ export function TaskListCard({
         {hasMore && !expanded && (
           <button
             onClick={() => setExpanded(true)}
-            className="text-xs text-accent hover:text-accent-hover px-2.5 py-1.5 font-medium"
+            className="text-xs text-accent-foreground hover:text-accent-foreground-hover px-2.5 py-1.5 font-medium"
           >
             +{tasks.length - 5} more
           </button>
@@ -163,11 +167,11 @@ export function TaskBreakdown({ data }: { data: Record<string, unknown> }) {
       {parent?.title && (
         <p className="text-xs font-semibold text-on-surface mb-2">{parent.title}</p>
       )}
-      <div className="ml-2 border-l-2 border-accent/30 pl-3 space-y-2">
+      <div className="ml-2 border-l-2 border-accent-action/30 pl-3 space-y-2">
         {subtasks.map((st, i) => (
           <div key={i} className="text-xs">
             <div className="flex items-center gap-2">
-              <span className="w-4 h-4 rounded-full bg-accent/10 text-accent flex items-center justify-center text-[9px] font-bold shrink-0">
+              <span className="w-4 h-4 rounded-full bg-accent-action/10 text-accent-foreground flex items-center justify-center text-[9px] font-bold shrink-0">
                 {i + 1}
               </span>
               <p className="text-on-surface font-medium">{st.title ?? `Step ${i + 1}`}</p>
@@ -233,7 +237,7 @@ export function TagSuggestions({ data }: { data: Record<string, unknown> }) {
         return (
           <span
             key={i}
-            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs bg-accent/10 text-accent rounded-lg font-medium"
+            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs bg-accent-action/10 text-accent-foreground rounded-lg font-medium"
           >
             <Tag size={10} />
             {name}
@@ -271,7 +275,7 @@ export function SimilarTasks({
           >
             <span className="flex-1 truncate">{task.title}</span>
             {pct > 0 && (
-              <span className="shrink-0 text-[10px] px-2 py-0.5 rounded-md bg-accent/10 text-accent font-semibold tabular-nums">
+              <span className="shrink-0 text-[10px] px-2 py-0.5 rounded-md bg-accent-action/10 text-accent-foreground font-semibold tabular-nums">
                 {pct}%
               </span>
             )}
@@ -298,6 +302,7 @@ export function ProjectList({ data }: { data: Record<string, unknown> }) {
           className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs bg-surface-tertiary text-on-surface-secondary rounded-lg font-medium"
         >
           <span
+            aria-hidden="true"
             className="w-2.5 h-2.5 rounded-full"
             style={{ backgroundColor: p.color || "var(--color-accent)" }}
           />
@@ -324,8 +329,8 @@ export function ReminderList({ data }: { data: Record<string, unknown> }) {
           key={r.id ?? i}
           className="flex items-center gap-2.5 text-xs px-2.5 py-1.5 rounded-lg hover:bg-surface-secondary/50 transition-colors"
         >
-          <div className="w-5 h-5 rounded-md bg-accent/10 flex items-center justify-center shrink-0">
-            <Clock size={10} className="text-accent" />
+          <div className="w-5 h-5 rounded-md bg-accent-action/10 flex items-center justify-center shrink-0">
+            <Clock size={10} className="text-accent-foreground" />
           </div>
           <span className="flex-1 truncate text-on-surface font-medium">
             {r.taskTitle ?? `Reminder ${i + 1}`}

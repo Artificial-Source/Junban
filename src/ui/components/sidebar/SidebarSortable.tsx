@@ -43,7 +43,7 @@ export function SortableNavItem({
         {...listeners}
         ref={setActivatorNodeRef}
         aria-label={`Reorder ${label}`}
-        className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-on-surface-muted opacity-40 transition-opacity hover:bg-surface-tertiary hover:text-on-surface-secondary group-hover/nav-sort:opacity-100 focus:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+        className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-on-surface-muted opacity-40 transition-opacity hover:bg-surface-tertiary hover:text-on-surface-secondary group-hover/nav-sort:opacity-100 focus:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
       >
         <GripVertical size={14} />
       </button>

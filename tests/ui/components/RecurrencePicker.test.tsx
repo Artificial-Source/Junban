@@ -41,7 +41,7 @@ describe("RecurrencePicker", () => {
     render(<RecurrencePicker value="weekly" onChange={onChange} onClose={onClose} />);
 
     const weeklyBtn = screen.getByText("Weekly");
-    expect(weeklyBtn.className).toContain("bg-accent");
+    expect(weeklyBtn.className).toContain("bg-accent-action");
   });
 
   it("shows custom pattern section", () => {

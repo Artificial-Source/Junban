@@ -36,7 +36,7 @@ export function TodayHeader({
         <h1 className="text-2xl md:text-3xl font-bold text-on-surface">Today</h1>
         <button
           onClick={onPlanMyDay}
-          className="hidden lg:inline-flex px-3 py-1 text-xs font-medium rounded-full bg-accent/10 text-accent hover:bg-accent/20 transition-colors"
+          className="hidden lg:inline-flex px-3 py-1 text-xs font-medium rounded-full bg-accent-action/10 text-accent-foreground hover:bg-accent-action/20 transition-colors"
         >
           Plan My Day
         </button>

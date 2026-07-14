@@ -39,7 +39,7 @@
   - `onUpdateDueDate?`, `onContextMenu?`, `isBlocked?`
 - **Key Dependencies:** `lucide-react` icons, `DatePicker.tsx`, `TaskItemContent.tsx`, `TaskItemActions.tsx`, `core/types.js`
 - **Used By:** `TaskList.tsx` through the base and enhanced task-list implementations
-- **Notes:** The row container is non-interactive. Its `Task: {title}` button is the only open-details target; completion, edit, due-date, expand, and drag controls are sibling buttons with task-specific accessible names. Compact icon controls are at least 24 by 24 CSS pixels, stop Enter/Space propagation, expose focus-visible rings, and reveal hover actions with `group-focus-within`. Completion is awaited at the leaf, is disabled and `aria-busy` while unresolved, suppresses same-render repeat activation, and retains a focused local alert/retry after rejection. A committed-persistence-pending completion is already applied and is never domain-retried. The sortable path places pointer/keyboard listeners only on the named `Reorder task {title}` handle and supplies screen-reader keyboard instructions.
+- **Notes:** The row container is non-interactive. Its `Task: {title}` button is the only open-details target; completion, edit, due-date, expand, and drag controls are sibling buttons with task-specific accessible names. Compact icon controls are at least 24 by 24 CSS pixels, stop Enter/Space propagation, expose focus-visible rings, and reveal hover actions with `group-focus-within`. Completion is awaited at the leaf, is disabled and `aria-busy` while unresolved, suppresses same-render repeat activation, and retains a focused local alert/retry after rejection. A committed-persistence-pending completion is already applied and is never domain-retried. The sortable path places pointer/keyboard listeners only on the named `Reorder task {title}` handle and supplies screen-reader keyboard instructions. Raw tag and priority colors appear only in `aria-hidden` decorative swatches; readable labels and completion boundaries use semantic foreground/action tokens that satisfy text and non-text contrast across Light, Dark, and Nord themes.
 
 ---
 
@@ -87,7 +87,7 @@
   - `onAddComment?, onUpdateComment?, onDeleteComment?` -- awaited comment mutation callbacks
 - **Key Dependencies:** `SubtaskSection.tsx`, `TaskMetadataSidebar.tsx`, `MarkdownMessage.tsx`, `TaskCommentsActivity.tsx`, `lucide-react`
 - **Used By:** `App.tsx` (rendered as overlay when a task is selected)
-- **Notes:** Title, description, subtask add/edit, hierarchy, reorder, metadata, relation, comment, and delete mutations are awaited within the modal. The panel resets workflow state only when `task.id` changes; same-task refreshes preserve dirty title/description/subtask/comment/relation drafts and local failures, while each clean idle committed field can synchronize independently. Relation reads are task-scoped loading/ready/error states: task changes immediately hide old-task data, same-task refresh failures retain last-known data, and Retry is local. Editors, order, confirmation context, and focus remain on rejected outcomes. All close/navigation paths are guarded while an owned mutation is unresolved, with accessible save-in-progress feedback, so a later failure cannot be unmounted. Applied persistence-pending transitions once as an applied change while global lifecycle recovery remains visible. Focus is trapped in the dialog while open, including nested portal-owned date pickers.
+- **Notes:** Title, description, subtask add/edit, hierarchy, reorder, metadata, relation, comment, and delete mutations are awaited within the modal. The panel resets workflow state only when `task.id` changes; same-task refreshes preserve dirty title/description/subtask/comment/relation drafts and local failures, while each clean idle committed field can synchronize independently. Relation reads are task-scoped loading/ready/error states: task changes immediately hide old-task data, same-task refresh failures retain last-known data, and Retry is local. Editors, order, confirmation context, and focus remain on rejected outcomes. All close/navigation paths are guarded while an owned mutation is unresolved, with accessible save-in-progress feedback, so a later failure cannot be unmounted. While open, Task Details owns Escape and j/k task switching; app-global list and shortcut listeners are disabled so they cannot bypass the guard. Applied persistence-pending transitions once as an applied change while global lifecycle recovery remains visible. Focus is trapped in the exact marked dialog surface while open, including nested portal-owned date pickers.
 
 ---
 
@@ -117,7 +117,7 @@
   - `onComplete?, onDelete?, onUpdate?, onReorder?` -- subtask action callbacks
 - **Key Dependencies:** `@dnd-kit/core`, `@dnd-kit/sortable`, `SubtaskBlock.tsx`, `lucide-react`
 - **Used By:** `TaskDetailPanel.tsx`, `TaskPage.tsx`
-- **Notes:** The section preserves add/reorder drafts until acknowledgement and reports rejected outcomes locally. DnD uses pointer plus keyboard sensors, a dedicated activator per child, and explicit screen-reader keyboard instructions. Progress uses the accent color and shows the completed/total count.
+- **Notes:** The section preserves add/reorder drafts until acknowledgement and reports rejected outcomes locally. Its header button exposes `aria-expanded` and `aria-controls`; collapse applies `hidden` to the controlled list/add workflow so it remains resolvable and stateful while leaving tab and assistive-technology traversal. DnD uses pointer plus keyboard sensors, a dedicated activator per child, and explicit screen-reader keyboard instructions. Progress uses the accent color and shows the completed/total count.
 
 ---
 
@@ -305,7 +305,7 @@ Extension cards and `plugin-browser/PluginSettingsPanel.tsx` use the same contra
   - `mode?: "panel" | "view"` -- display mode (default: "panel")
 - **Key Dependencies:** `AIContext`, `VoiceContext`, `useVAD`, `useVoiceCall`, `VoiceCallOverlay.tsx`, `BrowserSTTProvider`, chat sub-components (`MessageBubble`, `TypingIndicator`, `ChatInput`, `WelcomeScreen`, `SuggestedActions`, `ChatHistory`) from `./chat/index.js`
 - **Used By:** `App.tsx`
-- **Notes:** After refactoring, this component focuses on state management and layout orchestration while delegating individual UI concerns to the `chat/` sub-components. Manages session history (create, switch, delete, rename), message restoration on mount, auto-scroll, TTS playback after AI responses, and browser STT recognition loop during voice calls. In view mode, renders a full-width layout with optional history sidebar. In panel mode, renders as a right-side panel on desktop and full-screen on mobile. Shows a "not configured" state with a Settings button when no AI provider is set up.
+- **Notes:** After refactoring, this component focuses on state management and layout orchestration while delegating individual UI concerns to the `chat/` sub-components. Manages session history (create, switch, delete, rename), message restoration on mount, auto-scroll, TTS playback after AI responses, and browser STT recognition loop during voice calls. Auto-scroll uses smooth motion normally and immediate `auto` motion whenever the OS preference or app `reduce_animations` setting requests reduced motion. In view mode, renders a full-width layout with optional history sidebar. In panel mode, renders as a right-side panel on desktop and full-screen on mobile. Shows a "not configured" state with a Settings button when no AI provider is set up.
 
 ---
 
@@ -683,9 +683,9 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
   - `allTags: { id, name, color }[]` -- available tags for autocomplete
   - `onChange: (tags) => Promise<TaskMutationOutcome<unknown>>`
   - `onClose: () => void`
-- **Key Dependencies:** `lucide-react` (X, Tag icons), `hexToRgba` utility
+- **Key Dependencies:** `lucide-react` (X, Tag icons)
 - **Used By:** `TaskMetadataSidebar.tsx`, `BulkActionBar.tsx`
-- **Notes:** Creates new tags on Enter if no match found. Autocomplete filters existing tags. Add/remove waits for the outcome; rejection keeps the authoritative chips plus the add draft/suggestions/focus and reports a local error.
+- **Notes:** Creates new tags on Enter if no match found. Autocomplete filters existing tags. Raw tag colors are preserved only in `aria-hidden` swatches; chip text/background/boundaries use semantic theme tokens for 4.5:1 text and 3:1 boundary contrast. Add/remove waits for the outcome; rejection keeps the authoritative chips plus the add draft/suggestions/focus and reports a local error.
 
 ---
 

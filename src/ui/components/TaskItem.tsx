@@ -128,13 +128,6 @@ export const TaskItem = React.memo(function TaskItem({
   const hasDuration = durationEnabled && task.estimatedMinutes != null && task.estimatedMinutes > 0;
   const formattedDuration = hasDuration ? formatDuration(task.estimatedMinutes!) : "";
 
-  const priorityColorClass = task.priority
-    ? `border-priority-${task.priority}`
-    : "border-on-surface-muted";
-  const priorityHoverClass = task.priority
-    ? `hover:bg-priority-${task.priority}/15`
-    : "hover:bg-on-surface-muted/15";
-
   const rowClassName = getRowClassName(!!isMultiSelected, isSelected, task.status, task.priority);
   const checkboxClassName = [
     "relative w-6 h-6 rounded-full border-2 flex-shrink-0 flex items-center justify-center",
@@ -148,7 +141,7 @@ export const TaskItem = React.memo(function TaskItem({
       ? "bg-success border-success"
       : showCheckbox && isMultiSelected
         ? "bg-accent-action border-accent-action"
-        : `${priorityColorClass} ${priorityHoverClass}`,
+        : "border-accent-action hover:bg-accent/10",
   ]
     .filter(Boolean)
     .join(" ");
@@ -247,6 +240,13 @@ export const TaskItem = React.memo(function TaskItem({
                 className={reducedMotion ? "" : "animate-checkmark-stroke"}
               />
             </svg>
+          )}
+          {!showCheckbox && task.status === "pending" && task.priority && (
+            <span
+              aria-hidden="true"
+              className="h-1.5 w-1.5 rounded-full"
+              style={{ backgroundColor: `var(--color-priority-${task.priority})` }}
+            />
           )}
           {showCheckbox && isMultiSelected && task.status !== "completed" && (
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" className="text-surface">

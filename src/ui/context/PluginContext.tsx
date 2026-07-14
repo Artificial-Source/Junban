@@ -82,6 +82,7 @@ export function PluginProvider({ children }: { children: React.ReactNode }) {
     null,
   );
   const mountedRef = useRef(false);
+  const reconciliationEpochRef = useRef(0);
   const requestSequences = useRef<Record<PluginResourceKey, number>>({
     plugins: 0,
     commands: 0,
@@ -178,14 +179,18 @@ export function PluginProvider({ children }: { children: React.ReactNode }) {
 
   const reconcileAppliedMutation = useCallback(
     async (message: string) => {
+      const epoch = ++reconciliationEpochRef.current;
       setReconciliationState({ message, error: null });
       try {
         await refreshAllPluginData();
-        setReconciliationState(null);
+        if (mountedRef.current && reconciliationEpochRef.current === epoch) {
+          setReconciliationState(null);
+        }
       } catch (error) {
         const safeError = sanitizeUrlsInTextForLogging(
           error instanceof Error ? error.message : "Plugin data could not be refreshed",
         );
+        if (!mountedRef.current || reconciliationEpochRef.current !== epoch) return;
         setReconciliationState({ message, error: safeError });
         recordDiagnostic(
           "plugins",

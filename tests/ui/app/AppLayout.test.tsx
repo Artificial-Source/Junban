@@ -62,6 +62,7 @@ function makeProps(overrides: Record<string, unknown> = {}) {
     },
     onRetryCommentsActivity: noop,
     handleNavigate: noop,
+    registerNavigationBlocker: () => noop,
     handleOpenSettings: noop,
     handleAddTask: noop,
     handleOpenVoice: noop,

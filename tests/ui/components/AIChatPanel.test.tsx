@@ -10,12 +10,18 @@ vi.mock("lucide-react", () => ({
 
 const mockSendMessage = vi.fn();
 const mockClearChat = vi.fn();
+const aiTestState = vi.hoisted(() => ({
+  configured: false,
+  messages: [] as Array<{ role: "user" | "assistant"; content: string }>,
+  reducedMotion: false,
+}));
+const scrollIntoView = vi.fn();
 
 vi.mock("../../../src/ui/context/AIContext.js", () => ({
   useAIContext: () => ({
-    messages: [],
+    messages: aiTestState.messages,
     isStreaming: false,
-    isConfigured: false,
+    isConfigured: aiTestState.configured,
     sendMessage: (...args: any[]) => mockSendMessage(...args),
     clearChat: (...args: any[]) => mockClearChat(...args),
     restoreMessages: vi.fn(),
@@ -31,6 +37,10 @@ vi.mock("../../../src/ui/context/AIContext.js", () => ({
     deleteSession: vi.fn(),
     renameSession: vi.fn(),
   }),
+}));
+
+vi.mock("../../../src/ui/components/useReducedMotion.js", () => ({
+  useReducedMotion: () => aiTestState.reducedMotion,
 }));
 
 vi.mock("../../../src/ui/context/VoiceContext.js", () => ({
@@ -115,6 +125,13 @@ describe("AIChatPanel", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    aiTestState.configured = false;
+    aiTestState.messages = [];
+    aiTestState.reducedMotion = false;
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      value: scrollIntoView,
+    });
   });
 
   it("shows not configured state when AI is not configured", () => {
@@ -142,5 +159,24 @@ describe("AIChatPanel", () => {
   it("renders AI Chat heading in panel header", () => {
     render(<AIChatPanel {...defaultProps} />);
     expect(screen.getByText("AI Chat")).toBeDefined();
+  });
+
+  it("uses instant autoscroll when app or OS reduced motion is active", () => {
+    aiTestState.configured = true;
+    aiTestState.reducedMotion = true;
+    aiTestState.messages = [{ role: "user", content: "Hello" }];
+
+    render(<AIChatPanel {...defaultProps} />);
+
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "auto" });
+  });
+
+  it("uses smooth autoscroll when reduced motion is not active", () => {
+    aiTestState.configured = true;
+    aiTestState.messages = [{ role: "user", content: "Hello" }];
+
+    render(<AIChatPanel {...defaultProps} />);
+
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth" });
   });
 });

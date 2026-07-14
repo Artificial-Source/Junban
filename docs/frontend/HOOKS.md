@@ -18,11 +18,12 @@
   - `focusModeOpen: boolean`
   - `setFocusModeOpen: Dispatch<SetStateAction<boolean>>`
   - `handleNavigate: (view: string, id?: string) => void` -- change view
+  - `registerNavigationBlocker: (blocker: () => boolean) => () => void` -- register the active route workflow's synchronous pending guard
   - `openSettingsTab: (tab: SettingsTab) => void` -- open a specific settings tab
 - **View Type:** Union of view states including `inbox`, `today`, `upcoming`, `project` (with `projectId`), `task` (with `taskId`), `plugin-view` (with `viewId`), `filters-labels`, and `ai-chat`
 - **Key Dependencies:** `window.location.hash`, `hashchange` and `popstate` event listeners, `useGeneralSettings` (for `start_view` setting)
 - **Used By:** `App.tsx`
-- **Notes:** Parses hash routes like `#/inbox`, `#/project/abc123`, `#/task/xyz`, `#/plugin-view/calendar%3Acalendar`, and `#/inbox?focus=1`. Legacy hashes such as `#/calendar`, `#/stats`, `#/completed`, `#/cancelled`, `#/someday`, `#/matrix`, and `#/dopamine-menu` are rewritten to their matching built-in plugin views so existing links keep working after those features moved out of the core sidebar. Uses `pushState`/`replaceState` with hash for navigation. `startView` from SettingsContext determines the default route. Old `#/settings` and `#/plugin-store` routes redirect to `inbox` (settings is now a modal, plugin store is inside Settings > Extensions). Focus mode is tracked as a `?focus=1` query parameter. Uses a `navigationKey` ref to decide between push and replace when the hash changes.
+- **Notes:** Parses hash routes like `#/inbox`, `#/project/abc123`, `#/task/xyz`, `#/plugin-view/calendar%3Acalendar`, and `#/inbox?focus=1`. Legacy hashes such as `#/calendar`, `#/stats`, `#/completed`, `#/cancelled`, `#/someday`, `#/matrix`, and `#/dopamine-menu` are rewritten to their matching built-in plugin views so existing links keep working after those features moved out of the core sidebar. Uses `pushState`/`replaceState` with hash for navigation. `startView` from SettingsContext determines the default route. Old `#/settings` and `#/plugin-store` routes redirect to `inbox` (settings is now a modal, plugin store is inside Settings > Extensions). Focus mode is tracked as a `?focus=1` query parameter. Uses a `navigationKey` ref to decide between push and replace when the hash changes. The registered active workflow blocker is checked for programmatic navigation, `popstate`, and `hashchange`; blocked history movement restores the last accepted hash instead of unmounting a pending route workflow.
 
 ---
 
@@ -122,6 +123,7 @@
   - `setSearchOpen?: Dispatch<SetStateAction<boolean>>` -- optional
   - `setFocusModeOpen?: Dispatch<SetStateAction<boolean>>` -- optional
   - `setQuickAddOpen?: Dispatch<SetStateAction<boolean>>` -- optional
+  - `enabled?: boolean` -- suspend global shortcut registration/dispatch while an owning modal handles keyboard navigation
 - **Return Value:** None (registers shortcuts as side effect)
 - **Registered Shortcuts:**
   - `Ctrl+K` -- Toggle command palette
@@ -134,7 +136,7 @@
   - `Ctrl+N` -- Quick add task (if `setQuickAddOpen` provided)
 - **Key Dependencies:** `shortcutManager` singleton, `themeManager`, `api` (getAppSetting for custom bindings)
 - **Used By:** `App.tsx`
-- **Notes:** Registers on mount, unregisters on unmount via the global `keydown` listener. On mount, loads custom keybindings from the `keyboard_shortcuts` app setting after a short startup delay to avoid contending with initial render work. The ShortcutManager handles conflict detection and rebinding. Quick-add has two bindings: `Q` (for quick access when not in an input) and `Ctrl+N` (standard shortcut).
+- **Notes:** Registers only while `enabled` is true and unregisters through the global `keydown` listener cleanup. `App` disables both this hook and list-level Vim navigation whenever Task Details is open, leaving Escape and j/k task switching to the modal's guarded owner. On mount, it loads custom keybindings from the `keyboard_shortcuts` app setting after a short startup delay to avoid contending with initial render work. The ShortcutManager handles conflict detection and rebinding. Quick-add has two bindings: `Q` (for quick access when not in an input) and `Ctrl+N` (standard shortcut).
 
 ---
 
@@ -281,7 +283,7 @@
 - **Return Value:** None (side effect only)
 - **Key Dependencies:** None
 - **Used By:** `MobileDrawer.tsx`, `CommandPalette.tsx`, `SearchModal.tsx`, `ConfirmDialog.tsx`, `AddProjectModal.tsx`, `TaskDetailPanel.tsx`, `TaskJar.tsx`, `FocusMode.tsx`, and plugin permission dialogs.
-- **Notes:** Queries tabbable elements (`a[href]`, enabled form controls/buttons, and explicit `tabindex` targets) while excluding `tabindex="-1"` controls. Tab on the last element wraps to the first; Shift+Tab on the first wraps to the last. Restores the originally focused element when the trap deactivates.
+- **Notes:** Each active trap marks its exact container with `data-focus-trap-active="true"`; recovery notices use the topmost such container rather than guessing from an outer `role="dialog"`. The marker is removed on cleanup. The hook queries tabbable elements (`a[href]`, enabled form controls/buttons, and explicit `tabindex` targets) while excluding `tabindex="-1"` controls. Tab on the last element wraps to the first; Shift+Tab on the first wraps to the last. Restores the originally focused element when the trap deactivates.
 
 ---
 

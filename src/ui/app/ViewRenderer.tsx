@@ -5,8 +5,9 @@ import { useReducedMotion } from "../components/useReducedMotion.js";
 import { useAppState } from "../context/AppStateContext.js";
 import type { Task, UpdateTaskInput } from "../../core/types.js";
 import type { ApplicationMutationOptions } from "../../application/operations.js";
-import { isTaskMutationApplied, type TaskMutationOutcome } from "../task-mutations.js";
+import type { TaskMutationOutcome } from "../task-mutations.js";
 import type { SettingsTab } from "../views/settings/types.js";
+import type { RegisterNavigationBlocker } from "../hooks/useRouting.js";
 import { Inbox } from "../views/Inbox.js";
 import { Today } from "../views/Today.js";
 import { Upcoming } from "../views/Upcoming.js";
@@ -74,6 +75,7 @@ interface ViewRendererProps {
     returnFocusTarget: HTMLElement,
   ) => void;
   handleNavigate: (view: string, id?: string) => void;
+  registerNavigationBlocker: RegisterNavigationBlocker;
   handleCreateSection: (name: string) => void;
   handleUpdateSection: (id: string, data: { name?: string; isCollapsed?: boolean }) => void;
   handleDeleteSection: (id: string) => void;
@@ -94,6 +96,7 @@ export function ViewRenderer({
   handleUpdateDueDate,
   handleContextMenu,
   handleNavigate,
+  registerNavigationBlocker,
   handleCreateSection,
   handleUpdateSection,
   handleDeleteSection,
@@ -292,11 +295,8 @@ export function ViewRenderer({
             allTasks={tasks}
             projects={projects}
             onUpdate={handleUpdateTask}
-            onDelete={async (id: string) => {
-              const outcome = await handleDeleteTask(id);
-              if (isTaskMutationApplied(outcome)) handleNavigate("inbox");
-              return outcome;
-            }}
+            onDelete={handleDeleteTask}
+            onDeleted={() => handleNavigate("inbox")}
             onNavigateBack={() => window.history.back()}
             onSelect={(id: string) => handleNavigate("task", id)}
             onAddSubtask={handleAddSubtask}
@@ -305,6 +305,7 @@ export function ViewRenderer({
             availableTags={availableTags}
             tagLoadState={tagLoadState}
             onRetryTags={retryTags}
+            registerNavigationBlocker={registerNavigationBlocker}
           />,
         );
       }

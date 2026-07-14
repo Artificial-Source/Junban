@@ -273,15 +273,41 @@ export function TaskDetailPanel({
     action();
   }, []);
 
-  // Escape is guarded while an owned save is unresolved. Nested modal handlers
-  // capture and stop their own Escape before this listener.
+  // The detail modal owns dismissal and list-style task switching. App-level
+  // keyboard navigation is disabled while it is open; nested traps keep their
+  // own keys, and text editors keep ordinary j/k input.
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") requestClose();
+      if (dialogRef.current?.querySelector('[data-focus-trap-active="true"]')) return;
+
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        requestClose();
+        return;
+      }
+
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.matches("input, textarea, select") || target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (event.key === "j" && onNavigateNext) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        guardTaskNavigation(onNavigateNext);
+      } else if (event.key === "k" && onNavigatePrev) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        guardTaskNavigation(onNavigatePrev);
+      }
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [requestClose]);
+  }, [guardTaskNavigation, onNavigateNext, onNavigatePrev, requestClose]);
 
   const handleTitleBlur = async () => {
     const trimmed = title.trim();

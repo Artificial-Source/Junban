@@ -1,0 +1,308 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Task } from "../../src/core/types.js";
+
+const appMocks = vi.hoisted(() => ({
+  handleCloseDetail: vi.fn(),
+  handleSelectTask: vi.fn(),
+  handleUpdateTask: vi.fn(),
+  keyboardOptions: null as null | { enabled: boolean },
+  shortcutArgs: [] as unknown[],
+}));
+
+vi.mock("../../src/ui/app/AppProviders.js", () => ({
+  AppProviders: ({ children }: { children: React.ReactNode }) => children,
+}));
+
+vi.mock("../../src/ui/context/SettingsContext.js", () => ({
+  useGeneralSettings: () => ({
+    settings: { confirm_delete: "false" },
+    authoritativeSettings: {},
+    refreshSettings: vi.fn().mockResolvedValue({}),
+  }),
+}));
+
+const task = {
+  id: "task-1",
+  title: "Guarded task",
+  description: null,
+  status: "pending",
+  priority: 2,
+  dueDate: null,
+  dueTime: false,
+  completedAt: null,
+  projectId: null,
+  recurrence: null,
+  parentId: null,
+  remindAt: null,
+  estimatedMinutes: null,
+  actualMinutes: null,
+  deadline: null,
+  isSomeday: false,
+  sectionId: null,
+  dreadLevel: null,
+  tags: [],
+  sortOrder: 0,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+} satisfies Task;
+const nextTask = { ...task, id: "task-2", title: "Next task" } satisfies Task;
+
+vi.mock("../../src/ui/hooks/useRouting.js", () => ({
+  useRouting: () => ({
+    currentView: "inbox",
+    selectedProjectId: null,
+    selectedRouteTaskId: null,
+    selectedPluginViewId: null,
+    selectedFilterId: null,
+    settingsTab: "general",
+    focusModeOpen: false,
+    setFocusModeOpen: vi.fn(),
+    handleNavigate: vi.fn(),
+    registerNavigationBlocker: vi.fn(() => vi.fn()),
+    openSettingsTab: vi.fn(),
+  }),
+}));
+
+vi.mock("../../src/ui/app/useAppState.js", () => ({
+  useAppState: () => ({
+    featureSettings: { feature_chords: "true", feature_comments: "false" },
+    projects: [],
+    projectLoadState: { status: "ready", hasData: true, error: null },
+    state: {
+      tasks: [task, nextTask],
+      loading: false,
+      hasLoaded: true,
+      loadError: null,
+      refreshError: null,
+    },
+    refreshTasks: vi.fn(),
+    availableTags: [],
+    tagLoadState: { status: "ready", hasData: true, error: null },
+    savedFilters: [],
+    savedFiltersLoadState: { status: "ready", hasData: true, error: null },
+    retrySavedFilters: vi.fn(),
+    sections: [],
+    sectionLoadState: { status: "ready", hasData: true, error: null, scopeId: null },
+    taskComments: [],
+    taskActivity: [],
+    commentsActivityLoadState: {
+      status: "ready",
+      hasData: true,
+      error: null,
+      scopeId: "task-1",
+    },
+    blockedTaskIds: new Set<string>(),
+    visibleTasks: [task, nextTask],
+    inboxTaskCount: 2,
+    todayTaskCount: 0,
+    projectTaskCounts: new Map(),
+    projectCompletedCounts: new Map(),
+    commandPaletteOpen: false,
+    setCommandPaletteOpen: vi.fn(),
+    sidebarCollapsed: false,
+    setSidebarCollapsed: vi.fn(),
+    isMobile: false,
+    playSound: vi.fn(),
+    drawerOpen: false,
+    setDrawerOpen: vi.fn(),
+    settingsOpen: false,
+    setSettingsOpen: vi.fn(),
+    templateSelectorOpen: false,
+    setTemplateSelectorOpen: vi.fn(),
+    addTaskTrigger: 0,
+    setAddTaskTrigger: vi.fn(),
+    searchOpen: false,
+    setSearchOpen: vi.fn(),
+    projectModalOpen: false,
+    setProjectModalOpen: vi.fn(),
+    quickAddOpen: false,
+    setQuickAddOpen: vi.fn(),
+    extractTasksOpen: false,
+    setExtractTasksOpen: vi.fn(),
+    onboardingOpen: false,
+    setOnboardingOpen: vi.fn(),
+    onboardingMarkerLoadState: { status: "ready", hasData: true, error: null },
+    retryOnboardingMarker: vi.fn(),
+    undo: vi.fn(),
+    redo: vi.fn(),
+    toast: null,
+    dismissToast: vi.fn(),
+    showToast: vi.fn(),
+    pluginCommands: [],
+    panels: [],
+    pluginViews: [],
+    executeCommand: vi.fn(),
+    builtinPluginIds: new Set<string>(),
+    fetchProjects: vi.fn(),
+    fetchTags: vi.fn(),
+    fetchSections: vi.fn(),
+    fetchCommentsAndActivity: vi.fn(),
+    setTaskComments: vi.fn(),
+    setTaskActivity: vi.fn(),
+  }),
+}));
+
+vi.mock("../../src/ui/hooks/useTaskHandlers.js", () => ({
+  useTaskHandlers: () => ({
+    selectedTaskId: task.id,
+    setSelectedTaskId: vi.fn(),
+    selectedTask: task,
+    handleCreateTask: vi.fn(),
+    handleToggleTask: vi.fn(),
+    handleSelectTask: appMocks.handleSelectTask,
+    handleCloseDetail: appMocks.handleCloseDetail,
+    handleUpdateTask: appMocks.handleUpdateTask,
+    handleDeleteTask: vi.fn(),
+    handleUpdateDueDate: vi.fn(),
+    handleAddSubtask: vi.fn(),
+    handleIndent: vi.fn(),
+    handleOutdent: vi.fn(),
+    handleReorder: vi.fn(),
+  }),
+}));
+
+vi.mock("../../src/ui/app/useAppHandlers.js", () => ({
+  useAppHandlers: () => ({
+    handleDuplicateTask: vi.fn(),
+    handleCopyTaskLink: vi.fn(),
+    handleNavigate: vi.fn(),
+    handleAddTask: vi.fn(),
+    handleOpenVoice: vi.fn(),
+    handleCreateSection: vi.fn(),
+    handleUpdateSection: vi.fn(),
+    handleDeleteSection: vi.fn(),
+    handleMoveTask: vi.fn(),
+    handleAddComment: vi.fn(),
+    handleUpdateComment: vi.fn(),
+    handleDeleteComment: vi.fn(),
+    handleCreateProject: vi.fn(),
+    handleExtractedTasksCreate: vi.fn(),
+  }),
+}));
+
+vi.mock("../../src/ui/app/TaskContextMenu.js", () => ({
+  useTaskContextMenu: () => ({
+    contextMenu: null,
+    setContextMenu: vi.fn(),
+    contextMenuItems: [],
+    customDatePicker: null,
+    setCustomDatePicker: vi.fn(),
+    handleContextMenu: vi.fn(),
+  }),
+}));
+
+vi.mock("../../src/ui/hooks/useMultiSelect.js", () => ({
+  useMultiSelect: () => ({
+    selectedIds: new Set<string>(),
+    handleMultiSelect: vi.fn(),
+    clearSelection: vi.fn(),
+  }),
+}));
+vi.mock("../../src/ui/hooks/useBulkActions.js", () => ({
+  useBulkActions: () => ({
+    handleBulkComplete: vi.fn(),
+    handleBulkDelete: vi.fn(),
+    handleBulkMoveToProject: vi.fn(),
+    handleBulkAddTag: vi.fn(),
+  }),
+}));
+vi.mock("../../src/ui/hooks/useKeyboardNavigation.js", () => ({
+  useKeyboardNavigation: (options: { enabled: boolean }) => {
+    appMocks.keyboardOptions = options;
+  },
+}));
+vi.mock("../../src/ui/hooks/useAppShortcuts.js", () => ({
+  useAppShortcuts: (...args: unknown[]) => {
+    appMocks.shortcutArgs = args;
+  },
+}));
+vi.mock("../../src/ui/hooks/useReminders.js", () => ({ useReminders: vi.fn() }));
+vi.mock("../../src/ui/hooks/useAppCommands.js", () => ({ useAppCommands: () => [] }));
+
+vi.mock("../../src/ui/api/tasks.js", () => ({
+  getTaskRelations: vi.fn().mockResolvedValue({ blocks: [], blockedBy: [] }),
+  addTaskRelation: vi.fn().mockResolvedValue(undefined),
+  removeTaskRelation: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock("../../src/ui/app/AppLayout.js", async () => {
+  const { TaskDetailPanel } = await import("../../src/ui/components/TaskDetailPanel.js");
+  return {
+    AppLayout: (props: any) =>
+      props.selectedTask ? (
+        <TaskDetailPanel
+          task={props.selectedTask}
+          allTasks={props.tasks}
+          onUpdate={props.handleUpdateTask}
+          onDelete={props.handleDeleteTask}
+          onClose={props.handleCloseDetail}
+          onSelect={props.handleSelectTask}
+          onNavigatePrev={undefined}
+          onNavigateNext={() => props.handleSelectTask(nextTask.id)}
+          hasNext
+        />
+      ) : null,
+  };
+});
+
+import { App } from "../../src/ui/App.js";
+
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((resolvePromise) => {
+    resolve = resolvePromise;
+  });
+  return { promise, resolve };
+}
+
+describe("App task-detail keyboard ownership", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    appMocks.keyboardOptions = null;
+    appMocks.shortcutArgs = [];
+  });
+
+  it("keeps global list/shortcut handlers disabled and exposes a deferred save failure in the modal", async () => {
+    const save = deferred<{
+      state: "failed";
+      operation: "tasks.update";
+      committed: false;
+      message: string;
+      retryable: true;
+    }>();
+    appMocks.handleUpdateTask.mockReturnValue(save.promise);
+
+    render(<App />);
+    const title = await screen.findByLabelText("Task title");
+    expect(appMocks.keyboardOptions?.enabled).toBe(false);
+    expect(appMocks.shortcutArgs.at(-1)).toBe(false);
+
+    fireEvent.change(title, { target: { value: "Pending app edit" } });
+    fireEvent.blur(title);
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.keyDown(document, { key: "j" });
+    fireEvent.keyDown(document, { key: "k" });
+
+    expect(appMocks.handleCloseDetail).not.toHaveBeenCalled();
+    expect(appMocks.handleSelectTask).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "Task details" })).toHaveAttribute(
+      "aria-busy",
+      "true",
+    );
+
+    await act(async () =>
+      save.resolve({
+        state: "failed",
+        operation: "tasks.update",
+        committed: false,
+        message: "Deferred app failure",
+        retryable: true,
+      }),
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Deferred app failure");
+    await waitFor(() => expect(title).toHaveFocus());
+    expect(appMocks.handleCloseDetail).not.toHaveBeenCalled();
+  });
+});

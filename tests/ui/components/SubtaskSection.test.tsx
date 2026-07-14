@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 
 vi.mock("lucide-react", () => ({
   Plus: (props: any) => <svg data-testid="plus-icon" {...props} />,
@@ -201,15 +201,25 @@ describe("SubtaskSection", () => {
     expect(container.innerHTML).toBe("");
   });
 
-  it("collapses subtask list when header is clicked", () => {
+  it("exposes collapse state and removes collapsed controls from the tab and AT tree", () => {
     render(<SubtaskSection {...defaultProps} />);
 
-    expect(screen.getByText("Child 1")).toBeTruthy();
-    fireEvent.click(screen.getByText("Sub-tasks"));
-    // After collapse, the children are hidden via grid-template-rows: 0fr
-    // but still in the DOM (just hidden via overflow: hidden)
-    // Let's verify the section toggle works by checking the button text change
-    expect(screen.getByText("Sub-tasks")).toBeTruthy();
+    const toggle = screen.getByRole("button", { name: /Sub-tasks/ });
+    const contentId = toggle.getAttribute("aria-controls");
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(contentId).toBeTruthy();
+    expect(document.getElementById(contentId!)).toContainElement(screen.getByText("Child 1"));
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    const retainedContent = document.getElementById(contentId!);
+    expect(retainedContent).toHaveAttribute("hidden");
+    expect(retainedContent).toContainElement(screen.getByText("Child 1"));
+    expect(within(retainedContent!).queryByRole("button", { name: "Add sub-task" })).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Child 1")).toBeInTheDocument();
   });
 
   it("renders progress bar when children exist", () => {

@@ -20,8 +20,12 @@ export function useFocusTrap(
       returnFocusRef?.current ??
       (document.activeElement instanceof HTMLElement ? document.activeElement : null);
 
-    // Focus the first focusable child
+    // Mark the exact keyboard scope so recovery controls and parent traps can
+    // target the active trap rather than an outer dialog/backdrop.
     const container = containerRef.current;
+    container.dataset.focusTrapActive = "true";
+
+    // Focus the first focusable child
     const initialFocusable =
       container.querySelector<HTMLElement>("[data-autofocus]") ??
       container.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
@@ -30,10 +34,10 @@ export function useFocusTrap(
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Tab") return;
 
-      // A nested modal owns focus while it is present. Its own trap handles
-      // both normal cycling and any programmatic escape without the parent
-      // trap moving focus back into the underlying dialog.
-      if (container.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      // A nested active trap owns focus while it is present. Its own trap
+      // handles both normal cycling and any programmatic escape without the
+      // parent trap moving focus back into the underlying dialog.
+      if (container.querySelector('[data-focus-trap-active="true"]')) return;
 
       const focusable = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
       if (focusable.length === 0) return;
@@ -64,6 +68,7 @@ export function useFocusTrap(
 
     return () => {
       document.removeEventListener("keydown", handleKeyDown);
+      delete container.dataset.focusTrapActive;
       // Restore focus only while the original target remains part of the document.
       if (previousFocusRef.current?.isConnected) {
         previousFocusRef.current.focus({ preventScroll: true });

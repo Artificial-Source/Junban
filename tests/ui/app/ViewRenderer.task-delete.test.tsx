@@ -7,8 +7,22 @@ vi.mock("../../../src/ui/views/FiltersLabels.js", () => ({
 }));
 
 vi.mock("../../../src/ui/views/TaskPage.js", () => ({
-  TaskPage: ({ onDelete }: { onDelete: (id: string) => Promise<unknown> }) => (
-    <button onClick={() => void onDelete("t1")}>Delete route task</button>
+  TaskPage: ({
+    onDelete,
+    onDeleted,
+  }: {
+    onDelete: (id: string) => Promise<{ committed: boolean }>;
+    onDeleted?: () => void;
+  }) => (
+    <button
+      onClick={() =>
+        void onDelete("t1").then((outcome) => {
+          if (outcome.committed) onDeleted?.();
+        })
+      }
+    >
+      Delete route task
+    </button>
   ),
 }));
 
@@ -83,6 +97,7 @@ function renderTaskDelete(
         handleUpdateDueDate={noop}
         handleContextMenu={noop}
         handleNavigate={handleNavigate}
+        registerNavigationBlocker={() => noop}
         handleCreateSection={noop}
         handleUpdateSection={noop}
         handleDeleteSection={noop}

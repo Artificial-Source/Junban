@@ -14,8 +14,11 @@ export function useAppShortcuts(
   setQuickAddOpen?: React.Dispatch<React.SetStateAction<boolean>>,
   handleNavigate?: (view: string, id?: string) => void,
   chordsEnabled: boolean = true,
+  enabled: boolean = true,
 ) {
   useEffect(() => {
+    if (!enabled) return;
+
     shortcutManager.register({
       id: "command-palette",
       description: "Open Command Palette",
@@ -120,9 +123,7 @@ export function useAppShortcuts(
 
     const timeoutHandle = globalThis.setTimeout(loadCustomBindings, CUSTOM_BINDINGS_LOAD_DELAY_MS);
 
-    const handleKeyDown = (e: KeyboardEvent) => {
-      shortcutManager.handleKeyDown(e);
-    };
+    const handleKeyDown = (e: KeyboardEvent) => shortcutManager.handleKeyDown(e);
     document.addEventListener("keydown", handleKeyDown);
     return () => {
       document.removeEventListener("keydown", handleKeyDown);
@@ -142,5 +143,6 @@ export function useAppShortcuts(
     setQuickAddOpen,
     handleNavigate,
     chordsEnabled,
+    enabled,
   ]);
 }

@@ -1,6 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { X } from "lucide-react";
-import { hexToRgba } from "../../utils/color.js";
 import {
   isTaskMutationApplied,
   isTaskMutationOutcome,
@@ -133,16 +132,21 @@ export function TagsInput({
           return (
             <span
               key={tag}
-              className={`font-mono inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs ${
-                color ? "" : "bg-surface-tertiary text-on-surface-secondary"
-              }`}
-              style={color ? { backgroundColor: hexToRgba(color, 0.15), color } : undefined}
+              className="inline-flex items-center gap-1 rounded-full border border-accent-action bg-surface-tertiary px-2 py-0.5 font-mono text-xs text-on-surface-secondary"
             >
+              {color && (
+                <span
+                  aria-hidden="true"
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: color }}
+                />
+              )}
               {tag}
               <button
+                type="button"
                 onClick={() => removeTag(tag)}
                 disabled={pending}
-                className="opacity-60 hover:opacity-100 transition-opacity"
+                className="rounded text-on-surface-secondary transition-colors hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
                 aria-label={`Remove tag ${tag}`}
               >
                 <X size={10} />
@@ -163,6 +167,7 @@ export function TagsInput({
           onFocus={() => setShowSuggestions(true)}
           onKeyDown={handleKeyDown}
           placeholder={value.length === 0 ? placeholder : ""}
+          aria-label="Add tag"
           className="flex-1 min-w-[80px] text-sm bg-transparent border-none outline-none text-on-surface placeholder-on-surface-muted/50"
         />
       </div>

@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as schema from "../../src/db/schema.js";
+import { executeWithDurableReceipt } from "../../src/application/durable-receipts.js";
 import { TaskService } from "../../src/core/tasks.js";
 import { TagService } from "../../src/core/tags.js";
 import { EventBus } from "../../src/core/event-bus.js";
@@ -18,7 +19,7 @@ import {
   type IStorage,
   type ReminderOccurrenceRow,
 } from "../../src/storage/interface.js";
-import { getNextOccurrenceId } from "../../src/utils/ids.js";
+import { generateOperationIdentity, getNextOccurrenceId } from "../../src/utils/ids.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const migrationsFolder = path.resolve(__dirname, "../../src/db/migrations");
@@ -904,6 +905,208 @@ describe.each(backends)("%s composite write guarantees", (kind) => {
 
     await taskService.undoCompletion(receipt.completionDelta);
     expect(storage.getReminderOccurrence(before.id)).toEqual(before);
+  });
+
+  it("restores unchanged cancelled and delivered reminder audit for a source and descendant", async () => {
+    const { storage, taskService } = createHarness(kind);
+    const source = await taskService.create({
+      title: "Reminder audit source",
+      dueDate: "2099-07-14T09:00:00.000Z",
+      remindAt: "2099-07-14T08:30:00.000Z",
+    });
+    const descendant = await taskService.create({
+      title: "Reminder audit descendant",
+      parentId: source.id,
+      dueDate: "2099-07-14T10:00:00.000Z",
+      remindAt: "2099-07-14T09:30:00.000Z",
+    });
+    const sourceMaterialized = storage.listReminderOccurrencesByTaskIds([source.id])[0]!;
+    const descendantMaterialized = storage.listReminderOccurrencesByTaskIds([descendant.id])[0]!;
+    const cancelled: ReminderOccurrenceRow = {
+      ...sourceMaterialized,
+      status: "cancelled",
+      attempts: 7,
+      nextAttemptAt: "2099-07-14T08:45:00.000Z",
+      lastError: "preserve cancelled retry audit",
+      updatedAt: "2099-07-14T08:00:00.000Z",
+    };
+    const delivered: ReminderOccurrenceRow = {
+      ...descendantMaterialized,
+      status: "delivered",
+      attempts: 3,
+      nextAttemptAt: "2099-07-14T09:35:00.000Z",
+      deliveredAt: "2099-07-14T09:31:00.000Z",
+      deliveredChannel: "native",
+      lastError: null,
+      updatedAt: "2099-07-14T09:31:00.000Z",
+    };
+    for (const row of [cancelled, delivered]) {
+      storage.deleteReminderOccurrence(row.id);
+      storage.insertReminderOccurrence(row);
+    }
+
+    const receipt = await taskService.complete(source.id);
+    expect(receipt.completionDelta.reminderOccurrences).toHaveLength(2);
+    expect(receipt.completionDelta.reminderOccurrences).toEqual(
+      expect.arrayContaining([
+        { before: cancelled, after: cancelled },
+        { before: delivered, after: delivered },
+      ]),
+    );
+
+    await taskService.undoCompletion(receipt.completionDelta);
+    await taskService.undoCompletion(receipt.completionDelta);
+
+    expect(storage.getReminderOccurrence(cancelled.id)).toEqual(cancelled);
+    expect(storage.getReminderOccurrence(delivered.id)).toEqual(delivered);
+    expect(
+      storage.completeReminderOccurrence(
+        delivered.id,
+        "duplicate-owner",
+        "2099-07-14T09:40:00.000Z",
+        "native",
+      ),
+    ).toEqual({ changes: 0, occurrence: delivered });
+  });
+
+  it("restores unchanged cancelled reminder audit from one shared bulk completion delta", async () => {
+    const { storage, taskService } = createHarness(kind);
+    const sources = await Promise.all([
+      taskService.create({
+        title: "Bulk reminder audit one",
+        remindAt: "2099-08-01T08:00:00.000Z",
+      }),
+      taskService.create({
+        title: "Bulk reminder audit two",
+        remindAt: "2099-08-01T09:00:00.000Z",
+      }),
+    ]);
+    const cancelledRows = storage
+      .listReminderOccurrencesByTaskIds(sources.map((task) => task.id))
+      .map(
+        (row, index): ReminderOccurrenceRow => ({
+          ...row,
+          status: "cancelled",
+          attempts: index + 4,
+          nextAttemptAt: `2099-08-01T${index === 0 ? "08:15" : "09:15"}:00.000Z`,
+          lastError: `bulk retry audit ${index}`,
+          updatedAt: `2099-08-01T0${index + 6}:00:00.000Z`,
+        }),
+      );
+    for (const row of cancelledRows) {
+      storage.deleteReminderOccurrence(row.id);
+      storage.insertReminderOccurrence(row);
+    }
+
+    const receipts = await taskService.completeMany(sources.map((task) => task.id));
+    expect(receipts).toHaveLength(2);
+    expect(receipts[0]!.completionDelta).toBe(receipts[1]!.completionDelta);
+    expect(receipts[0]!.completionDelta.reminderOccurrences).toEqual(
+      expect.arrayContaining(cancelledRows.map((row) => ({ before: row, after: row }))),
+    );
+
+    await taskService.undoCompletion(receipts[0]!.completionDelta);
+    for (const row of cancelledRows) {
+      expect(storage.getReminderOccurrence(row.id)).toEqual(row);
+    }
+  });
+
+  it("durably replays exact unchanged reminder transitions without redispatch", async () => {
+    const { storage, taskService } = createHarness(kind);
+    const source = await taskService.create({
+      title: "Durable reminder transition replay",
+      remindAt: "2099-09-01T08:00:00.000Z",
+    });
+    const materialized = storage.listReminderOccurrencesByTaskIds([source.id])[0]!;
+    const cancelled: ReminderOccurrenceRow = {
+      ...materialized,
+      status: "cancelled",
+      attempts: 6,
+      nextAttemptAt: "2099-09-01T08:20:00.000Z",
+      lastError: "durable retry audit",
+      updatedAt: "2099-09-01T07:00:00.000Z",
+    };
+    storage.deleteReminderOccurrence(cancelled.id);
+    storage.insertReminderOccurrence(cancelled);
+    const identity = generateOperationIdentity();
+    const fingerprint = "a".repeat(64);
+
+    const receipt = await executeWithDurableReceipt(
+      storage,
+      "tasks.complete",
+      identity,
+      fingerprint,
+      () => taskService.complete(source.id),
+    );
+    const replayDispatch = vi.fn();
+    const replay = await executeWithDurableReceipt(
+      storage,
+      "tasks.complete",
+      identity,
+      fingerprint,
+      replayDispatch,
+    );
+
+    expect(replay).toEqual(receipt);
+    expect(replay.completionDelta.reminderOccurrences).toEqual([
+      { before: cancelled, after: cancelled },
+    ]);
+    expect(replayDispatch).not.toHaveBeenCalled();
+    await taskService.undoCompletion(replay.completionDelta);
+    expect(storage.getReminderOccurrence(cancelled.id)).toEqual(cancelled);
+  });
+
+  it.each([
+    {
+      status: "cancelled" as const,
+      mutate: (row: ReminderOccurrenceRow): ReminderOccurrenceRow => ({
+        ...row,
+        attempts: row.attempts + 1,
+        nextAttemptAt: "2099-10-01T08:25:00.000Z",
+        lastError: "concurrent cancelled edit",
+        updatedAt: "2099-10-01T08:05:00.000Z",
+      }),
+    },
+    {
+      status: "delivered" as const,
+      mutate: (row: ReminderOccurrenceRow): ReminderOccurrenceRow => ({
+        ...row,
+        deliveredAt: "2099-10-01T08:35:00.000Z",
+        deliveredChannel: "concurrent-channel",
+        updatedAt: "2099-10-01T08:35:00.000Z",
+      }),
+    },
+  ])("conflicts on an exact $status source reminder audit edit", async ({ status, mutate }) => {
+    const { storage, taskService } = createHarness(kind);
+    const source = await taskService.create({
+      title: `Exact ${status} reminder conflict`,
+      remindAt: "2099-10-01T08:30:00.000Z",
+    });
+    const materialized = storage.listReminderOccurrencesByTaskIds([source.id])[0]!;
+    const before: ReminderOccurrenceRow = {
+      ...materialized,
+      status,
+      attempts: 5,
+      nextAttemptAt: "2099-10-01T08:40:00.000Z",
+      deliveredAt: status === "delivered" ? "2099-10-01T08:31:00.000Z" : null,
+      deliveredChannel: status === "delivered" ? "native" : null,
+      lastError: status === "cancelled" ? "prior retry audit" : null,
+      updatedAt: "2099-10-01T08:00:00.000Z",
+    };
+    storage.deleteReminderOccurrence(before.id);
+    storage.insertReminderOccurrence(before);
+
+    const receipt = await taskService.complete(source.id);
+    expect(receipt.completionDelta.reminderOccurrences).toEqual([{ before, after: before }]);
+    const concurrent = mutate(before);
+    storage.deleteReminderOccurrence(concurrent.id);
+    storage.insertReminderOccurrence(concurrent);
+
+    await expect(taskService.undoCompletion(receipt.completionDelta)).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    expect(await taskService.get(source.id)).toMatchObject({ status: "completed" });
+    expect(storage.getReminderOccurrence(concurrent.id)).toEqual(concurrent);
   });
 
   it("rejects a generated reminder edit without partially undoing completion", async () => {

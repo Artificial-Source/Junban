@@ -133,7 +133,10 @@ export interface TaskCompletionDeltaEntry {
 export interface TaskCompletionDelta {
   changedTasks: TaskCompletionDeltaEntry[];
   createdOccurrences: UndoCompletionOccurrence[];
-  /** Exact source-task reminder transitions; optional only for legacy empty deltas. */
+  /**
+   * Exact source/descendant reminder rows before and after reconciliation;
+   * optional only for legacy empty deltas.
+   */
   reminderOccurrences?: TaskCompletionReminderDelta[];
 }
 
@@ -1027,13 +1030,12 @@ export class TaskService {
       reminderRowsBefore,
       reminderRowsAfter,
     );
+    // Undo reconciliation can reactivate a cancelled row whose task intent is
+    // restored. Retain every source/descendant row, including unchanged
+    // cancelled and delivered audit, so undo can validate and restore it exactly.
     delta.reminderOccurrences = reminderTransitions.filter((transition) => {
       const taskId = transition.after?.taskId ?? transition.before?.taskId;
-      return (
-        taskId !== undefined &&
-        changedTaskIds.has(taskId) &&
-        !this.exactRecordMatches(transition.before, transition.after)
-      );
+      return taskId !== undefined && changedTaskIds.has(taskId);
     });
     delta.createdOccurrences.push(
       ...this.captureGeneratedOccurrenceSnapshots(
@@ -1207,7 +1209,7 @@ export class TaskService {
           taskId,
           transitions,
           ownership?.remindersByTaskId.get(taskId) ?? [],
-          false,
+          true,
           changedTaskIsAfter.get(taskId) === true,
         );
       }

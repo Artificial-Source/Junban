@@ -6,6 +6,7 @@ import YAML from "yaml";
 import { z } from "zod";
 import { parseTaskFile } from "../markdown-utils.js";
 import { StorageError } from "../../core/errors.js";
+import { parseOperationIdentity } from "../../utils/ids.js";
 import { isSafeIdSegment } from "../../utils/safe-id.js";
 import {
   REMINDER_DELIVERY_CHANNEL_MAX_LENGTH,
@@ -15,6 +16,11 @@ import {
   normalizeReminderTimestamp,
   reminderOccurrenceId,
 } from "../interface.js";
+import {
+  MARKDOWN_OPERATION_RECEIPT_AGGREGATE_MAX_BYTES,
+  OPERATION_RECEIPT_MAX_RESULT_BYTES,
+  OPERATION_RECEIPT_MAX_ROWS,
+} from "../operation-receipt-retention.js";
 import {
   MARKDOWN_REMINDER_AGGREGATE_MAX_BYTES,
   MARKDOWN_REMINDER_AGGREGATE_MAX_ROWS,
@@ -41,6 +47,7 @@ import type {
   AiMemoryRow,
   ReminderDeliveryLeaseRow,
   ReminderOccurrenceRow,
+  OperationReceiptRow,
   MarkdownFileCacheEntry,
   MarkdownIndexes,
   MarkdownRefreshMetrics,
@@ -140,6 +147,52 @@ const ReminderLeaseAggregateDocument = z
   .object({
     version: z.literal(1),
     lease: ReminderLeaseDocument,
+  })
+  .strict();
+
+const OperationReceiptDocument = z
+  .object({
+    operation: z.string().min(1).max(100),
+    identity: z.string().min(1).max(200),
+    identityVersion: z.literal(1),
+    issuedAt: z.number().int().nonnegative(),
+    fingerprint: z.string().regex(/^[a-f\d]{64}$/),
+    state: z.enum(["pending", "retryable", "persistence-pending", "committed"]),
+    resultJson: z.string().nullable(),
+    resultBytes: z.number().int().nonnegative().max(OPERATION_RECEIPT_MAX_RESULT_BYTES),
+    createdAt: CanonicalReminderTimestamp,
+    updatedAt: CanonicalReminderTimestamp,
+  })
+  .strict()
+  .superRefine((receipt, context) => {
+    const parsedIdentity = parseOperationIdentity(receipt.identity);
+    if (parsedIdentity?.issuedAt !== receipt.issuedAt) {
+      context.addIssue({ code: z.ZodIssueCode.custom, message: "Receipt identity is invalid" });
+    }
+    const hasExactResult = receipt.state === "committed" || receipt.state === "persistence-pending";
+    if (hasExactResult !== (receipt.resultJson !== null)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, message: "Receipt result state is invalid" });
+    }
+    if (!hasExactResult && receipt.resultBytes !== 0) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Pending receipt has result bytes",
+      });
+    }
+    if (
+      receipt.resultJson !== null &&
+      new TextEncoder().encode(receipt.resultJson).byteLength !== receipt.resultBytes
+    ) {
+      context.addIssue({ code: z.ZodIssueCode.custom, message: "Receipt byte count is invalid" });
+    }
+  });
+
+const OperationReceiptsAggregateDocument = z
+  .object({
+    version: z.literal(1),
+    prunedThroughIssuedAt: z.number().int().nonnegative(),
+    updatedAt: CanonicalReminderTimestamp,
+    receipts: z.array(OperationReceiptDocument).max(OPERATION_RECEIPT_MAX_ROWS),
   })
   .strict();
 
@@ -619,6 +672,37 @@ export function persistAiMemories(idx: MarkdownIndexes): void {
   }
 }
 
+export function persistOperationReceipts(idx: MarkdownIndexes): void {
+  const filePath = path.join(idx.basePath, "_operation_receipts.json");
+  try {
+    const document = {
+      version: 1 as const,
+      prunedThroughIssuedAt: idx.operationReceiptAuthority.prunedThroughIssuedAt,
+      updatedAt: idx.operationReceiptAuthority.updatedAt,
+      receipts: Array.from(idx.operationReceiptIndex.values(), (receipt) => ({ ...receipt })).sort(
+        (left, right) =>
+          left.issuedAt - right.issuedAt ||
+          left.operation.localeCompare(right.operation) ||
+          left.identity.localeCompare(right.identity),
+      ),
+    };
+    OperationReceiptsAggregateDocument.parse(document);
+    const content = `${JSON.stringify(document)}\n`;
+    if (
+      new TextEncoder().encode(content).byteLength > MARKDOWN_OPERATION_RECEIPT_AGGREGATE_MAX_BYTES
+    ) {
+      throw new StorageError(
+        `Operation receipt aggregate exceeds ${MARKDOWN_OPERATION_RECEIPT_AGGREGATE_MAX_BYTES} bytes`,
+      );
+    }
+    // Retain an authority-only document after pruning all receipts. Removing it
+    // would forget the fail-closed cutoff and permit an old identity to execute.
+    writeMarkdownFile(idx, filePath, content);
+  } catch (err) {
+    throw new StorageError(`write ${filePath}`, err instanceof Error ? err : undefined);
+  }
+}
+
 function persistDedicatedReminderLease(idx: MarkdownIndexes): void {
   const filePath = path.join(idx.basePath, "_reminder_lease.yaml");
   if (!idx.reminderDeliveryLease) {
@@ -784,14 +868,14 @@ export function loadTasksFromDir(
     if (idx.taskIndex.has(task.id)) {
       throw new StorageError(`Task "${task.id}" already exists in Markdown files`);
     }
-    if (
-      task.recurrenceSourceId &&
-      Array.from(idx.taskIndex.values()).some(
-        (entry) => entry.row.recurrenceSourceId === task.recurrenceSourceId,
-      )
-    ) {
+    if (task.recurrenceSourceId && idx.recurrenceSourceIndex.has(task.recurrenceSourceId)) {
       throw new StorageError(
         `Recurring occurrence for task "${task.recurrenceSourceId}" already exists in Markdown files`,
+      );
+    }
+    if (task.creationIdentity && idx.taskCreationIdentityIndex.has(task.creationIdentity)) {
+      throw new StorageError(
+        `Task creation identity "${task.creationIdentity}" already exists in Markdown files`,
       );
     }
 
@@ -800,6 +884,8 @@ export function loadTasksFromDir(
       filePath,
       description: task.description,
     });
+    if (task.recurrenceSourceId) idx.recurrenceSourceIndex.set(task.recurrenceSourceId, task.id);
+    if (task.creationIdentity) idx.taskCreationIdentityIndex.set(task.creationIdentity, task.id);
 
     // Resolve tag names to IDs. Unknown persisted names are an integrity
     // failure: silently dropping them would erase user frontmatter on rewrite.
@@ -1219,6 +1305,74 @@ export function validateLoadedIntegrity(idx: MarkdownIndexes): void {
       );
     }
     relationKeys.add(key);
+  }
+}
+
+export function loadOperationReceipts(idx: MarkdownIndexes): void {
+  const filePath = assertCanonicalReminderStatePath(
+    idx,
+    "_operation_receipts.json",
+    "operation receipt aggregate",
+  );
+  if (!fs.existsSync(filePath)) return;
+
+  const document = loadCachedParsed(idx, filePath, "operation-receipts", (content) => {
+    if (
+      new TextEncoder().encode(content).byteLength > MARKDOWN_OPERATION_RECEIPT_AGGREGATE_MAX_BYTES
+    ) {
+      throw new StorageError(
+        `Operation receipt aggregate ${filePath} exceeds ${MARKDOWN_OPERATION_RECEIPT_AGGREGATE_MAX_BYTES} bytes`,
+      );
+    }
+    let value: unknown;
+    try {
+      value = JSON.parse(content);
+    } catch (error) {
+      throw new StorageError(
+        `Operation receipt aggregate ${filePath} is invalid JSON`,
+        error instanceof Error ? error : undefined,
+      );
+    }
+    const parsed = OperationReceiptsAggregateDocument.safeParse(value);
+    if (!parsed.success) {
+      throw new StorageError(
+        `Operation receipt aggregate ${filePath} failed validation: ${parsed.error.issues
+          .map((issue) => issue.message)
+          .join("; ")}`,
+      );
+    }
+    return parsed.data;
+  });
+
+  idx.operationReceiptAuthority = {
+    scope: "task-mutations",
+    prunedThroughIssuedAt: document.prunedThroughIssuedAt,
+    updatedAt: document.updatedAt,
+  };
+  for (const raw of document.receipts) {
+    const receipt = { ...raw } as OperationReceiptRow;
+    const key = `${receipt.operation}\u0000${receipt.identity}`;
+    if (idx.operationReceiptIndex.has(key)) {
+      throw new StorageError(
+        `Operation receipt "${receipt.operation}" / "${receipt.identity}" is duplicated`,
+      );
+    }
+    if (receipt.issuedAt <= document.prunedThroughIssuedAt) {
+      throw new StorageError(
+        `Operation receipt "${receipt.operation}" / "${receipt.identity}" is at or before the pruning authority`,
+      );
+    }
+    if (receipt.resultJson !== null) {
+      try {
+        JSON.parse(receipt.resultJson);
+      } catch (error) {
+        throw new StorageError(
+          `Operation receipt "${receipt.operation}" / "${receipt.identity}" has invalid replay JSON`,
+          error instanceof Error ? error : undefined,
+        );
+      }
+    }
+    idx.operationReceiptIndex.set(key, receipt);
   }
 }
 

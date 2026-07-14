@@ -51,6 +51,7 @@ describe("server error handler", () => {
     await expect(response.json()).resolves.toEqual({
       error: "Invalid JSON in request body",
       code: "INVALID_JSON",
+      committed: false,
     });
   });
 

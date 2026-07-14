@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { TaskInput } from "../components/TaskInput.js";
 import { isTauri } from "../../utils/tauri.js";
-import { generateId } from "../../utils/ids.js";
+import { generateOperationIdentity } from "../../utils/ids.js";
 import type { ParsedTask } from "../../parser/task-parser.js";
 import {
   parseQuickCaptureAck,
@@ -348,7 +348,7 @@ export function QuickCapture() {
 
       const logical: LogicalSubmission = {
         request: {
-          requestId: generateId(),
+          requestId: generateOperationIdentity(),
           task: {
             title: input.title,
             priority: input.priority,

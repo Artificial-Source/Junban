@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from "vitest";
 import { taskRoutes } from "../../src/api/tasks.js";
 import { PostCommitDurabilityError } from "../../src/core/errors.js";
+import { generateOperationIdentity } from "../../src/utils/ids.js";
+import { createReceiptStorage } from "../helpers/receipt-storage.js";
 
 function createTaskRequest(title: string, idempotencyKey?: string): Request {
   return new Request("http://localhost/", {
@@ -16,11 +18,15 @@ function createTaskRequest(title: string, idempotencyKey?: string): Request {
 describe("taskRoutes idempotency", () => {
   it("replays same-key results and treats a lost response as the same operation", async () => {
     const task = { id: "task-1", title: "One", status: "pending" };
-    const services = { taskService: { create: vi.fn().mockResolvedValue(task) } } as any;
+    const services = {
+      taskService: { create: vi.fn().mockResolvedValue(task) },
+      storage: createReceiptStorage(),
+    } as any;
     const app = taskRoutes(services);
 
-    const lostResponse = await app.request(createTaskRequest("One", "create-1"));
-    const replay = await app.request(createTaskRequest("One", "create-1"));
+    const identity = generateOperationIdentity();
+    const lostResponse = await app.request(createTaskRequest("One", identity));
+    const replay = await app.request(createTaskRequest("One", identity));
 
     expect(lostResponse.status).toBe(201);
     expect(replay.status).toBe(201);
@@ -35,13 +41,15 @@ describe("taskRoutes idempotency", () => {
       taskService: {
         create: vi.fn(() => new Promise((resolve) => (resolveCreate = resolve))),
       },
+      storage: createReceiptStorage(),
     } as any;
     const app = taskRoutes(services);
 
-    const first = app.request(createTaskRequest("One", "create-2"));
-    const duplicate = app.request(createTaskRequest("One", "create-2"));
+    const identity = generateOperationIdentity();
+    const first = app.request(createTaskRequest("One", identity));
+    const duplicate = app.request(createTaskRequest("One", identity));
     await vi.waitFor(() => expect(services.taskService.create).toHaveBeenCalledOnce());
-    const conflict = await app.request(createTaskRequest("Changed", "create-2"));
+    const conflict = await app.request(createTaskRequest("Changed", identity));
     resolveCreate(task);
 
     expect((await first).status).toBe(201);
@@ -72,6 +80,7 @@ describe("taskRoutes idempotency", () => {
           .fn()
           .mockRejectedValue(new PostCommitDurabilityError(new Error("disk unavailable"))),
       },
+      storage: createReceiptStorage(),
     } as any;
     const app = taskRoutes(services);
 
@@ -79,7 +88,7 @@ describe("taskRoutes idempotency", () => {
     expect(invalid.status).toBe(400);
     expect(services.taskService.create).not.toHaveBeenCalled();
 
-    const pending = await app.request(createTaskRequest("One", "create-pending"));
+    const pending = await app.request(createTaskRequest("One", generateOperationIdentity()));
     expect(pending.status).toBe(503);
     await expect(pending.json()).resolves.toMatchObject({
       code: "POST_COMMIT_DURABILITY_FAILED",

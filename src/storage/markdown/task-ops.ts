@@ -118,17 +118,13 @@ export function getTask(idx: MarkdownIndexes, id: string): TaskRow[] {
 }
 
 export function getTaskByRecurrenceSourceId(idx: MarkdownIndexes, sourceId: string): TaskRow[] {
-  for (const entry of idx.taskIndex.values()) {
-    if (entry.row.recurrenceSourceId === sourceId) return [hydrateTask(entry)];
-  }
-  return [];
+  const taskId = idx.recurrenceSourceIndex.get(sourceId);
+  return taskId ? getTask(idx, taskId) : [];
 }
 
 export function getTaskByCreationIdentity(idx: MarkdownIndexes, identity: string): TaskRow[] {
-  for (const entry of idx.taskIndex.values()) {
-    if (entry.row.creationIdentity === identity) return [hydrateTask(entry)];
-  }
-  return [];
+  const taskId = idx.taskCreationIdentityIndex.get(identity);
+  return taskId ? getTask(idx, taskId) : [];
 }
 
 export function insertTask(idx: MarkdownIndexes, task: TaskRow): MutationResult {
@@ -163,6 +159,8 @@ export function insertTask(idx: MarkdownIndexes, task: TaskRow): MutationResult 
   }
 
   idx.taskIndex.set(task.id, { row: { ...task, description: null }, filePath, description });
+  if (task.recurrenceSourceId) idx.recurrenceSourceIndex.set(task.recurrenceSourceId, task.id);
+  if (task.creationIdentity) idx.taskCreationIdentityIndex.set(task.creationIdentity, task.id);
   return OK;
 }
 
@@ -257,6 +255,14 @@ export function updateTask(
   }
 
   idx.taskIndex.set(id, { row: newRow, filePath: newFilePath, description: newDescription });
+  if (oldRow.recurrenceSourceId !== newRow.recurrenceSourceId) {
+    if (oldRow.recurrenceSourceId) idx.recurrenceSourceIndex.delete(oldRow.recurrenceSourceId);
+    if (newRow.recurrenceSourceId) idx.recurrenceSourceIndex.set(newRow.recurrenceSourceId, id);
+  }
+  if (oldRow.creationIdentity !== newRow.creationIdentity) {
+    if (oldRow.creationIdentity) idx.taskCreationIdentityIndex.delete(oldRow.creationIdentity);
+    if (newRow.creationIdentity) idx.taskCreationIdentityIndex.set(newRow.creationIdentity, id);
+  }
   return OK;
 }
 
@@ -277,6 +283,8 @@ export function deleteTask(idx: MarkdownIndexes, id: string): MutationResult {
     throw new StorageError(`delete ${entry.filePath}`, err instanceof Error ? err : undefined);
   }
   idx.taskIndex.delete(id);
+  if (entry.row.recurrenceSourceId) idx.recurrenceSourceIndex.delete(entry.row.recurrenceSourceId);
+  if (entry.row.creationIdentity) idx.taskCreationIdentityIndex.delete(entry.row.creationIdentity);
   idx.taskTagIndex.delete(id);
   idx.taskCommentIndex.delete(id);
   idx.taskActivityIndex.delete(id);

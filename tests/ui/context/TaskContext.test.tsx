@@ -28,9 +28,9 @@ const taskApiMocks = vi.hoisted(() => ({
     createdAt: "2026-01-01",
     updatedAt: "2026-01-01",
   }),
-  deleteTask: vi.fn().mockResolvedValue(undefined),
+  deleteTask: vi.fn().mockResolvedValue({ tasks: [{ id: "task-1" }], relations: [] }),
   completeManyTasks: vi.fn().mockResolvedValue([]),
-  deleteManyTasks: vi.fn().mockResolvedValue(undefined),
+  deleteManyTasks: vi.fn().mockResolvedValue({ tasks: [], relations: [] }),
   updateManyTasks: vi.fn().mockResolvedValue([]),
   restoreTask: vi.fn().mockResolvedValue({
     id: "task-1",
@@ -114,7 +114,9 @@ describe("TaskContext", () => {
       createdAt: "2026-01-01",
       updatedAt: "2026-01-01",
     });
-    taskApiMocks.deleteTask.mockReset().mockResolvedValue(undefined);
+    taskApiMocks.deleteTask
+      .mockReset()
+      .mockResolvedValue({ tasks: [{ id: "task-1" }], relations: [] });
   });
 
   it("throws when used outside provider", () => {

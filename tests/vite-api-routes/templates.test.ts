@@ -67,6 +67,7 @@ describe("vite template routes", () => {
     expect(response.json).toEqual({
       error: "Invalid JSON in request body",
       code: "INVALID_JSON",
+      committed: false,
     });
   });
 

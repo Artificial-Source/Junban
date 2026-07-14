@@ -10,7 +10,7 @@ import {
 import { addTaskRelation, listTaskRelations } from "../api/tasks.js";
 import type { ApplicationMutationOptions } from "../../application/operations.js";
 import type { UndoableAction } from "../../core/undo.js";
-import { generateId } from "../../utils/ids.js";
+import { generateOperationIdentity } from "../../utils/ids.js";
 import type { Task, CreateTaskInput, UpdateTaskInput } from "../../core/types.js";
 import {
   durablyAcknowledgedTaskMutation,
@@ -31,6 +31,10 @@ interface RetainedTagBatch {
   updates: Array<{ taskId: string; tags: string[] }>;
   nextIndex: number;
   mutation?: ApplicationMutationOptions;
+}
+
+function withoutMutationValue<T>(outcome: TaskMutationOutcome<T>): TaskMutationOutcome<void> {
+  return outcome.state === "failed" ? outcome : { ...outcome, value: undefined };
 }
 
 async function performBulkOutcomeAction<T>(
@@ -55,6 +59,7 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
     state,
     completeManyTasks,
     undoTaskCompletion,
+    undoTaskUpdate,
     deleteManyTasks,
     updateManyTasks,
     updateTask,
@@ -73,25 +78,20 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
   // persistence remains undoable, but is never represented as a durable save.
   const actionApi = useMemo(
     () => ({
-      completeTask: async (id: string, mutation?: ApplicationMutationOptions) => {
-        requireTaskMutationApplied(await completeTask(id, mutation));
-      },
-      deleteTask: async (id: string, mutation?: ApplicationMutationOptions) => {
-        requireTaskMutationApplied(await deleteTask(id, mutation));
-      },
+      completeTask: async (id: string, mutation?: ApplicationMutationOptions) =>
+        requireTaskMutationApplied(await completeTask(id, mutation)).value,
+      deleteTask: async (id: string, mutation?: ApplicationMutationOptions) =>
+        requireTaskMutationApplied(await deleteTask(id, mutation)).value,
       updateTask: async (
         id: string,
         input: UpdateTaskInput,
         mutation?: ApplicationMutationOptions,
-      ) => {
-        requireTaskMutationApplied(await updateTask(id, input, mutation));
-      },
+      ) => requireTaskMutationApplied(await updateTask(id, input, mutation)).value,
       createTask: async (input: CreateTaskInput, mutation?: ApplicationMutationOptions) => {
         requireTaskMutationApplied(await createTask(input, mutation));
       },
-      restoreTask: async (task: Task, mutation?: ApplicationMutationOptions) => {
-        requireTaskMutationApplied(await restoreTask(task, mutation));
-      },
+      restoreTask: async (task: Task, mutation?: ApplicationMutationOptions) =>
+        requireTaskMutationApplied(await restoreTask(task, mutation)).value,
       listTasks: async () => state.tasks,
       listTaskRelations,
       addTaskRelation: (
@@ -100,28 +100,23 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
         type: "blocks" = "blocks",
         mutation?: ApplicationMutationOptions,
       ) => addTaskRelation(taskId, relatedTaskId, type, mutation),
-      completeManyTasks: async (ids: string[], mutation?: ApplicationMutationOptions) => {
-        requireTaskMutationApplied(await completeManyTasks(ids, mutation));
-      },
+      completeManyTasks: async (ids: string[], mutation?: ApplicationMutationOptions) =>
+        requireTaskMutationApplied(await completeManyTasks(ids, mutation)).value,
       undoTaskCompletion: async (
-        changedTaskIds: string[],
-        createdOccurrences: Array<{ id: string; sourceId: string }>,
+        delta: import("../../core/tasks.js").TaskCompletionDelta,
         mutation?: ApplicationMutationOptions,
-      ) => {
-        requireTaskMutationApplied(
-          await undoTaskCompletion(changedTaskIds, createdOccurrences, mutation),
-        );
-      },
-      deleteManyTasks: async (ids: string[], mutation?: ApplicationMutationOptions) => {
-        requireTaskMutationApplied(await deleteManyTasks(ids, mutation));
-      },
+      ) => requireTaskMutationApplied(await undoTaskCompletion(delta, mutation)).value,
+      undoTaskUpdate: async (
+        delta: import("../../core/tasks.js").TaskUpdateDelta,
+        mutation?: ApplicationMutationOptions,
+      ) => requireTaskMutationApplied(await undoTaskUpdate(delta, mutation)).value,
+      deleteManyTasks: async (ids: string[], mutation?: ApplicationMutationOptions) =>
+        requireTaskMutationApplied(await deleteManyTasks(ids, mutation)).value,
       updateManyTasks: async (
         ids: string[],
         changes: UpdateTaskInput,
         mutation?: ApplicationMutationOptions,
-      ) => {
-        requireTaskMutationApplied(await updateManyTasks(ids, changes, mutation));
-      },
+      ) => requireTaskMutationApplied(await updateManyTasks(ids, changes, mutation)).value,
       refreshTasks: async () => {
         await refreshTasks();
       },
@@ -134,6 +129,7 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
       restoreTask,
       completeManyTasks,
       undoTaskCompletion,
+      undoTaskUpdate,
       deleteManyTasks,
       updateManyTasks,
       refreshTasks,
@@ -157,7 +153,7 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
           completeManyTasks: async (taskIds: string[], mutation?: ApplicationMutationOptions) => {
             const result = await completeManyTasks(taskIds, mutation);
             next.outcome = result;
-            requireTaskMutationApplied(result);
+            return requireTaskMutationApplied(result).value;
           },
         };
         next.action = createBulkCompleteAction(scopedActionApi, tasks);
@@ -194,8 +190,8 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
           ...actionApi,
           deleteManyTasks: async (taskIds: string[], mutation?: ApplicationMutationOptions) => {
             const result = await deleteManyTasks(taskIds, mutation);
-            next.outcome = result;
-            requireTaskMutationApplied(result);
+            next.outcome = withoutMutationValue(result);
+            return requireTaskMutationApplied(result).value;
           },
         };
         next.action = createBulkDeleteAction(scopedActionApi, tasks);
@@ -207,7 +203,7 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
         retainedActionsRef.current.delete(fingerprint);
       }
     } else {
-      outcome = await deleteManyTasks(ids);
+      outcome = withoutMutationValue(await deleteManyTasks(ids));
     }
 
     if (isTaskMutationApplied(outcome)) {
@@ -239,7 +235,7 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
           ) => {
             const result = await updateManyTasks(taskIds, changes, mutation);
             next.outcome = result;
-            requireTaskMutationApplied(result);
+            return requireTaskMutationApplied(result).value;
           },
         };
         next.action = createBulkUpdateAction(scopedActionApi, tasks, { projectId });
@@ -284,17 +280,18 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
     }
 
     const updated: Task[] = [];
-    let pendingOutcome: PendingTaskMutation | null = null;
+    let pendingOutcome: PendingTaskMutation<Task[]> | null = null;
     while (batch.nextIndex < batch.updates.length) {
       const update = batch.updates[batch.nextIndex];
-      batch.mutation ??= { idempotencyKey: generateId() };
+      batch.mutation ??= { idempotencyKey: generateOperationIdentity() };
       const outcome = await updateTask(update.taskId, { tags: update.tags }, batch.mutation);
       if (!isTaskMutationApplied(outcome)) {
         if (outcome.committed === false) batch.mutation = undefined;
         return outcome;
       }
-      if (outcome.state === "committed-persistence-pending") pendingOutcome = outcome;
-      else updated.push(outcome.value);
+      if (outcome.state === "committed-persistence-pending") {
+        pendingOutcome = { ...outcome, value: [...updated, outcome.value] };
+      } else updated.push(outcome.value);
       batch.nextIndex += 1;
       batch.mutation = undefined;
     }

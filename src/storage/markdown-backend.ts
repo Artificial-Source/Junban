@@ -32,11 +32,14 @@ import type {
   ReminderLeaseMutationResult,
   ReminderOccurrenceMutationResult,
   ReminderReconcileResult,
+  OperationReceiptRow,
+  OperationReceiptAuthorityRow,
 } from "./interface.js";
 import * as taskOps from "./markdown/task-ops.js";
 import * as projectOps from "./markdown/project-ops.js";
 import * as metadataOps from "./markdown/metadata-ops.js";
 import * as reminderOps from "./markdown/reminder-ops.js";
+import * as operationReceiptOps from "./markdown/operation-receipt-ops.js";
 import {
   prepareMarkdownStorage,
   validateMarkdownStorageReadOnly,
@@ -82,6 +85,7 @@ import {
   loadAiMemories,
   loadReminders,
   loadReminderLease,
+  loadOperationReceipts,
   validateLoadedIntegrity,
   finalizeMarkdownGenerationCache,
   migrateLegacyMetadataPaths,
@@ -131,6 +135,14 @@ function createMarkdownIndexes(
       cacheHits: 0,
     },
     taskIndex: new Map(),
+    recurrenceSourceIndex: new Map(),
+    taskCreationIdentityIndex: new Map(),
+    operationReceiptIndex: new Map(),
+    operationReceiptAuthority: {
+      scope: "task-mutations",
+      prunedThroughIssuedAt: 0,
+      updatedAt: new Date(0).toISOString(),
+    },
     projectIndex: new Map(),
     tagIndex: new Map(),
     taskTagIndex: new Map(),
@@ -198,6 +210,7 @@ function loadMarkdownIndexes(
   loadAiMemories(idx);
   loadReminders(idx);
   loadReminderLease(idx);
+  loadOperationReceipts(idx);
   validateLoadedIntegrity(idx);
   const metrics = finalizeMarkdownGenerationCache(idx);
   try {
@@ -434,6 +447,8 @@ export class MarkdownBackend implements IStorage {
       aiMemories: Array.from(idx.aiMemoryIndex.values(), (row) => ({ ...row })),
       reminderOccurrences: Array.from(idx.reminderOccurrenceIndex.values(), (row) => ({ ...row })),
       reminderDeliveryLease: idx.reminderDeliveryLease ? { ...idx.reminderDeliveryLease } : null,
+      operationReceipts: operationReceiptOps.listOperationReceipts(idx),
+      operationReceiptAuthority: operationReceiptOps.getOperationReceiptAuthority(idx),
       emptyChatSessions,
     };
   }
@@ -496,6 +511,56 @@ export class MarkdownBackend implements IStorage {
 
   listTasksDueForReminder(beforeTime: string): TaskRow[] {
     return taskOps.listTasksDueForReminder(this.idx, beforeTime);
+  }
+
+  // ── Durable Application Mutation Receipts ──
+
+  listOperationReceipts(): OperationReceiptRow[] {
+    return operationReceiptOps.listOperationReceipts(this.idx);
+  }
+
+  getOperationReceipt(operation: string, identity: string): OperationReceiptRow | undefined {
+    return operationReceiptOps.getOperationReceipt(this.idx, operation, identity);
+  }
+
+  insertOperationReceipt(receipt: OperationReceiptRow): MutationResult {
+    return this.coordinateWrite(() =>
+      operationReceiptOps.insertOperationReceipt(this.idx, receipt),
+    );
+  }
+
+  updateOperationReceipt(
+    operation: string,
+    identity: string,
+    data: Partial<OperationReceiptRow>,
+  ): MutationResult {
+    return this.coordinateWrite(() =>
+      operationReceiptOps.updateOperationReceipt(this.idx, operation, identity, data),
+    );
+  }
+
+  deleteOperationReceipt(operation: string, identity: string): MutationResult {
+    return this.coordinateWrite(() =>
+      operationReceiptOps.deleteOperationReceipt(this.idx, operation, identity),
+    );
+  }
+
+  deleteOperationReceipts(
+    identities: Array<{ operation: string; identity: string }>,
+  ): MutationResult {
+    return this.coordinateWrite(() =>
+      operationReceiptOps.deleteOperationReceipts(this.idx, identities),
+    );
+  }
+
+  getOperationReceiptAuthority(): OperationReceiptAuthorityRow {
+    return operationReceiptOps.getOperationReceiptAuthority(this.idx);
+  }
+
+  setOperationReceiptAuthority(authority: OperationReceiptAuthorityRow): void {
+    this.coordinateWrite(() =>
+      operationReceiptOps.setOperationReceiptAuthority(this.idx, authority),
+    );
   }
 
   // ── Durable Reminder Delivery ──

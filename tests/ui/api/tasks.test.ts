@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { generateOperationIdentity } from "../../../src/utils/ids.js";
 
 vi.mock("../../../src/utils/tauri.js", () => ({
   isTauri: () => false,
@@ -136,13 +137,14 @@ describe("createTask", () => {
       json: () => Promise.resolve({ id: "t2", title: "New task" }),
     });
 
-    await createTask({ title: "New task" }, { idempotencyKey: " create-task-1 " });
+    const identity = generateOperationIdentity();
+    await createTask({ title: "New task" }, { idempotencyKey: ` ${identity} ` });
 
     expect(mockFetch).toHaveBeenCalledWith("/api/tasks", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "Idempotency-Key": "create-task-1",
+        "Idempotency-Key": identity,
       },
       body: JSON.stringify({ title: "New task" }),
     });
@@ -206,7 +208,10 @@ describe("updateTask", () => {
 // ---------------------------------------------------------------------------
 describe("deleteTask", () => {
   it("DELETEs /api/tasks/:id", async () => {
-    mockFetch.mockResolvedValueOnce({ ok: true });
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve({ tasks: [{ id: "t1" }], relations: [] }),
+    });
 
     await deleteTask("t1");
 
@@ -256,7 +261,10 @@ describe("completeManyTasks", () => {
 // ---------------------------------------------------------------------------
 describe("deleteManyTasks", () => {
   it("POSTs to /api/tasks/bulk/delete with ids", async () => {
-    mockFetch.mockResolvedValueOnce({ ok: true });
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve({ tasks: [{ id: "t1" }, { id: "t2" }], relations: [] }),
+    });
 
     await deleteManyTasks(["t1", "t2"]);
 

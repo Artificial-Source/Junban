@@ -59,6 +59,48 @@ export const tasks = sqliteTable(
   ],
 );
 
+export const operationReceipts = sqliteTable(
+  "operation_receipts",
+  {
+    operation: text("operation").notNull(),
+    identity: text("identity").notNull(),
+    identityVersion: integer("identity_version").notNull(),
+    issuedAt: integer("issued_at").notNull(),
+    fingerprint: text("fingerprint").notNull(),
+    state: text("state", {
+      enum: ["pending", "retryable", "persistence-pending", "committed"],
+    }).notNull(),
+    resultJson: text("result_json"),
+    resultBytes: integer("result_bytes").notNull().default(0),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.operation, table.identity] }),
+    index("idx_operation_receipts_retention").on(table.issuedAt, table.operation, table.identity),
+    check("operation_receipts_identity_version", sql`${table.identityVersion} = 1`),
+    check("operation_receipts_issued_at", sql`${table.issuedAt} >= 0`),
+    check("operation_receipts_result_bytes", sql`${table.resultBytes} >= 0`),
+    check(
+      "operation_receipts_result_state",
+      sql`(${table.state} IN ('committed', 'persistence-pending') AND ${table.resultJson} IS NOT NULL) OR (${table.state} IN ('pending', 'retryable') AND ${table.resultJson} IS NULL AND ${table.resultBytes} = 0)`,
+    ),
+  ],
+);
+
+export const operationReceiptAuthority = sqliteTable(
+  "operation_receipt_authority",
+  {
+    scope: text("scope", { enum: ["task-mutations"] }).primaryKey(),
+    prunedThroughIssuedAt: integer("pruned_through_issued_at").notNull().default(0),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check("operation_receipt_authority_scope", sql`${table.scope} = 'task-mutations'`),
+    check("operation_receipt_authority_cutoff", sql`${table.prunedThroughIssuedAt} >= 0`),
+  ],
+);
+
 export const projects = sqliteTable("projects", {
   id: text("id").primaryKey(),
   name: text("name").notNull().unique(),

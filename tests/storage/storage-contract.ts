@@ -322,6 +322,87 @@ export function defineStorageContract(
       expect(storage.deleteAiMemory("memory-1").changes).toBe(0);
     });
 
+    it("indexes task creation identities uniquely", () => {
+      storage.insertTask(
+        task({ creationIdentity: "create-identity", creationFingerprint: "fingerprint" }),
+      );
+      expect(storage.getTaskByCreationIdentity("create-identity")).toMatchObject([
+        { id: "task-1", creationFingerprint: "fingerprint" },
+      ]);
+      expect(() =>
+        storage.insertTask(
+          task({
+            id: "task-2",
+            creationIdentity: "create-identity",
+            creationFingerprint: "fingerprint",
+          }),
+        ),
+      ).toThrow();
+      expect(storage.getTask("task-2")).toEqual([]);
+    });
+
+    it("persists operation receipts independently with duplicate identity protection", () => {
+      const resultJson = JSON.stringify({ version: 1, hasValue: true, value: { id: "task-1" } });
+      const receipt = {
+        operation: "tasks.create",
+        identity: "junban-1.1.123456789012345678901",
+        identityVersion: 1,
+        issuedAt: 1,
+        fingerprint: "a".repeat(64),
+        state: "committed" as const,
+        resultJson,
+        resultBytes: new TextEncoder().encode(resultJson).byteLength,
+        createdAt: NOW,
+        updatedAt: NOW,
+      };
+      storage.insertTask(task());
+      expect(storage.insertOperationReceipt(receipt).changes).toBe(1);
+      expect(() => storage.insertOperationReceipt(receipt)).toThrow();
+      storage.deleteTask("task-1");
+      expect(storage.getOperationReceipt(receipt.operation, receipt.identity)).toEqual(receipt);
+      expect(storage.listOperationReceipts()).toEqual([receipt]);
+
+      expect(
+        storage.updateOperationReceipt(receipt.operation, receipt.identity, {
+          state: "persistence-pending",
+          updatedAt: "2026-07-12T13:00:00.000Z",
+        }).changes,
+      ).toBe(1);
+      expect(storage.getOperationReceipt(receipt.operation, receipt.identity)).toMatchObject({
+        state: "persistence-pending",
+        resultJson,
+      });
+      expect(() =>
+        storage.setOperationReceiptAuthority({
+          scope: "task-mutations",
+          prunedThroughIssuedAt: 1,
+          updatedAt: NOW,
+        }),
+      ).toThrow(/retained receipt/);
+      expect(
+        storage.deleteOperationReceipts([
+          { operation: receipt.operation, identity: receipt.identity },
+          { operation: receipt.operation, identity: "missing" },
+        ]).changes,
+      ).toBe(1);
+      storage.setOperationReceiptAuthority({
+        scope: "task-mutations",
+        prunedThroughIssuedAt: 1,
+        updatedAt: NOW,
+      });
+      expect(storage.getOperationReceiptAuthority()).toMatchObject({
+        prunedThroughIssuedAt: 1,
+      });
+      expect(() =>
+        storage.setOperationReceiptAuthority({
+          scope: "task-mutations",
+          prunedThroughIssuedAt: 0,
+          updatedAt: NOW,
+        }),
+      ).toThrow(/backwards/);
+      expect(storage.getOperationReceipt(receipt.operation, receipt.identity)).toBeUndefined();
+    });
+
     it("commits a transaction and rolls every mutation back on error", () => {
       storage.runInTransaction(() => {
         storage.insertProject(project());

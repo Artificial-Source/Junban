@@ -228,8 +228,8 @@ export function registerTaskCrudTools(registry: ToolRegistry): void {
       },
     },
     async (args, ctx) => {
-      const deleted = await ctx.taskService.delete(args.taskId as string);
-      return JSON.stringify({ success: true, deleted });
+      const receipt = await ctx.taskService.delete(args.taskId as string);
+      return JSON.stringify({ success: true, deleted: receipt.tasks.length > 0 });
     },
   );
 }

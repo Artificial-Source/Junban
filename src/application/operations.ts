@@ -8,7 +8,8 @@ import {
   PostCommitDurabilityError,
   type DomainErrorCode,
 } from "../core/errors.js";
-import { generateId } from "../utils/ids.js";
+import { generateOperationIdentity, parseOperationIdentity } from "../utils/ids.js";
+import { executeWithDurableReceipt } from "./durable-receipts.js";
 import {
   AddTaskRelationInput,
   BulkTaskIdsInput,
@@ -36,7 +37,14 @@ import type { ProjectService } from "../core/projects.js";
 import type { SectionService } from "../core/sections.js";
 import type { StatsService } from "../core/stats.js";
 import type { TagService } from "../core/tags.js";
-import type { TaskService } from "../core/tasks.js";
+import type {
+  TaskService,
+  TaskCompletionDelta,
+  TaskCompletionReceipt,
+  TaskDeleteReceipt,
+  TaskUpdateDelta,
+  TaskUpdateReceipt,
+} from "../core/tasks.js";
 import type { TemplateService } from "../core/templates.js";
 import {
   ClaimDueRemindersInput,
@@ -57,6 +65,7 @@ export type OperationErrorCode =
   | "INVALID_URL_ENCODING"
   | "PAYLOAD_TOO_LARGE"
   | "IDEMPOTENCY_OUTCOME_EXPIRED"
+  | "IDEMPOTENCY_OUTCOME_UNVERIFIABLE"
   | "IDEMPOTENCY_CAPACITY_EXCEEDED"
   | "INTERNAL_ERROR";
 
@@ -92,7 +101,7 @@ export class ApplicationOperationError extends Error {
 /** Raised only by a transport while explicitly parsing a JSON request body. */
 export class InvalidJsonBodyError extends ApplicationOperationError {
   constructor() {
-    super("INVALID_JSON", "Invalid JSON in request body");
+    super("INVALID_JSON", "Invalid JSON in request body", undefined, { committed: false });
     this.name = "InvalidJsonBodyError";
   }
 }
@@ -100,14 +109,18 @@ export class InvalidJsonBodyError extends ApplicationOperationError {
 /** Raised only by a transport's explicit request-body size boundary. */
 export class RequestBodyTooLargeError extends ApplicationOperationError {
   constructor(message = "Request body too large") {
-    super("PAYLOAD_TOO_LARGE", message);
+    super("PAYLOAD_TOO_LARGE", message, undefined, { committed: false });
     this.name = "RequestBodyTooLargeError";
   }
 }
 
-function isPostCommitDurabilityError(
-  error: unknown,
-): error is Error & { code: "POST_COMMIT_DURABILITY_FAILED"; committed: true; retryable: true } {
+function isPostCommitDurabilityError(error: unknown): error is Error & {
+  code: "POST_COMMIT_DURABILITY_FAILED";
+  committed: true;
+  retryable: true;
+  committedValue?: unknown;
+  retryDurability?: () => Promise<void>;
+} {
   return (
     error instanceof Error &&
     "code" in error &&
@@ -116,6 +129,13 @@ function isPostCommitDurabilityError(
     error.committed === true &&
     "retryable" in error &&
     error.retryable === true
+  );
+}
+
+function isPossiblyCommittedIdempotencyError(error: unknown): boolean {
+  if (error === null || typeof error !== "object" || !("code" in error)) return false;
+  return ["IDEMPOTENCY_OUTCOME_EXPIRED", "IDEMPOTENCY_OUTCOME_UNVERIFIABLE"].includes(
+    String((error as { code?: unknown }).code),
   );
 }
 
@@ -135,6 +155,7 @@ function hasOperationErrorCode(error: unknown): error is Error & {
     "INVALID_URL_ENCODING",
     "PAYLOAD_TOO_LARGE",
     "IDEMPOTENCY_OUTCOME_EXPIRED",
+    "IDEMPOTENCY_OUTCOME_UNVERIFIABLE",
     "IDEMPOTENCY_CAPACITY_EXCEEDED",
     "INTERNAL_ERROR",
   ].includes((error as { code?: string }).code ?? "");
@@ -170,7 +191,10 @@ export function normalizeOperationError(
 }
 
 function validationError(details: unknown): ApplicationOperationError {
-  return new ApplicationOperationError("VALIDATION_ERROR", "Validation failed", details);
+  return new ApplicationOperationError("VALIDATION_ERROR", "Validation failed", details, {
+    committed: false,
+    retryable: false,
+  });
 }
 
 function parseInput<TSchema extends z.ZodTypeAny>(
@@ -180,7 +204,10 @@ function parseInput<TSchema extends z.ZodTypeAny>(
 ): z.output<TSchema> {
   const parsed = schema.safeParse(input);
   if (!parsed.success) {
-    throw new ApplicationOperationError("VALIDATION_ERROR", message, parsed.error.flatten());
+    throw new ApplicationOperationError("VALIDATION_ERROR", message, parsed.error.flatten(), {
+      committed: false,
+      retryable: false,
+    });
   }
   return parsed.data;
 }
@@ -198,10 +225,36 @@ const BulkTaskUpdateInput = z.object({
   ids: BulkTaskIdsInput.shape.ids,
   changes: UpdateTaskInput,
 });
-const UndoTaskCompletionInput = z.object({
-  changedTaskIds: BulkTaskIdsInput.shape.ids,
+const TaskCompletionStateInput = z.object({
+  status: TaskStatus,
+  completedAt: z.string().datetime().nullable(),
+  updatedAt: z.string().datetime(),
+});
+const TaskCompletionDeltaInput = z.object({
+  changedTasks: z
+    .array(
+      z.object({
+        id: NonEmptyId,
+        before: TaskCompletionStateInput,
+        after: TaskCompletionStateInput,
+      }),
+    )
+    .max(10_000),
   createdOccurrences: z.array(z.object({ id: NonEmptyId, sourceId: NonEmptyId })).max(10_000),
 });
+const UndoTaskCompletionInput = z.object({ delta: TaskCompletionDeltaInput });
+const TaskUpdateDeltaInput = z.object({
+  changedTasks: z
+    .array(
+      z.object({
+        id: NonEmptyId,
+        before: RestoreTaskInput,
+        after: RestoreTaskInput,
+      }),
+    )
+    .max(10_000),
+});
+const UndoTaskUpdateInput = z.object({ delta: TaskUpdateDeltaInput });
 const DateOnly = z.string().refine((value) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(`${value}T00:00:00.000Z`);
@@ -231,7 +284,13 @@ export function createApplicationMutationReplayGateway(
   if (!Number.isSafeInteger(cacheLimit) || cacheLimit < 1) {
     throw new RangeError("Application mutation replay cache limit must be a positive integer");
   }
-  type ReplayRecord = { fingerprint: string; value: unknown };
+  type ReplayRecord = {
+    fingerprint: string;
+    value: unknown;
+    state: "committed" | "persistence-pending";
+    persistenceError?: unknown;
+    retryPersistence?: () => Promise<void>;
+  };
   type RetiredRecord = { fingerprint: string };
   const completed = new Map<string, ReplayRecord>();
   const retired = new Map<string, RetiredRecord>();
@@ -269,10 +328,11 @@ export function createApplicationMutationReplayGateway(
     completed.delete(key);
     completed.set(key, record);
   };
-  const retireOldest = (): void => {
-    while (completed.size > cacheLimit) {
-      const key = completed.keys().next().value!;
-      const record = completed.get(key)!;
+  const retireOldest = (targetSize = cacheLimit): void => {
+    while (completed.size > targetSize) {
+      const candidate = [...completed].find(([, record]) => record.state === "committed");
+      if (!candidate) break;
+      const [key, record] = candidate;
       completed.delete(key);
       retired.set(key, { fingerprint: record.fingerprint });
     }
@@ -287,36 +347,105 @@ export function createApplicationMutationReplayGateway(
         try {
           return { state: "committed", identity: request.identity, value: await request.execute() };
         } catch (error) {
+          if (isPostCommitDurabilityError(error)) {
+            return {
+              state: "committed-persistence-pending",
+              identity: request.identity,
+              value: error.committedValue as T,
+              persistenceError: error,
+              retryPersistence: error.retryDurability,
+            };
+          }
           return { state: "pre-commit-failure", identity: request.identity, error };
         }
       }
 
       const key = keyFor(request);
+      const pending = inFlight.get(key);
+      if (pending) {
+        if (pending.fingerprint !== request.fingerprint) return conflict(request);
+        return pending.outcome as Promise<ApplicationMutationOutcome<T>>;
+      }
       const prior = completed.get(key);
       if (prior) {
         if (prior.fingerprint !== request.fingerprint) return conflict(request);
         touch(key, prior);
-        return { state: "committed", identity: request.identity, value: prior.value as T };
+        if (prior.state === "committed") {
+          return { state: "committed", identity: request.identity, value: prior.value as T };
+        }
+        if (!prior.retryPersistence) {
+          return {
+            state: "committed-persistence-pending",
+            identity: request.identity,
+            value: prior.value as T,
+            persistenceError: prior.persistenceError,
+          };
+        }
+
+        const retryOutcome = Promise.resolve().then(
+          async (): Promise<ApplicationMutationOutcome<T>> => {
+            try {
+              await prior.retryPersistence!();
+              completed.set(key, { ...prior, state: "committed", retryPersistence: undefined });
+              return { state: "committed", identity: request.identity, value: prior.value as T };
+            } catch (error) {
+              const persistenceError = isPostCommitDurabilityError(error)
+                ? error
+                : new PostCommitDurabilityError(error, prior.retryPersistence, prior.value);
+              completed.set(key, { ...prior, persistenceError });
+              return {
+                state: "committed-persistence-pending",
+                identity: request.identity,
+                value: prior.value as T,
+                persistenceError,
+                retryPersistence: prior.retryPersistence,
+              };
+            }
+          },
+        );
+        const active = {
+          fingerprint: request.fingerprint,
+          outcome: retryOutcome as Promise<ApplicationMutationOutcome<unknown>>,
+        };
+        inFlight.set(key, active);
+        try {
+          return await retryOutcome;
+        } finally {
+          if (inFlight.get(key) === active) inFlight.delete(key);
+        }
       }
       const retiredRecord = retired.get(key);
       if (retiredRecord) {
         if (retiredRecord.fingerprint !== request.fingerprint) return conflict(request);
         return expired(request);
       }
-      const pending = inFlight.get(key);
-      if (pending) {
-        if (pending.fingerprint !== request.fingerprint) return conflict(request);
-        return pending.outcome as Promise<ApplicationMutationOutcome<T>>;
-      }
-      if (inFlight.size >= cacheLimit) return capacity(request);
+      retireOldest(cacheLimit - 1);
+      if (completed.size + inFlight.size >= cacheLimit) return capacity(request);
 
       const outcome = Promise.resolve().then(async (): Promise<ApplicationMutationOutcome<T>> => {
         try {
           const value = await request.execute();
-          completed.set(key, { fingerprint: request.fingerprint, value });
+          completed.set(key, { fingerprint: request.fingerprint, value, state: "committed" });
           retireOldest();
           return { state: "committed", identity: request.identity, value };
         } catch (error) {
+          if (isPostCommitDurabilityError(error)) {
+            completed.set(key, {
+              fingerprint: request.fingerprint,
+              value: error.committedValue,
+              state: "persistence-pending",
+              persistenceError: error,
+              retryPersistence: error.retryDurability,
+            });
+            retireOldest();
+            return {
+              state: "committed-persistence-pending",
+              identity: request.identity,
+              value: error.committedValue as T,
+              persistenceError: error,
+              retryPersistence: error.retryDurability,
+            };
+          }
           return { state: "pre-commit-failure", identity: request.identity, error };
         }
       });
@@ -340,7 +469,10 @@ export function decodeOperationId(rawId: string): string {
   try {
     decoded = decodeURIComponent(rawId);
   } catch {
-    throw new ApplicationOperationError("INVALID_URL_ENCODING", "Invalid URL encoding");
+    throw new ApplicationOperationError("INVALID_URL_ENCODING", "Invalid URL encoding", undefined, {
+      committed: false,
+      retryable: false,
+    });
   }
   return parseInput(NonEmptyId, decoded);
 }
@@ -458,7 +590,12 @@ export function applicationMutationOptionsFromIdempotencyKey(
 ): ApplicationMutationOptions | undefined {
   if (raw === undefined) return undefined;
   if (Array.isArray(raw) && raw.length !== 1) {
-    throw new ApplicationOperationError("VALIDATION_ERROR", "Invalid Idempotency-Key header");
+    throw new ApplicationOperationError(
+      "VALIDATION_ERROR",
+      "Invalid Idempotency-Key header",
+      undefined,
+      { committed: false, retryable: false },
+    );
   }
   const value = (Array.isArray(raw) ? raw[0] : raw).trim();
   const hasControlCharacter = Array.from(value).some((character) => {
@@ -466,7 +603,20 @@ export function applicationMutationOptionsFromIdempotencyKey(
     return code <= 31 || code === 127;
   });
   if (!value || value.length > APPLICATION_MUTATION_IDENTITY_MAX_LENGTH || hasControlCharacter) {
-    throw new ApplicationOperationError("VALIDATION_ERROR", "Invalid Idempotency-Key header");
+    throw new ApplicationOperationError(
+      "VALIDATION_ERROR",
+      "Invalid Idempotency-Key header",
+      undefined,
+      { committed: false, retryable: false },
+    );
+  }
+  if (!parseOperationIdentity(value)) {
+    throw new ApplicationOperationError(
+      "VALIDATION_ERROR",
+      "Idempotency-Key must be a valid Junban versioned operation identity",
+      undefined,
+      { committed: false, retryable: false },
+    );
   }
   return { idempotencyKey: value };
 }
@@ -523,9 +673,13 @@ export interface ApplicationOperations {
     list(input?: unknown): Promise<Task[]>;
     create(input: unknown, mutation?: ApplicationMutationOptions): Promise<Task>;
     get(id: string): Promise<Task>;
-    update(id: string, input: unknown, mutation?: ApplicationMutationOptions): Promise<Task>;
-    delete(id: string, mutation?: ApplicationMutationOptions): Promise<void>;
-    complete(id: string, mutation?: ApplicationMutationOptions): Promise<Task>;
+    update(
+      id: string,
+      input: unknown,
+      mutation?: ApplicationMutationOptions,
+    ): Promise<TaskUpdateReceipt>;
+    delete(id: string, mutation?: ApplicationMutationOptions): Promise<TaskDeleteReceipt>;
+    complete(id: string, mutation?: ApplicationMutationOptions): Promise<TaskCompletionReceipt>;
     uncomplete(id: string, mutation?: ApplicationMutationOptions): Promise<Task>;
     indent(id: string, mutation?: ApplicationMutationOptions): Promise<Task>;
     outdent(id: string, mutation?: ApplicationMutationOptions): Promise<Task>;
@@ -533,10 +687,14 @@ export interface ApplicationOperations {
     tree(): Promise<Task[]>;
     dueReminders(): Promise<Task[]>;
     restore(input: unknown, mutation?: ApplicationMutationOptions): Promise<Task>;
-    bulkComplete(input: unknown, mutation?: ApplicationMutationOptions): Promise<Task[]>;
+    bulkComplete(
+      input: unknown,
+      mutation?: ApplicationMutationOptions,
+    ): Promise<TaskCompletionReceipt[]>;
     undoCompletion(input: unknown, mutation?: ApplicationMutationOptions): Promise<Task[]>;
-    bulkDelete(input: unknown, mutation?: ApplicationMutationOptions): Promise<void>;
-    bulkUpdate(input: unknown, mutation?: ApplicationMutationOptions): Promise<Task[]>;
+    undoUpdate(input: unknown, mutation?: ApplicationMutationOptions): Promise<Task[]>;
+    bulkDelete(input: unknown, mutation?: ApplicationMutationOptions): Promise<TaskDeleteReceipt>;
+    bulkUpdate(input: unknown, mutation?: ApplicationMutationOptions): Promise<TaskUpdateReceipt[]>;
     reorder(input: unknown, mutation?: ApplicationMutationOptions): Promise<void>;
     import(
       input: unknown,
@@ -640,6 +798,15 @@ export function createApplicationOperations(
       try {
         return { state: "committed", identity, value: await operation() };
       } catch (error) {
+        if (isPostCommitDurabilityError(error)) {
+          return {
+            state: "committed-persistence-pending",
+            identity,
+            value: error.committedValue as T,
+            persistenceError: error,
+            retryPersistence: error.retryDurability,
+          };
+        }
         return { state: "pre-commit-failure", identity, error };
       }
     },
@@ -670,16 +837,27 @@ export function createApplicationOperations(
     )?.idempotencyKey;
     const fingerprint = await applicationMutationFingerprint(payload);
     const request: ApplicationMutationRequest<T> = {
-      identity: retainedIdentity || generateId(),
+      identity: retainedIdentity || generateOperationIdentity(),
       operation: operationName,
       fingerprint,
-      execute: () =>
-        operation({
-          ...(retainedIdentity
-            ? { durableIdentity: `${operationName}\u0000${retainedIdentity}` }
-            : {}),
-          fingerprint,
-        }),
+      execute: () => {
+        const executeOperation = () =>
+          operation({
+            ...(retainedIdentity
+              ? { durableIdentity: `${operationName}\u0000${retainedIdentity}` }
+              : {}),
+            fingerprint,
+          });
+        return retainedIdentity && operationName.startsWith("tasks.")
+          ? executeWithDurableReceipt(
+              services.storage,
+              operationName,
+              retainedIdentity,
+              fingerprint,
+              executeOperation,
+            )
+          : executeOperation();
+      },
       identityRetained:
         Boolean(retainedIdentity) && mutation?.identityRetainedAfterCompletion !== false,
     };
@@ -695,7 +873,7 @@ export function createApplicationOperations(
           throw outcome.error;
         }
         throw normalizeOperationError(outcome.error, {
-          committed: false,
+          ...(isPossiblyCommittedIdempotencyError(outcome.error) ? {} : { committed: false }),
           retryable: outcome.retryable,
         });
       }
@@ -704,6 +882,12 @@ export function createApplicationOperations(
         retainedIdentity &&
         options.surfaceCommittedPersistencePending
       ) {
+        if (
+          outcome.persistenceError instanceof PostCommitDurabilityError ||
+          isPostCommitDurabilityError(outcome.persistenceError)
+        ) {
+          throw outcome.persistenceError;
+        }
         const retryDurability = async (): Promise<void> => {
           try {
             await outcome.retryPersistence?.();
@@ -711,7 +895,11 @@ export function createApplicationOperations(
             throw new PostCommitDurabilityError(cause, retryDurability);
           }
         };
-        throw new PostCommitDurabilityError(outcome.persistenceError, retryDurability);
+        throw new PostCommitDurabilityError(
+          outcome.persistenceError,
+          retryDurability,
+          outcome.value,
+        );
       }
       return outcome.value;
     } catch (error) {
@@ -753,9 +941,9 @@ export function createApplicationOperations(
           services.taskService.update(id(taskId), parseInput(UpdateTaskInput, input)),
         ),
       delete: (taskId, mutation) =>
-        mutate("tasks.delete", { id: taskId }, mutation, async () => {
-          await services.taskService.delete(id(taskId));
-        }),
+        mutate("tasks.delete", { id: taskId }, mutation, () =>
+          services.taskService.delete(id(taskId)),
+        ),
       complete: (taskId, mutation) =>
         mutate("tasks.complete", { id: taskId }, mutation, () =>
           services.taskService.complete(id(taskId)),
@@ -786,13 +974,18 @@ export function createApplicationOperations(
         }),
       undoCompletion: (input, mutation) =>
         mutate("tasks.undoCompletion", input, mutation, () => {
-          const { changedTaskIds, createdOccurrences } = parseInput(UndoTaskCompletionInput, input);
-          return services.taskService.undoCompletion(changedTaskIds, createdOccurrences);
+          const { delta } = parseInput(UndoTaskCompletionInput, input);
+          return services.taskService.undoCompletion(delta as TaskCompletionDelta);
+        }),
+      undoUpdate: (input, mutation) =>
+        mutate("tasks.undoUpdate", input, mutation, () => {
+          const { delta } = parseInput(UndoTaskUpdateInput, input);
+          return services.taskService.undoUpdate(delta as TaskUpdateDelta);
         }),
       bulkDelete: (input, mutation) =>
-        mutate("tasks.bulkDelete", input, mutation, async () => {
+        mutate("tasks.bulkDelete", input, mutation, () => {
           const { ids } = parseInput(BulkTaskIdsInput, input, "Invalid task IDs");
-          await services.taskService.deleteMany(ids);
+          return services.taskService.deleteMany(ids);
         }),
       bulkUpdate: (input, mutation) =>
         mutate("tasks.bulkUpdate", input, mutation, () => {

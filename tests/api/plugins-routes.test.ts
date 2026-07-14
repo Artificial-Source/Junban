@@ -218,6 +218,8 @@ describe("pluginRoutes commands", () => {
     await expect(malformed.json()).resolves.toEqual({
       error: "Invalid URL encoding",
       code: "INVALID_URL_ENCODING",
+      committed: false,
+      retryable: false,
     });
   });
 

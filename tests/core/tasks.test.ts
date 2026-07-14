@@ -255,7 +255,7 @@ describe("TaskService", () => {
       const task = await taskService.create({ title: "To delete" });
       const result = await taskService.delete(task.id);
 
-      expect(result).toBe(true);
+      expect(result.tasks.map((deleted) => deleted.id)).toEqual([task.id]);
 
       const found = await taskService.get(task.id);
       expect(found).toBeNull();
@@ -263,7 +263,7 @@ describe("TaskService", () => {
 
     it("returns false for a non-existent task", async () => {
       const result = await taskService.delete("no-such-id");
-      expect(result).toBe(false);
+      expect(result).toEqual({ tasks: [], relations: [] });
     });
 
     it("emits task:delete event", async () => {
@@ -534,7 +534,7 @@ describe("TaskService", () => {
       const t2 = await taskService.create({ title: "Del 2" });
 
       const deleted = await taskService.deleteMany([t1.id, t2.id]);
-      expect(deleted).toHaveLength(2);
+      expect(deleted.tasks).toHaveLength(2);
 
       const remaining = await taskService.list();
       expect(remaining).toHaveLength(0);

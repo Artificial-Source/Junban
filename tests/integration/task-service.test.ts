@@ -301,7 +301,7 @@ describe("TaskService (integration)", () => {
       });
 
       const result = await taskService.delete(task.id);
-      expect(result).toBe(true);
+      expect(result.tasks.map((deleted) => deleted.id)).toEqual([task.id]);
 
       const fetched = await taskService.get(task.id);
       expect(fetched).toBeNull();
@@ -314,7 +314,7 @@ describe("TaskService (integration)", () => {
 
     it("returns false for missing task", async () => {
       const result = await taskService.delete("nonexistent");
-      expect(result).toBe(false);
+      expect(result).toEqual({ tasks: [], relations: [] });
     });
   });
 
@@ -350,7 +350,7 @@ describe("TaskService (integration)", () => {
 
       // Delete
       const deleted = await taskService.delete(task.id);
-      expect(deleted).toBe(true);
+      expect(deleted.tasks.map((value) => value.id)).toEqual([task.id]);
 
       const gone = await taskService.get(task.id);
       expect(gone).toBeNull();

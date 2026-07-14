@@ -10,7 +10,7 @@ import {
 } from "../../src/ui/quick-capture-protocol.js";
 
 const validRequest: QuickCaptureRequestPayload = {
-  requestId: "request_123",
+  requestId: "junban-1.1.123456789012345678901",
   task: {
     title: "Buy milk",
     priority: 1,
@@ -67,20 +67,23 @@ describe("quick capture protocol", () => {
   });
 
   it("extracts only a valid correlation ID from malformed requests", () => {
-    expect(extractQuickCaptureRequestId({ requestId: "request_123", task: null })).toBe(
-      "request_123",
-    );
+    expect(
+      extractQuickCaptureRequestId({ requestId: "junban-1.1.123456789012345678901", task: null }),
+    ).toBe("junban-1.1.123456789012345678901");
     expect(extractQuickCaptureRequestId({ requestId: "bad id" })).toBeNull();
-    expect(extractQuickCaptureRequestId("request_123")).toBeNull();
+    expect(extractQuickCaptureRequestId("junban-1.1.123456789012345678901")).toBeNull();
   });
 
   it("accepts each strict acknowledgement state", () => {
     expect(
-      parseQuickCaptureAck({ requestId: "request_123", state: "durably-acknowledged" }),
-    ).toEqual({ requestId: "request_123", state: "durably-acknowledged" });
+      parseQuickCaptureAck({
+        requestId: "junban-1.1.123456789012345678901",
+        state: "durably-acknowledged",
+      }),
+    ).toEqual({ requestId: "junban-1.1.123456789012345678901", state: "durably-acknowledged" });
     expect(
       parseQuickCaptureAck({
-        requestId: "request_123",
+        requestId: "junban-1.1.123456789012345678901",
         state: "committed-persistence-pending",
         message: "Saving is still finishing.",
         retryable: false,
@@ -88,7 +91,7 @@ describe("quick capture protocol", () => {
     ).not.toBeNull();
     expect(
       parseQuickCaptureAck({
-        requestId: "request_123",
+        requestId: "junban-1.1.123456789012345678901",
         state: "failed",
         commitState: "unknown",
         message: "Confirmation was unavailable.",
@@ -100,14 +103,14 @@ describe("quick capture protocol", () => {
   it("rejects malformed, unsafe, or extended acknowledgements", () => {
     expect(
       parseQuickCaptureAck({
-        requestId: "request_123",
+        requestId: "junban-1.1.123456789012345678901",
         state: "durably-acknowledged",
         message: "unexpected",
       }),
     ).toBeNull();
     expect(
       parseQuickCaptureAck({
-        requestId: "request_123",
+        requestId: "junban-1.1.123456789012345678901",
         state: "committed-persistence-pending",
         message: "Saving",
         retryable: true,
@@ -115,7 +118,7 @@ describe("quick capture protocol", () => {
     ).toBeNull();
     expect(
       parseQuickCaptureAck({
-        requestId: "request_123",
+        requestId: "junban-1.1.123456789012345678901",
         state: "failed",
         commitState: "maybe",
         message: "No",
@@ -124,7 +127,7 @@ describe("quick capture protocol", () => {
     ).toBeNull();
     expect(
       parseQuickCaptureAck({
-        requestId: "request_123",
+        requestId: "junban-1.1.123456789012345678901",
         state: "failed",
         commitState: "unknown",
         message: "x".repeat(501),

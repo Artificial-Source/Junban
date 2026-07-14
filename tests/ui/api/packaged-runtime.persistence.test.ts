@@ -3,6 +3,7 @@ import type { LLMExecutionContext, PipelineResult } from "../../../src/ai/core/c
 import { DEFAULT_CAPABILITIES } from "../../../src/ai/core/capabilities.js";
 import type { LLMExecutor } from "../../../src/ai/provider/interface.js";
 import type { StreamEvent } from "../../../src/ai/types.js";
+import { generateOperationIdentity } from "../../../src/utils/ids.js";
 
 const nativeLifecycle = vi.hoisted(() => ({
   shutdownHandler: null as ((event: { payload: { action: "quit" | "restart" } }) => void) | null,
@@ -206,10 +207,12 @@ describe("packaged Tauri direct-service persistence", () => {
   });
 
   it("replays task creation and imports after packaged runtime recreation", async () => {
+    const createIdentity = generateOperationIdentity();
+    const importIdentity = generateOperationIdentity();
     const firstServices = await getServices();
     const created = await createTask(
       { title: "Runtime-safe create", priority: 2, dueTime: false },
-      { idempotencyKey: "runtime-create-1" },
+      { idempotencyKey: createIdentity },
     );
     const imported = {
       title: "Runtime-safe import",
@@ -222,17 +225,17 @@ describe("packaged Tauri direct-service persistence", () => {
       tagNames: [],
       recurrence: null,
     };
-    await importTasks([imported], { idempotencyKey: "runtime-import-1" });
+    await importTasks([imported], { idempotencyKey: importIdentity });
     await firstServices.flush();
 
     await disposeServices();
     const recreatedServices = await getServices();
     const replayedCreate = await createTask(
       { title: "Runtime-safe create", priority: 2, dueTime: false },
-      { idempotencyKey: "runtime-create-1" },
+      { idempotencyKey: createIdentity },
     );
     const replayedImport = await importTasks([imported], {
-      idempotencyKey: "runtime-import-1",
+      idempotencyKey: importIdentity,
     });
 
     expect(replayedCreate.id).toBe(created.id);

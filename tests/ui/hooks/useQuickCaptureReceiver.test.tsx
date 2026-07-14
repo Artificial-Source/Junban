@@ -46,7 +46,7 @@ function request(
   overrides: Partial<QuickCaptureRequestPayload["task"]> = {},
 ): QuickCaptureRequestPayload {
   return {
-    requestId: "request_123",
+    requestId: "junban-1.1.123456789012345678901",
     task: {
       title: "Buy milk",
       priority: null,
@@ -132,7 +132,7 @@ describe("useQuickCaptureReceiver", () => {
     await waitFor(() => expect(mocks.emitTo).toHaveBeenCalledTimes(1));
     const ack = mocks.emitTo.mock.calls[0]![2];
     expect(ack).toEqual({
-      requestId: "request_123",
+      requestId: "junban-1.1.123456789012345678901",
       state: "failed",
       commitState: "unknown",
       message:
@@ -159,7 +159,7 @@ describe("useQuickCaptureReceiver", () => {
 
     await waitFor(() => expect(mocks.emitTo).toHaveBeenCalledTimes(1));
     expect(mocks.emitTo.mock.calls[0]![2]).toEqual({
-      requestId: "request_123",
+      requestId: "junban-1.1.123456789012345678901",
       state: "failed",
       commitState: "unknown",
       message:
@@ -185,7 +185,7 @@ describe("useQuickCaptureReceiver", () => {
 
     await waitFor(() => expect(mocks.emitTo).toHaveBeenCalledTimes(1));
     expect(mocks.emitTo.mock.calls[0]![2]).toEqual({
-      requestId: "request_123",
+      requestId: "junban-1.1.123456789012345678901",
       state: "committed-persistence-pending",
       message:
         "Task added, but saving is still pending. Check save with this exact submission, or close and use Retry save in the main app. Do not submit it again.",
@@ -257,7 +257,7 @@ describe("useQuickCaptureReceiver", () => {
 
     await waitFor(() => expect(mocks.emitTo).toHaveBeenCalledTimes(1));
     expect(mocks.emitTo.mock.calls[0]![2]).toEqual({
-      requestId: "request_123",
+      requestId: "junban-1.1.123456789012345678901",
       state: "failed",
       commitState: "unknown",
       message:
@@ -275,7 +275,7 @@ describe("useQuickCaptureReceiver", () => {
 
     await waitFor(() => expect(mocks.emitTo).toHaveBeenCalledTimes(1));
     expect(mocks.emitTo.mock.calls[0]![2]).toMatchObject({
-      requestId: "request_123",
+      requestId: "junban-1.1.123456789012345678901",
       state: "failed",
       commitState: "unknown",
       retryable: false,
@@ -292,7 +292,7 @@ describe("useQuickCaptureReceiver", () => {
     await waitFor(() => expect(mocks.emitTo).toHaveBeenCalledTimes(1));
     expect(createTask).not.toHaveBeenCalled();
     expect(mocks.emitTo.mock.calls[0]![2]).toEqual({
-      requestId: "request_123",
+      requestId: "junban-1.1.123456789012345678901",
       state: "failed",
       commitState: "not-applied",
       message: "Junban could not use this capture request. Edit the draft and submit it again.",
@@ -362,7 +362,7 @@ describe("useQuickCaptureReceiver", () => {
     expect(domainCreate).toHaveBeenCalledTimes(1);
     const conflictAck = mocks.emitTo.mock.calls[1]![2];
     expect(conflictAck).toEqual({
-      requestId: "request_123",
+      requestId: "junban-1.1.123456789012345678901",
       state: "failed",
       commitState: "not-applied",
       message:

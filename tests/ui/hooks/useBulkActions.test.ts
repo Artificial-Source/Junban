@@ -4,6 +4,9 @@ import { renderHook, act } from "@testing-library/react";
 const mockPlaySound = vi.fn();
 const mockListTaskRelations = vi.fn().mockResolvedValue([]);
 const mockAddTaskRelation = vi.fn().mockResolvedValue(undefined);
+const mockBulkUpdateDelta = {
+  changedTasks: [{ id: "t1", before: { id: "before" }, after: { id: "after" } }],
+};
 
 const acknowledged = (value: unknown = undefined) => ({
   state: "durably-acknowledged" as const,
@@ -62,8 +65,13 @@ const mockTaskContext = {
   createTask: vi.fn().mockResolvedValue(acknowledged({ id: "created" })),
   restoreTask: vi.fn().mockResolvedValue(acknowledged({ id: "restored" })),
   completeManyTasks: vi.fn().mockResolvedValue(acknowledged([])),
-  deleteManyTasks: vi.fn().mockResolvedValue(acknowledged()),
-  updateManyTasks: vi.fn().mockResolvedValue(acknowledged([])),
+  deleteManyTasks: vi
+    .fn()
+    .mockResolvedValue(acknowledged({ tasks: [{ id: "t1" }], relations: [] })),
+  updateManyTasks: vi
+    .fn()
+    .mockResolvedValue(acknowledged([{ id: "t1", updateDelta: mockBulkUpdateDelta }])),
+  undoTaskUpdate: vi.fn().mockResolvedValue(acknowledged([])),
   updateTask: vi.fn().mockResolvedValue(acknowledged({ id: "updated" })),
   refreshTasks: vi.fn().mockResolvedValue({ state: "loaded", tasks: [] }),
 };
@@ -99,8 +107,13 @@ describe("useBulkActions", () => {
     mockTaskContext.createTask.mockResolvedValue(acknowledged({ id: "created" }));
     mockTaskContext.restoreTask.mockResolvedValue(acknowledged({ id: "restored" }));
     mockTaskContext.completeManyTasks.mockResolvedValue(acknowledged([]));
-    mockTaskContext.deleteManyTasks.mockResolvedValue(acknowledged());
-    mockTaskContext.updateManyTasks.mockResolvedValue(acknowledged([]));
+    mockTaskContext.deleteManyTasks.mockResolvedValue(
+      acknowledged({ tasks: [{ id: "t1" }], relations: [] }),
+    );
+    mockTaskContext.updateManyTasks.mockResolvedValue(
+      acknowledged([{ id: "t1", updateDelta: mockBulkUpdateDelta }]),
+    );
+    mockTaskContext.undoTaskUpdate.mockResolvedValue(acknowledged([]));
     mockTaskContext.updateTask.mockResolvedValue(acknowledged({ id: "updated" }));
     clearSelection = vi.fn();
   });
@@ -239,13 +252,10 @@ describe("useBulkActions", () => {
       await result.current.handleBulkMoveToProject("p2");
     });
 
-    // Undo should restore t1's original projectId ("p1")
     const action = mockPerform.mock.calls[0][0];
-    mockTaskContext.updateTask.mockClear();
     await action.undo();
-    expect(mockTaskContext.updateTask).toHaveBeenCalledWith(
-      "t1",
-      expect.objectContaining({ projectId: "p1" }),
+    expect(mockTaskContext.undoTaskUpdate).toHaveBeenCalledWith(
+      mockBulkUpdateDelta,
       expect.objectContaining({ idempotencyKey: expect.any(String) }),
     );
   });

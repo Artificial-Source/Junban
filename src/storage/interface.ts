@@ -360,6 +360,8 @@ export interface IStorage {
     error: string,
   ): ReminderOccurrenceMutationResult;
   getReminderDeliveryDiagnostics(now: string): ReminderDeliveryDiagnostics;
+  /** Exact occurrence rows for a task set, fetched/grouped in one storage pass. */
+  listReminderOccurrencesByTaskIds(taskIds: string[]): ReminderOccurrenceRow[];
 
   // ── Task-Tag Relations ──
   getTaskTags(taskId: string): TaskTagJoin[];
@@ -423,6 +425,7 @@ export interface IStorage {
 
   // ── Task Comments ──
   listTaskComments(taskId: string): TaskCommentRow[];
+  listTaskCommentsByTaskIds(taskIds: string[]): TaskCommentRow[];
   getTaskComment(id: string): TaskCommentRow | undefined;
   insertTaskComment(comment: TaskCommentRow): MutationResult;
   updateTaskComment(id: string, data: Partial<TaskCommentRow>): MutationResult;
@@ -430,6 +433,7 @@ export interface IStorage {
 
   // ── Task Activity ──
   listTaskActivity(taskId: string): TaskActivityRow[];
+  listTaskActivityByTaskIds(taskIds: string[]): TaskActivityRow[];
   getTaskActivity(id: string): TaskActivityRow | undefined;
   insertTaskActivity(activity: TaskActivityRow): MutationResult;
   deleteTaskActivity(id: string): MutationResult;
@@ -437,6 +441,7 @@ export interface IStorage {
   // ── Task Relations ──
   listTaskRelations(): TaskRelationRow[];
   getTaskRelations(taskId: string): TaskRelationRow[];
+  getTaskRelationsByTaskIds(taskIds: string[]): TaskRelationRow[];
   insertTaskRelation(relation: TaskRelationRow): MutationResult;
   deleteTaskRelation(taskId: string, relatedTaskId: string): MutationResult;
   deleteAllTaskRelations(taskId: string): MutationResult;

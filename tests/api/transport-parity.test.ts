@@ -46,6 +46,20 @@ function oversizedCompletionUndoTasks() {
   }));
 }
 
+function overLimitCompletionTasks() {
+  return Array.from({ length: 15_001 }, (_, index) => ({
+    id: index === 0 ? "over-limit-root" : `over-limit-child-${index}`,
+    title: `Task ${index}`,
+    description: null,
+    status: "pending",
+    completedAt: null,
+    updatedAt: "2026-07-14T12:00:00.000Z",
+    parentId: index === 0 ? null : "over-limit-root",
+    recurrence: null,
+    tags: [],
+  }));
+}
+
 interface ContractResponse {
   status: number;
   body?: unknown;
@@ -1030,6 +1044,42 @@ describe("application transport parity", () => {
           code: "IDEMPOTENCY_CAPACITY_EXCEEDED",
           committed: false,
           retryable: false,
+        },
+      });
+    }
+    for (const runtime of services) {
+      expect(runtime.taskService.complete).not.toHaveBeenCalled();
+      expect(runtime.storage.listOperationReceipts()).toEqual([]);
+    }
+  });
+
+  it("rejects a 15,001-task completion consistently without dispatch or a retained claim", async () => {
+    const tasks = overLimitCompletionTasks();
+    const identity = generateOperationIdentity();
+    const request: ContractRequest = {
+      method: "POST",
+      path: "/api/tasks/over-limit-root/complete",
+      idempotencyKey: identity,
+      direct: (operations) =>
+        operations.tasks.complete("over-limit-root", { idempotencyKey: identity }),
+    };
+    const services = [createServices(), createServices(), createServices()];
+    for (const runtime of services) runtime.taskService.list.mockResolvedValue(tasks);
+
+    const responses = await Promise.all([
+      createHonoRequest(services[0]!)(request),
+      createViteRequest(services[1]!)(request),
+      directRequest(services[2]!, request),
+    ]);
+
+    for (const response of responses) {
+      expect(response).toMatchObject({
+        status: 503,
+        body: {
+          code: "IDEMPOTENCY_CAPACITY_EXCEEDED",
+          committed: false,
+          retryable: false,
+          details: { maximum: 15_000, actual: 15_001 },
         },
       });
     }

@@ -292,12 +292,12 @@ describe("compact bulk task receipt contract", () => {
     expect(storage.listOperationReceipts()[0]).toMatchObject({ state: "committed" });
   });
 
-  it("rejects a 24,800-task recurring descendant cascade before domain dispatch", async () => {
-    const tasks = Array.from({ length: 24_800 }, (_, index) => ({
+  it("rejects a 15,001-task descendant cascade before domain dispatch", async () => {
+    const tasks = Array.from({ length: 15_001 }, (_, index) => ({
       ...maximalTask(index),
       title: `Task ${index}`,
       description: null,
-      recurrence: "daily",
+      recurrence: null,
       parentId: index === 0 ? null : `task-${String(index - 1).padStart(4, "0")}`,
       tags: [],
     }));
@@ -321,6 +321,26 @@ describe("compact bulk task receipt contract", () => {
     expect(taskService.completeMany).not.toHaveBeenCalled();
     expect(storage.listOperationReceipts()).toEqual([]);
   });
+
+  it("admits and keys the exact 15,000-task completion boundary", async () => {
+    const base = { ...maximalTask(0), title: "Cascade", description: null };
+    const tasks = Array.from({ length: 15_000 }, (_, index) => ({
+      ...base,
+      id: `accepted-cascade-${index}`,
+      parentId: index === 0 ? null : `accepted-cascade-${index - 1}`,
+      sortOrder: index,
+    }));
+    const runtime = servicesWithTasks(tasks);
+    const operations = createApplicationOperations(runtime.services);
+
+    const result = await operations.tasks.complete(tasks[0]!.id, {
+      idempotencyKey: generateOperationIdentity(),
+    });
+
+    expect(result.completionDelta.changedTasks).toHaveLength(15_000);
+    expect(runtime.taskService.complete).toHaveBeenCalledOnce();
+    expect(runtime.storage.listOperationReceipts()[0]).toMatchObject({ state: "committed" });
+  }, 30_000);
 
   it("keeps legal 500-task max-field complete/update/delete envelopes under replay budget", async () => {
     const tasks = Array.from({ length: 500 }, (_, index) => maximalTask(index));

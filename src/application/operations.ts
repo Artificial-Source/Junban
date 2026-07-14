@@ -43,14 +43,15 @@ import type { ProjectService } from "../core/projects.js";
 import type { SectionService } from "../core/sections.js";
 import type { StatsService } from "../core/stats.js";
 import type { TagService } from "../core/tags.js";
-import type {
-  TaskService,
-  TaskCompletionDelta,
-  TaskCompletionReceipt,
-  TaskDeleteDelta,
-  TaskDeleteReceipt,
-  TaskUpdateDelta,
-  TaskUpdateReceipt,
+import {
+  TASK_CASCADE_RECEIPT_MAX_COUNT,
+  type TaskService,
+  type TaskCompletionDelta,
+  type TaskCompletionReceipt,
+  type TaskDeleteDelta,
+  type TaskDeleteReceipt,
+  type TaskUpdateDelta,
+  type TaskUpdateReceipt,
 } from "../core/tasks.js";
 import type { TemplateService } from "../core/templates.js";
 import {
@@ -309,7 +310,6 @@ const TaskOwnedSnapshotInput = z.object({
   relations: z.array(TaskRelationSnapshotInput).max(500_000),
   reminderOccurrences: z.array(ReminderOccurrenceSnapshotInput).max(500_000),
 });
-const TASK_CASCADE_RECEIPT_MAX_COUNT = 15_000;
 
 const TaskCompletionDeltaInput = z.object({
   changedTasks: z
@@ -1159,6 +1159,17 @@ async function preflightTaskMutationReceipt(
       const allTasks = await listTasks();
       const targetIds = taskMutationTargetIds(payload);
       const affectedTasks = completionCascadeTasks(allTasks, targetIds);
+      if (affectedTasks.length > TASK_CASCADE_RECEIPT_MAX_COUNT) {
+        throw new ApplicationOperationError(
+          "IDEMPOTENCY_CAPACITY_EXCEEDED",
+          `Completion may change at most ${TASK_CASCADE_RECEIPT_MAX_COUNT.toLocaleString("en-US")} tasks`,
+          {
+            maximum: TASK_CASCADE_RECEIPT_MAX_COUNT,
+            actual: affectedTasks.length,
+          },
+          { committed: false, retryable: false },
+        );
+      }
       const byId = new Map(allTasks.map((task) => [task.id, task]));
       const results = targetIds.flatMap((id) => {
         const task = byId.get(id);

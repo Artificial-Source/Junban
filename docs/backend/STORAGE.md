@@ -47,10 +47,10 @@ Defined in `interface.ts`. All methods are synchronous (both backends return val
 | Projects             | `listProjects`, `getProject`, `getProjectByName`, `insertProject`, `updateProject`, `deleteProject`                                                                                                                                                   |
 | Tags                 | `listTags`, `getTag`, `getTagByName`, `insertTag`, `deleteTag`                                                                                                                                                                                        |
 | Sections             | `listSections`, `getSection`, `insertSection`, `updateSection`, `deleteSection`                                                                                                                                                                       |
-| Task Comments        | `listTaskComments`, `getTaskComment`, `insertTaskComment`, `updateTaskComment`, `deleteTaskComment`                                                                                                                                                   |
-| Task Activity        | `listTaskActivity`, `getTaskActivity`, `insertTaskActivity`, `deleteTaskActivity`                                                                                                                                                                     |
-| Task Relations       | `listTaskRelations`, `getTaskRelations`, `insertTaskRelation`, `deleteTaskRelation`, `deleteAllTaskRelations`                                                                                                                                         |
-| Reminder Occurrences | `reconcileReminderOccurrences`, `getReminderOccurrence`, `insertReminderOccurrence`, `deleteReminderOccurrence`, claim/complete/fail and diagnostics operations                                                                                       |
+| Task Comments        | `listTaskComments`, `listTaskCommentsByTaskIds`, `getTaskComment`, `insertTaskComment`, `updateTaskComment`, `deleteTaskComment`                                                                                                                      |
+| Task Activity        | `listTaskActivity`, `listTaskActivityByTaskIds`, `getTaskActivity`, `insertTaskActivity`, `deleteTaskActivity`                                                                                                                                        |
+| Task Relations       | `listTaskRelations`, `getTaskRelations`, `getTaskRelationsByTaskIds`, `insertTaskRelation`, `deleteTaskRelation`, `deleteAllTaskRelations`                                                                                                            |
+| Reminder Occurrences | `reconcileReminderOccurrences`, `getReminderOccurrence`, `listReminderOccurrencesByTaskIds`, `insertReminderOccurrence`, `deleteReminderOccurrence`, claim/complete/fail and diagnostics operations                                                   |
 | Daily Stats          | `getDailyStat`, `upsertDailyStat`, `listDailyStats`                                                                                                                                                                                                   |
 | Templates            | `listTemplates`, `getTemplate`, `insertTemplate`, `updateTemplate`, `deleteTemplate`                                                                                                                                                                  |
 | Chat                 | `listChatMessages`, `insertChatMessage`, `deleteChatSession`, `getLatestSessionId`, `listChatSessions`, `renameChatSession`                                                                                                                           |
@@ -97,6 +97,7 @@ Recent performance-oriented additions:
 - `listTasksFiltered(filter)` supports SQL-side filtering for project, section, parent, status, priority, due-date, search text, tag sets, archived-project inclusion, and completion filters without forcing core services to fetch every task first.
 - `listTasksByParent(parentId)` supports targeted child-task lookup without full task scans.
 - `getTaskTagsByTaskIds(taskIds)` supports batched tag hydration for reminder and child-task flows.
+- `listTaskCommentsByTaskIds`, `listTaskActivityByTaskIds`, `getTaskRelationsByTaskIds`, and `listReminderOccurrencesByTaskIds` fetch exact task-owned state for a set in one query/pass. Completion undo uses these after one task/parent scan instead of issuing per-generated-occurrence queries or rescanning global relation/reminder state.
 - `runInTransaction(callback)` keeps multi-step writes such as task creation plus task/tag joins atomic.
 
 ## Markdown Backend
@@ -136,7 +137,7 @@ Key design decisions:
 - `markdown-utils.ts` handles YAML ↔ object conversion
 - Task move/rename writes are fail-safe: the new file is written first, and the old file is removed only after a successful write
 - Project deletion removes Junban task/metadata files but preserves unknown files, attachments, and nested `.git` state in the former project directory
-- Task/tag lookup helpers mirror the SQLite targeted-query surface so core services can keep the same optimized code paths across both backends
+- Task/tag and task-owned comment/activity/relation/reminder batch helpers mirror the SQLite query surface so core services can keep the same bounded-pass code paths across both backends; comment/activity owner arrays are O(1) per task, while relation/reminder aggregates are filtered once per requested set
 - Duplicate task/project/tag IDs, duplicate non-null recurrence source identities, and dangling task-to-project, task-to-section, task-to-parent, or task-to-tag references are rejected during load/import instead of silently overwriting or dropping relationships
 - `_chat/id-<full-session-id-token>.yaml` and `_task_meta/id-<full-task-id-token>.yaml` persist their owning IDs inside the YAML document. Unsafe IDs, duplicate ownership, and case-fold-equivalent occupied paths on Windows/macOS-like filesystems are rejected before disk writes/deletes
 - Task comment and activity metadata writes verify that the task exists first. Exact comment/activity IDs have O(1) owner indexes for conflict-safe delete undo, and an outer composite transaction coalesces repeated task-frontmatter, task-sidecar, and relation-aggregate persistence. Empty task metadata files are removed so deleted records do not reappear after reload
@@ -193,7 +194,7 @@ pnpm measure:task-completion-undo
 pnpm measure:task-delete-undo
 ```
 
-`measure:markdown-transactions` covers changed-generation refresh, one-task writes, and constant-size reminder lease renewal through the 15,000-file ceiling. `measure:task-completion-undo` covers iterative 15,000-deep/wide application completion, exact keyed undo, once-per-transaction reminder reconciliation, and durable lost-response replay on Markdown and SQLite. `measure:task-delete-undo` covers the equivalent destructive hierarchy closure, exact restore, and replay boundary. All fixtures are disposable; see the linked guide for current budgets, evidence, backend selectors, and the authoritative durable-result tables.
+`measure:markdown-transactions` covers changed-generation refresh, one-task writes, and constant-size reminder lease renewal through the 15,000-file ceiling. `measure:task-completion-undo` covers iterative 15,000-deep/wide application completion plus a 500-source recurring cascade, exact keyed undo, constant-count task/relation/reminder scans and comment/activity batch lookups, once-per-transaction reminder reconciliation, and durable lost-response replay on Markdown and SQLite. `measure:task-delete-undo` covers the equivalent destructive hierarchy closure, exact restore, and replay boundary. All fixtures are disposable; see the linked guide for current budgets, evidence, backend selectors, and the authoritative durable-result tables.
 
 ### Full-ID path migration
 

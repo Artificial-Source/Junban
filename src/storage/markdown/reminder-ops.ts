@@ -429,6 +429,21 @@ export function failReminderOccurrence(
   return { changes: 1 + compacted, occurrence: cloneOccurrence(next) };
 }
 
+export function listReminderOccurrencesByTaskIds(
+  idx: MarkdownIndexes,
+  taskIds: string[],
+): ReminderOccurrenceRow[] {
+  if (taskIds.length === 0) return [];
+  const ids = new Set(taskIds);
+  return Array.from(idx.reminderOccurrenceIndex.values())
+    .filter((occurrence) => ids.has(occurrence.taskId))
+    .map(cloneOccurrence)
+    .sort(
+      (left, right) =>
+        left.scheduledAt.localeCompare(right.scheduledAt) || left.id.localeCompare(right.id),
+    );
+}
+
 export function getReminderDeliveryDiagnostics(
   idx: MarkdownIndexes,
   nowInput: string,

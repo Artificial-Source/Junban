@@ -133,18 +133,31 @@ Run the application-level completion boundary after changing task completion tra
 pnpm measure:task-completion-undo
 ```
 
-The disposable benchmark creates separate realistic 15,000-task wide and deep inbox hierarchies in Markdown and SQLite. It completes one root through `ApplicationOperations` with a durable identity, validates deterministic child-before-parent deltas, recreates the application operation runtime, and replays the exact lost completion response without domain dispatch. It then applies the full keyed completion undo, verifies all 15,000 task bodies and states, and replays that durable undo without redispatch. The counted-work model charges full population cost to task scans and any backend child lookup, failing below 100 million units so recursive or per-node full-scan traversal cannot hide behind generous wall-clock budgets. Completion and undo each have a 1,200-second filesystem safety budget (more than 2× the slowest measured path); either durable replay must finish within 60 seconds. `JUNBAN_BENCH_BACKENDS=markdown` or `sqlite` selects one backend.
+The disposable benchmark creates separate realistic 15,000-task wide and deep inbox hierarchies in Markdown and SQLite. It completes one root through `ApplicationOperations` with a durable identity, validates deterministic child-before-parent deltas, recreates the application operation runtime, and replays the exact lost completion response without domain dispatch. It then applies the full keyed completion undo, verifies all 15,000 task bodies and states, and replays that durable undo without redispatch. The counted-work model charges full population cost to task scans and any backend child lookup, failing below 100 million units so recursive or per-node full-scan traversal cannot hide behind generous wall-clock budgets.
+
+A separate 500-source wide recurring hierarchy gives every source a tag/reminder, adds a 499-edge relation chain plus representative comment/activity state, generates 500 next occurrences, and then performs the same keyed completion/replay/undo/replay sequence. Executable counters require four total outer task scans (completion preflight/domain plus undo preflight/domain), two batched reminder scans, one batched relation scan, one comment batch lookup, one activity batch lookup, zero single-owner comment/activity calls, no recurrence-owner queries during undo, zero `listTasksByParent` calls, and exactly one reconciliation per domain transaction. Completion still performs one indexed recurrence-source uniqueness check per new row; these are O(1) lookups rather than global scans. It also verifies every generated snapshot/reminder and the untouched source relation/comment/activity state after exact undo. This count-based gate catches `O(generated × reminders/relations/tasks)` regressions independently of wall time.
+
+Completion and undo each have a 1,200-second filesystem safety budget (more than 2× the slowest measured path); either durable replay must finish within 60 seconds. `JUNBAN_BENCH_BACKENDS=markdown` or `sqlite` selects one backend. `JUNBAN_BENCH_RECURRING_TASKS` may reduce the recurring fixture from its default/product bulk boundary of 500 for local diagnostics; the executable upper bound remains 500.
 
 Linux x64 / Node v22.22.2 evidence from 2026-07-14 (this is the authoritative current application-level durable completion table):
 
 | Backend  | Shape | Counted work | Completion | Completion replay |    Undo | Undo replay | Completion receipt / durable undo result | Largest journal entries / payload |
 | :------- | :---- | -----------: | ---------: | ----------------: | ------: | ----------: | ---------------------------------------: | --------------------------------: |
-| Markdown | Wide  |      240,000 |    308.2 s |             0.7 s | 518.8 s |       0.8 s |                  3,285,688 / 8,224,584 B |              45,001 / 8,187,953 B |
-| Markdown | Deep  |      240,000 |    333.1 s |             0.7 s | 286.7 s |       0.9 s |                  3,285,688 / 8,224,584 B |              45,001 / 8,187,953 B |
-| SQLite   | Wide  |      240,000 |      3.0 s |            0.01 s |   8.8 s |       0.1 s |                  3,285,688 / 8,224,584 B |                               n/a |
-| SQLite   | Deep  |      240,000 |      3.2 s |            0.01 s |   8.1 s |       0.1 s |                  3,285,688 / 8,224,584 B |                               n/a |
+| Markdown | Wide  |      210,000 |    291.4 s |             0.7 s | 325.6 s |       0.8 s |                  3,285,688 / 8,224,584 B |              45,001 / 8,187,953 B |
+| Markdown | Deep  |      210,000 |    336.8 s |             0.6 s | 340.8 s |       0.9 s |                  3,285,688 / 8,224,584 B |              45,001 / 8,187,953 B |
+| SQLite   | Wide  |      210,000 |      3.0 s |            0.02 s |   1.3 s |       0.1 s |                  3,285,688 / 8,224,584 B |                               n/a |
+| SQLite   | Deep  |      210,000 |      3.0 s |            0.01 s |   1.3 s |       0.1 s |                  3,285,688 / 8,224,584 B |                               n/a |
 
 Every row used zero per-node `listTasksByParent` calls, exactly one reminder reconciliation for completion and one for undo, no stack overflow, a finalized durable result below 32 MiB, and exact replay after runtime recreation with zero task writes. Markdown's journal cost reflects updating all 15,000 task files and retaining rollback bytes; this benchmark is an atomicity/scale boundary, not an interactive-latency target.
+
+The same run's recurring-cascade evidence:
+
+| Backend  | Sources / generated | Counted work | Completion / replay |   Undo / replay | Task / reminder / relation scans | Comment / activity batch (single) | Completion receipt / undo result | Largest journal entries / payload |
+| :------- | ------------------: | -----------: | ------------------: | --------------: | -------------------------------: | --------------------------------: | -------------------------------: | --------------------------------: |
+| Markdown |           500 / 500 |       16,500 |     34.8 s / 0.08 s | 17.9 s / 0.06 s |                        4 / 2 / 1 |                     1 / 1 (0 / 0) |              772,021 / 330,467 B |                 2,005 / 808,038 B |
+| SQLite   |           500 / 500 |       16,500 |    0.34 s / 0.003 s | 0.18 s / 0.01 s |                        4 / 2 / 1 |                     1 / 1 (0 / 0) |              772,021 / 330,467 B |                               n/a |
+
+Both recurring rows made exactly 1,000 task updates (500 completion plus 500 undo), two reminder reconciliations, no redispatch writes, zero parent lookups, and no recurrence-owner lookup during undo. All 500 generated occurrences were removed, all 500 sources and source reminders were restored pending, and the original tags, 499 relations, comment, and activity remained exact.
 
 ### 15k hierarchy delete/undo
 

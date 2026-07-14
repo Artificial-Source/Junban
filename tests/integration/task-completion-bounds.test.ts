@@ -1,0 +1,144 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import Database from "better-sqlite3";
+import { drizzle } from "drizzle-orm/better-sqlite3";
+import { migrate } from "drizzle-orm/better-sqlite3/migrator";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import * as schema from "../../src/db/schema.js";
+import { createApplicationOperations } from "../../src/application/operations.js";
+import { EventBus } from "../../src/core/event-bus.js";
+import { TASK_CASCADE_RECEIPT_MAX_COUNT, TaskService } from "../../src/core/tasks.js";
+import { TagService } from "../../src/core/tags.js";
+import type { TaskRow } from "../../src/storage/interface.js";
+import { MarkdownBackend } from "../../src/storage/markdown-backend.js";
+import { serializeTaskFile, taskFilename } from "../../src/storage/markdown-utils.js";
+import { SQLiteBackend } from "../../src/storage/sqlite-backend.js";
+import { generateOperationIdentity } from "../../src/utils/ids.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const migrationsFolder = path.resolve(__dirname, "../../src/db/migrations");
+const cleanups: Array<() => void> = [];
+const NOW = "2026-07-14T12:00:00.000Z";
+
+function hierarchyTask(index: number): TaskRow {
+  const id = `completion-bound-${String(index).padStart(5, "0")}`;
+  return {
+    id,
+    title: `Completion bound ${index}`,
+    description: null,
+    status: "pending",
+    priority: null,
+    dueDate: null,
+    dueTime: false,
+    completedAt: null,
+    projectId: null,
+    recurrence: null,
+    recurrenceSourceId: null,
+    creationIdentity: null,
+    creationFingerprint: null,
+    parentId: index === 0 ? null : "completion-bound-00000",
+    remindAt: null,
+    estimatedMinutes: null,
+    actualMinutes: null,
+    deadline: null,
+    isSomeday: false,
+    sectionId: null,
+    dreadLevel: null,
+    sortOrder: index,
+    createdAt: NOW,
+    updatedAt: NOW,
+  };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  for (const cleanup of cleanups.splice(0).reverse()) cleanup();
+});
+
+describe("completion cascade receipt bounds", () => {
+  it("rejects 15,001 SQLite changes before the first task write or event", async () => {
+    const sqlite = new Database(":memory:");
+    sqlite.pragma("foreign_keys = ON");
+    cleanups.push(() => sqlite.close());
+    const db = drizzle(sqlite, { schema });
+    migrate(db, { migrationsFolder });
+    const storage = new SQLiteBackend(db);
+    storage.runInTransaction(() => {
+      for (let index = 0; index <= TASK_CASCADE_RECEIPT_MAX_COUNT; index += 1) {
+        storage.insertTask(hierarchyTask(index));
+      }
+    });
+    const eventBus = new EventBus();
+    const completed = vi.fn();
+    eventBus.on("task:complete", completed);
+    const taskService = new TaskService(storage, new TagService(storage), eventBus);
+    const update = vi.spyOn(storage, "updateTask");
+    const reconcile = vi.spyOn(storage, "reconcileReminderOccurrences");
+
+    await expect(taskService.complete("completion-bound-00000")).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+      committed: false,
+      retryable: false,
+      details: {
+        maximum: TASK_CASCADE_RECEIPT_MAX_COUNT,
+        actual: TASK_CASCADE_RECEIPT_MAX_COUNT + 1,
+      },
+    });
+
+    expect(update).not.toHaveBeenCalled();
+    expect(reconcile).not.toHaveBeenCalled();
+    expect(completed).not.toHaveBeenCalled();
+    expect(storage.listTasks().every((task) => task.status === "pending")).toBe(true);
+  }, 60_000);
+
+  it("rejects an existing over-limit Markdown hierarchy before dispatch and clears admission", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "junban-completion-bound-md-"));
+    cleanups.push(() => fs.rmSync(root, { recursive: true, force: true }));
+    const inbox = path.join(root, "inbox");
+    fs.mkdirSync(inbox, { recursive: true });
+    for (let index = 0; index <= TASK_CASCADE_RECEIPT_MAX_COUNT; index += 1) {
+      const task = hierarchyTask(index);
+      fs.writeFileSync(
+        path.join(inbox, taskFilename(task.title, task.id)),
+        serializeTaskFile(task, task.title, task.description, []),
+      );
+    }
+    const storage = new MarkdownBackend(root);
+    storage.initialize();
+    expect(storage.getCapacityInfo()).toMatchObject({
+      recognizedFiles: TASK_CASCADE_RECEIPT_MAX_COUNT + 1,
+      overLimit: true,
+    });
+    const eventBus = new EventBus();
+    const completed = vi.fn();
+    eventBus.on("task:complete", completed);
+    const taskService = new TaskService(storage, new TagService(storage), eventBus);
+    const complete = vi.spyOn(taskService, "complete");
+    const update = vi.spyOn(storage, "updateTask");
+    const reconcile = vi.spyOn(storage, "reconcileReminderOccurrences");
+    const operations = createApplicationOperations({ taskService, storage, eventBus } as never);
+
+    await expect(
+      operations.tasks.complete("completion-bound-00000", {
+        idempotencyKey: generateOperationIdentity(),
+      }),
+    ).rejects.toMatchObject({
+      code: "IDEMPOTENCY_CAPACITY_EXCEEDED",
+      committed: false,
+      retryable: false,
+      details: {
+        maximum: TASK_CASCADE_RECEIPT_MAX_COUNT,
+        actual: TASK_CASCADE_RECEIPT_MAX_COUNT + 1,
+      },
+    });
+
+    expect(complete).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+    expect(reconcile).not.toHaveBeenCalled();
+    expect(completed).not.toHaveBeenCalled();
+    expect(storage.listOperationReceipts()).toEqual([]);
+    expect(storage.listTasks().every((task) => task.status === "pending")).toBe(true);
+  }, 60_000);
+});

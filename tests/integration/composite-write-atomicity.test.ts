@@ -231,6 +231,100 @@ describe.each(backends)("%s composite write guarantees", (kind) => {
     expect(await taskService.get(parent.id)).toMatchObject({ status: "pending" });
   });
 
+  it("batches recurring-cascade ownership scans once per outer transaction", async () => {
+    const { storage, taskService } = createHarness(kind);
+    const root = await taskService.create({
+      title: "Recurring scan root",
+      recurrence: "daily",
+      dueDate: "2099-07-14T09:00:00.000Z",
+      remindAt: "2099-07-14T08:30:00.000Z",
+      tags: ["batched"],
+    });
+    const sources = [root];
+    for (let index = 1; index < 32; index += 1) {
+      sources.push(
+        await taskService.create({
+          title: `Recurring scan child ${index}`,
+          parentId: root.id,
+          recurrence: "daily",
+          dueDate: "2099-07-14T09:00:00.000Z",
+          remindAt: "2099-07-14T08:30:00.000Z",
+          tags: ["batched"],
+        }),
+      );
+    }
+    for (let index = 1; index < sources.length; index += 1) {
+      storage.insertTaskRelation({
+        taskId: sources[index - 1]!.id,
+        relatedTaskId: sources[index]!.id,
+        type: "blocks",
+      });
+    }
+    storage.insertTaskComment({
+      id: `comment-${root.id}`,
+      taskId: root.id,
+      content: "Source metadata remains exact",
+      createdAt: "2026-07-14T10:00:00.000Z",
+      updatedAt: "2026-07-14T10:00:00.000Z",
+    });
+    storage.insertTaskActivity({
+      id: `activity-${root.id}`,
+      taskId: root.id,
+      action: "created",
+      field: null,
+      oldValue: null,
+      newValue: null,
+      createdAt: "2026-07-14T10:00:00.000Z",
+    });
+
+    const scans = {
+      tasks: vi.spyOn(storage, "listTasks"),
+      children: vi.spyOn(storage, "listTasksByParent"),
+      recurrenceOwners: vi.spyOn(storage, "getTaskByRecurrenceSourceId"),
+      reminders: vi.spyOn(storage, "listReminderOccurrencesByTaskIds"),
+      reminderDiagnostics: vi.spyOn(storage, "getReminderDeliveryDiagnostics"),
+      relations: vi.spyOn(storage, "getTaskRelationsByTaskIds"),
+      singleRelations: vi.spyOn(storage, "getTaskRelations"),
+      comments: vi.spyOn(storage, "listTaskCommentsByTaskIds"),
+      singleComments: vi.spyOn(storage, "listTaskComments"),
+      activity: vi.spyOn(storage, "listTaskActivityByTaskIds"),
+      singleActivity: vi.spyOn(storage, "listTaskActivity"),
+      reconciliations: vi.spyOn(storage, "reconcileReminderOccurrences"),
+    };
+
+    const receipt = await taskService.complete(root.id);
+    expect(receipt.completionDelta.changedTasks).toHaveLength(32);
+    expect(receipt.completionDelta.createdOccurrences).toHaveLength(32);
+    expect(scans.tasks).toHaveBeenCalledTimes(1);
+    expect(scans.reminders).toHaveBeenCalledTimes(1);
+    expect(scans.relations).not.toHaveBeenCalled();
+    expect(scans.comments).not.toHaveBeenCalled();
+    expect(scans.activity).not.toHaveBeenCalled();
+    expect(scans.recurrenceOwners).toHaveBeenCalledTimes(32);
+    expect(scans.reconciliations).toHaveBeenCalledTimes(1);
+
+    const restored = await taskService.undoCompletion(receipt.completionDelta);
+    expect(restored).toHaveLength(32);
+    expect(restored.every((task) => task.status === "pending")).toBe(true);
+    expect(scans.tasks).toHaveBeenCalledTimes(2);
+    expect(scans.reminders).toHaveBeenCalledTimes(2);
+    expect(scans.relations).toHaveBeenCalledTimes(1);
+    expect(scans.comments).toHaveBeenCalledTimes(1);
+    expect(scans.activity).toHaveBeenCalledTimes(1);
+    expect(scans.reconciliations).toHaveBeenCalledTimes(2);
+    expect(scans.children).not.toHaveBeenCalled();
+    // Completion performs one indexed uniqueness check per generated row; undo
+    // resolves all recurrence owners from its single authoritative task map.
+    expect(scans.recurrenceOwners).toHaveBeenCalledTimes(32);
+    expect(scans.reminderDiagnostics).not.toHaveBeenCalled();
+    expect(scans.singleRelations).not.toHaveBeenCalled();
+    expect(scans.singleComments).not.toHaveBeenCalled();
+    expect(scans.singleActivity).not.toHaveBeenCalled();
+    expect(storage.listTaskRelations()).toHaveLength(31);
+    expect(storage.listTaskComments(root.id)).toHaveLength(1);
+    expect(storage.listTaskActivity(root.id)).toHaveLength(1);
+  }, 30_000);
+
   it("rolls back completion when the exact eventual undo result validator rejects", async () => {
     const { storage, taskService, eventBus } = createHarness(kind);
     const parent = await taskService.create({ title: "Undo-size parent", description: "parent" });

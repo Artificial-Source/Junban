@@ -149,6 +149,7 @@ interface StorageQueries {
 
   // ── Task Comments ──
   listTaskComments(taskId: string): TaskCommentRow[];
+  listTaskCommentsByTaskIds(taskIds: string[]): TaskCommentRow[];
   getTaskComment(id: string): TaskCommentRow | undefined;
   insertTaskComment(comment: TaskCommentRow): MutationResult;
   updateTaskComment(id: string, data: Partial<TaskCommentRow>): MutationResult;
@@ -156,6 +157,7 @@ interface StorageQueries {
 
   // ── Task Activity ──
   listTaskActivity(taskId: string): TaskActivityRow[];
+  listTaskActivityByTaskIds(taskIds: string[]): TaskActivityRow[];
   getTaskActivity(id: string): TaskActivityRow | undefined;
   insertTaskActivity(activity: TaskActivityRow): MutationResult;
   deleteTaskActivity(id: string): MutationResult;
@@ -168,6 +170,7 @@ interface StorageQueries {
   // ── Task Relations ──
   listTaskRelations(): TaskRelationRow[];
   getTaskRelations(taskId: string): TaskRelationRow[];
+  getTaskRelationsByTaskIds(taskIds: string[]): TaskRelationRow[];
   insertTaskRelation(relation: TaskRelationRow): MutationResult;
   deleteTaskRelation(taskId: string, relatedTaskId: string): MutationResult;
   deleteAllTaskRelations(taskId: string): MutationResult;
@@ -1046,6 +1049,18 @@ export class SQLiteBackend implements IStorage {
     });
   }
 
+  listReminderOccurrencesByTaskIds(taskIds: string[]): ReminderOccurrenceRow[] {
+    if (taskIds.length === 0) return [];
+    return (
+      this.db
+        .select()
+        .from(schema.reminderOccurrences)
+        .where(inArray(schema.reminderOccurrences.taskId, taskIds))
+        .orderBy(schema.reminderOccurrences.scheduledAt, schema.reminderOccurrences.id)
+        .all() as ReminderOccurrenceRow[]
+    ).map(cloneOccurrence);
+  }
+
   getReminderDeliveryDiagnostics(nowInput: string): ReminderDeliveryDiagnostics {
     const now = normalizeReminderTimestamp(nowInput);
     const lease = this.db
@@ -1290,6 +1305,10 @@ export class SQLiteBackend implements IStorage {
     return this.q.listTaskComments(taskId);
   }
 
+  listTaskCommentsByTaskIds(taskIds: string[]): TaskCommentRow[] {
+    return this.q.listTaskCommentsByTaskIds(taskIds);
+  }
+
   getTaskComment(id: string): TaskCommentRow | undefined {
     return this.q.getTaskComment(id);
   }
@@ -1310,6 +1329,10 @@ export class SQLiteBackend implements IStorage {
 
   listTaskActivity(taskId: string): TaskActivityRow[] {
     return this.q.listTaskActivity(taskId);
+  }
+
+  listTaskActivityByTaskIds(taskIds: string[]): TaskActivityRow[] {
+    return this.q.listTaskActivityByTaskIds(taskIds);
   }
 
   getTaskActivity(id: string): TaskActivityRow | undefined {
@@ -1346,6 +1369,10 @@ export class SQLiteBackend implements IStorage {
 
   getTaskRelations(taskId: string): TaskRelationRow[] {
     return this.q.getTaskRelations(taskId);
+  }
+
+  getTaskRelationsByTaskIds(taskIds: string[]): TaskRelationRow[] {
+    return this.q.getTaskRelationsByTaskIds(taskIds);
   }
 
   insertTaskRelation(relation: TaskRelationRow): MutationResult {

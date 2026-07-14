@@ -78,6 +78,7 @@ export const STORAGE_METHOD_CLASSIFICATIONS: StorageMethodClassifications = {
   completeReminderOccurrence: { kind: "write", dirty: "changes" },
   failReminderOccurrence: { kind: "write", dirty: "changes" },
   getReminderDeliveryDiagnostics: { kind: "read" },
+  listReminderOccurrencesByTaskIds: { kind: "read" },
 
   getTaskTags: { kind: "read" },
   getTaskTagsByTaskIds: { kind: "read" },
@@ -131,18 +132,21 @@ export const STORAGE_METHOD_CLASSIFICATIONS: StorageMethodClassifications = {
   deleteSection: { kind: "write", dirty: "changes" },
 
   listTaskComments: { kind: "read" },
+  listTaskCommentsByTaskIds: { kind: "read" },
   getTaskComment: { kind: "read" },
   insertTaskComment: { kind: "write", dirty: "changes" },
   updateTaskComment: { kind: "write", dirty: "changes" },
   deleteTaskComment: { kind: "write", dirty: "changes" },
 
   listTaskActivity: { kind: "read" },
+  listTaskActivityByTaskIds: { kind: "read" },
   getTaskActivity: { kind: "read" },
   insertTaskActivity: { kind: "write", dirty: "changes" },
   deleteTaskActivity: { kind: "write", dirty: "changes" },
 
   listTaskRelations: { kind: "read" },
   getTaskRelations: { kind: "read" },
+  getTaskRelationsByTaskIds: { kind: "read" },
   insertTaskRelation: { kind: "write", dirty: "changes" },
   deleteTaskRelation: { kind: "write", dirty: "changes" },
   deleteAllTaskRelations: { kind: "write", dirty: "changes" },

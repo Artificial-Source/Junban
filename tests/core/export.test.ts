@@ -58,7 +58,9 @@ describe("exportJSON", () => {
     const output = exportJSON(data);
     const parsed = JSON.parse(output);
 
-    expect(parsed.tasks).toHaveLength(2);
+    expect(parsed.tasks).toEqual(data.tasks);
+    expect(parsed.tags).toEqual(data.tags);
+    expect(parsed.projects).toEqual(data.projects);
     expect(parsed.version).toBe("1.0");
     expect(parsed.exportedAt).toBe("2025-06-01T00:00:00.000Z");
   });

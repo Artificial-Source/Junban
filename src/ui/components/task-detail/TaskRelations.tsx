@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { X, Link } from "lucide-react";
 import type { Task } from "../../../core/types.js";
 import * as taskApi from "../../api/tasks.js";
+import { TaskMutationIdentity } from "../../task-mutations.js";
 import { TaskMutationFeedback, taskMutationThrownMessage } from "../TaskMutationFeedback.js";
 
 export interface TaskRelationsLoadState {
@@ -47,12 +48,14 @@ export function TaskRelations({
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
   const pendingRef = useRef(false);
+  const mutationIdentitiesRef = useRef(new Map<string, TaskMutationIdentity>());
   const scopedTaskIdRef = useRef(task.id);
   const errorId = `relation-mutation-error-${task.id}`;
 
   useEffect(() => {
     if (scopedTaskIdRef.current === task.id) return;
     scopedTaskIdRef.current = task.id;
+    mutationIdentitiesRef.current.clear();
     pendingRef.current = false;
     setPendingAction(null);
     setMutationError(null);
@@ -61,7 +64,9 @@ export function TaskRelations({
 
   const runMutation = async (
     actionKey: string,
-    action: () => Promise<void>,
+    action: (
+      mutation: import("../../../application/operations.js").ApplicationMutationOptions,
+    ) => Promise<void>,
     onApplied: () => void,
     focusTarget: HTMLElement,
   ) => {
@@ -71,8 +76,14 @@ export function TaskRelations({
     setPendingAction(actionKey);
     setMutationError(null);
     onMutationPendingChange?.(true);
+    let identity = mutationIdentitiesRef.current.get(actionKey);
+    if (!identity) {
+      identity = new TaskMutationIdentity();
+      mutationIdentitiesRef.current.set(actionKey, identity);
+    }
     try {
-      await action();
+      await identity.run(action);
+      mutationIdentitiesRef.current.delete(actionKey);
       if (scopedTaskIdRef.current !== requestTaskId) return;
       onApplied();
     } catch (caught) {
@@ -158,7 +169,7 @@ export function TaskRelations({
                     onClick={(event) =>
                       void runMutation(
                         actionKey,
-                        () => taskApi.removeTaskRelation(task.id, relatedTask.id),
+                        (mutation) => taskApi.removeTaskRelation(task.id, relatedTask.id, mutation),
                         () =>
                           setRelBlocks((current) => current.filter((r) => r.id !== relatedTask.id)),
                         event.currentTarget,
@@ -204,7 +215,7 @@ export function TaskRelations({
                     onClick={(event) =>
                       void runMutation(
                         actionKey,
-                        () => taskApi.removeTaskRelation(relatedTask.id, task.id),
+                        (mutation) => taskApi.removeTaskRelation(relatedTask.id, task.id, mutation),
                         () =>
                           setRelBlockedBy((current) =>
                             current.filter((r) => r.id !== relatedTask.id),
@@ -266,7 +277,8 @@ export function TaskRelations({
                       onClick={(event) =>
                         void runMutation(
                           actionKey,
-                          () => taskApi.addTaskRelation(task.id, candidate.id),
+                          (mutation) =>
+                            taskApi.addTaskRelation(task.id, candidate.id, "blocks", mutation),
                           () => {
                             setRelBlocks((current) => [...current, candidate]);
                             setRelSearch("");

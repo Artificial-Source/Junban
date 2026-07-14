@@ -6,6 +6,9 @@ import { locateSqlJsFile } from "../../src/db/client-web.js";
 import { runWebMigrations } from "../../src/db/migrate-web.js";
 import * as schema from "../../src/db/schema.js";
 import { ProjectService } from "../../src/core/projects.js";
+import { EventBus } from "../../src/core/event-bus.js";
+import { TagService } from "../../src/core/tags.js";
+import { TaskService } from "../../src/core/tasks.js";
 import { SQLiteBackend } from "../../src/storage/sqlite-backend.js";
 
 let SQL: Awaited<ReturnType<typeof initSqlJs>>;
@@ -47,6 +50,36 @@ describe("sql.js mutation result normalization", () => {
 
       expect(updated?.name).toBe("Renamed Web Project");
       expect(deleted).toBe(true);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("restores exact delete sidecars transactionally through sql.js", async () => {
+    const sqlite = new SQL.Database();
+    try {
+      runWebMigrations(sqlite);
+      const db = drizzle(sqlite, { schema });
+      const storage = new SQLiteBackend(db, {
+        getRowsModified: () => sqlite.getRowsModified(),
+      });
+      const tasks = new TaskService(storage, new TagService(storage), new EventBus());
+      const parent = await tasks.create({ title: "Web parent", tags: ["web"] });
+      const child = await tasks.create({ title: "Web child", parentId: parent.id });
+      storage.insertTaskComment({
+        id: "web-comment",
+        taskId: child.id,
+        content: "Exact",
+        createdAt: "2026-07-14T00:00:00.000Z",
+        updatedAt: "2026-07-14T00:00:00.000Z",
+      });
+
+      const receipt = await tasks.delete(parent.id);
+      await tasks.undoDelete(receipt.deleteDelta);
+      await tasks.undoDelete(receipt.deleteDelta);
+
+      expect(await tasks.get(child.id)).not.toBeNull();
+      expect(storage.getTaskComment("web-comment")).toEqual(receipt.deleteDelta.comments[0]);
     } finally {
       sqlite.close();
     }

@@ -28,9 +28,32 @@ const taskApiMocks = vi.hoisted(() => ({
     createdAt: "2026-01-01",
     updatedAt: "2026-01-01",
   }),
-  deleteTask: vi.fn().mockResolvedValue({ tasks: [{ id: "task-1" }], relations: [] }),
+  deleteTask: vi.fn().mockResolvedValue({
+    tasks: [{ id: "task-1" }],
+    deleteDelta: {
+      taskRows: [],
+      tags: [],
+      taskTags: [],
+      comments: [],
+      activity: [],
+      relations: [],
+      reminderOccurrences: [],
+    },
+  }),
   completeManyTasks: vi.fn().mockResolvedValue([]),
-  deleteManyTasks: vi.fn().mockResolvedValue({ tasks: [], relations: [] }),
+  undoTaskDelete: vi.fn().mockResolvedValue([]),
+  deleteManyTasks: vi.fn().mockResolvedValue({
+    results: [],
+    deleteDelta: {
+      taskRows: [],
+      tags: [],
+      taskTags: [],
+      comments: [],
+      activity: [],
+      relations: [],
+      reminderOccurrences: [],
+    },
+  }),
   updateManyTasks: vi.fn().mockResolvedValue([]),
   restoreTask: vi.fn().mockResolvedValue({
     id: "task-1",
@@ -114,9 +137,18 @@ describe("TaskContext", () => {
       createdAt: "2026-01-01",
       updatedAt: "2026-01-01",
     });
-    taskApiMocks.deleteTask
-      .mockReset()
-      .mockResolvedValue({ tasks: [{ id: "task-1" }], relations: [] });
+    taskApiMocks.deleteTask.mockReset().mockResolvedValue({
+      tasks: [{ id: "task-1" }],
+      deleteDelta: {
+        taskRows: [],
+        tags: [],
+        taskTags: [],
+        comments: [],
+        activity: [],
+        relations: [],
+        reminderOccurrences: [],
+      },
+    });
   });
 
   it("throws when used outside provider", () => {

@@ -102,6 +102,7 @@ interface StorageQueries {
 
   // ── Tags ──
   listTags(): TagRow[];
+  getTag(id: string): TagRow[];
   getTagByName(name: string): TagRow[];
   insertTag(tag: TagRow): MutationResult;
   deleteTag(id: string): MutationResult;
@@ -147,13 +148,16 @@ interface StorageQueries {
 
   // ── Task Comments ──
   listTaskComments(taskId: string): TaskCommentRow[];
+  getTaskComment(id: string): TaskCommentRow | undefined;
   insertTaskComment(comment: TaskCommentRow): MutationResult;
   updateTaskComment(id: string, data: Partial<TaskCommentRow>): MutationResult;
   deleteTaskComment(id: string): MutationResult;
 
   // ── Task Activity ──
   listTaskActivity(taskId: string): TaskActivityRow[];
+  getTaskActivity(id: string): TaskActivityRow | undefined;
   insertTaskActivity(activity: TaskActivityRow): MutationResult;
+  deleteTaskActivity(id: string): MutationResult;
 
   // ── Daily Stats ──
   getDailyStat(date: string): DailyStatRow | undefined;
@@ -710,6 +714,34 @@ export class SQLiteBackend implements IStorage {
     );
   }
 
+  getReminderOccurrence(id: string): ReminderOccurrenceRow | undefined {
+    return this.withReminderTransaction(
+      (database) =>
+        database
+          .select()
+          .from(schema.reminderOccurrences)
+          .where(eq(schema.reminderOccurrences.id, id))
+          .get() as ReminderOccurrenceRow | undefined,
+    );
+  }
+
+  insertReminderOccurrence(row: ReminderOccurrenceRow): void {
+    this.withReminderTransaction((database) => {
+      database.insert(schema.reminderOccurrences).values(row).run();
+    });
+  }
+
+  deleteReminderOccurrence(id: string): MutationResult {
+    return this.withReminderTransaction((database) => ({
+      changes: this.mutationChanges(
+        database
+          .delete(schema.reminderOccurrences)
+          .where(eq(schema.reminderOccurrences.id, id))
+          .run(),
+      ),
+    }));
+  }
+
   claimDueReminderOccurrences(
     ownerId: string,
     nowInput: string,
@@ -1072,6 +1104,10 @@ export class SQLiteBackend implements IStorage {
     return this.q.listTags();
   }
 
+  getTag(id: string): TagRow[] {
+    return this.q.getTag(id);
+  }
+
   getTagByName(name: string): TagRow[] {
     return this.q.getTagByName(name);
   }
@@ -1217,6 +1253,10 @@ export class SQLiteBackend implements IStorage {
     return this.q.listTaskComments(taskId);
   }
 
+  getTaskComment(id: string): TaskCommentRow | undefined {
+    return this.q.getTaskComment(id);
+  }
+
   insertTaskComment(comment: TaskCommentRow): MutationResult {
     return this.q.insertTaskComment(comment);
   }
@@ -1235,8 +1275,16 @@ export class SQLiteBackend implements IStorage {
     return this.q.listTaskActivity(taskId);
   }
 
+  getTaskActivity(id: string): TaskActivityRow | undefined {
+    return this.q.getTaskActivity(id);
+  }
+
   insertTaskActivity(activity: TaskActivityRow): MutationResult {
     return this.q.insertTaskActivity(activity);
+  }
+
+  deleteTaskActivity(id: string): MutationResult {
+    return this.q.deleteTaskActivity(id);
   }
 
   // ── Daily Stats ──

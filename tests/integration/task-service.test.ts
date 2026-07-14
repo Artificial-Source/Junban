@@ -3,18 +3,21 @@ import { createTestServices } from "./helpers.js";
 import type { TaskService } from "../../src/core/tasks.js";
 import type { TagService } from "../../src/core/tags.js";
 import type { ProjectService } from "../../src/core/projects.js";
-import { NotFoundError } from "../../src/core/errors.js";
+import type { IStorage } from "../../src/storage/interface.js";
+import { ConflictError, NotFoundError } from "../../src/core/errors.js";
 
 describe("TaskService (integration)", () => {
   let taskService: TaskService;
   let tagService: TagService;
   let projectService: ProjectService;
+  let storage: IStorage;
 
   beforeEach(() => {
     const services = createTestServices();
     taskService = services.taskService;
     tagService = services.tagService;
     projectService = services.projectService;
+    storage = services.storage;
   });
 
   describe("create", () => {
@@ -291,6 +294,54 @@ describe("TaskService (integration)", () => {
       expect(next.dueDate).toBe("2025-06-22T10:00:00.000Z");
       expect(next.deadline).toBe("2025-06-24T10:00:00.000Z");
     });
+
+    it("keeps an overlapping tree completed when generated-occurrence sidecars diverge", async () => {
+      const parent = await taskService.create({
+        title: "Recurring parent",
+        recurrence: "daily",
+        dueDate: "2026-07-14T09:00:00.000Z",
+        tags: ["exact"],
+      });
+      const child = await taskService.create({ title: "Child", parentId: parent.id });
+      const receipt = await taskService.complete(parent.id);
+      const occurrence = receipt.completionDelta.createdOccurrences[0];
+      expect(occurrence.snapshot.tags.map((tag) => tag.name)).toEqual(["exact"]);
+      storage.insertTaskComment({
+        id: "concurrent-occurrence-comment",
+        taskId: occurrence.id,
+        content: "do not delete this edit",
+        createdAt: "2026-07-14T10:00:00.000Z",
+        updatedAt: "2026-07-14T10:00:00.000Z",
+      });
+
+      await expect(taskService.undoCompletion(receipt.completionDelta)).rejects.toThrow(
+        ConflictError,
+      );
+      expect((await taskService.get(parent.id))?.status).toBe("completed");
+      expect((await taskService.get(child.id))?.status).toBe("completed");
+      expect(storage.getTaskComment("concurrent-occurrence-comment")).toBeDefined();
+
+      storage.deleteTaskComment("concurrent-occurrence-comment");
+      await taskService.undoCompletion(receipt.completionDelta);
+      await taskService.undoCompletion(receipt.completionDelta);
+      expect(await taskService.get(occurrence.id)).toBeNull();
+      expect((await taskService.get(parent.id))?.status).toBe("pending");
+      expect((await taskService.get(child.id))?.status).toBe("pending");
+    });
+
+    it("treats an independently absent generated occurrence as an idempotent undo step", async () => {
+      const recurring = await taskService.create({
+        title: "Recurring",
+        recurrence: "daily",
+        dueDate: "2026-07-14T09:00:00.000Z",
+      });
+      const receipt = await taskService.complete(recurring.id);
+      const occurrenceId = receipt.completionDelta.createdOccurrences[0].id;
+      storage.deleteTask(occurrenceId);
+
+      await taskService.undoCompletion(receipt.completionDelta);
+      expect((await taskService.get(recurring.id))?.status).toBe("pending");
+    });
   });
 
   describe("delete", () => {
@@ -314,7 +365,93 @@ describe("TaskService (integration)", () => {
 
     it("returns false for missing task", async () => {
       const result = await taskService.delete("nonexistent");
-      expect(result).toEqual({ tasks: [], relations: [] });
+      expect(result).toEqual({
+        tasks: [],
+        deleteDelta: {
+          taskRows: [],
+          tags: [],
+          taskTags: [],
+          comments: [],
+          activity: [],
+          relations: [],
+          reminderOccurrences: [],
+        },
+      });
+    });
+
+    it("restores exact tree sidecars idempotently and resumes matching partial progress", async () => {
+      const outside = await taskService.create({ title: "Outside" });
+      const parent = await taskService.create({ title: "Parent", tags: ["owned"] });
+      const child = await taskService.create({
+        title: "Child",
+        parentId: parent.id,
+        tags: ["owned", "child"],
+      });
+      const comment = {
+        id: "delete-comment",
+        taskId: child.id,
+        content: "preserve me",
+        createdAt: "2026-07-14T00:00:00.000Z",
+        updatedAt: "2026-07-14T00:00:01.000Z",
+      };
+      const activity = {
+        id: "delete-activity",
+        taskId: parent.id,
+        action: "updated",
+        field: "title",
+        oldValue: "Old",
+        newValue: "Parent",
+        createdAt: "2026-07-14T00:00:02.000Z",
+      };
+      storage.insertTaskComment(comment);
+      storage.insertTaskActivity(activity);
+      await taskService.addRelation(outside.id, child.id);
+
+      const receipt = await taskService.deleteMany([child.id, parent.id]);
+      expect(receipt.deleteDelta.taskRows.map((row) => row.id)).toEqual([parent.id, child.id]);
+      expect(receipt.deleteDelta.comments).toEqual([comment]);
+      expect(receipt.deleteDelta.activity).toEqual([activity]);
+      expect(receipt.deleteDelta.relations).toEqual([
+        { taskId: outside.id, relatedTaskId: child.id, type: "blocks" },
+      ]);
+      expect(storage.getTaskComment(comment.id)).toBeUndefined();
+      expect(storage.getTaskActivity(activity.id)).toBeUndefined();
+
+      await taskService.undoDelete(receipt.deleteDelta);
+      await taskService.undoDelete(receipt.deleteDelta);
+      expect(storage.getTaskComment(comment.id)).toEqual(comment);
+      expect(storage.getTaskActivity(activity.id)).toEqual(activity);
+      expect(storage.listTaskRelations()).toEqual(receipt.deleteDelta.relations);
+      expect((await taskService.get(child.id))?.tags.map((tag) => tag.name).sort()).toEqual([
+        "child",
+        "owned",
+      ]);
+
+      const second = await taskService.delete(parent.id);
+      storage.insertTaskWithId(second.deleteDelta.taskRows[0]);
+      await taskService.undoDelete(second.deleteDelta);
+      expect(await taskService.get(child.id)).not.toBeNull();
+      expect(storage.getTaskComment(comment.id)).toEqual(comment);
+    });
+
+    it("rolls back delete undo instead of overwriting a concurrent dependent record", async () => {
+      const outside = await taskService.create({ title: "Outside" });
+      const parent = await taskService.create({ title: "Parent" });
+      const child = await taskService.create({ title: "Child", parentId: parent.id });
+      const receipt = await taskService.delete(parent.id);
+
+      storage.insertTaskWithId(receipt.deleteDelta.taskRows[0]);
+      storage.insertTaskRelation({
+        taskId: outside.id,
+        relatedTaskId: parent.id,
+        type: "blocks",
+      });
+
+      await expect(taskService.undoDelete(receipt.deleteDelta)).rejects.toThrow(ConflictError);
+      expect(await taskService.get(child.id)).toBeNull();
+      expect(storage.listTaskRelations()).toEqual([
+        { taskId: outside.id, relatedTaskId: parent.id, type: "blocks" },
+      ]);
     });
   });
 

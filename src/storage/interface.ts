@@ -337,6 +337,9 @@ export interface IStorage {
   ): ReminderLeaseMutationResult;
   releaseReminderDeliveryLease(ownerId: string): MutationResult;
   reconcileReminderOccurrences(now: string): ReminderReconcileResult;
+  getReminderOccurrence(id: string): ReminderOccurrenceRow | undefined;
+  insertReminderOccurrence(row: ReminderOccurrenceRow): void;
+  deleteReminderOccurrence(id: string): MutationResult;
   claimDueReminderOccurrences(
     ownerId: string,
     now: string,
@@ -376,6 +379,7 @@ export interface IStorage {
 
   // ── Tags ──
   listTags(): TagRow[];
+  getTag(id: string): TagRow[];
   getTagByName(name: string): TagRow[];
   insertTag(tag: TagRow): MutationResult;
   deleteTag(id: string): MutationResult;
@@ -419,13 +423,16 @@ export interface IStorage {
 
   // ── Task Comments ──
   listTaskComments(taskId: string): TaskCommentRow[];
+  getTaskComment(id: string): TaskCommentRow | undefined;
   insertTaskComment(comment: TaskCommentRow): MutationResult;
   updateTaskComment(id: string, data: Partial<TaskCommentRow>): MutationResult;
   deleteTaskComment(id: string): MutationResult;
 
   // ── Task Activity ──
   listTaskActivity(taskId: string): TaskActivityRow[];
+  getTaskActivity(id: string): TaskActivityRow | undefined;
   insertTaskActivity(activity: TaskActivityRow): MutationResult;
+  deleteTaskActivity(id: string): MutationResult;
 
   // ── Task Relations ──
   listTaskRelations(): TaskRelationRow[];

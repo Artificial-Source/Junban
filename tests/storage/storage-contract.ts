@@ -8,6 +8,7 @@ import type {
   TaskRow,
   TemplateRow,
 } from "../../src/storage/interface.js";
+import { reminderOccurrenceId } from "../../src/storage/interface.js";
 
 export interface StorageContractHarness {
   storage: IStorage;
@@ -153,6 +154,7 @@ export function defineStorageContract(
         task_tags: { taskId: "task-1", tagId: "tag-1" },
         tags: { name: "contract" },
       });
+      expect(storage.getTag("tag-1")).toEqual([tag()]);
       expect(storage.getProjectByName("Contract project")).toHaveLength(1);
       expect(storage.getTagByName("contract")).toHaveLength(1);
       expect(storage.listSections("project-1")).toEqual([section()]);
@@ -290,6 +292,21 @@ export function defineStorageContract(
           newValue: null,
           createdAt: NOW,
         });
+        storage.insertReminderOccurrence({
+          id: reminderOccurrenceId(id, NOW),
+          taskId: id,
+          scheduledAt: NOW,
+          status: "pending",
+          claimOwner: null,
+          claimExpiresAt: null,
+          attempts: 0,
+          nextAttemptAt: NOW,
+          deliveredAt: null,
+          deliveredChannel: null,
+          lastError: null,
+          createdAt: NOW,
+          updatedAt: NOW,
+        });
         storage.insertChatMessage({
           sessionId: id,
           role: "user",
@@ -304,8 +321,17 @@ export function defineStorageContract(
       expect(storage.listChatMessages("ABC")[0].content).toBe("Chat ABC");
       expect(storage.listTaskComments("abc")[0].content).toBe("Comment abc");
       expect(storage.listTaskComments("ABC")[0].content).toBe("Comment ABC");
+      expect(storage.getTaskComment("comment-abc")?.taskId).toBe("abc");
+      expect(storage.getTaskComment("comment-ABC")?.taskId).toBe("ABC");
       expect(storage.listTaskActivity("abc")[0].id).toBe("activity-abc");
       expect(storage.listTaskActivity("ABC")[0].id).toBe("activity-ABC");
+      expect(storage.getTaskActivity("activity-abc")?.taskId).toBe("abc");
+      expect(storage.deleteTaskActivity("activity-abc").changes).toBe(1);
+      expect(storage.getTaskActivity("activity-abc")).toBeUndefined();
+      expect(storage.getReminderOccurrence(reminderOccurrenceId("abc", NOW))?.taskId).toBe("abc");
+      expect(storage.getReminderOccurrence(reminderOccurrenceId("ABC", NOW))?.taskId).toBe("ABC");
+      expect(storage.deleteReminderOccurrence(reminderOccurrenceId("abc", NOW)).changes).toBe(1);
+      expect(storage.getReminderOccurrence(reminderOccurrenceId("abc", NOW))).toBeUndefined();
     });
 
     it("round-trips AI memory behavior", () => {

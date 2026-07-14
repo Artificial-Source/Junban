@@ -10,6 +10,7 @@ import {
 import type {
   TaskCompletionDelta,
   TaskCompletionReceipt,
+  TaskDeleteDelta,
   TaskDeleteReceipt,
   TaskUpdateDelta,
   TaskUpdateReceipt,
@@ -84,6 +85,42 @@ function updateReceipt(before: Task, after: Task): TaskUpdateReceipt {
   return { ...after, updateDelta: updateDelta(before, after) };
 }
 
+function deleteDelta(tasks: Task[], relations: TaskDeleteDelta["relations"] = []): TaskDeleteDelta {
+  return {
+    taskRows: tasks.map(({ tags: _tags, children: _children, ...row }) => ({
+      ...row,
+      recurrenceSourceId: row.recurrenceSourceId ?? null,
+      creationIdentity: null,
+      creationFingerprint: null,
+    })),
+    tags: [...new Map(tasks.flatMap((value) => value.tags).map((tag) => [tag.id, tag])).values()],
+    taskTags: tasks.flatMap((value) =>
+      value.tags.map((tag) => ({ taskId: value.id, tagId: tag.id })),
+    ),
+    comments: [],
+    activity: [],
+    relations,
+    reminderOccurrences: [],
+  };
+}
+
+function occurrence(sourceId: string, value: Task) {
+  const delta = deleteDelta([value]);
+  return {
+    id: value.id,
+    sourceId,
+    snapshot: {
+      task: delta.taskRows[0],
+      tags: delta.tags,
+      taskTags: delta.taskTags,
+      comments: [],
+      activity: [],
+      relations: [],
+      reminderOccurrences: [],
+    },
+  };
+}
+
 function api() {
   return {
     completeTask: vi.fn(),
@@ -94,6 +131,7 @@ function api() {
     completeManyTasks: vi.fn(),
     undoTaskCompletion: vi.fn().mockResolvedValue(undefined),
     undoTaskUpdate: vi.fn().mockResolvedValue(undefined),
+    undoTaskDelete: vi.fn().mockResolvedValue(undefined),
     deleteManyTasks: vi.fn(),
     updateManyTasks: vi.fn(),
     refreshTasks: vi.fn().mockResolvedValue(undefined),
@@ -107,7 +145,9 @@ describe("receipt-owned task actions", () => {
     const root = task("root");
     const child = task("child", { parentId: root.id });
     const delta = completionDelta([root, child]);
-    delta.createdOccurrences.push({ id: "next-child", sourceId: child.id });
+    delta.createdOccurrences.push(
+      occurrence(child.id, task("next-child", { recurrenceSourceId: child.id })),
+    );
     const service = api();
     service.completeTask.mockResolvedValue(completionReceipt(root, delta));
     const action = createCompleteAction(service, root);
@@ -147,7 +187,10 @@ describe("receipt-owned task actions", () => {
     const child = task("child", { parentId: root.id });
     const receipt: TaskDeleteReceipt = {
       tasks: [root, child],
-      relations: [{ taskId: child.id, relatedTaskId: "outside", type: "blocks" }],
+      deleteDelta: deleteDelta(
+        [root, child],
+        [{ taskId: child.id, relatedTaskId: "outside", type: "blocks" }],
+      ),
     };
     const service = api();
     service.deleteTask.mockResolvedValue(receipt);
@@ -156,25 +199,21 @@ describe("receipt-owned task actions", () => {
     await action.execute();
     await action.undo();
 
-    expect(service.restoreTask.mock.calls.map((call) => call[0].id)).toEqual(["root", "child"]);
-    expect(service.addTaskRelation).toHaveBeenCalledWith(
-      "child",
-      "outside",
-      "blocks",
+    expect(service.undoTaskDelete).toHaveBeenCalledWith(
+      receipt.deleteDelta,
       expect.objectContaining({ idempotencyKey: expect.any(String) }),
     );
+    expect(service.restoreTask).not.toHaveBeenCalled();
+    expect(service.addTaskRelation).not.toHaveBeenCalled();
   });
 
   it("resumes partial task restoration without repeating successful leaves", async () => {
     const first = task("first");
     const second = task("second");
     const service = api();
-    service.deleteManyTasks.mockResolvedValue({
-      results: [first, second],
-      deleteDelta: { relations: [] },
-    });
-    service.restoreTask
-      .mockResolvedValueOnce(undefined)
+    const delta = deleteDelta([first, second]);
+    service.deleteManyTasks.mockResolvedValue({ results: [first, second], deleteDelta: delta });
+    service.undoTaskDelete
       .mockRejectedValueOnce(new Error("lost response"))
       .mockResolvedValueOnce(undefined);
     const action = createBulkDeleteAction(service, [first, second]);
@@ -183,13 +222,10 @@ describe("receipt-owned task actions", () => {
     await expect(action.undo()).rejects.toThrow("lost response");
     await action.undo();
 
-    expect(service.restoreTask.mock.calls.map((call) => call[0].id)).toEqual([
-      "first",
-      "second",
-      "second",
-    ]);
-    expect(service.restoreTask.mock.calls[1][1].idempotencyKey).toBe(
-      service.restoreTask.mock.calls[2][1].idempotencyKey,
+    expect(service.undoTaskDelete).toHaveBeenCalledTimes(2);
+    expect(service.undoTaskDelete.mock.calls[0][0]).toBe(delta);
+    expect(service.undoTaskDelete.mock.calls[0][1].idempotencyKey).toBe(
+      service.undoTaskDelete.mock.calls[1][1].idempotencyKey,
     );
   });
 
@@ -197,15 +233,17 @@ describe("receipt-owned task actions", () => {
     const deleted = task("deleted");
     const receipt: TaskDeleteReceipt = {
       tasks: [deleted],
-      relations: [
-        { taskId: deleted.id, relatedTaskId: "one", type: "blocks" },
-        { taskId: "two", relatedTaskId: deleted.id, type: "blocks" },
-      ],
+      deleteDelta: deleteDelta(
+        [deleted],
+        [
+          { taskId: deleted.id, relatedTaskId: "one", type: "blocks" },
+          { taskId: "two", relatedTaskId: deleted.id, type: "blocks" },
+        ],
+      ),
     };
     const service = api();
     service.deleteTask.mockResolvedValue(receipt);
-    service.addTaskRelation
-      .mockResolvedValueOnce(undefined)
+    service.undoTaskDelete
       .mockRejectedValueOnce(new Error("lost relation response"))
       .mockResolvedValueOnce(undefined);
     const action = createDeleteAction(service, deleted);
@@ -214,26 +252,27 @@ describe("receipt-owned task actions", () => {
     await expect(action.undo()).rejects.toThrow("lost relation response");
     await action.undo();
 
-    expect(service.restoreTask).toHaveBeenCalledOnce();
-    expect(service.addTaskRelation.mock.calls.map((call) => [call[0], call[1]])).toEqual([
-      ["deleted", "one"],
-      ["two", "deleted"],
-      ["two", "deleted"],
-    ]);
-    expect(service.addTaskRelation.mock.calls[1][3].idempotencyKey).toBe(
-      service.addTaskRelation.mock.calls[2][3].idempotencyKey,
+    expect(service.undoTaskDelete).toHaveBeenCalledTimes(2);
+    expect(service.undoTaskDelete.mock.calls[0][0]).toBe(receipt.deleteDelta);
+    expect(service.undoTaskDelete.mock.calls[0][1].idempotencyKey).toBe(
+      service.undoTaskDelete.mock.calls[1][1].idempotencyKey,
     );
   });
 
   it("treats a concurrent no-op delete receipt as owning nothing", async () => {
     const value = task("already-deleted");
     const service = api();
-    service.deleteTask.mockResolvedValue({ tasks: [], relations: [] });
+    const delta = deleteDelta([]);
+    service.deleteTask.mockResolvedValue({ tasks: [], deleteDelta: delta });
     const action = createDeleteAction(service, value);
 
     await action.execute();
     await action.undo();
 
+    expect(service.undoTaskDelete).toHaveBeenCalledWith(
+      delta,
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
     expect(service.restoreTask).not.toHaveBeenCalled();
     expect(service.addTaskRelation).not.toHaveBeenCalled();
   });

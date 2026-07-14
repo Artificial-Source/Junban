@@ -12,6 +12,7 @@ import {
   type ApplicationOperations,
 } from "../src/application/operations.js";
 import { operationResponse } from "./operation-response.js";
+import { OPERATION_RECEIPT_MAX_RESULT_BYTES } from "../src/storage/operation-receipt-retention.js";
 
 function mutationOptions(req: IncomingMessage): ApplicationMutationOptions | undefined {
   return applicationMutationOptionsFromIdempotencyKey(req.headers["idempotency-key"]);
@@ -46,9 +47,15 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
     let capturedMutation: ApplicationMutationOptions | undefined;
     let mutationCaptured = false;
     const body = async () => {
+      // Exact undo deltas can be as large as the bounded durable result that
+      // returned them; all other JSON mutations retain the ordinary 10 MiB cap.
+      const undoPath = /^\/api\/tasks\/(?:completion|update|delete)\/undo$/.test(url.pathname);
       // Match Hono middleware precedence: body byte limits and JSON parsing run
       // before task-route idempotency metadata validation.
-      const parsed = await parseBody(req, { allowEmpty: false });
+      const parsed = await parseBody(req, {
+        allowEmpty: false,
+        ...(undoPath ? { maxBytes: OPERATION_RECEIPT_MAX_RESULT_BYTES } : {}),
+      });
       capturedMutation = mutationOptions(req);
       mutationCaptured = true;
       return parsed;
@@ -114,6 +121,12 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
     if (url.pathname === "/api/tasks/update/undo" && req.method === "POST") {
       await taskOperationResponse(res, async (operations) =>
         operations.tasks.undoUpdate(await body(), mutation()),
+      );
+      return;
+    }
+    if (url.pathname === "/api/tasks/delete/undo" && req.method === "POST") {
+      await taskOperationResponse(res, async (operations) =>
+        operations.tasks.undoDelete(await body(), mutation()),
       );
       return;
     }

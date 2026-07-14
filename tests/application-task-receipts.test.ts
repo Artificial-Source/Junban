@@ -5,6 +5,7 @@ import type { Task } from "../src/core/types.js";
 import type {
   TaskCompletionDelta,
   TaskCompletionReceipt,
+  TaskDeleteDelta,
   TaskUpdateDelta,
   TaskUpdateReceipt,
 } from "../src/core/tasks.js";
@@ -40,6 +41,23 @@ function maximalTask(index: number): Task {
   };
 }
 
+function deleteDeltaForTasks(tasks: Task[]): TaskDeleteDelta {
+  return {
+    taskRows: tasks.map(({ tags: _tags, children: _children, ...row }) => ({
+      ...row,
+      recurrenceSourceId: row.recurrenceSourceId ?? null,
+      creationIdentity: null,
+      creationFingerprint: null,
+    })),
+    tags: [],
+    taskTags: [],
+    comments: [],
+    activity: [],
+    relations: [],
+    reminderOccurrences: [],
+  };
+}
+
 function servicesWithTasks(tasks: Task[]) {
   const completionDelta: TaskCompletionDelta = {
     changedTasks: tasks.map((task) => ({
@@ -71,12 +89,19 @@ function servicesWithTasks(tasks: Task[]) {
     description: "n".repeat(10_000),
     updateDelta,
   }));
+  const deleteReceipt = { tasks, deleteDelta: deleteDeltaForTasks(tasks) };
   const taskService = {
     list: vi.fn(async () => tasks),
     listAllRelations: vi.fn(async () => []),
+    previewDelete: vi.fn(async () => deleteReceipt),
     completeMany: vi.fn(async () => completionReceipts),
     updateMany: vi.fn(async () => updateReceipts),
-    deleteMany: vi.fn(async () => ({ tasks, relations: [] })),
+    deleteMany: vi.fn(async (_ids, validate) => {
+      validate?.(deleteReceipt);
+      return deleteReceipt;
+    }),
+    previewUndoDelete: vi.fn(async () => tasks),
+    undoDelete: vi.fn(async () => tasks),
   };
   const storage = createReceiptStorage();
   return {
@@ -129,11 +154,33 @@ describe("compact bulk task receipt contract", () => {
       { ids: tasks.map((task) => task.id) },
       { idempotencyKey: generateOperationIdentity() },
     );
-    expect(deleted).toEqual({ results: tasks, deleteDelta: { relations: [] } });
+    expect(deleted).toEqual({ results: tasks, deleteDelta: deleteDeltaForTasks(tasks) });
     expect(bytes(deleted)).toBeLessThan(OPERATION_RECEIPT_MAX_RESULT_BYTES);
     expect(deleteRuntime.storage.listOperationReceipts()[0]?.resultBytes).toBeLessThan(
       OPERATION_RECEIPT_MAX_RESULT_BYTES,
     );
+  });
+
+  it("admits a sidecar-heavy delete undo when its exact replay result fits", async () => {
+    const task = maximalTask(1);
+    const runtime = servicesWithTasks([task]);
+    const delta = deleteDeltaForTasks([task]);
+    delta.comments.push({
+      id: "large-comment",
+      taskId: task.id,
+      content: "x".repeat(11 * 1024 * 1024),
+      createdAt: task.createdAt,
+      updatedAt: task.updatedAt,
+    });
+
+    await expect(
+      createApplicationOperations(runtime.services).tasks.undoDelete(
+        { delta },
+        { idempotencyKey: generateOperationIdentity() },
+      ),
+    ).resolves.toEqual([task]);
+    expect(runtime.taskService.previewUndoDelete).toHaveBeenCalledOnce();
+    expect(runtime.taskService.undoDelete).toHaveBeenCalledOnce();
   });
 
   it("rejects future oversized delete cascade growth before domain commit", async () => {

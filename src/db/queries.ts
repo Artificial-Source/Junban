@@ -266,6 +266,8 @@ export function createQueries(
     // ── Tags ─────────────────────────────────────────────
     listTags: () => db.select().from(schema.tags).all(),
 
+    getTag: (id: string) => db.select().from(schema.tags).where(eq(schema.tags.id, id)).all(),
+
     getTagByName: (name: string) =>
       db.select().from(schema.tags).where(eq(schema.tags.name, name)).all(),
 
@@ -434,7 +436,15 @@ export function createQueries(
 
     // ── Task Comments ──────────────────────────────
     listTaskComments: (taskId: string) =>
-      db.select().from(schema.taskComments).where(eq(schema.taskComments.taskId, taskId)).all(),
+      db
+        .select()
+        .from(schema.taskComments)
+        .where(eq(schema.taskComments.taskId, taskId))
+        .orderBy(schema.taskComments.createdAt, schema.taskComments.id)
+        .all(),
+
+    getTaskComment: (id: string) =>
+      db.select().from(schema.taskComments).where(eq(schema.taskComments.id, id)).get(),
 
     insertTaskComment: (comment: typeof schema.taskComments.$inferInsert) =>
       runMutation(() => db.insert(schema.taskComments).values(comment).run()),
@@ -449,10 +459,21 @@ export function createQueries(
 
     // ── Task Activity ──────────────────────────────
     listTaskActivity: (taskId: string) =>
-      db.select().from(schema.taskActivity).where(eq(schema.taskActivity.taskId, taskId)).all(),
+      db
+        .select()
+        .from(schema.taskActivity)
+        .where(eq(schema.taskActivity.taskId, taskId))
+        .orderBy(schema.taskActivity.createdAt, schema.taskActivity.id)
+        .all(),
+
+    getTaskActivity: (id: string) =>
+      db.select().from(schema.taskActivity).where(eq(schema.taskActivity.id, id)).get(),
 
     insertTaskActivity: (activity: typeof schema.taskActivity.$inferInsert) =>
       runMutation(() => db.insert(schema.taskActivity).values(activity).run()),
+
+    deleteTaskActivity: (id: string) =>
+      runMutation(() => db.delete(schema.taskActivity).where(eq(schema.taskActivity.id, id)).run()),
 
     // ── Daily Stats ────────────────────────────────
     getDailyStat: (date: string) =>

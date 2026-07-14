@@ -7,6 +7,15 @@ const mockAddTaskRelation = vi.fn().mockResolvedValue(undefined);
 const mockBulkUpdateDelta = {
   changedTasks: [{ id: "t1", before: { id: "before" }, after: { id: "after" } }],
 };
+const mockDeleteDelta = {
+  taskRows: [],
+  tags: [],
+  taskTags: [],
+  comments: [],
+  activity: [],
+  relations: [],
+  reminderOccurrences: [],
+};
 
 const acknowledged = (value: unknown = undefined) => ({
   state: "durably-acknowledged" as const,
@@ -72,7 +81,8 @@ const mockTaskContext = {
   ),
   deleteManyTasks: vi
     .fn()
-    .mockResolvedValue(acknowledged({ results: [{ id: "t1" }], deleteDelta: { relations: [] } })),
+    .mockResolvedValue(acknowledged({ results: [{ id: "t1" }], deleteDelta: mockDeleteDelta })),
+  undoTaskDelete: vi.fn().mockResolvedValue(acknowledged([])),
   updateManyTasks: vi
     .fn()
     .mockResolvedValue(acknowledged({ results: [{ id: "t1" }], updateDelta: mockBulkUpdateDelta })),
@@ -118,8 +128,9 @@ describe("useBulkActions", () => {
       }),
     );
     mockTaskContext.deleteManyTasks.mockResolvedValue(
-      acknowledged({ results: [{ id: "t1" }], deleteDelta: { relations: [] } }),
+      acknowledged({ results: [{ id: "t1" }], deleteDelta: mockDeleteDelta }),
     );
+    mockTaskContext.undoTaskDelete.mockResolvedValue(acknowledged([]));
     mockTaskContext.updateManyTasks.mockResolvedValue(
       acknowledged({ results: [{ id: "t1" }], updateDelta: mockBulkUpdateDelta }),
     );
@@ -227,6 +238,24 @@ describe("useBulkActions", () => {
     );
     expect(mockPlaySound).toHaveBeenCalledWith("delete");
     expect(clearSelection).toHaveBeenCalled();
+  });
+
+  it("bulk delete undo uses only the shared exact operation delta", async () => {
+    const { result } = renderHook(() => useBulkActions(new Set(["t1"]), clearSelection));
+
+    await act(async () => {
+      await result.current.handleBulkDelete();
+    });
+    const action = mockPerform.mock.calls[0][0];
+    await act(async () => {
+      await action.undo();
+    });
+
+    expect(mockTaskContext.undoTaskDelete).toHaveBeenCalledWith(
+      mockDeleteDelta,
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
+    expect(mockTaskContext.restoreTask).not.toHaveBeenCalled();
   });
 
   it("handleBulkMoveToProject pushes bulk update action via undo manager", async () => {

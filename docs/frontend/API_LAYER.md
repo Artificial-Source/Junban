@@ -166,10 +166,22 @@ Bulk complete, update, and delete accept at most 500 task IDs and return compact
 ```ts
 type BulkCompleteReceipt = { results: Task[]; completionDelta: TaskCompletionDelta };
 type BulkUpdateReceipt = { results: Task[]; updateDelta: TaskUpdateDelta };
-type BulkDeleteReceipt = { results: Task[]; deleteDelta: { relations: TaskRelationRow[] } };
+type TaskDeleteDelta = {
+  taskRows: TaskRow[];
+  tags: TagRow[];
+  taskTags: Array<{ taskId: string; tagId: string }>;
+  comments: TaskCommentRow[];
+  activity: TaskActivityRow[];
+  relations: TaskRelationRow[];
+  reminderOccurrences: Array<{
+    before: ReminderOccurrenceRow;
+    after: ReminderOccurrenceRow;
+  }>;
+};
+type BulkDeleteReceipt = { results: Task[]; deleteDelta: TaskDeleteDelta };
 ```
 
-The shared delta occurs only once at the top level, never once per task. This keeps the maximum legal 500-task response and durable replay receipt bounded. Hono and Vite both enforce request bytes and JSON parsing before validating idempotency metadata, so a malformed or oversized request cannot be changed into a key-validation response.
+The shared delta occurs only once at the top level, never once per task. Delete deltas contain exact internal task rows, tag identities/joins, comments, activity/history, relations, and reminder sidecar transitions in restorable order. `undoTaskDelete` restores that delta in one transaction, accepts matching prior progress, and conflicts without partial writes on any extra or divergent row. Completion deltas likewise retain an exact generated-occurrence snapshot (fields, tags, relations/comments/activity if present, and reminder sidecars) before allowing undo to remove it. This keeps the maximum legal 500-task response and durable replay receipt bounded while making legal oversized results fail before deletion. Hono and Vite both enforce request bytes and JSON parsing before validating idempotency metadata, so a malformed or oversized request cannot be changed into a key-validation response. Exact completion/update/delete undo routes accept up to the same 32 MiB bounded-result ceiling that can produce their deltas; ordinary JSON routes retain the 10 MiB cap.
 
 ## tasks.ts
 
@@ -188,6 +200,7 @@ The shared delta occurs only once at the top level, never once per task. This ke
 | `restoreTask`        | `(task: Task) => Promise<Task>`                                   | Restore a previously deleted task            |
 | `completeManyTasks`  | `(ids) => Promise<BulkTaskCompletionReceipt>`                     | Bulk results plus one shared completion delta |
 | `deleteManyTasks`    | `(ids) => Promise<BulkTaskDeleteReceipt>`                         | Bulk results plus one shared delete delta    |
+| `undoTaskDelete`     | `(delta: TaskDeleteDelta) => Promise<Task[]>`                      | Transactionally restore exact delete-owned rows |
 | `updateManyTasks`    | `(ids, changes) => Promise<BulkTaskUpdateReceipt>`                | Bulk results plus one shared update delta    |
 | `fetchDueReminders`  | `() => Promise<Task[]>`                                          | Get tasks with due reminders                |
 | `listTaskTree`       | `() => Promise<Task[]>`                                          | Get flat task tree with hierarchy           |
@@ -210,6 +223,7 @@ The shared delta occurs only once at the top level, never once per task. This ke
   - `POST /api/tasks/restore`
   - `POST /api/tasks/bulk/complete`
   - `POST /api/tasks/bulk/delete`
+  - `POST /api/tasks/delete/undo`
   - `POST /api/tasks/bulk/update`
   - `GET /api/tasks/reminders/due`
   - `GET /api/tasks/tree`
@@ -222,7 +236,7 @@ The shared delta occurs only once at the top level, never once per task. This ke
   - `GET /api/tasks/:id/relations`
   - `POST /api/tasks/:id/relations`
   - `DELETE /api/tasks/:id/relations/:relatedId`
-- **Notes:** Every mutating function accepts a final optional `{ idempotencyKey }`. Fetch mode sends the structured stable value as `Idempotency-Key`; direct mode gives it to the persistence-aware gateway. Keys are trimmed, limited to 200 non-control characters, parsed with the versioned grammar above, and reused only for the same logical target/body. Durable storage—not the process-local gateway—is authoritative for completed replay, expiry, and pruning. Both transports use canonical target/body fingerprints, join active duplicates, replay a same-key exact result after a lost response, and return `CONFLICT` if the key is reused with changed input. When callers omit the header/options, application operations generate a fresh non-retained identity for each invocation, so unrelated keyless operations are never accidentally deduplicated. The Vite inline transport includes `/tasks/import` in the same contract. Imports retain rollback safety and growth-aware preflight limits. Hono, Vite, and direct errors preserve canonical commit/retry metadata, while task HTTP/Vite post-commit failures also carry the exact applied value. Shared Zod validation still covers the 500-ID bulk limit, reorder, patch, and relation payloads.
+- **Notes:** Every mutating function accepts a final optional `{ idempotencyKey }`. Relation controls own one identity per mounted logical interaction: ambiguous retries reuse it, while success, inverse actions, new actions, and remounts rotate it. The API module never retains relation identities globally or implicitly deduplicates omitted keys. Fetch mode sends the structured stable value as `Idempotency-Key`; direct mode gives it to the persistence-aware gateway. Keys are trimmed, limited to 200 non-control characters, parsed with the versioned grammar above, and reused only for the same logical target/body. Durable storage—not the process-local gateway—is authoritative for completed replay, expiry, and pruning. Both transports use canonical target/body fingerprints, join active duplicates, replay a same-key exact result after a lost response, and return `CONFLICT` if the key is reused with changed input. When callers omit the header/options, application operations generate a fresh non-retained identity for each invocation, so unrelated keyless operations are never accidentally deduplicated. The Vite inline transport includes `/tasks/import` in the same contract. Imports retain rollback safety and growth-aware preflight limits. Hono, Vite, and direct errors preserve canonical commit/retry metadata, while task HTTP/Vite post-commit failures also carry the exact applied value. Shared Zod validation still covers the 500-ID bulk limit, reorder, patch, and relation payloads.
 
 ---
 

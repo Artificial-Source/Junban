@@ -40,9 +40,14 @@ export function listTags(idx: MarkdownIndexes): TagRow[] {
   return Array.from(idx.tagIndex.values());
 }
 
+export function getTag(idx: MarkdownIndexes, id: string): TagRow[] {
+  const tag = idx.tagIndex.get(id);
+  return tag ? [{ ...tag }] : [];
+}
+
 export function getTagByName(idx: MarkdownIndexes, name: string): TagRow[] {
   for (const tag of idx.tagIndex.values()) {
-    if (tag.name === name) return [tag];
+    if (tag.name === name) return [{ ...tag }];
   }
   return [];
 }
@@ -313,12 +318,28 @@ export function deleteSection(idx: MarkdownIndexes, id: string): MutationResult 
 // ── Task Comments ──
 
 export function listTaskComments(idx: MarkdownIndexes, taskId: string): TaskCommentRow[] {
-  return idx.taskCommentIndex.get(taskId) ?? [];
+  return (idx.taskCommentIndex.get(taskId) ?? [])
+    .map((comment) => ({ ...comment }))
+    .sort(
+      (left, right) =>
+        left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id),
+    );
+}
+
+export function getTaskComment(idx: MarkdownIndexes, id: string): TaskCommentRow | undefined {
+  for (const comments of idx.taskCommentIndex.values()) {
+    const comment = comments.find((candidate) => candidate.id === id);
+    if (comment) return { ...comment };
+  }
+  return undefined;
 }
 
 export function insertTaskComment(idx: MarkdownIndexes, comment: TaskCommentRow): MutationResult {
   if (!idx.taskIndex.has(comment.taskId)) {
     throw new StorageError(`task not found for comment metadata: ${comment.taskId}`);
+  }
+  if (getTaskComment(idx, comment.id)) {
+    throw new StorageError(`task comment already exists: ${comment.id}`);
   }
   let comments = idx.taskCommentIndex.get(comment.taskId);
   if (!comments) {
@@ -361,7 +382,20 @@ export function deleteTaskComment(idx: MarkdownIndexes, id: string): MutationRes
 // ── Task Activity ──
 
 export function listTaskActivity(idx: MarkdownIndexes, taskId: string): TaskActivityRow[] {
-  return idx.taskActivityIndex.get(taskId) ?? [];
+  return (idx.taskActivityIndex.get(taskId) ?? [])
+    .map((activity) => ({ ...activity }))
+    .sort(
+      (left, right) =>
+        left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id),
+    );
+}
+
+export function getTaskActivity(idx: MarkdownIndexes, id: string): TaskActivityRow | undefined {
+  for (const activities of idx.taskActivityIndex.values()) {
+    const activity = activities.find((candidate) => candidate.id === id);
+    if (activity) return { ...activity };
+  }
+  return undefined;
 }
 
 export function insertTaskActivity(
@@ -371,6 +405,9 @@ export function insertTaskActivity(
   if (!idx.taskIndex.has(activity.taskId)) {
     throw new StorageError(`task not found for activity metadata: ${activity.taskId}`);
   }
+  if (getTaskActivity(idx, activity.id)) {
+    throw new StorageError(`task activity already exists: ${activity.id}`);
+  }
   let activities = idx.taskActivityIndex.get(activity.taskId);
   if (!activities) {
     activities = [];
@@ -379,6 +416,18 @@ export function insertTaskActivity(
   activities.push(activity);
   persistTaskMeta(idx, activity.taskId);
   return OK;
+}
+
+export function deleteTaskActivity(idx: MarkdownIndexes, id: string): MutationResult {
+  for (const [taskId, activities] of idx.taskActivityIndex) {
+    const index = activities.findIndex((activity) => activity.id === id);
+    if (index >= 0) {
+      activities.splice(index, 1);
+      persistTaskMeta(idx, taskId);
+      return OK;
+    }
+  }
+  return NOOP;
 }
 
 // ── Daily Stats ──

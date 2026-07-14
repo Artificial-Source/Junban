@@ -17,6 +17,7 @@ import type { Task, CreateTaskInput, UpdateTaskInput } from "../../core/types.js
 import type {
   TaskCompletionDelta,
   TaskCompletionReceipt,
+  TaskDeleteDelta,
   TaskDeleteReceipt,
   TaskUpdateDelta,
   TaskUpdateReceipt,
@@ -33,6 +34,7 @@ import {
   reorderTasks as reorderTasksApi,
   restoreTask as restoreTaskApi,
   undoTaskCompletion as undoTaskCompletionApi,
+  undoTaskDelete as undoTaskDeleteApi,
   undoTaskUpdate as undoTaskUpdateApi,
   updateManyTasks as updateManyTasksApi,
   updateTask as updateTaskApi,
@@ -179,6 +181,10 @@ export interface TaskContextValue {
   ) => Promise<TaskMutationOutcome<Task[]>>;
   undoTaskUpdate: (
     delta: TaskUpdateDelta,
+    mutation?: ApplicationMutationOptions,
+  ) => Promise<TaskMutationOutcome<Task[]>>;
+  undoTaskDelete: (
+    delta: TaskDeleteDelta,
     mutation?: ApplicationMutationOptions,
   ) => Promise<TaskMutationOutcome<Task[]>>;
   deleteManyTasks: (
@@ -466,6 +472,28 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
     [applyMutationAction, reconcilePendingMutation, refreshTasks],
   );
 
+  const undoTaskDelete = useCallback(
+    async (
+      delta: TaskDeleteDelta,
+      mutation?: ApplicationMutationOptions,
+    ): Promise<TaskMutationOutcome<Task[]>> => {
+      try {
+        const tasks = mutation
+          ? await undoTaskDeleteApi(delta, mutation)
+          : await undoTaskDeleteApi(delta);
+        await refreshTasks();
+        return durablyAcknowledgedTaskMutation("tasks.undoDelete", tasks);
+      } catch (err) {
+        const outcome = reportTaskMutationError<Task[]>("tasks.undoDelete", err);
+        if (outcome.state === "committed-persistence-pending") {
+          await reconcilePendingMutation();
+        }
+        return outcome;
+      }
+    },
+    [reconcilePendingMutation, refreshTasks],
+  );
+
   const deleteManyTasks = useCallback(
     async (
       ids: string[],
@@ -583,6 +611,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       completeManyTasks,
       undoTaskCompletion,
       undoTaskUpdate,
+      undoTaskDelete,
       deleteManyTasks,
       updateManyTasks,
       indentTask,
@@ -600,6 +629,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       completeManyTasks,
       undoTaskCompletion,
       undoTaskUpdate,
+      undoTaskDelete,
       deleteManyTasks,
       updateManyTasks,
       indentTask,

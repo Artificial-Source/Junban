@@ -31,6 +31,7 @@ import type {
   ReminderDeliveryDiagnostics,
   ReminderLeaseMutationResult,
   ReminderOccurrenceMutationResult,
+  ReminderOccurrenceRow,
   ReminderReconcileResult,
   OperationReceiptRow,
   OperationReceiptAuthorityRow,
@@ -593,6 +594,18 @@ export class MarkdownBackend implements IStorage {
     return this.coordinateWrite(() => reminderOps.reconcileReminderOccurrences(this.idx, now));
   }
 
+  getReminderOccurrence(id: string): ReminderOccurrenceRow | undefined {
+    return reminderOps.getReminderOccurrence(this.idx, id);
+  }
+
+  insertReminderOccurrence(row: ReminderOccurrenceRow): void {
+    this.coordinateWrite(() => reminderOps.insertReminderOccurrence(this.idx, row));
+  }
+
+  deleteReminderOccurrence(id: string): MutationResult {
+    return this.coordinateWrite(() => reminderOps.deleteReminderOccurrence(this.idx, id));
+  }
+
   claimDueReminderOccurrences(
     ownerId: string,
     now: string,
@@ -691,6 +704,10 @@ export class MarkdownBackend implements IStorage {
 
   listTags(): TagRow[] {
     return metadataOps.listTags(this.idx);
+  }
+
+  getTag(id: string): TagRow[] {
+    return metadataOps.getTag(this.idx, id);
   }
 
   getTagByName(name: string): TagRow[] {
@@ -823,6 +840,10 @@ export class MarkdownBackend implements IStorage {
     return metadataOps.listTaskComments(this.idx, taskId);
   }
 
+  getTaskComment(id: string): TaskCommentRow | undefined {
+    return metadataOps.getTaskComment(this.idx, id);
+  }
+
   insertTaskComment(comment: TaskCommentRow): MutationResult {
     return this.coordinateWrite(() => metadataOps.insertTaskComment(this.idx, comment));
   }
@@ -841,8 +862,16 @@ export class MarkdownBackend implements IStorage {
     return metadataOps.listTaskActivity(this.idx, taskId);
   }
 
+  getTaskActivity(id: string): TaskActivityRow | undefined {
+    return metadataOps.getTaskActivity(this.idx, id);
+  }
+
   insertTaskActivity(activity: TaskActivityRow): MutationResult {
     return this.coordinateWrite(() => metadataOps.insertTaskActivity(this.idx, activity));
+  }
+
+  deleteTaskActivity(id: string): MutationResult {
+    return this.coordinateWrite(() => metadataOps.deleteTaskActivity(this.idx, id));
   }
 
   // ── Daily Stats ──

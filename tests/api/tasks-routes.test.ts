@@ -149,15 +149,29 @@ describe("taskRoutes compact bulk receipts", () => {
     const updateDelta = {
       changedTasks: [{ id: task.id, before: task, after: { ...task, title: "Updated" } }],
     };
+    const deleteDelta = {
+      taskRows: [],
+      tags: [],
+      taskTags: [],
+      comments: [],
+      activity: [],
+      relations: [],
+      reminderOccurrences: [],
+    };
+    const deleteReceipt = { tasks: [task], deleteDelta };
     const services = {
       taskService: {
         list: vi.fn().mockResolvedValue([task]),
         listAllRelations: vi.fn().mockResolvedValue([]),
+        previewDelete: vi.fn().mockResolvedValue(deleteReceipt),
         completeMany: vi
           .fn()
           .mockResolvedValue([{ ...task, status: "completed", completionDelta }]),
         updateMany: vi.fn().mockResolvedValue([{ ...task, title: "Updated", updateDelta }]),
-        deleteMany: vi.fn().mockResolvedValue({ tasks: [task], relations: [] }),
+        deleteMany: vi.fn().mockImplementation(async (_ids, validate) => {
+          validate?.(deleteReceipt);
+          return deleteReceipt;
+        }),
       },
       storage: createReceiptStorage(),
     } as any;
@@ -186,7 +200,7 @@ describe("taskRoutes compact bulk receipts", () => {
     });
     await expect((await request("bulk/delete", { ids: [task.id] })).json()).resolves.toEqual({
       results: [task],
-      deleteDelta: { relations: [] },
+      deleteDelta,
     });
   });
 });

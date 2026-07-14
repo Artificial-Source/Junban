@@ -3,6 +3,7 @@ import type { ImportedTask, ImportResult } from "../../core/import.js";
 import type {
   TaskCompletionDelta,
   TaskCompletionReceipt,
+  TaskDeleteDelta,
   TaskDeleteReceipt,
   TaskUpdateDelta,
   TaskUpdateReceipt,
@@ -23,33 +24,6 @@ import {
   apiFetch,
 } from "./helpers.js";
 import { executeDirectOperationMutation, getOperations } from "./direct-services.js";
-import { generateOperationIdentity } from "../../utils/ids.js";
-
-const retainedRelationMutations = new Map<string, ApplicationMutationOptions>();
-
-async function withStableRelationMutation<T>(
-  logicalKey: string,
-  supplied: ApplicationMutationOptions | undefined,
-  execute: (mutation: ApplicationMutationOptions) => Promise<T>,
-): Promise<T> {
-  if (supplied) return execute(supplied);
-  let mutation = retainedRelationMutations.get(logicalKey);
-  if (!mutation) {
-    mutation = { idempotencyKey: generateOperationIdentity() };
-    retainedRelationMutations.set(logicalKey, mutation);
-  }
-  try {
-    const value = await execute(mutation);
-    retainedRelationMutations.delete(logicalKey);
-    return value;
-  } catch (error) {
-    const metadata = error && typeof error === "object" ? (error as Record<string, unknown>) : {};
-    if (metadata.committed === false && metadata.retryable !== true) {
-      retainedRelationMutations.delete(logicalKey);
-    }
-    throw error;
-  }
-}
 
 function taskMutationHeaderInit(
   mutation: ApplicationMutationOptions | undefined,
@@ -236,6 +210,26 @@ export async function undoTaskUpdate(
   );
 }
 
+export async function undoTaskDelete(
+  delta: TaskDeleteDelta,
+  mutation?: ApplicationMutationOptions,
+): Promise<Task[]> {
+  const input = { delta };
+  if (useDirectServices()) {
+    return executeDirectOperationMutation(
+      (operations, retained) => operations.tasks.undoDelete(input, retained),
+      mutation,
+    );
+  }
+  return handleResponse<Task[]>(
+    await apiFetch(`${BASE}/tasks/delete/undo`, {
+      method: "POST",
+      ...taskMutationHeaderInit(mutation, true),
+      body: JSON.stringify(input),
+    }),
+  );
+}
+
 export async function deleteManyTasks(
   ids: string[],
   mutation?: ApplicationMutationOptions,
@@ -392,25 +386,19 @@ export async function addTaskRelation(
   type: "blocks" = "blocks",
   mutation?: ApplicationMutationOptions,
 ): Promise<void> {
-  return withStableRelationMutation(
-    `add\0${taskId}\0${relatedTaskId}\0${type}`,
-    mutation,
-    async (retained) => {
-      if (useDirectServices()) {
-        return executeDirectOperationMutation(
-          (operations, directMutation) =>
-            operations.tasks.addRelation(taskId, { relatedTaskId, type }, directMutation),
-          retained,
-        );
-      }
-      await handleVoidResponse(
-        await apiFetch(`${BASE}/tasks/${encodeURIComponent(taskId)}/relations`, {
-          method: "POST",
-          ...taskMutationHeaderInit(retained, true),
-          body: JSON.stringify({ relatedTaskId, type }),
-        }),
-      );
-    },
+  if (useDirectServices()) {
+    return executeDirectOperationMutation(
+      (operations, directMutation) =>
+        operations.tasks.addRelation(taskId, { relatedTaskId, type }, directMutation),
+      mutation,
+    );
+  }
+  await handleVoidResponse(
+    await apiFetch(`${BASE}/tasks/${encodeURIComponent(taskId)}/relations`, {
+      method: "POST",
+      ...taskMutationHeaderInit(mutation, true),
+      body: JSON.stringify({ relatedTaskId, type }),
+    }),
   );
 }
 
@@ -419,23 +407,17 @@ export async function removeTaskRelation(
   relatedTaskId: string,
   mutation?: ApplicationMutationOptions,
 ): Promise<void> {
-  return withStableRelationMutation(
-    `remove\0${taskId}\0${relatedTaskId}`,
-    mutation,
-    async (retained) => {
-      if (useDirectServices()) {
-        return executeDirectOperationMutation(
-          (operations, directMutation) =>
-            operations.tasks.removeRelation(taskId, relatedTaskId, directMutation),
-          retained,
-        );
-      }
-      await handleVoidResponse(
-        await apiFetch(
-          `${BASE}/tasks/${encodeURIComponent(taskId)}/relations/${encodeURIComponent(relatedTaskId)}`,
-          { method: "DELETE", ...taskMutationHeaderInit(retained) },
-        ),
-      );
-    },
+  if (useDirectServices()) {
+    return executeDirectOperationMutation(
+      (operations, directMutation) =>
+        operations.tasks.removeRelation(taskId, relatedTaskId, directMutation),
+      mutation,
+    );
+  }
+  await handleVoidResponse(
+    await apiFetch(
+      `${BASE}/tasks/${encodeURIComponent(taskId)}/relations/${encodeURIComponent(relatedTaskId)}`,
+      { method: "DELETE", ...taskMutationHeaderInit(mutation) },
+    ),
   );
 }

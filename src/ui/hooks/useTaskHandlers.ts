@@ -2,7 +2,6 @@ import { useState, useCallback, useMemo, useRef } from "react";
 import { useTaskContext } from "../context/TaskContext.js";
 import { useUndoContext } from "../context/UndoContext.js";
 import { useSoundEffect } from "./useSoundEffect.js";
-import { addTaskRelation, listTaskRelations } from "../api/tasks.js";
 import {
   createCompleteAction,
   createDeleteAction,
@@ -122,9 +121,9 @@ export function useTaskHandlers(
     updateTask,
     completeTask,
     deleteTask,
-    restoreTask,
     undoTaskCompletion,
     undoTaskUpdate,
+    undoTaskDelete,
     indentTask,
     outdentTask,
     reorderTasks,
@@ -154,19 +153,6 @@ export function useTaskHandlers(
         input: UpdateTaskInput,
         mutation?: ApplicationMutationOptions,
       ) => requireTaskMutationApplied(await updateTask(id, input, mutation)).value,
-      createTask: async (input: CreateTaskInput, mutation?: ApplicationMutationOptions) => {
-        requireTaskMutationApplied(await createTask(input, mutation));
-      },
-      restoreTask: async (task: Task, mutation?: ApplicationMutationOptions) =>
-        requireTaskMutationApplied(await restoreTask(task, mutation)).value,
-      listTasks: async () => state.tasks,
-      listTaskRelations,
-      addTaskRelation: (
-        taskId: string,
-        relatedTaskId: string,
-        type: "blocks" = "blocks",
-        mutation?: ApplicationMutationOptions,
-      ) => addTaskRelation(taskId, relatedTaskId, type, mutation),
       completeManyTasks: async () => ({
         results: [],
         completionDelta: { changedTasks: [], createdOccurrences: [] },
@@ -179,7 +165,22 @@ export function useTaskHandlers(
         delta: import("../../core/tasks.js").TaskUpdateDelta,
         mutation?: ApplicationMutationOptions,
       ) => requireTaskMutationApplied(await undoTaskUpdate(delta, mutation)).value,
-      deleteManyTasks: async () => ({ results: [], deleteDelta: { relations: [] } }),
+      undoTaskDelete: async (
+        delta: import("../../core/tasks.js").TaskDeleteDelta,
+        mutation?: ApplicationMutationOptions,
+      ) => requireTaskMutationApplied(await undoTaskDelete(delta, mutation)).value,
+      deleteManyTasks: async () => ({
+        results: [],
+        deleteDelta: {
+          taskRows: [],
+          tags: [],
+          taskTags: [],
+          comments: [],
+          activity: [],
+          relations: [],
+          reminderOccurrences: [],
+        },
+      }),
       updateManyTasks: async () => ({ results: [], updateDelta: { changedTasks: [] } }),
       refreshTasks: async () => {
         await refreshTasks();
@@ -189,12 +190,10 @@ export function useTaskHandlers(
       completeTask,
       deleteTask,
       updateTask,
-      createTask,
-      restoreTask,
       undoTaskCompletion,
       undoTaskUpdate,
+      undoTaskDelete,
       refreshTasks,
-      state.tasks,
     ],
   );
 

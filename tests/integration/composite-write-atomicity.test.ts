@@ -754,6 +754,59 @@ describe.each(backends)("%s composite write guarantees", (kind) => {
     expect(storage.getTask(child.id)).toHaveLength(1);
   });
 
+  it("validates compact update and completion candidates inside their transactions", async () => {
+    const { storage, taskService } = createHarness(kind);
+    const singleUpdate = await taskService.create({ title: "Single update", tags: ["old"] });
+    await expect(
+      taskService.update(singleUpdate.id, { title: "Changed", tags: ["single-new"] }, () => {
+        throw new Error("single update receipt too large");
+      }),
+    ).rejects.toThrow("single update receipt too large");
+    expect(await taskService.get(singleUpdate.id)).toMatchObject({
+      title: "Single update",
+      tags: [{ name: "old" }],
+    });
+    expect(storage.getTagByName("single-new")).toEqual([]);
+
+    const updated = await taskService.create({ title: "Update candidate", tags: ["old"] });
+    await expect(
+      taskService.updateMany([updated.id], { title: "Changed", tags: ["new"] }, () => {
+        throw new Error("update receipt too large");
+      }),
+    ).rejects.toThrow("update receipt too large");
+    expect(await taskService.get(updated.id)).toMatchObject({
+      title: "Update candidate",
+      tags: [{ name: "old" }],
+    });
+    expect(storage.getTagByName("new")).toEqual([]);
+
+    const singleRecurring = await taskService.create({
+      title: "Single completion candidate",
+      recurrence: "daily",
+      dueDate: "2099-01-01T00:00:00.000Z",
+    });
+    await expect(
+      taskService.complete(singleRecurring.id, {}, () => {
+        throw new Error("single completion receipt too large");
+      }),
+    ).rejects.toThrow("single completion receipt too large");
+    expect(await taskService.get(singleRecurring.id)).toMatchObject({ status: "pending" });
+    expect(storage.getTaskByRecurrenceSourceId(singleRecurring.id)).toEqual([]);
+
+    const recurring = await taskService.create({
+      title: "Completion candidate",
+      recurrence: "daily",
+      dueDate: "2099-01-01T00:00:00.000Z",
+    });
+    await expect(
+      taskService.completeMany([recurring.id], () => {
+        throw new Error("completion receipt too large");
+      }),
+    ).rejects.toThrow("completion receipt too large");
+    expect(await taskService.get(recurring.id)).toMatchObject({ status: "pending" });
+    expect(storage.getTaskByRecurrenceSourceId(recurring.id)).toEqual([]);
+  });
+
   it("keeps unrelated state intact when undoing an empty delete delta", async () => {
     const { taskService } = createHarness(kind);
     const empty = await taskService.delete("already-absent");

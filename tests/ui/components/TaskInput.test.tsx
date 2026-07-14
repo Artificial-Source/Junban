@@ -59,6 +59,8 @@ vi.mock("../../../src/ui/context/SettingsContext.js", () => ({
 }));
 
 import { TaskInput } from "../../../src/ui/components/TaskInput.js";
+import { applicationMutationOptionsFromIdempotencyKey } from "../../../src/application/operations.js";
+import { parseOperationIdentity } from "../../../src/utils/ids.js";
 
 describe("TaskInput", () => {
   beforeEach(() => {
@@ -91,6 +93,9 @@ describe("TaskInput", () => {
       "buy milk",
       expect.objectContaining({ idempotencyKey: expect.any(String) }),
     );
+    const key = onSubmit.mock.calls[0][2].idempotencyKey as string;
+    expect(parseOperationIdentity(key)).not.toBeNull();
+    expect(applicationMutationOptionsFromIdempotencyKey(key)).toEqual({ idempotencyKey: key });
   });
 
   it("does not submit empty input", () => {

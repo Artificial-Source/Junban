@@ -178,25 +178,45 @@ Defined in `src/db/schema.ts` using Drizzle ORM. Reminder delivery adds two dura
 | `streak`          | INTEGER | NOT NULL, default 0 |
 | `created_at`      | TEXT    | NOT NULL            |
 
+### `operation_receipts`
+
+| Column                     | Type    | Constraints                                                        |
+| -------------------------- | ------- | ------------------------------------------------------------------ |
+| `operation`, `identity`    | TEXT    | composite primary key; durable replay identity                     |
+| `identity_version`         | INTEGER | exactly 1                                                          |
+| `issued_at`                | INTEGER | non-negative issuance milliseconds                                 |
+| `fingerprint`              | TEXT    | target/payload digest; no task content                             |
+| `state`                    | TEXT    | pending/retryable/persistence-pending/committed                    |
+| `result_json`              | TEXT    | exact versioned replay envelope, nullable only before finalization |
+| `result_bytes`             | INTEGER | non-negative encoded result bytes                                  |
+| `reserved_result_bytes`    | INTEGER | 0–33,554,432                                                       |
+| `created_at`, `updated_at` | TEXT    | ISO timestamps                                                     |
+
+The state check requires `pending` to reserve exactly 33,554,432 bytes, idle `retryable` to reserve zero, and finalized rows to contain replay JSON and reserve zero. `idx_operation_receipts_retention` provides deterministic issuance/identity retention order.
+
+### `operation_receipt_authority`
+
+The single `task-mutations` row stores `pruned_through_issued_at` and `updated_at`. Once a receipt is removed, the monotonically increasing cutoff prevents an old identity from being treated as a fresh request after restart.
+
 ### `reminder_occurrences`
 
 Durable retry/audit rows use deterministic IDs derived from task ID plus normalized UTC ISO milliseconds. There is no task foreign key: delivered and cancelled audit rows intentionally survive task deletion.
 
-| Column              | Type    | Constraints                                                               |
-| ------------------- | ------- | ------------------------------------------------------------------------- |
-| `id`                | TEXT    | PRIMARY KEY                                                               |
-| `task_id`           | TEXT    | NOT NULL                                                                  |
-| `scheduled_at`      | TEXT    | NOT NULL, normalized UTC ISO milliseconds                                 |
-| `status`            | TEXT    | pending / claimed / delivered / cancelled                                 |
-| `claim_owner`       | TEXT    | nullable; required only while claimed, maximum 128 characters             |
-| `claim_expires_at`  | TEXT    | nullable; required only while claimed                                     |
-| `attempts`          | INTEGER | NOT NULL, non-negative                                                     |
-| `next_attempt_at`   | TEXT    | NOT NULL                                                                  |
-| `delivered_at`      | TEXT    | nullable; required only when delivered                                    |
-| `delivered_channel` | TEXT    | nullable; required only when delivered, maximum 64 characters             |
-| `last_error`        | TEXT    | nullable, sanitized and bounded to 1,000 characters                       |
-| `created_at`        | TEXT    | NOT NULL                                                                  |
-| `updated_at`        | TEXT    | NOT NULL                                                                  |
+| Column              | Type    | Constraints                                                                 |
+| ------------------- | ------- | --------------------------------------------------------------------------- |
+| `id`                | TEXT    | PRIMARY KEY                                                                 |
+| `task_id`           | TEXT    | NOT NULL                                                                    |
+| `scheduled_at`      | TEXT    | NOT NULL, normalized UTC ISO milliseconds                                   |
+| `status`            | TEXT    | pending / claimed / delivered / cancelled                                   |
+| `claim_owner`       | TEXT    | nullable; required only while claimed, maximum 128 characters               |
+| `claim_expires_at`  | TEXT    | nullable; required only while claimed                                       |
+| `attempts`          | INTEGER | NOT NULL, non-negative                                                      |
+| `next_attempt_at`   | TEXT    | NOT NULL                                                                    |
+| `delivered_at`      | TEXT    | nullable; required only when delivered                                      |
+| `delivered_channel` | TEXT    | nullable; required only when delivered, maximum 64 characters               |
+| `last_error`        | TEXT    | nullable, sanitized and bounded to 1,000 characters                         |
+| `created_at`        | TEXT    | NOT NULL                                                                    |
+| `updated_at`        | TEXT    | NOT NULL                                                                    |
 |                     |         | UNIQUE (`task_id`, `scheduled_at`) plus state-consistency CHECK constraints |
 
 Indexes cover unique task/time identity, due scans, expired claims, owner-specific lost-response recovery, task/status reconciliation, and status/update-ordered terminal compaction. Terminal audit retention is shared with Markdown: eligible delivered/cancelled rows are kept for at most 90 days and bounded newest-first to 2,000 rows / 2 MiB, while pending/claimed and current-task-intent rows are never removed.
@@ -214,7 +234,7 @@ One row coordinates the global delivery owner. `scope` is constrained to the lit
 **Path:** `src/db/schema.ts`
 **Lines:** 139
 **Purpose:** Drizzle ORM table definitions and constraints. Source of truth for the database schema.
-**Key Exports:** `tasks`, `projects`, `tags`, `taskTags`, `taskRelations`, `pluginSettings`, `appSettings`, `taskTemplates`, `chatMessages`, `sections`, `taskComments`, `taskActivity`, `aiMemories`, `dailyStats`, `reminderOccurrences`, `reminderDeliveryLease` (Drizzle table objects)
+**Key Exports:** `tasks`, `projects`, `tags`, `taskTags`, `taskRelations`, `pluginSettings`, `appSettings`, `taskTemplates`, `chatMessages`, `sections`, `taskComments`, `taskActivity`, `aiMemories`, `dailyStats`, `operationReceipts`, `operationReceiptAuthority`, `reminderOccurrences`, `reminderDeliveryLease` (Drizzle table objects)
 **Key Dependencies:** `drizzle-orm/sqlite-core`
 **Used By:** `src/db/client.ts`, `src/db/client-web.ts`, `src/db/queries.ts`, `src/storage/sqlite-backend.ts`
 
@@ -415,6 +435,9 @@ Packaged Tauri startup treats schema migration as an immediate durability bounda
 - Migration `0011_recurring_occurrence_identity` additively appends nullable `tasks.recurrence_source_id` and a partial unique index over non-null values. Existing rows remain byte-for-byte logical equivalents with `NULL` lineage; there is no backfill or task-table rebuild.
 - Migration `0012_durable_reminder_delivery` additively creates `reminder_occurrences` and the fixed-scope `reminder_delivery_lease`. It does not rewrite tasks or delete prior reminder values. Existing reminders are materialized deterministically by reconciliation/task mutation, so overdue reminders catch up after sleep/startup without a migration-time clock dependency. Node and sql.js migrators apply and verify the same tables/indexes.
 - Migration `0013_reminder_retention_indexes` additively creates the owner/claim and terminal/update indexes used by lost-response claim recovery and bounded audit compaction. It does not rewrite or eagerly delete rows during schema migration; the next ordinary reconciliation applies retention transactionally while preserving active/current-intent state.
+- Migration `0014_task_creation_identity` adds durable creation identity/fingerprint columns and their uniqueness index.
+- Migration `0015_operation_receipts` adds independent durable task-mutation replay rows and pruning authority. Migration `0016_receipt_reservations` adds the worst-case reservation column and upgrades unresolved legacy rows to fully reserved claims.
+- Migration `0017_retryable_receipt_reservations` rebuilds the receipt table so idle `retryable` rows reserve zero while `pending` rows remain fully reserved. Before the rebuild it normalizes legacy state deterministically: invalid-timestamp/stale unresolved, more than 64 unresolved, rows beyond 512, and rows beyond 64 MiB are omitted newest-first, and the highest removed issuance advances the cutoff. Exact retained finalized replay JSON is not rewritten. Node SQLite and sql.js apply this same SQL; Markdown v3 performs equivalent load-time normalization for its versioned aggregate.
 
 ### Migration backup location, retention, and rollback
 
@@ -435,5 +458,7 @@ Explicit restore first exclusively creates `<database>.restore.lock.json`, befor
 Server runtime disposal, one-shot CLI completion (including failures), path switches, explicit close/reset, and the normal Node exit hook close SQLite before removing the lease and syncing its directory. A crash intentionally leaves a stale record; the next connection startup, explicit restore, or marked recovery proves PID/process-start staleness before removal. `recovery list` reports both active restore ownership and connection lease status without opening the target database. Never edit or manually delete `__drizzle_migrations`, a restore marker, ownership lock, live-connection lease, or restore artifact.
 
 Packaged Tauri retains one pre-migration image at `ASF Junban/backups/junban.db.pre-migration.db` below the app's OS-managed AppData root. A valid final image is used normally; automatic recovery then considers only a temp whose SHA-256/size matches the active save-generation marker or the ordinary backup proven by that marker. Unmarked/stale artifacts and retained migration images are preserved but ineligible. If only the migration image remains, startup fails closed and tells the operator to copy the whole `ASF Junban` directory and explicitly restore that selected image (the Node `junban recovery restore` command can target the absolute AppData paths). Explicit browser restore uses `restoreDbMigrationBackup()` and records the intentional old-snapshot rollback in migration diagnostics.
+
+Migration `0017` is **not** an application-binary downgrade-compatible schema: pre-0017 code attempts to give retryable rows a full reservation, which the new check rejects. To roll back this release, stop every Junban process and restore the validated pre-migration database/image using the Node or packaged-Tauri recovery procedure above before launching the older binary. The migration may intentionally discard stale/excess legacy unresolved authority and advance its cutoff; a post-migration database cannot reconstruct those rows. Never hand-edit the receipt table or lower the cutoff.
 
 Migration `0011` is additive. Rolling application code back after a successful migration is safe because older code ignores the nullable column/index; removing them is unnecessary and SQLite cannot drop the column safely on older versions without a table rebuild. Do not edit existing task rows to synthesize lineage during rollout.

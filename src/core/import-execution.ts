@@ -1,4 +1,4 @@
-import { ImportedTaskInput, type ImportedTask, type ImportResult } from "./import.js";
+import { ImportedTasksInput, type ImportedTask, type ImportResult } from "./import.js";
 import type { EventBus } from "./event-bus.js";
 import type { Task } from "./types.js";
 import type { IStorage, ProjectRow, TagRow, TaskRow } from "../storage/interface.js";
@@ -86,7 +86,7 @@ export async function importTasksWithRollback(
   importedTasks: ImportedTask[],
   retryIdentity?: ImportRetryIdentity,
 ): Promise<ImportResult> {
-  const parsedImportedTasks = ImportedTaskInput.array().safeParse(importedTasks);
+  const parsedImportedTasks = ImportedTasksInput.safeParse(importedTasks);
   if (!parsedImportedTasks.success) {
     const firstIssue = parsedImportedTasks.error.issues[0];
     const path = firstIssue?.path.length ? `${firstIssue.path.map(String).join(".")}: ` : "";

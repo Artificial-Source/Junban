@@ -29,7 +29,7 @@ The converged HTTP operation domains return a top-level JSON envelope so existin
 }
 ```
 
-`details` is optional and is normally present for Zod validation failures. `ApiError` also preserves canonical `committed` and `retryable` booleans when an error envelope supplies them. For task `POST_COMMIT_DURABILITY_FAILED` responses it additionally preserves `hasCommittedValue: true` and the exact `committedValue` (the value field is omitted only for an exact void result); `TaskMutationOutcome` uses that value and its completion/update/delete transaction delta to represent the change as applied and undoable instead of fabricating an `undefined` result. The status mapping is fixed: `VALIDATION_ERROR`, `INVALID_JSON`, and `INVALID_URL_ENCODING` are 400; `NOT_FOUND` is 404; `CONFLICT` and actionable Markdown `MARKDOWN_VAULT_CAPACITY_EXCEEDED` failures are 409; `PAYLOAD_TOO_LARGE` is 413; and `INTERNAL_ERROR` is 500. Internal errors are masked. Unknown paths under the reserved `/api` namespace return `{ "error": "Not found", "code": "NOT_FOUND" }`; they never return the SPA HTML shell. Hono and Vite AI JSON limits both return `{ "error": "Request body too large", "code": "PAYLOAD_TOO_LARGE" }`. `INVALID_JSON` is emitted only by an explicit request-body parser; a `SyntaxError` from application code or corrupt stored JSON is `INTERNAL_ERROR`. Relation cycles, duplicate relations, task-restore collisions, and duplicate project/tag names use an explicit typed `ConflictError`; adapters never infer conflicts from error-message text. `GET /api/stats/daily` validates both dates as `YYYY-MM-DD` and rejects reversed ranges. This is a breaking contract for clients that compared complete legacy error objects or error text; use `code` instead. Authentication failures remain owned by the server/security middleware and are intentionally unchanged.
+`details` is optional and is normally present for Zod validation failures. `ApiError` also preserves canonical `committed` and `retryable` booleans when an error envelope supplies them. For task `POST_COMMIT_DURABILITY_FAILED` responses it additionally preserves `hasCommittedValue: true` and the exact `committedValue` (the value field is omitted only for an exact void result); `TaskMutationOutcome` uses that value and its completion/update/delete transaction delta to represent the change as applied and undoable instead of fabricating an `undefined` result. The status mapping is fixed: `VALIDATION_ERROR`, `INVALID_JSON`, and `INVALID_URL_ENCODING` are 400; `NOT_FOUND` is 404; `CONFLICT`, `IDEMPOTENCY_OUTCOME_EXPIRED`, `IDEMPOTENCY_OUTCOME_UNVERIFIABLE`, and actionable Markdown `MARKDOWN_VAULT_CAPACITY_EXCEEDED` failures are 409; `PAYLOAD_TOO_LARGE` is 413; `IDEMPOTENCY_CAPACITY_EXCEEDED` and `POST_COMMIT_DURABILITY_FAILED` are 503; and `INTERNAL_ERROR` is 500. Internal errors are masked. Unknown paths under the reserved `/api` namespace return `{ "error": "Not found", "code": "NOT_FOUND" }`; they never return the SPA HTML shell. Hono and Vite AI JSON limits both return `{ "error": "Request body too large", "code": "PAYLOAD_TOO_LARGE" }`. `INVALID_JSON` is emitted only by an explicit request-body parser; a `SyntaxError` from application code or corrupt stored JSON is `INTERNAL_ERROR`. Relation cycles, duplicate relations, task-restore collisions, and duplicate project/tag names use an explicit typed `ConflictError`; adapters never infer conflicts from error-message text. `GET /api/stats/daily` validates both dates as `YYYY-MM-DD` and rejects reversed ranges. This is a breaking contract for clients that compared complete legacy error objects or error text; use `code` instead. Authentication failures remain owned by the server/security middleware and are intentionally unchanged.
 
 ```
 src/ui/api/
@@ -154,20 +154,57 @@ An explicit task `Idempotency-Key` has the grammar `junban-1.<base36-issued-at>.
 
 The durable receipt is the replay authority, including after task deletion, process recreation, or storage reload. Process-local state only joins an active request or persistence retry. Canonical terminal outcomes are:
 
-| Code                                  | Meaning and client action                                                                                                                                                      |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `IDEMPOTENCY_OUTCOME_EXPIRED`         | Persisted pruning authority proves that the old result is no longer replayable. Do not re-execute the uncertain old action with a new key. A new key is only for a genuinely new user action. |
-| `IDEMPOTENCY_OUTCOME_UNVERIFIABLE`    | The mutation may have committed, but Junban cannot return an exact verified result. Fail closed and reconcile/read state; do not retry the domain mutation under a replacement key. |
-| `IDEMPOTENCY_CAPACITY_EXCEEDED`       | No domain commit occurred. Retry the same identity only when `retryable: true`; `retryable: false` means that action's exact result cannot fit the bounded contract.             |
-| `POST_COMMIT_DURABILITY_FAILED`       | The domain change is already committed (`committed: true`, `retryable: true`). Retry persistence with the same identity; never issue the domain action again. Task HTTP/Vite responses include exact `committedValue`. |
+| Code                               | Meaning and client action                                                                                                                                                                                              |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `IDEMPOTENCY_OUTCOME_EXPIRED`      | Persisted pruning authority proves that the old result is no longer replayable. Do not re-execute the uncertain old action with a new key. A new key is only for a genuinely new user action.                          |
+| `IDEMPOTENCY_OUTCOME_UNVERIFIABLE` | The mutation may have committed, but Junban cannot return an exact verified result. Fail closed and reconcile/read state; do not retry the domain mutation under a replacement key.                                    |
+| `IDEMPOTENCY_CAPACITY_EXCEEDED`    | No domain commit occurred. Retry the same identity only when `retryable: true`; `retryable: false` means that action's exact result cannot fit the bounded contract.                                                   |
+| `POST_COMMIT_DURABILITY_FAILED`    | The domain change is already committed (`committed: true`, `retryable: true`). Retry persistence with the same identity; never issue the domain action again. Task HTTP/Vite responses include exact `committedValue`. |
 
-Bulk complete, update, and delete accept at most 500 task IDs and return compact shared-delta envelopes:
+Every task tag list is bounded to 100 entries and every trimmed tag name to 100 characters. The same schemas apply to create, update, bulk update, Junban/Todoist/text parsing, and generic import execution. Generic imports accept at most 10,000 tasks and 10,000 distinct normalized tag names across the complete import. Bulk complete, update, and delete accept at most 500 **unique** task IDs; a duplicate rejects the entire request with `VALIDATION_ERROR`, `committed: false`, before mutation admission or domain dispatch.
+
+The exact JSON-compatible receipt types are:
 
 ```ts
-type BulkCompleteReceipt = { results: Task[]; completionDelta: TaskCompletionDelta };
-type BulkUpdateReceipt = { results: Task[]; updateDelta: TaskUpdateDelta };
+type TaskCompletionState = {
+  status: Task["status"];
+  completedAt: string | null;
+  updatedAt: string;
+};
+type TaskCompletionDelta = {
+  changedTasks: Array<{
+    id: string;
+    before: TaskCompletionState;
+    after: TaskCompletionState;
+  }>;
+  createdOccurrences: Array<{
+    id: string;
+    sourceId: string;
+    snapshot: {
+      task: TaskRow;
+      tags: TagRow[];
+      taskTags: Array<{ taskId: string; tagId: string }>;
+      comments: TaskCommentRow[];
+      activity: TaskActivityRow[];
+      relations: TaskRelationRow[];
+      reminderOccurrences: ReminderOccurrenceRow[];
+    };
+  }>;
+};
+type TaskCompletionReceipt = Task & { completionDelta: TaskCompletionDelta };
+type BulkTaskCompletionReceipt = {
+  results: Task[];
+  completionDelta: TaskCompletionDelta;
+};
+
+type TaskUpdateDelta = {
+  changedTasks: Array<{ id: string; before: Task; after: Task }>;
+};
+type TaskUpdateReceipt = Task & { updateDelta: TaskUpdateDelta };
+type BulkTaskUpdateReceipt = { results: Task[]; updateDelta: TaskUpdateDelta };
+
 type TaskDeleteDelta = {
-  taskRows: TaskRow[];
+  taskRows: TaskRow[]; // stable parent-before-child order
   tags: TagRow[];
   taskTags: Array<{ taskId: string; tagId: string }>;
   comments: TaskCommentRow[];
@@ -178,10 +215,53 @@ type TaskDeleteDelta = {
     after: ReminderOccurrenceRow;
   }>;
 };
-type BulkDeleteReceipt = { results: Task[]; deleteDelta: TaskDeleteDelta };
+type TaskDeleteReceipt = { tasks: Task[]; deleteDelta: TaskDeleteDelta };
+type BulkTaskDeleteReceipt = { results: Task[]; deleteDelta: TaskDeleteDelta };
 ```
 
-The shared delta occurs only once at the top level, never once per task. Delete deltas contain exact internal task rows, tag identities/joins, comments, activity/history, relations, and reminder sidecar transitions in restorable order. `undoTaskDelete` restores that delta in one transaction, accepts matching prior progress, and conflicts without partial writes on any extra or divergent row. Completion deltas likewise retain an exact generated-occurrence snapshot (fields, tags, relations/comments/activity if present, and reminder sidecars) before allowing undo to remove it. This keeps the maximum legal 500-task response and durable replay receipt bounded while making legal oversized results fail before deletion. Hono and Vite both enforce request bytes and JSON parsing before validating idempotency metadata, so a malformed or oversized request cannot be changed into a key-validation response. Exact completion/update/delete undo routes accept up to the same 32 MiB bounded-result ceiling that can produce their deltas; ordinary JSON routes retain the 10 MiB cap.
+| Endpoint                                     | Success | Exact body                                   |
+| -------------------------------------------- | ------: | -------------------------------------------- |
+| `POST /api/tasks`                            |     201 | `Task`                                       |
+| `POST /api/tasks/restore`                    |     201 | `Task`                                       |
+| `POST /api/tasks/:id/complete`               |     200 | `TaskCompletionReceipt`                      |
+| `PATCH /api/tasks/:id`                       |     200 | `TaskUpdateReceipt`                          |
+| `DELETE /api/tasks/:id`                      |     200 | `TaskDeleteReceipt` (`tasks`, not `results`) |
+| `POST /api/tasks/bulk/complete`              |     200 | `BulkTaskCompletionReceipt`                  |
+| `POST /api/tasks/bulk/update`                |     200 | `BulkTaskUpdateReceipt`                      |
+| `POST /api/tasks/bulk/delete`                |     200 | `BulkTaskDeleteReceipt`                      |
+| `POST /api/tasks/completion/undo`            |     200 | `Task[]`                                     |
+| `POST /api/tasks/update/undo`                |     200 | `Task[]`                                     |
+| `POST /api/tasks/delete/undo`                |     200 | `Task[]`                                     |
+| `DELETE /api/tasks/:id/relations/:relatedId` |     204 | no body                                      |
+
+Each undo request body is `{ "delta": <the exact corresponding delta> }`, accepts `Idempotency-Key`, and must use a new identity for the undo action. The shared bulk delta occurs only once at the top level, never once per result. Delete deltas contain exact internal task rows, tag identities/joins, comments, activity/history, relations, and reminder sidecar transitions in restorable order. Completion deltas likewise retain exact generated-occurrence state. Update, completion, and delete candidate receipts are checked inside the same storage transaction before their writes can commit. Undo accepts matching prior progress and conflicts atomically on extra or divergent owned state.
+
+Hono and Vite enforce request bytes and JSON parsing before validating idempotency metadata. Exact completion/update/delete undo routes accept up to the same 32 MiB result ceiling that can produce their deltas; ordinary JSON routes retain the 10 MiB request cap. Durable receipt rows are capped at 512 retained rows and 64 MiB total, with a 32 MiB maximum exact result. A pending/in-flight claim reserves the full 32 MiB. A definitively retryable pre-commit failure remains authoritative but idle with zero reserved result bytes; redispatching the same key atomically reacquires the full reservation before domain work. A preflight failure is always `committed: false` and removes its claim rather than leaving a pending 24-hour capacity block.
+
+### Client migration examples
+
+```ts
+// Before: const completed: Task[] = await completeManyTasks(ids);
+const { results: completed, completionDelta } = await completeManyTasks(ids, {
+  idempotencyKey: generateOperationIdentity(),
+});
+await undoTaskCompletion(completionDelta, {
+  idempotencyKey: generateOperationIdentity(), // undo is a new logical action
+});
+
+// Before: const updated: Task = await updateTask(id, changes);
+const updatedReceipt = await updateTask(id, changes);
+const updated: Task = updatedReceipt;
+await undoTaskUpdate(updatedReceipt.updateDelta);
+
+// Single delete uses `tasks`; bulk delete uses `results`.
+const single = await deleteTask(id);
+await undoTaskDelete(single.deleteDelta);
+const bulk = await deleteManyTasks(ids);
+console.log(bulk.results);
+```
+
+For all idempotency failures, branch on `code`, `committed`, and `retryable`, not message text. `IDEMPOTENCY_OUTCOME_EXPIRED` and `IDEMPOTENCY_OUTCOME_UNVERIFIABLE` are HTTP 409; `IDEMPOTENCY_CAPACITY_EXCEEDED` and `POST_COMMIT_DURABILITY_FAILED` are HTTP 503. A task post-commit failure includes `committed: true`, `retryable: true`, `hasCommittedValue: true`, and the exact receipt in `committedValue` (the value itself is omitted only for exact `undefined`).
 
 ## tasks.ts
 
@@ -189,30 +269,32 @@ The shared delta occurs only once at the top level, never once per task. Delete 
 - **Purpose:** Task CRUD operations, bulk operations, tree/subtask operations, reminders, import, restore, and dependency relations.
 - **Key Exports:**
 
-| Function             | Signature                                                        | Description                                 |
-| -------------------- | ---------------------------------------------------------------- | ------------------------------------------- |
-| `listTasks`          | `(params?: { search?, projectId?, status? }) => Promise<Task[]>` | List all tasks with optional filters        |
-| `getTask`            | `(id) => Promise<Task>`                                          | Get one task for current-state validation   |
-| `createTask`         | `(input: CreateTaskInput) => Promise<Task>`                      | Create a new task                           |
-| `completeTask`       | `(id) => Promise<TaskCompletionReceipt>`                          | Complete with exact undo delta               |
-| `updateTask`         | `(id, input: UpdateTaskInput) => Promise<TaskUpdateReceipt>`      | Update with exact undo delta                 |
-| `deleteTask`         | `(id) => Promise<TaskDeleteReceipt>`                              | Delete with exact restorable receipt         |
-| `restoreTask`        | `(task: Task) => Promise<Task>`                                   | Restore a previously deleted task            |
-| `completeManyTasks`  | `(ids) => Promise<BulkTaskCompletionReceipt>`                     | Bulk results plus one shared completion delta |
-| `deleteManyTasks`    | `(ids) => Promise<BulkTaskDeleteReceipt>`                         | Bulk results plus one shared delete delta    |
-| `undoTaskDelete`     | `(delta: TaskDeleteDelta) => Promise<Task[]>`                      | Transactionally restore exact delete-owned rows |
-| `updateManyTasks`    | `(ids, changes) => Promise<BulkTaskUpdateReceipt>`                | Bulk results plus one shared update delta    |
-| `fetchDueReminders`  | `() => Promise<Task[]>`                                          | Get tasks with due reminders                |
-| `listTaskTree`       | `() => Promise<Task[]>`                                          | Get flat task tree with hierarchy           |
-| `getChildren`        | `(parentId) => Promise<Task[]>`                                  | Get subtasks of a parent                    |
-| `indentTask`         | `(id) => Promise<Task>`                                          | Make task a subtask of the previous sibling |
-| `outdentTask`        | `(id) => Promise<Task>`                                          | Move subtask up one level                   |
-| `reorderTasks`       | `(orderedIds) => Promise<void>`                                  | Set manual task ordering                    |
-| `importTasks`        | `(tasks: ImportedTask[]) => Promise<ImportResult>`               | Import tasks from external source           |
-| `listTaskRelations`  | `() => Promise<Array<{ taskId, relatedTaskId, type }>>`          | List all task dependency relations          |
-| `getTaskRelations`   | `(taskId) => Promise<{ blocks, blockedBy }>`                     | Get dependencies for one task               |
-| `addTaskRelation`    | `(taskId, relatedTaskId, type?) => Promise<void>`                | Add a blocking dependency                   |
-| `removeTaskRelation` | `(taskId, relatedTaskId) => Promise<void>`                       | Remove a dependency relation                |
+| Function             | Signature                                                        | Description                                         |
+| -------------------- | ---------------------------------------------------------------- | --------------------------------------------------- |
+| `listTasks`          | `(params?: { search?, projectId?, status? }) => Promise<Task[]>` | List all tasks with optional filters                |
+| `getTask`            | `(id) => Promise<Task>`                                          | Get one task for current-state validation           |
+| `createTask`         | `(input: CreateTaskInput) => Promise<Task>`                      | Create a new task                                   |
+| `completeTask`       | `(id) => Promise<TaskCompletionReceipt>`                         | Complete with exact undo delta                      |
+| `updateTask`         | `(id, input: UpdateTaskInput) => Promise<TaskUpdateReceipt>`     | Update with exact undo delta                        |
+| `deleteTask`         | `(id) => Promise<TaskDeleteReceipt>`                             | Delete with exact restorable receipt                |
+| `restoreTask`        | `(task: Task) => Promise<Task>`                                  | Restore a previously deleted task                   |
+| `completeManyTasks`  | `(ids) => Promise<BulkTaskCompletionReceipt>`                    | Bulk results plus one shared completion delta       |
+| `undoTaskCompletion` | `(delta: TaskCompletionDelta) => Promise<Task[]>`                | Transactionally undo exact completion-owned changes |
+| `deleteManyTasks`    | `(ids) => Promise<BulkTaskDeleteReceipt>`                        | Bulk results plus one shared delete delta           |
+| `undoTaskDelete`     | `(delta: TaskDeleteDelta) => Promise<Task[]>`                    | Transactionally restore exact delete-owned rows     |
+| `updateManyTasks`    | `(ids, changes) => Promise<BulkTaskUpdateReceipt>`               | Bulk results plus one shared update delta           |
+| `undoTaskUpdate`     | `(delta: TaskUpdateDelta) => Promise<Task[]>`                    | Transactionally undo exact update-owned changes     |
+| `fetchDueReminders`  | `() => Promise<Task[]>`                                          | Get tasks with due reminders                        |
+| `listTaskTree`       | `() => Promise<Task[]>`                                          | Get flat task tree with hierarchy                   |
+| `getChildren`        | `(parentId) => Promise<Task[]>`                                  | Get subtasks of a parent                            |
+| `indentTask`         | `(id) => Promise<Task>`                                          | Make task a subtask of the previous sibling         |
+| `outdentTask`        | `(id) => Promise<Task>`                                          | Move subtask up one level                           |
+| `reorderTasks`       | `(orderedIds) => Promise<void>`                                  | Set manual task ordering                            |
+| `importTasks`        | `(tasks: ImportedTask[]) => Promise<ImportResult>`               | Import tasks from external source                   |
+| `listTaskRelations`  | `() => Promise<Array<{ taskId, relatedTaskId, type }>>`          | List all task dependency relations                  |
+| `getTaskRelations`   | `(taskId) => Promise<{ blocks, blockedBy }>`                     | Get dependencies for one task                       |
+| `addTaskRelation`    | `(taskId, relatedTaskId, type?) => Promise<void>`                | Add a blocking dependency                           |
+| `removeTaskRelation` | `(taskId, relatedTaskId) => Promise<void>`                       | Remove a dependency relation                        |
 
 - **REST Endpoints (server mode):**
   - `GET /api/tasks` (with query params)
@@ -222,9 +304,11 @@ The shared delta occurs only once at the top level, never once per task. Delete 
   - `DELETE /api/tasks/:id`
   - `POST /api/tasks/restore`
   - `POST /api/tasks/bulk/complete`
+  - `POST /api/tasks/completion/undo`
   - `POST /api/tasks/bulk/delete`
   - `POST /api/tasks/delete/undo`
   - `POST /api/tasks/bulk/update`
+  - `POST /api/tasks/update/undo`
   - `GET /api/tasks/reminders/due`
   - `GET /api/tasks/tree`
   - `GET /api/tasks/:id/children`

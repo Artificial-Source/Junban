@@ -84,11 +84,11 @@ export const operationReceipts = sqliteTable(
     check("operation_receipts_result_bytes", sql`${table.resultBytes} >= 0`),
     check(
       "operation_receipts_reserved_result_bytes",
-      sql`${table.reservedResultBytes} >= 0 AND ${table.reservedResultBytes} <= ${32 * 1024 * 1024}`,
+      sql`${table.reservedResultBytes} >= 0 AND ${table.reservedResultBytes} <= 33554432`,
     ),
     check(
       "operation_receipts_result_state",
-      sql`(${table.state} IN ('committed', 'persistence-pending') AND ${table.resultJson} IS NOT NULL AND ${table.reservedResultBytes} = 0) OR (${table.state} IN ('pending', 'retryable') AND ${table.resultJson} IS NULL AND ${table.resultBytes} = 0 AND ${table.reservedResultBytes} = ${32 * 1024 * 1024})`,
+      sql`(${table.state} IN ('committed', 'persistence-pending') AND ${table.resultJson} IS NOT NULL AND ${table.reservedResultBytes} = 0) OR (${table.state} = 'pending' AND ${table.resultJson} IS NULL AND ${table.resultBytes} = 0 AND ${table.reservedResultBytes} = 33554432) OR (${table.state} = 'retryable' AND ${table.resultJson} IS NULL AND ${table.resultBytes} = 0 AND ${table.reservedResultBytes} = 0)`,
     ),
   ],
 );

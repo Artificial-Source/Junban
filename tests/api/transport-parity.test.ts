@@ -437,6 +437,57 @@ describe("application transport parity", () => {
     expect(directServices.flush).not.toHaveBeenCalled();
   });
 
+  it("rejects duplicate bulk IDs before dispatch in Hono, Vite, and direct transports", async () => {
+    const configured: Services[] = [];
+    const ids = Array.from({ length: 500 }, () => "task-1");
+    const tags = Array.from(
+      { length: 100 },
+      (_, index) => `${String(index).padStart(3, "0")}-${"t".repeat(96)}`,
+    );
+    const { response, directServices } = await expectParity(
+      {
+        method: "POST",
+        path: "/api/tasks/bulk/update",
+        body: { ids, changes: { tags } },
+        idempotencyKey: generateOperationIdentity(),
+        direct: (operations) => operations.tasks.bulkUpdate({ ids, changes: { tags } }),
+      },
+      (services) => configured.push(services),
+    );
+
+    expect(response).toMatchObject({
+      status: 400,
+      body: { code: "VALIDATION_ERROR", committed: false, retryable: false },
+    });
+    for (const services of configured) {
+      expect(services.taskService.updateMany).not.toHaveBeenCalled();
+    }
+    expect(directServices.flush).not.toHaveBeenCalled();
+  });
+
+  it("enforces task tag product limits in Hono, Vite, and direct transports", async () => {
+    const configured: Services[] = [];
+    const tags = Array.from({ length: 101 }, (_, index) => `tag-${index}`);
+    const { response } = await expectParity(
+      {
+        method: "POST",
+        path: "/api/tasks",
+        body: { title: "Too many tags", tags },
+        successStatus: 201,
+        direct: (operations) => operations.tasks.create({ title: "Too many tags", tags }),
+      },
+      (services) => configured.push(services),
+    );
+
+    expect(response).toMatchObject({
+      status: 400,
+      body: { code: "VALIDATION_ERROR", committed: false, retryable: false },
+    });
+    for (const services of configured) {
+      expect(services.taskService.create).not.toHaveBeenCalled();
+    }
+  });
+
   it("replays identical reminder claims by idempotency key in every transport", async () => {
     const identity = generateOperationIdentity();
     const request: ContractRequest = {

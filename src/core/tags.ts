@@ -1,7 +1,7 @@
-import type { Tag } from "./types.js";
+import { TAG_NAME_MAX_LENGTH, type Tag } from "./types.js";
 import type { IStorage } from "../storage/interface.js";
 import { generateId } from "../utils/ids.js";
-import { ConflictError } from "./errors.js";
+import { ConflictError, ValidationError } from "./errors.js";
 import { createLogger } from "../utils/logger.js";
 
 const logger = createLogger("tags");
@@ -12,6 +12,9 @@ export class TagService {
 
   async create(name: string, color?: string): Promise<Tag> {
     const normalizedName = name.toLowerCase().trim();
+    if (normalizedName.length === 0 || normalizedName.length > TAG_NAME_MAX_LENGTH) {
+      throw new ValidationError(`Tag names must contain 1 to ${TAG_NAME_MAX_LENGTH} characters`);
+    }
     if (this.queries.getTagByName(normalizedName).length > 0) {
       throw new ConflictError(`Tag already exists: ${normalizedName}`);
     }

@@ -530,6 +530,34 @@ export async function executeWithDurableReceipt<T>(
 
   active.add(key);
   try {
+    // Preflight runs after durable admission but before domain dispatch. Its
+    // failure is therefore always definitively pre-commit and must not leave a
+    // 24-hour pending reservation or ambiguous replay authority behind.
+    try {
+      await options.preflight?.();
+    } catch (error) {
+      storage.runInTransaction(() => {
+        const current = storage.getOperationReceipt(operation, identity);
+        if (current?.state === "pending" && current.fingerprint === fingerprint) {
+          storage.deleteOperationReceipt(operation, identity);
+        }
+      });
+      if (
+        error !== null &&
+        typeof error === "object" &&
+        "committed" in error &&
+        (error as { committed?: unknown }).committed === false
+      ) {
+        throw error;
+      }
+      throw new DurableReceiptBoundaryError(
+        "INTERNAL_ERROR",
+        "Durable mutation preflight failed before dispatch",
+        false,
+        false,
+      );
+    }
+
     let value: T;
     let committedPersistenceFailure:
       | (Error & {
@@ -539,7 +567,6 @@ export async function executeWithDurableReceipt<T>(
         })
       | null = null;
     try {
-      await options.preflight?.();
       value = await execute();
     } catch (error) {
       if (hasExactCommittedValue(error)) {
@@ -570,6 +597,7 @@ export async function executeWithDurableReceipt<T>(
             if (current?.state === "pending" && current.fingerprint === fingerprint) {
               storage.updateOperationReceipt(operation, identity, {
                 state: "retryable",
+                reservedResultBytes: 0,
                 updatedAt,
               });
             }

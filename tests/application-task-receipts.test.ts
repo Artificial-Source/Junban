@@ -120,6 +120,99 @@ function bytes(value: unknown): number {
 }
 
 describe("compact bulk task receipt contract", () => {
+  it("rejects 500 duplicate IDs before gateway or bulk service dispatch", async () => {
+    const runtime = servicesWithTasks([maximalTask(1)]);
+    const gateway = { execute: vi.fn() };
+    const operations = createApplicationOperations(runtime.services, {
+      mutationGateway: gateway as never,
+    });
+    const ids = Array.from({ length: 500 }, () => "task-1");
+    const tags = Array.from(
+      { length: 100 },
+      (_, index) => `${String(index).padStart(3, "0")}-${"t".repeat(96)}`,
+    );
+
+    for (const call of [
+      () => operations.tasks.bulkComplete({ ids }, { idempotencyKey: generateOperationIdentity() }),
+      () =>
+        operations.tasks.bulkUpdate(
+          { ids, changes: { tags } },
+          { idempotencyKey: generateOperationIdentity() },
+        ),
+      () => operations.tasks.bulkDelete({ ids }, { idempotencyKey: generateOperationIdentity() }),
+    ]) {
+      await expect(call()).rejects.toMatchObject({
+        code: "VALIDATION_ERROR",
+        committed: false,
+        retryable: false,
+      });
+    }
+
+    expect(gateway.execute).not.toHaveBeenCalled();
+    expect(runtime.taskService.completeMany).not.toHaveBeenCalled();
+    expect(runtime.taskService.updateMany).not.toHaveBeenCalled();
+    expect(runtime.taskService.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("rejects a 540,000-tag import aggregate before mutation admission", async () => {
+    const runtime = servicesWithTasks([]);
+    const gateway = { execute: vi.fn() };
+    const operations = createApplicationOperations(runtime.services, {
+      mutationGateway: gateway as never,
+    });
+    const tasks = Array.from({ length: 10_000 }, (_, taskIndex) => ({
+      title: `Task ${taskIndex}`,
+      description: null,
+      status: "pending" as const,
+      priority: null,
+      dueDate: null,
+      dueTime: false,
+      projectName: null,
+      tagNames: Array.from({ length: 54 }, (_, tagIndex) => `tag-${taskIndex}-${tagIndex}`),
+      recurrence: null,
+    }));
+
+    await expect(
+      operations.tasks.import({ tasks }, { idempotencyKey: generateOperationIdentity() }),
+    ).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+      committed: false,
+      retryable: false,
+    });
+    expect(gateway.execute).not.toHaveBeenCalled();
+    expect(runtime.storage.listOperationReceipts()).toEqual([]);
+  });
+
+  it("rejects a 24,800-task recurring descendant cascade before domain dispatch", async () => {
+    const tasks = Array.from({ length: 24_800 }, (_, index) => ({
+      ...maximalTask(index),
+      title: `Task ${index}`,
+      description: null,
+      recurrence: "daily",
+      parentId: index === 0 ? null : `task-${String(index - 1).padStart(4, "0")}`,
+      tags: [],
+    }));
+    const taskService = {
+      list: vi.fn(async () => tasks),
+      completeMany: vi.fn(),
+    };
+    const storage = createReceiptStorage();
+    const operations = createApplicationOperations({ taskService, storage } as never);
+
+    await expect(
+      operations.tasks.bulkComplete(
+        { ids: [tasks[0]!.id] },
+        { idempotencyKey: generateOperationIdentity() },
+      ),
+    ).rejects.toMatchObject({
+      code: "IDEMPOTENCY_CAPACITY_EXCEEDED",
+      committed: false,
+      retryable: false,
+    });
+    expect(taskService.completeMany).not.toHaveBeenCalled();
+    expect(storage.listOperationReceipts()).toEqual([]);
+  });
+
   it("keeps legal 500-task max-field complete/update/delete envelopes under replay budget", async () => {
     const tasks = Array.from({ length: 500 }, (_, index) => maximalTask(index));
 

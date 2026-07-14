@@ -1,5 +1,9 @@
 import { z } from "zod";
 import { parseTask } from "../parser/task-parser.js";
+import { TAG_NAME_MAX_LENGTH, TASK_TAG_MAX_COUNT, TaskTagNameInput } from "./types.js";
+
+export const IMPORT_TASK_MAX_COUNT = 10_000;
+export const IMPORT_UNIQUE_TAG_MAX_COUNT = 10_000;
 
 export const ImportedTaskInput = z.object({
   title: z.string().min(1).max(500),
@@ -9,10 +13,29 @@ export const ImportedTaskInput = z.object({
   dueDate: z.string().nullable(),
   dueTime: z.boolean(),
   projectName: z.string().max(200).nullable(),
-  tagNames: z.array(z.string().min(1).max(100)).max(100),
+  tagNames: z.array(TaskTagNameInput).max(TASK_TAG_MAX_COUNT),
   recurrence: z.string().nullable(),
 });
 export type ImportedTask = z.infer<typeof ImportedTaskInput>;
+
+export const ImportedTasksInput = z
+  .array(ImportedTaskInput)
+  .max(IMPORT_TASK_MAX_COUNT)
+  .superRefine((tasks, context) => {
+    const uniqueTags = new Set<string>();
+    for (const task of tasks) {
+      for (const tag of task.tagNames) {
+        uniqueTags.add(tag.toLowerCase());
+        if (uniqueTags.size > IMPORT_UNIQUE_TAG_MAX_COUNT) {
+          context.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: `Import contains more than ${IMPORT_UNIQUE_TAG_MAX_COUNT} unique tags`,
+          });
+          return;
+        }
+      }
+    }
+  });
 
 export interface ImportPreview {
   tasks: ImportedTask[];
@@ -46,13 +69,13 @@ export function detectFormat(content: string): ImportFormat {
 // Zod schema matching ExportData from export.ts
 const JunbanTagSchema = z.object({
   id: z.string(),
-  name: z.string(),
+  name: z.string().min(1).max(TAG_NAME_MAX_LENGTH),
   color: z.string(),
 });
 
 const JunbanProjectSchema = z.object({
   id: z.string(),
-  name: z.string(),
+  name: z.string().max(200),
   color: z.string(),
   icon: z.string().nullable().optional(),
   sortOrder: z.number().optional(),
@@ -71,19 +94,52 @@ const JunbanTaskSchema = z.object({
   completedAt: z.string().nullable().optional(),
   projectId: z.string().nullable().optional(),
   recurrence: z.string().nullable().optional(),
-  tags: z.array(JunbanTagSchema).optional(),
+  tags: z.array(JunbanTagSchema).max(TASK_TAG_MAX_COUNT).optional(),
   sortOrder: z.number().optional(),
   createdAt: z.string().optional(),
   updatedAt: z.string().optional(),
 });
 
 const JunbanExportSchema = z.object({
-  tasks: z.array(JunbanTaskSchema),
-  projects: z.array(JunbanProjectSchema).optional(),
-  tags: z.array(JunbanTagSchema).optional(),
+  tasks: z.array(JunbanTaskSchema).max(IMPORT_TASK_MAX_COUNT),
+  projects: z.array(JunbanProjectSchema).max(IMPORT_TASK_MAX_COUNT).optional(),
+  tags: z.array(JunbanTagSchema).max(IMPORT_UNIQUE_TAG_MAX_COUNT).optional(),
   exportedAt: z.string().optional(),
   version: z.string(),
 });
+
+function boundedImportPreview(
+  tasks: ImportedTask[],
+  warnings: string[],
+  format: ImportFormat,
+): ImportPreview {
+  const parsed = ImportedTasksInput.safeParse(tasks);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    const path = issue?.path.length ? `${issue.path.map(String).join(".")}: ` : "";
+    return {
+      tasks: [],
+      projects: [],
+      tags: [],
+      warnings: [...warnings, `Import limits exceeded: ${path}${issue?.message ?? "invalid task"}`],
+      format,
+    };
+  }
+  const boundedTasks = parsed.data;
+  return {
+    tasks: boundedTasks,
+    projects: [
+      ...new Set(
+        boundedTasks
+          .map((task) => task.projectName)
+          .filter((name): name is string => name !== null),
+      ),
+    ],
+    tags: [...new Set(boundedTasks.flatMap((task) => task.tagNames))],
+    warnings,
+    format,
+  };
+}
 
 /** Parse a Junban JSON export file. */
 export function parseJunbanJSON(json: string): ImportPreview {
@@ -135,12 +191,7 @@ export function parseJunbanJSON(json: string): ImportPreview {
     };
   });
 
-  const projects = [
-    ...new Set(tasks.map((t) => t.projectName).filter((n): n is string => n !== null)),
-  ];
-  const tags = [...new Set(tasks.flatMap((t) => t.tagNames))];
-
-  return { tasks, projects, tags, warnings, format: "junban-json" };
+  return boundedImportPreview(tasks, warnings, "junban-json");
 }
 
 /** Map Todoist priority (4=urgent, 1=none) to Junban priority (1=urgent, 4=low). */
@@ -242,12 +293,7 @@ export function parseTodoistJSON(json: string): ImportPreview {
     warnings.push("Items were found but could not be parsed");
   }
 
-  const projects = [
-    ...new Set(tasks.map((t) => t.projectName).filter((n): n is string => n !== null)),
-  ];
-  const tags = [...new Set(tasks.flatMap((t) => t.tagNames))];
-
-  return { tasks, projects, tags, warnings, format: "todoist-json" };
+  return boundedImportPreview(tasks, warnings, "todoist-json");
 }
 
 /** Parse plain text / Markdown import. */
@@ -295,12 +341,7 @@ export function parseTextImport(text: string): ImportPreview {
     });
   }
 
-  const projects = [
-    ...new Set(tasks.map((t) => t.projectName).filter((n): n is string => n !== null)),
-  ];
-  const tags = [...new Set(tasks.flatMap((t) => t.tagNames))];
-
-  return { tasks, projects, tags, warnings, format: "markdown" };
+  return boundedImportPreview(tasks, warnings, "markdown");
 }
 
 /** Parse import content using auto-detected or specified format. */

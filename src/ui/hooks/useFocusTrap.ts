@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { findTopmostFocusTrap } from "../context/RecoveryNoticeContext.js";
 
 const FOCUSABLE_SELECTOR =
   'a[href]:not([tabindex="-1"]), button:not([disabled]):not([tabindex="-1"]), textarea:not([disabled]):not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), select:not([disabled]):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])';
@@ -25,31 +26,39 @@ export function useFocusTrap(
     const container = containerRef.current;
     container.dataset.focusTrapActive = "true";
 
-    // Focus the first focusable child
+    // The container is a stable programmatic fallback when all child controls
+    // are disabled or removed during an asynchronous operation.
+    const addedFallbackTabIndex = !container.hasAttribute("tabindex");
+    if (addedFallbackTabIndex) container.tabIndex = -1;
+
+    const autofocusTarget = container.querySelector<HTMLElement>("[data-autofocus]");
     const initialFocusable =
-      container.querySelector<HTMLElement>("[data-autofocus]") ??
-      container.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
-    initialFocusable?.focus();
+      (autofocusTarget?.matches(FOCUSABLE_SELECTOR) ? autofocusTarget : null) ??
+      container.querySelector<HTMLElement>(FOCUSABLE_SELECTOR) ??
+      container;
+    initialFocusable.focus({ preventScroll: true });
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Tab") return;
-
-      // A nested active trap owns focus while it is present. Its own trap
-      // handles both normal cycling and any programmatic escape without the
-      // parent trap moving focus back into the underlying dialog.
-      if (container.querySelector('[data-focus-trap-active="true"]')) return;
+      if (e.key !== "Tab" || findTopmostFocusTrap() !== container) return;
 
       const focusable = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
-      if (focusable.length === 0) return;
+      if (focusable.length === 0) {
+        e.preventDefault();
+        container.focus({ preventScroll: true });
+        return;
+      }
 
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
       const activeElement = document.activeElement;
 
-      // If focus was moved outside the modal programmatically, the next Tab
-      // returns it to the appropriate edge rather than allowing focus to stay
-      // in the inert background.
-      if (!(activeElement instanceof Node) || !container.contains(activeElement)) {
+      // If focus was moved outside the modal programmatically, or currently
+      // rests on the fallback itself, Tab returns it to the appropriate edge.
+      if (
+        activeElement === container ||
+        !(activeElement instanceof Node) ||
+        !container.contains(activeElement)
+      ) {
         e.preventDefault();
         (e.shiftKey ? last : first).focus();
         return;
@@ -69,6 +78,7 @@ export function useFocusTrap(
     return () => {
       document.removeEventListener("keydown", handleKeyDown);
       delete container.dataset.focusTrapActive;
+      if (addedFallbackTabIndex) container.removeAttribute("tabindex");
       // Restore focus only while the original target remains part of the document.
       if (previousFocusRef.current?.isConnected) {
         previousFocusRef.current.focus({ preventScroll: true });

@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { describe, expect, it } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { useFocusTrap } from "../../../src/ui/hooks/useFocusTrap.js";
 
 function TrapHarness({ active }: { active: boolean }) {
@@ -24,6 +25,25 @@ function TabIndexHarness({ active }: { active: boolean }) {
       <button tabIndex={-1}>Programmatic only</button>
     </div>
   ) : null;
+}
+
+function EmptyNestedTrapHarness() {
+  const outerRef = useRef<HTMLDivElement | null>(null);
+  const innerRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(outerRef, true);
+  useFocusTrap(innerRef, true);
+
+  return (
+    <>
+      <button>Underlying app action</button>
+      <div ref={outerRef} role="dialog" aria-modal="true" aria-label="Outer empty owner">
+        <button>Outer action</button>
+        <div ref={innerRef} role="dialog" aria-modal="true" aria-label="Inner empty owner">
+          <button disabled>Disabled inner action</button>
+        </div>
+      </div>
+    </>
+  );
 }
 
 function NestedTrapHarness({ nested }: { nested: boolean }) {
@@ -124,5 +144,35 @@ describe("useFocusTrap", () => {
     fireEvent.keyDown(document, { key: "Tab" });
 
     expect(document.activeElement).toBe(innerFirst);
+  });
+
+  it("prevents real Tab in the exact topmost nested trap when every action is disabled", async () => {
+    const user = userEvent.setup();
+    render(<EmptyNestedTrapHarness />);
+
+    const inner = screen.getByRole("dialog", { name: "Inner empty owner" });
+    const outside = screen.getByRole("button", { name: "Underlying app action" });
+    expect(inner).toHaveAttribute("tabindex", "-1");
+    expect(inner).toHaveFocus();
+
+    let tabPrevented = false;
+    document.addEventListener(
+      "keydown",
+      (event) => {
+        if (event.key === "Tab") tabPrevented = event.defaultPrevented;
+      },
+      { once: true },
+    );
+    await user.tab();
+    expect(tabPrevented).toBe(true);
+    expect(inner).toHaveFocus();
+
+    await user.tab({ shift: true });
+    expect(inner).toHaveFocus();
+
+    outside.focus();
+    await user.tab();
+    expect(inner).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Outer action" })).not.toHaveFocus();
   });
 });

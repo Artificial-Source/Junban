@@ -47,6 +47,57 @@ test.describe("Saved views / filters", () => {
     await expect(sidebar.getByText("My P1 Tasks")).toBeVisible();
   });
 
+  test("deletion synchronizes Filters & Labels with My Views only after persistence", async ({
+    page,
+  }) => {
+    await setAppSettingViaApi(
+      page,
+      "saved_filters",
+      JSON.stringify([{ id: "shared-filter", name: "Shared filter", query: "p1" }]),
+    );
+    await page.reload();
+    await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
+    await navigateTo(page, "Filters & Labels");
+
+    const main = page.locator("#main-content");
+    const sidebar = page.locator("aside[aria-label='Main navigation']").first();
+    const deleteFilter = main.getByRole("button", { name: 'Delete filter "Shared filter"' });
+    await expect(
+      main.getByRole("button", { name: 'Open filter "Shared filter" (p1)' }),
+    ).toBeVisible();
+    await expect(sidebar.getByRole("button", { name: "Shared filter" })).toBeVisible();
+
+    await page.route("**/api/settings/saved_filters", async (route) => {
+      if (route.request().method() !== "PUT") {
+        await route.continue();
+        return;
+      }
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "delete unavailable", code: "INTERNAL_ERROR" }),
+      });
+    });
+
+    await deleteFilter.focus();
+    await deleteFilter.press("Space");
+    await expect(main.getByRole("alert")).toContainText('Filter "Shared filter" was not deleted');
+    await expect(
+      main.getByRole("button", { name: 'Open filter "Shared filter" (p1)' }),
+    ).toBeVisible();
+    await expect(sidebar.getByRole("button", { name: "Shared filter" })).toBeVisible();
+    await expect(deleteFilter).toBeFocused();
+
+    await page.unroute("**/api/settings/saved_filters");
+    await main.getByRole("button", { name: 'Retry deleting filter "Shared filter"' }).click();
+    await expect(
+      main.getByRole("button", { name: 'Open filter "Shared filter" (p1)' }),
+    ).toHaveCount(0);
+    await expect(sidebar.getByRole("button", { name: "Shared filter" })).toHaveCount(0);
+    await expect(sidebar.getByRole("button", { name: "My Views" })).toHaveCount(0);
+    await expect(main.getByRole("button", { name: "Add filter" })).toBeFocused();
+  });
+
   test("click filter navigates to filtered view", async ({ page }) => {
     // Create a task with priority 1
     await createTaskViaApi(page, "Critical priority task", { priority: 1 });

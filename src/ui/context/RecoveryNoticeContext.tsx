@@ -74,10 +74,11 @@ export function focusAfterRecoveryNoticeRemoval(returnFocusTarget?: HTMLElement 
           `[data-recovery-focus-fallback], [data-autofocus], ${FOCUSABLE_SELECTOR}`,
         ),
       );
-      focusFirstStableTarget(
+      const focusedChild = focusFirstStableTarget(
         candidates.filter((candidate) => !candidate.closest("[data-recovery-notice-host]")),
         activeTrap,
       );
+      if (!focusedChild) focusFirstStableTarget([activeTrap], activeTrap);
       return;
     }
 

@@ -128,12 +128,12 @@ describe("useBulkActions", () => {
     });
     const { result } = renderHook(() => useBulkActions(new Set(["t1"]), clearSelection));
 
-    await expect(
-      act(async () => {
-        await result.current.handleBulkComplete();
-      }),
-    ).rejects.toThrow("bulk mutation failed");
+    let outcome: Awaited<ReturnType<typeof result.current.handleBulkComplete>> | undefined;
+    await act(async () => {
+      outcome = await result.current.handleBulkComplete();
+    });
 
+    expect(outcome).toMatchObject({ state: "failed", message: "bulk mutation failed" });
     expect(clearSelection).not.toHaveBeenCalled();
     expect(mockPlaySound).not.toHaveBeenCalled();
   });

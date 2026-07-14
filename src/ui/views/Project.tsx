@@ -3,6 +3,8 @@ import { TaskInput } from "../components/TaskInput.js";
 import { TaskList } from "../components/TaskList.js";
 import { ErrorBoundary } from "../components/ErrorBoundary.js";
 import type { Task, Project as ProjectType, Section } from "../../core/types.js";
+import type { ApplicationMutationOptions } from "../../application/operations.js";
+import type { TaskMutationOutcome } from "../task-mutations.js";
 import type { ScopedDataLoadState } from "../context/AppStateContext.js";
 import { useGeneralSettings } from "../context/SettingsContext.js";
 import { ProjectHeader } from "./project/ProjectHeader.js";
@@ -13,15 +15,18 @@ const Board = lazy(() => import("./Board.js").then((module) => ({ default: modul
 interface ProjectProps {
   project: ProjectType;
   tasks: Task[];
-  onCreateTask: (parsed: {
-    title: string;
-    priority: number | null;
-    tags: string[];
-    project: string | null;
-    dueDate: Date | null;
-    dueTime: boolean;
-  }) => void;
-  onToggleTask: (id: string) => void;
+  onCreateTask: (
+    parsed: {
+      title: string;
+      priority: number | null;
+      tags: string[];
+      project: string | null;
+      dueDate: Date | null;
+      dueTime: boolean;
+    },
+    mutation?: ApplicationMutationOptions,
+  ) => Promise<TaskMutationOutcome<Task>>;
+  onToggleTask: (id: string) => Promise<TaskMutationOutcome<Task>>;
   onSelectTask: (id: string) => void;
   selectedTaskId: string | null;
   selectedTaskIds?: Set<string>;
@@ -29,9 +34,9 @@ interface ProjectProps {
     id: string,
     event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
   ) => void;
-  onReorder?: (orderedIds: string[]) => void;
-  onAddSubtask?: (parentId: string, title: string) => void;
-  onUpdateDueDate?: (taskId: string, dueDate: string | null) => void;
+  onReorder?: (orderedIds: string[]) => Promise<TaskMutationOutcome<void>>;
+  onAddSubtask?: (parentId: string, title: string) => Promise<TaskMutationOutcome<Task>>;
+  onUpdateDueDate?: (taskId: string, dueDate: string | null) => Promise<TaskMutationOutcome<Task>>;
   onContextMenu?: (
     taskId: string,
     position: { x: number; y: number },
@@ -44,7 +49,7 @@ interface ProjectProps {
   onCreateSection?: (name: string) => void;
   onUpdateSection?: (id: string, data: { name?: string; isCollapsed?: boolean }) => void;
   onDeleteSection?: (id: string) => void;
-  onMoveTask?: (taskId: string, sectionId: string | null) => void;
+  onMoveTask?: (taskId: string, sectionId: string | null) => Promise<TaskMutationOutcome<Task>>;
   viewStyle?: "list" | "board" | "calendar";
 }
 
@@ -119,7 +124,7 @@ export function Project({
           totalForProgress={totalForProgress}
         />
         <TaskInput
-          onSubmit={onCreateTask}
+          onSubmit={(input, _submittedValue, mutation) => onCreateTask(input, mutation)}
           placeholder={`Add a task to ${project.name}...`}
           autoFocusTrigger={autoFocusTrigger}
         />
@@ -145,7 +150,7 @@ export function Project({
           totalForProgress={totalForProgress}
         />
         <TaskInput
-          onSubmit={onCreateTask}
+          onSubmit={(input, _submittedValue, mutation) => onCreateTask(input, mutation)}
           placeholder={`Add a task to ${project.name}...`}
           autoFocusTrigger={autoFocusTrigger}
         />
@@ -180,7 +185,7 @@ export function Project({
         totalForProgress={totalForProgress}
       />
       <TaskInput
-        onSubmit={onCreateTask}
+        onSubmit={(input, _submittedValue, mutation) => onCreateTask(input, mutation)}
         placeholder={`Add a task to ${project.name}...`}
         autoFocusTrigger={autoFocusTrigger}
       />

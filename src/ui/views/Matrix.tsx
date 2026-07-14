@@ -12,13 +12,14 @@ import {
 } from "@dnd-kit/core";
 import { GripVertical } from "lucide-react";
 import { toDateKey } from "../../utils/format-date.js";
-import type { Task } from "../../core/types.js";
+import type { Task, UpdateTaskInput } from "../../core/types.js";
+import type { TaskMutationOutcome } from "../task-mutations.js";
 
 interface MatrixProps {
   tasks: Task[];
-  onToggleTask: (id: string) => void;
+  onToggleTask: (id: string) => Promise<TaskMutationOutcome<Task>>;
   onSelectTask: (id: string) => void;
-  onUpdateTask: (id: string, updates: Record<string, unknown>) => void;
+  onUpdateTask: (id: string, updates: UpdateTaskInput) => Promise<TaskMutationOutcome<Task>>;
   selectedTaskId: string | null;
 }
 

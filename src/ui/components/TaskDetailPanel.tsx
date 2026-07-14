@@ -10,19 +10,26 @@ import { TaskCommentsActivity } from "./task-detail/TaskCommentsActivity.js";
 import { TaskDetailHeader } from "./task-detail/TaskDetailHeader.js";
 import { TaskDetailDescription } from "./task-detail/TaskDetailDescription.js";
 import { useFocusTrap } from "../hooks/useFocusTrap.js";
+import {
+  durablyAcknowledgedTaskMutation,
+  isTaskMutationApplied,
+  taskMutationErrorOutcome,
+  type TaskMutationOutcome,
+} from "../task-mutations.js";
+import { TaskMutationFeedback, taskMutationThrownMessage } from "./TaskMutationFeedback.js";
 
 interface TaskDetailPanelProps {
   task: Task;
   allTasks?: Task[];
-  onUpdate: (id: string, input: UpdateTaskInput) => void;
-  onDelete: (id: string) => void;
+  onUpdate: (id: string, input: UpdateTaskInput) => Promise<TaskMutationOutcome<Task>>;
+  onDelete: (id: string) => Promise<TaskMutationOutcome<void>>;
   onClose: () => void;
-  onIndent?: (id: string) => void;
-  onOutdent?: (id: string) => void;
+  onIndent?: (id: string) => Promise<TaskMutationOutcome<Task>>;
+  onOutdent?: (id: string) => Promise<TaskMutationOutcome<Task>>;
   onSelect?: (id: string) => void;
-  onAddSubtask?: (parentId: string, title: string) => void;
-  onToggleSubtask?: (id: string) => void;
-  onReorder?: (orderedIds: string[]) => void;
+  onAddSubtask?: (parentId: string, title: string) => Promise<TaskMutationOutcome<Task>>;
+  onToggleSubtask?: (id: string) => Promise<TaskMutationOutcome<Task>>;
+  onReorder?: (orderedIds: string[]) => Promise<TaskMutationOutcome<void>>;
   onNavigatePrev?: () => void;
   onNavigateNext?: () => void;
   onOpenFullPage?: (id: string) => void;
@@ -72,6 +79,10 @@ export function TaskDetailPanel({
 }: TaskDetailPanelProps) {
   const { settings } = useGeneralSettings();
   const [title, setTitle] = useState(task.title);
+  const [taskEditPending, setTaskEditPending] = useState(false);
+  const [taskEditError, setTaskEditError] = useState<string | null>(null);
+  const taskEditPendingRef = useRef(false);
+  const titleRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(dialogRef, true);
 
@@ -99,6 +110,7 @@ export function TaskDetailPanel({
     setEditingSubtaskId(null);
     setEditingSubtaskTitle("");
     setFocusedSubtaskIdx(-1);
+    setTaskEditError(null);
     newCommentRef.current = "";
     setNewComment("");
     setEditingCommentId(null);
@@ -130,17 +142,29 @@ export function TaskDetailPanel({
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [onClose]);
 
-  const handleTitleBlur = () => {
+  const handleTitleBlur = async () => {
     const trimmed = title.trim();
-    if (trimmed && trimmed !== task.title) {
-      onUpdate(task.id, { title: trimmed });
+    if (!trimmed || trimmed === task.title || taskEditPendingRef.current) return;
+    taskEditPendingRef.current = true;
+    setTaskEditPending(true);
+    setTaskEditError(null);
+    try {
+      const outcome = await onUpdate(task.id, { title: trimmed });
+      if (!isTaskMutationApplied(outcome)) {
+        setTaskEditError(outcome.message);
+        requestAnimationFrame(() => titleRef.current?.focus({ preventScroll: true }));
+      }
+    } catch (caught) {
+      setTaskEditError(taskMutationThrownMessage(caught, "The task title could not be saved."));
+      requestAnimationFrame(() => titleRef.current?.focus({ preventScroll: true }));
+    } finally {
+      taskEditPendingRef.current = false;
+      setTaskEditPending(false);
     }
   };
 
   const handleDescriptionChange = useCallback(
-    (description: string | null) => {
-      onUpdate(task.id, { description });
-    },
+    async (description: string | null) => onUpdate(task.id, { description }),
     [task.id, onUpdate],
   );
 
@@ -150,17 +174,39 @@ export function TaskDetailPanel({
     setEditingSubtaskTitle(child.title);
   }, []);
 
-  const handleSaveEdit = useCallback(() => {
-    if (editingSubtaskId) {
-      const trimmed = editingSubtaskTitle.trim();
-      const original = allTasks.find((t) => t.id === editingSubtaskId);
-      if (trimmed && original && trimmed !== original.title) {
-        onUpdate(editingSubtaskId, { title: trimmed });
-      }
+  const handleSaveEdit = useCallback(async (): Promise<TaskMutationOutcome<Task>> => {
+    const original = allTasks.find((candidate) => candidate.id === editingSubtaskId) ?? task;
+    if (!editingSubtaskId) return durablyAcknowledgedTaskMutation("tasks.update", original);
+    if (taskEditPendingRef.current) {
+      return taskMutationErrorOutcome<Task>("tasks.update", new Error("An edit is already saving"));
+    }
+    const trimmed = editingSubtaskTitle.trim();
+    if (!trimmed || trimmed === original.title) {
       setEditingSubtaskId(null);
       setEditingSubtaskTitle("");
+      return durablyAcknowledgedTaskMutation("tasks.update", original);
     }
-  }, [editingSubtaskId, editingSubtaskTitle, allTasks, onUpdate]);
+
+    taskEditPendingRef.current = true;
+    setTaskEditPending(true);
+    setTaskEditError(null);
+    try {
+      const outcome = await onUpdate(editingSubtaskId, { title: trimmed });
+      if (isTaskMutationApplied(outcome)) {
+        setEditingSubtaskId(null);
+        setEditingSubtaskTitle("");
+      } else {
+        setTaskEditError(outcome.message);
+      }
+      return outcome;
+    } catch (caught) {
+      setTaskEditError(taskMutationThrownMessage(caught, "The sub-task title could not be saved."));
+      return taskMutationErrorOutcome<Task>("tasks.update", caught);
+    } finally {
+      taskEditPendingRef.current = false;
+      setTaskEditPending(false);
+    }
+  }, [editingSubtaskId, editingSubtaskTitle, allTasks, onUpdate, task]);
 
   const handleCancelEdit = useCallback(() => {
     setEditingSubtaskId(null);
@@ -269,13 +315,18 @@ export function TaskDetailPanel({
           {/* Left column -- main content */}
           <div className="flex-1 overflow-auto p-3 md:p-6 space-y-4">
             <input
+              ref={titleRef}
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              onBlur={handleTitleBlur}
+              onBlur={() => void handleTitleBlur()}
+              disabled={taskEditPending}
+              aria-describedby={taskEditError ? `task-edit-error-${task.id}` : undefined}
               data-autofocus
               className="w-full text-xl font-semibold bg-transparent border-none focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface rounded-md text-on-surface"
             />
+
+            <TaskMutationFeedback message={taskEditError} id={`task-edit-error-${task.id}`} />
 
             {/* Description */}
             <TaskDetailDescription
@@ -294,6 +345,7 @@ export function TaskDetailPanel({
               onStartEdit={handleStartEdit}
               onSaveEdit={handleSaveEdit}
               onCancelEdit={handleCancelEdit}
+              editPending={taskEditPending}
               onToggle={onToggleSubtask}
               onSelect={onSelect}
               onAddSubtask={onAddSubtask}

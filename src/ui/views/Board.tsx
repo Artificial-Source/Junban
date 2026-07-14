@@ -14,13 +14,18 @@ import { Calendar, GripVertical } from "lucide-react";
 import type { Task, Project, Section } from "../../core/types.js";
 import { getPriority } from "../../core/priorities.js";
 import { hexToRgba } from "../../utils/color.js";
+import { isTaskMutationApplied, type TaskMutationOutcome } from "../task-mutations.js";
+import {
+  TaskMutationFeedback,
+  taskMutationThrownMessage,
+} from "../components/TaskMutationFeedback.js";
 
 interface BoardProps {
   project: Project;
   tasks: Task[];
   sections: Section[];
-  onMoveTask: (taskId: string, sectionId: string | null) => void;
-  onToggleTask: (id: string) => void;
+  onMoveTask: (taskId: string, sectionId: string | null) => Promise<TaskMutationOutcome<Task>>;
+  onToggleTask: (id: string) => Promise<TaskMutationOutcome<Task>>;
   onSelectTask: (id: string) => void;
   selectedTaskId: string | null;
 }
@@ -41,7 +46,7 @@ function DraggableCard({
   isSelected,
 }: {
   task: Task;
-  onToggle: (id: string) => void;
+  onToggle: (id: string) => Promise<TaskMutationOutcome<Task>>;
   onSelect: (id: string) => void;
   isSelected: boolean;
 }) {
@@ -154,7 +159,7 @@ function BoardColumn({
   columnId: string;
   title: string;
   tasks: Task[];
-  onToggle: (id: string) => void;
+  onToggle: (id: string) => Promise<TaskMutationOutcome<Task>>;
   onSelect: (id: string) => void;
   selectedTaskId: string | null;
 }) {
@@ -225,6 +230,8 @@ export function Board({
   selectedTaskId,
 }: BoardProps) {
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
+  const [movePending, setMovePending] = useState(false);
+  const [moveError, setMoveError] = useState<string | null>(null);
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }));
 
@@ -245,7 +252,7 @@ export function Board({
   }, []);
 
   const handleDragEnd = useCallback(
-    (event: DragEndEvent) => {
+    async (event: DragEndEvent) => {
       setActiveDragId(null);
       const { active, over } = event;
       if (!over) return;
@@ -262,7 +269,16 @@ export function Board({
 
       // Only call onMoveTask if the section actually changed
       if (task.sectionId !== newSectionId) {
-        onMoveTask(taskId, newSectionId);
+        setMovePending(true);
+        setMoveError(null);
+        try {
+          const outcome = await onMoveTask(taskId, newSectionId);
+          if (!isTaskMutationApplied(outcome)) setMoveError(outcome.message);
+        } catch (caught) {
+          setMoveError(taskMutationThrownMessage(caught, "The task could not be moved."));
+        } finally {
+          setMovePending(false);
+        }
       }
     },
     [tasks, onMoveTask],
@@ -276,11 +292,14 @@ export function Board({
 
   return (
     <DndContext
-      sensors={sensors}
+      sensors={movePending ? [] : sensors}
       onDragStart={handleDragStart}
-      onDragEnd={handleDragEnd}
+      onDragEnd={(event) => void handleDragEnd(event)}
       onDragCancel={handleDragCancel}
     >
+      <div>
+        <TaskMutationFeedback message={moveError} />
+      </div>
       <div className="flex flex-col md:flex-row gap-4 md:overflow-x-auto pb-4 -mx-2 px-2 md:snap-x md:snap-mandatory">
         {/* "No section" column */}
         <BoardColumn

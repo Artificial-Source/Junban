@@ -32,6 +32,8 @@ import {
 } from "./TaskListShared.js";
 import { TaskListBase, type TaskListBaseRenderContext } from "./TaskListBase.js";
 import type { Task } from "../../../core/types.js";
+import { isTaskMutationApplied, type TaskMutationOutcome } from "../../task-mutations.js";
+import { TaskMutationFeedback, taskMutationThrownMessage } from "../TaskMutationFeedback.js";
 
 const SortableTaskItem = React.memo(function SortableTaskItem({
   task,
@@ -51,7 +53,7 @@ const SortableTaskItem = React.memo(function SortableTaskItem({
   isBlocked,
 }: {
   task: Task;
-  onToggle: (id: string) => void;
+  onToggle: (id: string) => Promise<TaskMutationOutcome<Task>>;
   onSelect: (id: string) => void;
   isSelected: boolean;
   isMultiSelected: boolean;
@@ -65,7 +67,7 @@ const SortableTaskItem = React.memo(function SortableTaskItem({
   totalChildCount?: number;
   expanded?: boolean;
   onToggleExpand?: (id: string) => void;
-  onUpdateDueDate?: (taskId: string, dueDate: string | null) => void;
+  onUpdateDueDate?: (taskId: string, dueDate: string | null) => Promise<TaskMutationOutcome<Task>>;
   onContextMenu?: (
     taskId: string,
     position: { x: number; y: number },
@@ -121,19 +123,19 @@ function VirtualizedTaskRows({
   selectedTaskId: string | null;
   selectedTaskIds?: Set<string>;
   scrollContainerRef: React.RefObject<HTMLDivElement | null>;
-  onToggle: (id: string) => void;
+  onToggle: (id: string) => Promise<TaskMutationOutcome<Task>>;
   onSelect: (id: string) => void;
   onMultiSelect?: (
     id: string,
     event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
   ) => void;
-  onUpdateDueDate?: (taskId: string, dueDate: string | null) => void;
+  onUpdateDueDate?: (taskId: string, dueDate: string | null) => Promise<TaskMutationOutcome<Task>>;
   onContextMenu?: (
     taskId: string,
     position: { x: number; y: number },
     returnFocusTarget: HTMLElement,
   ) => void;
-  onAddSubtask?: (parentId: string, title: string) => void;
+  onAddSubtask?: (parentId: string, title: string) => Promise<TaskMutationOutcome<Task>>;
 }) {
   // eslint-disable-next-line react-hooks/incompatible-library -- TanStack Virtual exposes imperative methods by design.
   const virtualizer = useVirtualizer({
@@ -232,6 +234,9 @@ export function TaskListEnhanced(props: TaskListProps) {
   const reducedMotion = useReducedMotion();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+  const [reorderError, setReorderError] = useState<string | null>(null);
+  const [reorderPending, setReorderPending] = useState(false);
+  const reorderPendingRef = useRef(false);
 
   const handleToggleExpand = useCallback((id: string) => {
     setExpandedIds((prev) => {
@@ -252,8 +257,9 @@ export function TaskListEnhanced(props: TaskListProps) {
   }, []);
 
   const handleDragEnd = useCallback(
-    (event: DragEndEvent) => {
+    async (event: DragEndEvent) => {
       setActiveDragId(null);
+      if (reorderPendingRef.current) return;
       const { active, over } = event;
       if (!over || active.id === over.id || !onReorder) return;
 
@@ -264,7 +270,18 @@ export function TaskListEnhanced(props: TaskListProps) {
       const reordered = [...tasks];
       const [moved] = reordered.splice(oldIndex, 1);
       reordered.splice(newIndex, 0, moved);
-      onReorder(reordered.map((task) => task.id));
+      reorderPendingRef.current = true;
+      setReorderPending(true);
+      setReorderError(null);
+      try {
+        const outcome = await onReorder(reordered.map((task) => task.id));
+        if (!isTaskMutationApplied(outcome)) setReorderError(outcome.message);
+      } catch (caught) {
+        setReorderError(taskMutationThrownMessage(caught, "The task order could not be saved."));
+      } finally {
+        reorderPendingRef.current = false;
+        setReorderPending(false);
+      }
     },
     [onReorder, tasks],
   );
@@ -278,110 +295,113 @@ export function TaskListEnhanced(props: TaskListProps) {
     : null;
 
   return (
-    <TaskListBase
-      {...props}
-      expandedIds={expandedIds}
-      onToggleExpand={handleToggleExpand}
-      renderList={(context) => {
-        const taskIds = context.visibleTasks
-          .filter((entry) => !entry.showAddSubtask)
-          .map((entry) => entry.task.id);
-        const shouldVirtualize = context.visibleTasks.length > VIRTUALIZE_THRESHOLD;
+    <>
+      <TaskMutationFeedback message={reorderError} />
+      <TaskListBase
+        {...props}
+        expandedIds={expandedIds}
+        onToggleExpand={handleToggleExpand}
+        renderList={(context) => {
+          const taskIds = context.visibleTasks
+            .filter((entry) => !entry.showAddSubtask)
+            .map((entry) => entry.task.id);
+          const shouldVirtualize = context.visibleTasks.length > VIRTUALIZE_THRESHOLD;
 
-        return (
-          <DndContext
-            sensors={sensors}
-            collisionDetection={closestCenter}
-            onDragStart={handleDragStart}
-            onDragEnd={handleDragEnd}
-            onDragCancel={handleDragCancel}
-          >
-            <SortableContext items={taskIds} strategy={verticalListSortingStrategy}>
-              {shouldVirtualize ? (
-                <VirtualizedTaskRows
-                  {...context}
-                  selectedTaskId={props.selectedTaskId}
-                  selectedTaskIds={props.selectedTaskIds}
-                  scrollContainerRef={scrollContainerRef}
-                  onToggle={props.onToggle}
-                  onSelect={props.onSelect}
-                  onMultiSelect={props.onMultiSelect}
-                  onUpdateDueDate={props.onUpdateDueDate}
-                  onContextMenu={props.onContextMenu}
-                  onAddSubtask={props.onAddSubtask}
-                />
-              ) : (
-                <motion.ul
-                  aria-label="Tasks"
-                  className="space-y-0"
-                  variants={reducedMotion ? undefined : staggerContainer}
-                  initial={reducedMotion ? undefined : "initial"}
-                  animate="animate"
-                >
-                  <AnimatedPresence>
-                    {context.visibleTasks.map((entry) => {
-                      if (entry.showAddSubtask) {
-                        return (
-                          <li key={`add-subtask-${entry.task.id}`}>
-                            <InlineAddSubtask
-                              parentId={entry.task.id}
-                              depth={entry.depth}
-                              onAdd={props.onAddSubtask!}
-                            />
-                          </li>
-                        );
-                      }
-
-                      const { task, depth } = entry;
-                      const stats = context.childStatsMap.get(task.id);
-                      return (
-                        <motion.li
-                          key={task.id}
-                          variants={reducedMotion ? undefined : listItem}
-                          initial={reducedMotion ? undefined : "initial"}
-                          animate="animate"
-                          exit="exit"
-                          layout={!reducedMotion}
-                        >
-                          <SortableTaskItem
-                            task={task}
-                            onToggle={props.onToggle}
-                            onSelect={props.onSelect}
-                            isSelected={props.selectedTaskId === task.id}
-                            isMultiSelected={props.selectedTaskIds?.has(task.id) ?? false}
-                            showCheckbox={context.isMultiSelectActive}
-                            onMultiSelect={props.onMultiSelect}
-                            depth={depth}
-                            completedChildCount={stats?.completed ?? 0}
-                            totalChildCount={stats?.total ?? 0}
-                            expanded={context.expandedIds.has(task.id)}
-                            onToggleExpand={context.handleToggleExpand}
-                            onUpdateDueDate={props.onUpdateDueDate}
-                            onContextMenu={props.onContextMenu}
-                            isBlocked={context.blockedTaskIds?.has(task.id)}
-                          />
-                        </motion.li>
-                      );
-                    })}
-                  </AnimatedPresence>
-                </motion.ul>
-              )}
-            </SortableContext>
-            <DragOverlay>
-              {activeDragTask ? (
-                <div className="opacity-80 shadow-lg rounded-lg rotate-1 bg-surface border border-accent/30">
-                  <TaskItem
-                    task={activeDragTask}
-                    onToggle={() => {}}
-                    onSelect={() => {}}
-                    isSelected={false}
+          return (
+            <DndContext
+              sensors={reorderPending ? [] : sensors}
+              collisionDetection={closestCenter}
+              onDragStart={handleDragStart}
+              onDragEnd={(event) => void handleDragEnd(event)}
+              onDragCancel={handleDragCancel}
+            >
+              <SortableContext items={taskIds} strategy={verticalListSortingStrategy}>
+                {shouldVirtualize ? (
+                  <VirtualizedTaskRows
+                    {...context}
+                    selectedTaskId={props.selectedTaskId}
+                    selectedTaskIds={props.selectedTaskIds}
+                    scrollContainerRef={scrollContainerRef}
+                    onToggle={props.onToggle}
+                    onSelect={props.onSelect}
+                    onMultiSelect={props.onMultiSelect}
+                    onUpdateDueDate={props.onUpdateDueDate}
+                    onContextMenu={props.onContextMenu}
+                    onAddSubtask={props.onAddSubtask}
                   />
-                </div>
-              ) : null}
-            </DragOverlay>
-          </DndContext>
-        );
-      }}
-    />
+                ) : (
+                  <motion.ul
+                    aria-label="Tasks"
+                    className="space-y-0"
+                    variants={reducedMotion ? undefined : staggerContainer}
+                    initial={reducedMotion ? undefined : "initial"}
+                    animate="animate"
+                  >
+                    <AnimatedPresence>
+                      {context.visibleTasks.map((entry) => {
+                        if (entry.showAddSubtask) {
+                          return (
+                            <li key={`add-subtask-${entry.task.id}`}>
+                              <InlineAddSubtask
+                                parentId={entry.task.id}
+                                depth={entry.depth}
+                                onAdd={props.onAddSubtask!}
+                              />
+                            </li>
+                          );
+                        }
+
+                        const { task, depth } = entry;
+                        const stats = context.childStatsMap.get(task.id);
+                        return (
+                          <motion.li
+                            key={task.id}
+                            variants={reducedMotion ? undefined : listItem}
+                            initial={reducedMotion ? undefined : "initial"}
+                            animate="animate"
+                            exit="exit"
+                            layout={!reducedMotion}
+                          >
+                            <SortableTaskItem
+                              task={task}
+                              onToggle={props.onToggle}
+                              onSelect={props.onSelect}
+                              isSelected={props.selectedTaskId === task.id}
+                              isMultiSelected={props.selectedTaskIds?.has(task.id) ?? false}
+                              showCheckbox={context.isMultiSelectActive}
+                              onMultiSelect={props.onMultiSelect}
+                              depth={depth}
+                              completedChildCount={stats?.completed ?? 0}
+                              totalChildCount={stats?.total ?? 0}
+                              expanded={context.expandedIds.has(task.id)}
+                              onToggleExpand={context.handleToggleExpand}
+                              onUpdateDueDate={props.onUpdateDueDate}
+                              onContextMenu={props.onContextMenu}
+                              isBlocked={context.blockedTaskIds?.has(task.id)}
+                            />
+                          </motion.li>
+                        );
+                      })}
+                    </AnimatedPresence>
+                  </motion.ul>
+                )}
+              </SortableContext>
+              <DragOverlay>
+                {activeDragTask ? (
+                  <div className="opacity-80 shadow-lg rounded-lg rotate-1 bg-surface border border-accent/30">
+                    <TaskItem
+                      task={activeDragTask}
+                      onToggle={props.onToggle}
+                      onSelect={() => {}}
+                      isSelected={false}
+                    />
+                  </div>
+                ) : null}
+              </DragOverlay>
+            </DndContext>
+          );
+        }}
+      />
+    </>
   );
 }

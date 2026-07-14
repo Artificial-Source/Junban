@@ -17,10 +17,14 @@ import {
 import type { ApplicationMutationOptions } from "../../application/operations.js";
 import type { Task, CreateTaskInput, UpdateTaskInput } from "../../core/types.js";
 import {
+  durablyAcknowledgedTaskMutation,
   isTaskMutationApplied,
   requireTaskMutationApplied,
+  taskMutationErrorOutcome,
+  type TaskMutationOperation,
   type TaskMutationOutcome,
 } from "../task-mutations.js";
+import { recordError } from "../errors/error-log.js";
 
 interface ParsedCreateTask {
   title: string;
@@ -43,6 +47,27 @@ interface RetainedCreateInput {
 }
 
 const RETAINED_CREATE_INPUT_LIMIT = 512;
+
+async function performOutcomeAction<T>(
+  operation: TaskMutationOperation,
+  perform: (capture: (outcome: TaskMutationOutcome<T>) => void) => Promise<void>,
+): Promise<TaskMutationOutcome<T>> {
+  let captured: TaskMutationOutcome<T> | undefined;
+  try {
+    await perform((outcome) => {
+      captured = outcome;
+    });
+  } catch (error) {
+    if (captured) return captured;
+    recordError(operation, error);
+    return taskMutationErrorOutcome<T>(operation, error);
+  }
+
+  return (
+    captured ??
+    taskMutationErrorOutcome<T>(operation, new Error("The task mutation returned no outcome"))
+  );
+}
 
 function parsedCreateFingerprint(parsed: ParsedCreateTask): string {
   return JSON.stringify([
@@ -186,7 +211,6 @@ export function useTaskHandlers(
         const outcome = mutation
           ? await createTask(retained.input, mutation)
           : await createTask(retained.input);
-        if (!mutation) requireTaskMutationApplied(outcome);
         if (isTaskMutationApplied(outcome)) playSound("create");
         return outcome;
       } finally {
@@ -196,24 +220,44 @@ export function useTaskHandlers(
     [createTask, playSound, projects, selectedProjectId],
   );
 
-  const handleToggleTask = async (id: string) => {
+  const handleToggleTask = async (id: string): Promise<TaskMutationOutcome<Task>> => {
     const task = taskMap.get(id);
-    if (!task) return;
-    if (task.status === "completed") {
-      // Uncomplete: wrap in update action so it's undoable
-      await undoManager.perform(
-        createUpdateAction(
-          actionApi,
-          id,
-          { status: "completed", completedAt: task.completedAt },
-          { status: "pending", completedAt: null },
-        ),
-      );
-    } else {
-      // Complete: wrap in complete action
-      await undoManager.perform(createCompleteAction(actionApi, task as Task));
-      playSound("complete");
+    if (!task) {
+      return taskMutationErrorOutcome<Task>("tasks.update", new Error("Task not found"));
     }
+
+    const operation = task.status === "completed" ? "tasks.update" : "tasks.complete";
+    const outcome = await performOutcomeAction<Task>(operation, async (capture) => {
+      const scopedActionApi = {
+        ...actionApi,
+        updateTask: async (taskId: string, input: UpdateTaskInput) => {
+          const result = await updateTask(taskId, input);
+          capture(result);
+          requireTaskMutationApplied(result);
+        },
+        completeTask: async (taskId: string) => {
+          const result = await completeTask(taskId);
+          capture(result);
+          requireTaskMutationApplied(result);
+        },
+      };
+
+      if (task.status === "completed") {
+        await undoManager.perform(
+          createUpdateAction(
+            scopedActionApi,
+            id,
+            { status: "completed", completedAt: task.completedAt },
+            { status: "pending", completedAt: null },
+          ),
+        );
+      } else {
+        await undoManager.perform(createCompleteAction(scopedActionApi, task as Task));
+      }
+    });
+
+    if (task.status !== "completed" && isTaskMutationApplied(outcome)) playSound("complete");
+    return outcome;
   };
 
   const handleSelectTask = (id: string) => {
@@ -224,14 +268,14 @@ export function useTaskHandlers(
     setSelectedTaskId(null);
   };
 
-  const handleUpdateTask = async (id: string, input: Parameters<typeof updateTask>[1]) => {
+  const handleUpdateTask = async (
+    id: string,
+    input: Parameters<typeof updateTask>[1],
+  ): Promise<TaskMutationOutcome<Task>> => {
     const task = taskMap.get(id);
-    if (!task) {
-      // Fallback: no snapshot available, just update without undo
-      requireTaskMutationApplied(await updateTask(id, input));
-      return;
-    }
-    // Snapshot old fields for the keys being changed
+    if (!task) return updateTask(id, input);
+
+    // Snapshot old fields for the keys being changed.
     const oldFields: Record<string, unknown> = {};
     for (const key of Object.keys(input)) {
       if (key === "tags") {
@@ -240,70 +284,136 @@ export function useTaskHandlers(
         oldFields[key] = task[key as keyof Task];
       }
     }
-    await undoManager.perform(
-      createUpdateAction(actionApi, id, oldFields as UpdateTaskInput, input),
-    );
+
+    return performOutcomeAction<Task>("tasks.update", async (capture) => {
+      const scopedActionApi = {
+        ...actionApi,
+        updateTask: async (taskId: string, changes: UpdateTaskInput) => {
+          const result = await updateTask(taskId, changes);
+          capture(result);
+          requireTaskMutationApplied(result);
+        },
+      };
+      await undoManager.perform(
+        createUpdateAction(scopedActionApi, id, oldFields as UpdateTaskInput, input),
+      );
+    });
   };
 
-  const handleDeleteTask = async (id: string) => {
+  const handleDeleteTask = async (id: string): Promise<TaskMutationOutcome<void>> => {
     const task = taskMap.get(id);
-    if (task) {
-      await undoManager.perform(createDeleteAction(actionApi, task as Task));
-    } else {
-      requireTaskMutationApplied(await deleteTask(id));
+    const outcome = task
+      ? await performOutcomeAction<void>("tasks.delete", async (capture) => {
+          const scopedActionApi = {
+            ...actionApi,
+            deleteTask: async (taskId: string) => {
+              const result = await deleteTask(taskId);
+              capture(result);
+              requireTaskMutationApplied(result);
+            },
+          };
+          await undoManager.perform(createDeleteAction(scopedActionApi, task as Task));
+        })
+      : await deleteTask(id);
+
+    if (isTaskMutationApplied(outcome)) {
+      playSound("delete");
+      setSelectedTaskId(null);
     }
-    playSound("delete");
-    setSelectedTaskId(null);
+    return outcome;
   };
 
   const handleUpdateDueDate = useCallback(
-    async (taskId: string, dueDate: string | null) => {
+    async (taskId: string, dueDate: string | null): Promise<TaskMutationOutcome<Task>> => {
       const task = taskMap.get(taskId);
       const newFields: UpdateTaskInput = dueDate
         ? { dueDate: new Date(dueDate).toISOString(), dueTime: false }
         : { dueDate: null, dueTime: false };
 
-      if (task) {
-        const oldFields: UpdateTaskInput = {
-          dueDate: task.dueDate,
-          dueTime: task.dueTime,
+      if (!task) return updateTask(taskId, newFields);
+
+      const oldFields: UpdateTaskInput = {
+        dueDate: task.dueDate,
+        dueTime: task.dueTime,
+      };
+      return performOutcomeAction<Task>("tasks.update", async (capture) => {
+        const scopedActionApi = {
+          ...actionApi,
+          updateTask: async (id: string, changes: UpdateTaskInput) => {
+            const result = await updateTask(id, changes);
+            capture(result);
+            requireTaskMutationApplied(result);
+          },
         };
-        await undoManager.perform(createUpdateAction(actionApi, taskId, oldFields, newFields));
-      } else {
-        requireTaskMutationApplied(await updateTask(taskId, newFields));
-      }
+        await undoManager.perform(
+          createUpdateAction(scopedActionApi, taskId, oldFields, newFields),
+        );
+      });
     },
     [updateTask, undoManager, actionApi, taskMap],
   );
 
   const handleAddSubtask = useCallback(
-    async (parentId: string, title: string) => {
-      requireTaskMutationApplied(
-        await createTask({
-          title,
-          priority: null,
-          dueDate: null,
-          dueTime: false,
-          tags: [],
-          projectId: selectedProjectId,
-          parentId,
-        }),
-      );
-    },
+    async (parentId: string, title: string): Promise<TaskMutationOutcome<Task>> =>
+      createTask({
+        title,
+        priority: null,
+        dueDate: null,
+        dueTime: false,
+        tags: [],
+        projectId: selectedProjectId,
+        parentId,
+      }),
     [createTask, selectedProjectId],
   );
 
-  const handleIndent = useCallback(async (id: string) => {
-    await indentTask(id);
-  }, []);
+  const handleIndent = useCallback(
+    async (id: string): Promise<TaskMutationOutcome<Task>> => {
+      try {
+        const task = await indentTask(id);
+        await refreshTasks();
+        return durablyAcknowledgedTaskMutation("tasks.indent", task);
+      } catch (error) {
+        recordError("tasks.indent", error);
+        const outcome = taskMutationErrorOutcome<Task>("tasks.indent", error);
+        await refreshTasks();
+        return outcome;
+      }
+    },
+    [refreshTasks],
+  );
 
-  const handleOutdent = useCallback(async (id: string) => {
-    await outdentTask(id);
-  }, []);
+  const handleOutdent = useCallback(
+    async (id: string): Promise<TaskMutationOutcome<Task>> => {
+      try {
+        const task = await outdentTask(id);
+        await refreshTasks();
+        return durablyAcknowledgedTaskMutation("tasks.outdent", task);
+      } catch (error) {
+        recordError("tasks.outdent", error);
+        const outcome = taskMutationErrorOutcome<Task>("tasks.outdent", error);
+        await refreshTasks();
+        return outcome;
+      }
+    },
+    [refreshTasks],
+  );
 
-  const handleReorder = useCallback(async (orderedIds: string[]) => {
-    await reorderTasks(orderedIds);
-  }, []);
+  const handleReorder = useCallback(
+    async (orderedIds: string[]): Promise<TaskMutationOutcome<void>> => {
+      try {
+        await reorderTasks(orderedIds);
+        await refreshTasks();
+        return durablyAcknowledgedTaskMutation("tasks.reorder", undefined);
+      } catch (error) {
+        recordError("tasks.reorder", error);
+        const outcome = taskMutationErrorOutcome<void>("tasks.reorder", error);
+        await refreshTasks();
+        return outcome;
+      }
+    },
+    [refreshTasks],
+  );
 
   const selectedTask = selectedTaskId ? (taskMap.get(selectedTaskId) ?? null) : null;
 

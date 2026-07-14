@@ -20,6 +20,8 @@ import type {
 import type { View } from "../hooks/useRouting.js";
 import type { ViewInfo, PanelInfo } from "../api/plugins.js";
 import type { ParsedTaskInput } from "./ViewRenderer.js";
+import type { ApplicationMutationOptions } from "../../application/operations.js";
+import type { TaskMutationOutcome } from "../task-mutations.js";
 import type { SettingsTab } from "../views/settings/types.js";
 
 const TaskDetailPanel = lazy(() =>
@@ -76,10 +78,10 @@ interface AppLayoutProps {
 
   // Multi-select & Bulk
   multiSelectedIds: Set<string>;
-  handleBulkComplete: () => void;
-  handleBulkDelete: () => void;
-  handleBulkMoveToProject: (projectId: string | null) => void;
-  handleBulkAddTag: (tag: string) => void;
+  handleBulkComplete: () => Promise<TaskMutationOutcome<Task[]>>;
+  handleBulkDelete: () => Promise<TaskMutationOutcome<void>>;
+  handleBulkMoveToProject: (projectId: string | null) => Promise<TaskMutationOutcome<Task[]>>;
+  handleBulkAddTag: (tag: string) => Promise<TaskMutationOutcome<Task[]>>;
   clearSelection: () => void;
 
   // Task detail
@@ -97,18 +99,21 @@ interface AppLayoutProps {
   handleOpenSettings: () => void;
   handleAddTask: () => void;
   handleOpenVoice: () => void;
-  handleCreateTask: (data: ParsedTaskInput) => void;
-  handleToggleTask: (id: string) => void;
+  handleCreateTask: (
+    data: ParsedTaskInput,
+    mutation?: ApplicationMutationOptions,
+  ) => Promise<TaskMutationOutcome<Task>>;
+  handleToggleTask: (id: string) => Promise<TaskMutationOutcome<Task>>;
   handleSelectTask: (id: string) => void;
-  handleUpdateTask: (id: string, data: UpdateTaskInput) => void;
-  handleDeleteTask: (id: string) => void;
+  handleUpdateTask: (id: string, data: UpdateTaskInput) => Promise<TaskMutationOutcome<Task>>;
+  handleDeleteTask: (id: string) => Promise<TaskMutationOutcome<void>>;
   handleMultiSelect: (
     id: string,
     event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
   ) => void;
-  handleReorder: (orderedIds: string[]) => void;
-  handleAddSubtask: (parentId: string, title: string) => void;
-  handleUpdateDueDate: (id: string, date: string | null) => void;
+  handleReorder: (orderedIds: string[]) => Promise<TaskMutationOutcome<void>>;
+  handleAddSubtask: (parentId: string, title: string) => Promise<TaskMutationOutcome<Task>>;
+  handleUpdateDueDate: (id: string, date: string | null) => Promise<TaskMutationOutcome<Task>>;
   handleContextMenu: (
     taskId: string,
     position: { x: number; y: number },
@@ -117,10 +122,10 @@ interface AppLayoutProps {
   handleCreateSection: (name: string) => void;
   handleUpdateSection: (id: string, data: { name?: string; isCollapsed?: boolean }) => void;
   handleDeleteSection: (id: string) => void;
-  handleMoveTask: (taskId: string, sectionId: string | null) => void;
+  handleMoveTask: (taskId: string, sectionId: string | null) => Promise<TaskMutationOutcome<Task>>;
   handleCloseDetail: () => void;
-  handleIndent: (taskId: string) => void;
-  handleOutdent: (taskId: string) => void;
+  handleIndent: (taskId: string) => Promise<TaskMutationOutcome<Task>>;
+  handleOutdent: (taskId: string) => Promise<TaskMutationOutcome<Task>>;
   handleAddComment: (taskId: string, content: string) => Promise<void>;
   handleUpdateComment: (commentId: string, content: string) => Promise<void>;
   handleDeleteComment: (commentId: string) => Promise<void>;

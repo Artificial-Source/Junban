@@ -88,6 +88,7 @@ describe("TaskInput", () => {
     expect(onSubmit).toHaveBeenCalledWith(
       expect.objectContaining({ title: "buy milk", dueDate: null }),
       "buy milk",
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
     );
   });
 
@@ -189,8 +190,76 @@ describe("TaskInput", () => {
     expect(onSubmit).toHaveBeenCalledWith(
       expect.objectContaining({ title: "controlled draft" }),
       "controlled draft",
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
     );
     expect(input).toHaveValue("controlled draft");
+  });
+
+  it("retains a rejected create draft, restores focus, and retries with the same identity", async () => {
+    const onSubmit = vi
+      .fn()
+      .mockResolvedValueOnce({
+        state: "failed",
+        operation: "tasks.create",
+        committed: undefined,
+        message: "Create status is unknown",
+        retryable: true,
+      })
+      .mockResolvedValueOnce({
+        state: "durably-acknowledged",
+        operation: "tasks.create",
+        committed: true,
+        durablyAcknowledged: true,
+        value: {},
+      });
+    // Preserve the production callback arity so TaskInput supplies its retained identity.
+    const create = (input: any, submittedValue: string, mutation: any) =>
+      onSubmit(input, submittedValue, mutation);
+    render(<TaskInput onSubmit={create} />);
+
+    const input = screen.getByPlaceholderText(/add a task/i) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "keep this task" } });
+    fireEvent.submit(input.closest("form")!);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Create status is unknown");
+    expect(input).toHaveValue("keep this task");
+    await waitFor(() => expect(input).toHaveFocus());
+    const firstKey = onSubmit.mock.calls[0][2].idempotencyKey;
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry add" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2));
+    expect(onSubmit.mock.calls[1][2].idempotencyKey).toBe(firstKey);
+    await waitFor(() => expect(input).toHaveValue(""));
+  });
+
+  it("suppresses duplicate create activation and treats persistence-pending as applied", async () => {
+    let resolveCreate!: (value: any) => void;
+    const onSubmit = vi.fn(
+      (_input: any, _submittedValue: string, _mutation: any) =>
+        new Promise((resolve) => {
+          resolveCreate = resolve;
+        }),
+    );
+    render(<TaskInput onSubmit={onSubmit} />);
+
+    const input = screen.getByPlaceholderText(/add a task/i) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "one create" } });
+    fireEvent.submit(input.closest("form")!);
+    fireEvent.submit(input.closest("form")!);
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+
+    await act(async () =>
+      resolveCreate({
+        state: "committed-persistence-pending",
+        operation: "tasks.create",
+        committed: true,
+        durablyAcknowledged: false,
+        message: "Persistence recovery is pending",
+        retryable: true,
+      }),
+    );
+    await waitFor(() => expect(input).toHaveValue(""));
+    expect(screen.queryByRole("button", { name: "Retry add" })).not.toBeInTheDocument();
   });
 
   it("renders custom placeholder", () => {

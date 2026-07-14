@@ -4,13 +4,14 @@ import { toDateKey, formatTaskTime } from "../../../utils/format-date.js";
 import { useGeneralSettings } from "../../context/SettingsContext.js";
 import { EmptyState } from "../../components/EmptyState.js";
 import type { Task, Project } from "../../../core/types.js";
+import type { TaskMutationOutcome } from "../../task-mutations.js";
 
 interface CalendarDayViewProps {
   selectedDate: Date;
   tasks: Task[];
   projects: Project[];
   onSelectTask: (id: string) => void;
-  onToggleTask: (id: string) => void;
+  onToggleTask: (id: string) => Promise<TaskMutationOutcome<Task>>;
 }
 
 const PRIORITY_COLORS: Record<number, string> = {

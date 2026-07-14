@@ -1,4 +1,5 @@
 import type { Task } from "../../../core/types.js";
+import type { TaskMutationOutcome } from "../../task-mutations.js";
 
 export const VIRTUALIZE_THRESHOLD = 50;
 export const ESTIMATED_ROW_HEIGHT = 48;
@@ -18,7 +19,7 @@ export interface FlatEntry {
 
 export interface TaskListProps {
   tasks: Task[];
-  onToggle: (id: string) => void;
+  onToggle: (id: string) => Promise<TaskMutationOutcome<Task>>;
   onSelect: (id: string) => void;
   selectedTaskId: string | null;
   emptyMessage?: string;
@@ -27,9 +28,9 @@ export interface TaskListProps {
     id: string,
     event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
   ) => void;
-  onReorder?: (orderedIds: string[]) => void;
-  onAddSubtask?: (parentId: string, title: string) => void;
-  onUpdateDueDate?: (taskId: string, dueDate: string | null) => void;
+  onReorder?: (orderedIds: string[]) => Promise<TaskMutationOutcome<void>>;
+  onAddSubtask?: (parentId: string, title: string) => Promise<TaskMutationOutcome<Task>>;
+  onUpdateDueDate?: (taskId: string, dueDate: string | null) => Promise<TaskMutationOutcome<Task>>;
   onContextMenu?: (
     taskId: string,
     position: { x: number; y: number },

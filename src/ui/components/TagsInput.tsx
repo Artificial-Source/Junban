@@ -1,10 +1,18 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { X } from "lucide-react";
 import { hexToRgba } from "../../utils/color.js";
+import {
+  isTaskMutationApplied,
+  isTaskMutationOutcome,
+  type TaskMutationOutcome,
+} from "../task-mutations.js";
+import { TaskMutationFeedback, taskMutationThrownMessage } from "./TaskMutationFeedback.js";
 
 interface TagsInputProps {
   value: string[];
-  onChange: (tags: string[]) => void;
+  onChange: (
+    tags: string[],
+  ) => void | TaskMutationOutcome<unknown> | Promise<void | TaskMutationOutcome<unknown>>;
   suggestions?: string[];
   placeholder?: string;
   tagColors?: Record<string, string>;
@@ -20,8 +28,15 @@ export function TagsInput({
   const [inputValue, setInputValue] = useState("");
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [highlightIndex, setHighlightIndex] = useState(-1);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const pendingRef = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!pending && error) inputRef.current?.focus({ preventScroll: true });
+  }, [error, pending]);
 
   const filtered = inputValue.trim()
     ? suggestions.filter(
@@ -40,24 +55,52 @@ export function TagsInput({
     return () => document.removeEventListener("mousedown", handler);
   }, []);
 
+  const commit = useCallback(
+    async (nextTags: string[], failureDraft?: string) => {
+      if (pendingRef.current) return;
+      pendingRef.current = true;
+      setPending(true);
+      setError(null);
+      if (failureDraft !== undefined) setInputValue(failureDraft);
+      try {
+        const outcome = await onChange(nextTags);
+        if (isTaskMutationOutcome(outcome) && !isTaskMutationApplied(outcome)) {
+          setError(outcome.message);
+          requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+          return;
+        }
+        if (failureDraft !== undefined) setInputValue("");
+        setHighlightIndex(-1);
+        inputRef.current?.focus();
+      } catch (caught) {
+        setError(taskMutationThrownMessage(caught, "The labels could not be updated."));
+        requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+      } finally {
+        pendingRef.current = false;
+        setPending(false);
+      }
+    },
+    [onChange],
+  );
+
   const addTag = useCallback(
     (tag: string) => {
       const trimmed = tag.trim().toLowerCase();
-      if (trimmed && !value.includes(trimmed)) {
-        onChange([...value, trimmed]);
+      if (!trimmed || value.includes(trimmed)) {
+        setInputValue("");
+        setHighlightIndex(-1);
+        return;
       }
-      setInputValue("");
-      setHighlightIndex(-1);
-      inputRef.current?.focus();
+      void commit([...value, trimmed], tag);
     },
-    [value, onChange],
+    [value, commit],
   );
 
   const removeTag = useCallback(
     (tag: string) => {
-      onChange(value.filter((t) => t !== tag));
+      void commit(value.filter((candidate) => candidate !== tag));
     },
-    [value, onChange],
+    [value, commit],
   );
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -83,7 +126,7 @@ export function TagsInput({
   };
 
   return (
-    <div ref={containerRef} className="relative">
+    <div ref={containerRef} className="relative" aria-busy={pending || undefined}>
       <div className="flex flex-wrap gap-1.5 items-center p-1.5 bg-surface-secondary border border-border rounded-md min-h-[34px]">
         {value.map((tag) => {
           const color = tagColors[tag];
@@ -98,6 +141,7 @@ export function TagsInput({
               {tag}
               <button
                 onClick={() => removeTag(tag)}
+                disabled={pending}
                 className="opacity-60 hover:opacity-100 transition-opacity"
                 aria-label={`Remove tag ${tag}`}
               >
@@ -110,6 +154,7 @@ export function TagsInput({
           ref={inputRef}
           type="text"
           value={inputValue}
+          disabled={pending}
           onChange={(e) => {
             setInputValue(e.target.value);
             setShowSuggestions(true);
@@ -122,6 +167,8 @@ export function TagsInput({
         />
       </div>
 
+      <TaskMutationFeedback message={error} />
+
       {/* Suggestions dropdown */}
       {showSuggestions && filtered.length > 0 && (
         <div className="absolute z-50 mt-1 w-full bg-surface border border-border rounded-md shadow-lg max-h-32 overflow-auto">
@@ -129,6 +176,7 @@ export function TagsInput({
             <button
               key={suggestion}
               onClick={() => addTag(suggestion)}
+              disabled={pending}
               className={`w-full text-left px-3 py-1.5 text-sm transition-colors ${
                 i === highlightIndex
                   ? "bg-accent/10 text-accent"

@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import type { ContextMenuItem } from "../components/ContextMenu.js";
 import type { Task, UpdateTaskInput, Project as ProjectType } from "../../core/types.js";
+import type { TaskMutationOutcome } from "../task-mutations.js";
 
 /** Build an ISO reminder string N minutes from now. Called at click time, not render time. */
 function reminderFromNow(minutes: number): string {
@@ -41,10 +42,10 @@ export function useTaskContextMenu({
   projects: ProjectType[];
   availableTags: string[];
   handleSelectTask: (id: string) => void;
-  handleToggleTask: (id: string) => void;
-  handleUpdateTask: (id: string, data: UpdateTaskInput) => void;
-  handleDeleteTask: (id: string) => void;
-  handleDuplicateTask: (id: string) => void;
+  handleToggleTask: (id: string) => Promise<TaskMutationOutcome<Task>>;
+  handleUpdateTask: (id: string, data: UpdateTaskInput) => Promise<TaskMutationOutcome<Task>>;
+  handleDeleteTask: (id: string) => Promise<TaskMutationOutcome<void>>;
+  handleDuplicateTask: (id: string) => Promise<TaskMutationOutcome<Task>>;
   handleCopyTaskLink: (id: string) => void;
   handleNavigate: (view: string, id?: string) => void;
 }) {
@@ -251,7 +252,7 @@ export function useTaskContextMenu({
                 const newTags = hasTag
                   ? taskTagNames.filter((t: string) => t !== tag)
                   : [...taskTagNames, tag];
-                handleUpdateTask(task.id, { tags: newTags });
+                return handleUpdateTask(task.id, { tags: newTags });
               },
             };
           })

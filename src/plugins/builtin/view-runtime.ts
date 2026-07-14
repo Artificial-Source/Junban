@@ -40,17 +40,13 @@ export function useBuiltinTaskViewActions(projects: Project[]) {
   const { handleToggleTask, handleUpdateTask, handleReorder, handleAddSubtask, handleUpdateDueDate } =
     useTaskHandlers(null, projects);
 
-  const restoreTask = async (id: string): Promise<void> => {
-    await handleUpdateTask(id, { status: "pending", completedAt: null });
-  };
+  const restoreTask = async (id: string) =>
+    handleUpdateTask(id, { status: "pending", completedAt: null });
 
-  const activateSomedayTask = async (id: string): Promise<void> => {
-    await handleUpdateTask(id, { isSomeday: false });
-  };
+  const activateSomedayTask = async (id: string) => handleUpdateTask(id, { isSomeday: false });
 
-  const updateTask = async (id: string, changes: UpdateTaskInput): Promise<void> => {
-    await handleUpdateTask(id, changes);
-  };
+  const updateTask = async (id: string, changes: UpdateTaskInput) =>
+    handleUpdateTask(id, changes);
 
   return {
     tasks: state.tasks,

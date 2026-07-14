@@ -1,13 +1,15 @@
-import { useState, useMemo, useCallback } from "react";
+import { useState, useMemo, useCallback, useRef } from "react";
 import { Trophy, ArrowRight, CalendarCheck, PartyPopper } from "lucide-react";
 import { toDateKey } from "../../utils/format-date.js";
-import type { Task } from "../../core/types.js";
+import type { Task, UpdateTaskInput } from "../../core/types.js";
+import { isTaskMutationApplied, type TaskMutationOutcome } from "../task-mutations.js";
+import { TaskMutationFeedback, taskMutationThrownMessage } from "./TaskMutationFeedback.js";
 
 interface DailyReviewModalProps {
   open: boolean;
   onComplete: () => void;
   tasks: Task[];
-  onUpdateTask: (id: string, updates: Record<string, unknown>) => void;
+  onUpdateTask: (id: string, updates: UpdateTaskInput) => Promise<TaskMutationOutcome<Task>>;
 }
 
 const STEPS = [
@@ -27,6 +29,9 @@ function formatDuration(minutes: number): string {
 
 export function DailyReviewModal({ open, onComplete, tasks, onUpdateTask }: DailyReviewModalProps) {
   const [step, setStep] = useState(0);
+  const [pending, setPending] = useState(false);
+  const pendingRef = useRef(false);
+  const [error, setError] = useState<string | null>(null);
 
   const today = toDateKey(new Date());
 
@@ -66,18 +71,33 @@ export function DailyReviewModal({ open, onComplete, tasks, onUpdateTask }: Dail
   const completionRate =
     todayTotal > 0 ? Math.round((completedToday.length / todayTotal) * 100) : 0;
 
-  const handleMoveToTomorrow = useCallback(
-    (id: string) => {
-      onUpdateTask(id, { dueDate: tomorrow });
+  const updateCarryOver = useCallback(
+    async (id: string, updates: UpdateTaskInput) => {
+      if (pendingRef.current) return;
+      pendingRef.current = true;
+      setPending(true);
+      setError(null);
+      try {
+        const outcome = await onUpdateTask(id, updates);
+        if (!isTaskMutationApplied(outcome)) setError(outcome.message);
+      } catch (caught) {
+        setError(taskMutationThrownMessage(caught, "The carry-over task could not be updated."));
+      } finally {
+        pendingRef.current = false;
+        setPending(false);
+      }
     },
-    [onUpdateTask, tomorrow],
+    [onUpdateTask],
+  );
+
+  const handleMoveToTomorrow = useCallback(
+    (id: string) => void updateCarryOver(id, { dueDate: tomorrow }),
+    [updateCarryOver, tomorrow],
   );
 
   const handleMoveToSomeday = useCallback(
-    (id: string) => {
-      onUpdateTask(id, { isSomeday: true, dueDate: null });
-    },
-    [onUpdateTask],
+    (id: string) => void updateCarryOver(id, { isSomeday: true, dueDate: null }),
+    [updateCarryOver],
   );
 
   if (!open) return null;
@@ -141,12 +161,14 @@ export function DailyReviewModal({ open, onComplete, tasks, onUpdateTask }: Dail
                   <div className="flex items-center gap-1.5 flex-shrink-0">
                     <button
                       onClick={() => handleMoveToTomorrow(task.id)}
+                      disabled={pending}
                       className="px-2 py-1 text-xs font-medium rounded bg-accent/10 text-accent hover:bg-accent/20 transition-colors"
                     >
                       Move to Tomorrow
                     </button>
                     <button
                       onClick={() => handleMoveToSomeday(task.id)}
+                      disabled={pending}
                       className="px-2 py-1 text-xs rounded text-on-surface-muted hover:bg-surface-tertiary transition-colors"
                     >
                       Someday
@@ -243,11 +265,14 @@ export function DailyReviewModal({ open, onComplete, tasks, onUpdateTask }: Dail
         {/* Step content */}
         {renderStepContent()}
 
+        <TaskMutationFeedback message={error} className="mt-4 text-sm text-error" />
+
         {/* Actions */}
         <div className="flex justify-between mt-6">
           {step > 0 ? (
             <button
               onClick={() => setStep((s) => s - 1)}
+              disabled={pending}
               className="px-4 py-2 text-sm text-on-surface-muted hover:text-on-surface transition-colors"
             >
               Back
@@ -255,6 +280,7 @@ export function DailyReviewModal({ open, onComplete, tasks, onUpdateTask }: Dail
           ) : (
             <button
               onClick={onComplete}
+              disabled={pending}
               className="px-4 py-2 text-sm text-on-surface-muted hover:text-on-surface transition-colors"
             >
               Skip
@@ -262,6 +288,7 @@ export function DailyReviewModal({ open, onComplete, tasks, onUpdateTask }: Dail
           )}
           <button
             onClick={isLast ? onComplete : () => setStep((s) => s + 1)}
+            disabled={pending}
             className="px-5 py-2 text-sm font-medium bg-accent text-white rounded-lg hover:bg-accent/90 transition-colors"
           >
             {isLast ? "End My Day" : "Next"}

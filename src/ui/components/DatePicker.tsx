@@ -4,6 +4,12 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useClickOutside } from "../hooks/useClickOutside.js";
 import { useFocusTrap } from "../hooks/useFocusTrap.js";
 import {
+  isTaskMutationApplied,
+  isTaskMutationOutcome,
+  type TaskMutationOutcome,
+} from "../task-mutations.js";
+import { TaskMutationFeedback, taskMutationThrownMessage } from "./TaskMutationFeedback.js";
+import {
   defaultReminderIso,
   formatUtcOffset,
   instantToLocalWallTime,
@@ -25,7 +31,10 @@ export interface DatePickerChangeMetadata {
 
 interface DatePickerProps {
   value: string | null;
-  onChange: (date: string | null, metadata: DatePickerChangeMetadata) => void;
+  onChange: (
+    date: string | null,
+    metadata: DatePickerChangeMetadata,
+  ) => void | TaskMutationOutcome<unknown> | Promise<void | TaskMutationOutcome<unknown>>;
   showTime?: boolean;
   onClose: () => void;
   /** Initial absolute instant used only for a new date/time draft (`value` remains authoritative). */
@@ -178,6 +187,9 @@ export function DatePicker({
   const [disambiguation, setDisambiguation] = useState<"earlier" | "later">(
     initialState.dateTime?.disambiguation ?? "earlier",
   );
+  const [mutationPending, setMutationPending] = useState(false);
+  const [mutationError, setMutationError] = useState<string | null>(null);
+  const mutationPendingRef = useRef(false);
   const ref = useRef<HTMLDivElement>(null);
   const usePortal = fixedPosition != null || triggerRef != null;
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
@@ -187,6 +199,7 @@ export function DatePicker({
   const timeInputId = useId();
   const timezoneId = useId();
   const errorId = useId();
+  const mutationErrorId = useId();
 
   const selectedDateStr = showTime ? draftDate : value ? value.split("T")[0] : null;
 
@@ -264,22 +277,66 @@ export function DatePicker({
     setDisambiguation("earlier");
   }, []);
 
+  const commitChange = useCallback(
+    (date: string | null, metadata: DatePickerChangeMetadata, activatedControl?: HTMLElement) => {
+      if (mutationPendingRef.current) return;
+      const focusTarget =
+        activatedControl ??
+        (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+      setMutationError(null);
+
+      const finish = (result: void | TaskMutationOutcome<unknown>) => {
+        if (isTaskMutationOutcome(result) && !isTaskMutationApplied(result)) {
+          setMutationError(result.message);
+          requestAnimationFrame(() => focusTarget?.focus({ preventScroll: true }));
+          return;
+        }
+        onClose();
+      };
+      const fail = (error: unknown) => {
+        setMutationError(taskMutationThrownMessage(error, "The date could not be saved."));
+        requestAnimationFrame(() => focusTarget?.focus({ preventScroll: true }));
+      };
+
+      try {
+        const result = onChange(date, metadata);
+        if (!(result instanceof Promise)) {
+          finish(result);
+          return;
+        }
+        mutationPendingRef.current = true;
+        setMutationPending(true);
+        void result.then(finish, fail).finally(() => {
+          mutationPendingRef.current = false;
+          setMutationPending(false);
+        });
+      } catch (error) {
+        fail(error);
+      }
+    },
+    [onChange, onClose],
+  );
+
   const handleDateSelect = useCallback(
-    (day: number) => {
+    (day: number, activatedControl: HTMLElement) => {
       const dateStr = toDateStr(viewYear, viewMonth, day);
       if (showTime) {
         selectDraftDate(dateStr);
         return;
       }
-      onChange(`${dateStr}T00:00:00`, {
-        localWallTime: { year: viewYear, month: viewMonth + 1, day, hour: 0, minute: 0 },
-        hasTime: false,
-      });
+      void commitChange(
+        `${dateStr}T00:00:00`,
+        {
+          localWallTime: { year: viewYear, month: viewMonth + 1, day, hour: 0, minute: 0 },
+          hasTime: false,
+        },
+        activatedControl,
+      );
     },
-    [viewYear, viewMonth, showTime, selectDraftDate, onChange],
+    [viewYear, viewMonth, showTime, selectDraftDate, commitChange],
   );
 
-  const handleQuickOption = (dateValue: string | null) => {
+  const handleQuickOption = (dateValue: string | null, activatedControl: HTMLElement) => {
     if (showTime) {
       selectDraftDate(dateValue);
       if (dateValue) {
@@ -290,14 +347,18 @@ export function DatePicker({
       return;
     }
     if (!dateValue) {
-      onChange(null, { localWallTime: null, hasTime: false });
+      void commitChange(null, { localWallTime: null, hasTime: false }, activatedControl);
       return;
     }
     const [year, month, day] = dateValue.split("-").map(Number);
-    onChange(`${dateValue}T00:00:00`, {
-      localWallTime: { year, month, day, hour: 0, minute: 0 },
-      hasTime: false,
-    });
+    void commitChange(
+      `${dateValue}T00:00:00`,
+      {
+        localWallTime: { year, month, day, hour: 0, minute: 0 },
+        hasTime: false,
+      },
+      activatedControl,
+    );
   };
 
   const wallTime = useMemo(
@@ -324,19 +385,21 @@ export function DatePicker({
         : 0
     ];
 
-  const handleApply = () => {
+  const handleApply = (activatedControl: HTMLElement) => {
     if (!showTime || !canApply) return;
     if (draftDate === null) {
-      onChange(null, { localWallTime: null, hasTime: false });
-      onClose();
+      void commitChange(null, { localWallTime: null, hasTime: false }, activatedControl);
       return;
     }
     if (!chosenCandidate || !wallTime) return;
-    onChange(chosenCandidate.iso, {
-      localWallTime: wallTime,
-      hasTime: wallTime.hour !== 0 || wallTime.minute !== 0,
-    });
-    onClose();
+    void commitChange(
+      chosenCandidate.iso,
+      {
+        localWallTime: wallTime,
+        hasTime: wallTime.hour !== 0 || wallTime.minute !== 0,
+      },
+      activatedControl,
+    );
   };
 
   const cells = getMonthDays(viewYear, viewMonth);
@@ -378,7 +441,16 @@ export function DatePicker({
       role="dialog"
       aria-modal={showTime ? "true" : "false"}
       aria-labelledby={titleId}
-      aria-describedby={showTime ? `${timezoneId}${dateTimeError ? ` ${errorId}` : ""}` : undefined}
+      aria-describedby={
+        [
+          showTime ? timezoneId : null,
+          dateTimeError ? errorId : null,
+          mutationError ? mutationErrorId : null,
+        ]
+          .filter(Boolean)
+          .join(" ") || undefined
+      }
+      aria-busy={mutationPending || undefined}
       data-testid="date-picker"
       className={`${usePortal ? "fixed" : "absolute right-0 mt-1"} ${
         showTime ? "flex w-80 flex-col overflow-hidden" : "w-64 overflow-y-auto overscroll-contain"
@@ -394,28 +466,32 @@ export function DatePicker({
           <button
             type="button"
             data-autofocus={selectedDateStr ? undefined : ""}
-            onClick={() => handleQuickOption(today)}
+            onClick={(event) => handleQuickOption(today, event.currentTarget)}
+            disabled={mutationPending}
             className="min-h-9 rounded-md bg-surface-secondary px-2.5 py-1 text-xs text-on-surface-secondary transition-colors hover:bg-surface-tertiary"
           >
             Today
           </button>
           <button
             type="button"
-            onClick={() => handleQuickOption(tomorrow)}
+            onClick={(event) => handleQuickOption(tomorrow, event.currentTarget)}
+            disabled={mutationPending}
             className="min-h-9 rounded-md bg-surface-secondary px-2.5 py-1 text-xs text-on-surface-secondary transition-colors hover:bg-surface-tertiary"
           >
             Tomorrow
           </button>
           <button
             type="button"
-            onClick={() => handleQuickOption(nextWeek)}
+            onClick={(event) => handleQuickOption(nextWeek, event.currentTarget)}
+            disabled={mutationPending}
             className="min-h-9 rounded-md bg-surface-secondary px-2.5 py-1 text-xs text-on-surface-secondary transition-colors hover:bg-surface-tertiary"
           >
             Next week
           </button>
           <button
             type="button"
-            onClick={() => handleQuickOption(null)}
+            onClick={(event) => handleQuickOption(null, event.currentTarget)}
+            disabled={mutationPending}
             className="min-h-9 rounded-md bg-surface-secondary px-2.5 py-1 text-xs text-on-surface-muted transition-colors hover:bg-surface-tertiary"
           >
             No date
@@ -430,6 +506,7 @@ export function DatePicker({
             <button
               type="button"
               onClick={prevMonth}
+              disabled={mutationPending}
               aria-label="Previous month"
               className="flex min-h-10 min-w-10 items-center justify-center rounded text-on-surface-muted transition-colors hover:bg-surface-secondary hover:text-on-surface"
             >
@@ -445,6 +522,7 @@ export function DatePicker({
             <button
               type="button"
               onClick={nextMonth}
+              disabled={mutationPending}
               aria-label="Next month"
               className="flex min-h-10 min-w-10 items-center justify-center rounded text-on-surface-muted transition-colors hover:bg-surface-secondary hover:text-on-surface"
             >
@@ -477,7 +555,8 @@ export function DatePicker({
                   key={day}
                   data-date={dateStr}
                   data-autofocus={isSelected ? "" : undefined}
-                  onClick={() => handleDateSelect(day)}
+                  onClick={(event) => handleDateSelect(day, event.currentTarget)}
+                  disabled={mutationPending}
                   aria-label={accessibleDayLabel(viewYear, viewMonth, day)}
                   aria-pressed={isSelected}
                   aria-current={isToday ? "date" : undefined}
@@ -506,6 +585,7 @@ export function DatePicker({
                 id={timeInputId}
                 type="time"
                 value={timeValue}
+                disabled={mutationPending}
                 onChange={(event) => {
                   setTimeValue(event.target.value);
                   setDisambiguation("earlier");
@@ -532,6 +612,7 @@ export function DatePicker({
                       name={`${timeInputId}-offset`}
                       value="earlier"
                       checked={disambiguation === "earlier"}
+                      disabled={mutationPending}
                       onChange={() => setDisambiguation("earlier")}
                     />
                     Earlier ({formatUtcOffset(resolution.candidates[0].offsetMinutes)})
@@ -542,6 +623,7 @@ export function DatePicker({
                       name={`${timeInputId}-offset`}
                       value="later"
                       checked={disambiguation === "later"}
+                      disabled={mutationPending}
                       onChange={() => setDisambiguation("later")}
                     />
                     Later ({formatUtcOffset(resolution.candidates.at(-1)!.offsetMinutes)})
@@ -559,19 +641,22 @@ export function DatePicker({
         )}
       </div>
 
+      <TaskMutationFeedback message={mutationError} id={mutationErrorId} />
+
       {showTime && (
         <div className="-mx-3 -mb-3 mt-3 flex flex-shrink-0 justify-end gap-2 border-t border-border bg-surface px-3 py-3">
           <button
             type="button"
             onClick={onClose}
+            disabled={mutationPending}
             className="min-h-11 rounded-md px-3 text-sm text-on-surface-secondary hover:bg-surface-secondary"
           >
             Cancel
           </button>
           <button
             type="button"
-            onClick={handleApply}
-            disabled={!canApply}
+            onClick={(event) => handleApply(event.currentTarget)}
+            disabled={!canApply || mutationPending}
             className="min-h-11 rounded-md bg-on-surface px-4 text-sm font-medium text-surface hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
           >
             Apply

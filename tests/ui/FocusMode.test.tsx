@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { FocusMode } from "../../src/ui/components/FocusMode.js";
 import type { Task } from "../../src/core/types.js";
 
@@ -79,6 +79,27 @@ describe("FocusMode", () => {
 
     fireEvent.keyDown(document, { key: " " });
     expect(onComplete).toHaveBeenCalledWith("t1");
+  });
+
+  it("does not advance after a rejected completion and restores the action focus", async () => {
+    const onComplete = vi.fn().mockResolvedValue({
+      state: "failed",
+      operation: "tasks.complete",
+      committed: false,
+      message: "Completion rejected",
+      retryable: true,
+    });
+    const tasks = [
+      makeTask({ id: "t1", title: "Stay here" }),
+      makeTask({ id: "t2", title: "Not yet" }),
+    ];
+    render(<FocusMode tasks={tasks} onComplete={onComplete} onClose={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Complete" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Completion rejected");
+    expect(screen.getByText("Stay here")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Complete" })).toHaveFocus());
   });
 
   it("shows priority badge when task has priority", () => {

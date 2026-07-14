@@ -1,24 +1,32 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { ArrowLeft, Inbox, Pencil } from "lucide-react";
 import type { Task, UpdateTaskInput } from "../../core/types.js";
 import type { DataLoadState } from "../context/AppStateContext.js";
 import { TaskMetadataSidebar } from "../components/TaskMetadataSidebar.js";
 import { SubtaskSection } from "../components/SubtaskSection.js";
-import { ConfirmDialog } from "../components/ConfirmDialog.js";
 import { MarkdownMessage } from "../components/chat/MarkdownMessage.js";
-import { useGeneralSettings } from "../context/SettingsContext.js";
+import {
+  durablyAcknowledgedTaskMutation,
+  isTaskMutationApplied,
+  taskMutationErrorOutcome,
+  type TaskMutationOutcome,
+} from "../task-mutations.js";
+import {
+  TaskMutationFeedback,
+  taskMutationThrownMessage,
+} from "../components/TaskMutationFeedback.js";
 
 interface TaskPageProps {
   task: Task;
   allTasks: Task[];
   projects: { id: string; name: string }[];
-  onUpdate: (id: string, input: UpdateTaskInput) => void;
-  onDelete: (id: string) => void;
+  onUpdate: (id: string, input: UpdateTaskInput) => Promise<TaskMutationOutcome<Task>>;
+  onDelete: (id: string) => Promise<TaskMutationOutcome<void>>;
   onNavigateBack: () => void;
   onSelect: (id: string) => void;
-  onAddSubtask?: (parentId: string, title: string) => void;
-  onToggleSubtask?: (id: string) => void;
-  onReorder?: (orderedIds: string[]) => void;
+  onAddSubtask?: (parentId: string, title: string) => Promise<TaskMutationOutcome<Task>>;
+  onToggleSubtask?: (id: string) => Promise<TaskMutationOutcome<Task>>;
+  onReorder?: (orderedIds: string[]) => Promise<TaskMutationOutcome<void>>;
   availableTags?: string[];
   tagLoadState?: DataLoadState;
   onRetryTags?: () => void;
@@ -39,7 +47,6 @@ export function TaskPage({
   tagLoadState,
   onRetryTags,
 }: TaskPageProps) {
-  const { settings } = useGeneralSettings();
   const [title, setTitle] = useState(task.title);
   const [description, setDescription] = useState(task.description ?? "");
   const [editingDescription, setEditingDescription] = useState(false);
@@ -47,8 +54,12 @@ export function TaskPage({
   // Subtask inline edit state
   const [editingSubtaskId, setEditingSubtaskId] = useState<string | null>(null);
   const [editingSubtaskTitle, setEditingSubtaskTitle] = useState("");
-  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [focusedSubtaskIdx, setFocusedSubtaskIdx] = useState(-1);
+  const [editPending, setEditPending] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const pendingRef = useRef(false);
+  const titleRef = useRef<HTMLInputElement>(null);
+  const descriptionRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     setTitle(task.title);
@@ -57,20 +68,54 @@ export function TaskPage({
     setEditingSubtaskId(null);
     setEditingSubtaskTitle("");
     setFocusedSubtaskIdx(-1);
+    setEditError(null);
   }, [task]);
 
-  const handleTitleBlur = () => {
-    const trimmed = title.trim();
-    if (trimmed && trimmed !== task.title) {
-      onUpdate(task.id, { title: trimmed });
+  const updateDraft = async (
+    changes: UpdateTaskInput,
+    failureMessage: string,
+    focusTarget: React.RefObject<HTMLElement | null>,
+  ) => {
+    if (pendingRef.current) return null;
+    pendingRef.current = true;
+    setEditPending(true);
+    setEditError(null);
+    try {
+      const outcome = await onUpdate(task.id, changes);
+      if (!isTaskMutationApplied(outcome)) {
+        setEditError(outcome.message);
+        requestAnimationFrame(() => focusTarget.current?.focus({ preventScroll: true }));
+      }
+      return outcome;
+    } catch (caught) {
+      setEditError(taskMutationThrownMessage(caught, failureMessage));
+      requestAnimationFrame(() => focusTarget.current?.focus({ preventScroll: true }));
+      return taskMutationErrorOutcome<Task>("tasks.update", caught);
+    } finally {
+      pendingRef.current = false;
+      setEditPending(false);
     }
   };
 
-  const handleDescriptionBlur = () => {
-    const newDesc = description || null;
-    if (newDesc !== task.description) {
-      onUpdate(task.id, { description: newDesc });
+  const handleTitleBlur = async () => {
+    const trimmed = title.trim();
+    if (trimmed && trimmed !== task.title) {
+      await updateDraft({ title: trimmed }, "The task title could not be saved.", titleRef);
     }
+  };
+
+  const handleDescriptionBlur = async () => {
+    const newDesc = description || null;
+    if (newDesc === task.description) {
+      setEditingDescription(false);
+      return;
+    }
+    const outcome = await updateDraft(
+      { description: newDesc },
+      "The task description could not be saved.",
+      descriptionRef,
+    );
+    if (outcome && isTaskMutationApplied(outcome)) setEditingDescription(false);
   };
 
   const handleStartEdit = useCallback((child: Task) => {
@@ -78,31 +123,42 @@ export function TaskPage({
     setEditingSubtaskTitle(child.title);
   }, []);
 
-  const handleSaveEdit = useCallback(() => {
-    if (editingSubtaskId) {
-      const trimmed = editingSubtaskTitle.trim();
-      const original = allTasks.find((t) => t.id === editingSubtaskId);
-      if (trimmed && original && trimmed !== original.title) {
-        onUpdate(editingSubtaskId, { title: trimmed });
-      }
+  const handleSaveEdit = useCallback(async (): Promise<TaskMutationOutcome<Task>> => {
+    const original = allTasks.find((candidate) => candidate.id === editingSubtaskId) ?? task;
+    if (!editingSubtaskId) return durablyAcknowledgedTaskMutation("tasks.update", original);
+    if (pendingRef.current) {
+      return taskMutationErrorOutcome<Task>("tasks.update", new Error("An edit is already saving"));
+    }
+    const trimmed = editingSubtaskTitle.trim();
+    if (!trimmed || trimmed === original.title) {
       setEditingSubtaskId(null);
       setEditingSubtaskTitle("");
+      return durablyAcknowledgedTaskMutation("tasks.update", original);
     }
-  }, [editingSubtaskId, editingSubtaskTitle, allTasks, onUpdate]);
+
+    pendingRef.current = true;
+    setEditPending(true);
+    setEditError(null);
+    try {
+      const outcome = await onUpdate(editingSubtaskId, { title: trimmed });
+      if (isTaskMutationApplied(outcome)) {
+        setEditingSubtaskId(null);
+        setEditingSubtaskTitle("");
+      } else setEditError(outcome.message);
+      return outcome;
+    } catch (caught) {
+      setEditError(taskMutationThrownMessage(caught, "The sub-task title could not be saved."));
+      return taskMutationErrorOutcome<Task>("tasks.update", caught);
+    } finally {
+      pendingRef.current = false;
+      setEditPending(false);
+    }
+  }, [editingSubtaskId, editingSubtaskTitle, allTasks, onUpdate, task]);
 
   const handleCancelEdit = useCallback(() => {
     setEditingSubtaskId(null);
     setEditingSubtaskTitle("");
   }, []);
-
-  const handleDelete = () => {
-    if (settings.confirm_delete === "true") {
-      setConfirmDeleteOpen(true);
-      return;
-    }
-    onDelete(task.id);
-    onNavigateBack();
-  };
 
   // Breadcrumb label
   const projectName = task.projectId
@@ -131,10 +187,13 @@ export function TaskPage({
         {/* Left column — main content */}
         <div className="flex-1 overflow-auto space-y-4">
           <input
+            ref={titleRef}
             type="text"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            onBlur={handleTitleBlur}
+            onBlur={() => void handleTitleBlur()}
+            disabled={editPending}
+            aria-describedby={editError ? `task-page-error-${task.id}` : undefined}
             className="w-full text-2xl font-bold bg-transparent border-none focus:outline-none focus:ring-0 text-on-surface"
           />
 
@@ -142,12 +201,12 @@ export function TaskPage({
           <div className="relative group/desc">
             {editingDescription ? (
               <textarea
+                ref={descriptionRef}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                onBlur={() => {
-                  handleDescriptionBlur();
-                  setEditingDescription(false);
-                }}
+                onBlur={() => void handleDescriptionBlur()}
+                disabled={editPending}
+                aria-describedby={editError ? `task-page-error-${task.id}` : undefined}
                 autoFocus
                 placeholder="Add a description... (supports **markdown**)"
                 className="w-full p-0 text-sm bg-transparent border-none text-on-surface placeholder-on-surface-muted/50 focus:outline-none focus:ring-0 min-h-[120px] resize-none"
@@ -178,6 +237,8 @@ export function TaskPage({
             )}
           </div>
 
+          <TaskMutationFeedback message={editError} id={`task-page-error-${task.id}`} />
+
           <SubtaskSection
             task={task}
             allTasks={allTasks}
@@ -188,6 +249,7 @@ export function TaskPage({
             onStartEdit={handleStartEdit}
             onSaveEdit={handleSaveEdit}
             onCancelEdit={handleCancelEdit}
+            editPending={editPending}
             onToggle={onToggleSubtask}
             onSelect={onSelect}
             onAddSubtask={onAddSubtask}
@@ -200,26 +262,12 @@ export function TaskPage({
         <TaskMetadataSidebar
           task={task}
           onUpdate={onUpdate}
-          onDelete={handleDelete}
+          onDelete={onDelete}
           availableTags={availableTags}
           tagLoadState={tagLoadState}
           onRetryTags={onRetryTags}
         />
       </div>
-
-      <ConfirmDialog
-        open={confirmDeleteOpen}
-        title="Delete task"
-        message="This task will be permanently deleted. This cannot be undone."
-        confirmLabel="Delete"
-        variant="danger"
-        onConfirm={() => {
-          setConfirmDeleteOpen(false);
-          onDelete(task.id);
-          onNavigateBack();
-        }}
-        onCancel={() => setConfirmDeleteOpen(false)}
-      />
     </div>
   );
 }

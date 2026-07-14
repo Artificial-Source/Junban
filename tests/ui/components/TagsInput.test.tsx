@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 vi.mock("lucide-react", () => ({
   X: (props: any) => <svg data-testid="x-icon" {...props} />,
@@ -95,6 +95,24 @@ describe("TagsInput", () => {
     fireEvent.focus(input);
     fireEvent.click(screen.getByText("backend"));
     expect(defaultProps.onChange).toHaveBeenCalledWith(["bug", "frontend", "backend"]);
+  });
+
+  it("retains the tag draft and focus when the update is rejected", async () => {
+    const onChange = vi.fn().mockResolvedValue({
+      state: "failed",
+      operation: "tasks.update",
+      committed: false,
+      message: "Labels rejected",
+      retryable: true,
+    });
+    render(<TagsInput {...defaultProps} onChange={onChange} />);
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "important" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Labels rejected");
+    expect(input).toHaveValue("important");
+    await waitFor(() => expect(input).toHaveFocus());
   });
 
   it("shows placeholder when no tags selected", () => {

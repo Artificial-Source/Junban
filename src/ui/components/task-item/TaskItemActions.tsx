@@ -1,12 +1,13 @@
 import React, { useState } from "react";
 import { Calendar, Pencil } from "lucide-react";
 import type { Task } from "../../../core/types.js";
+import type { TaskMutationOutcome } from "../../task-mutations.js";
 import { DatePicker } from "../DatePicker.js";
 
 interface TaskItemActionsProps {
   task: Task;
   onSelect: (id: string) => void;
-  onUpdateDueDate?: (taskId: string, dueDate: string | null) => void;
+  onUpdateDueDate?: (taskId: string, dueDate: string | null) => Promise<TaskMutationOutcome<Task>>;
 }
 
 export const TaskItemActions = React.memo(function TaskItemActions({
@@ -49,12 +50,7 @@ export const TaskItemActions = React.memo(function TaskItemActions({
       {showDatePicker && (
         <DatePicker
           value={task.dueDate}
-          onChange={(date) => {
-            if (onUpdateDueDate) {
-              onUpdateDueDate(task.id, date);
-            }
-            setShowDatePicker(false);
-          }}
+          onChange={(date) => onUpdateDueDate?.(task.id, date)}
           onClose={() => setShowDatePicker(false)}
         />
       )}

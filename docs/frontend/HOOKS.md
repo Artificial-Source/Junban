@@ -38,19 +38,19 @@
   - `setSelectedTaskId: Dispatch<SetStateAction<string | null>>`
   - `selectedTask: Task | undefined` -- the full task object for the selected ID
   - `handleCreateTask: (parsed, mutation?: { idempotencyKey? }) => Promise<TaskMutationOutcome<Task>>`
-  - `handleToggleTask: (id: string) => Promise<void>`
+  - `handleToggleTask: (id: string) => Promise<TaskMutationOutcome<Task>>`
   - `handleSelectTask: (id: string) => void`
   - `handleCloseDetail: () => void`
-  - `handleUpdateTask: (id: string, input) => Promise<void>`
-  - `handleDeleteTask: (id: string) => Promise<void>`
-  - `handleUpdateDueDate: (taskId: string, dueDate: string | null) => Promise<void>`
-  - `handleAddSubtask: (parentId: string, title: string) => Promise<void>`
-  - `handleIndent: (id: string) => Promise<void>`
-  - `handleOutdent: (id: string) => Promise<void>`
-  - `handleReorder: (orderedIds: string[]) => Promise<void>`
+  - `handleUpdateTask: (id: string, input) => Promise<TaskMutationOutcome<Task>>`
+  - `handleDeleteTask: (id: string) => Promise<TaskMutationOutcome<void>>`
+  - `handleUpdateDueDate: (taskId: string, dueDate: string | null) => Promise<TaskMutationOutcome<Task>>`
+  - `handleAddSubtask: (parentId: string, title: string) => Promise<TaskMutationOutcome<Task>>`
+  - `handleIndent: (id: string) => Promise<TaskMutationOutcome<Task>>`
+  - `handleOutdent: (id: string) => Promise<TaskMutationOutcome<Task>>`
+  - `handleReorder: (orderedIds: string[]) => Promise<TaskMutationOutcome<void>>`
 - **Key Dependencies:** `useTaskContext`, `useUndoContext`, `requireTaskMutationApplied`, `useSoundEffect`, and direct task APIs for indent/outdent/reorder/relation snapshots
 - **Used By:** `App.tsx` (provides handlers to all views)
-- **Notes:** The core-action adapter consumes real typed context outcomes; it no longer manufactures placeholder `Task` values. A durable acknowledgement or known committed-persistence-pending result counts as applied, while a failed outcome rejects an ordinary command. Undo entries, create/complete/delete sounds, and detail-selection clearing occur only after an applied result. Pending persistence is not described as durably saved and the handler never repeats that mutation. `handleCreateTask` accepts parsed task input and an optional retained application mutation key. For keyed capture calls it retains a bounded canonical parsed-input record plus the first resolved create input, so an exact retry remains identical even if the selected project or project-name lookup changes; changed parsed input conflicts before API work. The quick-capture receiver consumes the returned typed outcome directly; ordinary one-argument UI callers retain rejection semantics. Direct indent/outdent/reorder errors reject instead of being silently swallowed. `handleUpdateDueDate` converts date strings to ISO format.
+- **Notes:** Undo command execution still rejects failed outcomes internally so false undo entries are never recorded, but each public UI handler captures and returns the canonical `TaskMutationOutcome` to its leaf owner. Sounds, selection/detail clearing, navigation, and celebration occur only after an applied result. Pending persistence is applied but never described as durable or repeated. `handleCreateTask` retains keyed canonical input for exact retry. Direct indent/outdent/reorder return typed outcomes and always reconcile with `refreshTasks` on success or failure instead of silently swallowing or leaving speculative order.
 
 ---
 
@@ -100,13 +100,13 @@
   - `multiSelectedIds: Set<string>`
   - `clearSelection: () => void`
 - **Return Value:**
-  - `handleBulkComplete: () => Promise<void>`
-  - `handleBulkDelete: () => Promise<void>`
-  - `handleBulkMoveToProject: (projectId: string | null) => Promise<void>`
-  - `handleBulkAddTag: (tag: string) => Promise<void>`
+  - `handleBulkComplete: () => Promise<TaskMutationOutcome<Task[]>>`
+  - `handleBulkDelete: () => Promise<TaskMutationOutcome<void>>`
+  - `handleBulkMoveToProject: (projectId: string | null) => Promise<TaskMutationOutcome<Task[]>>`
+  - `handleBulkAddTag: (tag: string) => Promise<TaskMutationOutcome<Task[]>>`
 - **Key Dependencies:** `useTaskContext`, `useUndoContext`, `requireTaskMutationApplied`, and `useSoundEffect`
 - **Used By:** `App.tsx` (passed to `BulkActionBar`)
-- **Notes:** Operations convert the selection to IDs and consume typed mutation outcomes. Selection clearing and complete/delete sounds happen only after every required mutation is semantically applied; failed outcomes reject and retain selection. Known committed-persistence-pending bulk actions count as applied and remain undoable when snapshots make that safe, but are not presented as durably saved and are never reissued. `handleBulkAddTag` appends per-task tags without replacing existing tags; a partial loop failure retains selection for recovery. `handleBulkMoveToProject` accepts `null` to move tasks to Inbox.
+- **Notes:** Operations return typed outcomes. Selection clearing and complete/delete sounds happen only after every required mutation is semantically applied; failed outcomes return to `BulkActionBar`, which retains selection, menu, tag draft, and focus. Known committed-persistence-pending actions count as applied and are never reissued. `handleBulkAddTag` appends per-task tags without replacing existing tags; a partial loop failure retains selection for recovery.
 
 ---
 

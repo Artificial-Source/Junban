@@ -5,10 +5,12 @@ import { DatePicker } from "../DatePicker.js";
 import { RecurrencePicker, formatRecurrenceLabel } from "../RecurrencePicker.js";
 import { useGeneralSettings } from "../../context/SettingsContext.js";
 import { defaultReminderIso } from "../../utils/local-wall-time.js";
+import { TaskMutationFeedback, taskMutationThrownMessage } from "../TaskMutationFeedback.js";
+import { isTaskMutationApplied, type TaskMutationOutcome } from "../../task-mutations.js";
 
 interface ReminderRecurrenceSectionProps {
   task: Task;
-  onUpdate: (id: string, input: UpdateTaskInput) => void;
+  onUpdate: (id: string, input: UpdateTaskInput) => Promise<TaskMutationOutcome<Task>>;
 }
 
 export function ReminderRecurrenceSection({ task, onUpdate }: ReminderRecurrenceSectionProps) {
@@ -18,25 +20,46 @@ export function ReminderRecurrenceSection({ task, onUpdate }: ReminderRecurrence
   const [reminderPortalTarget, setReminderPortalTarget] = useState<HTMLElement | null>(null);
   const [showRecurrencePicker, setShowRecurrencePicker] = useState(false);
   const reminderBtnRef = useRef<HTMLButtonElement>(null);
+  const pendingRef = useRef(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const handleRemindAtChange = useCallback(
-    (date: string | null) => {
-      onUpdate(task.id, { remindAt: date ? new Date(date).toISOString() : null });
-      setShowRemindAtPicker(false);
-    },
+    async (date: string | null) =>
+      onUpdate(task.id, { remindAt: date ? new Date(date).toISOString() : null }),
     [task.id, onUpdate],
   );
 
   const handleRecurrenceChange = useCallback(
-    (recurrence: string | null) => {
-      onUpdate(task.id, { recurrence });
-      setShowRecurrencePicker(false);
-    },
+    async (recurrence: string | null) => onUpdate(task.id, { recurrence }),
     [task.id, onUpdate],
   );
 
+  const clearValue = async (
+    update: () => Promise<TaskMutationOutcome<Task>>,
+    focusTarget: HTMLElement,
+  ) => {
+    if (pendingRef.current) return;
+    pendingRef.current = true;
+    setPending(true);
+    setError(null);
+    try {
+      const outcome = await update();
+      if (!isTaskMutationApplied(outcome)) {
+        setError(outcome.message);
+        requestAnimationFrame(() => focusTarget.focus({ preventScroll: true }));
+      }
+    } catch (caught) {
+      setError(taskMutationThrownMessage(caught, "The schedule could not be updated."));
+      requestAnimationFrame(() => focusTarget.focus({ preventScroll: true }));
+    } finally {
+      pendingRef.current = false;
+      setPending(false);
+    }
+  };
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" aria-busy={pending || undefined}>
       {/* Reminder */}
       <div className="relative">
         <label className="mb-2 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-on-surface-muted">
@@ -68,7 +91,10 @@ export function ReminderRecurrenceSection({ task, onUpdate }: ReminderRecurrence
         </button>
         {currentRemindAt && (
           <button
-            onClick={() => handleRemindAtChange(null)}
+            onClick={(event) =>
+              void clearValue(() => handleRemindAtChange(null), event.currentTarget)
+            }
+            disabled={pending}
             aria-label="Clear reminder"
             className="absolute top-0 right-0 text-on-surface-muted hover:text-on-surface transition-colors p-0.5"
             title="Clear reminder"
@@ -115,7 +141,10 @@ export function ReminderRecurrenceSection({ task, onUpdate }: ReminderRecurrence
         </button>
         {task.recurrence && (
           <button
-            onClick={() => handleRecurrenceChange(null)}
+            onClick={(event) =>
+              void clearValue(() => handleRecurrenceChange(null), event.currentTarget)
+            }
+            disabled={pending}
             className="absolute top-0 right-0 text-on-surface-muted hover:text-on-surface transition-colors p-0.5"
             title="Clear recurrence"
           >
@@ -130,6 +159,7 @@ export function ReminderRecurrenceSection({ task, onUpdate }: ReminderRecurrence
           />
         )}
       </div>
+      <TaskMutationFeedback message={error} />
     </div>
   );
 }

@@ -1,7 +1,9 @@
+import { useRef } from "react";
 import { Check, GripVertical, ArrowRight } from "lucide-react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import type { Task } from "../../core/types.js";
+import { isTaskMutationApplied, type TaskMutationOutcome } from "../task-mutations.js";
 
 export interface SubtaskBlockProps {
   task: Task;
@@ -10,9 +12,10 @@ export interface SubtaskBlockProps {
   isFocused: boolean;
   onEditTitleChange: (val: string) => void;
   onStartEdit: () => void;
-  onSaveEdit: () => void;
+  onSaveEdit: () => Promise<TaskMutationOutcome<Task>>;
   onCancelEdit: () => void;
-  onToggle?: (id: string) => void;
+  editPending?: boolean;
+  onToggle?: (id: string) => Promise<TaskMutationOutcome<Task>>;
   onSelect?: (id: string) => void;
   dragHandleProps?: Record<string, unknown>;
   style?: React.CSSProperties;
@@ -28,12 +31,21 @@ export function SubtaskBlock({
   onStartEdit,
   onSaveEdit,
   onCancelEdit,
+  editPending = false,
   onToggle,
   onSelect,
   dragHandleProps,
   style,
   innerRef,
 }: SubtaskBlockProps) {
+  const editInputRef = useRef<HTMLInputElement>(null);
+  const saveEdit = async () => {
+    const outcome = await onSaveEdit();
+    if (!isTaskMutationApplied(outcome)) {
+      requestAnimationFrame(() => editInputRef.current?.focus({ preventScroll: true }));
+    }
+  };
+
   const priorityColorClass = task.priority
     ? `border-priority-${task.priority}`
     : "border-on-surface-muted";
@@ -77,14 +89,16 @@ export function SubtaskBlock({
       {/* Title or edit input */}
       {isEditing ? (
         <input
+          ref={editInputRef}
           type="text"
           value={editTitle}
           onChange={(e) => onEditTitleChange(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") onSaveEdit();
+            if (e.key === "Enter") void saveEdit();
             if (e.key === "Escape") onCancelEdit();
           }}
-          onBlur={onSaveEdit}
+          onBlur={() => void saveEdit()}
+          disabled={editPending}
           autoFocus
           className="flex-1 text-sm bg-transparent border-none outline-none text-on-surface"
         />

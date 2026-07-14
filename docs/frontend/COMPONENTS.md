@@ -12,13 +12,13 @@
 - **Purpose:** Natural language task input field. Parses free-text into structured task data in real time using the NLP parser.
 - **Key Exports:** `TaskInput`
 - **Props:**
-  - `onSubmit: (input: ParsedTask, submittedValue: string) => void` -- callback fired with parsed task data and the exact raw draft snapshot on submit
+  - `onSubmit: (input: ParsedTask, submittedValue: string, mutation?: { idempotencyKey }) => Promise<TaskMutationOutcome<Task>>` -- callback receives the exact raw draft and a retained create identity
   - `defaultDueDate?: Date` -- supplies a due date when parsing found none
   - `value?`, `onValueChange?` -- optional controlled-input pair for owners that must retain a draft until an external acknowledgement
   - `disabled?`, `inputAriaDescribedBy?` -- unresolved-state and feedback association controls
 - **Key Dependencies:** lazy `parseTask` from `../../parser/task-parser.js`, `SettingsContext` task defaults
 - **Used By:** `Inbox.tsx`, `Today.tsx`, `Upcoming.tsx`, `Project.tsx`, and `QuickCapture.tsx`
-- **Notes:** Shows a live preview line below the input displaying parsed due date, priority, and tags. Ordinary uncontrolled usage clears on submit. Controlled owners decide when clearing is safe; Quick Capture uses this mode so a draft remains visible until a durable main-window acknowledgement. Preview tokens are styled as colored pill badges with icons (Flag for priority, Hash for tags, Calendar for date, FolderOpen for project, Repeat for recurrence).
+- **Notes:** Shows a live preview line below the input displaying parsed due date, priority, and tags. Create activation is awaited and duplicate submission is disabled. A failed or commit-unknown outcome retains the draft, focus, stable idempotency key, accessible error, and explicit safe retry; both durable and committed-persistence-pending outcomes clear the draft without repeating the create. Controlled owners still decide when clearing is safe; Quick Capture keeps its separate acknowledgement protocol. Preview tokens are styled as colored pill badges with icons.
 
 ---
 
@@ -52,16 +52,16 @@
   - `tasks: Task[]`
   - `onToggle: (id: string) => void`
   - `onSelect: (id: string) => void`
-  - `onReorder?: (orderedIds: string[]) => void`
+  - `onReorder?: (orderedIds: string[]) => Promise<TaskMutationOutcome<void>>`
   - `selectedTaskId: string | null`
   - `selectedTaskIds?: Set<string>`
   - `onMultiSelect?: (id, event) => void`
-  - `onAddSubtask?: (parentId: string, title: string) => void`
-  - `onUpdateDueDate?: (taskId: string, dueDate: string | null) => void`
+  - `onAddSubtask?: (parentId: string, title: string) => Promise<TaskMutationOutcome<Task>>`
+  - `onUpdateDueDate?: (taskId: string, dueDate: string | null) => Promise<TaskMutationOutcome<Task>>`
   - `onContextMenu?: (taskId: string, position: { x: number; y: number }) => void` -- right-click context menu handler, passed through to TaskItem
 - **Key Dependencies:** `task-list/TaskListBase.tsx`, `task-list/TaskListEnhanced.tsx`, `TaskItem.tsx`, `InlineAddSubtask.tsx`
 - **Used By:** `Inbox.tsx`, `Today.tsx`, `Upcoming.tsx`, `Project.tsx`, `Completed.tsx`
-- **Notes:** The base list handles tree flattening, expansion state, selection, inline subtask creation, due-date updates, and context menus without pulling drag/drop or virtualization code into the first render. Base, animated, and virtualized renderers all expose a native named `<ul>` whose direct rows are `<li>` elements. When `onReorder` is provided, the enhanced list is preloaded during idle time and upgrades in place with dedicated-handle drag-and-drop, a drag overlay, framer-motion list transitions, and virtualization for long lists.
+- **Notes:** The base list handles tree flattening, expansion state, selection, inline subtask creation, due-date updates, and context menus without pulling drag/drop or virtualization code into the first render. Base, animated, and virtualized renderers all expose a native named `<ul>` whose direct rows are `<li>` elements. The enhanced list awaits reorder outcomes, disables duplicate drag completion, reports rejection locally, and keeps/restores the authoritative order rather than swallowing direct API failure.
 
 ---
 
@@ -87,7 +87,7 @@
   - `onAddComment?, onUpdateComment?, onDeleteComment?` -- awaited comment mutation callbacks
 - **Key Dependencies:** `SubtaskSection.tsx`, `TaskMetadataSidebar.tsx`, `MarkdownMessage.tsx`, `TaskCommentsActivity.tsx`, `lucide-react`
 - **Used By:** `App.tsx` (rendered as overlay when a task is selected)
-- **Notes:** Title is inline-editable. Description toggles between Markdown preview (using `MarkdownMessage`) and edit mode (textarea) — click preview or pencil icon to edit, blur to save. Comment create/edit state clears only after its awaited service mutation succeeds; failures remain visible in a local `role="alert"` so the user can retry without retyping. Comment/activity loads have explicit loading/error state, retain same-task last-known data on refresh failure, and offer local retry instead of rendering failed loads as empty history. Tag suggestions use the same visible recovery pattern. Arrow key navigation between tasks in the list. Focus is trapped in the dialog while open. Closes on Escape. Mobile-responsive -- stacks columns vertically on small screens.
+- **Notes:** Title, description, subtask add/edit, hierarchy, reorder, metadata, and delete callbacks retain `Promise<TaskMutationOutcome<…>>` through the leaf. Editors/drafts, expanded controls, order, confirmation context, and focus remain on rejected outcomes; controls disable while pending. Applied persistence-pending transitions like an applied change while the global lifecycle recovery remains visible. Comment draft handling remains independently awaited and unchanged. Focus is trapped in the dialog while open.
 
 ---
 
@@ -129,10 +129,10 @@
 - **Props:**
   - `parentId: string`
   - `depth: number`
-  - `onAdd: (parentId: string, title: string) => void`
+  - `onAdd: (parentId: string, title: string) => Promise<TaskMutationOutcome<Task>>`
 - **Key Dependencies:** `lucide-react` (Plus icon)
 - **Used By:** `TaskList.tsx`
-- **Notes:** Appears below expanded parent tasks. Submits on Enter, clears on success.
+- **Notes:** Appears below expanded parent tasks. It awaits create, suppresses duplicate submission, clears only for applied outcomes, and retains its title/editor/focus with a local alert on rejection.
 
 ---
 
@@ -147,7 +147,7 @@
   - `onUpdate, onComplete, onDelete` -- callbacks
 - **Key Dependencies:** `DatePicker.tsx`, `RecurrencePicker.tsx`, `TagsInput.tsx`, `lucide-react`
 - **Used By:** `TaskDetailPanel.tsx`, `TaskPage.tsx`
-- **Notes:** Each metadata field is rendered as a clickable row that expands an inline editor. Reminder uses DatePicker with time enabled; a new reminder starts at a timed due instant minus the validated notification offset, or at a rounded future local time when no timed due value exists. Existing reminder instants remain authoritative. Delete shows confirmation.
+- **Notes:** Metadata leaves await update outcomes. Date, reminder, recurrence, labels, duration, status, priority, and dread controls stay open or retain their draft/value and expose a local alert after rejection; only applied outcomes close transient editors. Pending controls are disabled. Reminder wall-time/DST resolution and default-offset behavior are unchanged. Delete confirmation remains open on rejection.
 
 ---
 
@@ -644,7 +644,7 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
 - **Key Exports:** `DatePicker`
 - **Props:**
   - `value: string | null` -- committed date or absolute ISO instant
-  - `onChange: (date: string | null, metadata: DatePickerChangeMetadata) => void` -- also returns the selected local wall time and whether it is later than local midnight
+  - `onChange: (date: string | null, metadata: DatePickerChangeMetadata) => Promise<TaskMutationOutcome<unknown>>` -- also receives the selected local wall time and whether it is later than local midnight
   - `onClose: () => void`
   - `showTime?: boolean`
   - `defaultValue?: string` -- initial absolute instant for a new date/time draft only
@@ -653,7 +653,7 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
   - `portalTarget?: HTMLElement | null` -- owning modal subtree captured by a trigger before the picker opens
 - **Key Dependencies:** `ui/utils/local-wall-time.ts`, `useClickOutside.ts`, `useFocusTrap.ts`
 - **Used By:** task item date controls, task metadata, and context-menu custom date/reminder flows
-- **Notes:** Date-only mode retains immediate selection. Date/time mode is an `aria-modal` dialog with a focus trap and explicit draft/apply behavior: date, time, and quick-option edits do not mutate the task until Apply; Cancel, Escape, and outside click discard them. A picker launched within Task Details portals into that owning modal subtree; a standalone context-menu picker restores the captured task row. Stored reminder values are absolute UTC instants, displayed and edited as the current local wall time. Apply emits local-wall-time metadata so custom due dates classify local midnight as untimed without inspecting a UTC suffix. DST gaps block Apply, while repeated times require a deterministic earlier/later UTC-offset choice. The viewport-clamped surface keeps a scrollable calendar body and visible action row in mobile landscape.
+- **Notes:** Date-only mode retains immediate selection. Date/time mode is an `aria-modal` dialog with a focus trap and explicit draft/apply behavior. The picker awaits an async mutation result, disables duplicate activation, and closes only for applied outcomes; rejection retains the exact date/time/DST draft and restores action focus with a local alert. Stored reminder values remain absolute UTC instants. DST gaps and repeated-time disambiguation are unchanged.
 
 ---
 
@@ -664,11 +664,11 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
 - **Key Exports:** `RecurrencePicker`
 - **Props:**
   - `value?: string` -- current recurrence rule string
-  - `onChange: (rule: string | undefined) => void`
+  - `onChange: (rule: string | null) => Promise<TaskMutationOutcome<unknown>>`
   - `onClose: () => void`
 - **Key Dependencies:** `lucide-react` (Repeat, X icons)
 - **Used By:** `TaskMetadataSidebar.tsx`
-- **Notes:** Returns rule strings like `"daily"`, `"weekly"`, `"every 3 days"`, `"weekdays"`. "None" option clears recurrence.
+- **Notes:** Returns rule strings like `"daily"`, `"weekly"`, `"every 3 days"`, `"weekdays"`. The picker closes only after an applied update; rejected presets/custom rules retain the editor and draft with accessible feedback.
 
 ---
 
@@ -680,11 +680,11 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
 - **Props:**
   - `tags: { id, name, color }[]` -- currently attached tags
   - `allTags: { id, name, color }[]` -- available tags for autocomplete
-  - `onChange: (tags) => void`
+  - `onChange: (tags) => Promise<TaskMutationOutcome<unknown>>`
   - `onClose: () => void`
 - **Key Dependencies:** `lucide-react` (X, Tag icons), `hexToRgba` utility
 - **Used By:** `TaskMetadataSidebar.tsx`, `BulkActionBar.tsx`
-- **Notes:** Creates new tags on Enter if no match found. Autocomplete filters existing tags. Tags shown as colored chips with remove button.
+- **Notes:** Creates new tags on Enter if no match found. Autocomplete filters existing tags. Add/remove waits for the outcome; rejection keeps the authoritative chips plus the add draft/suggestions/focus and reports a local error.
 
 ---
 
@@ -787,10 +787,10 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
 - **Props:**
   - `open: boolean`
   - `onClose: () => void`
-  - `onCreateTask: (input: CreateTaskInput) => void`
+  - `onCreateTask: (input, mutation?: { idempotencyKey }) => Promise<TaskMutationOutcome<Task>>`
 - **Key Dependencies:** `TaskInput.tsx`
 - **Used By:** `App.tsx`
-- **Notes:** Auto-focuses input on open. Closes on Escape or backdrop click. Uses `animate-scale-fade-in` entrance animation. Submits task and closes on completion.
+- **Notes:** Auto-focuses input on open. Create is awaited; the modal cannot dismiss during submission and closes only for applied outcomes. Rejection retains modal, draft, focus, stable retry identity, and adjacent TaskInput feedback.
 
 ---
 
@@ -806,7 +806,7 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
   - `onClose: () => void`
 - **Key Dependencies:** None
 - **Used By:** `App.tsx` (renders the menu with task-specific items), `TaskItem.tsx` (fires onContextMenu on right-click)
-- **Notes:** Keyboard navigation: ArrowDown/Up to move, Enter to select, Escape to close, ArrowRight to open submenu. Supports nested submenus. Closes on outside click, Escape, or scroll and safely restores the captured connected launcher when focus would otherwise fall back to the document. Items such as custom date/reminder actions set `focusDestination` so the newly opened DatePicker owns focus instead. Viewport-aware positioning. Context menu clears on view navigation.
+- **Notes:** Item actions may return `Promise<TaskMutationOutcome<unknown>>`. The menu disables duplicate activation while awaiting, closes only after an applied outcome, and retains the menu/submenu/focus with an accessible local error on rejection. Non-mutation synchronous actions retain immediate close behavior. Custom date/reminder actions still set `focusDestination` so DatePicker owns focus.
 
 ---
 
@@ -852,7 +852,7 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
   - `allTags: { id, name, color }[]`
 - **Key Dependencies:** `lucide-react`, dropdown menus for project/tag selection
 - **Used By:** `App.tsx`
-- **Notes:** Fixed position at bottom of viewport. Shows selected count with "Clear selection" button. Move and Tag open dropdown pickers.
+- **Notes:** Shows selected count and complete/delete/move/tag actions. Awaited operations disable duplicate activation. Rejection retains selection, the open project menu or tag input draft, and focus with a local alert; only applied outcomes clear/close. Persistence-pending is applied and never retried.
 
 ---
 
@@ -876,12 +876,12 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
 - **Key Exports:** `FocusMode`
 - **Props:**
   - `tasks: Task[]`
-  - `onComplete: (id) => void`
+  - `onComplete: (id) => Promise<TaskMutationOutcome<Task>>`
   - `onClose: () => void`
   - `onSkip?: () => void`
 - **Key Dependencies:** `lucide-react`, `core/types.js`
 - **Used By:** `App.tsx`
-- **Notes:** Keyboard shortcuts: Space to complete, N for next, P for previous, Escape to exit. Shows progress bar (X of Y tasks). Dark backdrop. Displays task priority, due date, description, and tags. Full-screen controls use focus-visible styles and focus trapping while active.
+- **Notes:** Keyboard shortcuts: Space to complete, N for next, P for previous, Escape to exit. Completion is awaited and duplicate activation disabled; rejection keeps the same task/current index, restores Complete focus, and announces the error.
 
 ---
 
@@ -1042,11 +1042,11 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
 - **Key Exports:** `EatTheFrog`, `selectFrogTask`
 - **Props:**
   - `tasks: Task[]` -- all tasks to search for the frog
-  - `onToggleTask: (id: string) => void` -- complete the frog task
+  - `onToggleTask: (id: string) => Promise<TaskMutationOutcome<Task>>` -- complete the frog task
   - `onSelectTask: (id: string) => void` -- navigate to task detail
 - **Key Dependencies:** `FrogIcon`, `getDreadLevelColor` from `DreadLevelSelector.tsx`, `lucide-react` (Check)
 - **Used By:** `Today.tsx`
-- **Notes:** `selectFrogTask` picks the highest-dread pending task, breaking ties by earliest due date then alphabetical title. Card shows frog icon, dread level color, task title, and a complete button. Includes a celebratory animation on completion. Hidden when no tasks have dread levels assigned.
+- **Notes:** `selectFrogTask` picks the highest-dread pending task, breaking ties by earliest due date then alphabetical title. Success copy and delayed dismissal occur only after applied completion; rejection displays a local error and never celebrates.
 
 ---
 

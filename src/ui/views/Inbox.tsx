@@ -3,18 +3,23 @@ import { Inbox as InboxIcon } from "lucide-react";
 import { TaskInput } from "../components/TaskInput.js";
 import { TaskList } from "../components/TaskList.js";
 import type { Task } from "../../core/types.js";
+import type { ApplicationMutationOptions } from "../../application/operations.js";
+import type { TaskMutationOutcome } from "../task-mutations.js";
 
 interface InboxProps {
   tasks: Task[];
-  onCreateTask: (parsed: {
-    title: string;
-    priority: number | null;
-    tags: string[];
-    project: string | null;
-    dueDate: Date | null;
-    dueTime: boolean;
-  }) => void;
-  onToggleTask: (id: string) => void;
+  onCreateTask: (
+    parsed: {
+      title: string;
+      priority: number | null;
+      tags: string[];
+      project: string | null;
+      dueDate: Date | null;
+      dueTime: boolean;
+    },
+    mutation?: ApplicationMutationOptions,
+  ) => Promise<TaskMutationOutcome<Task>>;
+  onToggleTask: (id: string) => Promise<TaskMutationOutcome<Task>>;
   onSelectTask: (id: string) => void;
   selectedTaskId: string | null;
   selectedTaskIds?: Set<string>;
@@ -22,9 +27,9 @@ interface InboxProps {
     id: string,
     event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
   ) => void;
-  onReorder?: (orderedIds: string[]) => void;
-  onAddSubtask?: (parentId: string, title: string) => void;
-  onUpdateDueDate?: (taskId: string, dueDate: string | null) => void;
+  onReorder?: (orderedIds: string[]) => Promise<TaskMutationOutcome<void>>;
+  onAddSubtask?: (parentId: string, title: string) => Promise<TaskMutationOutcome<Task>>;
+  onUpdateDueDate?: (taskId: string, dueDate: string | null) => Promise<TaskMutationOutcome<Task>>;
   onContextMenu?: (
     taskId: string,
     position: { x: number; y: number },
@@ -83,7 +88,10 @@ export function Inbox({
           })()}
         </span>
       </div>
-      <TaskInput onSubmit={onCreateTask} autoFocusTrigger={autoFocusTrigger} />
+      <TaskInput
+        onSubmit={(input, _submittedValue, mutation) => onCreateTask(input, mutation)}
+        autoFocusTrigger={autoFocusTrigger}
+      />
       <TaskList
         tasks={inboxTasks}
         onToggle={onToggleTask}

@@ -1,26 +1,55 @@
-import { useState, useRef } from "react";
+import { useEffect, useState, useRef } from "react";
 import { Plus } from "lucide-react";
+import type { Task } from "../../core/types.js";
+import { isTaskMutationApplied, type TaskMutationOutcome } from "../task-mutations.js";
+import { TaskMutationFeedback, taskMutationThrownMessage } from "./TaskMutationFeedback.js";
 
 interface InlineAddSubtaskProps {
   parentId: string;
   depth: number;
-  onAdd: (parentId: string, title: string) => void;
+  onAdd: (parentId: string, title: string) => Promise<TaskMutationOutcome<Task>>;
 }
 
 export function InlineAddSubtask({ parentId, depth, onAdd }: InlineAddSubtaskProps) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const pendingRef = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!pending && error) inputRef.current?.focus({ preventScroll: true });
+  }, [error, pending]);
 
   const indentPadding = { paddingLeft: `${depth * 1.5 + 0.75}rem` };
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     const trimmed = value.trim();
-    if (trimmed) {
-      onAdd(parentId, trimmed);
-      setValue("");
+    if (!trimmed) {
+      setEditing(false);
+      return;
     }
-    setEditing(false);
+    if (pendingRef.current) return;
+    pendingRef.current = true;
+    setPending(true);
+    setError(null);
+    try {
+      const outcome = await onAdd(parentId, trimmed);
+      if (isTaskMutationApplied(outcome)) {
+        setValue("");
+        setEditing(false);
+      } else {
+        setError(outcome.message);
+        requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+      }
+    } catch (caught) {
+      setError(taskMutationThrownMessage(caught, "The sub-task could not be added."));
+      requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+    } finally {
+      pendingRef.current = false;
+      setPending(false);
+    }
   };
 
   if (!editing) {
@@ -48,17 +77,20 @@ export function InlineAddSubtask({ parentId, depth, onAdd }: InlineAddSubtaskPro
         value={value}
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter") handleSubmit();
-          if (e.key === "Escape") {
+          if (e.key === "Enter") void handleSubmit();
+          if (e.key === "Escape" && !pending) {
             setValue("");
             setEditing(false);
           }
         }}
-        onBlur={handleSubmit}
+        onBlur={() => void handleSubmit()}
+        disabled={pending}
+        aria-describedby={error ? `inline-subtask-error-${parentId}` : undefined}
         placeholder="Sub-task title..."
         autoFocus
         className="flex-1 text-sm bg-transparent border-none outline-none text-on-surface placeholder-on-surface-muted/50"
       />
+      <TaskMutationFeedback message={error} id={`inline-subtask-error-${parentId}`} />
     </div>
   );
 }

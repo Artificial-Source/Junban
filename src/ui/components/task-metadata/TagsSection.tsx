@@ -2,10 +2,11 @@ import { useCallback } from "react";
 import { Tag } from "lucide-react";
 import type { Task, UpdateTaskInput } from "../../../core/types.js";
 import { TagsInput } from "../TagsInput.js";
+import type { TaskMutationOutcome } from "../../task-mutations.js";
 
 interface TagsSectionProps {
   task: Task;
-  onUpdate: (id: string, input: UpdateTaskInput) => void;
+  onUpdate: (id: string, input: UpdateTaskInput) => Promise<TaskMutationOutcome<Task>>;
   availableTags: string[];
 }
 
@@ -17,9 +18,7 @@ export function TagsSection({ task, onUpdate, availableTags }: TagsSectionProps)
   }
 
   const handleTagsChange = useCallback(
-    (tags: string[]) => {
-      onUpdate(task.id, { tags });
-    },
+    async (tags: string[]) => onUpdate(task.id, { tags }),
     [task.id, onUpdate],
   );
 

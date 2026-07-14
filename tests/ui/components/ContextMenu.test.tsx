@@ -267,6 +267,52 @@ describe("ContextMenu", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps a destructive menu open and exposes an accessible rejected mutation", async () => {
+    const onClose = vi.fn();
+    const onClick = vi.fn().mockResolvedValue({
+      state: "failed",
+      operation: "tasks.delete",
+      committed: false,
+      message: "Delete rejected",
+      retryable: true,
+    });
+    renderMenu([{ id: "delete", label: "Delete", danger: true, onClick }], onClose);
+
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Delete rejected");
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("menuitem", { name: "Delete" })).toHaveFocus();
+  });
+
+  it("disables duplicate activation while awaiting and closes for persistence-pending", async () => {
+    let resolveAction!: (value: any) => void;
+    const onClose = vi.fn();
+    const onClick = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveAction = resolve;
+        }),
+    );
+    renderMenu([{ id: "delete", label: "Delete", onClick }], onClose);
+    const item = screen.getByRole("menuitem", { name: "Delete" });
+
+    fireEvent.click(item);
+    fireEvent.click(item);
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(item).toBeDisabled();
+
+    resolveAction({
+      state: "committed-persistence-pending",
+      operation: "tasks.delete",
+      committed: true,
+      durablyAcknowledged: false,
+      message: "Recovery pending",
+      retryable: true,
+    });
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
   it("disabled submenu items render with muted style and do not fire onClick", () => {
     const onClick = vi.fn();
     const onClose = vi.fn();

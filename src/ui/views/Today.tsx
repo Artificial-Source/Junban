@@ -6,7 +6,9 @@ import { TaskInput } from "../components/TaskInput.js";
 import { OverdueSection } from "../components/OverdueSection.js";
 import type { WeeklyReviewData } from "../components/WeeklyReviewModal.js";
 import { useGeneralSettings } from "../context/SettingsContext.js";
-import type { Task, Project } from "../../core/types.js";
+import type { Task, Project, UpdateTaskInput } from "../../core/types.js";
+import type { ApplicationMutationOptions } from "../../application/operations.js";
+import type { TaskMutationOutcome } from "../task-mutations.js";
 import { TodayHeader } from "./today/TodayHeader.js";
 import { TodayTaskList } from "./today/TodayTaskList.js";
 import { WorkloadCapacityBar } from "./today/WorkloadCapacityBar.js";
@@ -34,19 +36,22 @@ const WeeklyReviewModal = lazy(() =>
 interface TodayProps {
   tasks: Task[];
   projects: Project[];
-  onCreateTask: (input: ParsedTask) => void;
-  onToggleTask: (id: string) => void;
+  onCreateTask: (
+    input: ParsedTask,
+    mutation?: ApplicationMutationOptions,
+  ) => Promise<TaskMutationOutcome<Task>>;
+  onToggleTask: (id: string) => Promise<TaskMutationOutcome<Task>>;
   onSelectTask: (id: string) => void;
-  onUpdateTask: (id: string, updates: Record<string, unknown>) => void;
+  onUpdateTask: (id: string, updates: UpdateTaskInput) => Promise<TaskMutationOutcome<Task>>;
   selectedTaskId: string | null;
   selectedTaskIds?: Set<string>;
   onMultiSelect?: (
     id: string,
     event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
   ) => void;
-  onReorder?: (orderedIds: string[]) => void;
-  onAddSubtask?: (parentId: string, title: string) => void;
-  onUpdateDueDate?: (taskId: string, dueDate: string | null) => void;
+  onReorder?: (orderedIds: string[]) => Promise<TaskMutationOutcome<void>>;
+  onAddSubtask?: (parentId: string, title: string) => Promise<TaskMutationOutcome<Task>>;
+  onUpdateDueDate?: (taskId: string, dueDate: string | null) => Promise<TaskMutationOutcome<Task>>;
   onContextMenu?: (
     taskId: string,
     position: { x: number; y: number },
@@ -143,7 +148,7 @@ export function Today({
       )}
 
       <TaskInput
-        onSubmit={onCreateTask}
+        onSubmit={(input, _submittedValue, mutation) => onCreateTask(input, mutation)}
         placeholder="Add a task for today..."
         autoFocusTrigger={autoFocusTrigger}
         defaultDueDate={todayDate}

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { AlertTriangle, Calendar, ChevronDown, ChevronRight } from "lucide-react";
 import type { Task, Project } from "../../core/types.js";
+import type { TaskMutationOutcome } from "../task-mutations.js";
 
 /** Map priority level to Tailwind border color class for the checkbox circle */
 function getPriorityBorderClass(priority: number | null): string {
@@ -20,8 +21,8 @@ interface OverdueSectionProps {
   tasks: Task[];
   projects: Map<string, Project>;
   onSelectTask: (id: string) => void;
-  onToggleTask: (id: string) => void;
-  onReschedule: () => void;
+  onToggleTask: (id: string) => Promise<TaskMutationOutcome<Task>>;
+  onReschedule: () => void | Promise<void>;
   selectedTaskId: string | null;
 }
 

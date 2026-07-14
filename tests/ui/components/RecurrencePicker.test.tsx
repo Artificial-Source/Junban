@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 import {
   RecurrencePicker,
@@ -72,6 +72,26 @@ describe("RecurrencePicker", () => {
 
     fireEvent.click(screen.getByText("Set"));
     expect(onChange).toHaveBeenCalledWith("every 2 weeks");
+  });
+
+  it("retains a rejected custom recurrence draft and reports the failure", async () => {
+    const rejected = vi.fn().mockResolvedValue({
+      state: "failed",
+      operation: "tasks.update",
+      committed: false,
+      message: "Recurrence rejected",
+      retryable: true,
+    });
+    render(<RecurrencePicker value={null} onChange={rejected} onClose={onClose} />);
+    const numberInput = screen.getByRole("spinbutton");
+    fireEvent.change(numberInput, { target: { value: "7" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Recurrence rejected");
+    expect(numberInput).toHaveValue(7);
+    expect(onClose).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Set" })).toHaveFocus());
   });
 
   it("handles singular day pattern (every 1 day)", () => {

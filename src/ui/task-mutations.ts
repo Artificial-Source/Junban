@@ -8,7 +8,10 @@ export type TaskMutationOperation =
   | "tasks.restore"
   | "tasks.bulkComplete"
   | "tasks.bulkDelete"
-  | "tasks.bulkUpdate";
+  | "tasks.bulkUpdate"
+  | "tasks.indent"
+  | "tasks.outdent"
+  | "tasks.reorder";
 
 interface CanonicalMutationError {
   code?: unknown;
@@ -102,6 +105,17 @@ export function isTaskMutationApplied<T>(
   outcome: TaskMutationOutcome<T>,
 ): outcome is AppliedTaskMutation<T> {
   return outcome.state !== "failed";
+}
+
+/** Runtime guard for generic UI action boundaries that also accept non-task actions. */
+export function isTaskMutationOutcome(value: unknown): value is TaskMutationOutcome<unknown> {
+  if (value === null || typeof value !== "object") return false;
+  const state = (value as { state?: unknown }).state;
+  return (
+    state === "durably-acknowledged" ||
+    state === "committed-persistence-pending" ||
+    state === "failed"
+  );
 }
 
 export function isTaskMutationDurablyAcknowledged<T>(

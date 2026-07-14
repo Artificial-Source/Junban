@@ -7,11 +7,10 @@ import {
   createBulkDeleteAction,
   createBulkUpdateAction,
 } from "../../core/actions.js";
-import { addTaskRelation, listTaskRelations } from "../api/tasks.js";
 import type { ApplicationMutationOptions } from "../../application/operations.js";
 import type { UndoableAction } from "../../core/undo.js";
 import { generateOperationIdentity } from "../../utils/ids.js";
-import type { Task, CreateTaskInput, UpdateTaskInput } from "../../core/types.js";
+import type { Task, UpdateTaskInput } from "../../core/types.js";
 import {
   durablyAcknowledgedTaskMutation,
   isTaskMutationApplied,
@@ -66,11 +65,10 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
     completeManyTasks,
     undoTaskCompletion,
     undoTaskUpdate,
+    undoTaskDelete,
     deleteManyTasks,
     updateManyTasks,
     updateTask,
-    createTask,
-    restoreTask,
     completeTask,
     deleteTask,
     refreshTasks,
@@ -93,19 +91,6 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
         input: UpdateTaskInput,
         mutation?: ApplicationMutationOptions,
       ) => requireTaskMutationApplied(await updateTask(id, input, mutation)).value,
-      createTask: async (input: CreateTaskInput, mutation?: ApplicationMutationOptions) => {
-        requireTaskMutationApplied(await createTask(input, mutation));
-      },
-      restoreTask: async (task: Task, mutation?: ApplicationMutationOptions) =>
-        requireTaskMutationApplied(await restoreTask(task, mutation)).value,
-      listTasks: async () => state.tasks,
-      listTaskRelations,
-      addTaskRelation: (
-        taskId: string,
-        relatedTaskId: string,
-        type: "blocks" = "blocks",
-        mutation?: ApplicationMutationOptions,
-      ) => addTaskRelation(taskId, relatedTaskId, type, mutation),
       completeManyTasks: async (ids: string[], mutation?: ApplicationMutationOptions) =>
         requireTaskMutationApplied(await completeManyTasks(ids, mutation)).value,
       undoTaskCompletion: async (
@@ -116,6 +101,10 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
         delta: import("../../core/tasks.js").TaskUpdateDelta,
         mutation?: ApplicationMutationOptions,
       ) => requireTaskMutationApplied(await undoTaskUpdate(delta, mutation)).value,
+      undoTaskDelete: async (
+        delta: import("../../core/tasks.js").TaskDeleteDelta,
+        mutation?: ApplicationMutationOptions,
+      ) => requireTaskMutationApplied(await undoTaskDelete(delta, mutation)).value,
       deleteManyTasks: async (ids: string[], mutation?: ApplicationMutationOptions) =>
         requireTaskMutationApplied(await deleteManyTasks(ids, mutation)).value,
       updateManyTasks: async (
@@ -131,15 +120,13 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
       completeTask,
       deleteTask,
       updateTask,
-      createTask,
-      restoreTask,
       completeManyTasks,
       undoTaskCompletion,
       undoTaskUpdate,
+      undoTaskDelete,
       deleteManyTasks,
       updateManyTasks,
       refreshTasks,
-      state.tasks,
     ],
   );
 

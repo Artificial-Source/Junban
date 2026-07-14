@@ -22,6 +22,7 @@ import {
   ValidationError,
 } from "./core/errors.js";
 import { ApplicationOperationError, RequestBodyTooLargeError } from "./application/operations.js";
+import { OPERATION_RECEIPT_MAX_RESULT_BYTES } from "./storage/operation-receipt-retention.js";
 import { operationErrorEnvelope } from "./api/operation-error.js";
 import { createLogger, type Logger } from "./utils/logger.js";
 import { recordDiagnostic } from "./utils/diagnostics.js";
@@ -280,9 +281,15 @@ export function createServerApplication({
 
   const defaultBodyLimit = bodyLimit({ maxSize: DEFAULT_BODY_LIMIT_BYTES });
   const voiceBodyLimit = bodyLimit({ maxSize: VOICE_BODY_LIMIT_BYTES });
+  const taskUndoBodyLimit = bodyLimit({ maxSize: OPERATION_RECEIPT_MAX_RESULT_BYTES });
 
   app.use("*", async (c, next) => {
-    const limit = isVoiceApiPath(c.req.path) ? voiceBodyLimit : defaultBodyLimit;
+    const taskUndo = /^\/api\/tasks\/(?:completion|update|delete)\/undo$/.test(c.req.path);
+    const limit = isVoiceApiPath(c.req.path)
+      ? voiceBodyLimit
+      : taskUndo
+        ? taskUndoBodyLimit
+        : defaultBodyLimit;
     return limit(c, next);
   });
 

@@ -103,6 +103,28 @@ export function releaseReminderDeliveryLease(
   return { changes: 1 };
 }
 
+export function getReminderOccurrence(
+  idx: MarkdownIndexes,
+  id: string,
+): ReminderOccurrenceRow | undefined {
+  const occurrence = idx.reminderOccurrenceIndex.get(id);
+  return occurrence ? cloneOccurrence(occurrence) : undefined;
+}
+
+export function insertReminderOccurrence(idx: MarkdownIndexes, row: ReminderOccurrenceRow): void {
+  if (idx.reminderOccurrenceIndex.has(row.id)) {
+    throw new Error(`Reminder occurrence already exists: ${row.id}`);
+  }
+  idx.reminderOccurrenceIndex.set(row.id, cloneOccurrence(row));
+  persistReminders(idx);
+}
+
+export function deleteReminderOccurrence(idx: MarkdownIndexes, id: string): { changes: number } {
+  if (!idx.reminderOccurrenceIndex.delete(id)) return { changes: 0 };
+  persistReminders(idx);
+  return { changes: 1 };
+}
+
 function currentReminderOccurrenceIds(idx: MarkdownIndexes): Set<string> {
   const current = new Set<string>();
   for (const entry of idx.taskIndex.values()) {

@@ -1,3 +1,5 @@
+import type { ApplicationMutationOptions } from "../application/operations.js";
+import { generateOperationIdentity } from "../utils/ids.js";
 import { getErrorMessage } from "./errors/error-log.js";
 
 export type TaskMutationOperation =
@@ -9,11 +11,42 @@ export type TaskMutationOperation =
   | "tasks.bulkComplete"
   | "tasks.undoCompletion"
   | "tasks.undoUpdate"
+  | "tasks.undoDelete"
   | "tasks.bulkDelete"
   | "tasks.bulkUpdate"
   | "tasks.indent"
   | "tasks.outdent"
   | "tasks.reorder";
+
+/**
+ * Caller-owned identity for one logical UI mutation. Ambiguous/retryable
+ * failures retain it; success and definitive pre-commit rejection rotate it.
+ */
+export class TaskMutationIdentity {
+  private mutation: ApplicationMutationOptions | undefined;
+
+  async run<T>(execute: (mutation: ApplicationMutationOptions) => Promise<T>): Promise<T> {
+    const mutation = (this.mutation ??= { idempotencyKey: generateOperationIdentity() });
+    try {
+      const value = await execute(mutation);
+      this.mutation = undefined;
+      return value;
+    } catch (error) {
+      const metadata =
+        error !== null && typeof error === "object"
+          ? (error as { committed?: unknown; retryable?: unknown })
+          : undefined;
+      if (metadata?.committed === false && metadata.retryable !== true) {
+        this.mutation = undefined;
+      }
+      throw error;
+    }
+  }
+
+  rotate(): void {
+    this.mutation = undefined;
+  }
+}
 
 interface CanonicalMutationError {
   code?: unknown;

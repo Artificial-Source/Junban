@@ -1,6 +1,15 @@
 import type { CreateTaskInput, UpdateTaskInput, Task, Tag } from "./types.js";
-import type { IStorage, TagRow, TaskRow, TaskTagJoin } from "../storage/interface.js";
-import { normalizeReminderTimestamp } from "../storage/interface.js";
+import type {
+  IStorage,
+  ReminderOccurrenceRow,
+  TagRow,
+  TaskActivityRow,
+  TaskCommentRow,
+  TaskRelationRow,
+  TaskRow,
+  TaskTagJoin,
+} from "../storage/interface.js";
+import { normalizeReminderTimestamp, reminderOccurrenceId } from "../storage/interface.js";
 import type { TagService } from "./tags.js";
 import type { TaskFilter } from "./filters.js";
 import type { EventBus } from "./event-bus.js";
@@ -20,9 +29,26 @@ export interface TaskCreationRetryIdentity {
   fingerprint: string;
 }
 
+export interface TaskTagSnapshot {
+  taskId: string;
+  tagId: string;
+}
+
+/** Exact task-owned state used to prove ownership before removing a generated occurrence. */
+export interface TaskOwnedSnapshot {
+  task: TaskRow;
+  tags: TagRow[];
+  taskTags: TaskTagSnapshot[];
+  comments: TaskCommentRow[];
+  activity: TaskActivityRow[];
+  relations: TaskRelationRow[];
+  reminderOccurrences: ReminderOccurrenceRow[];
+}
+
 export interface UndoCompletionOccurrence {
   id: string;
   sourceId: string;
+  snapshot: TaskOwnedSnapshot;
 }
 
 export interface TaskCompletionState {
@@ -47,9 +73,26 @@ export interface TaskCompletionReceipt extends Task {
   completionDelta: TaskCompletionDelta;
 }
 
+export interface TaskDeleteReminderDelta {
+  before: ReminderOccurrenceRow;
+  after: ReminderOccurrenceRow;
+}
+
+export interface TaskDeleteDelta {
+  /** Stable parent-before-child order for exact tree restoration. */
+  taskRows: TaskRow[];
+  /** Exact metadata for referenced tags; tags themselves are not delete-owned. */
+  tags: TagRow[];
+  taskTags: TaskTagSnapshot[];
+  comments: TaskCommentRow[];
+  activity: TaskActivityRow[];
+  relations: TaskRelationRow[];
+  reminderOccurrences: TaskDeleteReminderDelta[];
+}
+
 export interface TaskDeleteReceipt {
   tasks: Task[];
-  relations: Array<{ taskId: string; relatedTaskId: string; type: "blocks" }>;
+  deleteDelta: TaskDeleteDelta;
 }
 
 export interface TaskUpdateDeltaEntry {
@@ -141,6 +184,167 @@ export class TaskService {
 
   private runTaskMutation<T>(operation: () => T): T {
     return this.queries.runInTransaction(operation);
+  }
+
+  private exactRecordMatches(left: unknown, right: unknown): boolean {
+    if (Object.is(left, right)) return true;
+    if (left === null || right === null || typeof left !== "object" || typeof right !== "object") {
+      return false;
+    }
+    if (Array.isArray(left) || Array.isArray(right)) {
+      return (
+        Array.isArray(left) &&
+        Array.isArray(right) &&
+        left.length === right.length &&
+        left.every((value, index) => this.exactRecordMatches(value, right[index]))
+      );
+    }
+    const leftRecord = left as Record<string, unknown>;
+    const rightRecord = right as Record<string, unknown>;
+    const leftKeys = Object.keys(leftRecord).sort();
+    const rightKeys = Object.keys(rightRecord).sort();
+    return (
+      leftKeys.length === rightKeys.length &&
+      leftKeys.every(
+        (key, index) =>
+          key === rightKeys[index] && this.exactRecordMatches(leftRecord[key], rightRecord[key]),
+      )
+    );
+  }
+
+  private taskRowSnapshot(row: TaskRow): TaskRow {
+    return {
+      ...row,
+      creationIdentity: row.creationIdentity ?? null,
+      creationFingerprint: row.creationFingerprint ?? null,
+    };
+  }
+
+  private captureOwnedSnapshot(taskId: string): TaskOwnedSnapshot {
+    const row = this.queries.getTask(taskId)[0];
+    if (!row) throw new NotFoundError("Task", taskId);
+    const joins = this.queries.getTaskTags(taskId);
+    const relations = this.queries.getTaskRelations(taskId).map((relation) => ({ ...relation }));
+    return {
+      task: this.taskRowSnapshot(row),
+      tags: joins.map((join) => ({ ...join.tags })),
+      taskTags: joins.map((join) => ({ ...join.task_tags })),
+      comments: this.queries.listTaskComments(taskId).map((comment) => ({ ...comment })),
+      activity: this.queries.listTaskActivity(taskId).map((activity) => ({ ...activity })),
+      relations,
+      reminderOccurrences: this.queries
+        .getReminderDeliveryDiagnostics(new Date().toISOString())
+        .occurrences.filter((occurrence) => occurrence.taskId === taskId)
+        .map((occurrence) => ({ ...occurrence })),
+    };
+  }
+
+  private reminderStateAfterTaskDelete(
+    occurrence: ReminderOccurrenceRow,
+    deletedAt: string,
+  ): ReminderOccurrenceRow {
+    if (occurrence.status === "delivered" || occurrence.status === "cancelled") {
+      return { ...occurrence };
+    }
+    return {
+      ...occurrence,
+      status: "cancelled",
+      claimOwner: null,
+      claimExpiresAt: null,
+      deliveredAt: null,
+      deliveredChannel: null,
+      updatedAt: deletedAt,
+    };
+  }
+
+  private captureDeleteDelta(rows: TaskRow[], deletedAt: string): TaskDeleteDelta {
+    const taskRows = rows.map((row) => this.taskRowSnapshot(row));
+    const ids = new Set(taskRows.map((row) => row.id));
+    const joins = this.queries.getTaskTagsByTaskIds([...ids]);
+    const tags = [...new Map(joins.map((join) => [join.tags.id, { ...join.tags }])).values()];
+    return {
+      taskRows,
+      tags,
+      taskTags: joins.map((join) => ({ ...join.task_tags })),
+      comments: taskRows.flatMap((row) =>
+        this.queries.listTaskComments(row.id).map((comment) => ({ ...comment })),
+      ),
+      activity: taskRows.flatMap((row) =>
+        this.queries.listTaskActivity(row.id).map((activity) => ({ ...activity })),
+      ),
+      relations: this.queries
+        .listTaskRelations()
+        .filter((relation) => ids.has(relation.taskId) || ids.has(relation.relatedTaskId))
+        .map((relation) => ({ ...relation })),
+      reminderOccurrences: this.queries
+        .getReminderDeliveryDiagnostics(deletedAt)
+        .occurrences.filter((occurrence) => ids.has(occurrence.taskId))
+        .map((occurrence) => ({
+          before: { ...occurrence },
+          after: this.reminderStateAfterTaskDelete(occurrence, deletedAt),
+        })),
+    };
+  }
+
+  private sortedRecords<T>(records: readonly T[], key: (record: T) => string): T[] {
+    return [...records].sort((left, right) => key(left).localeCompare(key(right)));
+  }
+
+  private assertOwnedSnapshotAbsent(snapshot: TaskOwnedSnapshot): void {
+    const taskId = snapshot.task.id;
+    const hasDependentState =
+      this.queries.getTaskTags(taskId).length > 0 ||
+      this.queries.listTaskComments(taskId).length > 0 ||
+      this.queries.listTaskActivity(taskId).length > 0 ||
+      this.queries.getTaskRelations(taskId).length > 0 ||
+      this.queries
+        .getReminderDeliveryDiagnostics(new Date().toISOString())
+        .occurrences.some((occurrence) => occurrence.taskId === taskId);
+    if (hasDependentState) {
+      throw new ConflictError(
+        `Generated occurrence dependencies remain after task removal: ${taskId}`,
+      );
+    }
+  }
+
+  private assertOwnedSnapshotCurrent(snapshot: TaskOwnedSnapshot): void {
+    const currentRow = this.queries.getTask(snapshot.task.id)[0];
+    if (!currentRow || !this.exactRecordMatches(this.taskRowSnapshot(currentRow), snapshot.task)) {
+      throw new ConflictError(
+        `Generated occurrence changed after completion and cannot be removed: ${snapshot.task.id}`,
+      );
+    }
+    const currentJoins = this.queries.getTaskTags(snapshot.task.id);
+    const currentTags = currentJoins.map((join) => join.tags);
+    const currentTaskTags = currentJoins.map((join) => join.task_tags);
+    const relationKey = (relation: TaskRelationRow): string =>
+      `${relation.taskId}\u0000${relation.relatedTaskId}\u0000${relation.type}`;
+    const matches = <T>(current: T[], expected: T[], key: (record: T) => string): boolean =>
+      this.exactRecordMatches(this.sortedRecords(current, key), this.sortedRecords(expected, key));
+    if (
+      !matches(currentTags, snapshot.tags, (tag) => tag.id) ||
+      !matches(currentTaskTags, snapshot.taskTags, (join) => `${join.taskId}\u0000${join.tagId}`) ||
+      !this.exactRecordMatches(
+        this.queries.listTaskComments(snapshot.task.id),
+        snapshot.comments,
+      ) ||
+      !this.exactRecordMatches(
+        this.queries.listTaskActivity(snapshot.task.id),
+        snapshot.activity,
+      ) ||
+      !matches(this.queries.getTaskRelations(snapshot.task.id), snapshot.relations, relationKey) ||
+      !matches(
+        this.queries
+          .getReminderDeliveryDiagnostics(new Date().toISOString())
+          .occurrences.filter((occurrence) => occurrence.taskId === snapshot.task.id),
+        snapshot.reminderOccurrences,
+        (occurrence) => occurrence.id,
+      )
+    ) {
+      throw new ConflictError(
+        `Generated occurrence dependencies changed after completion: ${snapshot.task.id}`,
+      );
+    }
   }
 
   /** Insert one task inside the caller's transaction without exposing events early. */
@@ -405,7 +609,11 @@ export class TaskService {
             getNextOccurrenceId(id),
           );
           events.push({ type: "create", task: next });
-          delta.createdOccurrences.push({ id: next.id, sourceId: id });
+          delta.createdOccurrences.push({
+            id: next.id,
+            sourceId: id,
+            snapshot: this.captureOwnedSnapshot(next.id),
+          });
         }
       }
     }
@@ -453,12 +661,22 @@ export class TaskService {
         if (getNextOccurrenceId(occurrence.sourceId) !== occurrence.id) {
           throw new ConflictError("Completion undo occurrence identity is not deterministic");
         }
-        const rows = this.queries.getTask(occurrence.id);
-        if (rows.length === 0) continue;
-        if (rows[0].recurrenceSourceId !== occurrence.sourceId) {
-          throw new ConflictError(`Completion undo cannot remove unrelated task: ${occurrence.id}`);
+        if (
+          occurrence.snapshot.task.id !== occurrence.id ||
+          occurrence.snapshot.task.recurrenceSourceId !== occurrence.sourceId
+        ) {
+          throw new ConflictError("Completion undo occurrence snapshot identity is invalid");
         }
+        const rows = this.queries.getTask(occurrence.id);
+        if (rows.length === 0) {
+          this.assertOwnedSnapshotAbsent(occurrence.snapshot);
+          continue;
+        }
+        this.assertOwnedSnapshotCurrent(occurrence.snapshot);
         removed.push(this.hydrateTasks(rows, this.queries.getTaskTags(occurrence.id))[0]!);
+        for (const reminder of occurrence.snapshot.reminderOccurrences) {
+          this.queries.deleteReminderOccurrence(reminder.id);
+        }
         this.queries.deleteTaskTags(occurrence.id);
         this.queries.deleteTask(occurrence.id);
       }
@@ -517,7 +735,7 @@ export class TaskService {
     return uncompleted;
   }
 
-  private deleteTaskRecords(ids: string[]): TaskDeleteReceipt {
+  private deleteRowsForRoots(ids: string[]): { uniqueRootIds: string[]; deletedRows: TaskRow[] } {
     const uniqueRootIds = [...new Set(ids)];
     const allRows = this.queries.listTasks();
     const rowById = new Map(allRows.map((row) => [row.id, row]));
@@ -553,26 +771,49 @@ export class TaskService {
     // Undo can restore this stable parent-before-child ordering even when the
     // caller selected overlapping roots in child-first order.
     deletedRows.sort((left, right) => capturedDepth(left) - capturedDepth(right));
+    return { uniqueRootIds, deletedRows };
+  }
 
+  private deleteTaskRecords(
+    ids: string[],
+    validateReceipt?: (receipt: TaskDeleteReceipt) => void,
+  ): TaskDeleteReceipt {
+    const { uniqueRootIds, deletedRows } = this.deleteRowsForRoots(ids);
+    const deletedIds = new Set(deletedRows.map((row) => row.id));
     const tagRows = this.queries.getTaskTagsByTaskIds([...deletedIds]);
     const tasks = this.hydrateTasks(deletedRows, tagRows);
-    const relations = this.queries
-      .listTaskRelations()
-      .filter(
-        (relation) => deletedIds.has(relation.taskId) || deletedIds.has(relation.relatedTaskId),
-      )
-      .map((relation) => ({ ...relation }));
+    const deletedAt = new Date().toISOString();
+    const deleteDelta = this.captureDeleteDelta(deletedRows, deletedAt);
+    const receipt = { tasks, deleteDelta };
+    validateReceipt?.(receipt);
 
     if (deletedIds.size > 0) {
       this.queries.deleteManyTaskTags([...deletedIds]);
       this.queries.deleteManyTasks(uniqueRootIds);
-      this.queries.reconcileReminderOccurrences(new Date().toISOString());
+      for (const reminder of deleteDelta.reminderOccurrences) {
+        if (this.exactRecordMatches(reminder.before, reminder.after)) continue;
+        this.queries.deleteReminderOccurrence(reminder.before.id);
+        this.queries.insertReminderOccurrence(reminder.after);
+      }
     }
-    return { tasks, relations };
+    return receipt;
   }
 
-  async delete(id: string): Promise<TaskDeleteReceipt> {
-    const receipt = this.runTaskMutation(() => this.deleteTaskRecords([id]));
+  /** Exact, non-mutating candidate used by the application replay-size gate. */
+  async previewDelete(ids: string[]): Promise<TaskDeleteReceipt> {
+    const { deletedRows } = this.deleteRowsForRoots(ids);
+    const deletedIds = deletedRows.map((row) => row.id);
+    return {
+      tasks: this.hydrateTasks(deletedRows, this.queries.getTaskTagsByTaskIds(deletedIds)),
+      deleteDelta: this.captureDeleteDelta(deletedRows, new Date().toISOString()),
+    };
+  }
+
+  async delete(
+    id: string,
+    validateReceipt?: (receipt: TaskDeleteReceipt) => void,
+  ): Promise<TaskDeleteReceipt> {
+    const receipt = this.runTaskMutation(() => this.deleteTaskRecords([id], validateReceipt));
     for (const task of receipt.tasks) {
       logger.debug("Task deleted", { id: task.id });
       this.eventBus?.emit("task:delete", task);
@@ -598,11 +839,262 @@ export class TaskService {
   }
 
   /** Delete multiple tasks in one transaction and return exact undo ownership. */
-  async deleteMany(ids: string[]): Promise<TaskDeleteReceipt> {
+  async deleteMany(
+    ids: string[],
+    validateReceipt?: (receipt: TaskDeleteReceipt) => void,
+  ): Promise<TaskDeleteReceipt> {
     logger.debug("Deleting batch", { count: ids.length });
-    const receipt = this.runTaskMutation(() => this.deleteTaskRecords(ids));
+    const receipt = this.runTaskMutation(() => this.deleteTaskRecords(ids, validateReceipt));
     for (const task of receipt.tasks) this.eventBus?.emit("task:delete", task);
     return receipt;
+  }
+
+  /**
+   * Atomically restore every delete-owned row. Matching rows from a prior partial
+   * restore are accepted; any extra or conflicting row aborts the whole retry.
+   */
+  async undoDelete(delta: TaskDeleteDelta): Promise<Task[]> {
+    const restoredEventIds: string[] = [];
+    const restored = this.runTaskMutation(() => {
+      const taskRows = delta.taskRows.map((row) => this.taskRowSnapshot(row));
+      const taskIds = new Set(taskRows.map((row) => row.id));
+      if (taskIds.size !== taskRows.length) {
+        throw new ConflictError("Delete undo contains duplicate task snapshots");
+      }
+      const tagsById = new Map(delta.tags.map((tag) => [tag.id, tag]));
+      if (tagsById.size !== delta.tags.length) {
+        throw new ConflictError("Delete undo contains duplicate tag snapshots");
+      }
+      const taskTagsByKey = new Map(
+        delta.taskTags.map((join) => [`${join.taskId}\u0000${join.tagId}`, join]),
+      );
+      const commentsById = new Map(delta.comments.map((comment) => [comment.id, comment]));
+      const activityById = new Map(delta.activity.map((activity) => [activity.id, activity]));
+      const relationKey = (relation: TaskRelationRow): string =>
+        `${relation.taskId}\u0000${relation.relatedTaskId}\u0000${relation.type}`;
+      const relationsByKey = new Map(
+        delta.relations.map((relation) => [relationKey(relation), relation]),
+      );
+      const remindersById = new Map(
+        delta.reminderOccurrences.map((reminder) => [reminder.before.id, reminder]),
+      );
+      if (
+        taskTagsByKey.size !== delta.taskTags.length ||
+        commentsById.size !== delta.comments.length ||
+        activityById.size !== delta.activity.length ||
+        relationsByKey.size !== delta.relations.length ||
+        remindersById.size !== delta.reminderOccurrences.length
+      ) {
+        throw new ConflictError("Delete undo contains duplicate dependent snapshots");
+      }
+
+      for (const join of delta.taskTags) {
+        if (!taskIds.has(join.taskId) || !tagsById.has(join.tagId)) {
+          throw new ConflictError("Delete undo task-tag snapshot is not owned by the deletion");
+        }
+      }
+      for (const comment of delta.comments) {
+        if (!taskIds.has(comment.taskId)) {
+          throw new ConflictError("Delete undo comment snapshot is not owned by the deletion");
+        }
+      }
+      for (const activity of delta.activity) {
+        if (!taskIds.has(activity.taskId)) {
+          throw new ConflictError("Delete undo activity snapshot is not owned by the deletion");
+        }
+      }
+      for (const relation of delta.relations) {
+        if (!taskIds.has(relation.taskId) && !taskIds.has(relation.relatedTaskId)) {
+          throw new ConflictError("Delete undo relation snapshot is not owned by the deletion");
+        }
+      }
+      for (const reminder of delta.reminderOccurrences) {
+        if (
+          reminder.before.id !==
+          reminderOccurrenceId(reminder.before.taskId, reminder.before.scheduledAt)
+        ) {
+          throw new ConflictError("Delete undo reminder identity is invalid");
+        }
+        if (!taskIds.has(reminder.before.taskId)) {
+          throw new ConflictError("Delete undo reminder snapshot is not owned by the deletion");
+        }
+        const expectedAfter = this.reminderStateAfterTaskDelete(
+          reminder.before,
+          reminder.after.updatedAt,
+        );
+        if (!this.exactRecordMatches(reminder.after, expectedAfter)) {
+          throw new ConflictError("Delete undo reminder transition is invalid");
+        }
+        const current = this.queries.getReminderOccurrence(reminder.before.id);
+        const deleteOwnedTransition = !this.exactRecordMatches(reminder.before, reminder.after);
+        if (!current && !deleteOwnedTransition) {
+          throw new ConflictError(
+            `Unchanged reminder occurrence disappeared during delete undo: ${reminder.before.id}`,
+          );
+        }
+        if (
+          current &&
+          !this.exactRecordMatches(current, reminder.before) &&
+          !this.exactRecordMatches(current, reminder.after)
+        ) {
+          throw new ConflictError(
+            `Reminder occurrence diverged during delete undo: ${reminder.before.id}`,
+          );
+        }
+      }
+
+      for (const tag of delta.tags) {
+        const current = this.queries.getTag(tag.id)[0];
+        if (!current || !this.exactRecordMatches(current, tag)) {
+          throw new ConflictError(`Delete undo tag changed or disappeared: ${tag.id}`);
+        }
+      }
+
+      for (const row of taskRows) {
+        const current = this.queries.getTask(row.id)[0];
+        if (current && !this.exactRecordMatches(this.taskRowSnapshot(current), row)) {
+          throw new ConflictError(`Task already exists with different content: ${row.id}`);
+        }
+        if (!current && row.creationIdentity) {
+          const identityOwner = this.queries.getTaskByCreationIdentity(row.creationIdentity)[0];
+          if (identityOwner && identityOwner.id !== row.id) {
+            throw new ConflictError(`Task creation identity is already owned: ${row.id}`);
+          }
+        }
+        if (!current && row.recurrenceSourceId) {
+          const recurrenceOwner = this.queries.getTaskByRecurrenceSourceId(
+            row.recurrenceSourceId,
+          )[0];
+          if (recurrenceOwner && recurrenceOwner.id !== row.id) {
+            throw new ConflictError(`Task recurrence identity is already owned: ${row.id}`);
+          }
+        }
+        if (row.parentId && !taskIds.has(row.parentId) && !this.queries.getTask(row.parentId)[0]) {
+          throw new ConflictError(`Delete undo parent disappeared: ${row.parentId}`);
+        }
+        if (row.projectId && !this.queries.getProject(row.projectId)[0]) {
+          throw new ConflictError(`Delete undo project disappeared: ${row.projectId}`);
+        }
+        if (row.sectionId && !this.queries.getSection(row.sectionId)) {
+          throw new ConflictError(`Delete undo section disappeared: ${row.sectionId}`);
+        }
+      }
+
+      for (const taskId of taskIds) {
+        for (const join of this.queries.getTaskTags(taskId)) {
+          const expected = taskTagsByKey.get(
+            `${join.task_tags.taskId}\u0000${join.task_tags.tagId}`,
+          );
+          if (!expected)
+            throw new ConflictError(`Task tags diverged during delete undo: ${taskId}`);
+        }
+        for (const comment of this.queries.listTaskComments(taskId)) {
+          const expected = commentsById.get(comment.id);
+          if (!expected || !this.exactRecordMatches(comment, expected)) {
+            throw new ConflictError(`Task comments diverged during delete undo: ${taskId}`);
+          }
+        }
+        for (const activity of this.queries.listTaskActivity(taskId)) {
+          const expected = activityById.get(activity.id);
+          if (!expected || !this.exactRecordMatches(activity, expected)) {
+            throw new ConflictError(`Task activity diverged during delete undo: ${taskId}`);
+          }
+        }
+      }
+      for (const comment of delta.comments) {
+        const current = this.queries.getTaskComment(comment.id);
+        if (current && !this.exactRecordMatches(current, comment)) {
+          throw new ConflictError(`Comment identity is already occupied: ${comment.id}`);
+        }
+      }
+      for (const activity of delta.activity) {
+        const current = this.queries.getTaskActivity(activity.id);
+        if (current && !this.exactRecordMatches(current, activity)) {
+          throw new ConflictError(`Activity identity is already occupied: ${activity.id}`);
+        }
+      }
+      for (const relation of this.queries.listTaskRelations()) {
+        if (!taskIds.has(relation.taskId) && !taskIds.has(relation.relatedTaskId)) continue;
+        const expected = relationsByKey.get(relationKey(relation));
+        if (!expected || !this.exactRecordMatches(relation, expected)) {
+          throw new ConflictError("Task relations diverged during delete undo");
+        }
+      }
+      for (const reminder of this.queries.getReminderDeliveryDiagnostics(new Date().toISOString())
+        .occurrences) {
+        if (taskIds.has(reminder.taskId) && !remindersById.has(reminder.id)) {
+          throw new ConflictError(`Task reminders diverged during delete undo: ${reminder.taskId}`);
+        }
+      }
+      for (const relation of delta.relations) {
+        for (const endpoint of [relation.taskId, relation.relatedTaskId]) {
+          if (!taskIds.has(endpoint) && !this.queries.getTask(endpoint)[0]) {
+            throw new ConflictError(`Delete undo relation endpoint disappeared: ${endpoint}`);
+          }
+        }
+      }
+
+      for (const row of taskRows) {
+        if (this.queries.getTask(row.id).length === 0) {
+          this.queries.insertTaskWithId(row);
+          restoredEventIds.push(row.id);
+        }
+      }
+
+      for (const taskId of taskIds) this.queries.deleteTaskTags(taskId);
+      for (const join of delta.taskTags) this.queries.insertTaskTag(join.taskId, join.tagId);
+
+      for (const taskId of taskIds) {
+        for (const comment of this.queries.listTaskComments(taskId)) {
+          this.queries.deleteTaskComment(comment.id);
+        }
+      }
+      for (const comment of delta.comments) this.queries.insertTaskComment(comment);
+
+      for (const taskId of taskIds) {
+        for (const activity of this.queries.listTaskActivity(taskId)) {
+          this.queries.deleteTaskActivity(activity.id);
+        }
+      }
+      for (const activity of delta.activity) this.queries.insertTaskActivity(activity);
+
+      for (const relation of this.queries.listTaskRelations()) {
+        if (taskIds.has(relation.taskId) || taskIds.has(relation.relatedTaskId)) {
+          this.queries.deleteTaskRelation(relation.taskId, relation.relatedTaskId);
+        }
+      }
+      for (const relation of delta.relations) this.queries.insertTaskRelation(relation);
+
+      for (const reminder of delta.reminderOccurrences) {
+        if (this.exactRecordMatches(reminder.before, reminder.after)) continue;
+        const current = this.queries.getReminderOccurrence(reminder.before.id);
+        if (current && this.exactRecordMatches(current, reminder.before)) continue;
+        if (current) this.queries.deleteReminderOccurrence(current.id);
+        this.queries.insertReminderOccurrence(reminder.before);
+      }
+
+      return this.hydrateTasks(
+        taskRows.flatMap((row) => this.queries.getTask(row.id)),
+        this.queries.getTaskTagsByTaskIds([...taskIds]),
+      );
+    });
+
+    const restoredById = new Map(restored.map((task) => [task.id, task]));
+    for (const id of restoredEventIds) {
+      const task = restoredById.get(id);
+      if (task) this.eventBus?.emit("task:create", task);
+    }
+    return restored;
+  }
+
+  /** Exact, non-mutating result candidate for bounded delete-undo replay. */
+  async previewUndoDelete(delta: TaskDeleteDelta): Promise<Task[]> {
+    const tagsById = new Map(delta.tags.map((tag) => [tag.id, tag]));
+    const joins = delta.taskTags.flatMap((join) => {
+      const tag = tagsById.get(join.tagId);
+      return tag ? [{ task_tags: join, tags: tag }] : [];
+    });
+    return this.hydrateTasks(delta.taskRows, joins);
   }
 
   /** Update multiple tasks with the same changes. */
@@ -679,6 +1171,12 @@ export class TaskService {
           throw new ConflictError(`Task changed after update and cannot be undone: ${entry.id}`);
         }
         const before = entry.before;
+        for (const tag of before.tags) {
+          const currentTag = this.queries.getTag(tag.id)[0];
+          if (!currentTag || !this.exactRecordMatches(currentTag, tag)) {
+            throw new ConflictError(`Task tag changed after update: ${tag.id}`);
+          }
+        }
         this.queries.updateTask(entry.id, {
           title: before.title,
           description: before.description,
@@ -703,9 +1201,7 @@ export class TaskService {
           updatedAt: before.updatedAt,
         });
         this.queries.deleteTaskTags(entry.id);
-        for (const tag of this.resolveTagsForMutation(before.tags.map((item) => item.name))) {
-          this.queries.insertTaskTag(entry.id, tag.id);
-        }
+        for (const tag of before.tags) this.queries.insertTaskTag(entry.id, tag.id);
         changed.push(
           this.hydrateTasks(this.queries.getTask(entry.id), this.queries.getTaskTags(entry.id))[0]!,
         );
@@ -755,8 +1251,9 @@ export class TaskService {
       })
     )
       return false;
-    const names = (value: Task) => value.tags.map((tag) => tag.name).sort();
-    return JSON.stringify(names(existing)) === JSON.stringify(names(snapshot));
+    const tags = (value: Task) =>
+      [...value.tags].sort((left, right) => left.id.localeCompare(right.id));
+    return this.exactRecordMatches(tags(existing), tags(snapshot));
   }
 
   /** Restore a previously deleted task (for undo). Exact retries are idempotent. */

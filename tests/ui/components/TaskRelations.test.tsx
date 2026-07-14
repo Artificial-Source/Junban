@@ -125,6 +125,72 @@ describe("TaskRelations", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Cycle rejected");
   });
 
+  it("retains an ambiguous add identity for retry but rotates it across remount", async () => {
+    const ambiguous = Object.assign(new Error("Response lost"), { retryable: true });
+    vi.mocked(taskApi.addTaskRelation)
+      .mockRejectedValueOnce(ambiguous)
+      .mockResolvedValue(undefined);
+    const first = render(<Harness />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Add relation" }));
+    fireEvent.change(screen.getByLabelText("Search tasks to link"), {
+      target: { value: "Related" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add blocks relation to Related task" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Response lost");
+    fireEvent.click(screen.getByRole("button", { name: "Add blocks relation to Related task" }));
+    await waitFor(() => expect(screen.queryByLabelText("Search tasks to link")).toBeNull());
+
+    const firstIdentity = vi.mocked(taskApi.addTaskRelation).mock.calls[0][3]?.idempotencyKey;
+    expect(firstIdentity).toBeTruthy();
+    expect(vi.mocked(taskApi.addTaskRelation).mock.calls[1][3]?.idempotencyKey).toBe(firstIdentity);
+
+    first.unmount();
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: "Add relation" }));
+    fireEvent.change(screen.getByLabelText("Search tasks to link"), {
+      target: { value: "Related" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add blocks relation to Related task" }));
+    await waitFor(() => expect(taskApi.addTaskRelation).toHaveBeenCalledTimes(3));
+    expect(vi.mocked(taskApi.addTaskRelation).mock.calls[2][3]?.idempotencyKey).not.toBe(
+      firstIdentity,
+    );
+  });
+
+  it("rotates inverse relation identities and mirrors ambiguous remove retry behavior", async () => {
+    const related = makeTask({ id: "task-2", title: "Related task" });
+    const ambiguous = Object.assign(new Error("Remove response lost"), { retryable: true });
+    vi.mocked(taskApi.removeTaskRelation)
+      .mockRejectedValueOnce(ambiguous)
+      .mockResolvedValueOnce(undefined);
+    vi.mocked(taskApi.addTaskRelation).mockResolvedValueOnce(undefined);
+    render(<Harness initialBlocks={[related]} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove blocks relation to Related task" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Remove response lost");
+    fireEvent.click(screen.getByRole("button", { name: "Remove blocks relation to Related task" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Remove blocks relation to Related task" }),
+      ).toBeNull(),
+    );
+    const removeIdentity = vi.mocked(taskApi.removeTaskRelation).mock.calls[0][2]?.idempotencyKey;
+    expect(vi.mocked(taskApi.removeTaskRelation).mock.calls[1][2]?.idempotencyKey).toBe(
+      removeIdentity,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Add relation" }));
+    fireEvent.change(screen.getByLabelText("Search tasks to link"), {
+      target: { value: "Related" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add blocks relation to Related task" }));
+    await waitFor(() => expect(taskApi.addTaskRelation).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(taskApi.addTaskRelation).mock.calls[0][3]?.idempotencyKey).not.toBe(
+      removeIdentity,
+    );
+  });
+
   it("awaits remove and retains the relation with local retry focus on failure", async () => {
     vi.mocked(taskApi.removeTaskRelation).mockRejectedValue(new Error("Remove rejected"));
     const related = makeTask({ id: "task-2", title: "Related task" });

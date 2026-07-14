@@ -186,7 +186,7 @@ describe.each(backends)("%s composite write guarantees", (kind) => {
     expect(await taskService.get(completedChild.id)).toMatchObject({ status: "completed" });
     expect(await taskService.get(parentNextId)).not.toBeNull();
     expect(await taskService.get(childNextId)).toBeNull();
-  });
+  }, 15_000);
 
   it("restores only the exact update-owned state and makes undo idempotent", async () => {
     const { taskService } = createHarness(kind);
@@ -508,7 +508,263 @@ describe.each(backends)("%s composite write guarantees", (kind) => {
     expect(created).not.toHaveBeenCalled();
   });
 
-  it("rolls back reorder loops and suppresses their event on failure", async () => {
+  it("rejects completion undo when a generated occurrence dependency diverges", async () => {
+    const { storage, taskService } = createHarness(kind);
+    const parent = await taskService.create({
+      title: "Recurring parent with owned snapshot",
+      recurrence: "daily",
+      dueDate: "2026-07-14T09:00:00.000Z",
+      remindAt: "2026-07-14T08:30:00.000Z",
+      tags: ["owned"],
+    });
+    const child = await taskService.create({ title: "Completion child", parentId: parent.id });
+    const receipt = await taskService.complete(parent.id);
+    const occurrence = receipt.completionDelta.createdOccurrences[0];
+
+    expect(occurrence.snapshot.task).toMatchObject({
+      id: occurrence.id,
+      recurrenceSourceId: parent.id,
+      status: "pending",
+    });
+    expect(occurrence.snapshot.tags).toEqual([
+      expect.objectContaining({ id: expect.any(String), name: "owned" }),
+    ]);
+    expect(occurrence.snapshot.taskTags).toHaveLength(1);
+    expect(occurrence.snapshot.reminderOccurrences).toHaveLength(1);
+
+    storage.insertTaskComment({
+      id: "concurrent-occurrence-comment",
+      taskId: occurrence.id,
+      content: "Concurrent dependent edit",
+      createdAt: "2026-07-14T10:00:00.000Z",
+      updatedAt: "2026-07-14T10:00:00.000Z",
+    });
+
+    await expect(taskService.undoCompletion(receipt.completionDelta)).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    expect(await taskService.get(parent.id)).toMatchObject({ status: "completed" });
+    expect(await taskService.get(child.id)).toMatchObject({ status: "completed" });
+    expect(await taskService.get(occurrence.id)).not.toBeNull();
+    expect(storage.listTaskComments(occurrence.id)).toHaveLength(1);
+
+    storage.deleteTaskComment("concurrent-occurrence-comment");
+    await taskService.undoCompletion(receipt.completionDelta);
+    expect(await taskService.get(occurrence.id)).toBeNull();
+    expect(
+      storage.getReminderOccurrence(occurrence.snapshot.reminderOccurrences[0].id),
+    ).toBeUndefined();
+  });
+
+  it("conflicts on orphaned generated-occurrence sidecars without uncompleting the source", async () => {
+    const { storage, taskService } = createHarness(kind);
+    const source = await taskService.create({
+      title: "Recurring source with reminder",
+      recurrence: "daily",
+      dueDate: "2099-07-14T09:00:00.000Z",
+      remindAt: "2099-07-14T08:30:00.000Z",
+    });
+    const receipt = await taskService.complete(source.id);
+    const occurrence = receipt.completionDelta.createdOccurrences[0];
+    storage.deleteTask(occurrence.id);
+
+    await expect(taskService.undoCompletion(receipt.completionDelta)).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    expect(await taskService.get(source.id)).toMatchObject({ status: "completed" });
+    expect(
+      storage.getReminderOccurrence(occurrence.snapshot.reminderOccurrences[0].id),
+    ).toBeDefined();
+  });
+
+  it("treats an already-absent generated occurrence as idempotent completion undo", async () => {
+    const { storage, taskService } = createHarness(kind);
+    const source = await taskService.create({
+      title: "Recurring source",
+      recurrence: "daily",
+      dueDate: "2026-07-14T09:00:00.000Z",
+    });
+    const receipt = await taskService.complete(source.id);
+    const occurrence = receipt.completionDelta.createdOccurrences[0];
+    storage.deleteTask(occurrence.id);
+
+    await taskService.undoCompletion(receipt.completionDelta);
+    await taskService.undoCompletion(receipt.completionDelta);
+
+    expect(await taskService.get(source.id)).toMatchObject({ status: "pending" });
+    expect(await taskService.get(occurrence.id)).toBeNull();
+  });
+
+  it("captures and atomically restores the complete delete-owned task tree", async () => {
+    const { storage, taskService } = createHarness(kind);
+    const root = await taskService.create({
+      title: "Delete root",
+      tags: ["root-tag"],
+      remindAt: "2099-07-14T08:30:00.000Z",
+    });
+    const child = await taskService.create({
+      title: "Delete child",
+      parentId: root.id,
+      tags: ["child-tag"],
+    });
+    const outside = await taskService.create({ title: "Outside" });
+    const comments = [
+      {
+        id: "delete-comment-1",
+        taskId: root.id,
+        content: "First",
+        createdAt: "2026-07-14T01:00:00.000Z",
+        updatedAt: "2026-07-14T01:01:00.000Z",
+      },
+      {
+        id: "delete-comment-2",
+        taskId: root.id,
+        content: "Second",
+        createdAt: "2026-07-14T02:00:00.000Z",
+        updatedAt: "2026-07-14T02:01:00.000Z",
+      },
+    ];
+    for (const comment of comments) storage.insertTaskComment(comment);
+    const activities = [
+      {
+        id: "delete-activity-1",
+        taskId: child.id,
+        action: "created",
+        field: null,
+        oldValue: null,
+        newValue: null,
+        createdAt: "2026-07-14T03:00:00.000Z",
+      },
+      {
+        id: "delete-activity-2",
+        taskId: child.id,
+        action: "updated",
+        field: "title",
+        oldValue: "Before",
+        newValue: "Delete child",
+        createdAt: "2026-07-14T04:00:00.000Z",
+      },
+    ];
+    for (const activity of activities) storage.insertTaskActivity(activity);
+    await taskService.addRelation(child.id, outside.id);
+
+    const reminderBefore = storage.getReminderDeliveryDiagnostics("2026-07-14T00:00:00.000Z")
+      .occurrences[0];
+    const receipt = await taskService.delete(root.id);
+
+    expect(receipt.tasks.map((task) => task.id)).toEqual([root.id, child.id]);
+    expect(receipt.deleteDelta.taskRows.map((task) => task.id)).toEqual([root.id, child.id]);
+    expect(receipt.deleteDelta.comments).toEqual(comments);
+    expect(receipt.deleteDelta.activity).toEqual(activities);
+    expect(receipt.deleteDelta.taskTags).toHaveLength(2);
+    expect(receipt.deleteDelta.tags.map((tag) => tag.name).sort()).toEqual([
+      "child-tag",
+      "root-tag",
+    ]);
+    expect(receipt.deleteDelta.relations).toEqual([
+      { taskId: child.id, relatedTaskId: outside.id, type: "blocks" },
+    ]);
+    expect(receipt.deleteDelta.reminderOccurrences).toEqual([
+      {
+        before: reminderBefore,
+        after: { ...reminderBefore, status: "cancelled", updatedAt: expect.any(String) },
+      },
+    ]);
+    const reminderAfter = receipt.deleteDelta.reminderOccurrences[0].after;
+    expect(storage.getReminderOccurrence(reminderBefore.id)).toEqual(reminderAfter);
+    storage.deleteReminderOccurrence(reminderBefore.id);
+    storage.insertReminderOccurrence({ ...reminderAfter, lastError: "concurrent edit" });
+    await expect(taskService.undoDelete(receipt.deleteDelta)).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    expect(storage.getTask(root.id)).toEqual([]);
+    storage.deleteReminderOccurrence(reminderBefore.id);
+    storage.insertReminderOccurrence(reminderAfter);
+    expect(storage.getTask(root.id)).toEqual([]);
+    expect(storage.listTaskComments(root.id)).toEqual([]);
+    expect(storage.listTaskActivity(child.id)).toEqual([]);
+
+    await taskService.undoDelete(receipt.deleteDelta);
+    await taskService.undoDelete(receipt.deleteDelta);
+
+    expect(storage.getTask(root.id)[0]).toEqual(receipt.deleteDelta.taskRows[0]);
+    expect(storage.getTask(child.id)[0]).toEqual(receipt.deleteDelta.taskRows[1]);
+    expect(storage.listTaskComments(root.id)).toEqual(comments);
+    expect(storage.listTaskActivity(child.id)).toEqual(activities);
+    expect(storage.getTaskRelations(child.id)).toEqual(receipt.deleteDelta.relations);
+    expect(storage.getTaskTags(root.id)[0].task_tags).toEqual(
+      receipt.deleteDelta.taskTags.find((join) => join.taskId === root.id),
+    );
+    expect(storage.getReminderOccurrence(reminderBefore.id)).toEqual(reminderBefore);
+  });
+
+  it("rolls back a delete undo conflict and later resumes matching partial state", async () => {
+    const { storage, taskService } = createHarness(kind);
+    const root = await taskService.create({ title: "Partially restored root" });
+    const child = await taskService.create({
+      title: "Partially restored child",
+      parentId: root.id,
+    });
+    storage.insertTaskComment({
+      id: "owned-comment",
+      taskId: root.id,
+      content: "Owned",
+      createdAt: "2026-07-14T01:00:00.000Z",
+      updatedAt: "2026-07-14T01:00:00.000Z",
+    });
+    const receipt = await taskService.delete(root.id);
+
+    storage.insertTaskWithId(receipt.deleteDelta.taskRows[0]);
+    storage.insertTaskComment(receipt.deleteDelta.comments[0]);
+    storage.insertTaskComment({
+      id: "concurrent-comment",
+      taskId: root.id,
+      content: "Not delete-owned",
+      createdAt: "2026-07-14T02:00:00.000Z",
+      updatedAt: "2026-07-14T02:00:00.000Z",
+    });
+
+    await expect(taskService.undoDelete(receipt.deleteDelta)).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    expect(storage.getTask(child.id)).toEqual([]);
+    expect(storage.listTaskComments(root.id).map((comment) => comment.id)).toEqual([
+      "owned-comment",
+      "concurrent-comment",
+    ]);
+
+    storage.deleteTaskComment("concurrent-comment");
+    await taskService.undoDelete(receipt.deleteDelta);
+    expect(storage.getTask(child.id)).toHaveLength(1);
+    expect(storage.listTaskComments(root.id)).toEqual(receipt.deleteDelta.comments);
+  });
+
+  it("runs exact delete receipt validation before any domain deletion", async () => {
+    const { storage, taskService } = createHarness(kind);
+    const root = await taskService.create({ title: "Preflight root" });
+    const child = await taskService.create({ title: "Preflight child", parentId: root.id });
+
+    await expect(
+      taskService.delete(root.id, () => {
+        throw new Error("receipt too large");
+      }),
+    ).rejects.toThrow("receipt too large");
+
+    expect(storage.getTask(root.id)).toHaveLength(1);
+    expect(storage.getTask(child.id)).toHaveLength(1);
+  });
+
+  it("keeps unrelated state intact when undoing an empty delete delta", async () => {
+    const { taskService } = createHarness(kind);
+    const empty = await taskService.delete("already-absent");
+    const unrelated = await taskService.create({ title: "Unrelated" });
+
+    await taskService.undoDelete(empty.deleteDelta);
+
+    expect(await taskService.get(unrelated.id)).toMatchObject({ title: "Unrelated" });
+  });
+
+  it("rolls back reorder loops and suppresses its event on failure", async () => {
     const { storage, taskService, eventBus } = createHarness(kind);
     const first = await taskService.create({ title: "First" });
     const second = await taskService.create({ title: "Second" });

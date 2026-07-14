@@ -263,7 +263,18 @@ describe("TaskService", () => {
 
     it("returns false for a non-existent task", async () => {
       const result = await taskService.delete("no-such-id");
-      expect(result).toEqual({ tasks: [], relations: [] });
+      expect(result).toEqual({
+        tasks: [],
+        deleteDelta: {
+          taskRows: [],
+          tags: [],
+          taskTags: [],
+          comments: [],
+          activity: [],
+          relations: [],
+          reminderOccurrences: [],
+        },
+      });
     });
 
     it("emits task:delete event", async () => {

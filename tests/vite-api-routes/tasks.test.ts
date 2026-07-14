@@ -205,6 +205,30 @@ describe("vite task routes", () => {
     expect(services.taskService.update).not.toHaveBeenCalled();
   });
 
+  it("accepts an exact undo payload above the ordinary JSON limit", async () => {
+    const services = {
+      taskService: { undoDelete: vi.fn().mockResolvedValue([]) },
+    };
+    const request = createHarness(services);
+    const oversizedForOrdinaryRoutes = {
+      delta: {
+        taskRows: [],
+        tags: [],
+        taskTags: [],
+        comments: [],
+        activity: [],
+        relations: [],
+        reminderOccurrences: [],
+      },
+      padding: "x".repeat(10 * 1024 * 1024 + 1),
+    };
+
+    const response = await request("POST", "/api/tasks/delete/undo", oversizedForOrdinaryRoutes);
+
+    expect(response).toMatchObject({ status: 200, json: [] });
+    expect(services.taskService.undoDelete).toHaveBeenCalledOnce();
+  });
+
   it("rejects invalid relation payloads before calling addRelation", async () => {
     const services = {
       taskService: {

@@ -25,10 +25,28 @@ import {
   outdentTask,
   reorderTasks,
   importTasks,
+  addTaskRelation,
+  removeTaskRelation,
 } from "../../../src/ui/api/tasks.js";
 
 beforeEach(() => {
   vi.clearAllMocks();
+});
+
+describe("relation mutation identity ownership", () => {
+  it("does not retain an omitted relation identity in the API module", async () => {
+    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(undefined) });
+
+    await addTaskRelation("task-1", "task-2");
+    await addTaskRelation("task-1", "task-2");
+    await removeTaskRelation("task-1", "task-2");
+
+    for (const [, options] of mockFetch.mock.calls) {
+      expect((options as RequestInit | undefined)?.headers ?? {}).not.toHaveProperty(
+        "Idempotency-Key",
+      );
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -211,7 +229,19 @@ describe("deleteTask", () => {
   it("DELETEs /api/tasks/:id", async () => {
     mockFetch.mockResolvedValueOnce({
       ok: true,
-      json: () => Promise.resolve({ tasks: [{ id: "t1" }], relations: [] }),
+      json: () =>
+        Promise.resolve({
+          tasks: [{ id: "t1" }],
+          deleteDelta: {
+            taskRows: [],
+            tags: [],
+            taskTags: [],
+            comments: [],
+            activity: [],
+            relations: [],
+            reminderOccurrences: [],
+          },
+        }),
     });
 
     await deleteTask("t1");
@@ -270,7 +300,15 @@ describe("deleteManyTasks", () => {
       json: () =>
         Promise.resolve({
           results: [{ id: "t1" }, { id: "t2" }],
-          deleteDelta: { relations: [] },
+          deleteDelta: {
+            taskRows: [],
+            tags: [],
+            taskTags: [],
+            comments: [],
+            activity: [],
+            relations: [],
+            reminderOccurrences: [],
+          },
         }),
     });
 
@@ -463,7 +501,18 @@ describe("applied persistence-pending task transport", () => {
     {
       operation: "tasks.delete" as const,
       call: () => deleteTask("task-1"),
-      value: { tasks: [{ id: "task-1" }], relations: [] },
+      value: {
+        tasks: [{ id: "task-1" }],
+        deleteDelta: {
+          taskRows: [],
+          tags: [],
+          taskTags: [],
+          comments: [],
+          activity: [],
+          relations: [],
+          reminderOccurrences: [],
+        },
+      },
     },
   ])("preserves the exact $operation undo value", async ({ operation, call, value }) => {
     mockFetch.mockResolvedValueOnce({

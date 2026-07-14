@@ -143,6 +143,30 @@ describe("server application composition", () => {
       committed: false,
     });
 
+    const allowedByTaskUndoLimit = await app.request("http://localhost/api/tasks/delete/undo", {
+      method: "POST",
+      headers: {
+        ...authenticatedHeaders,
+        "Content-Length": String(10 * 1024 * 1024 + 1),
+      },
+      body: "{}",
+    });
+    expect(allowedByTaskUndoLimit.status).toBe(400);
+    await expect(allowedByTaskUndoLimit.json()).resolves.toMatchObject({
+      code: "VALIDATION_ERROR",
+      committed: false,
+    });
+
+    const oversizedTaskUndo = await app.request("http://localhost/api/tasks/delete/undo", {
+      method: "POST",
+      headers: {
+        ...authenticatedHeaders,
+        "Content-Length": String(32 * 1024 * 1024 + 1),
+      },
+      body: "{}",
+    });
+    expect(oversizedTaskUndo.status).toBe(413);
+
     const oversizedAi = await app.request("http://localhost/api/ai/chat", {
       method: "POST",
       headers: {

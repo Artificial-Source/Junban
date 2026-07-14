@@ -45,6 +45,7 @@ import type {
   TaskService,
   TaskCompletionDelta,
   TaskCompletionReceipt,
+  TaskDeleteDelta,
   TaskDeleteReceipt,
   TaskUpdateDelta,
   TaskUpdateReceipt,
@@ -250,6 +251,58 @@ const TaskCompletionStateInput = z.object({
   completedAt: z.string().datetime().nullable(),
   updatedAt: z.string().datetime(),
 });
+const TaskRowSnapshotInput = RestoreTaskInput.omit({ tags: true }).extend({
+  recurrenceSourceId: z.string().nullable(),
+  creationIdentity: z.string().nullable().optional(),
+  creationFingerprint: z.string().nullable().optional(),
+});
+const TagRowSnapshotInput = z.object({ id: NonEmptyId, name: z.string(), color: z.string() });
+const TaskTagSnapshotInput = z.object({ taskId: NonEmptyId, tagId: NonEmptyId });
+const TaskCommentSnapshotInput = z.object({
+  id: NonEmptyId,
+  taskId: NonEmptyId,
+  content: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+const TaskActivitySnapshotInput = z.object({
+  id: NonEmptyId,
+  taskId: NonEmptyId,
+  action: z.string(),
+  field: z.string().nullable(),
+  oldValue: z.string().nullable(),
+  newValue: z.string().nullable(),
+  createdAt: z.string(),
+});
+const TaskRelationSnapshotInput = z.object({
+  taskId: NonEmptyId,
+  relatedTaskId: NonEmptyId,
+  type: z.literal("blocks"),
+});
+const ReminderOccurrenceSnapshotInput = z.object({
+  id: NonEmptyId,
+  taskId: NonEmptyId,
+  scheduledAt: z.string().datetime(),
+  status: z.enum(["pending", "claimed", "delivered", "cancelled"]),
+  claimOwner: z.string().nullable(),
+  claimExpiresAt: z.string().datetime().nullable(),
+  attempts: z.number().int().nonnegative(),
+  nextAttemptAt: z.string().datetime(),
+  deliveredAt: z.string().datetime().nullable(),
+  deliveredChannel: z.string().nullable(),
+  lastError: z.string().nullable(),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+});
+const TaskOwnedSnapshotInput = z.object({
+  task: TaskRowSnapshotInput,
+  tags: z.array(TagRowSnapshotInput).max(100_000),
+  taskTags: z.array(TaskTagSnapshotInput).max(100_000),
+  comments: z.array(TaskCommentSnapshotInput).max(500_000),
+  activity: z.array(TaskActivitySnapshotInput).max(500_000),
+  relations: z.array(TaskRelationSnapshotInput).max(500_000),
+  reminderOccurrences: z.array(ReminderOccurrenceSnapshotInput).max(500_000),
+});
 const TaskCompletionDeltaInput = z.object({
   changedTasks: z
     .array(
@@ -260,7 +313,9 @@ const TaskCompletionDeltaInput = z.object({
       }),
     )
     .max(10_000),
-  createdOccurrences: z.array(z.object({ id: NonEmptyId, sourceId: NonEmptyId })).max(10_000),
+  createdOccurrences: z
+    .array(z.object({ id: NonEmptyId, sourceId: NonEmptyId, snapshot: TaskOwnedSnapshotInput }))
+    .max(10_000),
 });
 const UndoTaskCompletionInput = z.object({ delta: TaskCompletionDeltaInput });
 const TaskUpdateDeltaInput = z.object({
@@ -275,6 +330,20 @@ const TaskUpdateDeltaInput = z.object({
     .max(10_000),
 });
 const UndoTaskUpdateInput = z.object({ delta: TaskUpdateDeltaInput });
+const TaskDeleteReminderDeltaInput = z.object({
+  before: ReminderOccurrenceSnapshotInput,
+  after: ReminderOccurrenceSnapshotInput,
+});
+const TaskDeleteDeltaInput = z.object({
+  taskRows: z.array(TaskRowSnapshotInput).max(10_000),
+  tags: z.array(TagRowSnapshotInput).max(100_000),
+  taskTags: z.array(TaskTagSnapshotInput).max(100_000),
+  comments: z.array(TaskCommentSnapshotInput).max(500_000),
+  activity: z.array(TaskActivitySnapshotInput).max(500_000),
+  relations: z.array(TaskRelationSnapshotInput).max(500_000),
+  reminderOccurrences: z.array(TaskDeleteReminderDeltaInput).max(500_000),
+});
+const UndoTaskDeleteInput = z.object({ delta: TaskDeleteDeltaInput });
 const DateOnly = z.string().refine((value) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(`${value}T00:00:00.000Z`);
@@ -777,9 +846,7 @@ export interface BulkTaskUpdateReceipt {
 
 export interface BulkTaskDeleteReceipt {
   results: Task[];
-  deleteDelta: {
-    relations: TaskDeleteReceipt["relations"];
-  };
+  deleteDelta: TaskDeleteDelta;
 }
 
 export interface ApplicationOperations {
@@ -807,6 +874,7 @@ export interface ApplicationOperations {
     ): Promise<BulkTaskCompletionReceipt>;
     undoCompletion(input: unknown, mutation?: ApplicationMutationOptions): Promise<Task[]>;
     undoUpdate(input: unknown, mutation?: ApplicationMutationOptions): Promise<Task[]>;
+    undoDelete(input: unknown, mutation?: ApplicationMutationOptions): Promise<Task[]>;
     bulkDelete(
       input: unknown,
       mutation?: ApplicationMutationOptions,
@@ -1054,21 +1122,25 @@ async function preflightTaskMutationReceipt(
           updatedAt: task.updatedAt,
         },
       }));
-      const occurrences = affectedTasks.map((task) => ({ id: task.id, sourceId: task.id }));
-      assertDurableReceiptResultFits({
-        results,
-        completionDelta: { changedTasks: states, createdOccurrences: occurrences },
-      });
+      // A generated occurrence owns one additional task snapshot, exact tags,
+      // and at most one current reminder row. Two affected-task copies plus a
+      // fixed envelope conservatively cover that future result without
+      // duplicating per-result deltas.
+      assertDurableReceiptResultByteEstimate(
+        TASK_RECEIPT_ESTIMATE_OVERHEAD_BYTES +
+          serializedBytes({ results, completionDelta: { changedTasks: states } }) +
+          serializedBytes(affectedTasks) * 2,
+      );
       return;
     }
     case "tasks.delete":
     case "tasks.bulkDelete": {
-      const tasks = cascadeTasks(await listTasks(), taskMutationTargetIds(payload));
-      const affectedIds = new Set(tasks.map((task) => task.id));
-      const relations = (await services.taskService.listAllRelations()).filter(
-        (relation) => affectedIds.has(relation.taskId) || affectedIds.has(relation.relatedTaskId),
+      const preview = await services.taskService.previewDelete(taskMutationTargetIds(payload));
+      assertDurableReceiptResultFits(
+        operationName === "tasks.delete"
+          ? preview
+          : { results: preview.tasks, deleteDelta: preview.deleteDelta },
       );
-      assertDurableReceiptResultFits({ results: tasks, deleteDelta: { relations } });
       return;
     }
     case "tasks.undoCompletion": {
@@ -1096,6 +1168,14 @@ async function preflightTaskMutationReceipt(
     case "tasks.undoUpdate":
       assertDurableReceiptResultByteEstimate(TASK_RECEIPT_ESTIMATE_OVERHEAD_BYTES + inputBytes * 2);
       return;
+    case "tasks.undoDelete": {
+      const parsed = UndoTaskDeleteInput.safeParse(payload);
+      if (!parsed.success) return;
+      assertDurableReceiptResultFits(
+        await services.taskService.previewUndoDelete(parsed.data.delta as TaskDeleteDelta),
+      );
+      return;
+    }
     case "tasks.uncomplete":
     case "tasks.indent":
     case "tasks.outdent": {
@@ -1281,7 +1361,9 @@ export function createApplicationOperations(
         ),
       delete: (taskId, mutation) =>
         mutate("tasks.delete", { id: taskId }, mutation, () =>
-          services.taskService.delete(id(taskId)),
+          services.taskService.delete(id(taskId), (receipt) =>
+            assertDurableReceiptResultFits(receipt),
+          ),
         ),
       complete: (taskId, mutation) =>
         mutate("tasks.complete", { id: taskId }, mutation, () =>
@@ -1328,13 +1410,23 @@ export function createApplicationOperations(
           const { delta } = parseInput(UndoTaskUpdateInput, input);
           return services.taskService.undoUpdate(delta as TaskUpdateDelta);
         }),
+      undoDelete: (input, mutation) =>
+        mutate("tasks.undoDelete", input, mutation, () => {
+          const { delta } = parseInput(UndoTaskDeleteInput, input);
+          return services.taskService.undoDelete(delta as TaskDeleteDelta);
+        }),
       bulkDelete: (input, mutation) =>
         mutate("tasks.bulkDelete", input, mutation, async () => {
           const { ids } = parseInput(BulkTaskIdsInput, input, "Invalid task IDs");
-          const receipt = await services.taskService.deleteMany(ids);
+          const receipt = await services.taskService.deleteMany(ids, (candidate) =>
+            assertDurableReceiptResultFits({
+              results: candidate.tasks,
+              deleteDelta: candidate.deleteDelta,
+            }),
+          );
           return {
             results: receipt.tasks,
-            deleteDelta: { relations: receipt.relations },
+            deleteDelta: receipt.deleteDelta,
           };
         }),
       bulkUpdate: (input, mutation) =>

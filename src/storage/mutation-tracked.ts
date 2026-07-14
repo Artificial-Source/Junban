@@ -71,6 +71,9 @@ export const STORAGE_METHOD_CLASSIFICATIONS: StorageMethodClassifications = {
   renewReminderDeliveryLease: { kind: "write", dirty: "changes" },
   releaseReminderDeliveryLease: { kind: "write", dirty: "changes" },
   reconcileReminderOccurrences: { kind: "write", dirty: "changes" },
+  getReminderOccurrence: { kind: "read" },
+  insertReminderOccurrence: { kind: "write", dirty: "success" },
+  deleteReminderOccurrence: { kind: "write", dirty: "changes" },
   claimDueReminderOccurrences: { kind: "write", dirty: "changes" },
   completeReminderOccurrence: { kind: "write", dirty: "changes" },
   failReminderOccurrence: { kind: "write", dirty: "changes" },
@@ -91,6 +94,7 @@ export const STORAGE_METHOD_CLASSIFICATIONS: StorageMethodClassifications = {
   deleteProject: { kind: "write", dirty: "changes" },
 
   listTags: { kind: "read" },
+  getTag: { kind: "read" },
   getTagByName: { kind: "read" },
   insertTag: { kind: "write", dirty: "changes" },
   deleteTag: { kind: "write", dirty: "changes" },
@@ -127,12 +131,15 @@ export const STORAGE_METHOD_CLASSIFICATIONS: StorageMethodClassifications = {
   deleteSection: { kind: "write", dirty: "changes" },
 
   listTaskComments: { kind: "read" },
+  getTaskComment: { kind: "read" },
   insertTaskComment: { kind: "write", dirty: "changes" },
   updateTaskComment: { kind: "write", dirty: "changes" },
   deleteTaskComment: { kind: "write", dirty: "changes" },
 
   listTaskActivity: { kind: "read" },
+  getTaskActivity: { kind: "read" },
   insertTaskActivity: { kind: "write", dirty: "changes" },
+  deleteTaskActivity: { kind: "write", dirty: "changes" },
 
   listTaskRelations: { kind: "read" },
   getTaskRelations: { kind: "read" },

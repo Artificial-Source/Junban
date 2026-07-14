@@ -72,6 +72,11 @@ export function taskRoutes(services: AppServices): Hono {
       operations.tasks.undoUpdate(await operationJsonBody(c), mutationOptions(c)),
     ),
   );
+  app.post("/delete/undo", (c) =>
+    taskOperationResponse(c, async () =>
+      operations.tasks.undoDelete(await operationJsonBody(c), mutationOptions(c)),
+    ),
+  );
   app.post("/bulk/delete", (c) =>
     taskOperationResponse(c, async () =>
       operations.tasks.bulkDelete(await operationJsonBody(c), mutationOptions(c)),

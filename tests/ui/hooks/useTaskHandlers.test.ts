@@ -7,9 +7,19 @@ const mockCompleteTask = vi.fn();
 const mockDeleteTask = vi.fn();
 const mockRestoreTask = vi.fn();
 const mockUndoTaskUpdate = vi.fn();
+const mockUndoTaskDelete = vi.fn();
 const mockRefreshTasks = vi.fn();
 const mockUpdateDelta = {
   changedTasks: [{ id: "t1", before: { id: "before" }, after: { id: "after" } }],
+};
+const mockDeleteDelta = {
+  taskRows: [],
+  tags: [],
+  taskTags: [],
+  comments: [],
+  activity: [],
+  relations: [],
+  reminderOccurrences: [],
 };
 const mockPlaySound = vi.fn();
 const mockIndentTask = vi.fn();
@@ -78,6 +88,7 @@ vi.mock("../../../src/ui/context/TaskContext.js", () => ({
     restoreTask: (...args: any[]) => mockRestoreTask(...args),
     undoTaskCompletion: vi.fn().mockResolvedValue(acknowledged([])),
     undoTaskUpdate: (...args: any[]) => mockUndoTaskUpdate(...args),
+    undoTaskDelete: (...args: any[]) => mockUndoTaskDelete(...args),
     indentTask: (...args: any[]) => mockIndentTask(...args),
     outdentTask: (...args: any[]) => mockOutdentTask(...args),
     reorderTasks: (...args: any[]) => mockReorderTasks(...args),
@@ -115,7 +126,10 @@ describe("useTaskHandlers", () => {
     mockUpdateTask.mockResolvedValue(acknowledged({ id: "updated", updateDelta: mockUpdateDelta }));
     mockUndoTaskUpdate.mockResolvedValue(acknowledged([]));
     mockCompleteTask.mockResolvedValue(acknowledged({ id: "completed" }));
-    mockDeleteTask.mockResolvedValue(acknowledged());
+    mockDeleteTask.mockResolvedValue(
+      acknowledged({ tasks: [{ id: "t1" }], deleteDelta: mockDeleteDelta }),
+    );
+    mockUndoTaskDelete.mockResolvedValue(acknowledged([]));
     mockRestoreTask.mockResolvedValue(acknowledged({ id: "restored" }));
     mockIndentTask.mockResolvedValue(acknowledged({ id: "indented" }));
     mockOutdentTask.mockResolvedValue(acknowledged({ id: "outdented" }));
@@ -364,6 +378,24 @@ describe("useTaskHandlers", () => {
     const action = mockPerform.mock.calls[0][0];
     expect(action.description).toBe('Delete "Task 1"');
     expect(mockPlaySound).toHaveBeenCalledWith("delete");
+  });
+
+  it("undoes deletion with only the operation-returned exact delta", async () => {
+    const { result } = renderHook(() => useTaskHandlers(null));
+
+    await act(async () => {
+      await result.current.handleDeleteTask("t1");
+    });
+    const action = mockPerform.mock.calls[0][0];
+    await act(async () => {
+      await action.undo();
+    });
+
+    expect(mockUndoTaskDelete).toHaveBeenCalledWith(
+      mockDeleteDelta,
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
+    expect(mockRestoreTask).not.toHaveBeenCalled();
   });
 
   it("keeps task selection and suppresses delete feedback when deletion fails", async () => {

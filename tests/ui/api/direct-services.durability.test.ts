@@ -102,12 +102,24 @@ describe("direct application mutation fingerprints", () => {
   });
 
   it("conflicts a delete target mismatch before replay", async () => {
-    const receipt = { tasks: [], relations: [] };
+    const receipt = {
+      tasks: [],
+      deleteDelta: {
+        taskRows: [],
+        tags: [],
+        taskTags: [],
+        comments: [],
+        activity: [],
+        relations: [],
+        reminderOccurrences: [],
+      },
+    };
     const remove = vi.fn().mockResolvedValue(receipt);
     const flush = vi.fn().mockResolvedValue(undefined);
     const operations = createDirectApplicationOperations({
       taskService: {
         delete: remove,
+        previewDelete: vi.fn().mockResolvedValue(receipt),
         list: vi.fn().mockResolvedValue([
           { id: "task-1", title: "One" },
           { id: "task-2", title: "Two" },

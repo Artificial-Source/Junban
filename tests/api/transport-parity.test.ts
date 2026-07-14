@@ -49,6 +49,17 @@ interface ContractRequest {
 function createServices() {
   const task = { id: "task-1", title: "Parity task", status: "pending" };
   const importedTasks: Array<Record<string, unknown>> = [];
+  const deleteDelta = {
+    taskRows: [],
+    tags: [],
+    taskTags: [],
+    comments: [],
+    activity: [],
+    relations: [],
+    reminderOccurrences: [],
+  };
+  const singleDeleteReceipt = { tasks: [task], deleteDelta };
+  const bulkDeleteReceipt = { tasks: [task], deleteDelta };
   return {
     taskService: {
       list: vi.fn().mockResolvedValue([task]),
@@ -59,10 +70,21 @@ function createServices() {
         ...task,
         completionDelta: { changedTasks: [], createdOccurrences: [] },
       }),
-      delete: vi.fn().mockResolvedValue({ tasks: [task], relations: [] }),
+      previewDelete: vi.fn(async (ids: string[]) =>
+        ids.includes(task.id) ? singleDeleteReceipt : bulkDeleteReceipt,
+      ),
+      delete: vi.fn(async (_id: string, validate?: (value: unknown) => void) => {
+        validate?.(singleDeleteReceipt);
+        return singleDeleteReceipt;
+      }),
       completeMany: vi.fn().mockResolvedValue([]),
       updateMany: vi.fn().mockResolvedValue([]),
-      deleteMany: vi.fn().mockResolvedValue({ tasks: [], relations: [] }),
+      deleteMany: vi.fn(async (_ids: string[], validate?: (value: unknown) => void) => {
+        validate?.(bulkDeleteReceipt);
+        return bulkDeleteReceipt;
+      }),
+      previewUndoDelete: vi.fn().mockResolvedValue([task]),
+      undoDelete: vi.fn().mockResolvedValue([task]),
       listAllRelations: vi.fn().mockResolvedValue([]),
       addRelation: vi.fn().mockResolvedValue(undefined),
       removeRelation: vi.fn().mockResolvedValue(undefined),
@@ -903,11 +925,27 @@ describe("application transport parity", () => {
       service: "deleteMany" as const,
       serviceValue: {
         tasks: [{ id: "task-1", title: "Parity task", status: "pending" }],
-        relations: [],
+        deleteDelta: {
+          taskRows: [],
+          tags: [],
+          taskTags: [],
+          comments: [],
+          activity: [],
+          relations: [],
+          reminderOccurrences: [],
+        },
       },
       expected: {
         results: [{ id: "task-1", title: "Parity task", status: "pending" }],
-        deleteDelta: { relations: [] },
+        deleteDelta: {
+          taskRows: [],
+          tags: [],
+          taskTags: [],
+          comments: [],
+          activity: [],
+          relations: [],
+          reminderOccurrences: [],
+        },
       },
     },
   ])(
@@ -936,6 +974,40 @@ describe("application transport parity", () => {
       ]);
     },
   );
+
+  it("serves exact delete undo with transport parity", async () => {
+    const delta = {
+      taskRows: [],
+      tags: [],
+      taskTags: [],
+      comments: [],
+      activity: [],
+      relations: [],
+      reminderOccurrences: [],
+    };
+    const request: ContractRequest = {
+      method: "POST",
+      path: "/api/tasks/delete/undo",
+      body: { delta },
+      idempotencyKey: generateOperationIdentity(),
+      direct: () => Promise.resolve(undefined),
+    };
+    const responses = await Promise.all([
+      createHonoRequest(createServices())(request),
+      createViteRequest(createServices())(request),
+    ]);
+
+    expect(responses).toEqual([
+      {
+        status: 200,
+        body: [{ id: "task-1", title: "Parity task", status: "pending" }],
+      },
+      {
+        status: 200,
+        body: [{ id: "task-1", title: "Parity task", status: "pending" }],
+      },
+    ]);
+  });
 
   it.each([
     {
@@ -973,7 +1045,15 @@ describe("application transport parity", () => {
       service: "delete" as const,
       committedValue: {
         tasks: [{ id: "task-1", title: "Parity task", status: "pending" }],
-        relations: [],
+        deleteDelta: {
+          taskRows: [],
+          tags: [],
+          taskTags: [],
+          comments: [],
+          activity: [],
+          relations: [],
+          reminderOccurrences: [],
+        },
       },
     },
   ])(

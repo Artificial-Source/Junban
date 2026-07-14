@@ -171,6 +171,10 @@ type TaskCompletionState = {
   completedAt: string | null;
   updatedAt: string;
 };
+type TaskCompletionReminderDelta = {
+  before: ReminderOccurrenceRow | null;
+  after: ReminderOccurrenceRow | null;
+};
 type TaskCompletionDelta = {
   changedTasks: Array<{
     id: string;
@@ -187,9 +191,13 @@ type TaskCompletionDelta = {
       comments: TaskCommentRow[];
       activity: TaskActivityRow[];
       relations: TaskRelationRow[];
-      reminderOccurrences: ReminderOccurrenceRow[];
+      // Exact audit at the deterministic generated task ID. `before: null`
+      // proves that this execution owns and may remove the new row on undo.
+      reminderOccurrences: TaskCompletionReminderDelta[];
     };
   }>;
+  // Source reminder rows changed by completion reconciliation.
+  reminderOccurrences?: TaskCompletionReminderDelta[];
 };
 type TaskCompletionReceipt = Task & { completionDelta: TaskCompletionDelta };
 type BulkTaskCompletionReceipt = {

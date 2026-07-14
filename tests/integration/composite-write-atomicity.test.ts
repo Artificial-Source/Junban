@@ -13,7 +13,11 @@ import { EventBus } from "../../src/core/event-bus.js";
 import { importTasksWithRollback } from "../../src/core/import-execution.js";
 import { SQLiteBackend } from "../../src/storage/sqlite-backend.js";
 import { MarkdownBackend } from "../../src/storage/markdown-backend.js";
-import type { IStorage } from "../../src/storage/interface.js";
+import {
+  reminderOccurrenceId,
+  type IStorage,
+  type ReminderOccurrenceRow,
+} from "../../src/storage/interface.js";
 import { getNextOccurrenceId } from "../../src/utils/ids.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -296,7 +300,7 @@ describe.each(backends)("%s composite write guarantees", (kind) => {
     expect(receipt.completionDelta.changedTasks).toHaveLength(32);
     expect(receipt.completionDelta.createdOccurrences).toHaveLength(32);
     expect(scans.tasks).toHaveBeenCalledTimes(1);
-    expect(scans.reminders).toHaveBeenCalledTimes(1);
+    expect(scans.reminders).toHaveBeenCalledTimes(2);
     expect(scans.relations).not.toHaveBeenCalled();
     expect(scans.comments).not.toHaveBeenCalled();
     expect(scans.activity).not.toHaveBeenCalled();
@@ -307,7 +311,7 @@ describe.each(backends)("%s composite write guarantees", (kind) => {
     expect(restored).toHaveLength(32);
     expect(restored.every((task) => task.status === "pending")).toBe(true);
     expect(scans.tasks).toHaveBeenCalledTimes(2);
-    expect(scans.reminders).toHaveBeenCalledTimes(2);
+    expect(scans.reminders).toHaveBeenCalledTimes(3);
     expect(scans.relations).toHaveBeenCalledTimes(1);
     expect(scans.comments).toHaveBeenCalledTimes(1);
     expect(scans.activity).toHaveBeenCalledTimes(1);
@@ -713,7 +717,7 @@ describe.each(backends)("%s composite write guarantees", (kind) => {
     await taskService.undoCompletion(receipt.completionDelta);
     expect(await taskService.get(occurrence.id)).toBeNull();
     expect(
-      storage.getReminderOccurrence(occurrence.snapshot.reminderOccurrences[0].id),
+      storage.getReminderOccurrence(occurrence.snapshot.reminderOccurrences[0].after!.id),
     ).toBeUndefined();
   });
 
@@ -773,7 +777,7 @@ describe.each(backends)("%s composite write guarantees", (kind) => {
     expect(storage.getTaskActivity("generated-grandchild-activity")?.taskId).toBe(grandchild.id);
   });
 
-  it("conflicts on orphaned generated-occurrence sidecars without uncompleting the source", async () => {
+  it("removes an execution-created reminder after its generated task was independently removed", async () => {
     const { storage, taskService } = createHarness(kind);
     const source = await taskService.create({
       title: "Recurring source with reminder",
@@ -785,13 +789,147 @@ describe.each(backends)("%s composite write guarantees", (kind) => {
     const occurrence = receipt.completionDelta.createdOccurrences[0];
     storage.deleteTask(occurrence.id);
 
+    await expect(taskService.undoCompletion(receipt.completionDelta)).resolves.toEqual([
+      expect.objectContaining({ id: source.id, status: "pending" }),
+    ]);
+    expect(await taskService.get(source.id)).toMatchObject({ status: "pending" });
+    expect(
+      storage.getReminderOccurrence(occurrence.snapshot.reminderOccurrences[0].after!.id),
+    ).toBeUndefined();
+  });
+
+  it.each([
+    { status: "pending" as const },
+    { status: "claimed" as const },
+    { status: "cancelled" as const },
+    { status: "delivered" as const },
+  ])(
+    "restores exact pre-existing $status audit at a generated recurrence ID",
+    async ({ status }) => {
+      const { storage, taskService } = createHarness(kind);
+      const source = await taskService.create({
+        title: `Recurring source with ${status} generated audit`,
+        recurrence: "daily",
+        dueDate: "2099-07-14T09:00:00.000Z",
+        remindAt: "2099-07-14T08:30:00.000Z",
+      });
+      const generatedTaskId = getNextOccurrenceId(source.id);
+      const scheduledAt = "2099-07-15T08:30:00.000Z";
+      const before: ReminderOccurrenceRow = {
+        id: reminderOccurrenceId(generatedTaskId, scheduledAt),
+        taskId: generatedTaskId,
+        scheduledAt,
+        status,
+        claimOwner: status === "claimed" ? "prior-owner" : null,
+        claimExpiresAt: status === "claimed" ? "2099-07-15T09:00:00.000Z" : null,
+        attempts: 4,
+        nextAttemptAt: "2099-07-15T08:45:00.000Z",
+        deliveredAt: status === "delivered" ? "2099-07-15T08:31:00.000Z" : null,
+        deliveredChannel: status === "delivered" ? "native" : null,
+        lastError: status === "delivered" ? null : "preserve prior retry audit",
+        createdAt: "2099-07-14T07:00:00.000Z",
+        updatedAt: "2099-07-14T08:00:00.000Z",
+      };
+      storage.insertReminderOccurrence(before);
+
+      const receipt = await taskService.complete(source.id);
+      const occurrence = receipt.completionDelta.createdOccurrences[0]!;
+      const transition = occurrence.snapshot.reminderOccurrences.find(
+        (candidate) => (candidate.after?.id ?? candidate.before?.id) === before.id,
+      );
+      expect(transition?.before).toEqual(before);
+      expect(transition?.after).toEqual(storage.getReminderOccurrence(before.id));
+      if (status === "cancelled") {
+        expect(transition?.after).toMatchObject({
+          status: "pending",
+          attempts: 0,
+          lastError: null,
+        });
+      } else {
+        expect(transition?.after).toEqual(before);
+      }
+
+      await taskService.undoCompletion(receipt.completionDelta);
+      await taskService.undoCompletion(receipt.completionDelta);
+
+      expect(await taskService.get(generatedTaskId)).toBeNull();
+      expect(storage.getReminderOccurrence(before.id)).toEqual(before);
+      if (status === "delivered") {
+        expect(
+          storage.completeReminderOccurrence(
+            before.id,
+            "duplicate-owner",
+            "2099-07-15T08:35:00.000Z",
+            "native",
+          ),
+        ).toEqual({ changes: 0, occurrence: before });
+      }
+    },
+  );
+
+  it("restores exact claimed source reminder state after completion reconciliation", async () => {
+    const { storage, taskService } = createHarness(kind);
+    const source = await taskService.create({
+      title: "Recurring source with claimed reminder",
+      recurrence: "daily",
+      dueDate: "2099-07-14T09:00:00.000Z",
+      remindAt: "2099-07-14T08:30:00.000Z",
+    });
+    const materialized = storage.listReminderOccurrencesByTaskIds([source.id])[0]!;
+    const before: ReminderOccurrenceRow = {
+      ...materialized,
+      status: "claimed",
+      claimOwner: "source-owner",
+      claimExpiresAt: "2099-07-14T09:00:00.000Z",
+      attempts: 7,
+      nextAttemptAt: "2099-07-14T08:40:00.000Z",
+      lastError: "source retry audit",
+      updatedAt: "2099-07-14T08:00:00.000Z",
+    };
+    storage.deleteReminderOccurrence(before.id);
+    storage.insertReminderOccurrence(before);
+
+    const receipt = await taskService.complete(source.id);
+    expect(receipt.completionDelta.reminderOccurrences).toEqual([
+      { before, after: storage.getReminderOccurrence(before.id) },
+    ]);
+    expect(storage.getReminderOccurrence(before.id)).toMatchObject({
+      status: "cancelled",
+      claimOwner: null,
+      claimExpiresAt: null,
+      attempts: 7,
+      nextAttemptAt: before.nextAttemptAt,
+      lastError: before.lastError,
+    });
+
+    await taskService.undoCompletion(receipt.completionDelta);
+    expect(storage.getReminderOccurrence(before.id)).toEqual(before);
+  });
+
+  it("rejects a generated reminder edit without partially undoing completion", async () => {
+    const { storage, taskService } = createHarness(kind);
+    const source = await taskService.create({
+      title: "Recurring source with edited generated reminder",
+      recurrence: "daily",
+      dueDate: "2099-07-14T09:00:00.000Z",
+      remindAt: "2099-07-14T08:30:00.000Z",
+    });
+    const receipt = await taskService.complete(source.id);
+    const transition =
+      receipt.completionDelta.createdOccurrences[0]!.snapshot.reminderOccurrences[0]!;
+    const after = transition.after!;
+    storage.deleteReminderOccurrence(after.id);
+    storage.insertReminderOccurrence({ ...after, lastError: "concurrent reminder edit" });
+
     await expect(taskService.undoCompletion(receipt.completionDelta)).rejects.toMatchObject({
       code: "CONFLICT",
     });
     expect(await taskService.get(source.id)).toMatchObject({ status: "completed" });
-    expect(
-      storage.getReminderOccurrence(occurrence.snapshot.reminderOccurrences[0].id),
-    ).toBeDefined();
+    expect(await taskService.get(getNextOccurrenceId(source.id))).not.toBeNull();
+
+    storage.deleteReminderOccurrence(after.id);
+    storage.insertReminderOccurrence(after);
+    await taskService.undoCompletion(receipt.completionDelta);
   });
 
   it("treats an already-absent generated occurrence as idempotent completion undo", async () => {

@@ -45,8 +45,10 @@ type Admission<T> =
   | { kind: "persistence-pending"; value: T }
   | { kind: "error"; error: unknown };
 
+type AdmissionInspection<T> = Admission<T> | { kind: "admit-without-preflight" };
+
 export interface DurableReceiptExecutionOptions {
-  /** Conservative result validation performed after admission but before domain dispatch. */
+  /** Conservative result validation performed before any mutating admission work. */
   preflight?: () => void | Promise<void>;
   /** Test-only deterministic clock injection. */
   now?: () => Date;
@@ -348,14 +350,7 @@ function applyCapacityPlan(
   }
 }
 
-function admission<T>(
-  storage: IStorage,
-  operation: string,
-  identity: string,
-  fingerprint: string,
-  now: Date,
-  active: ReadonlySet<string>,
-): Admission<T> {
+function validateAdmissionMetadata(identity: string, fingerprint: string, now: Date) {
   const structured = parseOperationIdentity(identity);
   if (!structured || structured.issuedAt > now.getTime() + MAX_IDENTITY_CLOCK_SKEW_MS) {
     throw new DurableReceiptBoundaryError(
@@ -373,6 +368,75 @@ function admission<T>(
       false,
     );
   }
+  return structured;
+}
+
+/**
+ * Resolve terminal authority without changing receipts or the pruning cutoff.
+ * Only a genuinely new or idle-retryable identity reaches execution preflight.
+ */
+function inspectAdmission<T>(
+  storage: IStorage,
+  operation: string,
+  identity: string,
+  fingerprint: string,
+  now: Date,
+  active: ReadonlySet<string>,
+): AdmissionInspection<T> {
+  const structured = validateAdmissionMetadata(identity, fingerprint, now);
+  return storage.runInTransaction(() => {
+    const existing = storage.getOperationReceipt(operation, identity);
+    if (existing) {
+      if (existing.fingerprint !== fingerprint) {
+        throw new ConflictError(
+          "Application mutation identity was reused with a different payload",
+        );
+      }
+      if (existing.state === "committed") {
+        return { kind: "replay", value: deserializeResult<T>(existing) };
+      }
+      if (existing.state === "persistence-pending") {
+        return { kind: "persistence-pending", value: deserializeResult<T>(existing) };
+      }
+      if (existing.state === "pending") {
+        if (
+          !active.has(receiptKey(existing.operation, existing.identity)) &&
+          isStaleUnresolved(existing, now)
+        ) {
+          return { kind: "admit-without-preflight" };
+        }
+        return {
+          kind: "error",
+          error: new DurableReceiptBoundaryError(
+            "IDEMPOTENCY_OUTCOME_UNVERIFIABLE",
+            "This mutation may already have committed; its exact outcome is not verifiable",
+          ),
+        };
+      }
+      return { kind: "execute" };
+    }
+
+    const authority = storage.getOperationReceiptAuthority();
+    return structured.issuedAt <= authority.prunedThroughIssuedAt
+      ? {
+          kind: "error",
+          error: expiredError(
+            "The retained idempotency outcome has expired; use a new identity only for a new action",
+          ),
+        }
+      : { kind: "execute" };
+  });
+}
+
+function admission<T>(
+  storage: IStorage,
+  operation: string,
+  identity: string,
+  fingerprint: string,
+  now: Date,
+  active: ReadonlySet<string>,
+): Admission<T> {
+  const structured = validateAdmissionMetadata(identity, fingerprint, now);
 
   return storage.runInTransaction(() => {
     const existing = storage.getOperationReceipt(operation, identity);
@@ -524,6 +588,45 @@ export async function executeWithDurableReceipt<T>(
   const clock = options.now ?? (() => new Date());
   const active = activeClaimsFor(storage);
   const key = receiptKey(operation, identity);
+  const inspected = inspectAdmission<T>(storage, operation, identity, fingerprint, clock(), active);
+  if (inspected.kind === "error") throw inspected.error;
+  if (inspected.kind === "replay") return inspected.value;
+  if (inspected.kind === "persistence-pending") {
+    throw new PostCommitDurabilityError(
+      new DurableReceiptBoundaryError(
+        "IDEMPOTENCY_OUTCOME_UNVERIFIABLE",
+        "The exact committed outcome is retained, but persistence is still pending",
+      ),
+      undefined,
+      inspected.value,
+    );
+  }
+
+  if (inspected.kind === "execute") {
+    // A rejected preview cannot evict another identity, advance replay authority,
+    // or reserve bytes. Admission rechecks all authority atomically afterwards,
+    // so another process winning the identity during this await is replayed or
+    // failed closed rather than dispatched twice.
+    try {
+      await options.preflight?.();
+    } catch (error) {
+      if (
+        error !== null &&
+        typeof error === "object" &&
+        "committed" in error &&
+        (error as { committed?: unknown }).committed === false
+      ) {
+        throw error;
+      }
+      throw new DurableReceiptBoundaryError(
+        "INTERNAL_ERROR",
+        "Durable mutation preflight failed before dispatch",
+        false,
+        false,
+      );
+    }
+  }
+
   const admitted = admission<T>(storage, operation, identity, fingerprint, clock(), active);
   if (admitted.kind === "error") throw admitted.error;
   if (admitted.kind === "replay") return admitted.value;
@@ -540,34 +643,6 @@ export async function executeWithDurableReceipt<T>(
 
   active.add(key);
   try {
-    // Preflight runs after durable admission but before domain dispatch. Its
-    // failure is therefore always definitively pre-commit and must not leave a
-    // 24-hour pending reservation or ambiguous replay authority behind.
-    try {
-      await options.preflight?.();
-    } catch (error) {
-      storage.runInTransaction(() => {
-        const current = storage.getOperationReceipt(operation, identity);
-        if (current?.state === "pending" && current.fingerprint === fingerprint) {
-          storage.deleteOperationReceipt(operation, identity);
-        }
-      });
-      if (
-        error !== null &&
-        typeof error === "object" &&
-        "committed" in error &&
-        (error as { committed?: unknown }).committed === false
-      ) {
-        throw error;
-      }
-      throw new DurableReceiptBoundaryError(
-        "INTERNAL_ERROR",
-        "Durable mutation preflight failed before dispatch",
-        false,
-        false,
-      );
-    }
-
     let value: T;
     let committedPersistenceFailure:
       | (Error & {

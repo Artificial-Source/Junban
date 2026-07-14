@@ -15,7 +15,7 @@ export const TypingIndicator = memo(function TypingIndicator({
   return (
     <div className="flex items-start gap-2">
       <div
-        className="shrink-0 rounded-full bg-accent/10 text-accent flex items-center justify-center animate-pulse"
+        className="shrink-0 rounded-full bg-accent-action/10 text-accent-foreground flex items-center justify-center animate-pulse"
         style={{ width: avatarSize, height: avatarSize }}
       >
         <Bot size={iconSize} />

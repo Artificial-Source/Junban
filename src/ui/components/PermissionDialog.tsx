@@ -56,7 +56,7 @@ export function PermissionDialog({
         aria-labelledby="perm-dialog-title"
       >
         <div className="flex items-center gap-2 mb-1">
-          <Shield size={18} className="text-accent" />
+          <Shield size={18} className="text-accent-foreground" />
           <h2 id="perm-dialog-title" className="text-lg font-semibold text-on-surface">
             Plugin Permissions
           </h2>
@@ -70,7 +70,7 @@ export function PermissionDialog({
           {permissions.map((perm) => (
             <li key={perm} className="flex items-start gap-2 text-sm">
               <span className="mt-0.5 flex-shrink-0">
-                <Info size={14} className="text-accent" />
+                <Info size={14} className="text-accent-foreground" />
               </span>
               <div>
                 <span className="font-mono text-xs bg-surface-tertiary text-on-surface-secondary px-1 py-0.5 rounded">
@@ -88,13 +88,13 @@ export function PermissionDialog({
           <button
             data-autofocus="true"
             onClick={onCancel}
-            className="px-4 py-2 text-sm text-on-surface-secondary hover:bg-surface-tertiary rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-accent"
+            className="px-4 py-2 text-sm text-on-surface-secondary hover:bg-surface-tertiary rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-focus"
           >
             Cancel
           </button>
           <button
             onClick={() => onApprove(permissions)}
-            className="px-4 py-2 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover transition-colors focus:outline-none focus:ring-2 focus:ring-accent"
+            className="px-4 py-2 text-sm bg-accent-action text-on-accent-action rounded-lg hover:bg-accent-action-hover transition-colors focus:outline-none focus:ring-2 focus:ring-focus"
           >
             Approve
           </button>

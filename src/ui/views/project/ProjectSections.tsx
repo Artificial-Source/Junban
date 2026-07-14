@@ -43,7 +43,7 @@ function SectionNameEditor({
           if (e.key === "Escape") onCancel();
         }}
         onBlur={handleSubmit}
-        className="text-sm font-semibold text-on-surface bg-transparent border-b-2 border-accent outline-none px-0 py-0.5 w-40"
+        className="text-sm font-semibold text-on-surface bg-transparent border-b-2 border-accent-action outline-none px-0 py-0.5 w-40"
         maxLength={200}
       />
     </div>
@@ -88,7 +88,7 @@ export function ProjectSectionHeader({
       ) : (
         <button
           onClick={() => setIsEditing(true)}
-          className="text-sm font-semibold text-on-surface hover:text-accent transition-colors text-left"
+          className="text-sm font-semibold text-on-surface hover:text-accent-foreground-hover transition-colors text-left"
         >
           {section.name}
         </button>
@@ -139,7 +139,7 @@ export function AddSectionButton({ onCreate }: { onCreate: (name: string) => voi
     return (
       <button
         onClick={() => setIsAdding(true)}
-        className="flex items-center gap-1.5 text-sm text-on-surface-muted hover:text-accent transition-colors mt-4 py-2 px-1"
+        className="flex items-center gap-1.5 text-sm text-on-surface-muted hover:text-accent-foreground-hover transition-colors mt-4 py-2 px-1"
       >
         <Plus size={16} />
         Add section
@@ -159,13 +159,13 @@ export function AddSectionButton({ onCreate }: { onCreate: (name: string) => voi
           if (e.key === "Escape") handleCancel();
         }}
         placeholder="Section name..."
-        className="text-sm bg-transparent border-b-2 border-accent outline-none px-0 py-0.5 text-on-surface placeholder-on-surface-muted/50 w-48"
+        className="text-sm bg-transparent border-b-2 border-accent-action outline-none px-0 py-0.5 text-on-surface placeholder-on-surface-muted/50 w-48"
         maxLength={200}
       />
       <button
         onClick={handleSubmit}
         aria-label="Confirm add section"
-        className="p-1 rounded text-accent hover:bg-accent/10 transition-colors"
+        className="p-1 rounded text-accent-foreground hover:bg-accent-action/10 transition-colors"
       >
         <Check size={16} />
       </button>

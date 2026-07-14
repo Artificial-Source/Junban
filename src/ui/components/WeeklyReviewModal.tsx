@@ -162,7 +162,7 @@ export function WeeklyReviewModal({ open, onClose, data }: WeeklyReviewModalProp
               value={data.taskFlow.completed}
             />
             <StatCard
-              icon={<PlusCircle size={16} className="text-accent" />}
+              icon={<PlusCircle size={16} className="text-accent-foreground" />}
               label="Created"
               value={data.taskFlow.created}
             />
@@ -211,7 +211,7 @@ export function WeeklyReviewModal({ open, onClose, data }: WeeklyReviewModalProp
                     </span>
                     <div className="w-full flex items-end" style={{ height: "80px" }}>
                       <div
-                        className="w-full rounded-t-md bg-accent/70 transition-all duration-500"
+                        className="w-full rounded-t-md bg-accent-action/70 transition-all duration-500"
                         data-testid={`bar-${day.dayName}`}
                         style={{ height: `${Math.max(heightPct, day.completed > 0 ? 4 : 0)}%` }}
                       />
@@ -319,17 +319,17 @@ export function WeeklyReviewModal({ open, onClose, data }: WeeklyReviewModalProp
           {/* Suggestions */}
           {data.suggestions.length > 0 && (
             <div
-              className="rounded-xl bg-accent/5 border border-accent/20 p-4"
+              className="rounded-xl bg-accent-action/5 border border-accent-action/20 p-4"
               data-testid="suggestions"
             >
               <h3 className="text-sm font-medium text-on-surface mb-2 flex items-center gap-1.5">
-                <Lightbulb size={14} className="text-accent" />
+                <Lightbulb size={14} className="text-accent-foreground" />
                 Suggestions for Next Week
               </h3>
               <ul className="space-y-1.5">
                 {data.suggestions.map((suggestion, i) => (
                   <li key={i} className="text-xs text-on-surface-muted flex items-start gap-2">
-                    <span className="text-accent mt-0.5 shrink-0">*</span>
+                    <span className="text-accent-foreground mt-0.5 shrink-0">*</span>
                     <span>{suggestion}</span>
                   </li>
                 ))}

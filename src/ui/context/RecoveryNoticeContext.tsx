@@ -3,6 +3,9 @@ import { createPortal } from "react-dom";
 
 const RecoveryNoticeHostContext = createContext<HTMLElement | null>(null);
 
+const FOCUSABLE_SELECTOR =
+  'a[href]:not([tabindex="-1"]), button:not([disabled]):not([tabindex="-1"]), textarea:not([disabled]):not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), select:not([disabled]):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])';
+
 function isActiveTrap(element: HTMLElement): boolean {
   if (element.hidden || element.getAttribute("aria-hidden") === "true") return false;
   return !element.parentElement?.closest('[hidden], [aria-hidden="true"]');
@@ -23,7 +26,7 @@ function effectiveZIndex(element: HTMLElement): number {
  * Returns the exact active keyboard scope. Descendants beat their ancestors;
  * unrelated traps use their effective stacking level and then DOM order.
  */
-function findTopmostFocusTrap(): HTMLElement | null {
+export function findTopmostFocusTrap(): HTMLElement | null {
   const traps = Array.from(
     document.querySelectorAll<HTMLElement>('[data-focus-trap-active="true"]'),
   ).filter(isActiveTrap);
@@ -34,6 +37,64 @@ function findTopmostFocusTrap(): HTMLElement | null {
     if (candidate.contains(topmost)) return topmost;
     return effectiveZIndex(candidate) >= effectiveZIndex(topmost) ? candidate : topmost;
   }, null);
+}
+
+function isStableFocusTarget(element: HTMLElement, scope?: HTMLElement): boolean {
+  if (!element.isConnected || element === document.body) return false;
+  if (scope && !scope.contains(element)) return false;
+  return !element.closest('[hidden], [aria-hidden="true"], [inert]');
+}
+
+function focusFirstStableTarget(candidates: HTMLElement[], scope?: HTMLElement): boolean {
+  for (const candidate of candidates) {
+    if (!isStableFocusTarget(candidate, scope)) continue;
+    candidate.focus({ preventScroll: true });
+    if (document.activeElement === candidate) return true;
+  }
+  return false;
+}
+
+/**
+ * Repairs focus after a recovery control is removed. The current topmost trap
+ * always wins over an earlier origin, preventing focus from escaping to an
+ * inert background. With no trap, a still-valid origin is restored only when
+ * removal left focus without a usable destination.
+ */
+export function focusAfterRecoveryNoticeRemoval(returnFocusTarget?: HTMLElement | null): void {
+  globalThis.setTimeout(() => {
+    const activeElement =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const activeTrap = findTopmostFocusTrap();
+
+    if (activeTrap) {
+      if (activeElement && isStableFocusTarget(activeElement, activeTrap)) return;
+
+      const candidates = Array.from(
+        activeTrap.querySelectorAll<HTMLElement>(
+          `[data-recovery-focus-fallback], [data-autofocus], ${FOCUSABLE_SELECTOR}`,
+        ),
+      );
+      focusFirstStableTarget(
+        candidates.filter((candidate) => !candidate.closest("[data-recovery-notice-host]")),
+        activeTrap,
+      );
+      return;
+    }
+
+    if (activeElement && isStableFocusTarget(activeElement)) return;
+    if (returnFocusTarget && focusFirstStableTarget([returnFocusTarget])) {
+      return;
+    }
+
+    const globalCandidates = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        `[data-recovery-focus-fallback], #main-content, ${FOCUSABLE_SELECTOR}`,
+      ),
+    );
+    focusFirstStableTarget(
+      globalCandidates.filter((candidate) => !candidate.closest("[data-recovery-notice-host]")),
+    );
+  }, 0);
 }
 
 /**

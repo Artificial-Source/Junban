@@ -130,7 +130,7 @@ export function Upcoming({
   return (
     <div>
       <div className="flex items-center gap-3 mb-1">
-        <Clock size={24} className="text-accent" />
+        <Clock size={24} className="text-accent-foreground" />
         <h1 className="text-xl md:text-2xl font-bold text-on-surface">Upcoming</h1>
       </div>
       <p className="text-sm text-on-surface-muted mb-4 md:mb-6">

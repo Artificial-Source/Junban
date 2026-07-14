@@ -110,7 +110,7 @@ export function Completed({ tasks, projects, onSelectTask }: CompletedProps) {
         <select
           value={filterProjectId ?? ""}
           onChange={(e) => setFilterProjectId(e.target.value || null)}
-          className="px-3 py-1.5 text-sm border border-border rounded-lg bg-surface text-on-surface focus:outline-none focus:ring-2 focus:ring-accent"
+          className="px-3 py-1.5 text-sm border border-border rounded-lg bg-surface text-on-surface focus:outline-none focus:ring-2 focus:ring-focus"
         >
           <option value="">All projects</option>
           {projects.map((p) => (
@@ -187,7 +187,7 @@ function CompletedTaskRow({
       }
       className={`flex items-center gap-3 px-3 py-2.5 rounded-lg transition-colors ${
         onSelectTask
-          ? "cursor-pointer hover:bg-surface-secondary hover:ring-1 hover:ring-accent/30"
+          ? "cursor-pointer hover:bg-surface-secondary hover:ring-1 hover:ring-accent-action/30"
           : "hover:bg-surface-secondary"
       }`}
     >

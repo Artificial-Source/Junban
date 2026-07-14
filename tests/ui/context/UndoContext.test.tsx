@@ -5,7 +5,7 @@ import { Toast } from "../../../src/ui/components/Toast.js";
 import { UndoProvider, useUndoContext } from "../../../src/ui/context/UndoContext.js";
 
 function QueuedToastConsumer({ onAction }: { onAction: (message: string) => void }) {
-  const { toast, dismissToast, showToast } = useUndoContext();
+  const { toast, dismissToast, setToastActionPending, showToast } = useUndoContext();
   return (
     <>
       <button
@@ -31,7 +31,35 @@ function QueuedToastConsumer({ onAction }: { onAction: (message: string) => void
           actionLabel={toast.actionLabel}
           onAction={toast.onAction}
           onDismiss={dismissToast}
+          onActionPendingChange={setToastActionPending}
           returnFocusTarget={toast.returnFocusTarget}
+        />
+      )}
+    </>
+  );
+}
+
+function PendingToastConsumer({ action }: { action: () => Promise<void> }) {
+  const { toast, dismissToast, setToastActionPending, showToast } = useUndoContext();
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => showToast("Pending action", { label: "Run", onClick: action })}
+      >
+        Show pending action
+      </button>
+      <button type="button" onClick={() => toast && dismissToast(toast.id)}>
+        External dismiss
+      </button>
+      {toast && (
+        <Toast
+          id={toast.id}
+          message={toast.message}
+          actionLabel={toast.actionLabel}
+          onAction={toast.onAction}
+          onDismiss={dismissToast}
+          onActionPendingChange={setToastActionPending}
         />
       )}
     </>
@@ -340,6 +368,32 @@ describe("UndoContext", () => {
 
     expect(screen.getByTestId("toast").textContent).toBe("null");
     expect(screen.getByTestId("can-redo").textContent).toBe("false");
+  });
+
+  it("guards queue-side dismissal while the rendered action is pending", async () => {
+    let resolveAction!: () => void;
+    const action = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveAction = resolve;
+        }),
+    );
+    render(
+      <UndoProvider>
+        <PendingToastConsumer action={action} />
+      </UndoProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Show pending action" }));
+    fireEvent.click(screen.getByRole("button", { name: "Run" }));
+    expect(screen.getByRole("button", { name: "Dismiss notification" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "External dismiss" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Pending action");
+    expect(action).toHaveBeenCalledTimes(1);
+
+    await act(async () => resolveAction());
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
   });
 
   it("dismissToast clears the toast", async () => {

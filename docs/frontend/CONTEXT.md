@@ -20,7 +20,7 @@ RecoveryNoticeProvider
                 <AppContent />
 ```
 
-`RecoveryNoticeProvider` owns one DOM host for actionable recovery notices and queued toasts. It moves that same host into the topmost exact container marked `data-focus-trap-active="true"` by `useFocusTrap` (including Settings, nested ConfirmDialog, and plugin dialogs) so every Retry/Dismiss/Undo/Redo action is actually inside the active tab loop, then moves it back under `body` when no trap is active. It does not infer trap ownership from an outer `aria-modal` wrapper. Moving one host preserves live announcements, stable toast identity, and action state without duplicating alerts.
+`RecoveryNoticeProvider` owns one DOM host for actionable recovery notices and queued toasts. It moves that same host into the topmost exact container marked `data-focus-trap-active="true"` by `useFocusTrap` (including Settings, Focus Mode, nested ConfirmDialog, and plugin dialogs) so every Retry/Dismiss/Undo/Redo action is inside the active tab loop, then moves it back under `body` when no trap is active. It does not infer ownership from an outer `aria-modal` wrapper. Moving one host preserves live announcements, stable identity, and action state. Recovery actions stay mounted, disabled, and `aria-busy` while their retry is unresolved, so focused controls do not disappear during the pending interval. Shared post-removal focus repair runs only after success/dismissal and keeps a valid destination in the current topmost trap; without a trap it preserves an action-selected destination, restores a connected origin, or focuses the global app landmark rather than `body`/inert content.
 
 `ApplicationLifecycleProvider` ensures the renderer-shell native bridge is installed in every Tauri transport, then eagerly starts the packaged direct runtime when applicable. The bridge is also installed from `main.tsx` before React so direct-runtime bootstrap failure cannot strand a tray/OS request. The provider exposes `flush`, `quit`, and `restart`, and renders a `role="alert"` through the recovery host when preparation or persistence fails. A packaged settings/comment mutation that committed in memory but failed its AppData flush supplies a **Retry save** action; the action retries the service's retained durability state, not the storage mutation, and the alert clears only after that retry succeeds. Other lifecycle alerts remain dismissible. The provider does not dispose on React unmount, so Strict Mode's development remount cannot tear down the application runtime.
 
@@ -188,7 +188,8 @@ This nesting order still matters because inner providers can depend on outer one
   - `canUndo: boolean`
   - `canRedo: boolean`
   - `toast: ToastInfo | null` -- head of the FIFO toast queue
-  - `dismissToast: (id: string) => void` -- remove only that stable toast identity
+  - `dismissToast: (id: string) => void` -- remove only that stable toast identity when its action is not pending
+  - `setToastActionPending: (id: string, pending: boolean) => void` -- lock/unlock every queue removal path for one action identity
   - `showToast: (message: string, action?: { label: string; onClick: () => void | Promise<void> }) => string` -- synchronously submit a custom toast queue update and return its stable ID
 - **ToastInfo Interface:**
   - `id: string` -- stable queue/render identity
@@ -199,7 +200,7 @@ This nesting order still matters because inner providers can depend on outer one
   - `undoToken?: number` -- exact redo-stack entry identity for an undo action toast
 - **Key Dependencies:** `UndoManager` from `core/undo.js`
 - **Used By:** `App.tsx` (renders Toast from undo context), `useTaskHandlers.ts` (pushes undo entries for task completion/deletion)
-- **Notes:** The `UndoManager` is created once via `useState` initializer. Undo and redo peek and await their operation before moving the exact tokenized stack entry; a rejected operation leaves the source stack and `canUndo`/`canRedo` flags unchanged, so the context cannot emit a false success toast. The context subscribes to stack changes and invalidates undo toasts whose exact redo token is no longer stack-top. A newer undo replaces the stale undo-action kind while ordinary/reminder toasts retain FIFO order. Redo toast actions fulfill only when their exact token is redone; stale-token or execution rejection propagates to `Toast`, which keeps and re-enables the same action with bounded visible feedback. All dismissal paths filter by stable ID. `showToast` acknowledges queue submission only; reminder delivery never waits for the user to activate **View**.
+- **Notes:** The `UndoManager` is created once via `useState` initializer. Undo and redo peek and await their operation before moving the exact tokenized stack entry; rejection leaves source state unchanged. Queue subscriptions and newer undo actions may invalidate stale actions only when that toast is not pending. A pending identity survives direct dismiss, stack notification, and replacement until its exact action settles. Redo fulfillment removes that identity; stale-token, execution, or ambiguous rejection propagates to `Toast`, which keeps and re-enables the same action with bounded visible feedback. `showToast` acknowledges queue submission only; reminder delivery never waits for **View**.
 
 ---
 

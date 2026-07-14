@@ -16,7 +16,7 @@ export function EmptyState({ icon, title, description, action }: EmptyStateProps
       {action && (
         <button
           onClick={action.onClick}
-          className="mt-4 px-4 py-2 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover transition-colors"
+          className="mt-4 px-4 py-2 text-sm bg-accent-action text-on-accent-action rounded-lg hover:bg-accent-action-hover transition-colors"
         >
           {action.label}
         </button>

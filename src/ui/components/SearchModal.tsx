@@ -135,7 +135,7 @@ export function SearchModal({ isOpen, onClose, tasks, projects, onSelectTask }: 
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t("search.placeholder")}
-            className="w-full py-3 bg-transparent text-sm text-on-surface placeholder-on-surface-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface rounded-sm"
+            className="w-full py-3 bg-transparent text-sm text-on-surface placeholder-on-surface-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface rounded-sm"
             data-autofocus
             role="combobox"
             aria-expanded={results.length > 0}
@@ -181,7 +181,7 @@ export function SearchModal({ isOpen, onClose, tasks, projects, onSelectTask }: 
                 onClick={() => handleSelect(task)}
                 onMouseEnter={() => setSelectedIndex(index)}
                 className={`w-full text-left px-4 py-2.5 flex items-start gap-3 transition-colors ${
-                  isSelected ? "bg-accent/10" : "hover:bg-surface-secondary"
+                  isSelected ? "bg-accent-action/10" : "hover:bg-surface-secondary"
                 }`}
               >
                 <FileText

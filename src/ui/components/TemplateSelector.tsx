@@ -137,7 +137,7 @@ export function TemplateSelector({ open, onClose, onTaskCreated }: TemplateSelec
                       {t.tags.map((tag) => (
                         <span
                           key={tag}
-                          className="text-xs px-1.5 py-0.5 rounded bg-accent/10 text-accent"
+                          className="text-xs px-1.5 py-0.5 rounded bg-accent-action/10 text-accent-foreground"
                         >
                           #{tag}
                         </span>
@@ -152,7 +152,7 @@ export function TemplateSelector({ open, onClose, onTaskCreated }: TemplateSelec
             <div>
               <button
                 onClick={() => setSelected(null)}
-                className="text-sm text-accent hover:underline mb-4"
+                className="text-sm text-accent-foreground hover:underline mb-4"
               >
                 &larr; Back to templates
               </button>
@@ -172,7 +172,7 @@ export function TemplateSelector({ open, onClose, onTaskCreated }: TemplateSelec
                         value={variables[v] ?? ""}
                         onChange={(e) => setVariables({ ...variables, [v]: e.target.value })}
                         placeholder={v}
-                        className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-accent"
+                        className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-focus"
                         autoFocus={varKeys.indexOf(v) === 0}
                       />
                     </div>
@@ -193,7 +193,7 @@ export function TemplateSelector({ open, onClose, onTaskCreated }: TemplateSelec
             <button
               onClick={handleInstantiate}
               disabled={loading}
-              className="flex items-center gap-2 px-4 py-2 bg-accent text-white rounded-lg hover:bg-accent-hover disabled:opacity-50 transition-colors text-sm font-medium"
+              className="flex items-center gap-2 px-4 py-2 bg-accent-action text-on-accent-action rounded-lg hover:bg-accent-action-hover disabled:opacity-50 transition-colors text-sm font-medium"
             >
               <Play className="w-4 h-4" />
               {loading ? "Creating..." : "Create Task"}

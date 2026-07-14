@@ -69,7 +69,7 @@ export function Calendar({
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 md:px-6 py-3 border-b border-border bg-surface shrink-0">
         <div className="flex items-center gap-2 md:gap-3 min-w-0">
-          <CalendarRange size={22} className="text-accent shrink-0" />
+          <CalendarRange size={22} className="text-accent-foreground shrink-0" />
           <h1 className="text-base md:text-lg font-semibold text-on-surface truncate">
             {nav.periodLabel}
           </h1>
@@ -102,7 +102,7 @@ export function Calendar({
               onClick={nav.goToday}
               className={`px-3 py-1.5 md:py-1 text-sm font-medium rounded-lg transition-colors ${
                 nav.isCurrentPeriod
-                  ? "bg-accent/10 text-accent"
+                  ? "bg-accent-action/10 text-accent-foreground"
                   : "hover:bg-surface-secondary text-on-surface-muted hover:text-on-surface"
               }`}
             >

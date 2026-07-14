@@ -1,7 +1,8 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { FocusMode } from "../../src/ui/components/FocusMode.js";
 import type { Task } from "../../src/core/types.js";
+import type { TaskMutationOutcome } from "../../src/ui/task-mutations.js";
 
 function makeTask(overrides: Partial<Task> = {}): Task {
   return {
@@ -81,6 +82,62 @@ describe("FocusMode", () => {
     expect(onComplete).toHaveBeenCalledWith("t1");
   });
 
+  it("blocks navigation, close, and repeat completion while saving", async () => {
+    let resolveCompletion!: (outcome: TaskMutationOutcome<Task>) => void;
+    const completion = new Promise<TaskMutationOutcome<Task>>((resolve) => {
+      resolveCompletion = resolve;
+    });
+    const onComplete = vi.fn(() => completion);
+    const onClose = vi.fn();
+    const onPendingChange = vi.fn();
+    const tasks = [
+      makeTask({ id: "t1", title: "First" }),
+      makeTask({ id: "t2", title: "Middle" }),
+      makeTask({ id: "t3", title: "Last" }),
+    ];
+    render(
+      <FocusMode
+        tasks={tasks}
+        onComplete={onComplete}
+        onClose={onClose}
+        onPendingChange={onPendingChange}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Skip to next task" }));
+    expect(screen.getByText("Middle")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Complete" }));
+
+    expect(screen.getByRole("dialog")).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("status")).toHaveTextContent("Saving completion");
+    expect(screen.getByRole("button", { name: "Previous task" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Skip to next task" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Complete" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Exit focus mode" })).toBeDisabled();
+
+    for (const key of [" ", "n", "p", "ArrowLeft", "ArrowRight", "Escape"]) {
+      fireEvent.keyDown(document, { key });
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Complete" }));
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByText("Middle")).toBeInTheDocument();
+
+    await act(async () =>
+      resolveCompletion({
+        state: "failed",
+        operation: "tasks.complete",
+        committed: false,
+        message: "Completion rejected",
+        retryable: true,
+      }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("Completion rejected");
+    expect(screen.getByText("Middle")).toBeInTheDocument();
+    expect(onPendingChange).toHaveBeenNthCalledWith(1, true);
+    expect(onPendingChange).toHaveBeenLastCalledWith(false);
+  });
+
   it("does not advance after a rejected completion and restores the action focus", async () => {
     const onComplete = vi.fn().mockResolvedValue({
       state: "failed",
@@ -100,6 +157,41 @@ describe("FocusMode", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Completion rejected");
     expect(screen.getByText("Stay here")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("button", { name: "Complete" })).toHaveFocus());
+  });
+
+  it("treats committed persistence-pending as applied exactly once", async () => {
+    let resolveCompletion!: (outcome: TaskMutationOutcome<Task>) => void;
+    const onComplete = vi.fn(
+      () =>
+        new Promise<TaskMutationOutcome<Task>>((resolve) => {
+          resolveCompletion = resolve;
+        }),
+    );
+    const first = makeTask({ id: "t1", title: "Applied once" });
+    const second = makeTask({ id: "t2", title: "Next task" });
+    const { rerender } = render(
+      <FocusMode tasks={[first, second]} onComplete={onComplete} onClose={vi.fn()} />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Complete" }));
+    fireEvent.keyDown(document, { key: " " });
+    expect(onComplete).toHaveBeenCalledTimes(1);
+
+    await act(async () =>
+      resolveCompletion({
+        state: "committed-persistence-pending",
+        operation: "tasks.complete",
+        committed: true,
+        retryable: true,
+        message: "Applied; saving is pending",
+        value: first,
+      }),
+    );
+    rerender(<FocusMode tasks={[second]} onComplete={onComplete} onClose={vi.fn()} />);
+
+    expect(screen.getByText("Next task")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(onComplete).toHaveBeenCalledTimes(1);
   });
 
   it("uses semantic contrast for the priority badge and primary completion action", () => {

@@ -71,8 +71,8 @@ function CardWrapper({ toolName, children }: { toolName: string; children: React
   return (
     <div className="rounded-xl border border-border bg-surface shadow-sm overflow-hidden animate-scale-fade-in">
       <div className="flex items-center gap-2 px-3 py-2 bg-surface-secondary/50 border-b border-border/50">
-        <div className="w-5 h-5 rounded-md bg-accent/10 flex items-center justify-center">
-          <Icon size={11} className="text-accent" />
+        <div className="w-5 h-5 rounded-md bg-accent-action/10 flex items-center justify-center">
+          <Icon size={11} className="text-accent-foreground" />
         </div>
         <span className="text-xs font-medium text-on-surface-secondary">{meta.title}</span>
       </div>

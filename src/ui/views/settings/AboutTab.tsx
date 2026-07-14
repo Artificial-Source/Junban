@@ -403,7 +403,7 @@ export function AboutTab() {
                 <button
                   onClick={() => void installAndRestart()}
                   disabled={updateStatus === "installing"}
-                  className="mt-1 px-3 py-1.5 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover disabled:opacity-60"
+                  className="mt-1 px-3 py-1.5 text-sm bg-accent-action text-on-accent-action rounded-lg hover:bg-accent-action-hover disabled:opacity-60"
                 >
                   {updateStatus === "installing" ? "Installing..." : "Install and Restart"}
                 </button>
@@ -435,7 +435,7 @@ export function AboutTab() {
                 <button
                   type="button"
                   onClick={() => void restartInstalledUpdate()}
-                  className="mt-2 px-3 py-1.5 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover"
+                  className="mt-2 px-3 py-1.5 text-sm bg-accent-action text-on-accent-action rounded-lg hover:bg-accent-action-hover"
                 >
                   Restart now
                 </button>
@@ -473,7 +473,7 @@ export function AboutTab() {
                 href={RELEASES_URL}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-accent hover:underline"
+                className="text-accent-foreground hover:underline"
               >
                 View latest release
               </a>
@@ -481,7 +481,7 @@ export function AboutTab() {
                 href={CHANGELOG_URL}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-accent hover:underline"
+                className="text-accent-foreground hover:underline"
               >
                 View changelog
               </a>
@@ -582,7 +582,7 @@ export function AboutTab() {
                     className="group flex items-start gap-2 p-2 -mx-2 rounded-lg hover:bg-surface-secondary transition-colors"
                   >
                     <div className="flex-1 min-w-0">
-                      <span className="text-sm font-medium text-on-surface group-hover:text-accent transition-colors">
+                      <span className="text-sm font-medium text-on-surface group-hover:text-accent-foreground-hover transition-colors">
                         {item.name}
                       </span>
                       <span className="ml-1.5 text-[10px] text-on-surface-muted font-mono">
@@ -612,7 +612,7 @@ export function AboutTab() {
             href="https://github.com/Artificial-Source"
             target="_blank"
             rel="noopener noreferrer"
-            className="text-accent hover:underline"
+            className="text-accent-foreground hover:underline"
           >
             AI Strategic Forum
           </a>{" "}

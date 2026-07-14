@@ -57,7 +57,7 @@ export function TaskCommentsActivity({
         <button
           className={`pb-2 text-sm font-medium flex items-center gap-1.5 transition-colors ${
             activeTab === "comments"
-              ? "text-on-surface border-b-2 border-accent"
+              ? "text-on-surface border-b-2 border-accent-action"
               : "text-on-surface-muted hover:text-on-surface"
           }`}
           onClick={() => setActiveTab("comments")}
@@ -71,7 +71,7 @@ export function TaskCommentsActivity({
         <button
           className={`pb-2 text-sm font-medium flex items-center gap-1.5 transition-colors ${
             activeTab === "activity"
-              ? "text-on-surface border-b-2 border-accent"
+              ? "text-on-surface border-b-2 border-accent-action"
               : "text-on-surface-muted hover:text-on-surface"
           }`}
           onClick={() => setActiveTab("activity")}
@@ -134,7 +134,7 @@ export function TaskCommentsActivity({
                           }
                         }}
                         autoFocus
-                        className="w-full text-sm bg-transparent border border-border rounded-md px-2 py-1 text-on-surface focus:outline-none focus:ring-1 focus:ring-accent resize-none min-h-[60px]"
+                        className="w-full text-sm bg-transparent border border-border rounded-md px-2 py-1 text-on-surface focus:outline-none focus:ring-1 focus:ring-focus resize-none min-h-[60px]"
                       />
                     ) : (
                       <div className="flex items-start justify-between gap-2">
@@ -198,13 +198,13 @@ export function TaskCommentsActivity({
                   }
                 }}
                 placeholder="Add a comment..."
-                className="flex-1 text-sm bg-transparent border border-border rounded-md px-3 py-2 text-on-surface placeholder-on-surface-muted/50 focus:outline-none focus:ring-1 focus:ring-accent resize-none min-h-[36px] max-h-[120px]"
+                className="flex-1 text-sm bg-transparent border border-border rounded-md px-3 py-2 text-on-surface placeholder-on-surface-muted/50 focus:outline-none focus:ring-1 focus:ring-focus resize-none min-h-[36px] max-h-[120px]"
                 rows={1}
               />
               <button
                 onClick={onSubmitComment}
                 disabled={!newComment.trim()}
-                className="px-3 py-2 text-sm font-medium rounded-md bg-accent text-on-accent hover:bg-accent/90 transition-colors disabled:opacity-40 disabled:pointer-events-none flex items-center gap-1.5 flex-shrink-0"
+                className="px-3 py-2 text-sm font-medium rounded-md bg-accent-action text-on-accent-action hover:bg-accent-action-hover transition-colors disabled:opacity-40 disabled:pointer-events-none flex items-center gap-1.5 flex-shrink-0"
               >
                 <Send size={12} />
                 Comment

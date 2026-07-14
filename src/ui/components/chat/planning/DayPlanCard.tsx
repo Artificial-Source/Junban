@@ -95,7 +95,7 @@ export function DayPlanCard({ data }: { data: Record<string, unknown> }) {
       {remindersToday.length > 0 && (
         <div>
           <p className="text-xs font-medium text-on-surface-secondary flex items-center gap-1.5 mb-1.5">
-            <Bell size={12} className="text-accent" />
+            <Bell size={12} className="text-accent-foreground" />
             Reminders Today
           </p>
           <div className="space-y-0.5">

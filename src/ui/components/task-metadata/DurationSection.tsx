@@ -81,7 +81,7 @@ function DurationInput({
         onKeyDown={(event) => {
           if (event.key === "Enter") event.currentTarget.blur();
         }}
-        className="w-full rounded-xl border border-border/70 bg-surface-secondary/65 px-3 py-2.5 text-sm text-on-surface placeholder-on-surface-muted/50 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none focus:outline-none focus:ring-1 focus:ring-accent"
+        className="w-full rounded-xl border border-border/70 bg-surface-secondary/65 px-3 py-2.5 text-sm text-on-surface placeholder-on-surface-muted/50 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none focus:outline-none focus:ring-1 focus:ring-focus"
       />
       <TaskMutationFeedback message={error} id={errorId} />
     </div>

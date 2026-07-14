@@ -233,7 +233,7 @@ export function SubtaskSection({
               setSubtasksExpanded(true);
               setTimeout(() => subtaskInputRef.current?.focus(), 0);
             }}
-            className="p-1 rounded text-on-surface-muted hover:text-accent hover:bg-accent/10 transition-colors"
+            className="p-1 rounded text-on-surface-muted hover:text-accent-foreground-hover hover:bg-accent-action/10 transition-colors"
             title="Add sub-task"
           >
             <Plus size={14} />
@@ -245,7 +245,7 @@ export function SubtaskSection({
       {orderedChildren.length > 0 && (
         <div className="mx-2 mt-1.5 mb-2 h-1 bg-surface-tertiary rounded-full overflow-hidden">
           <div
-            className="h-full bg-accent rounded-full transition-all duration-300"
+            className="h-full bg-accent-action rounded-full transition-all duration-300"
             style={{ width: `${progressPercent}%` }}
           />
         </div>
@@ -330,7 +330,7 @@ export function SubtaskSection({
                   setAddingSubtask(true);
                   setTimeout(() => subtaskInputRef.current?.focus(), 0);
                 }}
-                className="flex items-center gap-2 px-2 py-1.5 text-sm text-on-surface-muted hover:text-accent transition-colors w-full text-left"
+                className="flex items-center gap-2 px-2 py-1.5 text-sm text-on-surface-muted hover:text-accent-foreground-hover transition-colors w-full text-left"
               >
                 <span className="w-[14px] flex-shrink-0" />
                 <Plus size={14} />

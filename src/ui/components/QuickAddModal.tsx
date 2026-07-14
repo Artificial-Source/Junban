@@ -81,7 +81,7 @@ export function QuickAddModal({ open, onClose, onCreateTask }: QuickAddModalProp
             onClick={onClose}
             disabled={submitting}
             aria-label="Close quick add"
-            className="p-1 text-on-surface-muted hover:text-on-surface rounded-md hover:bg-surface-tertiary transition-colors focus:outline-none focus:ring-2 focus:ring-accent"
+            className="p-1 text-on-surface-muted hover:text-on-surface rounded-md hover:bg-surface-tertiary transition-colors focus:outline-none focus:ring-2 focus:ring-focus"
           >
             <X size={16} />
           </button>

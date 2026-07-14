@@ -156,8 +156,8 @@ export const WelcomeScreen = memo(function WelcomeScreen({
     return (
       <div className="flex-1 flex items-center justify-center">
         <div className="text-center px-4 pb-24">
-          <div className="w-16 h-16 rounded-full bg-accent/10 flex items-center justify-center mx-auto mb-6 shadow-[0_0_24px_rgba(var(--color-accent-rgb,99,102,241),0.15)]">
-            <Bot size={32} className="text-accent" />
+          <div className="w-16 h-16 rounded-full bg-accent-action/10 flex items-center justify-center mx-auto mb-6 shadow-lg">
+            <Bot size={32} className="text-accent-foreground" />
           </div>
           <h2 className="text-2xl font-light text-on-surface mb-2">{greeting}</h2>
           <p className="text-sm text-on-surface-muted mb-8">Let's get things done.</p>
@@ -179,7 +179,7 @@ export const WelcomeScreen = memo(function WelcomeScreen({
           {showBriefingButton && (
             <button
               onClick={() => onSend("Plan my day")}
-              className="w-full max-w-md mx-auto mb-3 flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-accent text-white text-sm font-medium hover:bg-accent-hover transition-colors"
+              className="w-full max-w-md mx-auto mb-3 flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-accent-action text-on-accent-action text-sm font-medium hover:bg-accent-action-hover transition-colors"
             >
               <Sun size={16} />
               Start Morning Briefing

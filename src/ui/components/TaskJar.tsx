@@ -163,7 +163,7 @@ export function TaskJar({ tasks, onSelectTask }: TaskJarProps) {
             {/* Header */}
             <div className="flex items-center justify-between px-5 pt-5 pb-2">
               <div className="flex items-center gap-2">
-                <Dices size={22} className="text-accent" />
+                <Dices size={22} className="text-accent-foreground" />
                 <h2 className="text-lg font-bold text-on-surface">Task Jar</h2>
               </div>
               <button
@@ -210,7 +210,7 @@ export function TaskJar({ tasks, onSelectTask }: TaskJarProps) {
                     <button
                       onClick={handleStartTask}
                       disabled={spinning || !selectedTask}
-                      className="flex-1 px-4 py-2.5 rounded-lg bg-accent text-white font-medium text-sm hover:bg-accent-hover disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                      className="flex-1 px-4 py-2.5 rounded-lg bg-accent-action text-on-accent-action font-medium text-sm hover:bg-accent-action-hover disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                     >
                       Start This Task
                     </button>

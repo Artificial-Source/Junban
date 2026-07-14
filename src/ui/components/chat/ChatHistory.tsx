@@ -32,7 +32,7 @@ export const ChatHistory = memo(function ChatHistory({
         <button
           onClick={onNewChat}
           title="New chat"
-          className="p-1 rounded-md text-on-surface-muted hover:text-accent hover:bg-surface-tertiary transition-colors"
+          className="p-1 rounded-md text-on-surface-muted hover:text-accent-foreground-hover hover:bg-surface-tertiary transition-colors"
         >
           <Plus size={14} />
         </button>
@@ -95,7 +95,7 @@ function SessionEntry({
             if (e.key === "Enter") handleConfirmRename();
             if (e.key === "Escape") setEditing(false);
           }}
-          className="flex-1 min-w-0 text-xs bg-transparent text-on-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface rounded-sm"
+          className="flex-1 min-w-0 text-xs bg-transparent text-on-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface rounded-sm"
           autoFocus
         />
         <button onClick={handleConfirmRename} className="p-0.5 text-success hover:text-success/80">
@@ -116,7 +116,7 @@ function SessionEntry({
       onClick={() => onSwitch(session.sessionId)}
       className={`w-full text-left px-2 py-1.5 rounded-md text-xs group flex items-start gap-1.5 transition-colors ${
         isActive
-          ? "bg-accent/10 text-accent"
+          ? "bg-accent-action/10 text-accent-foreground"
           : "text-on-surface-secondary hover:bg-surface-tertiary"
       }`}
     >

@@ -56,12 +56,12 @@ export const MessageActions = memo(function MessageActions({
               if (e.key === "Enter") handleSubmitEdit();
               if (e.key === "Escape") setEditing(false);
             }}
-            className="flex-1 px-2 py-1 text-sm border border-border rounded-md bg-surface text-on-surface focus:outline-none focus:ring-1 focus:ring-accent"
+            className="flex-1 px-2 py-1 text-sm border border-border rounded-md bg-surface text-on-surface focus:outline-none focus:ring-1 focus:ring-focus"
             autoFocus
           />
           <button
             onClick={handleSubmitEdit}
-            className="p-1 rounded-md bg-accent text-white hover:bg-accent-hover transition-colors"
+            className="p-1 rounded-md bg-accent-action text-on-accent-action hover:bg-accent-action-hover transition-colors"
             title="Send"
           >
             <Send size={12} />

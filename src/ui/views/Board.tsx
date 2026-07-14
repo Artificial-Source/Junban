@@ -78,7 +78,7 @@ function DraggableCard({
       aria-busy={completionPending || undefined}
       className={`group relative rounded-md border border-border bg-surface p-3 shadow-sm transition-all duration-150 ${priorityBorder} ${
         isDragging ? "opacity-30" : ""
-      } ${isSelected ? "ring-1 ring-accent bg-accent/5" : "hover:shadow-md"}`}
+      } ${isSelected ? "ring-1 ring-accent-action bg-accent-action/5" : "hover:shadow-md"}`}
     >
       <div className="flex items-start gap-2">
         {/* Actual pointer and keyboard drag activator. */}
@@ -89,7 +89,7 @@ function DraggableCard({
           ref={setActivatorNodeRef}
           id={`board-drag-${task.id}`}
           aria-label={`Move task ${task.title}`}
-          className="mt-0.5 flex h-6 w-6 flex-shrink-0 cursor-grab items-center justify-center rounded text-on-surface-muted opacity-0 transition-opacity duration-150 hover:text-on-surface-secondary group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+          className="mt-0.5 flex h-6 w-6 flex-shrink-0 cursor-grab items-center justify-center rounded text-on-surface-muted opacity-0 transition-opacity duration-150 hover:text-on-surface-secondary group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         >
           <GripVertical size={14} aria-hidden="true" />
         </button>
@@ -107,7 +107,7 @@ function DraggableCard({
               ? `Mark task incomplete: ${task.title}`
               : `Complete task: ${task.title}${priority ? ` (${priority.label})` : ""}`
           }
-          className={`mt-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full border-2 transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60 ${
+          className={`mt-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full border-2 transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60 ${
             task.status === "completed" ? "bg-success border-success" : "border-accent-action"
           }`}
         >
@@ -125,7 +125,7 @@ function DraggableCard({
           type="button"
           onClick={() => onSelect(task.id)}
           aria-label={`Open task: ${task.title}`}
-          className={`min-h-6 min-w-0 flex-1 rounded text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action ${
+          className={`min-h-6 min-w-0 flex-1 rounded text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${
             task.status === "completed" ? "line-through text-on-surface-muted" : "text-on-surface"
           }`}
         >
@@ -195,7 +195,7 @@ function BoardColumn({
       ref={setNodeRef}
       aria-label={`${title} board column`}
       className={`flex w-full flex-shrink-0 flex-col rounded-lg bg-surface-secondary p-3 transition-colors duration-150 md:min-w-[280px] md:max-w-[320px] ${
-        isOver ? "ring-2 ring-accent/50 bg-accent/5" : ""
+        isOver ? "ring-2 ring-accent-action/50 bg-accent-action/5" : ""
       }`}
     >
       <div className="mb-3 flex items-center justify-between px-1">
@@ -233,7 +233,7 @@ function DragOverlayCard({ task }: { task: Task }) {
   const priorityBorder = task.priority ? (PRIORITY_BORDER_COLORS[task.priority] ?? "") : "";
   return (
     <div
-      className={`min-w-[260px] rotate-2 rounded-md border border-accent/30 bg-surface p-3 opacity-90 shadow-lg ${priorityBorder}`}
+      className={`min-w-[260px] rotate-2 rounded-md border border-accent-action/30 bg-surface p-3 opacity-90 shadow-lg ${priorityBorder}`}
     >
       <div className="flex items-start gap-2">
         <span className="mt-0.5 text-on-surface-muted" aria-hidden="true">

@@ -62,25 +62,13 @@ describe("theme contrast tokens", () => {
     ["light", "src/ui/themes/light.css"],
     ["dark", "src/ui/themes/dark.css"],
     ["nord", "src/ui/themes/nord.css"],
-  ])("keeps accent text/buttons at WCAG AA contrast in %s theme", (_theme, file) => {
-    const bg = readToken(file, "--color-surface");
-    const accent = readToken(file, "--color-accent");
-    const onAccent = readToken(file, "--color-on-accent");
-
-    expect(contrastRatio(accent, bg)).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio(onAccent, accent)).toBeGreaterThanOrEqual(4.5);
-  });
-
-  it.each([
-    ["light", "src/ui/themes/light.css"],
-    ["dark", "src/ui/themes/dark.css"],
-    ["nord", "src/ui/themes/nord.css"],
   ])("defines decorative and contrast-safe accent roles in %s theme", (_theme, file) => {
     for (const token of [
       "--color-accent-action",
       "--color-accent-action-hover",
       "--color-accent-foreground",
       "--color-accent-foreground-hover",
+      "--color-focus",
     ]) {
       const value = readTokenValue(file, token);
       expect(value).toMatch(/^oklch\(from var\(--color-accent\)/);
@@ -88,6 +76,41 @@ describe("theme contrast tokens", () => {
     }
 
     expect(readToken(file, "--color-on-accent-action")).toMatch(/^#/);
+  });
+
+  it("uses system colors for semantic accent roles in forced-colors mode", () => {
+    const css = fs.readFileSync(path.join(process.cwd(), "src/ui/index.css"), "utf-8");
+    expect(css).toContain("@media (forced-colors: active)");
+    expect(css).toContain("--color-accent-action: Highlight");
+    expect(css).toContain("--color-on-accent-action: HighlightText");
+    expect(css).toContain("--color-accent-foreground: LinkText");
+    expect(css).toContain("--color-focus: Highlight");
+  });
+
+  it("routes all content-bearing accent utilities through semantic roles", () => {
+    const sourceRoots = ["src/ui", "src/plugins"];
+    const sourceFiles: string[] = [];
+    const collect = (directory: string) => {
+      for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+        const entryPath = path.join(directory, entry.name);
+        if (entry.isDirectory()) collect(entryPath);
+        else if (/\.(?:ts|tsx)$/.test(entry.name)) sourceFiles.push(entryPath);
+      }
+    };
+    sourceRoots.forEach(collect);
+
+    const rawAccentUtility =
+      /(?<![\w-])(?:(?:bg|text|shadow)-accent|(?:border|ring)(?:-[trblxy])?-accent|accent-accent)(?=$|[/\s"'`])/gm;
+    const violations = sourceFiles.flatMap((file) => {
+      const source = fs.readFileSync(file, "utf-8");
+      return Array.from(source.matchAll(rawAccentUtility), (match) => `${file}:${match[0]}`);
+    });
+    const semanticFiles = sourceFiles.filter((file) =>
+      /(?:accent-action|accent-foreground|ring-focus)/.test(fs.readFileSync(file, "utf-8")),
+    );
+
+    expect(violations).toEqual([]);
+    expect(semanticFiles.length).toBeGreaterThanOrEqual(35);
   });
 
   it.each([

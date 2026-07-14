@@ -14,7 +14,7 @@ interface CalendarMonthViewProps {
 const PRIORITY_COLORS: Record<number, string> = {
   1: "border-l-red-500",
   2: "border-l-amber-500",
-  3: "border-l-accent",
+  3: "border-l-accent-action",
 };
 
 const MAX_VISIBLE_TASKS = 3;
@@ -110,7 +110,7 @@ export function CalendarMonthView({
                 key={i}
                 className={`border-r border-b border-border last:border-r-0 p-1.5 md:p-1 overflow-hidden flex flex-col ${
                   isCurrentMonth ? "" : "bg-surface-secondary/30"
-                } ${isToday ? "bg-accent/[0.03]" : ""}`}
+                } ${isToday ? "bg-accent-action/[0.03]" : ""}`}
               >
                 {/* Day number */}
                 <button
@@ -120,7 +120,7 @@ export function CalendarMonthView({
                   <span
                     className={`text-sm md:text-xs font-medium w-7 h-7 md:w-6 md:h-6 flex items-center justify-center rounded-full transition-colors hover:bg-surface-tertiary ${
                       isToday
-                        ? "bg-accent text-white hover:bg-accent-hover"
+                        ? "bg-accent-action text-on-accent-action hover:bg-accent-action-hover"
                         : isCurrentMonth
                           ? "text-on-surface"
                           : "text-on-surface-muted/50"
@@ -169,7 +169,7 @@ export function CalendarMonthView({
                   {overflowCount > 0 && (
                     <button
                       onClick={() => onDayClick(day)}
-                      className="text-xs md:text-[10px] text-accent hover:text-accent-hover px-1 py-1 md:py-0 min-h-[28px] md:min-h-0 transition-colors"
+                      className="text-xs md:text-[10px] text-accent-foreground hover:text-accent-foreground-hover px-1 py-1 md:py-0 min-h-[28px] md:min-h-0 transition-colors"
                     >
                       +{overflowCount} more
                     </button>

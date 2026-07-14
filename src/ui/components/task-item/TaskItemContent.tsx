@@ -73,7 +73,7 @@ export const TaskItemContent = React.memo(function TaskItemContent({
           <div className="flex items-center gap-1.5 flex-shrink-0">
             <div className="h-1 w-12 rounded-full bg-surface-tertiary overflow-hidden">
               <div
-                className="h-full rounded-full bg-accent transition-all"
+                className="h-full rounded-full bg-accent-action transition-all"
                 style={{
                   width: `${totalChildCount > 0 ? (completedChildCount / totalChildCount) * 100 : 0}%`,
                 }}

@@ -79,7 +79,7 @@ export function PluginDetail({
               href={plugin.repository}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-xs text-accent hover:text-accent-hover mt-2"
+              className="inline-flex items-center gap-1 text-xs text-accent-foreground hover:text-accent-foreground-hover mt-2"
             >
               <ExternalLink size={11} />
               {plugin.repository.replace(/^https?:\/\//, "")}
@@ -105,7 +105,7 @@ export function PluginDetail({
                 className={`text-sm px-4 py-1.5 rounded-md flex items-center gap-1.5 transition-colors ${
                   plugin.enabled
                     ? "border border-border text-on-surface-secondary hover:bg-surface-secondary"
-                    : "bg-accent text-white hover:bg-accent-hover"
+                    : "bg-accent-action text-on-accent-action hover:bg-accent-action-hover"
                 } disabled:opacity-50`}
               >
                 {activating ? (
@@ -137,7 +137,7 @@ export function PluginDetail({
             <button
               onClick={onInstall}
               disabled={installing || controlsDisabled || !plugin.downloadUrl || !plugin.sha256}
-              className="text-sm px-4 py-1.5 rounded-md bg-accent text-white hover:bg-accent-hover disabled:opacity-50 flex items-center gap-1.5 transition-colors"
+              className="text-sm px-4 py-1.5 rounded-md bg-accent-action text-on-accent-action hover:bg-accent-action-hover disabled:opacity-50 flex items-center gap-1.5 transition-colors"
             >
               {installing ? (
                 <>

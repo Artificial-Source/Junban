@@ -72,6 +72,8 @@ interface AppModalsProps {
   tasks: Task[];
   handleToggleTask: (id: string) => Promise<TaskMutationOutcome<Task>>;
   onCloseFocusMode: () => void;
+  onFocusModePendingChange: (pending: boolean) => void;
+  focusModeMutationPending: boolean;
 
   // Template selector
   templateSelectorOpen: boolean;
@@ -133,6 +135,7 @@ interface AppModalsProps {
   // Toast
   toast: ToastInfo | null;
   dismissToast: (id: string) => void;
+  onToastActionPendingChange: (id: string, pending: boolean) => void;
 
   // Context menu
   contextMenu: {
@@ -176,6 +179,8 @@ export function AppModals({
   tasks,
   handleToggleTask,
   onCloseFocusMode,
+  onFocusModePendingChange,
+  focusModeMutationPending,
   templateSelectorOpen,
   onCloseTemplateSelector,
   refreshTasks,
@@ -201,6 +206,7 @@ export function AppModals({
   handleOpenSettingsTab,
   toast,
   dismissToast,
+  onToastActionPendingChange,
   contextMenu,
   contextMenuItems,
   setContextMenu,
@@ -224,13 +230,14 @@ export function AppModals({
           </Suspense>
         </ErrorBoundary>
       )}
-      {focusModeOpen && (
+      {(focusModeOpen || focusModeMutationPending) && (
         <ErrorBoundary fallback={modalFallback}>
           <Suspense fallback={modalFallback}>
             <FocusMode
               tasks={tasks.filter((t) => t.status === "pending")}
               onComplete={handleToggleTask}
               onClose={onCloseFocusMode}
+              onPendingChange={onFocusModePendingChange}
             />
           </Suspense>
         </ErrorBoundary>
@@ -337,6 +344,7 @@ export function AppModals({
           actionLabel={toast.actionLabel}
           onAction={toast.onAction}
           onDismiss={dismissToast}
+          onActionPendingChange={onToastActionPendingChange}
           returnFocusTarget={toast.returnFocusTarget}
         />
       )}

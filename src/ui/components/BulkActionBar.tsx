@@ -59,10 +59,10 @@ export function BulkActionBar({
 
   return (
     <div
-      className="sticky top-0 z-10 flex flex-wrap items-center gap-2 px-4 py-2 mb-2 bg-accent/10 border border-accent/20 rounded-lg"
+      className="sticky top-0 z-10 flex flex-wrap items-center gap-2 px-4 py-2 mb-2 bg-accent-action/10 border border-accent-action/20 rounded-lg"
       aria-busy={pending || undefined}
     >
-      <span className="text-sm font-medium text-accent">{selectedCount} selected</span>
+      <span className="text-sm font-medium text-accent-foreground">{selectedCount} selected</span>
       <div className="flex items-center gap-1 ml-auto">
         <button
           onClick={(event) => void runAction(onCompleteAll, undefined, event.currentTarget)}

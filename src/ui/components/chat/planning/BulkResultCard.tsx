@@ -54,8 +54,8 @@ export function BulkResultCard({
             {toolName === "bulk_complete_tasks" ? (
               <CheckCircle2 size={14} className="text-success shrink-0" />
             ) : (
-              <span className="w-3.5 h-3.5 rounded-full border-2 border-accent/30 shrink-0 flex items-center justify-center">
-                <span className="w-1.5 h-1.5 rounded-full bg-accent" />
+              <span className="w-3.5 h-3.5 rounded-full border-2 border-accent-action/30 shrink-0 flex items-center justify-center">
+                <span className="w-1.5 h-1.5 rounded-full bg-accent-action" />
               </span>
             )}
             <span className="flex-1 min-w-0 truncate text-on-surface">{item.title}</span>
@@ -71,7 +71,7 @@ export function BulkResultCard({
         {hasMore && !expanded && (
           <button
             onClick={() => setExpanded(true)}
-            className="text-xs text-accent hover:text-accent-hover px-2.5 py-1.5 font-medium"
+            className="text-xs text-accent-foreground hover:text-accent-foreground-hover px-2.5 py-1.5 font-medium"
           >
             +{items.length - 5} more
           </button>

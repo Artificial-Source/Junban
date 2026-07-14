@@ -244,7 +244,7 @@ export function TimeblockingView() {
               onClick={() => setDayCount(value)}
               className={`min-h-[44px] sm:min-h-0 px-2 sm:px-2.5 py-1 text-xs font-medium rounded transition-colors ${
                 dayCount === value
-                  ? "bg-accent text-white"
+                  ? "bg-accent-action text-on-accent-action"
                   : "text-on-surface-secondary hover:text-on-surface"
               }`}
               data-testid={`view-mode-${value}`}
@@ -302,7 +302,7 @@ export function TimeblockingView() {
               {/* Resize divider */}
               <div
                 ref={dividerRef}
-                className="w-1 flex-shrink-0 bg-border hover:bg-accent/50 cursor-col-resize transition-colors hidden md:block"
+                className="w-1 flex-shrink-0 bg-border hover:bg-accent-action/50 cursor-col-resize transition-colors hidden md:block"
                 onPointerDown={blockOps.handleDividerPointerDown}
                 data-testid="sidebar-divider"
               />

@@ -26,9 +26,9 @@ export function getRowClassName(
       : null;
 
   const bgClass = isMultiSelected
-    ? "bg-accent/10 ring-1 ring-accent"
+    ? "bg-accent-action/10 ring-1 ring-accent-action"
     : isSelected
-      ? "bg-accent/5 ring-1 ring-accent/50"
+      ? "bg-accent-action/5 ring-1 ring-accent-action/50"
       : priorityStyle
         ? `${priorityStyle.bg} hover:bg-surface-secondary`
         : "hover:bg-surface-secondary";

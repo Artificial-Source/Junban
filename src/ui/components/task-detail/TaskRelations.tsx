@@ -132,7 +132,7 @@ export function TaskRelations({
           <button
             type="button"
             onClick={onRetryLoad}
-            className="mt-1 min-h-6 rounded border border-border px-2 text-xs text-on-surface-secondary hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+            className="mt-1 min-h-6 rounded border border-border px-2 text-xs text-on-surface-secondary hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
           >
             Retry relations
           </button>
@@ -154,14 +154,14 @@ export function TaskRelations({
                 >
                   <button
                     type="button"
-                    className="min-h-6 min-w-0 flex-1 truncate rounded text-left text-sm text-on-surface hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+                    className="min-h-6 min-w-0 flex-1 truncate rounded text-left text-sm text-on-surface hover:text-accent-foreground-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                     onClick={() => onSelect?.(relatedTask.id)}
                   >
                     {relatedTask.title}
                   </button>
                   <button
                     type="button"
-                    className="flex h-6 w-6 items-center justify-center rounded text-on-surface-muted opacity-0 transition-opacity hover:text-error group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+                    className="flex h-6 w-6 items-center justify-center rounded text-on-surface-muted opacity-0 transition-opacity hover:text-error group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                     aria-label={`Remove blocks relation to ${relatedTask.title}`}
                     aria-describedby={mutationError ? errorId : undefined}
                     disabled={pendingAction != null}
@@ -200,14 +200,14 @@ export function TaskRelations({
                 >
                   <button
                     type="button"
-                    className="min-h-6 min-w-0 flex-1 truncate rounded text-left text-sm text-on-surface hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+                    className="min-h-6 min-w-0 flex-1 truncate rounded text-left text-sm text-on-surface hover:text-accent-foreground-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                     onClick={() => onSelect?.(relatedTask.id)}
                   >
                     {relatedTask.title}
                   </button>
                   <button
                     type="button"
-                    className="flex h-6 w-6 items-center justify-center rounded text-on-surface-muted opacity-0 transition-opacity hover:text-error group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+                    className="flex h-6 w-6 items-center justify-center rounded text-on-surface-muted opacity-0 transition-opacity hover:text-error group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                     aria-label={`Remove blocked-by relation to ${relatedTask.title}`}
                     aria-describedby={mutationError ? errorId : undefined}
                     disabled={pendingAction != null}
@@ -251,7 +251,7 @@ export function TaskRelations({
             disabled={pendingAction != null}
             aria-describedby={mutationError ? errorId : undefined}
             autoFocus
-            className="w-full rounded-md border border-border bg-transparent px-3 py-1.5 text-sm text-on-surface placeholder-on-surface-muted/50 focus:outline-none focus:ring-1 focus:ring-accent"
+            className="w-full rounded-md border border-border bg-transparent px-3 py-1.5 text-sm text-on-surface placeholder-on-surface-muted/50 focus:outline-none focus:ring-1 focus:ring-focus"
           />
           {relSearch.trim() && (
             <div className="mt-1 max-h-32 overflow-y-auto rounded-md border border-border bg-surface">
@@ -273,7 +273,7 @@ export function TaskRelations({
                       type="button"
                       disabled={pendingAction != null}
                       aria-busy={pendingAction === actionKey || undefined}
-                      className="min-h-8 w-full truncate px-3 py-1.5 text-left text-sm text-on-surface hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-action disabled:cursor-wait disabled:opacity-60"
+                      className="min-h-8 w-full truncate px-3 py-1.5 text-left text-sm text-on-surface hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus disabled:cursor-wait disabled:opacity-60"
                       onClick={(event) =>
                         void runMutation(
                           actionKey,
@@ -302,7 +302,7 @@ export function TaskRelations({
       {!relSearchOpen && hasScopedData && (
         <button
           type="button"
-          className="mt-2 flex min-h-6 items-center gap-1.5 rounded text-xs text-on-surface-muted hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+          className="mt-2 flex min-h-6 items-center gap-1.5 rounded text-xs text-on-surface-muted hover:text-accent-foreground-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
           onClick={() => setRelSearchOpen(true)}
           disabled={pendingAction != null}
         >

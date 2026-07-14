@@ -93,7 +93,7 @@ export const ToolCallBadge = memo(function ToolCallBadge({
       className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-full border transition-all duration-300 ${
         isComplete
           ? "bg-surface-secondary border-border text-on-surface-secondary"
-          : "bg-accent/10 border-accent/30 text-accent"
+          : "bg-accent-action/10 border-accent-action/30 text-accent-foreground"
       }`}
     >
       <Icon size={12} />

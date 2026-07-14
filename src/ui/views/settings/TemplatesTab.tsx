@@ -128,7 +128,7 @@ export function TemplatesTab() {
                   {t.tags.map((tag) => (
                     <span
                       key={tag}
-                      className="text-xs px-1.5 py-0.5 rounded bg-accent/10 text-accent"
+                      className="text-xs px-1.5 py-0.5 rounded bg-accent-action/10 text-accent-foreground"
                     >
                       #{tag}
                     </span>
@@ -237,7 +237,7 @@ function TemplateForm({
   return (
     <form
       onSubmit={handleSubmit}
-      className="mb-4 p-4 border border-accent/30 rounded-lg bg-surface space-y-3"
+      className="mb-4 p-4 border border-accent-action/30 rounded-lg bg-surface space-y-3"
     >
       <h3 className="font-medium text-on-surface">{template ? "Edit Template" : "New Template"}</h3>
 
@@ -254,7 +254,7 @@ function TemplateForm({
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="e.g., Bug Report"
-          className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-accent"
+          className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-focus"
           required
           autoFocus
         />
@@ -273,7 +273,7 @@ function TemplateForm({
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           placeholder={"e.g., Fix: {{issue}}"}
-          className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-accent"
+          className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-focus"
           required
         />
         <p className="text-xs text-on-surface-muted mt-1">
@@ -294,7 +294,7 @@ function TemplateForm({
           onChange={(e) => setDescription(e.target.value)}
           placeholder="Task description..."
           rows={2}
-          className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-accent resize-none"
+          className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-focus resize-none"
         />
       </div>
 
@@ -355,7 +355,7 @@ function TemplateForm({
           value={tags}
           onChange={(e) => setTags(e.target.value)}
           placeholder="e.g., bug, frontend"
-          className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-accent"
+          className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-focus"
         />
       </div>
 
@@ -378,7 +378,10 @@ function TemplateForm({
               </span>
             )}
             {parsedTags.map((tag) => (
-              <span key={tag} className="text-xs px-1.5 py-0.5 rounded bg-accent/10 text-accent">
+              <span
+                key={tag}
+                className="text-xs px-1.5 py-0.5 rounded bg-accent-action/10 text-accent-foreground"
+              >
                 #{tag}
               </span>
             ))}
@@ -402,7 +405,7 @@ function TemplateForm({
         <button
           type="submit"
           disabled={saving || !name.trim() || !title.trim()}
-          className="px-4 py-1.5 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover disabled:opacity-50 transition-colors"
+          className="px-4 py-1.5 text-sm bg-accent-action text-on-accent-action rounded-lg hover:bg-accent-action-hover disabled:opacity-50 transition-colors"
         >
           {saving ? "Saving..." : template ? "Update" : "Create"}
         </button>

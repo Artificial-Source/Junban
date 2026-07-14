@@ -441,7 +441,7 @@ export function QuickCapture() {
               <button
                 type="button"
                 onClick={handleRetry}
-                className="rounded-md border border-border px-3 py-1.5 font-medium focus:outline-none focus:ring-2 focus:ring-accent"
+                className="rounded-md border border-border px-3 py-1.5 font-medium focus:outline-none focus:ring-2 focus:ring-focus"
               >
                 Retry
               </button>
@@ -452,7 +452,7 @@ export function QuickCapture() {
                 type="button"
                 onClick={handleCheckSave}
                 disabled={feedback.checking}
-                className="rounded-md border border-border px-3 py-1.5 font-medium focus:outline-none focus:ring-2 focus:ring-accent disabled:opacity-60"
+                className="rounded-md border border-border px-3 py-1.5 font-medium focus:outline-none focus:ring-2 focus:ring-focus disabled:opacity-60"
               >
                 {feedback.checking ? "Checking save…" : "Check save"}
               </button>
@@ -462,7 +462,7 @@ export function QuickCapture() {
                 ref={closeRef}
                 type="button"
                 onClick={dismissKnownApplied}
-                className="rounded-md border border-border px-3 py-1.5 font-medium focus:outline-none focus:ring-2 focus:ring-accent"
+                className="rounded-md border border-border px-3 py-1.5 font-medium focus:outline-none focus:ring-2 focus:ring-focus"
               >
                 Close
               </button>

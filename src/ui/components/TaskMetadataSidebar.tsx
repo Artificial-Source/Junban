@@ -56,14 +56,14 @@ export function TaskMetadataSidebar({
                 Metadata and scheduling controls
               </p>
             </div>
-            <div className="h-10 w-1 rounded-full bg-gradient-to-b from-accent via-accent/60 to-transparent" />
+            <div className="h-10 w-1 rounded-full bg-gradient-to-b from-accent-action via-accent-action/60 to-transparent" />
           </div>
           <div className="mt-3 flex flex-wrap gap-2">
             <span className="rounded-full border border-border/60 bg-surface-secondary px-2.5 py-1 text-[11px] font-medium text-on-surface-secondary">
               {task.status}
             </span>
             {task.priority && (
-              <span className="rounded-full border border-accent/20 bg-accent/10 px-2.5 py-1 text-[11px] font-semibold text-accent">
+              <span className="rounded-full border border-accent-action/20 bg-accent-action/10 px-2.5 py-1 text-[11px] font-semibold text-accent-foreground">
                 {PRIORITY_LABELS[task.priority]}
               </span>
             )}

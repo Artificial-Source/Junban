@@ -121,7 +121,7 @@ export function WeekTimeline({
               key={dateStr}
               className={`flex-1 min-w-[80px] sm:min-w-[100px] md:min-w-[120px] px-1 sm:px-2 py-2 text-center text-xs sm:text-sm font-medium border-l border-border ${
                 today
-                  ? "bg-accent/10 text-accent"
+                  ? "bg-accent-action/10 text-accent-foreground"
                   : weekend
                     ? "text-on-surface-muted opacity-60"
                     : "text-on-surface"

@@ -198,13 +198,38 @@ describe("FiltersLabels", () => {
     expect(onNavigateToFilter).toHaveBeenCalledWith("#work");
   });
 
-  it("collapses and expands My Filters section", async () => {
+  it("exposes independent disclosure state and removes collapsed content from AT/tab order", async () => {
     render(<FiltersLabels tasks={[]} onNavigateToFilter={onNavigateToFilter} />);
-    // Both sections start expanded
     expect(await screen.findByText("Your list of filters will show up here.")).toBeTruthy();
+    expect(
+      await screen.findByText("No labels yet. Labels are created when you add tags to tasks."),
+    ).toBeTruthy();
 
-    // Click My Filters to collapse
-    fireEvent.click(screen.getByText("My Filters"));
-    expect(screen.queryByText("Your list of filters will show up here.")).toBeNull();
+    const filtersToggle = screen.getByRole("button", { name: "My Filters" });
+    const labelsToggle = screen.getByRole("button", { name: "Labels" });
+    const filtersRegionId = filtersToggle.getAttribute("aria-controls");
+    const labelsRegionId = labelsToggle.getAttribute("aria-controls");
+    expect(filtersToggle).toHaveAttribute("aria-expanded", "true");
+    expect(labelsToggle).toHaveAttribute("aria-expanded", "true");
+    expect(filtersRegionId).toBeTruthy();
+    expect(labelsRegionId).toBeTruthy();
+    expect(document.getElementById(filtersRegionId!)).toBeInTheDocument();
+    expect(document.getElementById(labelsRegionId!)).toBeInTheDocument();
+
+    fireEvent.click(filtersToggle);
+    expect(filtersToggle).toHaveAttribute("aria-expanded", "false");
+    expect(document.getElementById(filtersRegionId!)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add filter" })).not.toBeInTheDocument();
+    expect(document.getElementById(labelsRegionId!)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add label" })).toBeInTheDocument();
+
+    fireEvent.click(labelsToggle);
+    expect(labelsToggle).toHaveAttribute("aria-expanded", "false");
+    expect(document.getElementById(labelsRegionId!)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add label" })).not.toBeInTheDocument();
+
+    fireEvent.click(filtersToggle);
+    expect(filtersToggle).toHaveAttribute("aria-expanded", "true");
+    expect(document.getElementById(filtersRegionId!)).toBeInTheDocument();
   });
 });

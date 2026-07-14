@@ -16,9 +16,10 @@ interface FocusModeProps {
   tasks: Task[];
   onComplete: (id: string) => Promise<TaskMutationOutcome<Task>>;
   onClose: () => void;
+  onPendingChange?: (pending: boolean) => void;
 }
 
-export function FocusMode({ tasks, onComplete, onClose }: FocusModeProps) {
+export function FocusMode({ tasks, onComplete, onClose, onPendingChange }: FocusModeProps) {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -36,21 +37,29 @@ export function FocusMode({ tasks, onComplete, onClose }: FocusModeProps) {
   const progress = total > 0 ? currentIndex + 1 : 0;
 
   const goNext = useCallback(() => {
+    if (pendingRef.current) return;
     if (currentIndex < total - 1) {
       setCurrentIndex((i) => i + 1);
     }
   }, [currentIndex, total]);
 
   const goPrev = useCallback(() => {
+    if (pendingRef.current) return;
     if (currentIndex > 0) {
       setCurrentIndex((i) => i - 1);
     }
   }, [currentIndex]);
 
+  const requestClose = useCallback(() => {
+    if (pendingRef.current) return;
+    onClose();
+  }, [onClose]);
+
   const completeAndAdvance = useCallback(async () => {
     if (!currentTask || pendingRef.current) return;
     pendingRef.current = true;
     setPending(true);
+    onPendingChange?.(true);
     setError(null);
     try {
       const outcome = await onComplete(currentTask.id);
@@ -67,8 +76,18 @@ export function FocusMode({ tasks, onComplete, onClose }: FocusModeProps) {
     } finally {
       pendingRef.current = false;
       setPending(false);
+      onPendingChange?.(false);
     }
-  }, [currentTask, currentIndex, total, onComplete]);
+  }, [currentTask, currentIndex, onComplete, onPendingChange, total]);
+
+  useEffect(() => {
+    if (!pending) return;
+    const blockUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", blockUnload);
+    return () => window.removeEventListener("beforeunload", blockUnload);
+  }, [pending]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -81,30 +100,30 @@ export function FocusMode({ tasks, onComplete, onClose }: FocusModeProps) {
       switch (e.key) {
         case " ":
           e.preventDefault();
-          void completeAndAdvance();
+          if (!pendingRef.current) void completeAndAdvance();
           break;
         case "n":
         case "ArrowRight":
         case "ArrowDown":
           e.preventDefault();
-          goNext();
+          if (!pendingRef.current) goNext();
           break;
         case "p":
         case "ArrowLeft":
         case "ArrowUp":
           e.preventDefault();
-          goPrev();
+          if (!pendingRef.current) goPrev();
           break;
         case "Escape":
           e.preventDefault();
-          onClose();
+          requestClose();
           break;
       }
     };
 
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [completeAndAdvance, goNext, goPrev, onClose]);
+  }, [completeAndAdvance, goNext, goPrev, requestClose]);
 
   if (total === 0 || !currentTask) {
     return (
@@ -113,15 +132,27 @@ export function FocusMode({ tasks, onComplete, onClose }: FocusModeProps) {
         role="dialog"
         aria-modal="true"
         aria-label="Focus mode"
+        aria-busy={pending || undefined}
         className="fixed inset-0 z-50 bg-surface/95 backdrop-blur-sm flex items-center justify-center"
       >
         <div className="text-center">
           <h2 className="text-2xl font-bold text-on-surface mb-2">All done!</h2>
           <p className="text-on-surface-muted mb-6">No more pending tasks to focus on.</p>
+          {pending && (
+            <p
+              id="focus-mode-empty-pending"
+              role="status"
+              className="mb-3 text-sm text-on-surface-secondary"
+            >
+              Saving completion. Focus Mode cannot close yet.
+            </p>
+          )}
           <button
             data-autofocus
-            onClick={onClose}
-            className="px-6 py-2 bg-accent text-white rounded-lg hover:bg-accent-hover transition-colors"
+            onClick={requestClose}
+            disabled={pending}
+            aria-describedby={pending ? "focus-mode-empty-pending" : undefined}
+            className="px-6 py-2 bg-accent-action text-on-accent-action rounded-lg hover:bg-accent-action-hover transition-colors disabled:cursor-wait disabled:opacity-60"
           >
             Exit Focus Mode
           </button>
@@ -143,15 +174,17 @@ export function FocusMode({ tasks, onComplete, onClose }: FocusModeProps) {
       <div className="flex items-center justify-between px-6 py-4">
         <div className="flex items-center gap-3">
           <span className="text-sm font-medium text-on-surface-muted">Focus Mode</span>
-          <span className="text-xs px-2 py-0.5 rounded-full bg-accent/10 text-accent font-medium">
+          <span className="text-xs px-2 py-0.5 rounded-full bg-accent-action/10 text-accent-foreground font-medium">
             {progress}/{total}
           </span>
         </div>
         <button
           data-autofocus
-          onClick={onClose}
+          onClick={requestClose}
           aria-label="Exit focus mode"
-          className="p-2 text-on-surface-muted hover:text-on-surface hover:bg-surface-tertiary rounded-lg transition-colors"
+          disabled={pending}
+          aria-describedby={pending ? "focus-mode-pending" : undefined}
+          className="p-2 text-on-surface-muted hover:text-on-surface hover:bg-surface-tertiary rounded-lg transition-colors disabled:cursor-wait disabled:opacity-60"
         >
           <X size={20} />
         </button>
@@ -160,7 +193,7 @@ export function FocusMode({ tasks, onComplete, onClose }: FocusModeProps) {
       {/* Progress bar */}
       <div className="h-1 bg-surface-tertiary">
         <div
-          className="h-full bg-accent transition-all duration-300"
+          className="h-full bg-accent-action transition-all duration-300"
           style={{ width: `${(progress / total) * 100}%` }}
         />
       </div>
@@ -254,8 +287,9 @@ export function FocusMode({ tasks, onComplete, onClose }: FocusModeProps) {
       <div className="px-6 py-6 flex items-center justify-center gap-4">
         <button
           onClick={goPrev}
-          disabled={currentIndex === 0}
+          disabled={pending || currentIndex === 0}
           aria-label="Previous task"
+          aria-describedby={pending ? "focus-mode-pending" : undefined}
           className="flex items-center gap-1 px-4 py-2.5 rounded-lg text-sm font-medium bg-surface-tertiary text-on-surface-secondary hover:text-on-surface transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
         >
           <ChevronLeft size={16} /> Previous
@@ -265,21 +299,34 @@ export function FocusMode({ tasks, onComplete, onClose }: FocusModeProps) {
           ref={completeButtonRef}
           onClick={() => void completeAndAdvance()}
           disabled={pending}
-          className="flex items-center gap-2 rounded-lg bg-accent-action px-8 py-3 text-base font-medium text-on-accent-action shadow-sm transition-colors hover:bg-accent-action-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+          aria-busy={pending || undefined}
+          aria-describedby={pending ? "focus-mode-pending" : undefined}
+          className="flex items-center gap-2 rounded-lg bg-accent-action px-8 py-3 text-base font-medium text-on-accent-action shadow-sm transition-colors hover:bg-accent-action-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:cursor-wait disabled:opacity-60"
         >
           <Check size={20} /> Complete
         </button>
 
         <button
           onClick={goNext}
-          disabled={currentIndex >= total - 1}
+          disabled={pending || currentIndex >= total - 1}
           aria-label="Skip to next task"
+          aria-describedby={pending ? "focus-mode-pending" : undefined}
           className="flex items-center gap-1 px-4 py-2.5 rounded-lg text-sm font-medium bg-surface-tertiary text-on-surface-secondary hover:text-on-surface transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
         >
           Skip <SkipForward size={16} />
         </button>
       </div>
 
+      {pending && (
+        <p
+          id="focus-mode-pending"
+          role="status"
+          aria-live="polite"
+          className="px-6 pb-2 text-center text-sm font-medium text-on-surface-secondary"
+        >
+          Saving completion. Focus Mode controls are unavailable until saving finishes.
+        </p>
+      )}
       <TaskMutationFeedback message={error} className="px-6 pb-2 text-center text-sm text-error" />
 
       {/* Keyboard hint */}

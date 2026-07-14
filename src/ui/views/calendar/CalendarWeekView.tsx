@@ -18,7 +18,7 @@ interface CalendarWeekViewProps {
 const PRIORITY_COLORS: Record<number, string> = {
   1: "border-l-red-500",
   2: "border-l-amber-500",
-  3: "border-l-accent",
+  3: "border-l-accent-action",
 };
 
 export function CalendarWeekView({
@@ -74,19 +74,19 @@ export function CalendarWeekView({
                 key={key}
                 onClick={() => onDayClick(day)}
                 className={`flex flex-col items-center py-3 md:py-2.5 min-h-[56px] md:min-h-0 transition-colors hover:bg-surface-secondary ${
-                  isToday ? "bg-accent/5" : ""
+                  isToday ? "bg-accent-action/5" : ""
                 }`}
               >
                 <span
                   className={`text-xs md:text-[10px] uppercase tracking-wider font-medium ${
-                    isToday ? "text-accent" : "text-on-surface-muted"
+                    isToday ? "text-accent-foreground" : "text-on-surface-muted"
                   }`}
                 >
                   {weekday}
                 </span>
                 <span
                   className={`text-lg font-semibold mt-0.5 w-8 h-8 flex items-center justify-center rounded-full ${
-                    isToday ? "bg-accent text-white" : "text-on-surface"
+                    isToday ? "bg-accent-action text-on-accent-action" : "text-on-surface"
                   }`}
                 >
                   {dayNum}
@@ -107,7 +107,7 @@ export function CalendarWeekView({
               <div
                 key={key}
                 className={`border-r border-border last:border-r-0 p-2 md:p-1.5 overflow-y-auto ${
-                  isToday ? "bg-accent/[0.03]" : ""
+                  isToday ? "bg-accent-action/[0.03]" : ""
                 }`}
               >
                 <div className="space-y-1.5 md:space-y-1">
@@ -149,10 +149,13 @@ export function CalendarWeekView({
                                   onToggleTask(task.id);
                                 }
                               }}
-                              className="shrink-0 mt-px p-1 md:p-0 text-on-surface-muted hover:text-accent transition-colors cursor-pointer"
+                              className="shrink-0 mt-px p-1 md:p-0 text-on-surface-muted hover:text-accent-foreground-hover transition-colors cursor-pointer"
                             >
                               {isCompleted ? (
-                                <CheckCircle2 size={14} className="text-accent md:w-3 md:h-3" />
+                                <CheckCircle2
+                                  size={14}
+                                  className="text-accent-foreground md:w-3 md:h-3"
+                                />
                               ) : (
                                 <Circle size={14} className="md:w-3 md:h-3" />
                               )}

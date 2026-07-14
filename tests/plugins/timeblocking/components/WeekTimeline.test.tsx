@@ -80,8 +80,8 @@ describe("WeekTimeline", () => {
   it("highlights today's column header", () => {
     renderWeekTimeline({ dayCount: 7 });
     const todayHeader = screen.getByTestId("column-header-2026-03-09");
-    expect(todayHeader.className).toContain("bg-accent/10");
-    expect(todayHeader.className).toContain("text-accent");
+    expect(todayHeader.className).toContain("bg-accent-action/10");
+    expect(todayHeader.className).toContain("text-accent-foreground");
   });
 
   it("distributes blocks to correct day columns", () => {

@@ -62,7 +62,7 @@ function SortableSlotTask({
         className={`w-3 h-3 rounded-full border flex-shrink-0 flex items-center justify-center ${
           isCompleted
             ? "bg-success border-success"
-            : "border-on-surface-muted hover:border-accent"
+            : "border-on-surface-muted hover:border-accent-action"
         }`}
         onClick={(e) => {
           e.stopPropagation();
@@ -136,7 +136,7 @@ export function TimeSlotCard({
       data-testid={`time-slot-${slot.id}`}
       className={`absolute left-1 right-1 z-10 rounded-md border-2 transition-all duration-150 select-none ${
         isConflicting ? "border-l-4 border-l-error" : ""
-      } ${isOver ? "ring-2 ring-accent/50" : ""}`}
+      } ${isOver ? "ring-2 ring-accent-action/50" : ""}`}
       style={{
         top,
         height: Math.max(height, 48),
@@ -157,7 +157,7 @@ export function TimeSlotCard({
     >
       {/* Top resize handle */}
       <div
-        className="absolute top-0 left-0 right-0 h-1 cursor-ns-resize z-20 hover:bg-accent/30 rounded-t-md"
+        className="absolute top-0 left-0 right-0 h-1 cursor-ns-resize z-20 hover:bg-accent-action/30 rounded-t-md"
         onPointerDown={(e) => {
           e.stopPropagation();
           onResizeStart(slot.id, "top");
@@ -207,7 +207,7 @@ export function TimeSlotCard({
             {/* Expand/collapse button */}
             {needsCollapse && (
               <button
-                className="flex items-center gap-0.5 text-[10px] text-accent hover:text-accent/80 mt-0.5 px-1"
+                className="flex items-center gap-0.5 text-[10px] text-accent-foreground hover:text-accent-foreground-hover mt-0.5 px-1"
                 onClick={(e) => {
                   e.stopPropagation();
                   setExpanded(!expanded);
@@ -243,7 +243,7 @@ export function TimeSlotCard({
 
       {/* Bottom resize handle */}
       <div
-        className="absolute bottom-0 left-0 right-0 h-1 cursor-ns-resize z-20 hover:bg-accent/30 rounded-b-md"
+        className="absolute bottom-0 left-0 right-0 h-1 cursor-ns-resize z-20 hover:bg-accent-action/30 rounded-b-md"
         onPointerDown={(e) => {
           e.stopPropagation();
           onResizeStart(slot.id, "bottom");

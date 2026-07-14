@@ -3,8 +3,8 @@ import { Sparkles } from "lucide-react";
 export function StepWelcome() {
   return (
     <div className="flex flex-col items-center text-center">
-      <div className="w-[72px] h-[72px] rounded-2xl bg-accent/10 flex items-center justify-center mb-6">
-        <Sparkles size={36} className="text-accent" />
+      <div className="w-[72px] h-[72px] rounded-2xl bg-accent-action/10 flex items-center justify-center mb-6">
+        <Sparkles size={36} className="text-accent-foreground" />
       </div>
       <h2 className="text-2xl font-bold text-on-surface font-[Plus_Jakarta_Sans,sans-serif]">
         Welcome to Junban

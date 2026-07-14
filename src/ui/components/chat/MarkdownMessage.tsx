@@ -82,7 +82,7 @@ function createMarkdownComponents(onSelectTask?: (taskId: string) => void): Comp
     h3: ({ children }) => <h3 className="text-sm font-bold mb-1.5 mt-2 first:mt-0">{children}</h3>,
     hr: () => <hr className="my-3 border-border" />,
     blockquote: ({ children }) => (
-      <blockquote className="border-l-3 border-accent/40 pl-3 my-2 text-on-surface-secondary italic">
+      <blockquote className="border-l-3 border-accent-action/40 pl-3 my-2 text-on-surface-secondary italic">
         {children}
       </blockquote>
     ),
@@ -147,7 +147,7 @@ function createMarkdownComponents(onSelectTask?: (taskId: string) => void): Comp
               e.preventDefault();
               onSelectTask(taskId);
             }}
-            className="text-accent underline underline-offset-2 cursor-pointer"
+            className="text-accent-foreground underline underline-offset-2 cursor-pointer"
           >
             {children}
           </button>
@@ -159,7 +159,7 @@ function createMarkdownComponents(onSelectTask?: (taskId: string) => void): Comp
           href={href}
           target="_blank"
           rel="noreferrer noopener"
-          className="text-accent underline underline-offset-2"
+          className="text-accent-foreground underline underline-offset-2"
         >
           {children}
         </a>

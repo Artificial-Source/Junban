@@ -55,6 +55,7 @@ export function ChatTaskCard({ task, onClick, onComplete }: ChatTaskCardProps) {
             {task.projectName && (
               <span className="inline-flex items-center gap-0.5 text-[9px] text-on-surface-muted">
                 <span
+                  aria-hidden="true"
                   className="w-1.5 h-1.5 rounded-full"
                   style={{ backgroundColor: task.projectColor || "var(--color-accent)" }}
                 />
@@ -64,6 +65,7 @@ export function ChatTaskCard({ task, onClick, onComplete }: ChatTaskCardProps) {
             {task.tags?.map((tag) => (
               <span
                 key={tag.name}
+                aria-hidden="true"
                 className="w-1.5 h-1.5 rounded-full shrink-0"
                 style={{ backgroundColor: tag.color || "#6b7280" }}
                 title={tag.name}
@@ -92,7 +94,7 @@ export function ChatTaskCard({ task, onClick, onComplete }: ChatTaskCardProps) {
           onClick={handleComplete}
           disabled={isCompleted}
           aria-label={isCompleted ? `${task.title} completed` : `Complete task: ${task.title}`}
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-on-surface-muted transition-colors hover:bg-surface-tertiary hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action disabled:text-success"
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-on-surface-muted transition-colors hover:bg-surface-tertiary hover:text-accent-foreground-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:text-success"
         >
           {isCompleted ? <CheckCircle2 size={14} /> : <Circle size={14} />}
         </button>
@@ -108,7 +110,7 @@ export function ChatTaskCard({ task, onClick, onComplete }: ChatTaskCardProps) {
           type="button"
           onClick={() => onClick(task.id)}
           aria-label={`Open task: ${task.title}`}
-          className="flex min-h-6 min-w-0 flex-1 items-center gap-2 text-left rounded px-1 py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+          className="flex min-h-6 min-w-0 flex-1 items-center gap-2 text-left rounded px-1 py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         >
           {content}
         </button>

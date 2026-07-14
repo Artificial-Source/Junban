@@ -330,7 +330,7 @@ describe("TaskPage", () => {
 
     save.resolve(appliedTask());
     await waitFor(() => expect(screen.queryByText(/Save in progress/)).not.toBeInTheDocument());
-    expect(dispatchBeforeUnload()).toHaveProperty("defaultPrevented", false);
+    await waitFor(() => expect(dispatchBeforeUnload()).toHaveProperty("defaultPrevented", false));
   });
 
   it("retains a rejected description and offers explicit retry and cancel without trapping navigation", async () => {

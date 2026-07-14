@@ -576,9 +576,9 @@ export function DatePicker({
                   aria-current={isToday ? "date" : undefined}
                   className={`flex h-9 w-9 items-center justify-center rounded-md text-xs transition-colors ${
                     isSelected
-                      ? "bg-accent text-white"
+                      ? "bg-accent-action text-on-accent-action"
                       : isToday
-                        ? "bg-accent/10 font-medium text-accent"
+                        ? "bg-accent-action/10 font-medium text-accent-foreground"
                         : "text-on-surface hover:bg-surface-secondary"
                   }`}
                 >
@@ -606,7 +606,7 @@ export function DatePicker({
                 }}
                 aria-invalid={dateTimeError ? "true" : undefined}
                 aria-describedby={`${timezoneId}${dateTimeError ? ` ${errorId}` : ""}`}
-                className="mt-1 min-h-11 w-full rounded-md border border-border bg-surface-secondary px-2 py-1 text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-accent"
+                className="mt-1 min-h-11 w-full rounded-md border border-border bg-surface-secondary px-2 py-1 text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-focus"
               />
             </div>
 
@@ -667,7 +667,7 @@ export function DatePicker({
           <button
             type="button"
             onClick={requestDismiss}
-            className="min-h-11 rounded-md px-3 text-sm text-on-surface-secondary hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+            className="min-h-11 rounded-md px-3 text-sm text-on-surface-secondary hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
           >
             Cancel
           </button>

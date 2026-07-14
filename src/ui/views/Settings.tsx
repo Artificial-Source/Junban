@@ -465,7 +465,7 @@ export function Settings({ activeTab: initialTab, onClose, returnFocusTarget }: 
                         aria-current={activeTab === tab.id ? "page" : undefined}
                         className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors ${
                           activeTab === tab.id
-                            ? "border-l-2 border-accent bg-surface-tertiary font-medium text-on-surface"
+                            ? "border-l-2 border-accent-action bg-surface-tertiary font-medium text-on-surface"
                             : "text-on-surface-secondary hover:bg-surface-tertiary hover:text-on-surface"
                         }`}
                       >

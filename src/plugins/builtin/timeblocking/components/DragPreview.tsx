@@ -12,7 +12,7 @@ interface BlockDragPreviewProps {
 
 export function TaskDragPreview({ task }: TaskDragPreviewProps) {
   return (
-    <div className="p-2 rounded-md border border-accent/30 bg-surface shadow-lg opacity-90 rotate-1 min-w-[200px]">
+    <div className="p-2 rounded-md border border-accent-action/30 bg-surface shadow-lg opacity-90 rotate-1 min-w-[200px]">
       <span className="text-sm text-on-surface">{task.title}</span>
       {task.estimatedMinutes && (
         <span className="text-xs text-on-surface-muted ml-2">
@@ -29,7 +29,7 @@ export function BlockDragPreview({ block, hasConflict = false }: BlockDragPrevie
       className={`p-2 rounded-md border shadow-lg opacity-90 min-w-[200px] ${
         hasConflict
           ? "border-error/50 bg-error/10"
-          : "border-accent/30 bg-surface"
+          : "border-accent-action/30 bg-surface"
       }`}
     >
       <span className="text-sm text-on-surface font-medium">{block.title}</span>

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { useState, useEffect, useMemo, useCallback, useId, useRef } from "react";
 import { SlidersHorizontal, Tag, ChevronDown, ChevronRight, Plus, X, Filter } from "lucide-react";
 import { api } from "../api/index.js";
 import type { Task } from "../../core/types.js";
@@ -18,6 +18,9 @@ function generateId(): string {
 }
 
 export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps) {
+  const generatedId = useId();
+  const filtersRegionId = `${generatedId}-filters`;
+  const labelsRegionId = `${generatedId}-labels`;
   const [filtersExpanded, setFiltersExpanded] = useState(true);
   const [labelsExpanded, setLabelsExpanded] = useState(true);
   const [savedFilters, setSavedFilters] = useState<SavedFilter[]>([]);
@@ -185,22 +188,29 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
   return (
     <div>
       <div className="flex items-center gap-3 mb-4 md:mb-6">
-        <SlidersHorizontal size={24} className="text-accent" />
+        <SlidersHorizontal size={24} className="text-accent-foreground" />
         <h1 className="text-xl md:text-2xl font-bold text-on-surface">Filters & Labels</h1>
       </div>
 
       {/* My Filters Section */}
       <div className="mb-6">
         <button
+          type="button"
           onClick={() => setFiltersExpanded(!filtersExpanded)}
-          className="flex items-center gap-2 text-sm font-semibold text-on-surface mb-2 hover:text-accent transition-colors"
+          aria-expanded={filtersExpanded}
+          aria-controls={filtersRegionId}
+          className="flex items-center gap-2 text-sm font-semibold text-on-surface mb-2 hover:text-accent-foreground-hover transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         >
-          {filtersExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+          {filtersExpanded ? (
+            <ChevronDown size={16} aria-hidden="true" />
+          ) : (
+            <ChevronRight size={16} aria-hidden="true" />
+          )}
           My Filters
         </button>
 
         {filtersExpanded && (
-          <div className="ml-1">
+          <div id={filtersRegionId} className="ml-1">
             {filterLoadState.status === "loading" && !filterLoadState.hasData && (
               <p className="text-sm text-on-surface-muted py-2 px-3" role="status">
                 Loading filters...
@@ -277,7 +287,7 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
                     value={newFilterName}
                     onChange={(e) => setNewFilterName(e.target.value)}
                     placeholder="Filter name"
-                    className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-accent"
+                    className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-focus"
                     autoFocus
                   />
                   <input
@@ -285,7 +295,7 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
                     value={newFilterQuery}
                     onChange={(e) => setNewFilterQuery(e.target.value)}
                     placeholder="Query (e.g., p1, #work, overdue)"
-                    className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-accent"
+                    className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-focus"
                     onKeyDown={(e) => {
                       if (e.key === "Enter") handleAddFilter();
                       if (e.key === "Escape") setShowAddFilter(false);
@@ -295,7 +305,7 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
                     <button
                       onClick={handleAddFilter}
                       disabled={filterWritePending}
-                      className="px-3 py-1 text-xs font-medium rounded-md bg-accent text-white hover:bg-accent/90 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                      className="px-3 py-1 text-xs font-medium rounded-md bg-accent-action text-on-accent-action hover:bg-accent-action-hover transition-colors disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       Add
                     </button>
@@ -310,7 +320,7 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
               ) : (
                 <button
                   onClick={() => setShowAddFilter(true)}
-                  className="flex items-center gap-2 mt-1 px-3 py-1.5 text-sm text-on-surface-muted hover:text-accent transition-colors"
+                  className="flex items-center gap-2 mt-1 px-3 py-1.5 text-sm text-on-surface-muted hover:text-accent-foreground-hover transition-colors"
                 >
                   <Plus size={14} />
                   Add filter
@@ -323,15 +333,22 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
       {/* Labels Section */}
       <div>
         <button
+          type="button"
           onClick={() => setLabelsExpanded(!labelsExpanded)}
-          className="flex items-center gap-2 text-sm font-semibold text-on-surface mb-2 hover:text-accent transition-colors"
+          aria-expanded={labelsExpanded}
+          aria-controls={labelsRegionId}
+          className="flex items-center gap-2 text-sm font-semibold text-on-surface mb-2 hover:text-accent-foreground-hover transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         >
-          {labelsExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+          {labelsExpanded ? (
+            <ChevronDown size={16} aria-hidden="true" />
+          ) : (
+            <ChevronRight size={16} aria-hidden="true" />
+          )}
           Labels
         </button>
 
         {labelsExpanded && (
-          <div className="ml-1">
+          <div id={labelsRegionId} className="ml-1">
             {tagLoadState.status === "loading" && !tagLoadState.hasData && (
               <p className="text-sm text-on-surface-muted py-2 px-3" role="status">
                 Loading labels...
@@ -370,6 +387,7 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
                   >
                     {tag.color ? (
                       <span
+                        aria-hidden="true"
                         className="w-3 h-3 rounded-full flex-shrink-0"
                         style={{ backgroundColor: tag.color }}
                       />
@@ -394,7 +412,7 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
                   value={newTagName}
                   onChange={(e) => setNewTagName(e.target.value)}
                   placeholder="Tag name"
-                  className="flex-1 px-3 py-1.5 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-accent"
+                  className="flex-1 px-3 py-1.5 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-focus"
                   autoFocus
                   onKeyDown={(e) => {
                     if (e.key === "Enter") handleAddTag();
@@ -403,7 +421,7 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
                 />
                 <button
                   onClick={handleAddTag}
-                  className="px-3 py-1 text-xs font-medium rounded-md bg-accent text-white hover:bg-accent/90 transition-colors"
+                  className="px-3 py-1 text-xs font-medium rounded-md bg-accent-action text-on-accent-action hover:bg-accent-action-hover transition-colors"
                 >
                   Go
                 </button>
@@ -417,7 +435,7 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
             ) : (
               <button
                 onClick={() => setShowAddTag(true)}
-                className="flex items-center gap-2 mt-1 px-3 py-1.5 text-sm text-on-surface-muted hover:text-accent transition-colors"
+                className="flex items-center gap-2 mt-1 px-3 py-1.5 text-sm text-on-surface-muted hover:text-accent-foreground-hover transition-colors"
               >
                 <Plus size={14} />
                 Add label

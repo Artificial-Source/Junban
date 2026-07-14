@@ -1,6 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
-import { RecoveryNoticePortal } from "../context/RecoveryNoticeContext.js";
+import {
+  focusAfterRecoveryNoticeRemoval,
+  RecoveryNoticePortal,
+} from "../context/RecoveryNoticeContext.js";
 
 function boundedActionError(error: unknown): string {
   const raw =
@@ -15,6 +18,7 @@ interface ToastProps {
   actionLabel?: string;
   onAction?: () => void | Promise<void>;
   onDismiss: (id: string) => void;
+  onActionPendingChange?: (id: string, pending: boolean) => void;
   duration?: number;
   returnFocusTarget?: HTMLElement | null;
 }
@@ -25,6 +29,7 @@ export function Toast({
   actionLabel,
   onAction,
   onDismiss,
+  onActionPendingChange,
   duration = 5000,
   returnFocusTarget,
 }: ToastProps) {
@@ -45,43 +50,40 @@ export function Toast({
     }
   }, [returnFocusTarget]);
 
+  const dismissFromControl = useCallback(
+    (focusWasInsideToast = toastRef.current?.contains(document.activeElement) ?? false) => {
+      if (actionPendingRef.current) return;
+      onDismiss(id);
+      if (focusWasInsideToast) {
+        focusAfterRecoveryNoticeRemoval(returnFocusRef.current);
+      }
+    },
+    [id, onDismiss],
+  );
+
   useEffect(() => {
     if (actionLabel && onAction) return;
-    const timer = setTimeout(() => onDismiss(id), duration);
+    const timer = setTimeout(() => dismissFromControl(), duration);
     return () => clearTimeout(timer);
-  }, [actionLabel, duration, id, onAction, onDismiss]);
-
-  const dismissFromControl = (
-    focusWasInsideToast = toastRef.current?.contains(document.activeElement) ?? false,
-  ) => {
-    onDismiss(id);
-    if (!focusWasInsideToast) return;
-
-    globalThis.setTimeout(() => {
-      const returnTarget = returnFocusRef.current;
-      const activeElement = document.activeElement;
-      const focusNeedsFallback =
-        activeElement == null || activeElement === document.body || !activeElement.isConnected;
-      if (focusNeedsFallback && returnTarget?.isConnected) {
-        returnTarget.focus({ preventScroll: true });
-      }
-    }, 0);
-  };
+  }, [actionLabel, dismissFromControl, duration, onAction]);
 
   const handleAction = async () => {
     if (!onAction || actionPendingRef.current) return;
     actionPendingRef.current = true;
     setActionPending(true);
+    onActionPendingChange?.(id, true);
     setActionError(null);
     const focusWasInsideToast = toastRef.current?.contains(document.activeElement) ?? false;
     try {
       await onAction();
       actionPendingRef.current = false;
       setActionPending(false);
+      onActionPendingChange?.(id, false);
       dismissFromControl(focusWasInsideToast);
     } catch (error) {
       actionPendingRef.current = false;
       setActionPending(false);
+      onActionPendingChange?.(id, false);
       setActionError(boundedActionError(error));
       requestAnimationFrame(() => {
         toastRef.current
@@ -121,7 +123,8 @@ export function Toast({
           type="button"
           onClick={() => dismissFromControl()}
           aria-label="Dismiss notification"
-          className="ml-1 rounded text-surface transition-colors hover:bg-surface hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-surface"
+          disabled={actionPending}
+          className="ml-1 rounded text-surface transition-colors hover:bg-surface hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-surface disabled:cursor-wait disabled:opacity-60"
         >
           <X size={14} aria-hidden="true" />
         </button>

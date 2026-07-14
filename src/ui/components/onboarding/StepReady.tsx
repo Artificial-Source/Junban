@@ -35,7 +35,7 @@ export function StepReady() {
               key={tip.text}
               className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-[10px] bg-surface-secondary text-left"
             >
-              <Icon size={18} className="text-accent flex-shrink-0" />
+              <Icon size={18} className="text-accent-foreground flex-shrink-0" />
               <span className="text-xs text-on-surface-secondary">{tip.text}</span>
             </div>
           );

@@ -92,7 +92,7 @@ export function VoiceButton({ onResult, disabled, voice }: VoiceButtonProps) {
     idle: "border-border text-on-surface-muted hover:bg-surface-secondary",
     listening:
       "bg-error/20 border-error text-error animate-pulse shadow-[0_0_8px_rgba(239,68,68,0.4)]",
-    transcribing: "bg-accent/10 border-accent/30 text-accent",
+    transcribing: "bg-accent-action/10 border-accent-action/30 text-accent-foreground",
     speaking: "bg-success/10 border-success/30 text-success",
   }[buttonState];
 

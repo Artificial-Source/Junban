@@ -79,7 +79,7 @@ export function WeeklyReviewCard({ data }: { data: Record<string, unknown> }) {
               <div key={i} className="flex-1 flex flex-col items-center gap-0.5">
                 <div className="w-full flex items-end" style={{ height: "32px" }}>
                   <div
-                    className="w-full rounded-t-sm bg-accent/60"
+                    className="w-full rounded-t-sm bg-accent-action/60"
                     style={{
                       height: `${Math.max(heightPct, (day.completed ?? 0) > 0 ? 4 : 0)}%`,
                     }}
@@ -160,12 +160,12 @@ export function WeeklyReviewCard({ data }: { data: Record<string, unknown> }) {
       {suggestions.length > 0 && (
         <div className="space-y-1 pt-1 border-t border-border/50">
           <p className="text-[10px] font-medium text-on-surface-muted uppercase tracking-wider flex items-center gap-1">
-            <Lightbulb size={10} className="text-accent" />
+            <Lightbulb size={10} className="text-accent-foreground" />
             Suggestions
           </p>
           {suggestions.map((s, i) => (
             <p key={i} className="text-[10px] text-on-surface-muted flex items-start gap-1.5">
-              <span className="text-accent mt-0.5">*</span>
+              <span className="text-accent-foreground mt-0.5">*</span>
               {s}
             </p>
           ))}

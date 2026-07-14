@@ -534,7 +534,7 @@ export function TaskDetailPanel({
               disabled={taskEditPending}
               aria-describedby={taskEditError ? `task-edit-error-${task.id}` : undefined}
               data-autofocus
-              className="w-full text-xl font-semibold bg-transparent border-none focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface rounded-md text-on-surface"
+              className="w-full text-xl font-semibold bg-transparent border-none focus:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface rounded-md text-on-surface"
             />
 
             <TaskMutationFeedback message={taskEditError} id={`task-edit-error-${task.id}`} />

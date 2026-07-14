@@ -37,7 +37,7 @@ export function CompletionRing({ completed, total, size = 32 }: CompletionRingPr
           strokeLinecap="round"
           strokeDasharray={circumference}
           strokeDashoffset={offset}
-          className="text-accent transition-all duration-500"
+          className="text-accent-foreground transition-all duration-500"
         />
       </svg>
       <span className="text-xs font-medium text-on-surface-muted">

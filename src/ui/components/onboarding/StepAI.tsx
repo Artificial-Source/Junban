@@ -21,8 +21,8 @@ export function StepAI({
       <div className="rounded-[14px] bg-surface-secondary p-4 mb-6 space-y-2.5">
         {/* Bot message */}
         <div className="flex items-start gap-2">
-          <div className="w-7 h-7 rounded-full bg-accent flex items-center justify-center flex-shrink-0">
-            <Bot size={16} className="text-white" />
+          <div className="w-7 h-7 rounded-full bg-accent-action flex items-center justify-center flex-shrink-0">
+            <Bot size={16} className="text-on-accent-action" />
           </div>
           <div className="bg-surface rounded-tl-sm rounded-tr-xl rounded-br-xl rounded-bl-xl px-3.5 py-2.5 max-w-[280px]">
             <p className="text-[13px] text-on-surface leading-snug">
@@ -32,8 +32,8 @@ export function StepAI({
         </div>
         {/* User message */}
         <div className="flex justify-end">
-          <div className="bg-accent rounded-tl-xl rounded-tr-sm rounded-br-xl rounded-bl-xl px-3.5 py-2.5">
-            <p className="text-[13px] text-white">Yes, plan my day!</p>
+          <div className="bg-accent-action rounded-tl-xl rounded-tr-sm rounded-br-xl rounded-bl-xl px-3.5 py-2.5">
+            <p className="text-[13px] text-on-accent-action">Yes, plan my day!</p>
           </div>
         </div>
       </div>
@@ -44,7 +44,7 @@ export function StepAI({
             onSetWantsAI(true);
             onNext();
           }}
-          className="w-full py-2.5 text-sm font-semibold bg-accent text-white rounded-xl hover:bg-accent/90 transition-colors"
+          className="w-full py-2.5 text-sm font-semibold bg-accent-action text-on-accent-action rounded-xl hover:bg-accent-action-hover transition-colors"
         >
           I&apos;ll configure it now
         </button>

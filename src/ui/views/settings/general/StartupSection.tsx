@@ -146,7 +146,7 @@ export function QuickCaptureSettings() {
                 type="button"
                 onClick={recording ? () => setRecording(false) : handleRecord}
                 disabled={!enabled}
-                className="px-3 py-1 text-xs font-medium rounded-md bg-accent/10 text-accent hover:bg-accent/20 transition-colors disabled:cursor-not-allowed"
+                className="px-3 py-1 text-xs font-medium rounded-md bg-accent-action/10 text-accent-foreground hover:bg-accent-action/20 transition-colors disabled:cursor-not-allowed"
               >
                 {recording ? "Cancel" : "Record"}
               </button>

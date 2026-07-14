@@ -25,7 +25,7 @@ export function WorkloadChart({ data }: { data: Record<string, unknown> }) {
             <div className="flex-1 h-2.5 bg-surface-tertiary rounded-full overflow-hidden">
               <div
                 className={`h-full rounded-full transition-all duration-500 ${
-                  isOverloaded ? "bg-error/70" : "bg-accent/60"
+                  isOverloaded ? "bg-error/70" : "bg-accent-action/60"
                 }`}
                 style={{ width: `${pct}%` }}
               />
@@ -74,7 +74,7 @@ export function CompletionPatterns({ data }: { data: Record<string, unknown> }) 
               return (
                 <div key={i} className="flex-1 flex flex-col items-center gap-1">
                   <div
-                    className="w-full bg-accent/40 rounded-sm transition-all duration-500"
+                    className="w-full bg-accent-action/40 rounded-sm transition-all duration-500"
                     style={{ height: `${Math.max(pct, 6)}%` }}
                     title={`${w.day ?? w.name}: ${count}`}
                   />
@@ -99,7 +99,7 @@ export function CompletionPatterns({ data }: { data: Record<string, unknown> }) 
               </span>
               <div className="flex-1 h-1.5 bg-surface-tertiary rounded-full overflow-hidden">
                 <div
-                  className="h-full bg-accent/50 rounded-full transition-all duration-500"
+                  className="h-full bg-accent-action/50 rounded-full transition-all duration-500"
                   style={{ width: `${Math.round(((t.count ?? 0) / maxTag) * 100)}%` }}
                 />
               </div>

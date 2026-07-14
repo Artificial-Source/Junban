@@ -655,6 +655,38 @@ describe("Sidebar", () => {
     expect(wrapper).toHaveAttribute("role", "presentation");
   });
 
+  it("exposes nested section and project disclosure state with stable controlled regions", () => {
+    const projects = [
+      makeProject({ id: "parent", name: "Work" }),
+      makeProject({ id: "child", name: "Launch", parentId: "parent" }),
+    ];
+    render(<Sidebar {...defaultProps} projects={projects} />);
+
+    const sectionToggle = screen.getByRole("button", { name: "My Projects" });
+    expect(sectionToggle).toHaveAttribute("aria-expanded", "true");
+    expect(sectionToggle).toHaveAttribute("aria-controls", "sidebar-section-projects");
+    expect(document.getElementById("sidebar-section-projects")).toBeInTheDocument();
+
+    const parentToggle = screen.getByRole("button", { name: "Expand Work subprojects" });
+    const childRegionId = parentToggle.getAttribute("aria-controls");
+    expect(parentToggle).toHaveAttribute("aria-expanded", "false");
+    expect(childRegionId).toBeTruthy();
+    expect(screen.queryByText("Launch")).not.toBeInTheDocument();
+    expect(document.getElementById(childRegionId!)).toBeNull();
+
+    fireEvent.click(parentToggle);
+    const collapseParent = screen.getByRole("button", { name: "Collapse Work subprojects" });
+    expect(collapseParent).toHaveAttribute("aria-expanded", "true");
+    expect(collapseParent).toHaveAttribute("aria-controls", childRegionId);
+    expect(document.getElementById(childRegionId!)).toContainElement(screen.getByText("Launch"));
+
+    fireEvent.click(sectionToggle);
+    expect(sectionToggle).toHaveAttribute("aria-expanded", "false");
+    expect(document.getElementById("sidebar-section-projects")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Work subprojects/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("Launch")).not.toBeInTheDocument();
+  });
+
   it("gives section reorder and New project controls 24px targets", () => {
     render(
       <>
@@ -662,6 +694,7 @@ describe("Sidebar", () => {
           label="My Projects"
           expanded
           onToggle={vi.fn()}
+          controlsId="test-project-region"
           dragHandleProps={{ onKeyDown: vi.fn() }}
         />
         <Sidebar {...defaultProps} projects={[makeProject()]} onOpenProjectModal={vi.fn()} />

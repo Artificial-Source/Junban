@@ -121,7 +121,7 @@ export function ReplanBanner({ store, taskStatuses, onReplanComplete }: ReplanBa
         </span>
         <button
           onClick={() => setShowModal(true)}
-          className="px-3 py-1 text-xs font-medium rounded-md bg-accent text-white hover:bg-accent/90 transition-colors"
+          className="px-3 py-1 text-xs font-medium rounded-md bg-accent-action text-on-accent-action hover:bg-accent-action-hover transition-colors"
           data-testid="replan-open-btn"
         >
           Replan
@@ -171,7 +171,7 @@ export function ReplanBanner({ store, taskStatuses, onReplanComplete }: ReplanBa
                   <div className="flex items-center gap-1 flex-shrink-0">
                     <button
                       onClick={() => handleReplanToday(block)}
-                      className="px-2 py-1 text-xs rounded-md bg-accent/10 text-accent hover:bg-accent/20 transition-colors"
+                      className="px-2 py-1 text-xs rounded-md bg-accent-action/10 text-accent-foreground hover:bg-accent-action/20 transition-colors"
                       data-testid={`replan-today-${block.id}`}
                     >
                       Today
@@ -202,7 +202,7 @@ export function ReplanBanner({ store, taskStatuses, onReplanComplete }: ReplanBa
               </button>
               <button
                 onClick={handleReplanAllToday}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-md bg-accent text-white hover:bg-accent/90 transition-colors"
+                className="flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-md bg-accent-action text-on-accent-action hover:bg-accent-action-hover transition-colors"
                 data-testid="replan-all-today"
               >
                 <ArrowRight size={14} />

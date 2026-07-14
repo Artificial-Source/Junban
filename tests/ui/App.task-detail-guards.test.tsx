@@ -8,11 +8,22 @@ const appMocks = vi.hoisted(() => ({
   handleUpdateTask: vi.fn(),
   keyboardOptions: null as null | { enabled: boolean },
   shortcutArgs: [] as unknown[],
+  onboardingMarkerLoadState: { status: "ready", error: null } as {
+    status: "ready" | "error";
+    error: string | null;
+  },
+  onboardingMarkerRetryPending: false,
+  retryOnboardingMarker: vi.fn<() => Promise<boolean>>(),
 }));
 
-vi.mock("../../src/ui/app/AppProviders.js", () => ({
-  AppProviders: ({ children }: { children: React.ReactNode }) => children,
-}));
+vi.mock("../../src/ui/app/AppProviders.js", async () => {
+  const { RecoveryNoticeProvider } = await import("../../src/ui/context/RecoveryNoticeContext.js");
+  return {
+    AppProviders: ({ children }: { children: React.ReactNode }) => (
+      <RecoveryNoticeProvider>{children}</RecoveryNoticeProvider>
+    ),
+  };
+});
 
 vi.mock("../../src/ui/context/SettingsContext.js", () => ({
   useGeneralSettings: () => ({
@@ -81,7 +92,8 @@ vi.mock("../../src/ui/app/useAppState.js", () => ({
     tagLoadState: { status: "ready", hasData: true, error: null },
     savedFilters: [],
     savedFiltersLoadState: { status: "ready", hasData: true, error: null },
-    retrySavedFilters: vi.fn(),
+    savedFiltersRetryPending: false,
+    retrySavedFilters: vi.fn().mockResolvedValue(true),
     sections: [],
     sectionLoadState: { status: "ready", hasData: true, error: null, scopeId: null },
     taskComments: [],
@@ -122,12 +134,14 @@ vi.mock("../../src/ui/app/useAppState.js", () => ({
     setExtractTasksOpen: vi.fn(),
     onboardingOpen: false,
     setOnboardingOpen: vi.fn(),
-    onboardingMarkerLoadState: { status: "ready", hasData: true, error: null },
-    retryOnboardingMarker: vi.fn(),
+    onboardingMarkerLoadState: appMocks.onboardingMarkerLoadState,
+    onboardingMarkerRetryPending: appMocks.onboardingMarkerRetryPending,
+    retryOnboardingMarker: appMocks.retryOnboardingMarker,
     undo: vi.fn(),
     redo: vi.fn(),
     toast: null,
     dismissToast: vi.fn(),
+    setToastActionPending: vi.fn(),
     showToast: vi.fn(),
     pluginCommands: [],
     panels: [],
@@ -261,6 +275,37 @@ describe("App task-detail keyboard ownership", () => {
     vi.clearAllMocks();
     appMocks.keyboardOptions = null;
     appMocks.shortcutArgs = [];
+    appMocks.onboardingMarkerLoadState = { status: "ready", error: null };
+    appMocks.onboardingMarkerRetryPending = false;
+    appMocks.retryOnboardingMarker.mockReset().mockResolvedValue(true);
+  });
+
+  it("keeps an App recovery retry in the active trap until delayed success repairs focus", async () => {
+    const retry = deferred<boolean>();
+    appMocks.onboardingMarkerLoadState = { status: "error", error: "setup unavailable" };
+    appMocks.retryOnboardingMarker.mockReturnValue(retry.promise);
+
+    const { rerender } = render(<App />);
+    const dialog = await screen.findByRole("dialog", { name: "Task details" });
+    const retryButton = screen.getByRole("button", { name: "Retry setup status" });
+    retryButton.focus();
+    fireEvent.click(retryButton);
+
+    appMocks.onboardingMarkerRetryPending = true;
+    rerender(<App />);
+    expect(screen.getByRole("status")).toHaveAttribute("aria-busy", "true");
+    expect(retryButton).toBeDisabled();
+    expect(retryButton).toHaveFocus();
+
+    appMocks.onboardingMarkerLoadState = { status: "ready", error: null };
+    appMocks.onboardingMarkerRetryPending = false;
+    await act(async () => {
+      retry.resolve(true);
+      rerender(<App />);
+    });
+
+    await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement));
+    expect(document.body).not.toHaveFocus();
   });
 
   it("keeps global list/shortcut handlers disabled and exposes a deferred save failure in the modal", async () => {

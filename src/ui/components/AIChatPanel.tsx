@@ -247,7 +247,7 @@ export function AIChatPanel({
       {/* Header */}
       <div className="flex items-center justify-between px-4 py-3 border-b border-border">
         <h3 className="font-semibold text-sm text-on-surface flex items-center gap-2">
-          <Bot size={16} className="text-accent" />
+          <Bot size={16} className="text-accent-foreground" />
           AI Chat
         </h3>
         <div className="flex items-center gap-1">

@@ -10,7 +10,7 @@ import {
 import { getServices, requestApplicationShutdown } from "../api/direct-services.js";
 import { useDirectServices } from "../api/helpers.js";
 import { installNativeLifecycle } from "../native-lifecycle.js";
-import { RecoveryNoticePortal } from "./RecoveryNoticeContext.js";
+import { focusAfterRecoveryNoticeRemoval, RecoveryNoticePortal } from "./RecoveryNoticeContext.js";
 
 interface ApplicationLifecycleContextValue {
   flush: () => Promise<void>;
@@ -84,13 +84,18 @@ export function ApplicationLifecycleProvider({ children }: { children: ReactNode
   }, [directServices]);
   const quit = useCallback(() => requestApplicationShutdown("quit"), []);
   const restart = useCallback(() => requestApplicationShutdown("restart"), []);
-  const clearPersistenceError = useCallback(() => setPersistenceFailure(null), []);
+  const clearPersistenceError = useCallback(() => {
+    if (retryingPersistence) return;
+    setPersistenceFailure(null);
+    focusAfterRecoveryNoticeRemoval();
+  }, [retryingPersistence]);
   const retryPersistence = useCallback(async () => {
     if (!persistenceFailure?.retry || retryingPersistence) return;
     setRetryingPersistence(true);
     try {
       await persistenceFailure.retry();
       setPersistenceFailure(null);
+      focusAfterRecoveryNoticeRemoval();
     } catch (error) {
       setPersistenceFailure((current) =>
         current
@@ -135,6 +140,7 @@ export function ApplicationLifecycleProvider({ children }: { children: ReactNode
                 type="button"
                 className="rounded px-2 py-1 font-medium hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2"
                 onClick={clearPersistenceError}
+                disabled={retryingPersistence}
               >
                 Dismiss
               </button>

@@ -39,6 +39,7 @@ vi.mock("../../../src/ui/context/UndoContext.js", () => ({
     redo: vi.fn(),
     toast: null,
     dismissToast: vi.fn(),
+    setToastActionPending: vi.fn(),
     showToast: vi.fn(),
   }),
 }));

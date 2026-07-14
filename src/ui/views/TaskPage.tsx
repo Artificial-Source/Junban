@@ -448,7 +448,7 @@ export function TaskPage({
           ref={navigationFeedbackRef}
           tabIndex={-1}
           role="alert"
-          className="mb-3 rounded-md border border-warning/40 bg-warning/10 p-2 text-sm text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+          className="mb-3 rounded-md border border-warning/40 bg-warning/10 p-2 text-sm text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         >
           {navigationFeedback}
         </p>
@@ -460,7 +460,7 @@ export function TaskPage({
           ref={backButtonRef}
           type="button"
           onClick={() => guardNavigation(onNavigateBack)}
-          className="rounded-md p-1.5 text-on-surface-muted transition-colors hover:bg-surface-tertiary hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+          className="rounded-md p-1.5 text-on-surface-muted transition-colors hover:bg-surface-tertiary hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
           title="Go back"
           aria-label="Go back"
         >
@@ -492,7 +492,7 @@ export function TaskPage({
             onBlur={() => void handleTitleBlur()}
             disabled={editPending}
             aria-describedby={editError ? `task-page-error-${task.id}` : undefined}
-            className="w-full rounded border-none bg-transparent text-2xl font-bold text-on-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+            className="w-full rounded border-none bg-transparent text-2xl font-bold text-on-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
           />
 
           {/* Description with markdown preview / edit toggle */}
@@ -516,13 +516,13 @@ export function TaskPage({
                 aria-describedby={editError ? `task-page-error-${task.id}` : undefined}
                 autoFocus
                 placeholder="Add a description... (supports **markdown**)"
-                className="min-h-[120px] w-full resize-none rounded border-none bg-transparent p-0 text-sm text-on-surface placeholder-on-surface-muted/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+                className="min-h-[120px] w-full resize-none rounded border-none bg-transparent p-0 text-sm text-on-surface placeholder-on-surface-muted/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
               />
             ) : description ? (
               <button
                 type="button"
                 aria-label="Edit task description"
-                className="min-h-[120px] w-full rounded text-left text-sm text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+                className="min-h-[120px] w-full rounded text-left text-sm text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                 onClick={() => setEditingDescription(true)}
               >
                 <MarkdownMessage content={description} />
@@ -531,7 +531,7 @@ export function TaskPage({
               <button
                 type="button"
                 onClick={() => setEditingDescription(true)}
-                className="min-h-[120px] w-full rounded text-left text-sm text-on-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+                className="min-h-[120px] w-full rounded text-left text-sm text-on-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
               >
                 Add a description...
               </button>
@@ -540,7 +540,7 @@ export function TaskPage({
               <button
                 type="button"
                 onClick={() => setEditingDescription(true)}
-                className="absolute top-0 right-0 rounded-md p-1 text-on-surface-muted opacity-0 transition-opacity hover:bg-surface-tertiary hover:text-on-surface group-hover/desc:opacity-100 group-focus-within/desc:opacity-100 focus:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+                className="absolute top-0 right-0 rounded-md p-1 text-on-surface-muted opacity-0 transition-opacity hover:bg-surface-tertiary hover:text-on-surface group-hover/desc:opacity-100 group-focus-within/desc:opacity-100 focus:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                 title="Edit description"
                 aria-label="Edit description"
               >
@@ -556,7 +556,7 @@ export function TaskPage({
                 type="button"
                 onClick={retryFailedEdit}
                 disabled={editPending}
-                className="rounded border border-accent-action px-2 py-1 text-xs font-medium text-on-surface-secondary hover:bg-surface-tertiary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+                className="rounded border border-accent-action px-2 py-1 text-xs font-medium text-on-surface-secondary hover:bg-surface-tertiary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
               >
                 Retry save
               </button>
@@ -564,7 +564,7 @@ export function TaskPage({
                 type="button"
                 onClick={cancelFailedEdit}
                 disabled={editPending}
-                className="rounded px-2 py-1 text-xs font-medium text-on-surface-secondary hover:bg-surface-tertiary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+                className="rounded px-2 py-1 text-xs font-medium text-on-surface-secondary hover:bg-surface-tertiary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
               >
                 Cancel edit
               </button>

@@ -63,7 +63,7 @@ export const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(function ChatI
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder="Ask anything..."
-            className="min-w-0 flex-1 bg-transparent text-base text-on-surface placeholder-on-surface-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface rounded-sm"
+            className="min-w-0 flex-1 bg-transparent text-base text-on-surface placeholder-on-surface-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface rounded-sm"
           />
           <VoiceButton onResult={onVoiceResult} disabled={isStreaming} voice={voice} />
           {showCallButton && (
@@ -82,7 +82,7 @@ export const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(function ChatI
             type="submit"
             disabled={isStreaming || !input.trim()}
             aria-label="Send message"
-            className="shrink-0 p-2 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            className="shrink-0 p-2 text-sm bg-accent-action text-on-accent-action rounded-lg hover:bg-accent-action-hover disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             <Send size={18} />
           </button>
@@ -100,7 +100,7 @@ export const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(function ChatI
           value={input}
           onChange={(e) => setInput(e.target.value)}
           placeholder="Ask about your tasks..."
-          className="min-w-0 flex-1 px-3 py-2.5 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-accent"
+          className="min-w-0 flex-1 px-3 py-2.5 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-focus"
         />
         <VoiceButton onResult={onVoiceResult} disabled={isStreaming} voice={voice} />
         {showCallButton && (
@@ -119,7 +119,7 @@ export const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(function ChatI
           type="submit"
           disabled={isStreaming || !input.trim()}
           aria-label="Send message"
-          className="shrink-0 px-3 py-2.5 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+          className="shrink-0 px-3 py-2.5 text-sm bg-accent-action text-on-accent-action rounded-lg hover:bg-accent-action-hover disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
         >
           <Send size={16} />
         </button>

@@ -78,11 +78,12 @@ All themes define the same set of CSS custom properties (design tokens). The lig
 | `--color-on-surface-secondary`                                  | Secondary text color                                                     |
 | `--color-on-surface-muted`                                      | Muted/disabled text                                                      |
 | `--color-border`                                                | Border color (rgba for transparency)                                     |
-| `--color-accent`                                                | User-selected decorative accent (tints, low-opacity progress/highlights) |
-| `--color-accent-hover`                                          | Raw decorative accent hover fallback                                     |
+| `--color-accent`                                                | User-selected raw color, restricted to `aria-hidden` decoration          |
+| `--color-accent-hover`                                          | Legacy raw decorative hover fallback                                     |
 | `--color-accent-action` / `--color-accent-action-hover`         | Contrast-safe filled-control colors derived from the selected accent hue |
-| `--color-accent-foreground` / `--color-accent-foreground-hover` | Contrast-safe accent text/icon colors for theme surfaces                 |
+| `--color-accent-foreground` / `--color-accent-foreground-hover` | Contrast-safe accent text/link/icon colors for theme surfaces            |
 | `--color-on-accent-action`                                      | Text/icon color for `--color-accent-action`                              |
+| `--color-focus`                                                 | Contrast-safe focus indicator color for every theme surface              |
 | `--color-success`                                               | Success color (green)                                                    |
 | `--color-warning`                                               | Warning color (yellow/amber)                                             |
 | `--color-error`                                                 | Error/danger color (red)                                                 |
@@ -139,11 +140,11 @@ All themes define the same set of CSS custom properties (design tokens). The lig
 
 ## Dynamic Accent Color
 
-The accent color can be overridden by the user via Settings > Appearance and during onboarding. Runtime customization still writes the selected hex value to `--color-accent`; that token is intentionally decorative and preserves the chosen hue in tints and progress/highlight treatments.
+The accent color can be overridden via Settings > Appearance and onboarding. Runtime customization writes any validated six-digit hex to `--color-accent`; that exact raw value is restricted to `aria-hidden` swatches/particles. Content-bearing UI never depends on the arbitrary hex.
 
-Each theme derives semantic action and foreground roles with relative OKLCH colors. Light fixes accessible roles to a dark lightness with white on-action text; Dark and Nord fix them to a light lightness with dark on-action text. Hue comes from `--color-accent`, so customization remains recognizable without placing an arbitrary selected hex directly under body text or button labels. Existing full `bg-accent`, `text-accent`, border, ring, and hover utility use is compatibility-routed to the semantic roles in `index.css`; new code should use `bg-accent-action`, `text-accent-foreground`, `text-on-accent-action`, and matching hover tokens explicitly.
+Each theme derives explicit action, foreground, hover, and focus roles with relative OKLCH colors. Light fixes accessible roles to a dark lightness with white on-action text; Dark and Nord use light roles with dark on-action text. Hue comes from `--color-accent`, so customization remains recognizable without placing arbitrary color under readable text or on a required boundary. Components use `bg-accent-action`, `text-on-accent-action`, `text-accent-foreground`, `ring-focus`, and their semantic hover roles directly; there are no blanket compatibility selectors or contrast exceptions.
 
-Selectable colors are owned by `DEFAULT_PROJECT_COLORS` in `src/config/defaults.ts` and `ACCENT_COLORS` in onboarding. `tests/e2e/accessibility.spec.ts` resolves every selectable color at runtime across Light, Dark, and Nord and checks 4.5:1 foreground/on-action text and 3:1 action boundaries against all theme surfaces. `tests/ui/themes/contrast.test.ts` also protects token availability and built-in fallbacks.
+Appearance exposes all 19 `DEFAULT_PROJECT_COLORS`; onboarding adds its own options. Browser matrices resolve every exposed color plus representative arbitrary valid hex values across Light, Dark, and Nord. They verify 4.5:1 text/link/action contrast and 3:1 action/focus boundaries on representative buttons, selections, previews, task controls, hover roles, and notices. A forced-colors matrix maps surfaces and semantic roles to `Canvas`, `CanvasText`, `Highlight`, `HighlightText`, and `LinkText`. Static tests reject reintroduction of raw content-bearing accent utilities.
 
 ---
 
@@ -151,7 +152,7 @@ Selectable colors are owned by `DEFAULT_PROJECT_COLORS` in `src/config/defaults.
 
 ### src/ui/index.css
 
-- **Purpose:** Root CSS file that imports Tailwind CSS and all theme files, defines custom fonts, density/font-size utility classes, and entrance animations.
+- **Purpose:** Root CSS file that imports Tailwind CSS and all theme files, defines custom fonts, density/font-size utilities, forced-colors system-role mappings, and entrance animations.
 - **Imports:**
   - `tailwindcss`
   - `./themes/light.css`
@@ -184,4 +185,4 @@ Selectable colors are owned by `DEFAULT_PROJECT_COLORS` in `src/config/defaults.
 
 - Muted text tokens in all built-in themes are set to WCAG AA contrast against each theme surface. `tests/ui/themes/contrast.test.ts` protects the baseline for `--color-on-surface-muted`.
 - Decorative and semantic accent roles are separate. Do not use raw `--color-accent` as text, a focus indicator, a control boundary, or a filled action background.
-- Runtime browser coverage protects every selectable accent in all built-in themes, not only the default static palette.
+- Runtime browser coverage protects every selectable accent, arbitrary valid persisted hex values, and forced-colors roles across all built-in themes.

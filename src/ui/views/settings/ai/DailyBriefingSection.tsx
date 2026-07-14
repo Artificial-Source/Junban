@@ -43,7 +43,7 @@ export function DailyBriefingSection() {
             type="checkbox"
             checked={enabled}
             onChange={(e) => handleToggle(e.target.checked)}
-            className="accent-accent"
+            className="accent-accent-action"
           />
           Auto-show morning briefing
           <span className="text-xs text-on-surface-muted">(5am-12pm)</span>

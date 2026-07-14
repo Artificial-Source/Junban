@@ -94,7 +94,7 @@ export function RecurrencePicker({ value, onChange, onClose }: RecurrencePickerP
             disabled={pending}
             className={`w-full text-left text-sm px-2 py-1.5 rounded-md transition-colors ${
               value === preset.value
-                ? "bg-accent/10 text-accent font-medium"
+                ? "bg-accent-action/10 text-accent-foreground font-medium"
                 : "text-on-surface hover:bg-surface-secondary"
             }`}
           >
@@ -117,13 +117,13 @@ export function RecurrencePicker({ value, onChange, onClose }: RecurrencePickerP
             value={customN}
             disabled={pending}
             onChange={(e) => setCustomN(parseInt(e.target.value, 10) || 1)}
-            className="w-12 px-1.5 py-1 text-xs bg-surface-secondary border border-border rounded-md text-on-surface text-center focus:outline-none focus:ring-1 focus:ring-accent"
+            className="w-12 px-1.5 py-1 text-xs bg-surface-secondary border border-border rounded-md text-on-surface text-center focus:outline-none focus:ring-1 focus:ring-focus"
           />
           <select
             value={customUnit}
             disabled={pending}
             onChange={(e) => setCustomUnit(e.target.value as "day" | "week")}
-            className="px-1.5 py-1 text-xs bg-surface-secondary border border-border rounded-md text-on-surface focus:outline-none focus:ring-1 focus:ring-accent"
+            className="px-1.5 py-1 text-xs bg-surface-secondary border border-border rounded-md text-on-surface focus:outline-none focus:ring-1 focus:ring-focus"
           >
             <option value="day">days</option>
             <option value="week">weeks</option>
@@ -131,7 +131,7 @@ export function RecurrencePicker({ value, onChange, onClose }: RecurrencePickerP
           <button
             onClick={(event) => handleCustomApply(event.currentTarget)}
             disabled={pending}
-            className="px-2 py-1 text-xs bg-accent text-white rounded-md hover:bg-accent/90 transition-colors"
+            className="px-2 py-1 text-xs bg-accent-action text-on-accent-action rounded-md hover:bg-accent-action-hover transition-colors"
           >
             Set
           </button>

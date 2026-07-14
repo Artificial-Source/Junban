@@ -25,14 +25,16 @@ export function StepPreset({
               key={option.key}
               onClick={() => onPresetSelect(option.key)}
               className={`w-full flex items-center gap-3.5 px-4 py-4 rounded-[14px] border-2 text-left transition-all hover:scale-[1.01] ${
-                isSelected ? "border-accent" : "border-border hover:border-on-surface-muted/30"
+                isSelected
+                  ? "border-accent-action"
+                  : "border-border hover:border-on-surface-muted/30"
               }`}
             >
               {/* Radio dot */}
               <div
                 className={`w-5 h-5 rounded-full flex items-center justify-center flex-shrink-0 transition-colors ${
                   isSelected
-                    ? "border-[6px] border-accent bg-white"
+                    ? "border-[6px] border-accent-action bg-white"
                     : "border-2 border-on-surface-muted/30 bg-white"
                 }`}
               />
@@ -44,7 +46,7 @@ export function StepPreset({
 
               <Icon
                 size={20}
-                className={`flex-shrink-0 ${isSelected ? "text-accent" : "text-on-surface-muted"}`}
+                className={`flex-shrink-0 ${isSelected ? "text-accent-foreground" : "text-on-surface-muted"}`}
               />
             </button>
           );

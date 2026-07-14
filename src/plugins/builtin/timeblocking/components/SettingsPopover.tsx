@@ -44,7 +44,7 @@ function SettingRow({
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="text-xs px-2 py-1 rounded-md border border-border bg-surface text-on-surface focus:outline-none focus:ring-1 focus:ring-accent"
+        className="text-xs px-2 py-1 rounded-md border border-border bg-surface text-on-surface focus:outline-none focus:ring-1 focus:ring-focus"
         data-testid={testId}
       >
         {options.map((opt) => (

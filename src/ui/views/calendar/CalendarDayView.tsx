@@ -17,7 +17,7 @@ interface CalendarDayViewProps {
 const PRIORITY_COLORS: Record<number, string> = {
   1: "border-l-red-500",
   2: "border-l-amber-500",
-  3: "border-l-accent",
+  3: "border-l-accent-action",
 };
 
 const PRIORITY_LABELS: Record<number, string> = {
@@ -30,7 +30,7 @@ const PRIORITY_LABELS: Record<number, string> = {
 const PRIORITY_TAG_COLORS: Record<number, string> = {
   1: "bg-red-500/10 text-red-500",
   2: "bg-amber-500/10 text-amber-500",
-  3: "bg-blue-500/10 text-accent",
+  3: "bg-blue-500/10 text-accent-foreground",
   4: "bg-surface-tertiary text-on-surface-muted",
 };
 
@@ -120,10 +120,10 @@ export function CalendarDayView({
                   onToggleTask(task.id);
                 }
               }}
-              className="shrink-0 mt-0.5 text-on-surface-muted hover:text-accent transition-colors cursor-pointer"
+              className="shrink-0 mt-0.5 text-on-surface-muted hover:text-accent-foreground-hover transition-colors cursor-pointer"
             >
               {isCompleted ? (
-                <CheckCircle2 size={18} className="text-accent" />
+                <CheckCircle2 size={18} className="text-accent-foreground" />
               ) : (
                 <Circle size={18} />
               )}

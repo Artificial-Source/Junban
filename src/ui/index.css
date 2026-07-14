@@ -23,6 +23,27 @@
   }
 }
 
+/* Unlayered so these system roles override the unlayered built-in theme files. */
+@media (forced-colors: active) {
+  :root,
+  .dark,
+  .nord {
+    --color-surface: Canvas;
+    --color-surface-secondary: Canvas;
+    --color-surface-tertiary: Canvas;
+    --color-on-surface: CanvasText;
+    --color-on-surface-secondary: CanvasText;
+    --color-on-surface-muted: CanvasText;
+    --color-border: CanvasText;
+    --color-accent-action: Highlight;
+    --color-accent-action-hover: Highlight;
+    --color-on-accent-action: HighlightText;
+    --color-accent-foreground: LinkText;
+    --color-accent-foreground-hover: LinkText;
+    --color-focus: Highlight;
+  }
+}
+
 @layer base {
   :root {
     --density-scale: 1;
@@ -76,45 +97,6 @@
   }
   .border-l-3 {
     border-left-width: 3px;
-  }
-  /*
-   * Keep the user-selected accent for decorative tints while routing text,
-   * controls, borders, and focus indicators through contrast-safe derivatives.
-   * The compatibility selectors cover existing utility usage while components
-   * migrate to the explicit semantic tokens.
-   */
-  .bg-accent {
-    background-color: var(--color-accent-action) !important;
-  }
-  .bg-accent.text-white,
-  .bg-accent.text-on-accent,
-  .bg-accent .text-white {
-    color: var(--color-on-accent-action) !important;
-  }
-  .text-accent {
-    color: var(--color-accent-foreground) !important;
-  }
-  .border-accent {
-    border-color: var(--color-accent-action) !important;
-  }
-  .ring-accent {
-    --tw-ring-color: var(--color-accent-action) !important;
-  }
-  .hover\:bg-accent-hover:hover,
-  .hover\:bg-accent\/90:hover {
-    background-color: var(--color-accent-action-hover) !important;
-  }
-  .hover\:text-accent:hover,
-  .hover\:text-accent-hover:hover,
-  .group:hover .group-hover\:text-accent {
-    color: var(--color-accent-foreground-hover) !important;
-  }
-  .focus\:ring-accent:focus,
-  .focus-visible\:ring-accent:focus-visible {
-    --tw-ring-color: var(--color-accent-action) !important;
-  }
-  .bg-warning.text-white {
-    color: var(--color-on-warning) !important;
   }
   .scrollbar-hide {
     -ms-overflow-style: none;

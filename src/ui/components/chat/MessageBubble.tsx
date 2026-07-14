@@ -173,7 +173,7 @@ export const MessageBubble = memo(function MessageBubble({
             messageIndex={messageIndex}
             onEditAndResend={onEditAndResend}
           />
-          <div className="px-3 py-2 rounded-lg text-sm bg-accent text-white">
+          <div className="px-3 py-2 rounded-lg text-sm bg-accent-action text-on-accent-action">
             <span className="whitespace-pre-wrap">{message.content}</span>
           </div>
         </div>
@@ -185,7 +185,7 @@ export const MessageBubble = memo(function MessageBubble({
   return (
     <div className={`flex items-start gap-2 group ${animClass}`}>
       <div
-        className={`shrink-0 rounded-full bg-accent/10 text-accent flex items-center justify-center mt-0.5 ${
+        className={`shrink-0 rounded-full bg-accent-action/10 text-accent-foreground flex items-center justify-center mt-0.5 ${
           isLatest && isStreaming ? "animate-pulse" : ""
         }`}
         style={{ width: avatarSize, height: avatarSize }}

@@ -33,7 +33,7 @@ export function StepTheme({
               onClick={() => onThemeSelect(theme.id)}
               className={`w-[130px] rounded-2xl border-2 p-3 flex flex-col items-center justify-center gap-2 transition-all hover:scale-[1.02] ${theme.cardBg} ${
                 isSelected
-                  ? "border-accent shadow-md"
+                  ? "border-accent-action shadow-md"
                   : "border-transparent hover:border-on-surface-muted/20"
               }`}
             >
@@ -57,16 +57,29 @@ export function StepTheme({
           {ACCENT_COLORS.map((color) => (
             <button
               key={color}
+              type="button"
               onClick={() => onAccentSelect(color)}
               aria-label={`Accent color ${color}`}
-              className={`rounded-full flex items-center justify-center transition-all ${
+              aria-pressed={selectedAccent === color}
+              className={`relative flex items-center justify-center rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface ${
                 selectedAccent === color
-                  ? "w-8 h-8 ring-2 ring-offset-2 ring-offset-surface ring-current"
-                  : "w-7 h-7 hover:scale-110"
+                  ? "h-8 w-8 ring-2 ring-on-surface ring-offset-2 ring-offset-surface"
+                  : "h-7 w-7 hover:scale-110"
               }`}
-              style={{ backgroundColor: color }}
             >
-              {selectedAccent === color && <Check size={14} className="text-white drop-shadow" />}
+              <span
+                aria-hidden="true"
+                className="absolute inset-0 rounded-full border border-on-surface/30"
+                style={{ backgroundColor: color }}
+              />
+              {selectedAccent === color && (
+                <span
+                  aria-hidden="true"
+                  className="relative flex h-4 w-4 items-center justify-center rounded-full bg-surface text-on-surface shadow-sm"
+                >
+                  <Check size={11} />
+                </span>
+              )}
             </button>
           ))}
         </div>

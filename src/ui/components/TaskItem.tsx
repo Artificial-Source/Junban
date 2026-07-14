@@ -10,6 +10,8 @@ import { TaskItemContent } from "./task-item/TaskItemContent.js";
 import { TaskItemActions } from "./task-item/TaskItemActions.js";
 import { formatDuration, getRowClassName } from "./task-item/task-item-utils.js";
 import { useToday } from "../hooks/useToday.js";
+import { useTaskCompletion } from "../hooks/useTaskCompletion.js";
+import { TaskMutationFeedback } from "./TaskMutationFeedback.js";
 
 interface TaskItemProps {
   task: Task;
@@ -68,6 +70,12 @@ export const TaskItem = React.memo(function TaskItem({
   const prevStatusRef = useRef(task.status);
   const openButtonRef = useRef<HTMLButtonElement>(null);
   const reducedMotion = useReducedMotion();
+  const {
+    activate: activateCompletion,
+    buttonRef: completionButtonRef,
+    error: completionError,
+    pending: completionPending,
+  } = useTaskCompletion({ task, onToggle });
 
   // Handle animation class and completion burst in a single effect (merged PERF-320)
   useEffect(() => {
@@ -201,54 +209,65 @@ export const TaskItem = React.memo(function TaskItem({
       )}
 
       {/* Priority-colored circle (unified checkbox + completion) */}
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          if (showCheckbox && onMultiSelect) {
-            onMultiSelect(task.id, { ctrlKey: true, metaKey: false, shiftKey: false });
-          } else {
-            onToggle(task.id);
+      <div className="relative flex-shrink-0">
+        <button
+          ref={completionButtonRef}
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (showCheckbox && onMultiSelect) {
+              onMultiSelect(task.id, { ctrlKey: true, metaKey: false, shiftKey: false });
+            } else {
+              void activateCompletion();
+            }
+          }}
+          onKeyDown={stopActionKeyPropagation}
+          disabled={!showCheckbox && completionPending}
+          aria-busy={!showCheckbox && completionPending ? "true" : undefined}
+          aria-describedby={completionError ? `task-completion-error-${task.id}` : undefined}
+          aria-label={
+            showCheckbox
+              ? isMultiSelected
+                ? `Deselect task ${task.title}`
+                : `Select task ${task.title}`
+              : task.status === "completed"
+                ? `Mark task incomplete: ${task.title}`
+                : `Complete task: ${task.title}${priority ? ` (${priority.label})` : ""}`
           }
-        }}
-        onKeyDown={stopActionKeyPropagation}
-        aria-label={
-          showCheckbox
-            ? isMultiSelected
-              ? `Deselect task ${task.title}`
-              : `Select task ${task.title}`
-            : task.status === "completed"
-              ? `Mark task incomplete: ${task.title}`
-              : `Complete task: ${task.title}${priority ? ` (${priority.label})` : ""}`
-        }
-        className={`${checkboxClassName} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action focus-visible:ring-offset-2 focus-visible:ring-offset-surface`}
-      >
-        {task.status === "completed" && (
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" className="text-surface">
-            <path
-              d="M5 13l4 4L19 7"
-              stroke="currentColor"
-              strokeWidth={3}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className={reducedMotion ? "" : "animate-checkmark-stroke"}
-            />
-          </svg>
-        )}
-        {showCheckbox && isMultiSelected && task.status !== "completed" && (
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" className="text-surface">
-            <path
-              d="M5 13l4 4L19 7"
-              stroke="currentColor"
-              strokeWidth={3}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className={reducedMotion ? "" : "animate-checkmark-stroke"}
-            />
-          </svg>
-        )}
-        <CompletionBurst active={showBurst} />
-      </button>
+          className={`${checkboxClassName} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:cursor-wait disabled:opacity-60`}
+        >
+          {task.status === "completed" && (
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" className="text-surface">
+              <path
+                d="M5 13l4 4L19 7"
+                stroke="currentColor"
+                strokeWidth={3}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={reducedMotion ? "" : "animate-checkmark-stroke"}
+              />
+            </svg>
+          )}
+          {showCheckbox && isMultiSelected && task.status !== "completed" && (
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" className="text-surface">
+              <path
+                d="M5 13l4 4L19 7"
+                stroke="currentColor"
+                strokeWidth={3}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={reducedMotion ? "" : "animate-checkmark-stroke"}
+              />
+            </svg>
+          )}
+          <CompletionBurst active={showBurst} />
+        </button>
+        <TaskMutationFeedback
+          id={`task-completion-error-${task.id}`}
+          message={completionError}
+          className="absolute left-0 top-full z-20 mt-1 min-w-48 rounded-md border border-error/30 bg-surface p-2 text-xs text-error shadow-lg"
+        />
+      </div>
       {priority && <span className="sr-only">{priority.label}</span>}
 
       {/* Dedicated open-details target; all other task controls are siblings. */}

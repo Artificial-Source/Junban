@@ -21,12 +21,31 @@ export function TaskDetailDescription({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const pendingRef = useRef(false);
+  const scopedTaskIdRef = useRef(taskId);
+  const committedDescriptionRef = useRef(description ?? "");
 
-  // Reset when task changes
+  // A task identity change owns a new editor workflow. Same-task refreshes only
+  // synchronize the committed field while this editor is clean and idle.
   useEffect(() => {
-    setLocalDescription(description ?? "");
-    setEditing(false);
-  }, [taskId, description]);
+    const nextDescription = description ?? "";
+    if (scopedTaskIdRef.current !== taskId) {
+      scopedTaskIdRef.current = taskId;
+      committedDescriptionRef.current = nextDescription;
+      pendingRef.current = false;
+      setLocalDescription(nextDescription);
+      setEditing(false);
+      setPending(false);
+      setError(null);
+      return;
+    }
+
+    if (!pendingRef.current) {
+      const previousCommitted = committedDescriptionRef.current;
+      committedDescriptionRef.current = nextDescription;
+      setLocalDescription((current) => (current === previousCommitted ? nextDescription : current));
+    }
+  }, [taskId, description, pending]);
 
   const handleBlur = async () => {
     const newDesc = localDescription || null;
@@ -34,21 +53,28 @@ export function TaskDetailDescription({
       setEditing(false);
       return;
     }
-    if (pending) return;
+    if (pendingRef.current) return;
+    const requestTaskId = taskId;
+    pendingRef.current = true;
     setPending(true);
     setError(null);
     try {
       const outcome = await onDescriptionChange(newDesc);
+      if (scopedTaskIdRef.current !== requestTaskId) return;
       if (isTaskMutationApplied(outcome)) setEditing(false);
       else {
         setError(outcome.message);
         requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
       }
     } catch (caught) {
+      if (scopedTaskIdRef.current !== requestTaskId) return;
       setError(taskMutationThrownMessage(caught, "The description could not be saved."));
       requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
     } finally {
-      setPending(false);
+      if (scopedTaskIdRef.current === requestTaskId) {
+        pendingRef.current = false;
+        setPending(false);
+      }
     }
   };
 
@@ -69,7 +95,7 @@ export function TaskDetailDescription({
             aria-describedby={error ? `description-error-${taskId}` : undefined}
             autoFocus
             placeholder="Add a description..."
-            className="block min-h-[56px] w-full resize-none border-none bg-transparent p-0 text-sm leading-6 text-on-surface placeholder-on-surface-muted/50 focus:outline-none focus:ring-0"
+            className="block min-h-[56px] w-full resize-none border-none bg-transparent p-0 text-sm leading-6 text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-0"
           />
         </div>
       ) : localDescription ? (
@@ -91,7 +117,7 @@ export function TaskDetailDescription({
               startEditing();
             }
           }}
-          className={`${shellClass} w-full cursor-text text-left text-sm leading-6 text-on-surface-muted/50 outline-none`}
+          className={`${shellClass} w-full cursor-text text-left text-sm leading-6 text-on-surface-muted outline-none`}
         >
           <span>Add a description...</span>
         </div>

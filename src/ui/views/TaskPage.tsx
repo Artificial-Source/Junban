@@ -60,16 +60,39 @@ export function TaskPage({
   const pendingRef = useRef(false);
   const titleRef = useRef<HTMLInputElement>(null);
   const descriptionRef = useRef<HTMLTextAreaElement>(null);
+  const scopedTaskIdRef = useRef(task.id);
+  const committedTitleRef = useRef(task.title);
+  const committedDescriptionRef = useRef(task.description ?? "");
 
+  // A route task identity owns the workflow. Same-task metadata refreshes keep
+  // dirty editors and local failures, while clean committed fields still sync.
   useEffect(() => {
-    setTitle(task.title);
-    setDescription(task.description ?? "");
-    setEditingDescription(false);
-    setEditingSubtaskId(null);
-    setEditingSubtaskTitle("");
-    setFocusedSubtaskIdx(-1);
-    setEditError(null);
-  }, [task]);
+    const nextDescription = task.description ?? "";
+    if (scopedTaskIdRef.current !== task.id) {
+      scopedTaskIdRef.current = task.id;
+      committedTitleRef.current = task.title;
+      committedDescriptionRef.current = nextDescription;
+      pendingRef.current = false;
+      setTitle(task.title);
+      setDescription(nextDescription);
+      setEditingDescription(false);
+      setEditingSubtaskId(null);
+      setEditingSubtaskTitle("");
+      setFocusedSubtaskIdx(-1);
+      setEditPending(false);
+      setEditError(null);
+      return;
+    }
+
+    if (!pendingRef.current) {
+      const previousTitle = committedTitleRef.current;
+      const previousDescription = committedDescriptionRef.current;
+      committedTitleRef.current = task.title;
+      committedDescriptionRef.current = nextDescription;
+      setTitle((current) => (current === previousTitle ? task.title : current));
+      setDescription((current) => (current === previousDescription ? nextDescription : current));
+    }
+  }, [task.id, task.title, task.description, editPending]);
 
   const updateDraft = async (
     changes: UpdateTaskInput,
@@ -77,23 +100,28 @@ export function TaskPage({
     focusTarget: React.RefObject<HTMLElement | null>,
   ) => {
     if (pendingRef.current) return null;
+    const requestTaskId = task.id;
     pendingRef.current = true;
     setEditPending(true);
     setEditError(null);
     try {
       const outcome = await onUpdate(task.id, changes);
+      if (scopedTaskIdRef.current !== requestTaskId) return null;
       if (!isTaskMutationApplied(outcome)) {
         setEditError(outcome.message);
         requestAnimationFrame(() => focusTarget.current?.focus({ preventScroll: true }));
       }
       return outcome;
     } catch (caught) {
+      if (scopedTaskIdRef.current !== requestTaskId) return null;
       setEditError(taskMutationThrownMessage(caught, failureMessage));
       requestAnimationFrame(() => focusTarget.current?.focus({ preventScroll: true }));
       return taskMutationErrorOutcome<Task>("tasks.update", caught);
     } finally {
-      pendingRef.current = false;
-      setEditPending(false);
+      if (scopedTaskIdRef.current === requestTaskId) {
+        pendingRef.current = false;
+        setEditPending(false);
+      }
     }
   };
 
@@ -136,22 +164,28 @@ export function TaskPage({
       return durablyAcknowledgedTaskMutation("tasks.update", original);
     }
 
+    const requestTaskId = task.id;
     pendingRef.current = true;
     setEditPending(true);
     setEditError(null);
     try {
       const outcome = await onUpdate(editingSubtaskId, { title: trimmed });
+      if (scopedTaskIdRef.current !== requestTaskId) return outcome;
       if (isTaskMutationApplied(outcome)) {
         setEditingSubtaskId(null);
         setEditingSubtaskTitle("");
       } else setEditError(outcome.message);
       return outcome;
     } catch (caught) {
-      setEditError(taskMutationThrownMessage(caught, "The sub-task title could not be saved."));
+      if (scopedTaskIdRef.current === requestTaskId) {
+        setEditError(taskMutationThrownMessage(caught, "The sub-task title could not be saved."));
+      }
       return taskMutationErrorOutcome<Task>("tasks.update", caught);
     } finally {
-      pendingRef.current = false;
-      setEditPending(false);
+      if (scopedTaskIdRef.current === requestTaskId) {
+        pendingRef.current = false;
+        setEditPending(false);
+      }
     }
   }, [editingSubtaskId, editingSubtaskTitle, allTasks, onUpdate, task]);
 
@@ -260,6 +294,7 @@ export function TaskPage({
 
         {/* Right column — metadata sidebar */}
         <TaskMetadataSidebar
+          key={task.id}
           task={task}
           onUpdate={onUpdate}
           onDelete={onDelete}

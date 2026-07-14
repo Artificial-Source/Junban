@@ -8,7 +8,7 @@ vi.mock("lucide-react", () => ({
 
 vi.mock("@dnd-kit/core", () => ({
   DndContext: (props: any) => (
-    <div>
+    <div data-instructions={props.accessibility?.screenReaderInstructions?.draggable}>
       <button
         data-testid="simulate-reorder"
         onClick={() => props.onDragEnd?.({ active: { id: "c1" }, over: { id: "c2" } })}
@@ -17,6 +17,7 @@ vi.mock("@dnd-kit/core", () => ({
     </div>
   ),
   closestCenter: vi.fn(),
+  KeyboardSensor: vi.fn(),
   PointerSensor: vi.fn(),
   useSensor: () => ({}),
   useSensors: () => [],
@@ -24,6 +25,7 @@ vi.mock("@dnd-kit/core", () => ({
 
 vi.mock("@dnd-kit/sortable", () => ({
   SortableContext: (props: any) => <div>{props.children}</div>,
+  sortableKeyboardCoordinates: vi.fn(),
   verticalListSortingStrategy: {},
 }));
 
@@ -95,6 +97,13 @@ describe("SubtaskSection", () => {
     expect(screen.getByText("Child 2")).toBeTruthy();
   });
 
+  it("provides keyboard drag instructions for named child activators", () => {
+    const { container } = render(<SubtaskSection {...defaultProps} />);
+    expect(
+      container.querySelector("[data-instructions]")?.getAttribute("data-instructions"),
+    ).toMatch(/press Space.*arrow keys/i);
+  });
+
   it("shows completion progress count", () => {
     render(<SubtaskSection {...defaultProps} />);
     // 1 completed out of 2
@@ -128,7 +137,7 @@ describe("SubtaskSection", () => {
       message: "Sub-task rejected",
       retryable: true,
     });
-    render(<SubtaskSection {...defaultProps} onAddSubtask={onAddSubtask} />);
+    const { rerender } = render(<SubtaskSection {...defaultProps} onAddSubtask={onAddSubtask} />);
     fireEvent.click(screen.getByTitle("Add sub-task"));
     const input = screen.getByPlaceholderText("Add a sub-task...");
     fireEvent.change(input, { target: { value: "Keep this draft" } });
@@ -138,6 +147,30 @@ describe("SubtaskSection", () => {
     expect(input).toHaveValue("Keep this draft");
     expect(screen.getByText("Child 1")).toBeInTheDocument();
     await waitFor(() => expect(input).toHaveFocus());
+
+    const refreshedParent = makeTask({ id: "parent", priority: 1 });
+    rerender(
+      <SubtaskSection
+        {...defaultProps}
+        task={refreshedParent}
+        allTasks={[refreshedParent, child1, child2]}
+        onAddSubtask={onAddSubtask}
+      />,
+    );
+    expect(screen.getByPlaceholderText("Add a sub-task...")).toHaveValue("Keep this draft");
+    expect(screen.getByRole("alert")).toHaveTextContent("Sub-task rejected");
+
+    const nextParent = makeTask({ id: "next-parent" });
+    rerender(
+      <SubtaskSection
+        {...defaultProps}
+        task={nextParent}
+        allTasks={[nextParent]}
+        onAddSubtask={onAddSubtask}
+      />,
+    );
+    expect(screen.queryByPlaceholderText("Add a sub-task...")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("restores authoritative child order and reports a rejected reorder", async () => {

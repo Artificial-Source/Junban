@@ -311,6 +311,12 @@ export function TaskListEnhanced(props: TaskListProps) {
             <DndContext
               sensors={reorderPending ? [] : sensors}
               collisionDetection={closestCenter}
+              accessibility={{
+                screenReaderInstructions: {
+                  draggable:
+                    "To reorder a task, press Space on its Reorder task button. Use the arrow keys to move it, then press Space to drop or Escape to cancel.",
+                },
+              }}
               onDragStart={handleDragStart}
               onDragEnd={(event) => void handleDragEnd(event)}
               onDragCancel={handleDragCancel}

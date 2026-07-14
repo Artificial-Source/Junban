@@ -20,14 +20,13 @@ test.describe("Task Relations (V2-15)", () => {
     const searchInput = page.getByPlaceholder("Search tasks to link...");
     await searchInput.fill("Beta");
 
-    // Select Task Beta from search results (use exact: true to avoid matching the task row)
-    await page.getByRole("button", { name: "Task Beta", exact: true }).click();
+    // Select Task Beta from the named relation result.
+    const details = page.getByRole("dialog", { name: "Task details" });
+    await details.getByRole("button", { name: "Add blocks relation to Task Beta" }).click();
 
     // Assert "Blocks" section shows Task Beta
-    await expect(page.getByText("Blocks").first()).toBeVisible();
-    await expect(
-      page.locator("[class*='TaskDetailPanel'], [role='dialog']").getByText("Task Beta"),
-    ).toBeVisible();
+    await expect(details.getByText("Blocks")).toBeVisible();
+    await expect(details.getByRole("button", { name: "Task Beta", exact: true })).toBeVisible();
   });
 
   test("blocked task shows badge", async ({ page }) => {
@@ -53,16 +52,15 @@ test.describe("Task Relations (V2-15)", () => {
     // Assert relation is shown
     await expect(page.getByText("Blocks").first()).toBeVisible();
 
-    // Click remove button (X) on the relation
-    const relationRow = page
-      .locator("[class*='TaskDetailPanel'], [role='dialog']")
-      .getByText("Removed Relation")
-      .locator("..");
-    await relationRow.getByTitle("Remove relation").click();
+    // Click the task-named remove control.
+    const details = page.getByRole("dialog", { name: "Task details" });
+    await details
+      .getByRole("button", { name: "Remove blocks relation to Removed Relation" })
+      .click();
 
     // Assert relation is gone
     await expect(
-      page.locator("[class*='TaskDetailPanel'], [role='dialog']").getByText("Removed Relation"),
+      details.getByRole("button", { name: "Removed Relation", exact: true }),
     ).not.toBeVisible();
   });
 

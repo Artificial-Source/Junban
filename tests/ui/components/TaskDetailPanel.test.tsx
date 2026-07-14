@@ -61,6 +61,7 @@ vi.mock("../../../src/ui/components/ConfirmDialog.js", () => ({
 }));
 
 import { TaskDetailPanel } from "../../../src/ui/components/TaskDetailPanel.js";
+import * as taskApi from "../../../src/ui/api/tasks.js";
 import type { Task } from "../../../src/core/types.js";
 
 function deferred<T>() {
@@ -101,10 +102,23 @@ function makeTask(overrides: Partial<Task> = {}): Task {
 }
 
 describe("TaskDetailPanel", () => {
+  const appliedTask = (task = makeTask()) => ({
+    state: "durably-acknowledged" as const,
+    operation: "tasks.update" as const,
+    committed: true as const,
+    durablyAcknowledged: true as const,
+    value: task,
+  });
   const defaultProps = {
     task: makeTask(),
-    onUpdate: vi.fn(),
-    onDelete: vi.fn(),
+    onUpdate: vi.fn().mockResolvedValue(appliedTask()),
+    onDelete: vi.fn().mockResolvedValue({
+      state: "durably-acknowledged" as const,
+      operation: "tasks.delete" as const,
+      committed: true as const,
+      durablyAcknowledged: true as const,
+      value: undefined,
+    }),
     onClose: vi.fn(),
   };
 
@@ -342,6 +356,96 @@ describe("TaskDetailPanel", () => {
     expect(onAddComment).toHaveBeenCalledTimes(1);
     expect(onAddComment).toHaveBeenCalledWith("t1", "Only once");
     await act(async () => save.resolve());
+  });
+
+  it("retains a rejected title and unsent comment across a same-task priority refresh", async () => {
+    const onUpdate = vi.fn().mockResolvedValue({
+      state: "failed",
+      operation: "tasks.update",
+      committed: false,
+      message: "Title rejected",
+      retryable: true,
+    });
+    const { rerender } = render(
+      <TaskDetailPanel
+        {...defaultProps}
+        onUpdate={onUpdate}
+        comments={[]}
+        activity={[]}
+        onAddComment={vi.fn()}
+      />,
+    );
+
+    const title = screen.getByLabelText("Task title");
+    fireEvent.change(title, { target: { value: "Keep failed title" } });
+    fireEvent.blur(title);
+    const comment = screen.getByPlaceholderText("Add a comment...");
+    fireEvent.change(comment, { target: { value: "Keep unsent comment" } });
+    expect(await screen.findByText("Title rejected")).toBeInTheDocument();
+
+    rerender(
+      <TaskDetailPanel
+        {...defaultProps}
+        task={makeTask({ priority: 3 })}
+        onUpdate={onUpdate}
+        comments={[]}
+        activity={[]}
+        onAddComment={vi.fn()}
+      />,
+    );
+
+    expect(title).toHaveValue("Keep failed title");
+    expect(comment).toHaveValue("Keep unsent comment");
+    expect(screen.getByText("Title rejected")).toBeInTheDocument();
+  });
+
+  it("blocks close paths until a pending title save exposes its later failure", async () => {
+    const save = deferred<ReturnType<typeof appliedTask>>();
+    const onClose = vi.fn();
+    const onUpdate = vi.fn().mockReturnValue(save.promise);
+    render(<TaskDetailPanel {...defaultProps} onUpdate={onUpdate} onClose={onClose} />);
+
+    const title = screen.getByLabelText("Task title");
+    fireEvent.change(title, { target: { value: "Pending title" } });
+    fireEvent.blur(title);
+    fireEvent.click(screen.getByLabelText("Close task details"));
+    fireEvent.click(screen.getByRole("dialog", { name: "Task details" }));
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByText(/Save in progress/)).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Task details" })).toHaveAttribute(
+      "aria-busy",
+      "true",
+    );
+
+    await act(async () =>
+      save.resolve({
+        state: "failed",
+        operation: "tasks.update",
+        committed: false,
+        message: "Late title failure",
+        retryable: true,
+      } as never),
+    );
+
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByText("Late title failure")).toBeInTheDocument();
+    await waitFor(() => expect(title).toHaveFocus());
+  });
+
+  it("shows task-scoped relation load failure and retries without a false empty state", async () => {
+    vi.mocked(taskApi.getTaskRelations)
+      .mockClear()
+      .mockRejectedValueOnce(new Error("Relations offline"))
+      .mockResolvedValueOnce({ blocks: [], blockedBy: [] });
+    render(<TaskDetailPanel {...defaultProps} />);
+
+    expect(await screen.findByText("Relations could not be loaded.")).toBeInTheDocument();
+    expect(screen.queryByText("No relations.")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry relations" }));
+    expect(await screen.findByText("No relations.")).toBeInTheDocument();
+    expect(taskApi.getTaskRelations).toHaveBeenCalledTimes(2);
   });
 
   it("renders SubtaskSection and MetadataSidebar", () => {

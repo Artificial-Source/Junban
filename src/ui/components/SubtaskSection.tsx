@@ -3,12 +3,17 @@ import { Plus, ChevronDown } from "lucide-react";
 import {
   DndContext,
   closestCenter,
+  KeyboardSensor,
   PointerSensor,
   useSensor,
   useSensors,
   type DragEndEvent,
 } from "@dnd-kit/core";
-import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import {
+  SortableContext,
+  sortableKeyboardCoordinates,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
 import type { Task } from "../../core/types.js";
 import { SortableSubtaskBlock } from "./SubtaskBlock.js";
 import { isTaskMutationApplied, type TaskMutationOutcome } from "../task-mutations.js";
@@ -57,19 +62,26 @@ export function SubtaskSection({
   const [pending, setPending] = useState(false);
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [localChildOrder, setLocalChildOrder] = useState<string[] | null>(null);
+  const scopedTaskIdRef = useRef(task.id);
 
-  // Reset local state when task changes
+  // A different task owns a different sub-task workflow. Same-task refreshes
+  // leave add drafts, local errors, expansion, and optimistic order untouched.
   const [trackedTaskId, setTrackedTaskId] = useState(task.id);
   if (task.id !== trackedTaskId) {
+    scopedTaskIdRef.current = task.id;
+    pendingRef.current = false;
     setTrackedTaskId(task.id);
     setSubtasksExpanded(true);
     setAddingSubtask(false);
     setSubtaskTitle("");
+    setPending(false);
+    setMutationError(null);
     setLocalChildOrder(null);
   }
 
   const subtaskSensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
   const children = useMemo(
@@ -109,31 +121,39 @@ export function SubtaskSection({
       setLocalChildOrder(reordered);
       if (!onReorder) return;
 
+      const requestTaskId = task.id;
       pendingRef.current = true;
       setPending(true);
       setMutationError(null);
       try {
         const outcome = await onReorder(reordered);
+        if (scopedTaskIdRef.current !== requestTaskId) return;
         if (!isTaskMutationApplied(outcome)) {
           setLocalChildOrder(null);
           setMutationError(outcome.message);
         }
       } catch (caught) {
+        if (scopedTaskIdRef.current !== requestTaskId) return;
         setLocalChildOrder(null);
         setMutationError(
           taskMutationThrownMessage(caught, "The sub-task order could not be saved."),
         );
       } finally {
-        pendingRef.current = false;
-        setPending(false);
+        if (scopedTaskIdRef.current === requestTaskId) {
+          pendingRef.current = false;
+          setPending(false);
+        }
       }
     },
-    [children, localChildOrder, onReorder],
+    [children, localChildOrder, onReorder, task.id],
   );
 
   const handleSubtaskKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
-      if (orderedChildren.length === 0) return;
+      // Child buttons/inputs own their key events, especially the DnD activator's
+      // arrow keys. This legacy roving handler applies only when the section
+      // container itself is deliberately focused.
+      if (e.target !== e.currentTarget || orderedChildren.length === 0) return;
 
       if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -156,19 +176,24 @@ export function SubtaskSection({
   const handleAddSubtask = async () => {
     const trimmed = subtaskTitle.trim();
     if (!trimmed || !onAddSubtask || pendingRef.current) return;
+    const requestTaskId = task.id;
     pendingRef.current = true;
     setPending(true);
     setMutationError(null);
     try {
       const outcome = await onAddSubtask(task.id, trimmed);
+      if (scopedTaskIdRef.current !== requestTaskId) return;
       if (isTaskMutationApplied(outcome)) setSubtaskTitle("");
       else setMutationError(outcome.message);
     } catch (caught) {
+      if (scopedTaskIdRef.current !== requestTaskId) return;
       setMutationError(taskMutationThrownMessage(caught, "The sub-task could not be added."));
     } finally {
-      pendingRef.current = false;
-      setPending(false);
-      requestAnimationFrame(() => subtaskInputRef.current?.focus({ preventScroll: true }));
+      if (scopedTaskIdRef.current === requestTaskId) {
+        pendingRef.current = false;
+        setPending(false);
+        requestAnimationFrame(() => subtaskInputRef.current?.focus({ preventScroll: true }));
+      }
     }
   };
 
@@ -192,7 +217,7 @@ export function SubtaskSection({
           />
           Sub-tasks
           {orderedChildren.length > 0 && (
-            <span className="text-on-surface-muted/70 normal-case tracking-normal">
+            <span className="text-on-surface-muted normal-case tracking-normal">
               {completedCount}/{orderedChildren.length}
             </span>
           )}
@@ -229,8 +254,14 @@ export function SubtaskSection({
       >
         <div className="overflow-hidden" onKeyDown={handleSubtaskKeyDown} tabIndex={-1}>
           <DndContext
-            sensors={subtaskSensors}
+            sensors={pending ? [] : subtaskSensors}
             collisionDetection={closestCenter}
+            accessibility={{
+              screenReaderInstructions: {
+                draggable:
+                  "To reorder a sub-task, press Space on its reorder button. Use the arrow keys to move it, then press Space to drop or Escape to cancel.",
+              },
+            }}
             onDragEnd={(event) => void handleSubtaskDragEnd(event)}
           >
             <SortableContext
@@ -283,7 +314,7 @@ export function SubtaskSection({
                   aria-describedby={mutationError ? `subtask-error-${task.id}` : undefined}
                   placeholder="Add a sub-task..."
                   autoFocus
-                  className="flex-1 text-sm bg-transparent border-none outline-none text-on-surface placeholder-on-surface-muted/50"
+                  className="flex-1 text-sm bg-transparent border-none outline-none text-on-surface placeholder-on-surface-muted"
                 />
               </div>
             ) : !subtasksExpanded ? null : (

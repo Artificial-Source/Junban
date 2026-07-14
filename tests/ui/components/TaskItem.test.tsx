@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 vi.mock("lucide-react", () => ({
   Calendar: (props: any) => <svg data-testid="calendar-icon" {...props} />,
@@ -39,6 +39,24 @@ vi.mock("../../../src/utils/color.js", () => ({
 import { TaskItem } from "../../../src/ui/components/TaskItem.js";
 import type { Task } from "../../../src/core/types.js";
 
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((resolvePromise) => {
+    resolve = resolvePromise;
+  });
+  return { promise, resolve };
+}
+
+function applied(task: Task = makeTask()) {
+  return {
+    state: "durably-acknowledged" as const,
+    operation: "tasks.complete" as const,
+    committed: true as const,
+    durablyAcknowledged: true as const,
+    value: task,
+  };
+}
+
 function makeTask(overrides: Partial<Task> = {}): Task {
   return {
     id: "t1",
@@ -64,7 +82,7 @@ function makeTask(overrides: Partial<Task> = {}): Task {
 describe("TaskItem", () => {
   const defaultProps = {
     task: makeTask(),
-    onToggle: vi.fn(),
+    onToggle: vi.fn().mockResolvedValue(applied()),
     onSelect: vi.fn(),
     isSelected: false,
   };
@@ -75,12 +93,68 @@ describe("TaskItem", () => {
   });
 
   it("calls onToggle when checkbox button is clicked", () => {
-    const onToggle = vi.fn();
+    const onToggle = vi.fn().mockResolvedValue(applied());
     render(<TaskItem {...defaultProps} onToggle={onToggle} />);
 
     const btn = screen.getByLabelText("Complete task: My Task");
     fireEvent.click(btn);
     expect(onToggle).toHaveBeenCalledWith("t1");
+  });
+
+  it("awaits completion, blocks repeat activation, and re-enables after it settles", async () => {
+    const save = deferred<ReturnType<typeof applied>>();
+    const onToggle = vi.fn().mockReturnValue(save.promise);
+    render(<TaskItem {...defaultProps} onToggle={onToggle} />);
+    const complete = screen.getByLabelText("Complete task: My Task");
+
+    fireEvent.click(complete);
+    fireEvent.click(complete);
+
+    expect(onToggle).toHaveBeenCalledTimes(1);
+    expect(complete).toBeDisabled();
+    expect(complete).toHaveAttribute("aria-busy", "true");
+
+    await act(async () => save.resolve(applied()));
+    expect(complete).not.toBeDisabled();
+    expect(complete).not.toHaveAttribute("aria-busy");
+  });
+
+  it("keeps a rejected completion local, visible, retryable, and focused", async () => {
+    const onToggle = vi.fn().mockResolvedValue({
+      state: "failed",
+      operation: "tasks.complete",
+      committed: false,
+      message: "Completion rejected",
+      retryable: true,
+    });
+    render(<TaskItem {...defaultProps} onToggle={onToggle} />);
+    const complete = screen.getByLabelText("Complete task: My Task");
+
+    fireEvent.click(complete);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Completion rejected");
+    await waitFor(() => expect(complete).toHaveFocus());
+    expect(complete).not.toBeDisabled();
+    fireEvent.click(complete);
+    expect(onToggle).toHaveBeenCalledTimes(2);
+  });
+
+  it("treats persistence-pending completion as applied without retrying", async () => {
+    const onToggle = vi.fn().mockResolvedValue({
+      state: "committed-persistence-pending",
+      operation: "tasks.complete",
+      committed: true,
+      durablyAcknowledged: false,
+      message: "Persistence recovery is continuing",
+      retryable: true,
+    });
+    render(<TaskItem {...defaultProps} onToggle={onToggle} />);
+
+    fireEvent.click(screen.getByLabelText("Complete task: My Task"));
+    await act(async () => undefined);
+
+    expect(onToggle).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("calls onSelect when task row is clicked", () => {

@@ -42,6 +42,14 @@ vi.mock("../../../src/ui/components/ConfirmDialog.js", () => ({
 import { TaskPage } from "../../../src/ui/views/TaskPage.js";
 import type { Task } from "../../../src/core/types.js";
 
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((resolvePromise) => {
+    resolve = resolvePromise;
+  });
+  return { promise, resolve };
+}
+
 function makeTask(overrides: Partial<Task> = {}): Task {
   return {
     id: "t1",
@@ -133,7 +141,7 @@ describe("TaskPage", () => {
       message: "Title rejected",
       retryable: true,
     });
-    render(<TaskPage {...defaultProps} onUpdate={onUpdate} />);
+    const { rerender } = render(<TaskPage {...defaultProps} onUpdate={onUpdate} />);
     const input = screen.getByDisplayValue("My Task");
     fireEvent.change(input, { target: { value: "Keep my edit" } });
     fireEvent.blur(input);
@@ -141,6 +149,48 @@ describe("TaskPage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Title rejected");
     expect(input).toHaveValue("Keep my edit");
     await waitFor(() => expect(input).toHaveFocus());
+
+    rerender(<TaskPage {...defaultProps} task={makeTask({ priority: 3 })} onUpdate={onUpdate} />);
+    expect(input).toHaveValue("Keep my edit");
+    expect(screen.getByRole("alert")).toHaveTextContent("Title rejected");
+  });
+
+  it("synchronizes another clean field after a same-task editor finishes pending", async () => {
+    const save = deferred<{
+      state: "failed";
+      operation: "tasks.update";
+      committed: false;
+      message: string;
+      retryable: true;
+    }>();
+    const onUpdate = vi.fn().mockReturnValue(save.promise);
+    const { rerender } = render(<TaskPage {...defaultProps} onUpdate={onUpdate} />);
+    const title = screen.getByDisplayValue("My Task");
+
+    fireEvent.click(screen.getByTestId("markdown-preview"));
+    const description = screen.getByDisplayValue("A description");
+    fireEvent.change(description, { target: { value: "Pending description draft" } });
+    fireEvent.blur(description);
+
+    rerender(
+      <TaskPage
+        {...defaultProps}
+        task={makeTask({ title: "Server-refreshed title" })}
+        onUpdate={onUpdate}
+      />,
+    );
+    expect(title).toHaveValue("My Task");
+
+    save.resolve({
+      state: "failed",
+      operation: "tasks.update",
+      committed: false,
+      message: "Description rejected",
+      retryable: true,
+    });
+
+    await waitFor(() => expect(title).toHaveValue("Server-refreshed title"));
+    expect(description).toHaveValue("Pending description draft");
   });
 
   it("does not call onUpdate when title is unchanged", () => {

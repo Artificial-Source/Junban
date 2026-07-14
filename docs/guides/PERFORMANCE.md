@@ -125,6 +125,27 @@ Linux x64 / Node v22.22.2 evidence from 2026-07-14:
 
 At 15,000 tasks plus the two fixed reminder files and reserved receipt authority, median task latency is 624.0 ms (376.0 ms below budget) and median renewal latency is 634.8 ms (365.2 ms below budget). Each renewal journals only the 187-byte lease and leaves the 807,149-byte history unchanged. The 1,000 ms limit is intentional CI/cross-machine headroom, not a target to consume. Keep parse-count, payload, and latency-growth checks: bounded journal state alone does not prevent a full-vault reparse or history-rewrite regression.
 
+### 15k hierarchy completion/undo
+
+Run the application-level completion boundary after changing task completion traversal, recurrence creation, exact undo receipts, reminder reconciliation, or durable mutation replay:
+
+```bash
+pnpm measure:task-completion-undo
+```
+
+The disposable benchmark creates separate realistic 15,000-task wide and deep inbox hierarchies in Markdown and SQLite. It completes one root through `ApplicationOperations` with a durable identity, validates deterministic child-before-parent deltas, recreates the application operation runtime, and replays the exact lost completion response without domain dispatch. It then applies the full keyed completion undo, verifies all 15,000 task bodies and states, and replays that durable undo without redispatch. The counted-work model charges full population cost to task scans and any backend child lookup, failing below 100 million units so recursive or per-node full-scan traversal cannot hide behind generous wall-clock budgets. Completion and undo each have a 1,200-second filesystem safety budget (more than 2× the slowest measured path); either durable replay must finish within 60 seconds. `JUNBAN_BENCH_BACKENDS=markdown` or `sqlite` selects one backend.
+
+Linux x64 / Node v22.22.2 evidence from 2026-07-14 (this is the authoritative current application-level durable completion table):
+
+| Backend  | Shape | Counted work | Completion | Completion replay |    Undo | Undo replay | Completion receipt / durable undo result | Largest journal entries / payload |
+| :------- | :---- | -----------: | ---------: | ----------------: | ------: | ----------: | ---------------------------------------: | --------------------------------: |
+| Markdown | Wide  |      240,000 |    308.2 s |             0.7 s | 518.8 s |       0.8 s |                  3,285,688 / 8,224,584 B |              45,001 / 8,187,953 B |
+| Markdown | Deep  |      240,000 |    333.1 s |             0.7 s | 286.7 s |       0.9 s |                  3,285,688 / 8,224,584 B |              45,001 / 8,187,953 B |
+| SQLite   | Wide  |      240,000 |      3.0 s |            0.01 s |   8.8 s |       0.1 s |                  3,285,688 / 8,224,584 B |                               n/a |
+| SQLite   | Deep  |      240,000 |      3.2 s |            0.01 s |   8.1 s |       0.1 s |                  3,285,688 / 8,224,584 B |                               n/a |
+
+Every row used zero per-node `listTasksByParent` calls, exactly one reminder reconciliation for completion and one for undo, no stack overflow, a finalized durable result below 32 MiB, and exact replay after runtime recreation with zero task writes. Markdown's journal cost reflects updating all 15,000 task files and retaining rollback bytes; this benchmark is an atomicity/scale boundary, not an interactive-latency target.
+
 ### 15k hierarchy delete/undo
 
 Run the destructive scale boundary after changing task hierarchy traversal, delete/restore receipts, SQLite hierarchy deletion, Markdown task metadata indexes, batching, or recovery:

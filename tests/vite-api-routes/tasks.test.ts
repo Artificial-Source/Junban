@@ -4,6 +4,21 @@ import { registerTaskRoutes } from "../../vite-api-routes/tasks.js";
 import { generateOperationIdentity } from "../../src/utils/ids.js";
 import { createReceiptStorage } from "../helpers/receipt-storage.js";
 
+function oversizedCompletionUndoTasks() {
+  const description = "d".repeat(10_000);
+  return Array.from({ length: 4_000 }, (_, index) => ({
+    id: index === 0 ? "oversized-root" : `oversized-child-${index}`,
+    title: `Task ${index}`,
+    description,
+    status: "pending",
+    completedAt: null,
+    updatedAt: "2026-07-14T12:00:00.000Z",
+    parentId: index === 0 ? null : "oversized-root",
+    recurrence: null,
+    tags: [],
+  }));
+}
+
 type Handler = (
   req: Record<string, unknown>,
   res: Record<string, unknown>,
@@ -127,6 +142,37 @@ describe("vite task routes", () => {
     await request("POST", "/api/tasks", { title: "One" });
 
     expect(services.taskService.create).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects completion precommit when its exact keyed undo cannot fit", async () => {
+    const tasks = oversizedCompletionUndoTasks();
+    const services = {
+      taskService: {
+        list: vi.fn().mockResolvedValue(tasks),
+        complete: vi.fn(),
+      },
+      storage: createReceiptStorage(),
+    };
+    const request = createHarness(services);
+
+    const response = await request(
+      "POST",
+      "/api/tasks/oversized-root/complete",
+      undefined,
+      false,
+      generateOperationIdentity(),
+    );
+
+    expect(response).toMatchObject({
+      status: 503,
+      json: {
+        code: "IDEMPOTENCY_CAPACITY_EXCEEDED",
+        committed: false,
+        retryable: false,
+      },
+    });
+    expect(services.taskService.complete).not.toHaveBeenCalled();
+    expect(services.storage.listOperationReceipts()).toEqual([]);
   });
 
   it("routes /api/tasks query strings to the list handler", async () => {

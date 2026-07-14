@@ -963,6 +963,10 @@ test.describe("critical workflow accessibility", () => {
       knownFindings: [],
     });
     await main.getByRole("button", { name: "Cancel" }).first().click();
+    await expect(main.getByRole("button", { name: "Add filter" })).toBeFocused();
+    await main.getByRole("button", { name: "Add filter" }).click();
+    await main.getByRole("textbox", { name: "Filter name" }).press("Escape");
+    await expect(main.getByRole("button", { name: "Add filter" })).toBeFocused();
     await main.getByRole("button", { name: "Cancel" }).click();
 
     await deleteFilter.focus();

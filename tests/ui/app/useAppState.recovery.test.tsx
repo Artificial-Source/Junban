@@ -79,7 +79,11 @@ vi.mock("../../../src/ui/api/settings.js", () => ({
 vi.mock("../../../src/utils/tauri.js", () => ({ isTauri: () => false }));
 
 import { useAppState } from "../../../src/ui/app/useAppState.js";
-import { coordinateSavedFiltersWrite } from "../../../src/ui/saved-filters.js";
+import {
+  adoptSavedFiltersSnapshot,
+  coordinateSavedFiltersMutation,
+  resetSavedFiltersCoordinatorForTests,
+} from "../../../src/ui/saved-filters.js";
 
 function deferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -117,6 +121,7 @@ function RecoveryHarness() {
 
 describe("useAppState auxiliary read recovery", () => {
   beforeEach(() => {
+    resetSavedFiltersCoordinatorForTests();
     vi.clearAllMocks();
     vi.useFakeTimers({ shouldAdvanceTime: true });
     appStateMocks.listProjects.mockResolvedValue([]);
@@ -191,12 +196,16 @@ describe("useAppState auxiliary read recovery", () => {
           resolveInitialRead = resolve;
         }),
     );
+    adoptSavedFiltersSnapshot([], 0);
     render(<RecoveryHarness />);
     await act(async () => vi.advanceTimersByTimeAsync(250));
 
     await act(async () => {
-      await coordinateSavedFiltersWrite(
-        [{ id: "committed", name: "Committed filter", query: "p1" }],
+      await coordinateSavedFiltersMutation(
+        {
+          kind: "add",
+          filter: { id: "committed", name: "Committed filter", query: "p1" },
+        },
         async () => {
           throw Object.assign(new Error("save pending"), {
             code: "POST_COMMIT_DURABILITY_FAILED",
@@ -226,23 +235,30 @@ describe("useAppState auxiliary read recovery", () => {
 
     const older = deferred<void>();
     const newer = deferred<void>();
-    const olderWrite = coordinateSavedFiltersWrite(
-      [{ id: "older", name: "Older write", query: "p2" }],
+    const olderWrite = coordinateSavedFiltersMutation(
+      {
+        kind: "add",
+        filter: { id: "older", name: "Older write", query: "p2" },
+      },
       () => older.promise,
     );
-    const newerWrite = coordinateSavedFiltersWrite(
-      [{ id: "newer", name: "Newer write", query: "p3" }],
+    const newerWrite = coordinateSavedFiltersMutation(
+      {
+        kind: "add",
+        filter: { id: "newer", name: "Newer write", query: "p3" },
+      },
       () => newer.promise,
     );
 
+    await act(async () => older.resolve());
+    await expect(olderWrite).resolves.toMatchObject({ state: "persisted", published: true });
+    expect(screen.getByTestId("filters")).toHaveTextContent("Known filter,Older write");
+
     await act(async () => newer.reject(new Error("newest failed")));
     await expect(newerWrite).resolves.toMatchObject({ state: "failed" });
-    await act(async () => older.resolve());
-    await expect(olderWrite).resolves.toMatchObject({ state: "persisted", published: false });
 
     expect(screen.getByTestId("filters-status")).toHaveTextContent("ready");
-    expect(screen.getByTestId("filters")).toHaveTextContent("Known filter");
-    expect(screen.getByTestId("filters")).not.toHaveTextContent("Older write");
+    expect(screen.getByTestId("filters")).toHaveTextContent("Known filter,Older write");
     expect(screen.getByTestId("filters")).not.toHaveTextContent("Newer write");
   });
 

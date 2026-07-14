@@ -27,11 +27,12 @@ import type {
 } from "../../core/types.js";
 import type { View } from "../hooks/useRouting.js";
 import {
+  adoptSavedFiltersSnapshot,
+  getSavedFiltersCoordinatorState,
   getSavedFiltersWriteGeneration,
   parseSavedFilters,
   SAVED_FILTERS_CHANGED_EVENT,
   SAVED_FILTERS_KEY,
-  SAVED_FILTERS_WRITE_STATE_EVENT,
   type SavedFilter,
 } from "../saved-filters.js";
 
@@ -104,15 +105,16 @@ export function useAppState(routing: {
   }>({ status: "loading", error: null });
   const [onboardingMarkerRetryPending, setOnboardingMarkerRetryPending] = useState(false);
   const onboardingMarkerRequestSequence = useRef(0);
-  const [savedFilters, setSavedFilters] = useState<SavedFilter[]>([]);
-  const [savedFiltersLoadState, setSavedFiltersLoadState] = useState<DataLoadState>({
-    status: "loading",
-    hasData: false,
-    error: null,
+  const [savedFilters, setSavedFilters] = useState<SavedFilter[]>(
+    () => getSavedFiltersCoordinatorState().snapshot ?? [],
+  );
+  const [savedFiltersLoadState, setSavedFiltersLoadState] = useState<DataLoadState>(() => {
+    const hasData = getSavedFiltersCoordinatorState().snapshot !== null;
+    return { status: hasData ? "ready" : "loading", hasData, error: null };
   });
   const [savedFiltersRetryPending, setSavedFiltersRetryPending] = useState(false);
   const savedFiltersRequestSequence = useRef(0);
-  const savedFiltersHasDataRef = useRef(false);
+  const savedFiltersHasDataRef = useRef(getSavedFiltersCoordinatorState().snapshot !== null);
   const [sections, setSections] = useState<Section[]>([]);
   const [sectionLoadState, setSectionLoadState] = useState<ScopedDataLoadState>({
     status: "ready",
@@ -338,8 +340,14 @@ export function useAppState(routing: {
         writeGeneration !== getSavedFiltersWriteGeneration()
       )
         return false;
+
+      const adopted = adoptSavedFiltersSnapshot(parsed, writeGeneration);
+      const coordinatorSnapshot = getSavedFiltersCoordinatorState().snapshot;
+      if (!adopted && coordinatorSnapshot === null) return false;
+
+      const authoritative = coordinatorSnapshot ?? parsed;
       savedFiltersHasDataRef.current = true;
-      setSavedFilters(parsed);
+      setSavedFilters(authoritative);
       setSavedFiltersLoadState({ status: "ready", hasData: true, error: null });
       return true;
     } catch (error) {
@@ -370,39 +378,22 @@ export function useAppState(routing: {
     const handleSavedFiltersChanged = (
       event: WindowEventMap[typeof SAVED_FILTERS_CHANGED_EVENT],
     ) => {
-      // An applied generation is newer authority than any read already in flight.
+      // Queuing a mutation fences reads immediately. Applied, failed, and
+      // recovered transitions all carry the coordinator's latest authority.
       savedFiltersRequestSequence.current += 1;
-      savedFiltersHasDataRef.current = true;
-      setSavedFilters(event.detail.filters.map((filter) => ({ ...filter })));
-      setSavedFiltersLoadState({ status: "ready", hasData: true, error: null });
       setSavedFiltersRetryPending(false);
-    };
-    const handleSavedFiltersWriteState = (
-      event: WindowEventMap[typeof SAVED_FILTERS_WRITE_STATE_EVENT],
-    ) => {
-      // Write starts fence reads even when the mutation later fails. Otherwise
-      // an older read can publish between out-of-order app-wide writes.
-      savedFiltersRequestSequence.current += 1;
-      if (
-        event.detail.state !== "failed" ||
-        event.detail.generation !== getSavedFiltersWriteGeneration()
-      )
-        return;
 
-      setSavedFiltersRetryPending(false);
-      if (savedFiltersHasDataRef.current) {
+      if (event.detail.snapshot !== null) {
+        savedFiltersHasDataRef.current = true;
+        setSavedFilters(event.detail.snapshot.map((filter) => ({ ...filter })));
         setSavedFiltersLoadState({ status: "ready", hasData: true, error: null });
-      } else {
+      } else if (event.detail.transition === "failed") {
         void fetchSavedFilters();
       }
     };
 
     window.addEventListener(SAVED_FILTERS_CHANGED_EVENT, handleSavedFiltersChanged);
-    window.addEventListener(SAVED_FILTERS_WRITE_STATE_EVENT, handleSavedFiltersWriteState);
-    return () => {
-      window.removeEventListener(SAVED_FILTERS_CHANGED_EVENT, handleSavedFiltersChanged);
-      window.removeEventListener(SAVED_FILTERS_WRITE_STATE_EVENT, handleSavedFiltersWriteState);
-    };
+    return () => window.removeEventListener(SAVED_FILTERS_CHANGED_EVENT, handleSavedFiltersChanged);
   }, [fetchSavedFilters]);
 
   useEffect(() => {

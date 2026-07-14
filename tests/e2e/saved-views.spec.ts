@@ -26,8 +26,19 @@ test.describe("Saved views / filters", () => {
     // Save the filter (button text is "Add")
     await page.getByRole("button", { name: "Add", exact: true }).click();
 
-    // Assert it appears in the list
-    await expect(page.getByText("Urgent")).toBeVisible();
+    // The acknowledged filter appears in both management and navigation, is
+    // announced, and becomes the deterministic keyboard destination.
+    const main = page.locator("#main-content");
+    const destination = main.getByRole("button", { name: 'Open filter "Urgent" (p1)' });
+    await expect(destination).toBeVisible();
+    await expect(destination).toBeFocused();
+    await expect(main.getByRole("status")).toHaveText('Added filter "Urgent".');
+    await expect(
+      page
+        .locator("aside[aria-label='Main navigation']")
+        .first()
+        .getByRole("button", { name: "Urgent" }),
+    ).toBeVisible();
   });
 
   test("saved filter in sidebar", async ({ page }) => {

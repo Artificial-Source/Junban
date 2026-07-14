@@ -21,6 +21,9 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
   const generatedId = useId();
   const filtersRegionId = `${generatedId}-filters`;
   const labelsRegionId = `${generatedId}-labels`;
+  const filterNameInputId = `${generatedId}-filter-name`;
+  const filterQueryInputId = `${generatedId}-filter-query`;
+  const tagNameInputId = `${generatedId}-tag-name`;
   const [filtersExpanded, setFiltersExpanded] = useState(true);
   const [labelsExpanded, setLabelsExpanded] = useState(true);
   const [savedFilters, setSavedFilters] = useState<SavedFilter[]>([]);
@@ -258,22 +261,34 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
               {savedFilters.map((filter) => (
                 <div
                   key={filter.id}
-                  className="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-surface-secondary transition-colors group cursor-pointer"
-                  onClick={() => onNavigateToFilter(filter.query)}
+                  className="group flex items-center rounded-lg transition-colors hover:bg-surface-secondary focus-within:bg-surface-secondary"
                 >
-                  <Filter size={16} className="text-on-surface-muted flex-shrink-0" />
-                  <span className="flex-1 text-sm text-on-surface">{filter.name}</span>
-                  <span className="text-xs text-on-surface-muted">{filter.query}</span>
                   <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleDeleteFilter(filter.id);
-                    }}
+                    type="button"
+                    onClick={() => onNavigateToFilter(filter.query)}
+                    aria-label={`Open filter "${filter.name}" (${filter.query})`}
+                    className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                  >
+                    <Filter
+                      size={16}
+                      aria-hidden="true"
+                      className="text-on-surface-muted flex-shrink-0"
+                    />
+                    <span className="min-w-0 flex-1 truncate text-sm text-on-surface">
+                      {filter.name}
+                    </span>
+                    <span className="max-w-48 truncate text-xs text-on-surface-muted">
+                      {filter.query}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteFilter(filter.id)}
                     aria-label={`Delete filter "${filter.name}"`}
                     disabled={filterWritePending}
-                    className="opacity-0 group-hover:opacity-100 text-on-surface-muted hover:text-error transition-opacity disabled:cursor-not-allowed disabled:opacity-40"
+                    className="mr-2 flex h-7 w-7 flex-shrink-0 items-center justify-center rounded text-on-surface-muted opacity-0 transition-opacity hover:text-error group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    <X size={14} />
+                    <X size={14} aria-hidden="true" />
                   </button>
                 </div>
               ))}
@@ -282,7 +297,11 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
             {filterLoadState.hasData &&
               (showAddFilter ? (
                 <div className="mt-2 px-3 space-y-2">
+                  <label htmlFor={filterNameInputId} className="sr-only">
+                    Filter name
+                  </label>
                   <input
+                    id={filterNameInputId}
                     type="text"
                     value={newFilterName}
                     onChange={(e) => setNewFilterName(e.target.value)}
@@ -290,7 +309,11 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
                     className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-focus"
                     autoFocus
                   />
+                  <label htmlFor={filterQueryInputId} className="sr-only">
+                    Filter query
+                  </label>
                   <input
+                    id={filterQueryInputId}
                     type="text"
                     value={newFilterQuery}
                     onChange={(e) => setNewFilterQuery(e.target.value)}
@@ -380,10 +403,14 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
               {tags.map((tag) => {
                 const count = tagCounts.get(tag.name) ?? 0;
                 return (
-                  <div
+                  <button
                     key={tag.id}
-                    className="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-surface-secondary transition-colors cursor-pointer"
+                    type="button"
+                    className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left transition-colors hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                     onClick={() => onNavigateToFilter(`#${tag.name}`)}
+                    aria-label={`Open label "${tag.name}"${
+                      count > 0 ? ` (${count} pending ${count === 1 ? "task" : "tasks"})` : ""
+                    }`}
                   >
                     {tag.color ? (
                       <span
@@ -392,7 +419,11 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
                         style={{ backgroundColor: tag.color }}
                       />
                     ) : (
-                      <Tag size={16} className="text-on-surface-muted flex-shrink-0" />
+                      <Tag
+                        size={16}
+                        aria-hidden="true"
+                        className="text-on-surface-muted flex-shrink-0"
+                      />
                     )}
                     <span className="flex-1 text-sm text-on-surface">{tag.name}</span>
                     {count > 0 && (
@@ -400,14 +431,18 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
                         {count}
                       </span>
                     )}
-                  </div>
+                  </button>
                 );
               })}
             </div>
 
             {showAddTag ? (
               <div className="mt-2 px-3 flex items-center gap-2">
+                <label htmlFor={tagNameInputId} className="sr-only">
+                  Label name
+                </label>
                 <input
+                  id={tagNameInputId}
                   type="text"
                   value={newTagName}
                   onChange={(e) => setNewTagName(e.target.value)}

@@ -313,8 +313,8 @@ export function ViewRenderer({
         return wrapLazyView(
           <FiltersLabels
             tasks={tasks}
-            onNavigateToFilter={() => {
-              handleNavigate("inbox");
+            onNavigateToFilter={(query) => {
+              handleNavigate("filter", query);
             }}
           />,
         );

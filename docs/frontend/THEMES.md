@@ -172,6 +172,7 @@ Appearance exposes all 19 `DEFAULT_PROJECT_COLORS`; onboarding adds its own opti
 - **Forced Colors:**
   - semantic roles map to system colors
   - a global unlayered `:focus-visible` outline using `Highlight` overrides outline-removal utilities when forced colors suppress ring box shadows
+  - custom Settings segments/swatches propagate hidden radio focus to an outline on the visible label; Settings and plugin switches use `focus-within` outlines on the painted wrapper, so no indicator depends on the clipped 1px input or a box shadow
   - animated typing state falls back to a static `Highlight` fill with a `CanvasText` boundary
 - **Reduce Motion:**
   - `.reduce-motion` applies the app preference globally to elements and pseudo-elements

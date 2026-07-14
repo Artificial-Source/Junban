@@ -12,6 +12,61 @@ const PRIORITY_DECORATION_CLASSES: Record<number, string> = {
   4: "bg-priority-4",
 };
 
+const INTERACTIVE_OR_EDITABLE_SELECTOR = [
+  "button",
+  "a[href]",
+  "input",
+  "select",
+  "textarea",
+  "audio[controls]",
+  "video[controls]",
+  '[contenteditable]:not([contenteditable="false"])',
+  '[tabindex]:not([tabindex="-1"])',
+  '[role="button"]',
+  '[role="link"]',
+  '[role="checkbox"]',
+  '[role="radio"]',
+  '[role="switch"]',
+  '[role="textbox"]',
+  '[role="searchbox"]',
+  '[role="combobox"]',
+  '[role="gridcell"]',
+  '[role="listbox"]',
+  '[role="menu"]',
+  '[role="menubar"]',
+  '[role="radiogroup"]',
+  '[role="scrollbar"]',
+  '[role="slider"]',
+  '[role="spinbutton"]',
+  '[role="menuitem"]',
+  '[role="menuitemcheckbox"]',
+  '[role="menuitemradio"]',
+  '[role="option"]',
+  '[role="tab"]',
+  '[role="tree"]',
+  '[role="treegrid"]',
+  '[role="treeitem"]',
+].join(",");
+
+function shouldIgnoreDocumentShortcut(event: KeyboardEvent): boolean {
+  if (
+    event.defaultPrevented ||
+    event.repeat ||
+    event.isComposing ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.altKey ||
+    event.shiftKey
+  ) {
+    return true;
+  }
+
+  return (
+    event.target instanceof Element &&
+    event.target.closest(INTERACTIVE_OR_EDITABLE_SELECTOR) !== null
+  );
+}
+
 interface FocusModeProps {
   tasks: Task[];
   onComplete: (id: string) => Promise<TaskMutationOutcome<Task>>;
@@ -92,10 +147,9 @@ export function FocusMode({ tasks, onComplete, onClose, onPendingChange }: Focus
   // Keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Don't capture if user is typing in an input
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
-        return;
-      }
+      // Native/editable controls, including controls portaled into this focus trap,
+      // retain ownership of Space and every other focused key interaction.
+      if (shouldIgnoreDocumentShortcut(e)) return;
 
       switch (e.key) {
         case " ":

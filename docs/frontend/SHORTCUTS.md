@@ -114,6 +114,8 @@ Focus mode shortcuts (handled in `FocusMode.tsx`):
 | `P` | Previous task |
 | `Escape` | Exit focus mode |
 
+These document shortcuts run only from non-interactive Focus Mode content. Buttons, links, form fields, editable content, ARIA widgets, and focusable portaled Toast/lifecycle controls retain their native keys; modified, repeated, or composing events are ignored. Space on the non-interactive canvas still completes the current task.
+
 ---
 
 ## Customization Flow

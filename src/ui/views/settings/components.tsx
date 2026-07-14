@@ -48,7 +48,7 @@ export function SegmentedControl<T extends string>({
             />
             <label
               htmlFor={optionId}
-              className="block cursor-pointer rounded-md px-3 py-1.5 text-sm text-on-surface-secondary transition-colors hover:text-on-surface peer-checked:bg-surface peer-checked:text-on-surface peer-checked:shadow-sm peer-checked:ring-1 peer-checked:ring-accent-action peer-focus-visible:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-focus peer-focus-visible:ring-offset-1 peer-disabled:cursor-not-allowed peer-disabled:opacity-50"
+              className="block cursor-pointer rounded-md px-3 py-1.5 text-sm text-on-surface-secondary transition-colors hover:text-on-surface peer-checked:bg-surface peer-checked:text-on-surface peer-checked:shadow-sm peer-checked:ring-1 peer-checked:ring-accent-action peer-focus-visible:outline-2 peer-focus-visible:outline-solid peer-focus-visible:outline-offset-2 peer-focus-visible:outline-focus peer-focus-visible:ring-2 peer-focus-visible:ring-focus peer-focus-visible:ring-offset-1 peer-disabled:cursor-not-allowed peer-disabled:opacity-50"
             >
               {opt.label}
             </label>
@@ -94,7 +94,7 @@ export function ColorSwatchPicker({
               />
               <label
                 htmlFor={optionId}
-                className="relative flex h-7 w-7 cursor-pointer items-center justify-center rounded-full transition-transform hover:scale-110 peer-checked:ring-2 peer-checked:ring-on-surface peer-checked:ring-offset-2 peer-checked:ring-offset-surface peer-focus-visible:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-focus peer-focus-visible:ring-offset-2 peer-disabled:cursor-not-allowed peer-disabled:opacity-50"
+                className="relative flex h-7 w-7 cursor-pointer items-center justify-center rounded-full transition-transform hover:scale-110 peer-checked:ring-2 peer-checked:ring-on-surface peer-checked:ring-offset-2 peer-checked:ring-offset-surface peer-focus-visible:outline-2 peer-focus-visible:outline-solid peer-focus-visible:outline-offset-2 peer-focus-visible:outline-focus peer-focus-visible:ring-2 peer-focus-visible:ring-focus peer-focus-visible:ring-offset-2 peer-disabled:cursor-not-allowed peer-disabled:opacity-50"
               >
                 <span
                   aria-hidden="true"
@@ -215,7 +215,7 @@ export function Toggle({
   return (
     <label
       htmlFor={controlId}
-      className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors focus-within:outline-none focus-within:ring-2 focus-within:ring-focus focus-within:ring-offset-2 focus-within:ring-offset-surface ${
+      className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors focus-within:outline-2 focus-within:outline-solid focus-within:outline-offset-2 focus-within:outline-focus focus-within:ring-2 focus-within:ring-focus focus-within:ring-offset-2 focus-within:ring-offset-surface ${
         enabled ? "bg-accent-action" : "bg-surface-tertiary"
       } ${disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}
     >

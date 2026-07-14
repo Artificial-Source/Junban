@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { FocusMode } from "../../src/ui/components/FocusMode.js";
 import type { Task } from "../../src/core/types.js";
 import type { TaskMutationOutcome } from "../../src/ui/task-mutations.js";
@@ -80,6 +81,97 @@ describe("FocusMode", () => {
 
     fireEvent.keyDown(document, { key: " " });
     expect(onComplete).toHaveBeenCalledWith("t1");
+  });
+
+  it("leaves Space activation on Exit, Previous, and Skip to the native buttons", async () => {
+    const user = userEvent.setup();
+    const onComplete = vi.fn();
+    const onClose = vi.fn();
+    const tasks = [makeTask({ id: "t1", title: "First" }), makeTask({ id: "t2", title: "Second" })];
+    render(<FocusMode tasks={tasks} onComplete={onComplete} onClose={onClose} />);
+
+    const skip = screen.getByRole("button", { name: "Skip to next task" });
+    skip.focus();
+    await user.keyboard(" ");
+    expect(screen.getByText("Second")).toBeInTheDocument();
+
+    const previous = screen.getByRole("button", { name: "Previous task" });
+    previous.focus();
+    await user.keyboard(" ");
+    expect(screen.getByText("First")).toBeInTheDocument();
+
+    const exit = screen.getByRole("button", { name: "Exit focus mode" });
+    exit.focus();
+    await user.keyboard(" ");
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it("lets a portaled control own Space without completing the focused task", async () => {
+    const user = userEvent.setup();
+    const onComplete = vi.fn();
+    const onPortalAction = vi.fn();
+    render(<FocusMode tasks={[makeTask()]} onComplete={onComplete} onClose={vi.fn()} />);
+
+    const portalControl = document.createElement("button");
+    portalControl.type = "button";
+    portalControl.textContent = "Retry save";
+    portalControl.addEventListener("click", onPortalAction);
+    document.body.appendChild(portalControl);
+
+    portalControl.focus();
+    await user.keyboard(" ");
+
+    expect(onPortalAction).toHaveBeenCalledTimes(1);
+    expect(onComplete).not.toHaveBeenCalled();
+    portalControl.remove();
+  });
+
+  it("ignores Space from editable and ARIA control origins", () => {
+    const onComplete = vi.fn();
+    render(<FocusMode tasks={[makeTask()]} onComplete={onComplete} onClose={vi.fn()} />);
+
+    const origins = [
+      document.createElement("input"),
+      document.createElement("select"),
+      document.createElement("textarea"),
+      Object.assign(document.createElement("a"), { href: "#target" }),
+      document.createElement("div"),
+      document.createElement("div"),
+    ];
+    origins[4].setAttribute("contenteditable", "true");
+    origins[5].setAttribute("role", "switch");
+
+    for (const origin of origins) {
+      document.body.appendChild(origin);
+      fireEvent.keyDown(origin, { key: " " });
+      origin.remove();
+    }
+
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it("ignores modified, repeated, and composing Space but preserves the canvas shortcut", () => {
+    const onComplete = vi.fn();
+    render(<FocusMode tasks={[makeTask()]} onComplete={onComplete} onClose={vi.fn()} />);
+
+    for (const event of [
+      { ctrlKey: true },
+      { metaKey: true },
+      { altKey: true },
+      { shiftKey: true },
+      { repeat: true },
+      { isComposing: true },
+    ]) {
+      fireEvent.keyDown(document, { key: " ", ...event });
+    }
+    expect(onComplete).not.toHaveBeenCalled();
+
+    const canvas = document.createElement("canvas");
+    document.body.appendChild(canvas);
+    fireEvent.keyDown(canvas, { key: " " });
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    canvas.remove();
   });
 
   it("blocks navigation, close, and repeat completion while saving", async () => {

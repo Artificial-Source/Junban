@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 vi.mock("lucide-react", () => ({
   SlidersHorizontal: (props: any) => <svg data-testid="sliders-icon" {...props} />,
@@ -196,6 +197,51 @@ describe("FiltersLabels", () => {
 
     fireEvent.click(screen.getByText("work"));
     expect(onNavigateToFilter).toHaveBeenCalledWith("#work");
+  });
+
+  it("exposes separate keyboard-operable filter, delete, and label controls", async () => {
+    const user = userEvent.setup();
+    mockGetAppSetting.mockResolvedValue(
+      JSON.stringify([{ id: "filter-1", name: "High priority", query: "p1" }]),
+    );
+    mockListTags.mockResolvedValue([{ id: "tag-1", name: "work", color: "#ff0000" }]);
+
+    render(<FiltersLabels tasks={[]} onNavigateToFilter={onNavigateToFilter} />);
+
+    const openFilter = await screen.findByRole("button", {
+      name: 'Open filter "High priority" (p1)',
+    });
+    const deleteFilter = screen.getByRole("button", {
+      name: 'Delete filter "High priority"',
+    });
+    expect(openFilter).not.toContainElement(deleteFilter);
+    expect(deleteFilter).toHaveClass("group-focus-within:opacity-100", "focus-visible:opacity-100");
+
+    openFilter.focus();
+    await user.keyboard("{Enter}");
+    expect(onNavigateToFilter).toHaveBeenCalledWith("p1");
+
+    deleteFilter.focus();
+    await user.keyboard(" ");
+    await waitFor(() => expect(deleteFilter).not.toBeInTheDocument());
+    expect(mockSetAppSetting).toHaveBeenCalledTimes(1);
+
+    const openLabel = screen.getByRole("button", { name: 'Open label "work"' });
+    openLabel.focus();
+    await user.keyboard(" ");
+    expect(onNavigateToFilter).toHaveBeenLastCalledWith("#work");
+  });
+
+  it("labels every input revealed by the filter and label disclosures", async () => {
+    const user = userEvent.setup();
+    render(<FiltersLabels tasks={[]} onNavigateToFilter={onNavigateToFilter} />);
+
+    await user.click(await screen.findByRole("button", { name: "Add filter" }));
+    expect(screen.getByRole("textbox", { name: "Filter name" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Filter query" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Add label" }));
+    expect(screen.getByRole("textbox", { name: "Label name" })).toBeInTheDocument();
   });
 
   it("exposes independent disclosure state and removes collapsed content from AT/tab order", async () => {

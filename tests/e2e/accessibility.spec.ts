@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { DEFAULT_PROJECT_COLORS } from "../../src/config/defaults.js";
 import { ACCENT_COLORS } from "../../src/ui/components/onboarding/constants.js";
 import { expectNoUnexpectedAxeViolations } from "./accessibility.js";
@@ -42,6 +42,23 @@ const ARBITRARY_VALID_ACCENTS = ["#ffffff", "#000000", "#123456"];
 const ACCENT_MATRIX_COLORS = Array.from(
   new Set([...SELECTABLE_ACCENTS, ...ARBITRARY_VALID_ACCENTS]),
 );
+
+async function expectVisibleFocusOutline(control: Locator, indicator: Locator): Promise<void> {
+  await control.focus();
+  await expect(control).toBeFocused();
+  await control.press("Shift");
+  await expect(indicator).toBeVisible();
+  const outline = await indicator.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { style: style.outlineStyle, width: Number.parseFloat(style.outlineWidth) };
+  });
+  expect(outline.style).not.toBe("none");
+  expect(outline.width).toBeGreaterThan(0);
+  const box = await indicator.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.width).toBeGreaterThan(1);
+  expect(box!.height).toBeGreaterThan(1);
+}
 
 async function waitForOpaqueTaskAncestors(page: Page, title: string): Promise<void> {
   await page.waitForFunction((taskTitle) => {
@@ -594,6 +611,38 @@ test.describe("critical workflow accessibility", () => {
         `${row.theme}/${row.accent}: toast action boundary contrast`,
       ).toBeGreaterThanOrEqual(3);
     }
+
+    const dismissToast = toast.getByRole("button", { name: "Dismiss notification" });
+    await dismissToast.focus();
+    await dismissToast.press("Space");
+    await expect(toast).not.toBeVisible();
+    await expect(focusMode.getByText("Focus contrast task", { exact: true })).toBeVisible();
+
+    await page.evaluate(() => {
+      document.documentElement.removeAttribute("data-lifecycle-retried");
+      window.dispatchEvent(
+        new CustomEvent("junban:lifecycle-error", {
+          detail: {
+            message: "Focus Mode lifecycle retry fixture",
+            retry: async () => {
+              document.documentElement.dataset.lifecycleRetried = "true";
+            },
+          },
+        }),
+      );
+    });
+    const lifecycleAlert = focusMode
+      .getByRole("alert")
+      .filter({ hasText: "Focus Mode lifecycle retry fixture" });
+    const retrySave = lifecycleAlert.getByRole("button", { name: "Retry save" });
+    await expect(retrySave).toBeVisible();
+    await retrySave.focus();
+    await retrySave.press("Space");
+    await expect
+      .poll(() => page.locator("html").getAttribute("data-lifecycle-retried"))
+      .toBe("true");
+    await expect(lifecycleAlert).not.toBeVisible();
+    await expect(focusMode.getByText("Focus contrast task", { exact: true })).toBeVisible();
   });
 
   test("runtime theme and selectable accent matrix meets contrast thresholds", async ({ page }) => {
@@ -866,6 +915,74 @@ test.describe("critical workflow accessibility", () => {
     expect(contrastRatio(colors.focus, colors.surface)).toBeGreaterThanOrEqual(3);
   });
 
+  test("Filters and Labels disclosures expose labeled, keyboard-operable actions", async ({
+    page,
+  }, testInfo) => {
+    await setAppSettingViaApi(page, "feature_filters_labels", "true");
+    await setAppSettingViaApi(
+      page,
+      "saved_filters",
+      JSON.stringify([
+        { id: "keyboard-filter", name: "Keyboard filter", query: "p1" },
+        { id: "delete-filter", name: "Delete with keyboard", query: "overdue" },
+      ]),
+    );
+    const tagResponse = await page.request.post("/api/tags", {
+      data: { name: "keyboard-label", color: "#ffff00" },
+    });
+    expect(tagResponse.ok()).toBe(true);
+    await page.reload();
+    await navigateTo(page, "Filters & Labels");
+
+    const main = page.getByRole("main");
+    const openFilter = main.getByRole("button", {
+      name: 'Open filter "Keyboard filter" (p1)',
+    });
+    const deleteFilter = main.getByRole("button", {
+      name: 'Delete filter "Delete with keyboard"',
+    });
+    const openLabel = main.getByRole("button", { name: 'Open label "keyboard-label"' });
+    await expect(openFilter).toBeVisible();
+    await expect(openLabel).toBeVisible();
+    expect(
+      await openFilter.evaluate((navigation) => navigation.querySelector("button") === null),
+    ).toBe(true);
+
+    await deleteFilter.focus();
+    await expect(deleteFilter).toBeFocused();
+    await expect(deleteFilter).toHaveCSS("opacity", "1");
+
+    await main.getByRole("button", { name: "Add filter" }).click();
+    await expect(main.getByRole("textbox", { name: "Filter name" })).toBeVisible();
+    await expect(main.getByRole("textbox", { name: "Filter query" })).toBeVisible();
+    await main.getByRole("button", { name: "Add label" }).click();
+    await expect(main.getByRole("textbox", { name: "Label name" })).toBeVisible();
+    await expectNoUnexpectedAxeViolations(page, testInfo, {
+      name: "filters-labels-revealed-content",
+      include: "#main-content",
+      knownFindings: [],
+    });
+    await main.getByRole("button", { name: "Cancel" }).first().click();
+    await main.getByRole("button", { name: "Cancel" }).click();
+
+    await deleteFilter.focus();
+    await deleteFilter.press("Space");
+    await expect(deleteFilter).toHaveCount(0);
+    await expect(page).toHaveURL(/#\/filters-labels$/);
+
+    await openFilter.focus();
+    await openFilter.press("Enter");
+    await expect(page).toHaveURL(/#\/filter\/p1$/);
+
+    await navigateTo(page, "Filters & Labels");
+    const restoredLabel = page
+      .getByRole("main")
+      .getByRole("button", { name: 'Open label "keyboard-label"' });
+    await restoredLabel.focus();
+    await restoredLabel.press("Space");
+    await expect(page).toHaveURL(/#\/filter\/%23keyboard-label$/);
+  });
+
   test("forced-colors mode preserves semantic actions, selection, and focus", async ({
     page,
   }, testInfo) => {
@@ -890,6 +1007,46 @@ test.describe("critical workflow accessibility", () => {
       expect(outline.style).not.toBe("none");
       expect(Number.parseFloat(outline.width)).toBeGreaterThan(0);
     }
+
+    await page.getByRole("button", { name: "Settings" }).click();
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await expect(settings).toBeVisible();
+
+    const timeFormat = settings.getByRole("group", { name: "Time format" });
+    const twelveHour = timeFormat.getByRole("radio", { name: "12-hour" });
+    await expectVisibleFocusOutline(
+      twelveHour,
+      twelveHour.locator("xpath=following-sibling::label"),
+    );
+    const confirmDelete = settings.getByRole("checkbox", { name: "Confirm before deleting" });
+    await expectVisibleFocusOutline(confirmDelete, confirmDelete.locator(".."));
+
+    await settings.getByRole("button", { name: "Appearance", exact: true }).click();
+    await expect(settings.getByRole("heading", { name: "Theme" })).toBeVisible();
+    const colorScheme = settings.getByRole("group", { name: "Color scheme" });
+    const systemScheme = colorScheme.getByRole("radio", { name: "System" });
+    await expectVisibleFocusOutline(
+      systemScheme,
+      systemScheme.locator("xpath=following-sibling::label"),
+    );
+    const accentSwatch = settings.getByRole("radio", { name: /^Accent color / }).first();
+    await expectVisibleFocusOutline(
+      accentSwatch,
+      accentSwatch.locator("xpath=following-sibling::label"),
+    );
+    const reduceAnimations = settings.getByRole("checkbox", { name: "Reduce animations" });
+    await expectVisibleFocusOutline(reduceAnimations, reduceAnimations.locator(".."));
+
+    await settings.getByRole("button", { name: "Extensions", exact: true }).click();
+    const builtinExtensions = settings
+      .getByRole("heading", { name: "Built-in Extensions" })
+      .locator("..");
+    await expect(builtinExtensions).toBeVisible();
+    const pluginToggle = builtinExtensions.getByRole("checkbox").first();
+    await expectVisibleFocusOutline(pluginToggle, pluginToggle.locator(".."));
+
+    await settings.getByRole("button", { name: "Close settings" }).click();
+    await expect(settings).not.toBeVisible();
 
     await page.evaluate(() => {
       const indicator = document.createElement("div");

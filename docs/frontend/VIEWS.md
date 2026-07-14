@@ -156,7 +156,7 @@ Purpose:
 
 - saved filters and label/tag management
 
-Label loading distinguishes initial/loading/error from a successful empty list, retains known labels across refresh failure, and exposes **Retry labels** instead of claiming no labels exist. Saved-filter reads follow the same contract with **Retry filters**. Failed filter-list writes retain the draft list and retry the exact snapshot rather than presenting it as saved. My Filters and Labels are independent native-button disclosures with `aria-expanded`, stable `aria-controls` IDs, and collapsed content removed from AT and keyboard traversal.
+Label loading distinguishes initial/loading/error from a successful empty list, retains known labels across refresh failure, and exposes **Retry labels** instead of claiming no labels exist. Saved-filter reads follow the same contract with **Retry filters**. Failed filter-list writes retain the draft list and retry the exact snapshot rather than presenting it as saved. My Filters and Labels are independent native-button disclosures with `aria-expanded`, stable `aria-controls` IDs, and collapsed content removed from AT and keyboard traversal. Revealed saved-filter and label destinations are native navigation buttons; each saved-filter delete remains a separate sibling action revealed by hover or `group-focus-within`, and every add-filter/add-label input has an explicit label.
 
 ### Filter View
 

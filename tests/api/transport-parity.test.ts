@@ -31,6 +31,21 @@ import { DEFAULT_JSON_BODY_LIMIT_BYTES } from "../../vite-api-routes/types.js";
 import { generateOperationIdentity } from "../../src/utils/ids.js";
 import { createReceiptStorage } from "../helpers/receipt-storage.js";
 
+function oversizedCompletionUndoTasks() {
+  const description = "d".repeat(10_000);
+  return Array.from({ length: 4_000 }, (_, index) => ({
+    id: index === 0 ? "oversized-root" : `oversized-child-${index}`,
+    title: `Task ${index}`,
+    description,
+    status: "pending",
+    completedAt: null,
+    updatedAt: "2026-07-14T12:00:00.000Z",
+    parentId: index === 0 ? null : "oversized-root",
+    recurrence: null,
+    tags: [],
+  }));
+}
+
 interface ContractResponse {
   status: number;
   body?: unknown;
@@ -986,6 +1001,41 @@ describe("application transport parity", () => {
       expect(services.storage.importedTasks[0]?.creationIdentity).toBe(
         `tasks.import\u0000${identity}\u00000`,
       );
+    }
+  });
+
+  it("rejects an undo-oversized completion before dispatch in Hono, Vite, and direct mode", async () => {
+    const tasks = oversizedCompletionUndoTasks();
+    const identity = generateOperationIdentity();
+    const request: ContractRequest = {
+      method: "POST",
+      path: "/api/tasks/oversized-root/complete",
+      idempotencyKey: identity,
+      direct: (operations) =>
+        operations.tasks.complete("oversized-root", { idempotencyKey: identity }),
+    };
+    const services = [createServices(), createServices(), createServices()];
+    for (const runtime of services) runtime.taskService.list.mockResolvedValue(tasks);
+
+    const responses = await Promise.all([
+      createHonoRequest(services[0]!)(request),
+      createViteRequest(services[1]!)(request),
+      directRequest(services[2]!, request),
+    ]);
+
+    for (const response of responses) {
+      expect(response).toMatchObject({
+        status: 503,
+        body: {
+          code: "IDEMPOTENCY_CAPACITY_EXCEEDED",
+          committed: false,
+          retryable: false,
+        },
+      });
+    }
+    for (const runtime of services) {
+      expect(runtime.taskService.complete).not.toHaveBeenCalled();
+      expect(runtime.storage.listOperationReceipts()).toEqual([]);
     }
   });
 

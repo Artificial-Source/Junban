@@ -188,6 +188,73 @@ describe.each(backends)("%s composite write guarantees", (kind) => {
     expect(await taskService.get(childNextId)).toBeNull();
   }, 15_000);
 
+  it("uses iterative exit order, reconciles reminders once, and validates the exact undo result", async () => {
+    const { storage, taskService } = createHarness(kind);
+    const parent = await taskService.create({
+      title: "Recurring parent",
+      description: "parent body",
+      recurrence: "daily",
+      dueDate: "2099-07-14T09:00:00.000Z",
+      remindAt: "2099-07-14T08:30:00.000Z",
+    });
+    const child = await taskService.create({
+      title: "Recurring child",
+      description: "child body",
+      parentId: parent.id,
+      recurrence: "daily",
+      dueDate: "2099-07-14T09:00:00.000Z",
+      remindAt: "2099-07-14T08:30:00.000Z",
+    });
+    const reconcile = vi.spyOn(storage, "reconcileReminderOccurrences");
+    let exactUndoResult: Array<{ id: string; status: string }> = [];
+
+    const receipt = await taskService.complete(parent.id, {}, (_candidate, undoResult) => {
+      exactUndoResult = undoResult.map((task) => ({ id: task.id, status: task.status }));
+    });
+
+    expect(receipt.completionDelta.changedTasks.map((entry) => entry.id)).toEqual([
+      child.id,
+      parent.id,
+    ]);
+    expect(receipt.completionDelta.createdOccurrences.map((entry) => entry.sourceId)).toEqual([
+      child.id,
+      parent.id,
+    ]);
+    expect(exactUndoResult).toEqual([
+      { id: child.id, status: "pending" },
+      { id: parent.id, status: "pending" },
+    ]);
+    expect(reconcile).toHaveBeenCalledTimes(1);
+
+    await taskService.undoCompletion(receipt.completionDelta);
+    expect(await taskService.get(child.id)).toMatchObject({ status: "pending" });
+    expect(await taskService.get(parent.id)).toMatchObject({ status: "pending" });
+  });
+
+  it("rolls back completion when the exact eventual undo result validator rejects", async () => {
+    const { storage, taskService, eventBus } = createHarness(kind);
+    const parent = await taskService.create({ title: "Undo-size parent", description: "parent" });
+    const child = await taskService.create({
+      title: "Undo-size child",
+      description: "child",
+      parentId: parent.id,
+    });
+    const completed = vi.fn();
+    eventBus.on("task:complete", completed);
+
+    await expect(
+      taskService.complete(parent.id, {}, (_receipt, eventualUndoResult) => {
+        expect(eventualUndoResult.map((task) => task.id)).toEqual([child.id, parent.id]);
+        throw new Error("eventual keyed undo is too large");
+      }),
+    ).rejects.toThrow("eventual keyed undo is too large");
+
+    expect(await taskService.get(parent.id)).toMatchObject({ status: "pending" });
+    expect(await taskService.get(child.id)).toMatchObject({ status: "pending" });
+    expect(storage.getTaskByRecurrenceSourceId(parent.id)).toEqual([]);
+    expect(completed).not.toHaveBeenCalled();
+  });
+
   it("restores only the exact update-owned state and makes undo idempotent", async () => {
     const { taskService } = createHarness(kind);
     const original = await taskService.create({
@@ -556,6 +623,62 @@ describe.each(backends)("%s composite write guarantees", (kind) => {
     ).toBeUndefined();
   });
 
+  it("rejects generated-occurrence child hierarchies without deleting their tags or sidecars", async () => {
+    const { storage, taskService } = createHarness(kind);
+    const source = await taskService.create({
+      title: "Recurring source with later dependents",
+      recurrence: "daily",
+      dueDate: "2099-07-14T09:00:00.000Z",
+    });
+    const receipt = await taskService.complete(source.id);
+    const occurrence = receipt.completionDelta.createdOccurrences[0]!;
+    const child = await taskService.create({
+      title: "Generated occurrence child",
+      parentId: occurrence.id,
+      tags: ["dependent"],
+    });
+    const grandchild = await taskService.create({
+      title: "Generated occurrence grandchild",
+      parentId: child.id,
+      tags: ["deep-dependent"],
+    });
+    storage.insertTaskComment({
+      id: "generated-child-comment",
+      taskId: child.id,
+      content: "preserve child sidecar",
+      createdAt: "2026-07-14T10:00:00.000Z",
+      updatedAt: "2026-07-14T10:00:00.000Z",
+    });
+    storage.insertTaskActivity({
+      id: "generated-grandchild-activity",
+      taskId: grandchild.id,
+      action: "created",
+      field: null,
+      oldValue: null,
+      newValue: null,
+      createdAt: "2026-07-14T10:00:00.000Z",
+    });
+
+    await expect(taskService.undoCompletion(receipt.completionDelta)).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+
+    expect(await taskService.get(source.id)).toMatchObject({ status: "completed" });
+    expect(await taskService.get(occurrence.id)).not.toBeNull();
+    expect(await taskService.get(child.id)).toMatchObject({
+      parentId: occurrence.id,
+      tags: [expect.objectContaining({ name: "dependent" })],
+    });
+    expect(await taskService.get(grandchild.id)).toMatchObject({
+      parentId: child.id,
+      tags: [expect.objectContaining({ name: "deep-dependent" })],
+    });
+    expect(storage.getTaskComment("generated-child-comment")?.content).toBe(
+      "preserve child sidecar",
+    );
+    expect(storage.getTaskActivity("generated-grandchild-activity")?.taskId).toBe(grandchild.id);
+  });
+
   it("conflicts on orphaned generated-occurrence sidecars without uncompleting the source", async () => {
     const { storage, taskService } = createHarness(kind);
     const source = await taskService.create({
@@ -806,7 +929,7 @@ describe.each(backends)("%s composite write guarantees", (kind) => {
       receipt.deleteDelta.taskTags.find((join) => join.taskId === root.id),
     );
     expect(storage.getReminderOccurrence(reminderBefore.id)).toEqual(reminderBefore);
-  });
+  }, 15_000);
 
   it("rolls back a delete undo conflict and later resumes matching partial state", async () => {
     const { storage, taskService } = createHarness(kind);

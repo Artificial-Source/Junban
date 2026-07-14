@@ -32,6 +32,30 @@ const logger = createLogger("tasks");
 
 type CompletionEvent = { type: "create" | "complete"; task: Task };
 
+type CompletionReceiptValidator = (
+  receipt: TaskCompletionReceipt,
+  eventualUndoResult: Task[],
+) => void;
+type BulkCompletionReceiptValidator = (
+  receipts: TaskCompletionReceipt[],
+  eventualUndoResult: Task[],
+) => void;
+
+interface CompletionTraversalState {
+  tasksById: Map<string, Task>;
+  childrenByParent: Map<string, string[]>;
+  generatedOccurrences: Array<{ id: string; sourceId: string }>;
+}
+
+type CompletionTraversalFrame =
+  | { phase: "enter"; id: string }
+  | {
+      phase: "exit";
+      existing: Task;
+      completed: Task;
+      before: TaskCompletionState;
+    };
+
 export interface TaskCreationRetryIdentity {
   identity: string;
   fingerprint: string;
@@ -310,6 +334,7 @@ export class TaskService {
   private assertOwnedSnapshotAbsent(snapshot: TaskOwnedSnapshot): void {
     const taskId = snapshot.task.id;
     const hasDependentState =
+      this.queries.listTasksByParent(taskId).length > 0 ||
       this.queries.getTaskTags(taskId).length > 0 ||
       this.queries.listTaskComments(taskId).length > 0 ||
       this.queries.listTaskActivity(taskId).length > 0 ||
@@ -329,6 +354,11 @@ export class TaskService {
     if (!currentRow || !this.exactRecordMatches(this.taskRowSnapshot(currentRow), snapshot.task)) {
       throw new ConflictError(
         `Generated occurrence changed after completion and cannot be removed: ${snapshot.task.id}`,
+      );
+    }
+    if (this.queries.listTasksByParent(snapshot.task.id).length > 0) {
+      throw new ConflictError(
+        `Generated occurrence has task dependents and cannot be removed: ${snapshot.task.id}`,
       );
     }
     const currentJoins = this.queries.getTaskTags(snapshot.task.id);
@@ -370,6 +400,7 @@ export class TaskService {
     recurrenceSourceId: string | null = null,
     id = generateId(),
     creationRetry?: TaskCreationRetryIdentity,
+    reconcileReminders = true,
   ): Task {
     const now = new Date().toISOString();
     const tags = this.resolveTagsForMutation(input.tags);
@@ -402,7 +433,7 @@ export class TaskService {
 
     this.queries.insertTask(row);
     for (const tag of tags) this.queries.insertTaskTag(id, tag.id);
-    if (row.remindAt) this.queries.reconcileReminderOccurrences(now);
+    if (row.remindAt && reconcileReminders) this.queries.reconcileReminderOccurrences(now);
     const {
       creationIdentity: _creationIdentity,
       creationFingerprint: _creationFingerprint,
@@ -532,14 +563,14 @@ export class TaskService {
   async complete(
     id: string,
     options: { createNextOccurrence?: boolean } = {},
-    validateReceipt?: (receipt: TaskCompletionReceipt) => void,
+    validateReceipt?: CompletionReceiptValidator,
   ): Promise<TaskCompletionReceipt> {
     const events: CompletionEvent[] = [];
     const delta: TaskCompletionDelta = { changedTasks: [], createdOccurrences: [] };
     const receipt = this.runTaskMutation(() => {
-      const completed = this.completeTaskRecord(id, options, events, delta);
+      const [completed] = this.completeTaskRecords([id], options, events, delta);
       const candidate = { ...completed, completionDelta: delta };
-      validateReceipt?.(candidate);
+      validateReceipt?.(candidate, this.previewUndoCompletionResult(delta));
       return candidate;
     });
 
@@ -555,110 +586,189 @@ export class TaskService {
     }
   }
 
-  private completeTaskRecord(
+  private createCompletionTraversalState(): CompletionTraversalState {
+    const rows = this.queries.listTasks();
+    const tasks = this.hydrateTasks(
+      rows,
+      rows.length > 0 ? this.queries.getTaskTagsByTaskIds(rows.map((row) => row.id)) : [],
+    );
+    const tasksById = new Map(tasks.map((task) => [task.id, task]));
+    const childrenByParent = new Map<string, string[]>();
+    for (const task of tasks) {
+      if (!task.parentId) continue;
+      const children = childrenByParent.get(task.parentId);
+      if (children) children.push(task.id);
+      else childrenByParent.set(task.parentId, [task.id]);
+    }
+    return { tasksById, childrenByParent, generatedOccurrences: [] };
+  }
+
+  /**
+   * Complete one requested root with deterministic iterative enter/exit frames.
+   * Enter updates parent state before descendants; exit preserves historical
+   * child-before-parent deltas, recurrence creation, and completion events.
+   */
+  private completeTaskRecordIterative(
     id: string,
     options: { createNextOccurrence?: boolean },
     events: CompletionEvent[],
     delta: TaskCompletionDelta,
+    traversal: CompletionTraversalState,
   ): Task {
-    const rows = this.queries.getTask(id);
-    if (rows.length === 0) throw new NotFoundError("Task", id);
-    const existing = this.hydrateTasks(rows, this.queries.getTaskTags(id))[0]!;
+    const requested = traversal.tasksById.get(id);
+    if (!requested) throw new NotFoundError("Task", id);
 
     // A completed task is the idempotency state. Retried/concurrent requests
     // return the committed result without creating or emitting anything again.
-    if (existing.status === "completed") return existing;
+    if (requested.status === "completed") return requested;
 
-    const before: TaskCompletionState = {
-      status: existing.status,
-      completedAt: existing.completedAt,
-      updatedAt: existing.updatedAt,
-    };
-    const now = new Date().toISOString();
-    this.queries.updateTask(id, {
-      status: "completed",
-      completedAt: now,
-      updatedAt: now,
-    });
+    const stack: CompletionTraversalFrame[] = [{ phase: "enter", id }];
+    while (stack.length > 0) {
+      const frame = stack.pop()!;
+      if (frame.phase === "enter") {
+        const existing = traversal.tasksById.get(frame.id);
+        if (!existing) throw new NotFoundError("Task", frame.id);
+        if (existing.status === "completed") continue;
 
-    const childRows = this.queries.listTasksByParent(id);
-    const children = this.hydrateTasks(
-      childRows,
-      this.queries.getTaskTagsByTaskIds(childRows.map((row) => row.id)),
-    );
-    for (const child of children) {
-      if (child.status === "pending") this.completeTaskRecord(child.id, options, events, delta);
-    }
+        const before: TaskCompletionState = {
+          status: existing.status,
+          completedAt: existing.completedAt,
+          updatedAt: existing.updatedAt,
+        };
+        const now = new Date().toISOString();
+        const completed: Task = {
+          ...existing,
+          status: "completed",
+          completedAt: now,
+          updatedAt: now,
+        };
+        this.queries.updateTask(existing.id, {
+          status: completed.status,
+          completedAt: completed.completedAt,
+          updatedAt: completed.updatedAt,
+        });
+        traversal.tasksById.set(existing.id, completed);
+        stack.push({ phase: "exit", existing, completed, before });
 
-    if (existing.recurrence && options.createNextOccurrence !== false) {
-      const priorOccurrence = this.queries.getTaskByRecurrenceSourceId(id)[0];
-      if (!priorOccurrence) {
-        const fromDate = existing.dueDate ? new Date(existing.dueDate) : new Date();
-        const nextDate = getNextOccurrence(existing.recurrence, fromDate);
-        if (nextDate) {
-          logger.debug("Creating next recurrence", {
-            originalId: id,
-            nextDate: nextDate.toISOString(),
-          });
-          let nextRemindAt: string | null = null;
-          if (existing.remindAt && existing.dueDate) {
-            const offsetMs =
-              new Date(existing.dueDate).getTime() - new Date(existing.remindAt).getTime();
-            nextRemindAt = new Date(nextDate.getTime() - offsetMs).toISOString();
-          } else if (existing.remindAt) {
-            nextRemindAt = existing.remindAt;
+        const children = traversal.childrenByParent.get(existing.id) ?? [];
+        for (let index = children.length - 1; index >= 0; index -= 1) {
+          const child = traversal.tasksById.get(children[index]!);
+          if (child?.status === "pending") stack.push({ phase: "enter", id: child.id });
+        }
+        continue;
+      }
+
+      const { existing, completed, before } = frame;
+      if (existing.recurrence && options.createNextOccurrence !== false) {
+        const priorOccurrence = this.queries.getTaskByRecurrenceSourceId(existing.id)[0];
+        if (!priorOccurrence) {
+          const fromDate = existing.dueDate ? new Date(existing.dueDate) : new Date();
+          const nextDate = getNextOccurrence(existing.recurrence, fromDate);
+          if (nextDate) {
+            logger.debug("Creating next recurrence", {
+              originalId: existing.id,
+              nextDate: nextDate.toISOString(),
+            });
+            let nextRemindAt: string | null = null;
+            if (existing.remindAt && existing.dueDate) {
+              const offsetMs =
+                new Date(existing.dueDate).getTime() - new Date(existing.remindAt).getTime();
+              nextRemindAt = new Date(nextDate.getTime() - offsetMs).toISOString();
+            } else if (existing.remindAt) {
+              nextRemindAt = existing.remindAt;
+            }
+
+            let nextDeadline: string | null = null;
+            if (existing.deadline && existing.dueDate) {
+              const deadlineOffsetMs =
+                new Date(existing.deadline).getTime() - new Date(existing.dueDate).getTime();
+              nextDeadline = new Date(nextDate.getTime() + deadlineOffsetMs).toISOString();
+            }
+
+            const next = this.createTaskRecord(
+              {
+                title: existing.title,
+                description: existing.description,
+                priority: existing.priority,
+                dueDate: nextDate.toISOString(),
+                dueTime: existing.dueTime,
+                projectId: existing.projectId,
+                recurrence: existing.recurrence,
+                remindAt: nextRemindAt,
+                sectionId: existing.sectionId,
+                estimatedMinutes: existing.estimatedMinutes,
+                deadline: nextDeadline,
+                isSomeday: existing.isSomeday,
+                tags: existing.tags.map((tag) => tag.name),
+              },
+              existing.id,
+              getNextOccurrenceId(existing.id),
+              undefined,
+              false,
+            );
+            traversal.tasksById.set(next.id, next);
+            traversal.generatedOccurrences.push({ id: next.id, sourceId: existing.id });
+            events.push({ type: "create", task: next });
           }
-
-          let nextDeadline: string | null = null;
-          if (existing.deadline && existing.dueDate) {
-            const deadlineOffsetMs =
-              new Date(existing.deadline).getTime() - new Date(existing.dueDate).getTime();
-            nextDeadline = new Date(nextDate.getTime() + deadlineOffsetMs).toISOString();
-          }
-
-          const next = this.createTaskRecord(
-            {
-              title: existing.title,
-              description: existing.description,
-              priority: existing.priority,
-              dueDate: nextDate.toISOString(),
-              dueTime: existing.dueTime,
-              projectId: existing.projectId,
-              recurrence: existing.recurrence,
-              remindAt: nextRemindAt,
-              sectionId: existing.sectionId,
-              estimatedMinutes: existing.estimatedMinutes,
-              deadline: nextDeadline,
-              isSomeday: existing.isSomeday,
-              tags: existing.tags.map((tag) => tag.name),
-            },
-            id,
-            getNextOccurrenceId(id),
-          );
-          events.push({ type: "create", task: next });
-          delta.createdOccurrences.push({
-            id: next.id,
-            sourceId: id,
-            snapshot: this.captureOwnedSnapshot(next.id),
-          });
         }
       }
+
+      logger.debug("Task completed", { id: completed.id });
+      events.push({ type: "complete", task: completed });
+      delta.changedTasks.push({
+        id: existing.id,
+        before,
+        after: {
+          status: completed.status,
+          completedAt: completed.completedAt,
+          updatedAt: completed.updatedAt,
+        },
+      });
     }
 
-    this.queries.reconcileReminderOccurrences(now);
-    const completed = this.hydrateTasks(this.queries.getTask(id), this.queries.getTaskTags(id))[0]!;
-    logger.debug("Task completed", { id });
-    events.push({ type: "complete", task: completed });
-    delta.changedTasks.push({
-      id,
-      before,
-      after: {
-        status: completed.status,
-        completedAt: completed.completedAt,
-        updatedAt: completed.updatedAt,
-      },
+    return traversal.tasksById.get(id)!;
+  }
+
+  private completeTaskRecords(
+    ids: string[],
+    options: { createNextOccurrence?: boolean },
+    events: CompletionEvent[],
+    delta: TaskCompletionDelta,
+  ): Task[] {
+    const traversal = this.createCompletionTraversalState();
+    const results = ids.map((id) =>
+      this.completeTaskRecordIterative(id, options, events, delta, traversal),
+    );
+
+    if (delta.changedTasks.length > 0 || traversal.generatedOccurrences.length > 0) {
+      this.queries.reconcileReminderOccurrences(new Date().toISOString());
+    }
+    for (const occurrence of traversal.generatedOccurrences) {
+      delta.createdOccurrences.push({
+        ...occurrence,
+        snapshot: this.captureOwnedSnapshot(occurrence.id),
+      });
+    }
+
+    return results;
+  }
+
+  /** Exact non-mutating result that the matching completion undo will return. */
+  private previewUndoCompletionResult(delta: TaskCompletionDelta): Task[] {
+    const changedTasks = [
+      ...new Map(delta.changedTasks.map((entry) => [entry.id, entry])).values(),
+    ];
+    const ids = changedTasks.map((entry) => entry.id);
+    const current = this.hydrateTasks(
+      ids.flatMap((id) => this.queries.getTask(id)),
+      ids.length > 0 ? this.queries.getTaskTagsByTaskIds(ids) : [],
+    );
+    const currentById = new Map(current.map((task) => [task.id, task]));
+    return changedTasks.map((entry) => {
+      const task = currentById.get(entry.id);
+      if (!task) throw new NotFoundError("Task", entry.id);
+      return { ...task, ...entry.before };
     });
-    return completed;
   }
 
   /**
@@ -828,15 +938,15 @@ export class TaskService {
    */
   async completeMany(
     ids: string[],
-    validateReceipt?: (receipts: TaskCompletionReceipt[]) => void,
+    validateReceipt?: BulkCompletionReceiptValidator,
   ): Promise<TaskCompletionReceipt[]> {
     logger.debug("Completing batch", { count: ids.length });
     const events: CompletionEvent[] = [];
     const delta: TaskCompletionDelta = { changedTasks: [], createdOccurrences: [] };
     const receipts = this.runTaskMutation(() => {
-      const results = ids.map((id) => this.completeTaskRecord(id, {}, events, delta));
+      const results = this.completeTaskRecords(ids, {}, events, delta);
       const candidates = results.map((task) => ({ ...task, completionDelta: delta }));
-      validateReceipt?.(candidates);
+      validateReceipt?.(candidates, this.previewUndoCompletionResult(delta));
       return candidates;
     });
 

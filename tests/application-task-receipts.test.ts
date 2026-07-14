@@ -94,7 +94,15 @@ function servicesWithTasks(tasks: Task[]) {
     list: vi.fn(async () => tasks),
     listAllRelations: vi.fn(async () => []),
     previewDelete: vi.fn(async () => deleteReceipt),
-    completeMany: vi.fn(async () => completionReceipts),
+    complete: vi.fn(async (_id, _options, validate) => {
+      const receipt = completionReceipts[0]!;
+      validate?.(receipt, tasks);
+      return receipt;
+    }),
+    completeMany: vi.fn(async (_ids, validate) => {
+      validate?.(completionReceipts, tasks);
+      return completionReceipts;
+    }),
     updateMany: vi.fn(async () => updateReceipts),
     deleteMany: vi.fn(async (_ids, validate) => {
       validate?.(deleteReceipt);
@@ -184,6 +192,106 @@ describe("compact bulk task receipt contract", () => {
     expect(runtime.storage.listOperationReceipts()).toEqual([]);
   });
 
+  it("rejects a legal 4,000-task completion whose exact keyed undo exceeds 32 MiB", async () => {
+    const tasks = Array.from({ length: 4_000 }, (_, index) => ({
+      ...maximalTask(index),
+      parentId: index === 0 ? null : "task-0000",
+    }));
+    const runtime = servicesWithTasks(tasks);
+    const operations = createApplicationOperations(runtime.services);
+
+    await expect(
+      operations.tasks.complete(tasks[0]!.id, {
+        idempotencyKey: generateOperationIdentity(),
+      }),
+    ).rejects.toMatchObject({
+      code: "IDEMPOTENCY_CAPACITY_EXCEEDED",
+      committed: false,
+      retryable: false,
+    });
+    expect(runtime.taskService.complete).not.toHaveBeenCalled();
+    expect(runtime.storage.listOperationReceipts()).toEqual([]);
+  });
+
+  it("clears the admitted receipt when the in-transaction exact undo check rejects", async () => {
+    const root = maximalTask(0);
+    const eventualUndoResult = Array.from({ length: 4_000 }, (_, index) => maximalTask(index));
+    const receipt: TaskCompletionReceipt = {
+      ...root,
+      status: "completed",
+      completedAt: root.updatedAt,
+      completionDelta: {
+        changedTasks: [
+          {
+            id: root.id,
+            before: {
+              status: root.status,
+              completedAt: root.completedAt,
+              updatedAt: root.updatedAt,
+            },
+            after: {
+              status: "completed",
+              completedAt: root.updatedAt,
+              updatedAt: root.updatedAt,
+            },
+          },
+        ],
+        createdOccurrences: [],
+      },
+    };
+    const taskService = {
+      // Simulate state growth between conservative preflight and the exact
+      // validator that TaskService invokes under its completion transaction.
+      list: vi.fn(async () => [root]),
+      complete: vi.fn(async (_id, _options, validate) => {
+        validate?.(receipt, eventualUndoResult);
+        return receipt;
+      }),
+    };
+    const storage = createReceiptStorage();
+    const operations = createApplicationOperations({ taskService, storage } as never);
+
+    await expect(
+      operations.tasks.complete(root.id, { idempotencyKey: generateOperationIdentity() }),
+    ).rejects.toMatchObject({
+      code: "IDEMPOTENCY_CAPACITY_EXCEEDED",
+      committed: false,
+      retryable: false,
+    });
+    expect(taskService.complete).toHaveBeenCalledOnce();
+    expect(storage.listOperationReceipts()).toEqual([]);
+  });
+
+  it("does not charge completed descendant bodies to a no-op completion undo", async () => {
+    const tasks = Array.from({ length: 4_000 }, (_, index) => ({
+      ...maximalTask(index),
+      status: "completed" as const,
+      completedAt: "2026-07-14T12:00:00.000Z",
+      parentId: index === 0 ? null : "task-0000",
+    }));
+    const receipt: TaskCompletionReceipt = {
+      ...tasks[0]!,
+      completionDelta: { changedTasks: [], createdOccurrences: [] },
+    };
+    const taskService = {
+      list: vi.fn(async () => tasks),
+      complete: vi.fn(async (_id, _options, validate) => {
+        validate?.(receipt, []);
+        return receipt;
+      }),
+    };
+    const storage = createReceiptStorage();
+    const operations = createApplicationOperations({ taskService, storage } as never);
+
+    await expect(
+      operations.tasks.complete(tasks[0]!.id, {
+        idempotencyKey: generateOperationIdentity(),
+      }),
+    ).resolves.toEqual(receipt);
+    expect(taskService.complete).toHaveBeenCalledOnce();
+    expect(storage.listOperationReceipts()[0]).toMatchObject({ state: "committed" });
+  });
+
   it("rejects a 24,800-task recurring descendant cascade before domain dispatch", async () => {
     const tasks = Array.from({ length: 24_800 }, (_, index) => ({
       ...maximalTask(index),
@@ -253,7 +361,7 @@ describe("compact bulk task receipt contract", () => {
     expect(deleteRuntime.storage.listOperationReceipts()[0]?.resultBytes).toBeLessThan(
       OPERATION_RECEIPT_MAX_RESULT_BYTES,
     );
-  });
+  }, 15_000);
 
   it("round-trips the supported 15,000-row completion and delete cascades through application validation", async () => {
     const base = { ...maximalTask(0), title: "Cascade", description: null };

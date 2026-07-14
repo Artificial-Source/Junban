@@ -4,6 +4,21 @@ import { PostCommitDurabilityError } from "../../src/core/errors.js";
 import { generateOperationIdentity } from "../../src/utils/ids.js";
 import { createReceiptStorage } from "../helpers/receipt-storage.js";
 
+function oversizedCompletionUndoTasks() {
+  const description = "d".repeat(10_000);
+  return Array.from({ length: 4_000 }, (_, index) => ({
+    id: index === 0 ? "oversized-root" : `oversized-child-${index}`,
+    title: `Task ${index}`,
+    description,
+    status: "pending",
+    completedAt: null,
+    updatedAt: "2026-07-14T12:00:00.000Z",
+    parentId: index === 0 ? null : "oversized-root",
+    recurrence: null,
+    tags: [],
+  }));
+}
+
 function createTaskRequest(title: string, idempotencyKey?: string): Request {
   return new Request("http://localhost/", {
     method: "POST",
@@ -101,6 +116,36 @@ describe("taskRoutes idempotency", () => {
       hasCommittedValue: true,
       committedValue: { id: "task-1", title: "One", status: "pending" },
     });
+  });
+});
+
+describe("taskRoutes completion undo capacity", () => {
+  it("rejects completion precommit when its exact keyed undo cannot fit", async () => {
+    const tasks = oversizedCompletionUndoTasks();
+    const services = {
+      taskService: {
+        list: vi.fn().mockResolvedValue(tasks),
+        complete: vi.fn(),
+      },
+      storage: createReceiptStorage(),
+    } as any;
+    const app = taskRoutes(services);
+
+    const response = await app.request(
+      new Request("http://localhost/oversized-root/complete", {
+        method: "POST",
+        headers: { "Idempotency-Key": generateOperationIdentity() },
+      }),
+    );
+
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toMatchObject({
+      code: "IDEMPOTENCY_CAPACITY_EXCEEDED",
+      committed: false,
+      retryable: false,
+    });
+    expect(services.taskService.complete).not.toHaveBeenCalled();
+    expect(services.storage.listOperationReceipts()).toEqual([]);
   });
 });
 

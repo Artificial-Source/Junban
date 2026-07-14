@@ -185,31 +185,15 @@ Outer Markdown writes use a write-ahead journal for only the paths they may muta
 
 Each recognized file also has a cache entry containing device/inode identity, size, mtime/ctime, SHA-256, parsed value, and cache generation. Under the cross-process lock Junban enumerates recognized paths to detect additions/deletes, reuses unchanged generations without reading or parsing them, hashes metadata-changed files, and reparses only files whose bytes changed. Index integrity is revalidated before the callback. The cache is never authoritative over disk.
 
-`pnpm measure:markdown-transactions` builds disposable 100/500/1,000/5,000/15,000-task vaults, adds unrelated 64 KiB attachments and `.git` data, and seeds the full 2,000-row representative terminal reminder history, dedicated lease file, and reserved receipt authority. It reads tasks, updates one task three times, and performs three lease renewals at 30-second clock intervals per size. The largest stress case has 15,000 task files plus the two already-existing user-counted reminder files and one physically scanned but capacity-exempt receipt file; these non-growing writes remain legal even though another user-recognized path would be rejected above the 15,000 creator ceiling. The executable budgets require history bytes to remain unchanged across renewals, renewal journal payload to stay lease-sized with at most four entries, at most one changed file to be parsed/hashed, targeted/full-list reads below 250 µs/100 ms, median task and renewal transactions below 1,000 ms, and task latency growth below `2 × sqrt(task-count growth)`. The pinned Ubuntu 22.04 performance CI job runs it with a 20-minute timeout and uploads the complete console artifact before running Playwright budgets. The table's “Recognized” column is the physical refresh scan population, not the user-capacity count. Linux x64 / Node v22.22.2 evidence from 2026-07-14:
+Current executable storage and application-scale measurements are maintained in [Performance](../guides/PERFORMANCE.md), which is the single authority for machine/date metadata, tables, and timings. This storage reference intentionally does not duplicate those values. Run the owning disposable command for the boundary being changed:
 
-|  Tasks | Recognized | Parsed / hashed | Single / list read |  Refresh | Task transaction median / max | 30s renewal median | Task / lease journal payload | History rewritten |
-| -----: | ---------: | --------------: | -----------------: | -------: | ----------------------------: | -----------------: | ---------------------------: | ----------------: |
-|    100 |        103 |           1 / 1 |    0.8 µs / 0.0 ms |   6.8 ms |                40.9 / 68.6 ms |            43.3 ms |                  555 / 187 B |                 0 |
-|    500 |        503 |           1 / 1 |    0.6 µs / 0.0 ms |  22.5 ms |                58.7 / 61.8 ms |            58.4 ms |                  555 / 187 B |                 0 |
-|  1,000 |      1,003 |           1 / 1 |    0.6 µs / 0.1 ms |  37.8 ms |                73.7 / 80.5 ms |            75.5 ms |                  555 / 187 B |                 0 |
-|  5,000 |      5,003 |           1 / 1 |    1.0 µs / 0.3 ms | 173.5 ms |              225.0 / 230.4 ms |           230.0 ms |                  555 / 187 B |                 0 |
-| 15,000 |     15,003 |           1 / 1 |    1.9 µs / 1.9 ms | 534.6 ms |              624.0 / 633.4 ms |           634.8 ms |                  555 / 187 B |                 0 |
+```bash
+pnpm measure:markdown-transactions
+pnpm measure:task-completion-undo
+pnpm measure:task-delete-undo
+```
 
-Both task and lease operations journal four entries. Task payload remains one 555-byte task; lease renewal payload remains the 187-byte lease and never copies or rewrites the 807,149-byte / 2,000-row history aggregate. At 15,000 tasks, task and renewal medians retain 376.0 ms and 365.2 ms of the 1,000 ms budget respectively. Unrelated attachments and `.git` objects are neither cached as recognized records nor copied into recovery state. Timing budgets intentionally retain cross-machine headroom.
-
-`pnpm measure:task-delete-undo` separately seeds realistic 15,000-task wide and deep hierarchies in Markdown and SQLite, deletes one root, restores the exact receipt, and replays the undo. Closure and parent-before-child order are iterative; Markdown derives one child map instead of scanning all tasks per child, comment/activity IDs use owner indexes, and repeated frontmatter/sidecar/relation writes are coalesced at the outer transaction. SQLite deletes the exact closure by depth in 500-row chunks inside the outer transaction, avoiding self-referential trigger recursion. Linux x64 / Node v22.22.2 evidence from 2026-07-14 used 89,999 counted hierarchy comparison work units in every shape (budget: below 100 million), completed without stack or trigger-depth failure, and retained exact atomic/idempotent restore:
-
-| Markdown shape |  Delete |    Undo | Idempotent undo replay | Delete / undo journal entries | Receipt bytes |
-| :------------- | ------: | ------: | ---------------------: | ----------------------------: | ------------: |
-| Wide           | 141.8 s | 244.7 s |                  4.7 s |               15,001 / 30,001 |    16,919,694 |
-| Deep           |  98.9 s | 216.9 s |                  3.8 s |               15,001 / 30,001 |    16,919,694 |
-
-| SQLite shape | Delete |   Undo | Idempotent undo replay | Receipt bytes |
-| :----------- | -----: | -----: | ---------------------: | ------------: |
-| Wide         |  2.2 s | 11.2 s |                 10.0 s |    16,919,694 |
-| Deep         |  3.1 s | 12.4 s |                 10.6 s |    16,919,694 |
-
-The executable destructive budgets are 600 seconds each for delete/undo and 60 seconds for an exact idempotent undo replay, derived with more than 2× headroom over the slowest observed filesystem-heavy path; the algorithmic guard remains below 100 million comparison work units. Large private-vault deletes intentionally journal every removed file byte before unlink, while restores journal each absent final path and atomic temporary publication. The benchmark is therefore a scale-safety/atomicity boundary, not an interactive-latency target.
+`measure:markdown-transactions` covers changed-generation refresh, one-task writes, and constant-size reminder lease renewal through the 15,000-file ceiling. `measure:task-completion-undo` covers iterative 15,000-deep/wide application completion, exact keyed undo, once-per-transaction reminder reconciliation, and durable lost-response replay on Markdown and SQLite. `measure:task-delete-undo` covers the equivalent destructive hierarchy closure, exact restore, and replay boundary. All fixtures are disposable; see the linked guide for current budgets, evidence, backend selectors, and the authoritative durable-result tables.
 
 ### Full-ID path migration
 

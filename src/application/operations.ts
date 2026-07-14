@@ -1049,27 +1049,36 @@ function taskMutationTargetIds(payload: unknown): string[] {
   return [];
 }
 
-function cascadeTasks(tasks: Task[], rootIds: readonly string[]): Task[] {
+function completionCascadeTasks(tasks: Task[], rootIds: readonly string[]): Task[] {
   const children = new Map<string, Task[]>();
   const byId = new Map(tasks.map((task) => [task.id, task]));
+  const statusById = new Map(tasks.map((task) => [task.id, task.status]));
   for (const task of tasks) {
     if (!task.parentId) continue;
     const siblings = children.get(task.parentId) ?? [];
     siblings.push(task);
     children.set(task.parentId, siblings);
   }
+
   const selected: Task[] = [];
-  const visited = new Set<string>();
-  const stack = [...rootIds].reverse();
-  while (stack.length > 0) {
-    const id = stack.pop()!;
-    if (visited.has(id)) continue;
-    visited.add(id);
-    const task = byId.get(id);
-    if (task) selected.push(task);
-    const descendants = children.get(id) ?? [];
-    for (let index = descendants.length - 1; index >= 0; index -= 1) {
-      stack.push(descendants[index]!.id);
+  for (const rootId of rootIds) {
+    const root = byId.get(rootId);
+    if (!root || statusById.get(rootId) === "completed") continue;
+    const stack = [rootId];
+    while (stack.length > 0) {
+      const id = stack.pop()!;
+      const task = byId.get(id);
+      if (!task || statusById.get(id) === "completed") continue;
+      statusById.set(id, "completed");
+      selected.push(task);
+      const descendants = children.get(id) ?? [];
+      for (let index = descendants.length - 1; index >= 0; index -= 1) {
+        const child = descendants[index]!;
+        // Descendant cascades preserve TaskService semantics: only pending
+        // children transition implicitly; a cancelled child changes only when
+        // it is also named as an explicit root later in the request.
+        if (statusById.get(child.id) === "pending") stack.push(child.id);
+      }
     }
   }
   return selected;
@@ -1149,7 +1158,7 @@ async function preflightTaskMutationReceipt(
     case "tasks.bulkComplete": {
       const allTasks = await listTasks();
       const targetIds = taskMutationTargetIds(payload);
-      const affectedTasks = cascadeTasks(allTasks, targetIds);
+      const affectedTasks = completionCascadeTasks(allTasks, targetIds);
       const byId = new Map(allTasks.map((task) => [task.id, task]));
       const results = targetIds.flatMap((id) => {
         const task = byId.get(id);
@@ -1179,6 +1188,12 @@ async function preflightTaskMutationReceipt(
         TASK_RECEIPT_ESTIMATE_OVERHEAD_BYTES +
           serializedBytes({ results, completionDelta: { changedTasks: states } }) +
           generatedOccurrenceBytes,
+      );
+      // Completion is accepted only when the exact follow-up undo can also be
+      // durably keyed. Undo returns every changed task with its full body/tags,
+      // which can be much larger than the compact completion delta.
+      assertDurableReceiptResultByteEstimate(
+        TASK_RECEIPT_ESTIMATE_OVERHEAD_BYTES + serializedBytes(affectedTasks),
       );
       return;
     }
@@ -1420,7 +1435,10 @@ export function createApplicationOperations(
         ),
       complete: (taskId, mutation) =>
         mutate("tasks.complete", { id: taskId }, mutation, () =>
-          services.taskService.complete(id(taskId), {}, assertDurableReceiptResultFits),
+          services.taskService.complete(id(taskId), {}, (receipt, eventualUndoResult) => {
+            assertDurableReceiptResultFits(receipt);
+            assertDurableReceiptResultFits(eventualUndoResult);
+          }),
         ),
       uncomplete: (taskId, mutation) =>
         mutate("tasks.uncomplete", { id: taskId }, mutation, () =>
@@ -1444,8 +1462,12 @@ export function createApplicationOperations(
       bulkComplete: async (input, mutation) => {
         const { ids } = parseInput(BulkTaskIdsInput, input, "Invalid task IDs");
         return mutate("tasks.bulkComplete", input, mutation, async () => {
-          const receipts = await services.taskService.completeMany(ids, (candidates) =>
-            assertDurableReceiptResultFits(compactCompletionReceipt(candidates)),
+          const receipts = await services.taskService.completeMany(
+            ids,
+            (candidates, eventualUndoResult) => {
+              assertDurableReceiptResultFits(compactCompletionReceipt(candidates));
+              assertDurableReceiptResultFits(eventualUndoResult);
+            },
           );
           return compactCompletionReceipt(receipts);
         });

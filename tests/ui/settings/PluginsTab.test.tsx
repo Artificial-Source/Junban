@@ -26,51 +26,80 @@ const mockPluginResourceStates = vi.hoisted(() => ({
   views: { status: "ready", hasData: true, error: null as string | null },
 }));
 
-vi.mock("../../../src/ui/context/PluginContext.js", () => ({
-  usePluginContext: () => ({
-    resourceStates: mockPluginResourceStates,
-    plugins: [
-      {
-        id: "pomodoro",
-        name: "Pomodoro Timer",
-        description: "Focus timer",
-        author: "ASF",
-        version: "1.0.0",
-        enabled: true,
-        builtin: true,
-        permissions: [],
-        settings: [],
-      },
-      {
-        id: "focus-mode",
-        name: "Focus Mode",
-        description: "Built-in focus helper",
-        author: "ASF",
-        version: "1.0.0",
-        enabled: false,
-        builtin: true,
-        permissions: ["tasks:read"],
-        settings: [],
-      },
-      {
-        id: "community-plugin",
-        name: "Community Plugin",
-        description: "A community plugin",
-        author: "User",
-        version: "0.1.0",
-        enabled: false,
-        builtin: false,
-        permissions: ["tasks:read"],
-        settings: [],
-      },
-    ],
-    refreshPlugins: (...args: any[]) => mockRefreshPlugins(...args),
-    refreshViews: (...args: any[]) => mockRefreshViews(...args),
-    refreshPanels: (...args: any[]) => mockRefreshPanels(...args),
-    refreshStatusBar: (...args: any[]) => mockRefreshStatusBar(...args),
-    refreshCommands: (...args: any[]) => mockRefreshCommands(...args),
-  }),
-}));
+vi.mock("../../../src/ui/context/PluginContext.js", async () => {
+  const React = await import("react");
+  return {
+    usePluginContext: () => {
+      const [reconciliationState, setReconciliationState] = React.useState<{
+        message: string;
+        error: string | null;
+      } | null>(null);
+      const refreshAll = () =>
+        Promise.all([
+          mockRefreshPlugins(),
+          mockRefreshViews(),
+          mockRefreshPanels(),
+          mockRefreshStatusBar(),
+          mockRefreshCommands(),
+        ]);
+      const reconcileAppliedMutation = async (message: string) => {
+        setReconciliationState({ message, error: null });
+        try {
+          await refreshAll();
+          setReconciliationState(null);
+        } catch (error) {
+          setReconciliationState({
+            message,
+            error: error instanceof Error ? error.message : "refresh failed",
+          });
+        }
+      };
+      return {
+        resourceStates: mockPluginResourceStates,
+        reconciliationState,
+        plugins: [
+          {
+            id: "pomodoro",
+            name: "Pomodoro Timer",
+            description: "Focus timer",
+            author: "ASF",
+            version: "1.0.0",
+            enabled: true,
+            builtin: true,
+            permissions: [],
+            settings: [],
+          },
+          {
+            id: "focus-mode",
+            name: "Focus Mode",
+            description: "Built-in focus helper",
+            author: "ASF",
+            version: "1.0.0",
+            enabled: false,
+            builtin: true,
+            permissions: ["tasks:read"],
+            settings: [],
+          },
+          {
+            id: "community-plugin",
+            name: "Community Plugin",
+            description: "A community plugin",
+            author: "User",
+            version: "0.1.0",
+            enabled: false,
+            builtin: false,
+            permissions: ["tasks:read"],
+            settings: [],
+          },
+        ],
+        refreshPlugins: (...args: any[]) => mockRefreshPlugins(...args),
+        reconcileAppliedMutation,
+        retryPluginReconciliation: () =>
+          reconcileAppliedMutation(reconciliationState?.message ?? "Plugin change applied"),
+      };
+    },
+  };
+});
 
 vi.mock("../../../src/ui/api/index.js", () => ({
   api: {
@@ -82,21 +111,25 @@ vi.mock("../../../src/ui/api/index.js", () => ({
 }));
 
 vi.mock("../../../src/ui/components/PluginCard.js", () => ({
-  PluginCard: ({ plugin, onToggle, onRevoke, onRequestApproval }: any) => (
+  PluginCard: ({ plugin, onToggle, onRevoke, onRequestApproval, mutationDisabled }: any) => (
     <div data-testid={`plugin-card-${plugin.id}`}>
       <span>{plugin.name}</span>
       {onToggle && (
-        <button data-testid={`toggle-${plugin.id}`} onClick={onToggle}>
+        <button data-testid={`toggle-${plugin.id}`} disabled={mutationDisabled} onClick={onToggle}>
           Toggle
         </button>
       )}
       {onRequestApproval && (
-        <button data-testid={`approve-${plugin.id}`} onClick={onRequestApproval}>
+        <button
+          data-testid={`approve-${plugin.id}`}
+          disabled={mutationDisabled}
+          onClick={onRequestApproval}
+        >
           Approve
         </button>
       )}
       {onRevoke && (
-        <button data-testid={`revoke-${plugin.id}`} onClick={onRevoke}>
+        <button data-testid={`revoke-${plugin.id}`} disabled={mutationDisabled} onClick={onRevoke}>
           Revoke
         </button>
       )}
@@ -145,6 +178,11 @@ import { PluginsTab } from "../../../src/ui/views/settings/PluginsTab.js";
 describe("PluginsTab", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockRefreshPlugins.mockResolvedValue(undefined);
+    mockRefreshViews.mockResolvedValue(undefined);
+    mockRefreshPanels.mockResolvedValue(undefined);
+    mockRefreshStatusBar.mockResolvedValue(undefined);
+    mockRefreshCommands.mockResolvedValue(undefined);
     mockPluginResourceStates.plugins.status = "ready";
     mockPluginResourceStates.plugins.hasData = true;
     mockPluginResourceStates.plugins.error = null;
@@ -275,16 +313,43 @@ describe("PluginsTab", () => {
     expect(screen.queryByRole("dialog", { name: "Enable community plugins?" })).toBeNull();
   });
 
-  it("shows mutation refresh failures and offers a retry", async () => {
+  it("reports an applied mutation with refresh pending and retries only reads", async () => {
     mockRefreshViews.mockRejectedValueOnce(new Error("views refresh failed"));
 
     render(<PluginsTab />);
     fireEvent.click(screen.getByTestId("toggle-pomodoro"));
 
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent("views refresh failed");
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Plugin state change applied; refresh pending",
+      );
     });
-    expect(screen.getByRole("button", { name: "Retry plugin data" })).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("views refresh failed");
+    expect(screen.getByTestId("toggle-pomodoro")).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry refresh" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(mockTogglePlugin).toHaveBeenCalledTimes(1);
+    expect(mockRefreshPlugins).toHaveBeenCalledTimes(2);
+  });
+
+  it("never resubmits an applied permission approval when refresh is pending", async () => {
+    mockRefreshViews.mockRejectedValueOnce(new Error("views refresh failed"));
+    render(<PluginsTab />);
+    fireEvent.click(screen.getByTestId("approve-community-plugin"));
+    fireEvent.click(await screen.findByTestId("permission-approve"));
+
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Plugin permission approval applied; refresh pending",
+      ),
+    );
+    expect(screen.queryByTestId("permission-dialog")).not.toBeInTheDocument();
+    expect(screen.getByTestId("approve-community-plugin")).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry refresh" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(mockApprovePluginPermissions).toHaveBeenCalledTimes(1);
   });
 
   it("shows an error message when toggle fails", async () => {

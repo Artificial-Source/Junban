@@ -4,21 +4,14 @@ import { api } from "../api/index.js";
 import type { Task } from "../../core/types.js";
 import { createLogger } from "../../utils/logger.js";
 import { sanitizeUrlsInTextForLogging } from "../../utils/url-sanitizer.js";
+import { parseSavedFilters, SAVED_FILTERS_KEY, type SavedFilter } from "../saved-filters.js";
 
 const log = createLogger("filters");
-
-interface SavedFilter {
-  id: string;
-  name: string;
-  query: string;
-}
 
 interface FiltersLabelsProps {
   tasks: Task[];
   onNavigateToFilter: (query: string) => void;
 }
-
-const SAVED_FILTERS_KEY = "saved_filters";
 
 function generateId(): string {
   return Math.random().toString(36).slice(2, 10);
@@ -34,26 +27,66 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
   const [newFilterQuery, setNewFilterQuery] = useState("");
   const [showAddTag, setShowAddTag] = useState(false);
   const [newTagName, setNewTagName] = useState("");
+  const [filterLoadState, setFilterLoadState] = useState<{
+    status: "loading" | "ready" | "error";
+    hasData: boolean;
+    error: string | null;
+  }>({ status: "loading", hasData: false, error: null });
+  const [filterWriteFailure, setFilterWriteFailure] = useState<{
+    filters: SavedFilter[];
+    error: string;
+  } | null>(null);
+  const [filterWritePending, setFilterWritePending] = useState(false);
   const [tagLoadState, setTagLoadState] = useState<{
     status: "loading" | "ready" | "error";
     hasData: boolean;
     error: string | null;
   }>({ status: "loading", hasData: false, error: null });
   const mountedRef = useRef(false);
+  const filterLoadSequenceRef = useRef(0);
+  const filterWriteSequenceRef = useRef(0);
   const tagLoadSequenceRef = useRef(0);
 
-  // Load saved filters from app settings
   useEffect(() => {
-    api.getAppSetting(SAVED_FILTERS_KEY).then((val) => {
-      if (val) {
-        try {
-          setSavedFilters(JSON.parse(val));
-        } catch {
-          // ignore
-        }
-      }
-    });
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      filterLoadSequenceRef.current += 1;
+      filterWriteSequenceRef.current += 1;
+      tagLoadSequenceRef.current += 1;
+    };
   }, []);
+
+  const loadSavedFilters = useCallback(async () => {
+    const sequence = ++filterLoadSequenceRef.current;
+    setFilterLoadState((current) => ({
+      status: "loading",
+      hasData: current.hasData,
+      error: null,
+    }));
+    try {
+      const value = await api.getAppSetting(SAVED_FILTERS_KEY);
+      const parsed = parseSavedFilters(value);
+      if (!mountedRef.current || sequence !== filterLoadSequenceRef.current) return;
+      setSavedFilters(parsed);
+      setFilterLoadState({ status: "ready", hasData: true, error: null });
+    } catch (error) {
+      if (!mountedRef.current || sequence !== filterLoadSequenceRef.current) return;
+      const message = sanitizeUrlsInTextForLogging(
+        error instanceof Error ? error.message : "Saved filters are temporarily unavailable",
+      );
+      log.error("Failed to load saved filters", { error: message });
+      setFilterLoadState((current) => ({
+        status: "error",
+        hasData: current.hasData,
+        error: message,
+      }));
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadSavedFilters();
+  }, [loadSavedFilters]);
 
   const loadTags = useCallback(async () => {
     const sequence = ++tagLoadSequenceRef.current;
@@ -83,20 +116,31 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
 
   // Load tags without replacing a previously successful list on failure.
   useEffect(() => {
-    mountedRef.current = true;
     void loadTags();
     return () => {
-      mountedRef.current = false;
       tagLoadSequenceRef.current += 1;
     };
   }, [loadTags]);
 
   const persistFilters = useCallback((filters: SavedFilter[]) => {
+    const sequence = ++filterWriteSequenceRef.current;
     setSavedFilters(filters);
-    api.setAppSetting(SAVED_FILTERS_KEY, JSON.stringify(filters)).catch((err: unknown) =>
-      log.error("Failed to persist filters", {
-        error: err instanceof Error ? err.message : String(err),
-      }),
+    setFilterWritePending(true);
+    setFilterWriteFailure(null);
+    void api.setAppSetting(SAVED_FILTERS_KEY, JSON.stringify(filters)).then(
+      () => {
+        if (!mountedRef.current || sequence !== filterWriteSequenceRef.current) return;
+        setFilterWritePending(false);
+      },
+      (error: unknown) => {
+        if (!mountedRef.current || sequence !== filterWriteSequenceRef.current) return;
+        const message = sanitizeUrlsInTextForLogging(
+          error instanceof Error ? error.message : "Saved filters could not be saved",
+        );
+        log.error("Failed to persist filters", { error: message });
+        setFilterWritePending(false);
+        setFilterWriteFailure({ filters, error: message });
+      },
     );
   }, []);
 
@@ -157,7 +201,44 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
 
         {filtersExpanded && (
           <div className="ml-1">
-            {savedFilters.length === 0 && !showAddFilter && (
+            {filterLoadState.status === "loading" && !filterLoadState.hasData && (
+              <p className="text-sm text-on-surface-muted py-2 px-3" role="status">
+                Loading filters...
+              </p>
+            )}
+            {filterLoadState.status === "error" && (
+              <div className="mx-3 my-2 rounded border border-error/30 bg-error/5 p-2" role="alert">
+                <p className="text-sm text-error">
+                  {filterLoadState.hasData
+                    ? "Saved filters could not be refreshed. Showing the last known filters."
+                    : "Saved filters could not be loaded."}
+                  {filterLoadState.error ? ` ${filterLoadState.error}` : ""}
+                </p>
+                <button
+                  type="button"
+                  className="mt-2 rounded border border-border px-2 py-1 text-xs text-on-surface-secondary hover:bg-surface-secondary"
+                  onClick={() => void loadSavedFilters()}
+                >
+                  Retry filters
+                </button>
+              </div>
+            )}
+            {filterWriteFailure && (
+              <div className="mx-3 my-2 rounded border border-error/30 bg-error/5 p-2" role="alert">
+                <p className="text-sm text-error">
+                  Filter changes are not saved. Your draft list is retained.{" "}
+                  {filterWriteFailure.error}
+                </p>
+                <button
+                  type="button"
+                  className="mt-2 rounded border border-current px-2 py-1 text-xs font-medium text-error hover:bg-error/10"
+                  onClick={() => persistFilters(filterWriteFailure.filters)}
+                >
+                  Retry saving filters
+                </button>
+              </div>
+            )}
+            {filterLoadState.status === "ready" && savedFilters.length === 0 && !showAddFilter && (
               <p className="text-sm text-on-surface-muted py-2 px-3">
                 Your list of filters will show up here.
               </p>
@@ -179,7 +260,8 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
                       handleDeleteFilter(filter.id);
                     }}
                     aria-label={`Delete filter "${filter.name}"`}
-                    className="opacity-0 group-hover:opacity-100 text-on-surface-muted hover:text-error transition-opacity"
+                    disabled={filterWritePending}
+                    className="opacity-0 group-hover:opacity-100 text-on-surface-muted hover:text-error transition-opacity disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <X size={14} />
                   </button>
@@ -187,51 +269,53 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
               ))}
             </div>
 
-            {showAddFilter ? (
-              <div className="mt-2 px-3 space-y-2">
-                <input
-                  type="text"
-                  value={newFilterName}
-                  onChange={(e) => setNewFilterName(e.target.value)}
-                  placeholder="Filter name"
-                  className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-accent"
-                  autoFocus
-                />
-                <input
-                  type="text"
-                  value={newFilterQuery}
-                  onChange={(e) => setNewFilterQuery(e.target.value)}
-                  placeholder="Query (e.g., p1, #work, overdue)"
-                  className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-accent"
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") handleAddFilter();
-                    if (e.key === "Escape") setShowAddFilter(false);
-                  }}
-                />
-                <div className="flex gap-2">
-                  <button
-                    onClick={handleAddFilter}
-                    className="px-3 py-1 text-xs font-medium rounded-md bg-accent text-white hover:bg-accent/90 transition-colors"
-                  >
-                    Add
-                  </button>
-                  <button
-                    onClick={() => setShowAddFilter(false)}
-                    className="px-3 py-1 text-xs font-medium rounded-md text-on-surface-secondary hover:bg-surface-tertiary transition-colors"
-                  >
-                    Cancel
-                  </button>
+            {filterLoadState.hasData &&
+              (showAddFilter ? (
+                <div className="mt-2 px-3 space-y-2">
+                  <input
+                    type="text"
+                    value={newFilterName}
+                    onChange={(e) => setNewFilterName(e.target.value)}
+                    placeholder="Filter name"
+                    className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-accent"
+                    autoFocus
+                  />
+                  <input
+                    type="text"
+                    value={newFilterQuery}
+                    onChange={(e) => setNewFilterQuery(e.target.value)}
+                    placeholder="Query (e.g., p1, #work, overdue)"
+                    className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-accent"
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") handleAddFilter();
+                      if (e.key === "Escape") setShowAddFilter(false);
+                    }}
+                  />
+                  <div className="flex gap-2">
+                    <button
+                      onClick={handleAddFilter}
+                      disabled={filterWritePending}
+                      className="px-3 py-1 text-xs font-medium rounded-md bg-accent text-white hover:bg-accent/90 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Add
+                    </button>
+                    <button
+                      onClick={() => setShowAddFilter(false)}
+                      className="px-3 py-1 text-xs font-medium rounded-md text-on-surface-secondary hover:bg-surface-tertiary transition-colors"
+                    >
+                      Cancel
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ) : (
-              <button
-                onClick={() => setShowAddFilter(true)}
-                className="flex items-center gap-2 mt-1 px-3 py-1.5 text-sm text-on-surface-muted hover:text-accent transition-colors"
-              >
-                <Plus size={14} />
-                Add filter
-              </button>
-            )}
+              ) : (
+                <button
+                  onClick={() => setShowAddFilter(true)}
+                  className="flex items-center gap-2 mt-1 px-3 py-1.5 text-sm text-on-surface-muted hover:text-accent transition-colors"
+                >
+                  <Plus size={14} />
+                  Add filter
+                </button>
+              ))}
           </div>
         )}
       </div>

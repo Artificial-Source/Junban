@@ -63,9 +63,22 @@ describe("FiltersLabels", () => {
     expect(screen.getByText("Filters & Labels")).toBeTruthy();
   });
 
-  it("shows empty filter message when no saved filters", () => {
+  it("shows empty filter message when no saved filters", async () => {
     render(<FiltersLabels tasks={[]} onNavigateToFilter={onNavigateToFilter} />);
-    expect(screen.getByText("Your list of filters will show up here.")).toBeTruthy();
+    expect(await screen.findByText("Your list of filters will show up here.")).toBeTruthy();
+  });
+
+  it("distinguishes saved-filter read failure from an empty list and retries", async () => {
+    mockGetAppSetting
+      .mockRejectedValueOnce(new Error("filters unavailable"))
+      .mockResolvedValueOnce(null);
+
+    render(<FiltersLabels tasks={[]} onNavigateToFilter={onNavigateToFilter} />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Saved filters could not be loaded");
+    expect(screen.queryByText("Your list of filters will show up here.")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry filters" }));
+    expect(await screen.findByText("Your list of filters will show up here.")).toBeInTheDocument();
   });
 
   it("shows empty label message only after a successful empty response", async () => {
@@ -127,15 +140,15 @@ describe("FiltersLabels", () => {
     });
   });
 
-  it("shows add filter form when Add filter button is clicked", () => {
+  it("shows add filter form when Add filter button is clicked", async () => {
     render(<FiltersLabels tasks={[]} onNavigateToFilter={onNavigateToFilter} />);
-    fireEvent.click(screen.getByText("Add filter"));
+    fireEvent.click(await screen.findByText("Add filter"));
     expect(screen.getByPlaceholderText("Filter name")).toBeTruthy();
   });
 
   it("adds a filter when form is submitted", async () => {
     render(<FiltersLabels tasks={[]} onNavigateToFilter={onNavigateToFilter} />);
-    fireEvent.click(screen.getByText("Add filter"));
+    fireEvent.click(await screen.findByText("Add filter"));
 
     fireEvent.change(screen.getByPlaceholderText("Filter name"), {
       target: { value: "High priority" },
@@ -151,6 +164,27 @@ describe("FiltersLabels", () => {
     });
   });
 
+  it("retains and retries a filter draft after save failure", async () => {
+    mockSetAppSetting
+      .mockRejectedValueOnce(new Error("save unavailable"))
+      .mockResolvedValueOnce(undefined);
+    render(<FiltersLabels tasks={[]} onNavigateToFilter={onNavigateToFilter} />);
+    fireEvent.click(await screen.findByText("Add filter"));
+    fireEvent.change(screen.getByPlaceholderText("Filter name"), {
+      target: { value: "Draft filter" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("Query (e.g., p1, #work, overdue)"), {
+      target: { value: "p1" },
+    });
+    fireEvent.click(screen.getByText("Add"));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("draft list is retained");
+    expect(screen.getByText("Draft filter")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry saving filters" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(mockSetAppSetting).toHaveBeenCalledTimes(2);
+  });
+
   it("clicking on a tag navigates to filter", async () => {
     mockListTags.mockResolvedValue([{ id: "tag-1", name: "work", color: "#ff0000" }]);
 
@@ -164,10 +198,10 @@ describe("FiltersLabels", () => {
     expect(onNavigateToFilter).toHaveBeenCalledWith("#work");
   });
 
-  it("collapses and expands My Filters section", () => {
+  it("collapses and expands My Filters section", async () => {
     render(<FiltersLabels tasks={[]} onNavigateToFilter={onNavigateToFilter} />);
     // Both sections start expanded
-    expect(screen.getByText("Your list of filters will show up here.")).toBeTruthy();
+    expect(await screen.findByText("Your list of filters will show up here.")).toBeTruthy();
 
     // Click My Filters to collapse
     fireEvent.click(screen.getByText("My Filters"));

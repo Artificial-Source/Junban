@@ -21,6 +21,9 @@ function TestConsumer() {
     panels,
     views,
     resourceStates,
+    reconciliationState,
+    reconcileAppliedMutation,
+    retryPluginReconciliation,
     executeCommand,
     refreshPlugins,
   } = usePluginContext();
@@ -37,6 +40,11 @@ function TestConsumer() {
       <span data-testid="plugin-has-data">{String(resourceStates.plugins.hasData)}</span>
       <span data-testid="plugin-error">{resourceStates.plugins.error ?? "none"}</span>
       <span data-testid="status-bar-status">{resourceStates.statusBar.status}</span>
+      <span data-testid="reconciliation">
+        {reconciliationState
+          ? `${reconciliationState.message}:${reconciliationState.error ?? "refreshing"}`
+          : "none"}
+      </span>
       <button
         data-testid="execute"
         onClick={() => void executeCommand("cmd-1").catch(() => undefined)}
@@ -45,6 +53,15 @@ function TestConsumer() {
       </button>
       <button data-testid="refresh" onClick={() => void refreshPlugins().catch(() => undefined)}>
         Refresh
+      </button>
+      <button
+        data-testid="reconcile"
+        onClick={() => void reconcileAppliedMutation("Install applied")}
+      >
+        Reconcile
+      </button>
+      <button data-testid="retry-reconciliation" onClick={() => void retryPluginReconciliation()}>
+        Retry reconciliation
       </button>
     </div>
   );
@@ -359,6 +376,31 @@ describe("PluginContext", () => {
     expect(screen.getByTestId("plugin-count")).toHaveTextContent("0");
     expect(screen.getByTestId("plugin-has-data")).toHaveTextContent("false");
     expect(screen.getByTestId("plugin-error")).toHaveTextContent("Server error");
+  });
+
+  it("retains app-lifetime applied-mutation reconciliation state and retries only reads", async () => {
+    render(
+      <PluginProvider>
+        <TestConsumer />
+      </PluginProvider>,
+    );
+    act(() => vi.advanceTimersByTime(300));
+    await waitFor(() => expect(screen.getByTestId("plugin-status")).toHaveTextContent("ready"));
+
+    vi.clearAllMocks();
+    pluginApiMocks.getPluginViews.mockRejectedValueOnce(new Error("views refresh failed"));
+    act(() => screen.getByTestId("reconcile").click());
+
+    await waitFor(() =>
+      expect(screen.getByTestId("reconciliation")).toHaveTextContent(
+        "Install applied:views refresh failed",
+      ),
+    );
+    expect(pluginApiMocks.listPlugins).toHaveBeenCalledTimes(1);
+
+    act(() => screen.getByTestId("retry-reconciliation").click());
+    await waitFor(() => expect(screen.getByTestId("reconciliation")).toHaveTextContent("none"));
+    expect(pluginApiMocks.listPlugins).toHaveBeenCalledTimes(2);
   });
 
   it("retains last-known plugin data when a refresh fails and recovers on retry", async () => {

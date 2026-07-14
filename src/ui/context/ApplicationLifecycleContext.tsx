@@ -10,6 +10,7 @@ import {
 import { getServices, requestApplicationShutdown } from "../api/direct-services.js";
 import { useDirectServices } from "../api/helpers.js";
 import { installNativeLifecycle } from "../native-lifecycle.js";
+import { RecoveryNoticePortal } from "./RecoveryNoticeContext.js";
 
 interface ApplicationLifecycleContextValue {
   flush: () => Promise<void>;
@@ -113,31 +114,33 @@ export function ApplicationLifecycleProvider({ children }: { children: ReactNode
   return (
     <ApplicationLifecycleContext.Provider value={value}>
       {persistenceError && (
-        <div
-          role="alert"
-          className="fixed inset-x-4 top-4 z-[100] mx-auto flex max-w-3xl items-start justify-between gap-4 rounded-xl border border-red-400/60 bg-red-950 px-4 py-3 text-sm text-red-50 shadow-xl"
-        >
-          <span>{persistenceError}</span>
-          <span className="flex shrink-0 gap-2">
-            {persistenceFailure?.retry && (
+        <RecoveryNoticePortal>
+          <div
+            role="alert"
+            className="pointer-events-auto flex items-start justify-between gap-4 rounded-xl border border-red-400/60 bg-red-950 px-4 py-3 text-sm text-red-50 shadow-xl"
+          >
+            <span>{persistenceError}</span>
+            <span className="flex shrink-0 gap-2">
+              {persistenceFailure?.retry && (
+                <button
+                  type="button"
+                  className="rounded bg-white/10 px-2 py-1 font-medium hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-60"
+                  onClick={() => void retryPersistence()}
+                  disabled={retryingPersistence}
+                >
+                  {retryingPersistence ? "Retrying…" : "Retry save"}
+                </button>
+              )}
               <button
                 type="button"
-                className="rounded bg-white/10 px-2 py-1 font-medium hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-60"
-                onClick={() => void retryPersistence()}
-                disabled={retryingPersistence}
+                className="rounded px-2 py-1 font-medium hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2"
+                onClick={clearPersistenceError}
               >
-                {retryingPersistence ? "Retrying…" : "Retry save"}
+                Dismiss
               </button>
-            )}
-            <button
-              type="button"
-              className="rounded px-2 py-1 font-medium hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2"
-              onClick={clearPersistenceError}
-            >
-              Dismiss
-            </button>
-          </span>
-        </div>
+            </span>
+          </div>
+        </RecoveryNoticePortal>
       )}
       {children}
     </ApplicationLifecycleContext.Provider>

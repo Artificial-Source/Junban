@@ -152,7 +152,7 @@ Purpose:
 
 - saved filters and label/tag management
 
-Label loading distinguishes initial/loading/error from a successful empty list, retains known labels across refresh failure, and exposes **Retry labels** instead of claiming no labels exist.
+Label loading distinguishes initial/loading/error from a successful empty list, retains known labels across refresh failure, and exposes **Retry labels** instead of claiming no labels exist. Saved-filter reads follow the same contract with **Retry filters**. Failed filter-list writes retain the draft list and retry the exact snapshot rather than presenting it as saved.
 
 ### Filter View
 
@@ -161,6 +161,7 @@ Label loading distinguishes initial/loading/error from a successful empty list, 
 Purpose:
 
 - render the result of a selected saved or generated filter
+- distinguish a failed saved-filter read (local **Retry filter**) from a successful response proving that the selected filter is missing
 
 ### Task Page
 
@@ -223,7 +224,7 @@ Purpose:
 - render a plugin-registered custom view
 - bridge plugin UI registrations into the routed app shell
 
-This view should stay aligned with the plugin UI registry and plugin API surface.
+Text and structured plugin views use explicit initial/loading/ready/refresh/error state. Initial and invalid-structured-content failures end in a local **Retry plugin view** action rather than an endless loader; refresh failure retains and labels the last-known-good content. Polling is serialized, and request sequence/cancellation fences prevent a response from an old view or unmounted surface from replacing the current view. Lazily resolved React plugin components use bounded attempts, explicit error, and the same local retry contract.
 
 ## Calendar Subviews
 
@@ -248,11 +249,11 @@ Month navigation clamps to the last valid day in the target month when moving fr
 - `Essentials` keeps baseline task-app preferences like date/time and task defaults.
 - `Advanced` collects optional workflow tweaks like quick capture, sound, notifications, nudges, and feature toggles so first-run settings feel lighter. Its notification section preserves `notif_browser` as the system-channel preference, uses native permission status in Tauri and browser permission on the web, validates boolean/offset values, and labels each runtime honestly. It explains close-to-tray, sleep catch-up, full-exit, browser throttling, Windows installation, and toast/sound fallback semantics without exposing lease or retry policy as user configuration.
 - The surrounding tab labels are intentionally product-facing: `AI`, `Voice`, `Extensions`, `Templates`, `Data`, and `About`.
-- The `Extensions` tab consumes explicit plugin resource state. Initial failure is not rendered as an empty plugin catalog; refresh failure keeps last-known cards, shows an alert, and offers retry. Plugin mutation follow-up refresh failures remain visible and retryable.
+- The `Extensions` tab consumes explicit plugin resource state. Initial failure is not rendered as an empty plugin catalog; refresh failure keeps last-known cards, shows an alert, and offers retry. Approval/revocation/install/uninstall success is separated from follow-up reads: if reconciliation fails, the app reports **applied; refresh pending**, disables stale mutation controls, preserves the known catalog, and offers only read-only **Retry refresh**. This state belongs to `PluginProvider`, so closing and reopening Settings cannot make a stale control repeat or reverse the mutation.
 - First-run copy intentionally nudges users toward the `Minimal` preset, and `Templates` now sits later in the settings flow so it does not crowd the first-run essentials.
 - The `Data` tab includes storage information, browser/source-run Server Connection controls, required standalone-token guidance, shared-backend warnings, and import/export tools. Persisted client URLs can switch between local and remote. When `VITE_API_URL` controls a source client, the tab instead shows the effective environment-managed URL read-only, omits the misleading local selector, and explains that returning local requires removing the env setting and restarting Vite. Every Tauri runtime hides arbitrary Remote Server controls: production stays on local direct services, while Tauri dev is pinned to the isolated local Hono backend/profile.
-- The `About` tab includes app/version metadata, Tauri update controls, system info, and a saved Error Logs panel where users can copy captured frontend errors plus backend diagnostics (storage/migration/auth/API events), app version, runtime, a sanitized current URL, and user-agent details for support/debugging. URL userinfo, query parameters, and fragments are omitted so signed links and API-key query values are not copied into support reports. In Tauri the frontend error log is stored under app data; backend diagnostics are included from the shared diagnostics helper and browser/Tauri direct-services mode persists them in localStorage.
-- Updater check, install, and restart failures are recorded in the diagnostics log and displayed with URL credentials/query/fragment values removed. Update checking stays disabled throughout installation/restart. Once installation succeeds, a restart failure enters `installed-awaiting-restart` and offers **Restart now**; it cannot race another check or execute the installer again. Restart goes through the renderer-shell lifecycle and is acknowledged to Tauri only after direct-runtime mutations are quiesced, plugin transitions drain, unload cleanup runs once, and its final sql.js flush succeeds. A preparation/flush failure cancels restart, keeps irreversible resources open, and restores the coherent runtime before resuming writes. If a required plugin cannot reactivate, Junban remains quiesced, retains the snapshot for retry, and shows the persistent lifecycle alert rather than presenting a partially restored runtime as usable. Linux updates retain the installed package type: AppImage updates replace the writable image, while `.deb` and `.rpm` updates use their matching package installer and may request administrator approval.
+- The `About` tab includes app/version metadata, Tauri update controls, system info, and a saved Error Logs panel where users can copy captured frontend errors plus backend diagnostics (storage/migration/auth/API events), app version, runtime, a sanitized current URL, and user-agent details for support/debugging. URL userinfo, query parameters, and fragments are omitted so signed links and API-key query values are not copied into support reports. Initial storage/task/plugin read failures render `Unknown` plus **Retry system info** instead of inventing SQLite or zero counts; successful zero remains distinct. In Tauri the frontend error log is stored under app data; backend diagnostics are included from the shared diagnostics helper and browser/Tauri direct-services mode persists them in localStorage.
+- Updater check, install, and restart failures are recorded in the diagnostics log and displayed with URL credentials/query/fragment values removed. The updater operation and lock live in app-lifetime `UpdaterProvider`, not `AboutTab`; tab switching, Settings close, and About unmount cannot lose an active install or restart-only recovery. Update checking stays disabled from an available update through installation/restart. Once installation succeeds, a restart failure enters `installed-awaiting-restart` and offers **Restart now**; it cannot race another check or execute the installer again. Restart goes through the renderer-shell lifecycle and is acknowledged to Tauri only after direct-runtime mutations are quiesced, plugin transitions drain, unload cleanup runs once, and its final sql.js flush succeeds. A preparation/flush failure cancels restart, keeps irreversible resources open, and restores the coherent runtime before resuming writes. If a required plugin cannot reactivate, Junban remains quiesced, retains the snapshot for retry, and shows the persistent lifecycle alert rather than presenting a partially restored runtime as usable. Linux updates retain the installed package type: AppImage updates replace the writable image, while `.deb` and `.rpm` updates use their matching package installer and may request administrator approval.
 
 It is responsible for:
 
@@ -261,6 +262,7 @@ It is responsible for:
 - mobile drill-down layout; closing Settings after launch from the mobile drawer reopens that drawer before restoring the exact Settings trigger
 - tab switching with `aria-current` on the active desktop tab
 - lazy tab loading
+- shared recovery notices that remain live and visible while their one DOM host follows the topmost nested modal focus scope
 
 `src/ui/views/settings/components.tsx` supplies the common control contract. Rows associate visible labels and descriptions with native controls; toggles are required-name native checkboxes; segmented and color choices are native radio groups; selects are labeled; and dependent controls use the actual `disabled` state. Tab-specific controls follow the same native-label/state rules, including sliders and extension/plugin settings.
 

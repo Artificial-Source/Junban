@@ -81,6 +81,46 @@ describe("PluginSettingsPanel", () => {
     expect(input).toHaveValue("my unsaved draft");
   });
 
+  it("namespaces write settlement across plugin A to B to A navigation", async () => {
+    const oldAWrite = deferred<void>();
+    const currentAWrite = deferred<void>();
+    pluginSettingsMocks.getPluginSettings
+      .mockResolvedValueOnce({ greeting: "A initial" })
+      .mockResolvedValueOnce({ greeting: "B value" })
+      .mockResolvedValueOnce({ greeting: "A reloaded" });
+    pluginSettingsMocks.updatePluginSetting
+      .mockImplementationOnce(() => oldAWrite.promise)
+      .mockImplementationOnce(() => currentAWrite.promise);
+
+    const view = render(<PluginSettings pluginId="plugin-a" definitions={definitions} />);
+    const input = await screen.findByRole("textbox", { name: "Greeting" });
+    await waitFor(() => expect(input).toHaveValue("A initial"));
+    fireEvent.change(input, { target: { value: "old A draft" } });
+
+    view.rerender(<PluginSettings pluginId="plugin-b" definitions={definitions} />);
+    await waitFor(() =>
+      expect(screen.getByRole("textbox", { name: "Greeting" })).toHaveValue("B value"),
+    );
+
+    view.rerender(<PluginSettings pluginId="plugin-a" definitions={definitions} />);
+    await waitFor(() =>
+      expect(screen.getByRole("textbox", { name: "Greeting" })).toHaveValue("A reloaded"),
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: "Greeting" }), {
+      target: { value: "current A draft" },
+    });
+    expect(pluginSettingsMocks.updatePluginSetting).toHaveBeenCalledTimes(1);
+
+    await act(async () => oldAWrite.resolve());
+    await waitFor(() => expect(pluginSettingsMocks.updatePluginSetting).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("textbox", { name: "Greeting" })).toHaveValue("current A draft");
+    expect(screen.getByText("Saving Greeting...")).toBeInTheDocument();
+
+    await act(async () => currentAWrite.resolve());
+    await waitFor(() => expect(screen.queryByText("Saving Greeting...")).not.toBeInTheDocument());
+    expect(screen.getByRole("textbox", { name: "Greeting" })).toHaveValue("current A draft");
+  });
+
   it("serializes rapid writes per key and never presents an older response as the saved draft", async () => {
     const firstWrite = deferred<void>();
     const secondWrite = deferred<void>();

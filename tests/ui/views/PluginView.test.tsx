@@ -1,31 +1,129 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { clearErrorLog, getErrorLogEntries } from "../../../src/ui/errors/error-log.js";
 
-// Mock the API
-vi.mock("../../../src/ui/api/index.js", () => ({
-  api: {
-    getPluginViewContent: vi.fn().mockResolvedValue("text content"),
-    executePluginCommand: vi.fn(),
-  },
+const pluginViewMocks = vi.hoisted(() => ({
+  getPluginViewContent: vi.fn().mockResolvedValue("text content"),
+  executePluginCommand: vi.fn(),
+  resolveBuiltinComponent: vi.fn(),
+}));
+
+vi.mock("../../../src/ui/api/index.js", () => ({ api: pluginViewMocks }));
+vi.mock("../../../src/ui/context/builtin-views.js", () => ({
+  resolveBuiltinComponent: (...args: unknown[]) => pluginViewMocks.resolveBuiltinComponent(...args),
 }));
 
 import { PluginView, PluginErrorBoundary } from "../../../src/ui/views/PluginView.js";
 import type { ViewInfo } from "../../../src/ui/api/plugins.js";
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
+
 afterEach(() => {
   clearErrorLog();
+  vi.useRealTimers();
 });
 
 describe("PluginView", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    pluginViewMocks.getPluginViewContent.mockResolvedValue("text content");
+    pluginViewMocks.executePluginCommand.mockResolvedValue(undefined);
+    pluginViewMocks.resolveBuiltinComponent.mockResolvedValue(null);
   });
 
   it("should render text content by default", async () => {
     render(<PluginView viewId="test-view" />);
     // Text view fetches content asynchronously
     expect(await screen.findByText("text content")).toBeDefined();
+  });
+
+  it("shows an initial content error with local retry", async () => {
+    pluginViewMocks.getPluginViewContent
+      .mockRejectedValueOnce(new Error("content unavailable"))
+      .mockResolvedValueOnce("recovered content");
+
+    render(<PluginView viewId="recoverable-view" />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("content unavailable");
+    fireEvent.click(screen.getByRole("button", { name: "Retry plugin view" }));
+    expect(await screen.findByText("recovered content")).toBeInTheDocument();
+  });
+
+  it("keeps last-known content on refresh failure and fences stale view responses", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    pluginViewMocks.getPluginViewContent
+      .mockResolvedValueOnce("last known content")
+      .mockRejectedValueOnce(new Error("refresh unavailable"));
+
+    const view = render(<PluginView viewId="first-view" />);
+    await waitFor(() => expect(screen.getByText("last known content")).toBeInTheDocument());
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "could not be refreshed. Showing the last known content",
+    );
+    expect(screen.getByText("last known content")).toBeInTheDocument();
+
+    const stale = deferred<string>();
+    const current = deferred<string>();
+    pluginViewMocks.getPluginViewContent
+      .mockImplementationOnce(() => stale.promise)
+      .mockImplementationOnce(() => current.promise);
+    view.rerender(<PluginView viewId="stale-view" />);
+    view.rerender(<PluginView viewId="current-view" />);
+    await act(async () => current.resolve("current content"));
+    expect(screen.getByText("current content")).toBeInTheDocument();
+    await act(async () => stale.resolve("stale content"));
+    expect(screen.getByText("current content")).toBeInTheDocument();
+    expect(screen.queryByText("stale content")).not.toBeInTheDocument();
+    vi.useRealTimers();
+  });
+
+  it("turns invalid structured content into an error instead of an endless loader", async () => {
+    pluginViewMocks.getPluginViewContent.mockResolvedValueOnce("not json");
+    const viewInfo: ViewInfo = {
+      id: "structured-view",
+      name: "Structured",
+      icon: "box",
+      slot: "tools",
+      contentType: "structured",
+      pluginId: "structured-plugin",
+    };
+
+    render(<PluginView viewId="structured-view" viewInfo={viewInfo} />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("invalid structured content");
+    expect(screen.queryByText("Loading plugin view...")).not.toBeInTheDocument();
+  });
+
+  it("ends component loading in an error and supports local retry", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const viewInfo: ViewInfo = {
+      id: "lazy-react-view",
+      name: "Lazy React View",
+      icon: "component",
+      slot: "tools",
+      contentType: "react",
+      pluginId: "lazy-plugin",
+    };
+    render(<PluginView viewId="lazy-react-view" viewInfo={viewInfo} />);
+
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(screen.getByRole("alert")).toHaveTextContent("component is not ready");
+    expect(pluginViewMocks.resolveBuiltinComponent).toHaveBeenCalledTimes(3);
+
+    pluginViewMocks.resolveBuiltinComponent.mockResolvedValueOnce(() => (
+      <div>Recovered component</div>
+    ));
+    fireEvent.click(screen.getByRole("button", { name: "Retry plugin view" }));
+    expect(await screen.findByText("Recovered component")).toBeInTheDocument();
   });
 
   it("should render React component when contentType is react", () => {

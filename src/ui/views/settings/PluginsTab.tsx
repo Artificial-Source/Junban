@@ -27,11 +27,10 @@ export function PluginsTab() {
   const {
     plugins,
     resourceStates,
+    reconciliationState,
     refreshPlugins,
-    refreshViews,
-    refreshPanels,
-    refreshStatusBar,
-    refreshCommands,
+    reconcileAppliedMutation,
+    retryPluginReconciliation,
   } = usePluginContext();
   const { settings, refreshSettings } = useGeneralSettings();
   const [expandedPlugin, setExpandedPlugin] = useState<string | null>(null);
@@ -47,21 +46,6 @@ export function PluginsTab() {
 
   const isRestricted = settings.community_plugins_enabled !== "true";
   const pluginLoadState = resourceStates.plugins;
-
-  const retryPluginData = async () => {
-    setActionError(null);
-    try {
-      await Promise.all([
-        refreshPlugins(),
-        refreshViews(),
-        refreshPanels(),
-        refreshStatusBar(),
-        refreshCommands(),
-      ]);
-    } catch {
-      setActionError("Plugin data is still unavailable. Check your connection and retry.");
-    }
-  };
 
   const builtinPlugins = useMemo(() => {
     const builtin = plugins.filter((p) => p.builtin);
@@ -91,81 +75,61 @@ export function PluginsTab() {
   }, [plugins, searchQuery]);
 
   const handleApprove = async (permissions: string[]) => {
-    if (permissionPlugin) {
-      try {
-        setActionError(null);
-        await measureAsync(
-          "junban:plugin-enable",
-          async () => {
-            await api.approvePluginPermissions(permissionPlugin.id, permissions);
-            setPermissionPlugin(null);
-            await Promise.all([
-              refreshPlugins(),
-              refreshViews(),
-              refreshPanels(),
-              refreshStatusBar(),
-              refreshCommands(),
-            ]);
-          },
-          { pluginId: permissionPlugin.id, mode: "approve" },
-        );
-      } catch (err) {
-        setActionError(pluginActionError(err, "Failed to approve plugin permissions"));
-      }
-    }
-  };
-
-  const handleRevoke = async (pluginId: string) => {
+    if (!permissionPlugin || reconciliationState) return;
+    const pluginId = permissionPlugin.id;
     try {
       setActionError(null);
       await measureAsync(
-        "junban:plugin-disable",
-        async () => {
-          await api.revokePluginPermissions(pluginId);
-          await Promise.all([
-            refreshPlugins(),
-            refreshViews(),
-            refreshPanels(),
-            refreshStatusBar(),
-            refreshCommands(),
-          ]);
-        },
-        { pluginId },
+        "junban:plugin-enable",
+        () => api.approvePluginPermissions(pluginId, permissions),
+        { pluginId, mode: "approve" },
       );
-    } catch (err) {
-      setActionError(pluginActionError(err, "Failed to revoke plugin permissions"));
+    } catch (error) {
+      setActionError(pluginActionError(error, "Failed to approve plugin permissions"));
+      return;
     }
+
+    // Approval is already applied. Close the mutation dialog before any read
+    // reconciliation so stale UI can never submit the approval again.
+    setPermissionPlugin(null);
+    await reconcileAppliedMutation("Plugin permission approval applied");
+  };
+
+  const handleRevoke = async (pluginId: string) => {
+    if (reconciliationState) return;
+    try {
+      setActionError(null);
+      await measureAsync("junban:plugin-disable", () => api.revokePluginPermissions(pluginId), {
+        pluginId,
+      });
+    } catch (error) {
+      setActionError(pluginActionError(error, "Failed to revoke plugin permissions"));
+      return;
+    }
+    await reconcileAppliedMutation("Plugin permission revocation applied");
   };
 
   const handleToggleBuiltin = async (pluginId: string) => {
+    if (reconciliationState) return;
     const plugin = plugins.find((p) => p.id === pluginId);
-    if (!plugin) {
-      return;
-    }
+    if (!plugin) return;
     // Show permission dialog when enabling a built-in plugin that has permissions and isn't already enabled
     if (!plugin.enabled && plugin.permissions.length > 0) {
       setPermissionPlugin(plugin);
       return;
     }
     setToggling((prev) => new Set(prev).add(pluginId));
+    let applied = false;
     try {
       setActionError(null);
       await measureAsync(
         plugin.enabled ? "junban:plugin-disable" : "junban:plugin-enable",
-        async () => {
-          await api.togglePlugin(pluginId);
-          await Promise.all([
-            refreshPlugins(),
-            refreshViews(),
-            refreshPanels(),
-            refreshStatusBar(),
-            refreshCommands(),
-          ]);
-        },
+        () => api.togglePlugin(pluginId),
         { pluginId },
       );
-    } catch (err) {
-      setActionError(pluginActionError(err, "Failed to toggle plugin"));
+      applied = true;
+    } catch (error) {
+      setActionError(pluginActionError(error, "Failed to toggle plugin"));
     } finally {
       setToggling((prev) => {
         const next = new Set(prev);
@@ -173,6 +137,7 @@ export function PluginsTab() {
         return next;
       });
     }
+    if (applied) await reconcileAppliedMutation("Plugin state change applied");
   };
 
   return (
@@ -191,7 +156,8 @@ export function PluginsTab() {
               </p>
               <button
                 onClick={() => setShowSafetyDialog(true)}
-                className="mt-2 rounded text-xs font-medium text-on-surface-secondary underline hover:text-on-surface"
+                disabled={reconciliationState !== null}
+                className="mt-2 rounded text-xs font-medium text-on-surface-secondary underline hover:text-on-surface disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Turn off Restricted Mode
               </button>
@@ -200,7 +166,7 @@ export function PluginsTab() {
         </div>
       )}
 
-      {pluginLoadState.status === "error" && (
+      {pluginLoadState.status === "error" && !reconciliationState && (
         <div className="mb-4 rounded-lg border border-error/30 bg-error/5 p-3" role="alert">
           <p className="text-sm text-error">
             {pluginLoadState.hasData
@@ -218,16 +184,25 @@ export function PluginsTab() {
         </div>
       )}
 
-      {actionError && (
+      {reconciliationState?.error && (
         <div className="mb-4 text-sm text-error" role="alert">
-          <p>{actionError}</p>
+          <p>
+            {reconciliationState.message}; refresh pending. Showing the last known plugin data.{" "}
+            {reconciliationState.error}
+          </p>
           <button
             type="button"
             className="mt-2 rounded border border-current px-2.5 py-1 text-xs font-medium hover:bg-error/10"
-            onClick={() => void retryPluginData()}
+            onClick={() => void retryPluginReconciliation()}
           >
-            Retry plugin data
+            Retry refresh
           </button>
+        </div>
+      )}
+
+      {actionError && (
+        <div className="mb-4 text-sm text-error" role="alert">
+          <p>{actionError}</p>
         </div>
       )}
 
@@ -269,6 +244,7 @@ export function PluginsTab() {
                 }
                 toggling={toggling.has(plugin.id)}
                 onToggle={() => handleToggleBuiltin(plugin.id)}
+                mutationDisabled={reconciliationState !== null}
               />
             ))}
           </div>
@@ -292,6 +268,7 @@ export function PluginsTab() {
               <Toggle
                 label="Community plugins"
                 enabled={settings.community_plugins_enabled === "true"}
+                disabled={reconciliationState !== null}
                 onToggle={() => {
                   if (settings.community_plugins_enabled === "true") {
                     api
@@ -323,6 +300,7 @@ export function PluginsTab() {
                 onRequestApproval={() => setPermissionPlugin(plugin)}
                 onRevoke={() => handleRevoke(plugin.id)}
                 isRestricted={isRestricted}
+                mutationDisabled={reconciliationState !== null}
               />
             ))}
           </div>
@@ -352,7 +330,8 @@ export function PluginsTab() {
         <div className="border-t border-border pt-6">
           <button
             onClick={() => setBrowserOpen(true)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-accent text-white hover:bg-accent-hover transition-colors text-sm font-medium"
+            disabled={reconciliationState !== null}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-accent text-white hover:bg-accent-hover transition-colors text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Puzzle size={16} />
             Browse Community Plugins
@@ -422,6 +401,7 @@ export function PluginsTab() {
                 Keep Restricted
               </button>
               <button
+                disabled={reconciliationState !== null}
                 onClick={() => {
                   api
                     .setCommunityPluginsEnabled(true)

@@ -26,7 +26,12 @@ import type {
   TaskActivity,
 } from "../../core/types.js";
 import type { View } from "../hooks/useRouting.js";
-import { parseSavedFilters, SAVED_FILTERS_KEY, type SavedFilter } from "../saved-filters.js";
+import {
+  parseSavedFilters,
+  SAVED_FILTERS_CHANGED_EVENT,
+  SAVED_FILTERS_KEY,
+  type SavedFilter,
+} from "../saved-filters.js";
 
 const SIDEBAR_COLLAPSED_STORAGE_KEY = "junban.ui.sidebar.collapsed";
 
@@ -346,6 +351,21 @@ export function useAppState(routing: {
     } finally {
       if (recoveryRetry) setSavedFiltersRetryPending(false);
     }
+  }, []);
+
+  useEffect(() => {
+    const handleSavedFiltersChanged = (
+      event: WindowEventMap[typeof SAVED_FILTERS_CHANGED_EVENT],
+    ) => {
+      // A committed write is newer authority than any read already in flight.
+      savedFiltersRequestSequence.current += 1;
+      setSavedFilters(event.detail.filters.map((filter) => ({ ...filter })));
+      setSavedFiltersLoadState({ status: "ready", hasData: true, error: null });
+      setSavedFiltersRetryPending(false);
+    };
+
+    window.addEventListener(SAVED_FILTERS_CHANGED_EVENT, handleSavedFiltersChanged);
+    return () => window.removeEventListener(SAVED_FILTERS_CHANGED_EVENT, handleSavedFiltersChanged);
   }, []);
 
   useEffect(() => {

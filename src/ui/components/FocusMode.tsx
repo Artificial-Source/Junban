@@ -85,9 +85,21 @@ export function FocusMode({ tasks, onComplete, onClose, onPendingChange }: Focus
   const dialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(dialogRef, true);
 
+  const focusDialogFallback = useCallback(() => {
+    const dialog = dialogRef.current;
+    if (dialog && findTopmostFocusTrap() === dialog) {
+      dialog.focus({ preventScroll: true });
+    }
+  }, []);
+  const focusCompleteAction = useCallback(() => {
+    if (findTopmostFocusTrap() === dialogRef.current) {
+      completeButtonRef.current?.focus({ preventScroll: true });
+    }
+  }, []);
+
   useEffect(() => {
-    if (!pending && error) completeButtonRef.current?.focus({ preventScroll: true });
-  }, [error, pending]);
+    if (!pending && error) focusCompleteAction();
+  }, [error, focusCompleteAction, pending]);
 
   const currentTask = tasks[currentIndex] ?? null;
   const total = tasks.length;
@@ -115,6 +127,9 @@ export function FocusMode({ tasks, onComplete, onClose, onPendingChange }: Focus
   const completeAndAdvance = useCallback(async () => {
     if (!currentTask || pendingRef.current) return;
     pendingRef.current = true;
+    // Move focus before React disables the currently focused action. Otherwise
+    // browsers may drop focus to body while every task control is disabled.
+    focusDialogFallback();
     setPending(true);
     onPendingChange?.(true);
     setError(null);
@@ -122,20 +137,28 @@ export function FocusMode({ tasks, onComplete, onClose, onPendingChange }: Focus
       const outcome = await onComplete(currentTask.id);
       if (!isTaskMutationApplied(outcome)) {
         setError(outcome.message);
-        requestAnimationFrame(() => completeButtonRef.current?.focus({ preventScroll: true }));
+        requestAnimationFrame(focusCompleteAction);
         return;
       }
       // After completing, the task list shrinks. Stay at the same index when possible.
       if (currentIndex >= total - 1) setCurrentIndex(Math.max(0, total - 2));
     } catch (caught) {
       setError(taskMutationThrownMessage(caught, "The task could not be completed."));
-      requestAnimationFrame(() => completeButtonRef.current?.focus({ preventScroll: true }));
+      requestAnimationFrame(focusCompleteAction);
     } finally {
       pendingRef.current = false;
       setPending(false);
       onPendingChange?.(false);
     }
-  }, [currentTask, currentIndex, onComplete, onPendingChange, total]);
+  }, [
+    currentTask,
+    currentIndex,
+    focusCompleteAction,
+    focusDialogFallback,
+    onComplete,
+    onPendingChange,
+    total,
+  ]);
 
   useEffect(() => {
     if (!pending) return;

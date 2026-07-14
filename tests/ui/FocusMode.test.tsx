@@ -331,6 +331,65 @@ describe("FocusMode", () => {
     expect(onPendingChange).toHaveBeenLastCalledWith(false);
   });
 
+  it("keeps deferred completion focus in the exact topmost trap while controls disable", async () => {
+    const user = userEvent.setup();
+    let resolveCompletion!: (outcome: TaskMutationOutcome<Task>) => void;
+    const completion = new Promise<TaskMutationOutcome<Task>>((resolve) => {
+      resolveCompletion = resolve;
+    });
+    const onComplete = vi.fn(() => completion);
+    const tasks = [makeTask(), makeTask({ id: "t2", title: "Second" })];
+    const nestedProps = {
+      title: "Deferred nested confirmation",
+      message: "This trap must retain focus.",
+      onConfirm: vi.fn(),
+      onCancel: vi.fn(),
+    };
+    const { rerender } = render(
+      <>
+        <FocusMode tasks={tasks} onComplete={onComplete} onClose={vi.fn()} />
+        <ConfirmDialog open={false} {...nestedProps} />
+      </>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Complete" }));
+    const focusMode = screen.getByRole("dialog", { name: "Focus mode" });
+    expect(focusMode).toHaveAttribute("aria-busy", "true");
+    expect(focusMode).toHaveFocus();
+
+    await user.tab();
+    expect(focusMode).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(focusMode).toHaveFocus();
+
+    rerender(
+      <>
+        <FocusMode tasks={tasks} onComplete={onComplete} onClose={vi.fn()} />
+        <ConfirmDialog open {...nestedProps} />
+      </>,
+    );
+    const nested = screen.getByRole("dialog", { name: "Deferred nested confirmation" });
+    const confirm = screen.getByRole("button", { name: "Delete" });
+    expect(confirm).toHaveFocus();
+
+    await user.tab();
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    expect(cancel).toHaveFocus();
+    expect(focusMode).not.toHaveFocus();
+
+    await act(async () =>
+      resolveCompletion({
+        state: "durably-acknowledged",
+        operation: "tasks.complete",
+        committed: true,
+        durablyAcknowledged: true,
+        value: tasks[0],
+      }),
+    );
+    expect(nested).toContainElement(document.activeElement as HTMLElement);
+    expect(cancel).toHaveFocus();
+  });
+
   it("does not advance after a rejected completion and restores the action focus", async () => {
     const onComplete = vi.fn().mockResolvedValue({
       state: "failed",

@@ -79,6 +79,7 @@ vi.mock("../../../src/ui/api/settings.js", () => ({
 vi.mock("../../../src/utils/tauri.js", () => ({ isTauri: () => false }));
 
 import { useAppState } from "../../../src/ui/app/useAppState.js";
+import { publishSavedFiltersChanged } from "../../../src/ui/saved-filters.js";
 
 function RecoveryHarness() {
   const state = useAppState({
@@ -170,6 +171,31 @@ describe("useAppState auxiliary read recovery", () => {
     await waitFor(() => expect(screen.getByTestId("filters-status")).toHaveTextContent("ready"));
     expect(screen.getByTestId("filters-has-data")).toHaveTextContent("true");
     expect(screen.getByTestId("filters")).toHaveTextContent("Recovered filter");
+  });
+
+  it("applies a committed saved-filter event and fences an older read", async () => {
+    let resolveInitialRead!: (value: string | null) => void;
+    appStateMocks.savedFiltersSetting.mockImplementationOnce(
+      () =>
+        new Promise<string | null>((resolve) => {
+          resolveInitialRead = resolve;
+        }),
+    );
+    render(<RecoveryHarness />);
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+
+    act(() => {
+      publishSavedFiltersChanged([{ id: "committed", name: "Committed filter", query: "p1" }]);
+    });
+    expect(screen.getByTestId("filters-status")).toHaveTextContent("ready");
+    expect(screen.getByTestId("filters-has-data")).toHaveTextContent("true");
+    expect(screen.getByTestId("filters")).toHaveTextContent("Committed filter");
+
+    await act(async () => {
+      resolveInitialRead(JSON.stringify([{ id: "stale", name: "Stale filter", query: "p4" }]));
+    });
+    expect(screen.getByTestId("filters")).toHaveTextContent("Committed filter");
+    expect(screen.getByTestId("filters")).not.toHaveTextContent("Stale filter");
   });
 
   it("retains last-known saved filters when a later read fails", async () => {

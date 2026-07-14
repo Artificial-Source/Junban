@@ -1,4 +1,5 @@
 export const SAVED_FILTERS_KEY = "saved_filters";
+export const SAVED_FILTERS_CHANGED_EVENT = "junban:saved-filters-changed";
 
 export interface SavedFilter {
   id: string;
@@ -18,6 +19,16 @@ function isSavedFilter(value: unknown): value is SavedFilter {
   );
 }
 
+export interface SavedFiltersChangedDetail {
+  filters: SavedFilter[];
+}
+
+declare global {
+  interface WindowEventMap {
+    [SAVED_FILTERS_CHANGED_EVENT]: CustomEvent<SavedFiltersChangedDetail>;
+  }
+}
+
 export function parseSavedFilters(value: string | null): SavedFilter[] {
   if (!value) return [];
   const parsed: unknown = JSON.parse(value);
@@ -25,4 +36,14 @@ export function parseSavedFilters(value: string | null): SavedFilter[] {
     throw new Error("Saved filter data is invalid");
   }
   return parsed;
+}
+
+/** Publish an acknowledged persisted snapshot to app-level saved-filter consumers. */
+export function publishSavedFiltersChanged(filters: SavedFilter[]): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent<SavedFiltersChangedDetail>(SAVED_FILTERS_CHANGED_EVENT, {
+      detail: { filters: filters.map((filter) => ({ ...filter })) },
+    }),
+  );
 }

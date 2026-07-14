@@ -283,16 +283,16 @@
 
 ## useFocusTrap.ts
 
-- **Path:** `src/ui/hooks/useFocusTrap.ts` (51 lines)
-- **Purpose:** Custom focus trap hook for modals and drawers. Saves the previously focused element on activation, focuses the first focusable child, traps Tab/Shift+Tab within the container, and restores focus on deactivation.
+- **Path:** `src/ui/hooks/useFocusTrap.ts`
+- **Purpose:** Custom focus trap hook for modals and drawers. Saves the previously focused element on activation, focuses the preferred enabled child or a stable container fallback, traps Tab/Shift+Tab within the exact topmost container, and restores focus on deactivation.
 - **Key Exports:** `useFocusTrap`
 - **Params:**
   - `containerRef: RefObject<HTMLElement | null>` -- ref to the container element to trap focus within
   - `active: boolean` -- whether the trap is active
 - **Return Value:** None (side effect only)
-- **Key Dependencies:** None
+- **Key Dependencies:** `RecoveryNoticeContext.findTopmostFocusTrap`
 - **Used By:** `MobileDrawer.tsx`, `CommandPalette.tsx`, `SearchModal.tsx`, `ConfirmDialog.tsx`, `AddProjectModal.tsx`, `TaskDetailPanel.tsx`, `TaskJar.tsx`, `FocusMode.tsx`, and plugin permission dialogs.
-- **Notes:** Each active trap marks its exact container with `data-focus-trap-active="true"`; recovery notices use the topmost such container rather than guessing from an outer `role="dialog"`. The marker is removed on cleanup. The hook queries tabbable elements (`a[href]`, enabled form controls/buttons, and explicit `tabindex` targets) while excluding `tabindex="-1"` controls. Tab on the last element wraps to the first; Shift+Tab on the first wraps to the last. Restores the originally focused element when the trap deactivates.
+- **Notes:** Each active trap marks its exact container with `data-focus-trap-active="true"`; recovery notices and keyboard handling use the same topmost resolver rather than guessing from an outer `role="dialog"`. The hook gives containers without an existing `tabindex` a temporary `tabindex="-1"` fallback and removes it on cleanup. It queries tabbable elements (`a[href]`, enabled form controls/buttons, and explicit `tabindex` targets) while excluding `tabindex="-1"` controls. Tab on the last element wraps to the first; Shift+Tab on the first wraps to the last. When no enabled child remains, both keys are prevented and focus stays on the exact topmost trap fallback instead of escaping to `body`, an underlying app control, or a parent modal. Restores the originally focused element when the trap deactivates.
 
 ---
 

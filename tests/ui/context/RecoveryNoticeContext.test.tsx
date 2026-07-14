@@ -89,6 +89,16 @@ function FocusedModal({
   );
 }
 
+function EmptyFocusedModal() {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef, true);
+  return (
+    <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Pending empty modal">
+      <p>Waiting for the operation.</p>
+    </div>
+  );
+}
+
 function ConfirmDialogHarness() {
   const parentRef = useRef<HTMLDivElement>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -235,6 +245,29 @@ describe("recovery notice focus ownership", () => {
       expect(screen.getByRole("button", { name: "Open nested modal" })).toHaveFocus(),
     );
     expect(settings).toContainElement(document.activeElement as HTMLElement);
+    expect(document.body).not.toHaveFocus();
+  });
+
+  it("repairs notice removal to the active trap fallback when no child is tabbable", async () => {
+    render(
+      <RecoveryNoticeProvider>
+        <ApplicationLifecycleProvider>
+          <EmptyFocusedModal />
+        </ApplicationLifecycleProvider>
+      </RecoveryNoticeProvider>,
+    );
+    dispatchDurabilityFailure();
+
+    const dialog = screen.getByRole("dialog", { name: "Pending empty modal" });
+    const retry = await screen.findByRole("button", { name: "Retry save" });
+    await waitFor(() => expect(dialog).toContainElement(retry));
+    retry.focus();
+
+    dispatchDurabilityRecovered();
+
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    await waitFor(() => expect(dialog).toHaveFocus());
+    expect(dialog).toHaveAttribute("tabindex", "-1");
     expect(document.body).not.toHaveFocus();
   });
 

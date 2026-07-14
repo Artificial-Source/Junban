@@ -4,7 +4,12 @@ import { api } from "../api/index.js";
 import type { Task } from "../../core/types.js";
 import { createLogger } from "../../utils/logger.js";
 import { sanitizeUrlsInTextForLogging } from "../../utils/url-sanitizer.js";
-import { parseSavedFilters, SAVED_FILTERS_KEY, type SavedFilter } from "../saved-filters.js";
+import {
+  parseSavedFilters,
+  publishSavedFiltersChanged,
+  SAVED_FILTERS_KEY,
+  type SavedFilter,
+} from "../saved-filters.js";
 
 const log = createLogger("filters");
 
@@ -171,6 +176,7 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
     setFilterWriteFailure(null);
     void api.setAppSetting(SAVED_FILTERS_KEY, JSON.stringify(filters)).then(
       () => {
+        publishSavedFiltersChanged(filters);
         if (!mountedRef.current || sequence !== filterWriteSequenceRef.current) return;
         filterWritePendingRef.current = false;
         setFilterWritePending(false);
@@ -219,6 +225,7 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
 
       try {
         await api.setAppSetting(SAVED_FILTERS_KEY, JSON.stringify(nextFilters));
+        publishSavedFiltersChanged(nextFilters);
         if (!mountedRef.current || sequence !== filterWriteSequenceRef.current) return;
 
         setSavedFilters(nextFilters);

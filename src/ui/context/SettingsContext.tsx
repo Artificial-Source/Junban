@@ -207,49 +207,11 @@ const SettingsContext = createContext<SettingsContextValue>({
   refreshSettings: async () => DEFAULT_SETTINGS,
 });
 
-/** Darken a hex color by reducing lightness in HSL space. */
-function darkenColor(hex: string, amount: number): string {
-  const r = parseInt(hex.slice(1, 3), 16) / 255;
-  const g = parseInt(hex.slice(3, 5), 16) / 255;
-  const b = parseInt(hex.slice(5, 7), 16) / 255;
-
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  let h = 0;
-  let s = 0;
-  let l = (max + min) / 2;
-
-  if (max !== min) {
-    const d = max - min;
-    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
-    else if (max === g) h = ((b - r) / d + 2) / 6;
-    else h = ((r - g) / d + 4) / 6;
-  }
-
-  l = Math.max(0, l - amount);
-
-  const hue2rgb = (p: number, q: number, t: number) => {
-    if (t < 0) t += 1;
-    if (t > 1) t -= 1;
-    if (t < 1 / 6) return p + (q - p) * 6 * t;
-    if (t < 1 / 2) return q;
-    if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
-    return p;
-  };
-
-  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
-  const p = 2 * l - q;
-  const rr = Math.round(hue2rgb(p, q, h + 1 / 3) * 255);
-  const gg = Math.round(hue2rgb(p, q, h) * 255);
-  const bb = Math.round(hue2rgb(p, q, h - 1 / 3) * 255);
-
-  return `#${rr.toString(16).padStart(2, "0")}${gg.toString(16).padStart(2, "0")}${bb.toString(16).padStart(2, "0")}`;
-}
-
 function applyAccentColor(color: string) {
+  // Persisted customization owns only the decorative raw accent. Clear the old
+  // inline hover derivative so stylesheet-owned compatibility fallbacks win.
+  document.documentElement.style.removeProperty("--color-accent-hover");
   document.documentElement.style.setProperty("--color-accent", color);
-  document.documentElement.style.setProperty("--color-accent-hover", darkenColor(color, 0.08));
 }
 
 function applyDensity(density: GeneralSettings["density"]) {

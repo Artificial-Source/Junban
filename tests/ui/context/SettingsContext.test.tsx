@@ -114,7 +114,17 @@ describe("SettingsContext", () => {
     settingsApiMocks.diagnostic.mockReset();
     // Reset document element state
     document.documentElement.style.removeProperty("--color-accent");
-    document.documentElement.style.removeProperty("--color-accent-hover");
+    for (const token of [
+      "--color-accent-hover",
+      "--color-accent-action",
+      "--color-accent-action-hover",
+      "--color-accent-foreground",
+      "--color-accent-foreground-hover",
+      "--color-focus",
+      "--color-on-accent-action",
+    ]) {
+      document.documentElement.style.removeProperty(token);
+    }
     document.documentElement.classList.remove(
       "density-compact",
       "density-comfortable",
@@ -263,6 +273,18 @@ describe("SettingsContext", () => {
     });
 
     expect(screen.getByTestId("accent").textContent).toBe("#ef4444");
+    expect(document.documentElement.style.getPropertyValue("--color-accent")).toBe("#ef4444");
+    for (const token of [
+      "--color-accent-hover",
+      "--color-accent-action",
+      "--color-accent-action-hover",
+      "--color-accent-foreground",
+      "--color-accent-foreground-hover",
+      "--color-focus",
+      "--color-on-accent-action",
+    ]) {
+      expect(document.documentElement.style.getPropertyValue(token), token).toBe("");
+    }
     await waitFor(() =>
       expect(settingsApiMocks.setAppSetting).toHaveBeenCalledWith("accent_color", "#ef4444"),
     );
@@ -414,7 +436,8 @@ describe("SettingsContext", () => {
     expect(screen.getByTestId("authoritative-density")).toHaveTextContent("compact");
   });
 
-  it("accent color change applies CSS variable to documentElement", async () => {
+  it("accent color change applies only the raw CSS variable to documentElement", async () => {
+    document.documentElement.style.setProperty("--color-accent-hover", "#ff0000");
     render(
       <SettingsProvider>
         <TestConsumer />
@@ -430,7 +453,7 @@ describe("SettingsContext", () => {
     });
 
     expect(document.documentElement.style.getPropertyValue("--color-accent")).toBe("#ef4444");
-    expect(document.documentElement.style.getPropertyValue("--color-accent-hover")).toBeTruthy();
+    expect(document.documentElement.style.getPropertyValue("--color-accent-hover")).toBe("");
   });
 
   it("density change applies CSS class to documentElement", async () => {

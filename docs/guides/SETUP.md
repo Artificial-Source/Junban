@@ -27,6 +27,12 @@ Rust and Tauri system libraries are only needed if you want to build the desktop
 
 Desktop reminder banners use the pinned Rust `tauri-plugin-notification` implementation. On Windows, install Junban through its installer before testing notifications; a development or portable executable may not have the app identity/Start-menu registration Windows expects. The native API submits immediate notifications only. Scheduled notifications, actions, and notification-click task routing are not part of the current desktop contract; the in-app toast **View** action opens the task while Junban is running. See [Reminder Notification Delivery](NOTIFICATIONS.md).
 
+### Web and desktop runtime requirements
+
+The production frontend targets ES2022 and uses WebAssembly. A browser or system WebView must support that baseline independently of its CSS feature set. Packaged Windows builds use the installed Microsoft Edge WebView2 runtime, macOS builds use the system WKWebView, and Linux packages require WebKitGTK 4.1 (`libwebkit2gtk-4.1-0`, declared by the DEB package). Keep the applicable system WebView current; the desktop bundle does not ship a replacement browser engine.
+
+Relative OKLCH color syntax is **not** an additional minimum requirement. The oldest otherwise-compatible Safari/WebKit or Tauri WebView that lacks `oklch(from ...)` ignores Junban's relative-color feature query and uses fixed, theme-specific semantic fallbacks for actions, readable accent foregrounds, hover states, boundaries/selections, and focus. A custom accent remains visible in decorative, hidden-from-assistive-technology swatches but does not recolor content-bearing roles on that engine. Forced-colors behavior is unchanged. See [Frontend Themes](../frontend/THEMES.md#dynamic-accent-color).
+
 ## Setup
 
 ### 1. Clone the Repository
@@ -187,7 +193,7 @@ pnpm server:lan      # Start standalone API on LAN interfaces
 pnpm share:host      # Write Remote Server host env with API_TOKEN and allowed hosts
 pnpm share:host:start  # Start the configured one-port Remote Server host
 pnpm share:client    # Write source-run client env pointing at a Remote Server URL
-pnpm build           # Build for production
+pnpm build           # Build for production and verify emitted semantic-theme CSS fallbacks
 pnpm start           # Preview production build
 pnpm lint            # Run ESLint
 pnpm lint:fix        # Fix lint issues

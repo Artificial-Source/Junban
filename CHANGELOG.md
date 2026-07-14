@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Kept accessible semantic accent roles available in older Safari/WebKit and Tauri WebViews by defining contrast-safe Light/Dark/Nord fallbacks before guarded relative-OKLCH enhancements; persisted raw accents no longer overwrite semantic hover fallbacks, and the production build verifies both CSS branches survive bundling.
 - Closed final saved-filter recovery races: retained updates now compare exact intended field patches against their queue-time base, preserve disjoint newer fields, and visibly reject overlapping changes; exact retry busy state survives view remount, blocks discard atomically, and repairs focus when reconciliation removes a focused Retry, Edit, or Cancel control.
 - Kept Vite service bootstrap/migration resolution inside canonical operation response handling, and limited `INVALID_JSON` to explicit request-body parsers so internal or corrupt stored JSON `SyntaxError` failures remain masked `INTERNAL_ERROR` responses.
 - Replaced message-based conflict inference with typed domain/application error codes, including an explicit `ConflictError` for relation cycles.

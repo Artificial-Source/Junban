@@ -78,7 +78,11 @@ describe("durable application mutation receipts", () => {
     const operationIdentity = identity(1);
     const value = {
       results: [{ id: "task-1", status: "completed" }],
-      completionDelta: { changedTasks: [{ id: "task-1" }], createdOccurrences: [] },
+      completionDelta: {
+        changedTasks: [{ id: "task-1" }],
+        createdOccurrences: [],
+        reminderOccurrences: [],
+      },
     };
     const execute = vi.fn(async () => value);
 
@@ -183,6 +187,42 @@ describe("durable application mutation receipts", () => {
     ).rejects.toMatchObject({ code: "VALIDATION_ERROR", committed: false });
     expect(changed).not.toHaveBeenCalled();
     expect(legacy).not.toHaveBeenCalled();
+  });
+
+  it("allows exactly five minutes of future clock skew and rejects any more", async () => {
+    const now = new Date("2026-07-14T12:00:00.000Z");
+    const nowMs = now.getTime();
+    const storage = createReceiptStorage();
+    const accepted = vi.fn(async () => "accepted");
+
+    await expect(
+      executeWithDurableReceipt(
+        storage as never,
+        "tasks.update",
+        identity(nowMs + 5 * 60_000),
+        fingerprint,
+        accepted,
+        { now: () => now },
+      ),
+    ).resolves.toBe("accepted");
+
+    const rejected = vi.fn(async () => "rejected");
+    await expect(
+      executeWithDurableReceipt(
+        storage as never,
+        "tasks.update",
+        identity(nowMs + 5 * 60_000 + 1),
+        fingerprint,
+        rejected,
+        { now: () => now },
+      ),
+    ).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+      committed: false,
+      retryable: false,
+    });
+    expect(accepted).toHaveBeenCalledOnce();
+    expect(rejected).not.toHaveBeenCalled();
   });
 
   it("removes definitive failures and leaves retryable identities idle without byte authority", async () => {

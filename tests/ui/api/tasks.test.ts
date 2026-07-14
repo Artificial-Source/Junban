@@ -272,7 +272,7 @@ describe("completeManyTasks", () => {
         { id: "t1", status: "completed" },
         { id: "t2", status: "completed" },
       ],
-      completionDelta: { changedTasks: [], createdOccurrences: [] },
+      completionDelta: { changedTasks: [], createdOccurrences: [], reminderOccurrences: [] },
     };
     mockFetch.mockResolvedValueOnce({
       ok: true,
@@ -339,7 +339,7 @@ describe("updateManyTasks", () => {
   it("POSTs to /api/tasks/bulk/update with ids and changes", async () => {
     const receipt = {
       results: [{ id: "t1", priority: 1 }],
-      updateDelta: { changedTasks: [] },
+      updateDelta: { changedTasks: [], reminderOccurrences: [] },
     };
     mockFetch.mockResolvedValueOnce({
       ok: true,
@@ -486,7 +486,10 @@ describe("applied persistence-pending task transport", () => {
       value: {
         id: "task-1",
         title: "Updated",
-        updateDelta: { changedTasks: [{ id: "task-1", before: {}, after: {} }] },
+        updateDelta: {
+          changedTasks: [{ id: "task-1", before: {}, after: {} }],
+          reminderOccurrences: [],
+        },
       },
     },
     {
@@ -495,7 +498,7 @@ describe("applied persistence-pending task transport", () => {
       value: {
         id: "task-1",
         status: "completed",
-        completionDelta: { changedTasks: [], createdOccurrences: [] },
+        completionDelta: { changedTasks: [], createdOccurrences: [], reminderOccurrences: [] },
       },
     },
     {

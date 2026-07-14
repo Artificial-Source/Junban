@@ -191,9 +191,11 @@ describe("taskRoutes compact bulk receipts", () => {
         { id: task.id, before: { status: "pending" }, after: { status: "completed" } },
       ],
       createdOccurrences: [],
+      reminderOccurrences: [],
     };
     const updateDelta = {
       changedTasks: [{ id: task.id, before: task, after: { ...task, title: "Updated" } }],
+      reminderOccurrences: [],
     };
     const deleteDelta = {
       taskRows: [],

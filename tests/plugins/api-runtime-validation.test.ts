@@ -60,6 +60,32 @@ describe("plugin API runtime validation", () => {
     expect(taskService.create).not.toHaveBeenCalled();
   });
 
+  it("preserves the stable v2 task result shapes without exposing internal receipts", async () => {
+    const { api, taskService } = createAPI(["task:write"]);
+    const updated = { id: "task-1", title: "Updated", status: "pending" };
+    const completed = { ...updated, status: "completed" };
+    taskService.update.mockResolvedValue({
+      ...updated,
+      updateDelta: { changedTasks: [], reminderOccurrences: [] },
+    });
+    taskService.complete.mockResolvedValue({
+      ...completed,
+      completionDelta: {
+        changedTasks: [],
+        createdOccurrences: [],
+        reminderOccurrences: [],
+      },
+    });
+    taskService.delete
+      .mockResolvedValueOnce({ tasks: [completed], deleteDelta: {} })
+      .mockResolvedValueOnce({ tasks: [], deleteDelta: {} });
+
+    await expect(api.tasks.update(updated.id, { title: updated.title })).resolves.toEqual(updated);
+    await expect(api.tasks.complete(updated.id)).resolves.toEqual(completed);
+    await expect(api.tasks.delete(updated.id)).resolves.toBe(true);
+    await expect(api.tasks.delete("missing")).resolves.toBe(false);
+  });
+
   it("rejects invalid project update payloads before service calls", async () => {
     const { api, projectService } = createAPI(["project:write"]);
 

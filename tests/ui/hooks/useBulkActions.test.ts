@@ -76,7 +76,7 @@ const mockTaskContext = {
   completeManyTasks: vi.fn().mockResolvedValue(
     acknowledged({
       results: [],
-      completionDelta: { changedTasks: [], createdOccurrences: [] },
+      completionDelta: { changedTasks: [], createdOccurrences: [], reminderOccurrences: [] },
     }),
   ),
   deleteManyTasks: vi
@@ -124,7 +124,7 @@ describe("useBulkActions", () => {
     mockTaskContext.completeManyTasks.mockResolvedValue(
       acknowledged({
         results: [],
-        completionDelta: { changedTasks: [], createdOccurrences: [] },
+        completionDelta: { changedTasks: [], createdOccurrences: [], reminderOccurrences: [] },
       }),
     );
     mockTaskContext.deleteManyTasks.mockResolvedValue(
@@ -181,7 +181,7 @@ describe("useBulkActions", () => {
       .mockResolvedValueOnce(
         acknowledged({
           results: [],
-          completionDelta: { changedTasks: [], createdOccurrences: [] },
+          completionDelta: { changedTasks: [], createdOccurrences: [], reminderOccurrences: [] },
         }),
       );
     const selected = new Set(["t1", "t2"]);
@@ -205,7 +205,7 @@ describe("useBulkActions", () => {
       durablyAcknowledged: false,
       value: {
         results: [{ id: "t1" }],
-        completionDelta: { changedTasks: [], createdOccurrences: [] },
+        completionDelta: { changedTasks: [], createdOccurrences: [], reminderOccurrences: [] },
       },
       message: "save pending",
       retryable: true,

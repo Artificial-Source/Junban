@@ -289,12 +289,20 @@ export function createPluginAPI(options: PluginAPIOptions) {
         : (denied(pluginId, "task:write", "tasks.create()") as unknown as (input: CreateTaskInputType) => Promise<never>),
 
       update: has("task:write")
-        ? async (id: string, changes: UpdateTaskInputType) =>
-            taskService.update(id, parsePluginInput(UpdateTaskInput, changes))
+        ? async (id: string, changes: UpdateTaskInputType) => {
+            const { updateDelta: _updateDelta, ...task } = await taskService.update(
+              id,
+              parsePluginInput(UpdateTaskInput, changes),
+            );
+            return task;
+          }
         : (denied(pluginId, "task:write", "tasks.update()") as unknown as (id: string, changes: UpdateTaskInputType) => Promise<never>),
 
       complete: has("task:write")
-        ? async (id: string) => taskService.complete(id)
+        ? async (id: string) => {
+            const { completionDelta: _completionDelta, ...task } = await taskService.complete(id);
+            return task;
+          }
         : (denied(pluginId, "task:write", "tasks.complete()") as unknown as (id: string) => Promise<never>),
 
       uncomplete: has("task:write")
@@ -302,7 +310,7 @@ export function createPluginAPI(options: PluginAPIOptions) {
         : (denied(pluginId, "task:write", "tasks.uncomplete()") as unknown as (id: string) => Promise<never>),
 
       delete: has("task:write")
-        ? async (id: string) => taskService.delete(id)
+        ? async (id: string) => (await taskService.delete(id)).tasks.length > 0
         : (denied(pluginId, "task:write", "tasks.delete()") as unknown as (id: string) => Promise<never>),
     },
 

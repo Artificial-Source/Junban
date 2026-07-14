@@ -70,6 +70,7 @@ function servicesWithTasks(tasks: Task[]) {
       },
     })),
     createdOccurrences: [],
+    reminderOccurrences: [],
   };
   const updateDelta: TaskUpdateDelta = {
     changedTasks: tasks.map((task) => ({
@@ -77,6 +78,7 @@ function servicesWithTasks(tasks: Task[]) {
       before: task,
       after: { ...task, description: "n".repeat(10_000) },
     })),
+    reminderOccurrences: [],
   };
   const completionReceipts: TaskCompletionReceipt[] = tasks.map((task) => ({
     ...task,
@@ -109,6 +111,7 @@ function servicesWithTasks(tasks: Task[]) {
       return deleteReceipt;
     }),
     undoCompletion: vi.fn(async () => tasks),
+    undoUpdate: vi.fn(async () => tasks),
     previewUndoDelete: vi.fn(async () => tasks),
     undoDelete: vi.fn(async () => tasks),
   };
@@ -237,6 +240,7 @@ describe("compact bulk task receipt contract", () => {
           },
         ],
         createdOccurrences: [],
+        reminderOccurrences: [],
       },
     };
     const taskService = {
@@ -271,7 +275,7 @@ describe("compact bulk task receipt contract", () => {
     }));
     const receipt: TaskCompletionReceipt = {
       ...tasks[0]!,
-      completionDelta: { changedTasks: [], createdOccurrences: [] },
+      completionDelta: { changedTasks: [], createdOccurrences: [], reminderOccurrences: [] },
     };
     const taskService = {
       list: vi.fn(async () => tasks),
@@ -407,6 +411,7 @@ describe("compact bulk task receipt contract", () => {
         },
       })),
       createdOccurrences: [],
+      reminderOccurrences: [],
     };
     const deleteDelta = deleteDeltaForTasks(tasks);
 
@@ -416,6 +421,38 @@ describe("compact bulk task receipt contract", () => {
     await expect(operations.tasks.undoDelete({ delta: deleteDelta })).resolves.toHaveLength(15_000);
     expect(runtime.taskService.undoCompletion).toHaveBeenCalledWith(completionDelta);
     expect(runtime.taskService.undoDelete).toHaveBeenCalledWith(deleteDelta);
+  }, 30_000);
+
+  it("accepts the supported 15,000-entry update delta boundary", async () => {
+    const before = {
+      ...maximalTask(0),
+      id: "update-boundary",
+      title: "u",
+      description: null,
+      projectId: null,
+      remindAt: null,
+      deadline: null,
+      sectionId: null,
+      tags: [],
+    };
+    const tasks = Array.from({ length: 15_000 }, (_, index) => ({
+      ...before,
+      id: `u${index}`,
+      sortOrder: index,
+    }));
+    const delta: TaskUpdateDelta = {
+      changedTasks: tasks.map((task) => ({
+        id: task.id,
+        before: task,
+        after: { ...task, updatedAt: "2026-07-13T12:00:00.001Z" },
+      })),
+      reminderOccurrences: [],
+    };
+    const runtime = servicesWithTasks(tasks);
+    const operations = createApplicationOperations(runtime.services);
+
+    await expect(operations.tasks.undoUpdate({ delta })).resolves.toHaveLength(15_000);
+    expect(runtime.taskService.undoUpdate).toHaveBeenCalledWith(delta);
   }, 30_000);
 
   it("admits a sidecar-heavy delete undo when its exact replay result fits", async () => {
@@ -438,6 +475,65 @@ describe("compact bulk task receipt contract", () => {
     ).resolves.toEqual([task]);
     expect(runtime.taskService.previewUndoDelete).toHaveBeenCalledOnce();
     expect(runtime.taskService.undoDelete).toHaveBeenCalledOnce();
+  });
+
+  it("durably replays the exact update reminder delta without redispatch", async () => {
+    const beforeTask = { ...maximalTask(1), title: "Before update", description: null };
+    const afterTask = {
+      ...beforeTask,
+      title: "After update",
+      updatedAt: "2026-07-13T12:01:00.000Z",
+    };
+    const reminder = {
+      id: `${beforeTask.id}@2026-07-13T12:00:00.000Z`,
+      taskId: beforeTask.id,
+      scheduledAt: "2026-07-13T12:00:00.000Z",
+      status: "claimed" as const,
+      claimOwner: "durable-owner",
+      claimExpiresAt: "2026-07-13T12:02:00.000Z",
+      attempts: 4,
+      nextAttemptAt: "2026-07-13T12:00:00.000Z",
+      deliveredAt: null,
+      deliveredChannel: null,
+      lastError: "preserved retry",
+      createdAt: "2026-07-13T11:00:00.000Z",
+      updatedAt: "2026-07-13T11:59:00.000Z",
+    };
+    const receipt: TaskUpdateReceipt = {
+      ...afterTask,
+      updateDelta: {
+        changedTasks: [{ id: beforeTask.id, before: beforeTask, after: afterTask }],
+        reminderOccurrences: [{ before: reminder, after: reminder }],
+      },
+    };
+    const taskService = {
+      list: vi.fn(async () => [beforeTask]),
+      update: vi.fn(async (_id, _changes, validate) => {
+        validate?.(receipt);
+        return receipt;
+      }),
+    };
+    const storage = Object.assign(createReceiptStorage(), {
+      listReminderOccurrencesByTaskIds: vi.fn(() => [reminder]),
+    });
+    const operations = createApplicationOperations({ taskService, storage } as never);
+    const identity = generateOperationIdentity();
+
+    const first = await operations.tasks.update(
+      beforeTask.id,
+      { title: afterTask.title },
+      { idempotencyKey: identity },
+    );
+    const replay = await operations.tasks.update(
+      beforeTask.id,
+      { title: afterTask.title },
+      { idempotencyKey: identity },
+    );
+
+    expect(first).toEqual(receipt);
+    expect(replay).toEqual(receipt);
+    expect(replay.updateDelta.reminderOccurrences).toEqual([{ before: reminder, after: reminder }]);
+    expect(taskService.update).toHaveBeenCalledOnce();
   });
 
   it("rejects future oversized delete cascade growth before domain commit", async () => {

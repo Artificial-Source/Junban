@@ -377,13 +377,177 @@ describe.each(backends)("%s composite write guarantees", (kind) => {
     expect(await taskService.get(original.id)).toMatchObject({ title: "Original", priority: 3 });
   });
 
+  it.each(["pending" as const, "claimed" as const, "cancelled" as const, "delivered" as const])(
+    "restores exact $status reminder authority after update undo",
+    async (status) => {
+      const { storage, taskService } = createHarness(kind);
+      const originalRemindAt = "2099-11-01T08:30:00.000Z";
+      const updatedRemindAt = "2099-11-02T08:30:00.000Z";
+      const task = await taskService.create({
+        title: `Update reminder ${status}`,
+        remindAt: originalRemindAt,
+      });
+      const materialized = storage.listReminderOccurrencesByTaskIds([task.id])[0]!;
+      const before: ReminderOccurrenceRow = {
+        ...materialized,
+        status,
+        claimOwner: status === "claimed" ? "update-owner" : null,
+        claimExpiresAt: status === "claimed" ? "2099-11-01T09:00:00.000Z" : null,
+        attempts: 7,
+        nextAttemptAt: "2099-11-01T08:45:00.000Z",
+        deliveredAt: status === "delivered" ? "2099-11-01T08:31:00.000Z" : null,
+        deliveredChannel: status === "delivered" ? "native" : null,
+        lastError: status === "delivered" ? null : "preserve update retry audit",
+        createdAt: "2099-10-31T07:00:00.000Z",
+        updatedAt: "2099-11-01T08:00:00.000Z",
+      };
+      storage.deleteReminderOccurrence(before.id);
+      storage.insertReminderOccurrence(before);
+
+      const receipt = await taskService.update(task.id, { remindAt: updatedRemindAt });
+      const updatedOccurrenceId = reminderOccurrenceId(task.id, updatedRemindAt);
+      expect(receipt.updateDelta.reminderOccurrences).toEqual(
+        expect.arrayContaining([
+          { before, after: storage.getReminderOccurrence(before.id) ?? null },
+          {
+            before: null,
+            after: storage.getReminderOccurrence(updatedOccurrenceId) ?? null,
+          },
+        ]),
+      );
+
+      await taskService.undoUpdate(receipt.updateDelta);
+      await taskService.undoUpdate(receipt.updateDelta);
+
+      expect(await taskService.get(task.id)).toMatchObject({ remindAt: originalRemindAt });
+      expect(storage.getReminderOccurrence(before.id)).toEqual(before);
+      expect(storage.getReminderOccurrence(updatedOccurrenceId)).toBeUndefined();
+      if (status === "delivered") {
+        expect(
+          storage.completeReminderOccurrence(
+            before.id,
+            "duplicate-owner",
+            "2099-11-01T08:35:00.000Z",
+            "native",
+          ),
+        ).toEqual({ changes: 0, occurrence: before });
+      }
+    },
+    30_000,
+  );
+
+  it("rejects an omitted update reminder delta before reconciliation or task reset", async () => {
+    const { storage, taskService } = createHarness(kind);
+    const task = await taskService.create({
+      title: "Update omission guard",
+      remindAt: "2099-11-10T08:30:00.000Z",
+    });
+    const receipt = await taskService.update(task.id, { title: "Updated omission guard" });
+    const after = storage.listReminderOccurrencesByTaskIds([task.id]);
+    const reconcile = vi.spyOn(storage, "reconcileReminderOccurrences");
+    const { reminderOccurrences: _reminderOccurrences, ...omitted } = receipt.updateDelta;
+
+    await expect(taskService.undoUpdate(omitted as never)).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    expect(reconcile).not.toHaveBeenCalled();
+    expect(await taskService.get(task.id)).toMatchObject({ title: "Updated omission guard" });
+    expect(storage.listReminderOccurrencesByTaskIds([task.id])).toEqual(after);
+  }, 30_000);
+
+  it("rejects update undo after reminder delivery without partially restoring or redelivering", async () => {
+    const { storage, taskService } = createHarness(kind);
+    const task = await taskService.create({
+      title: "Update reminder delivery conflict",
+      remindAt: "2099-12-01T08:30:00.000Z",
+    });
+    const receipt = await taskService.update(task.id, {
+      remindAt: "2099-12-02T08:30:00.000Z",
+    });
+    const created = receipt.updateDelta.reminderOccurrences.find(
+      (transition) => transition.before === null,
+    )!.after!;
+    const delivered: ReminderOccurrenceRow = {
+      ...created,
+      status: "delivered",
+      attempts: 1,
+      deliveredAt: "2099-12-02T08:31:00.000Z",
+      deliveredChannel: "native",
+      updatedAt: "2099-12-02T08:31:00.000Z",
+    };
+    storage.deleteReminderOccurrence(created.id);
+    storage.insertReminderOccurrence(delivered);
+
+    await expect(taskService.undoUpdate(receipt.updateDelta)).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    expect(await taskService.get(task.id)).toMatchObject({
+      remindAt: "2099-12-02T08:30:00.000Z",
+    });
+    expect(storage.getReminderOccurrence(delivered.id)).toEqual(delivered);
+    expect(
+      storage.completeReminderOccurrence(
+        delivered.id,
+        "duplicate-owner",
+        "2099-12-02T08:35:00.000Z",
+        "native",
+      ),
+    ).toEqual({ changes: 0, occurrence: delivered });
+  }, 30_000);
+
+  it("durably replays the same exact bulk-update reminder delta without redispatch", async () => {
+    const { storage, taskService } = createHarness(kind);
+    const tasks = await Promise.all([
+      taskService.create({
+        title: "Bulk update reminder one",
+        remindAt: "2099-12-03T08:00:00.000Z",
+      }),
+      taskService.create({
+        title: "Bulk update reminder two",
+        remindAt: "2099-12-03T09:00:00.000Z",
+      }),
+    ]);
+    const identity = generateOperationIdentity();
+    const fingerprint = "b".repeat(64);
+    const input = { priority: 1 as const };
+
+    const first = await executeWithDurableReceipt(
+      storage,
+      "tasks.bulkUpdate",
+      identity,
+      fingerprint,
+      () =>
+        taskService.updateMany(
+          tasks.map((task) => task.id),
+          input,
+        ),
+    );
+    const dispatch = vi.fn();
+    const replay = await executeWithDurableReceipt(
+      storage,
+      "tasks.bulkUpdate",
+      identity,
+      fingerprint,
+      dispatch,
+    );
+
+    expect(replay).toEqual(first);
+    expect(replay[0]!.updateDelta).toEqual(replay[1]!.updateDelta);
+    expect(replay[0]!.updateDelta.reminderOccurrences).toHaveLength(2);
+    expect(dispatch).not.toHaveBeenCalled();
+    await taskService.undoUpdate(replay[0]!.updateDelta);
+    for (const task of tasks) {
+      expect(storage.listReminderOccurrencesByTaskIds([task.id])).toHaveLength(1);
+    }
+  }, 30_000);
+
   it("does not claim undo ownership for a no-op bulk update", async () => {
     const { taskService } = createHarness(kind);
     const existing = await taskService.create({ title: "Unchanged" });
 
     const [receipt] = await taskService.updateMany([existing.id], {});
 
-    expect(receipt.updateDelta.changedTasks).toEqual([]);
+    expect(receipt.updateDelta).toEqual({ changedTasks: [], reminderOccurrences: [] });
   });
 
   it("rejects update undo after a concurrent edit without partially restoring the batch", async () => {
@@ -906,6 +1070,25 @@ describe.each(backends)("%s composite write guarantees", (kind) => {
     await taskService.undoCompletion(receipt.completionDelta);
     expect(storage.getReminderOccurrence(before.id)).toEqual(before);
   });
+
+  it("rejects an omitted completion reminder delta before reconciliation or state reset", async () => {
+    const { storage, taskService } = createHarness(kind);
+    const source = await taskService.create({
+      title: "Completion omission guard",
+      remindAt: "2099-07-20T08:30:00.000Z",
+    });
+    const receipt = await taskService.complete(source.id);
+    const after = storage.listReminderOccurrencesByTaskIds([source.id]);
+    const reconcile = vi.spyOn(storage, "reconcileReminderOccurrences");
+    const { reminderOccurrences: _reminderOccurrences, ...omitted } = receipt.completionDelta;
+
+    await expect(taskService.undoCompletion(omitted as never)).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    expect(reconcile).not.toHaveBeenCalled();
+    expect(await taskService.get(source.id)).toMatchObject({ status: "completed" });
+    expect(storage.listReminderOccurrencesByTaskIds([source.id])).toEqual(after);
+  }, 30_000);
 
   it("restores unchanged cancelled and delivered reminder audit for a source and descendant", async () => {
     const { storage, taskService } = createHarness(kind);

@@ -70,6 +70,7 @@ function completionDelta(values: Task[]): TaskCompletionDelta {
       },
     })),
     createdOccurrences: [],
+    reminderOccurrences: [],
   };
 }
 
@@ -78,7 +79,7 @@ function completionReceipt(value: Task, delta: TaskCompletionDelta): TaskComplet
 }
 
 function updateDelta(before: Task, after: Task): TaskUpdateDelta {
-  return { changedTasks: [{ id: before.id, before, after }] };
+  return { changedTasks: [{ id: before.id, before, after }], reminderOccurrences: [] };
 }
 
 function updateReceipt(before: Task, after: Task): TaskUpdateReceipt {
@@ -314,6 +315,7 @@ describe("receipt-owned task actions", () => {
         { id: first.id, before: first, after: firstAfter },
         { id: second.id, before: second, after: secondAfter },
       ],
+      reminderOccurrences: [],
     };
     const service = api();
     service.updateManyTasks.mockResolvedValue({

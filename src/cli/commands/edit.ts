@@ -45,7 +45,8 @@ export async function editTask(id: string, options: EditOptions, services: AppSe
     const task = await services.taskService.update(id, updates);
 
     if (options.json) {
-      console.log(JSON.stringify(task, null, 2));
+      const { updateDelta: _updateDelta, ...publicTask } = task;
+      console.log(JSON.stringify(publicTask, null, 2));
     } else {
       console.log(` Updated: ${task.title} [${task.id.slice(0, 8)}]`);
     }

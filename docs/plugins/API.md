@@ -165,6 +165,8 @@ This means:
 
 ## 3. Task API
 
+Plugin API v2 deliberately exposes resource-shaped results rather than the internal app/HTTP undo-receipt contract. `tasks.update()` and `tasks.complete()` resolve to a bare `Task` with no `updateDelta` or `completionDelta`; `tasks.delete()` resolves to a boolean derived from whether the internal deletion receipt contained any tasks. This result shape is part of the stable v2 contract.
+
 ### `tasks.list(filter?)`
 
 **Permission:** `task:read`
@@ -292,7 +294,7 @@ const wasDeleted = await this.app.tasks.delete("task-id");
 // wasDeleted === true if the task existed
 ```
 
-**Returns:** `Promise<boolean>` -- `true` if the task was deleted.
+**Returns:** `Promise<boolean>` -- `true` when at least one task was deleted, otherwise `false`.
 
 ## 4. Project API
 

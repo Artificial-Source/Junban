@@ -169,7 +169,7 @@ junban done abc12345 --json
 
 **Options:**
 
-- `--json` -- output the completed task as JSON
+- `--json` -- output the bare completed `Task` as JSON (no internal `completionDelta`)
 
 ---
 
@@ -204,7 +204,7 @@ junban edit abc12345 --description "From the farmer's market"
 - `--priority <p>` -- new priority (1-4)
 - `--due <date>` -- new due date (natural language supported)
 - `--description <desc>` -- new description
-- `--json` -- output as JSON
+- `--json` -- output the bare updated `Task` as JSON (no internal `updateDelta`)
 
 ---
 

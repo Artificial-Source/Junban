@@ -21,6 +21,8 @@ import {
   OPERATION_RECEIPT_MAX_RESULT_BYTES,
   OPERATION_RECEIPT_MAX_ROWS,
   OPERATION_RECEIPT_MAX_TOTAL_BYTES,
+  OPERATION_RECEIPT_MAX_UNRESOLVED_AGE_MS,
+  OPERATION_RECEIPT_MAX_UNRESOLVED_ROWS,
   operationReceiptStorageBytes,
 } from "../operation-receipt-retention.js";
 import {
@@ -165,10 +167,12 @@ const OperationReceiptFields = {
   updatedAt: CanonicalReminderTimestamp,
 } as const;
 
-function validateOperationReceipt(
-  receipt: z.infer<z.ZodObject<typeof OperationReceiptFields>> & {
-    reservedResultBytes?: number;
-  },
+type OperationReceiptDocumentValue = z.infer<z.ZodObject<typeof OperationReceiptFields>> & {
+  reservedResultBytes?: number;
+};
+
+function validateOperationReceiptCore(
+  receipt: OperationReceiptDocumentValue,
   context: z.RefinementCtx,
 ): void {
   const parsedIdentity = parseOperationIdentity(receipt.identity);
@@ -183,22 +187,6 @@ function validateOperationReceipt(
     context.addIssue({ code: z.ZodIssueCode.custom, message: "Pending receipt has result bytes" });
   }
   if (
-    !hasExactResult &&
-    receipt.reservedResultBytes !== undefined &&
-    receipt.reservedResultBytes !== OPERATION_RECEIPT_MAX_RESULT_BYTES
-  ) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: "Pending receipt lacks its worst-case reservation",
-    });
-  }
-  if (hasExactResult && (receipt.reservedResultBytes ?? 0) !== 0) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: "Final receipt retains a reservation",
-    });
-  }
-  if (
     receipt.resultJson !== null &&
     new TextEncoder().encode(receipt.resultJson).byteLength !== receipt.resultBytes
   ) {
@@ -206,15 +194,45 @@ function validateOperationReceipt(
   }
 }
 
+function validateLegacyReservedOperationReceipt(
+  receipt: OperationReceiptDocumentValue,
+  context: z.RefinementCtx,
+): void {
+  validateOperationReceiptCore(receipt, context);
+  const expected =
+    receipt.state === "pending" || receipt.state === "retryable"
+      ? OPERATION_RECEIPT_MAX_RESULT_BYTES
+      : 0;
+  if (receipt.reservedResultBytes !== expected) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "Receipt reservation is invalid" });
+  }
+}
+
+function validateOperationReceipt(
+  receipt: OperationReceiptDocumentValue,
+  context: z.RefinementCtx,
+): void {
+  validateOperationReceiptCore(receipt, context);
+  const expected = receipt.state === "pending" ? OPERATION_RECEIPT_MAX_RESULT_BYTES : 0;
+  if (receipt.reservedResultBytes !== expected) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "Receipt reservation is invalid" });
+  }
+}
+
 const LegacyOperationReceiptDocument = z
   .object(OperationReceiptFields)
   .strict()
-  .superRefine(validateOperationReceipt);
+  .superRefine(validateOperationReceiptCore);
+const ReservedOperationReceiptFields = {
+  ...OperationReceiptFields,
+  reservedResultBytes: z.number().int().nonnegative().max(OPERATION_RECEIPT_MAX_RESULT_BYTES),
+};
+const LegacyReservedOperationReceiptDocument = z
+  .object(ReservedOperationReceiptFields)
+  .strict()
+  .superRefine(validateLegacyReservedOperationReceipt);
 const OperationReceiptDocument = z
-  .object({
-    ...OperationReceiptFields,
-    reservedResultBytes: z.number().int().nonnegative().max(OPERATION_RECEIPT_MAX_RESULT_BYTES),
-  })
+  .object(ReservedOperationReceiptFields)
   .strict()
   .superRefine(validateOperationReceipt);
 
@@ -226,9 +244,17 @@ const LegacyOperationReceiptsAggregateDocument = z
     receipts: z.array(LegacyOperationReceiptDocument).max(OPERATION_RECEIPT_MAX_ROWS),
   })
   .strict();
-const OperationReceiptsAggregateDocument = z
+const LegacyReservedOperationReceiptsAggregateDocument = z
   .object({
     version: z.literal(2),
+    prunedThroughIssuedAt: z.number().int().nonnegative(),
+    updatedAt: CanonicalReminderTimestamp,
+    receipts: z.array(LegacyReservedOperationReceiptDocument).max(OPERATION_RECEIPT_MAX_ROWS),
+  })
+  .strict();
+const OperationReceiptsAggregateDocument = z
+  .object({
+    version: z.literal(3),
     prunedThroughIssuedAt: z.number().int().nonnegative(),
     updatedAt: CanonicalReminderTimestamp,
     receipts: z.array(OperationReceiptDocument).max(OPERATION_RECEIPT_MAX_ROWS),
@@ -236,6 +262,7 @@ const OperationReceiptsAggregateDocument = z
   .strict();
 const LoadedOperationReceiptsAggregateDocument = z.union([
   LegacyOperationReceiptsAggregateDocument,
+  LegacyReservedOperationReceiptsAggregateDocument,
   OperationReceiptsAggregateDocument,
 ]);
 
@@ -719,7 +746,7 @@ export function persistOperationReceipts(idx: MarkdownIndexes): void {
   const filePath = path.join(idx.basePath, "_operation_receipts.json");
   try {
     const document = {
-      version: 2 as const,
+      version: 3 as const,
       prunedThroughIssuedAt: idx.operationReceiptAuthority.prunedThroughIssuedAt,
       updatedAt: idx.operationReceiptAuthority.updatedAt,
       receipts: Array.from(idx.operationReceiptIndex.values(), (receipt) => ({ ...receipt })).sort(
@@ -1387,32 +1414,112 @@ export function loadOperationReceipts(idx: MarkdownIndexes): void {
     return parsed.data;
   });
 
-  idx.operationReceiptAuthority = {
-    scope: "task-mutations",
-    prunedThroughIssuedAt: document.prunedThroughIssuedAt,
-    updatedAt: document.updatedAt,
-  };
-  let retainedBytes = 0;
-  for (const raw of document.receipts) {
-    const receipt: OperationReceiptRow = {
+  const receiptKey = (receipt: OperationReceiptRow): string =>
+    `${receipt.operation}\u0000${receipt.identity}`;
+  const normalized = document.receipts.map(
+    (raw): OperationReceiptRow => ({
       ...raw,
-      reservedResultBytes:
-        "reservedResultBytes" in raw
-          ? raw.reservedResultBytes
-          : raw.state === "pending" || raw.state === "retryable"
-            ? OPERATION_RECEIPT_MAX_RESULT_BYTES
-            : 0,
-    };
-    retainedBytes += operationReceiptStorageBytes(receipt);
-    if (retainedBytes > OPERATION_RECEIPT_MAX_TOTAL_BYTES) {
-      throw new StorageError("Operation receipt aggregate exceeds bounded reserved capacity");
-    }
-    const key = `${receipt.operation}\u0000${receipt.identity}`;
-    if (idx.operationReceiptIndex.has(key)) {
+      // v1/v2 retryable claims were over-reserved. Only a pending claim may
+      // dispatch, so idle retryable rows normalize to zero on every load.
+      reservedResultBytes: raw.state === "pending" ? OPERATION_RECEIPT_MAX_RESULT_BYTES : 0,
+    }),
+  );
+  const seen = new Set<string>();
+  for (const receipt of normalized) {
+    const key = receiptKey(receipt);
+    if (seen.has(key)) {
       throw new StorageError(
         `Operation receipt "${receipt.operation}" / "${receipt.identity}" is duplicated`,
       );
     }
+    seen.add(key);
+  }
+
+  const removed = new Set<string>();
+  let retainedBytes = normalized.reduce(
+    (total, receipt) => total + operationReceiptStorageBytes(receipt),
+    0,
+  );
+  if (document.version < 3) {
+    // Legacy aggregates can contain more formerly-unreserved pending rows than
+    // current replay authority can reserve. Normalize them deterministically:
+    // expire stale/excess unresolved rows, then prune oldest rows until byte
+    // authority fits. Advancing the cutoff makes every removal fail closed.
+    const now = Date.now();
+    const unresolved = normalized
+      .filter((receipt) => ["pending", "retryable", "persistence-pending"].includes(receipt.state))
+      .sort(
+        (left, right) =>
+          Date.parse(left.updatedAt) - Date.parse(right.updatedAt) ||
+          left.issuedAt - right.issuedAt ||
+          left.operation.localeCompare(right.operation) ||
+          left.identity.localeCompare(right.identity),
+      );
+    for (const receipt of unresolved) {
+      const updatedAt = Date.parse(receipt.updatedAt);
+      if (
+        !Number.isFinite(updatedAt) ||
+        now - updatedAt >= OPERATION_RECEIPT_MAX_UNRESOLVED_AGE_MS
+      ) {
+        removed.add(receiptKey(receipt));
+        retainedBytes -= operationReceiptStorageBytes(receipt);
+      }
+    }
+    const liveUnresolved = unresolved.filter((receipt) => !removed.has(receiptKey(receipt)));
+    while (liveUnresolved.length > OPERATION_RECEIPT_MAX_UNRESOLVED_ROWS) {
+      const receipt = liveUnresolved.shift()!;
+      removed.add(receiptKey(receipt));
+      retainedBytes -= operationReceiptStorageBytes(receipt);
+    }
+
+    const chronological = [...normalized].sort(
+      (left, right) =>
+        left.issuedAt - right.issuedAt ||
+        left.operation.localeCompare(right.operation) ||
+        left.identity.localeCompare(right.identity),
+    );
+    for (const receipt of chronological) {
+      if (retainedBytes <= OPERATION_RECEIPT_MAX_TOTAL_BYTES) break;
+      const key = receiptKey(receipt);
+      if (removed.has(key)) continue;
+      removed.add(key);
+      retainedBytes -= operationReceiptStorageBytes(receipt);
+    }
+  } else {
+    const unresolved = normalized
+      .filter((receipt) => ["pending", "retryable", "persistence-pending"].includes(receipt.state))
+      .sort(
+        (left, right) =>
+          Date.parse(left.updatedAt) - Date.parse(right.updatedAt) ||
+          left.issuedAt - right.issuedAt ||
+          left.operation.localeCompare(right.operation) ||
+          left.identity.localeCompare(right.identity),
+      );
+    while (unresolved.length > OPERATION_RECEIPT_MAX_UNRESOLVED_ROWS) {
+      const receipt = unresolved.shift()!;
+      removed.add(receiptKey(receipt));
+      retainedBytes -= operationReceiptStorageBytes(receipt);
+    }
+    if (retainedBytes > OPERATION_RECEIPT_MAX_TOTAL_BYTES) {
+      throw new StorageError("Operation receipt aggregate exceeds bounded reserved capacity");
+    }
+  }
+
+  const removedCutoff = normalized.reduce(
+    (cutoff, receipt) =>
+      removed.has(receiptKey(receipt)) ? Math.max(cutoff, receipt.issuedAt) : cutoff,
+    document.prunedThroughIssuedAt,
+  );
+  idx.operationReceiptAuthority = {
+    scope: "task-mutations",
+    prunedThroughIssuedAt: removedCutoff,
+    updatedAt:
+      removedCutoff > document.prunedThroughIssuedAt
+        ? new Date().toISOString()
+        : document.updatedAt,
+  };
+  for (const receipt of normalized) {
+    if (removed.has(receiptKey(receipt))) continue;
     if (receipt.resultJson !== null) {
       try {
         JSON.parse(receipt.resultJson);
@@ -1423,7 +1530,7 @@ export function loadOperationReceipts(idx: MarkdownIndexes): void {
         );
       }
     }
-    idx.operationReceiptIndex.set(key, receipt);
+    idx.operationReceiptIndex.set(receiptKey(receipt), receipt);
   }
 }
 

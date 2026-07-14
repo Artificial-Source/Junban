@@ -482,7 +482,8 @@ export function assertMigrationIntegrity(snapshot: StorageMigrationSnapshot): vo
       );
     }
     const hasExactResult = receipt.state === "committed" || receipt.state === "persistence-pending";
-    const expectedReservation = hasExactResult ? 0 : OPERATION_RECEIPT_MAX_RESULT_BYTES;
+    const expectedReservation =
+      receipt.state === "pending" ? OPERATION_RECEIPT_MAX_RESULT_BYTES : 0;
     if (
       !Number.isSafeInteger(receipt.reservedResultBytes) ||
       receipt.reservedResultBytes !== expectedReservation

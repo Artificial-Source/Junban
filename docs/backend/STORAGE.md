@@ -18,46 +18,49 @@ Defined in `interface.ts`. All methods are synchronous (both backends return val
 
 ### Row Types
 
-| Type                | Key Fields                                                                                                                                                   |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `TaskRow`           | id, title, status (`"pending"` / `"completed"` / `"cancelled"`), priority, dueDate, recurrenceSourceId, parentId, sectionId, estimatedMinutes, actualMinutes |
-| `ProjectRow`        | id, name, color, icon, parentId, isFavorite, viewStyle (`"list"` / `"board"` / `"calendar"`), sortOrder, archived                                            |
-| `TagRow`            | id, name, color                                                                                                                                              |
-| `SectionRow`        | id, projectId, name, sortOrder, isCollapsed                                                                                                                  |
-| `TaskCommentRow`    | id, taskId, content                                                                                                                                          |
-| `TaskActivityRow`   | id, taskId, action, field, oldValue, newValue                                                                                                                |
-| `TaskRelationRow`   | taskId, relatedTaskId, type (`"blocks"`)                                                                                                                     |
-| `DailyStatRow`      | id, date, tasksCompleted, tasksCreated, minutesTracked, streak                                                                                               |
-| `TemplateRow`       | id, name, title, description, priority, tags, projectId, recurrence                                                                                          |
-| `ChatMessageRow`    | sessionId, role, content, toolCallId, toolCalls                                                                                                              |
-| `PluginSettingsRow` | pluginId, settings (JSON string)                                                                                                                             |
-| `AppSettingRow`     | key, value                                                                                                                                                   |
-| `ReminderOccurrenceRow` | deterministic task/time identity, status, claim, attempts/retry, delivery audit, bounded error, timestamps                                                                 |
-| `ReminderDeliveryLeaseRow` | fixed `global` scope, ownerId, expiry, timestamps                                                                                                                |
-| `MutationResult`    | changes (affected row count)                                                                                                                                 |
+| Type                           | Key Fields                                                                                                                                                   |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `TaskRow`                      | id, title, status (`"pending"` / `"completed"` / `"cancelled"`), priority, dueDate, recurrenceSourceId, parentId, sectionId, estimatedMinutes, actualMinutes |
+| `ProjectRow`                   | id, name, color, icon, parentId, isFavorite, viewStyle (`"list"` / `"board"` / `"calendar"`), sortOrder, archived                                            |
+| `TagRow`                       | id, name, color                                                                                                                                              |
+| `SectionRow`                   | id, projectId, name, sortOrder, isCollapsed                                                                                                                  |
+| `TaskCommentRow`               | id, taskId, content                                                                                                                                          |
+| `TaskActivityRow`              | id, taskId, action, field, oldValue, newValue                                                                                                                |
+| `TaskRelationRow`              | taskId, relatedTaskId, type (`"blocks"`)                                                                                                                     |
+| `DailyStatRow`                 | id, date, tasksCompleted, tasksCreated, minutesTracked, streak                                                                                               |
+| `TemplateRow`                  | id, name, title, description, priority, tags, projectId, recurrence                                                                                          |
+| `ChatMessageRow`               | sessionId, role, content, toolCallId, toolCalls                                                                                                              |
+| `PluginSettingsRow`            | pluginId, settings (JSON string)                                                                                                                             |
+| `AppSettingRow`                | key, value                                                                                                                                                   |
+| `ReminderOccurrenceRow`        | deterministic task/time identity, status, claim, attempts/retry, delivery audit, bounded error, timestamps                                                   |
+| `ReminderDeliveryLeaseRow`     | fixed `global` scope, ownerId, expiry, timestamps                                                                                                            |
+| `OperationReceiptRow`          | operation/identity key, issuance/fingerprint authority, state, exact replay JSON, byte reservation, timestamps                                               |
+| `OperationReceiptAuthorityRow` | fixed task-mutation scope, pruning cutoff, timestamp                                                                                                         |
+| `MutationResult`               | changes (affected row count)                                                                                                                                 |
 
 ### Method Groups
 
-| Group              | Methods                                                                                                                                                                                                                        |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Tasks              | `listTasks`, `listTasksFiltered`, `listTasksByParent`, `getTask`, `getTaskByRecurrenceSourceId`, `insertTask`, `insertTaskWithId`, `updateTask`, `deleteTask`, `deleteManyTasks`, `updateManyTasks`, `listTasksDueForReminder` |
-| Task-Tag Relations | `getTaskTags`, `getTaskTagsByTaskIds`, `listAllTaskTags`, `insertTaskTag`, `deleteTaskTags`, `deleteManyTaskTags`                                                                                                              |
-| Projects           | `listProjects`, `getProject`, `getProjectByName`, `insertProject`, `updateProject`, `deleteProject`                                                                                                                            |
-| Tags               | `listTags`, `getTag`, `getTagByName`, `insertTag`, `deleteTag`                                                                                                                                                                 |
-| Sections           | `listSections`, `getSection`, `insertSection`, `updateSection`, `deleteSection`                                                                                                                                                |
-| Task Comments      | `listTaskComments`, `getTaskComment`, `insertTaskComment`, `updateTaskComment`, `deleteTaskComment`                                                                                                                            |
-| Task Activity      | `listTaskActivity`, `getTaskActivity`, `insertTaskActivity`, `deleteTaskActivity`                                                                                                                                                                                       |
-| Task Relations     | `listTaskRelations`, `getTaskRelations`, `insertTaskRelation`, `deleteTaskRelation`, `deleteAllTaskRelations`                                                                                                                  |
-| Reminder Occurrences | `reconcileReminderOccurrences`, `getReminderOccurrence`, `insertReminderOccurrence`, `deleteReminderOccurrence`, claim/complete/fail and diagnostics operations                                                            |
-| Daily Stats        | `getDailyStat`, `upsertDailyStat`, `listDailyStats`                                                                                                                                                                            |
-| Templates          | `listTemplates`, `getTemplate`, `insertTemplate`, `updateTemplate`, `deleteTemplate`                                                                                                                                           |
-| Chat               | `listChatMessages`, `insertChatMessage`, `deleteChatSession`, `getLatestSessionId`, `listChatSessions`, `renameChatSession`                                                                                                    |
-| Plugin Settings    | `loadPluginSettings`, `savePluginSettings`                                                                                                                                                                                     |
-| Plugin Permissions | `getPluginPermissions`, `setPluginPermissions`, `deletePluginPermissions`                                                                                                                                                      |
-| App Settings       | `getAppSetting`, `setAppSetting`, `deleteAppSetting`                                                                                                                                                                           |
-| AI Memories        | `listAiMemories`, `insertAiMemory`, `updateAiMemory`, `deleteAiMemory`; mutations return `MutationResult` so no-op writes remain clean                                                                                         |
-| Reminder Delivery  | `acquireReminderDeliveryLease`, `renewReminderDeliveryLease`, `releaseReminderDeliveryLease`, `reconcileReminderOccurrences`, `claimDueReminderOccurrences`, `completeReminderOccurrence`, `failReminderOccurrence`, `getReminderDeliveryDiagnostics` |
-| Transactions       | `runInTransaction`                                                                                                                                                                                                             |
+| Group                | Methods                                                                                                                                                                                                                                               |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tasks                | `listTasks`, `listTasksFiltered`, `listTasksByParent`, `getTask`, `getTaskByRecurrenceSourceId`, `insertTask`, `insertTaskWithId`, `updateTask`, `deleteTask`, `deleteManyTasks`, `updateManyTasks`, `listTasksDueForReminder`                        |
+| Task-Tag Relations   | `getTaskTags`, `getTaskTagsByTaskIds`, `listAllTaskTags`, `insertTaskTag`, `deleteTaskTags`, `deleteManyTaskTags`                                                                                                                                     |
+| Projects             | `listProjects`, `getProject`, `getProjectByName`, `insertProject`, `updateProject`, `deleteProject`                                                                                                                                                   |
+| Tags                 | `listTags`, `getTag`, `getTagByName`, `insertTag`, `deleteTag`                                                                                                                                                                                        |
+| Sections             | `listSections`, `getSection`, `insertSection`, `updateSection`, `deleteSection`                                                                                                                                                                       |
+| Task Comments        | `listTaskComments`, `getTaskComment`, `insertTaskComment`, `updateTaskComment`, `deleteTaskComment`                                                                                                                                                   |
+| Task Activity        | `listTaskActivity`, `getTaskActivity`, `insertTaskActivity`, `deleteTaskActivity`                                                                                                                                                                     |
+| Task Relations       | `listTaskRelations`, `getTaskRelations`, `insertTaskRelation`, `deleteTaskRelation`, `deleteAllTaskRelations`                                                                                                                                         |
+| Reminder Occurrences | `reconcileReminderOccurrences`, `getReminderOccurrence`, `insertReminderOccurrence`, `deleteReminderOccurrence`, claim/complete/fail and diagnostics operations                                                                                       |
+| Daily Stats          | `getDailyStat`, `upsertDailyStat`, `listDailyStats`                                                                                                                                                                                                   |
+| Templates            | `listTemplates`, `getTemplate`, `insertTemplate`, `updateTemplate`, `deleteTemplate`                                                                                                                                                                  |
+| Chat                 | `listChatMessages`, `insertChatMessage`, `deleteChatSession`, `getLatestSessionId`, `listChatSessions`, `renameChatSession`                                                                                                                           |
+| Plugin Settings      | `loadPluginSettings`, `savePluginSettings`                                                                                                                                                                                                            |
+| Plugin Permissions   | `getPluginPermissions`, `setPluginPermissions`, `deletePluginPermissions`                                                                                                                                                                             |
+| App Settings         | `getAppSetting`, `setAppSetting`, `deleteAppSetting`                                                                                                                                                                                                  |
+| AI Memories          | `listAiMemories`, `insertAiMemory`, `updateAiMemory`, `deleteAiMemory`; mutations return `MutationResult` so no-op writes remain clean                                                                                                                |
+| Reminder Delivery    | `acquireReminderDeliveryLease`, `renewReminderDeliveryLease`, `releaseReminderDeliveryLease`, `reconcileReminderOccurrences`, `claimDueReminderOccurrences`, `completeReminderOccurrence`, `failReminderOccurrence`, `getReminderDeliveryDiagnostics` |
+| Operation Receipts   | `listOperationReceipts`, `getOperationReceipt`, `insertOperationReceipt`, `updateOperationReceipt`, `deleteOperationReceipt(s)`, `getOperationReceiptAuthority`, `setOperationReceiptAuthority`                                                       |
+| Transactions         | `runInTransaction`                                                                                                                                                                                                                                    |
 
 ## Shared backend contract
 
@@ -74,6 +77,16 @@ The contract makes returned `TaskRow.description` a hydrated value for every tas
 - Reminder edits and snoozes materialize a new task/time occurrence and retain the prior cancelled audit. Recurrence generation materializes the shifted task reminder in the same task transaction.
 - Terminal delivered/cancelled audits that are not needed for current task intent are retained newest-first for at most 90 days and are additionally capped at 2,000 rows and 2 MiB of encoded audit fields. Age, row, and byte limits are conjunctive: crossing any limit removes the oldest eligible audits. Pending/claimed rows and current-intent terminal rows are never compacted. SQLite uses status/update indexes and performs a cheap aggregate boundary check before hydrating terminal rows.
 - The owner lease is 90 seconds and consumers renew every 30 seconds. These are exported runtime constants, not application settings.
+
+## Durable task-operation receipt invariants
+
+- `(operation, identity)` is the durable replay key. Exact receipt lookup occurs before the pruning cutoff, so a retained sparse row remains authoritative behind that cutoff. Fingerprints bind one identity to one target/payload without persisting task content.
+- Admission reserves one row and the full 32 MiB maximum exact result before domain dispatch. `pending` is in flight and must retain that reservation. `committed` and `persistence-pending` retain exact replay JSON with zero reserved bytes.
+- A known retryable pre-commit execution failure becomes `retryable` with **zero** reserved result bytes while idle. Same-key redispatch changes it back to fully reserved `pending` inside the same storage transaction that rechecks 64 MiB/512-row capacity; domain work cannot start if reacquisition fails. Idle retryable identities therefore cannot consume all byte capacity or block unrelated mutations.
+- A preflight exception occurs before domain dispatch, is always `committed: false`, and removes the admitted claim. Unknown exceptions from domain execution remain fully reserved and fail closed because their commit state cannot be proven.
+- Retention is newest-first and bounded to 512 rows, 64 MiB retained storage, 64 recent unresolved rows, and a 24-hour unresolved age. Removing authority atomically advances `prunedThroughIssuedAt`; replay then fails closed as expired instead of silently re-executing. One exact task result cannot exceed 32 MiB.
+- Potentially large results are conservatively estimated from task/tag/join/recurrence/reminder/cascade growth. The compact completion, update, and delete candidate is then serialized inside the domain storage transaction; rejection rolls all writes back and cannot become a post-commit oversize path.
+- SQLite, sql.js, and Markdown enforce the same state/reservation combinations. Migration `0017_retryable_receipt_reservations` converts legacy retryable reservations to zero and deterministically removes stale, excessive, or over-capacity legacy authority while advancing the cutoff. Pending rows that survive migration remain fully reserved.
 
 ## SQLite Backend
 
@@ -102,8 +115,9 @@ data/
 ├── _tags.yaml
 ├── _settings.yaml
 ├── _templates.yaml
-├── _reminders.yaml      # bounded, validated occurrence audit/retry state
-├── _reminder_lease.yaml # validated constant-size global owner lease
+├── _reminders.yaml          # bounded, validated occurrence audit/retry state
+├── _reminder_lease.yaml     # validated constant-size global owner lease
+├── _operation_receipts.json # private atomic bounded replay authority; not user content
 ├── _plugins/
 │   ├── pomodoro.yaml
 │   └── permissions.yaml
@@ -127,10 +141,11 @@ Key design decisions:
 - `_chat/id-<full-session-id-token>.yaml` and `_task_meta/id-<full-task-id-token>.yaml` persist their owning IDs inside the YAML document. Unsafe IDs, duplicate ownership, and case-fold-equivalent occupied paths on Windows/macOS-like filesystems are rejected before disk writes/deletes
 - Task comment and activity metadata writes verify that the task exists first; exact-ID lookup and activity deletion support conflict-safe delete undo, and empty task metadata files are removed so deleted records do not reappear after reload
 - `_reminders.yaml` is a strict versioned occurrence aggregate, capped at 17,000 records and 32 MiB before every read/write. `_reminder_lease.yaml` is a separate strict state document capped at 2 KiB. Both participate in recognized-file capacity, case-fold ownership checks, changed-generation caching, the vault lock, touched-path journal, rollback/recovery, and migration snapshots. A 30-second renewal therefore journals and replaces only the constant-size lease, never occurrence history. A loaded v1 combined aggregate is atomically split on its next reminder write. Invalid, oversized, duplicate, or non-canonical state fails closed without rewriting evidence
+- `_operation_receipts.json` is reserved system metadata persisted with the private atomic file path rather than a user-editable task algorithm. Version 3 enforces full reservation for `pending`, zero for idle `retryable`, and exact JSON for finalized rows; v1/v2 rows are normalized before retention. The aggregate remains subject to receipt row/byte and disk limits, but this one reserved metadata file is excluded from the 15,000 recognized-user-file mutation ceiling so replay authority can be finalized even at the ceiling
 
 ### Supported Markdown vault size and verified SQLite migration
 
-Markdown vault mutations are supported through **15,000 recognized Junban files per vault**. This is a total recognized-file ceiling, not only a task-row ceiling: task Markdown, project metadata, chat sessions, task comment/activity metadata, plugin settings, and aggregate Junban metadata all consume the same allowance. Attachments, `.git`, and other unrecognized files do not count. SQLite remains uncapped.
+Markdown vault mutations are supported through **15,000 recognized user-data Junban files per vault**. This is a total user-data file ceiling, not only a task-row ceiling: task Markdown, project metadata, chat sessions, task comment/activity metadata, plugin settings, and ordinary aggregate Junban metadata all consume the same allowance. The one reserved `_operation_receipts.json` system-authority file is excluded so receipt finalization cannot be blocked by the user-data count; it remains bounded by receipt and disk limits. Attachments, `.git`, and other unrecognized files do not count. SQLite remains uncapped.
 
 The ceiling is evidence-based and deliberately conservative. A locked single-task mutation measured about 783 ms with 20,000 recognized task files, while 50,000 took about 1.95 seconds and exceeded the existing 1,000 ms transaction budget. A 15,000 total-file ceiling keeps the supported scan population 25% below the measured 20,000-task case and makes project/chat/metadata files consume that reserve rather than silently erode it. This safeguard avoids a complex watcher subsystem while retaining authoritative under-lock filesystem discovery.
 
@@ -172,13 +187,13 @@ Each recognized file also has a cache entry containing device/inode identity, si
 
 `pnpm measure:markdown-transactions` builds disposable 100/500/1,000/5,000/15,000-task vaults, adds unrelated 64 KiB attachments and `.git` data, and seeds the full 2,000-row representative terminal reminder history plus the dedicated lease file. It reads tasks, updates one task three times, and performs three lease renewals at 30-second clock intervals per size. The largest stress case has 15,000 task files plus the two already-existing reminder files; these non-growing writes remain legal even though new recognized paths would be rejected above the 15,000 total-file creator ceiling. The executable budgets require history bytes to remain unchanged across renewals, renewal journal payload to stay lease-sized with at most four entries, at most one changed file to be parsed/hashed, targeted/full-list reads below 250 µs/100 ms, median task and renewal transactions below 1,000 ms, and task latency growth below `2 × sqrt(task-count growth)`. The pinned Ubuntu 22.04 performance CI job runs it with a 20-minute timeout and uploads the complete console artifact before running Playwright budgets. Linux x64 / Node v22.22.2 evidence from 2026-07-13:
 
-|  Tasks | Recognized | Parsed / hashed | Single / list read | Refresh | Task transaction median / max | 30s renewal median | Task / lease journal payload | History rewritten |
-| -----: | ---------: | --------------: | -----------------: | ------: | ----------------------------: | -----------------: | ---------------------------: | ----------------: |
-|    100 |        102 |           1 / 1 |       0.7 µs / 0.0 ms |  6.3 ms |              39.8 / 42.7 ms |            51.9 ms |                  465 / 187 B |                 0 |
-|    500 |        502 |           1 / 1 |       0.5 µs / 0.0 ms | 21.6 ms |              63.0 / 64.4 ms |            62.4 ms |                  465 / 187 B |                 0 |
-|  1,000 |      1,002 |           1 / 1 |       0.5 µs / 0.0 ms | 37.3 ms |              73.6 / 92.6 ms |            75.8 ms |                  465 / 187 B |                 0 |
-|  5,000 |      5,002 |           1 / 1 |       1.1 µs / 0.3 ms | 175.0 ms |            226.4 / 227.5 ms |           230.2 ms |                  465 / 187 B |                 0 |
-| 15,000 |     15,002 |           1 / 1 |       5.5 µs / 2.6 ms | 566.0 ms |            676.1 / 705.7 ms |           711.9 ms |                  465 / 187 B |                 0 |
+|  Tasks | Recognized | Parsed / hashed | Single / list read |  Refresh | Task transaction median / max | 30s renewal median | Task / lease journal payload | History rewritten |
+| -----: | ---------: | --------------: | -----------------: | -------: | ----------------------------: | -----------------: | ---------------------------: | ----------------: |
+|    100 |        102 |           1 / 1 |    0.7 µs / 0.0 ms |   6.3 ms |                39.8 / 42.7 ms |            51.9 ms |                  465 / 187 B |                 0 |
+|    500 |        502 |           1 / 1 |    0.5 µs / 0.0 ms |  21.6 ms |                63.0 / 64.4 ms |            62.4 ms |                  465 / 187 B |                 0 |
+|  1,000 |      1,002 |           1 / 1 |    0.5 µs / 0.0 ms |  37.3 ms |                73.6 / 92.6 ms |            75.8 ms |                  465 / 187 B |                 0 |
+|  5,000 |      5,002 |           1 / 1 |    1.1 µs / 0.3 ms | 175.0 ms |              226.4 / 227.5 ms |           230.2 ms |                  465 / 187 B |                 0 |
+| 15,000 |     15,002 |           1 / 1 |    5.5 µs / 2.6 ms | 566.0 ms |              676.1 / 705.7 ms |           711.9 ms |                  465 / 187 B |                 0 |
 
 Both task and lease operations journal four entries. Task payload remains one 465-byte task; lease renewal payload remains the 187-byte lease and never copies or rewrites the 807,149-byte / 2,000-row history aggregate. At 15,000 tasks, task and renewal medians retain 323.9 ms and 288.1 ms of the 1,000 ms budget respectively. Unrelated attachments and `.git` objects are neither cached as recognized records nor copied into recovery state. Timing budgets intentionally retain cross-machine headroom.
 

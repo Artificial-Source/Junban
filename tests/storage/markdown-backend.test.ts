@@ -2005,8 +2005,9 @@ describe("MarkdownBackend", () => {
       );
     });
 
-    it("upgrades legacy pending reservations and rejects weakened v2 reservations", () => {
+    it("normalizes legacy reservations and rejects weakened current pending claims", () => {
       const receiptPath = path.join(tmpDir, "_operation_receipts.json");
+      const receiptNow = new Date().toISOString();
       const pending = {
         operation: "tasks.update",
         identity: "junban-1.1.123456789012345678901",
@@ -2016,15 +2017,15 @@ describe("MarkdownBackend", () => {
         state: "pending",
         resultJson: null,
         resultBytes: 0,
-        createdAt: now,
-        updatedAt: now,
+        createdAt: receiptNow,
+        updatedAt: receiptNow,
       };
       fs.writeFileSync(
         receiptPath,
         JSON.stringify({
           version: 1,
           prunedThroughIssuedAt: 0,
-          updatedAt: now,
+          updatedAt: receiptNow,
           receipts: [pending],
         }),
         "utf8",
@@ -2035,14 +2036,39 @@ describe("MarkdownBackend", () => {
       expect(legacy.getOperationReceipt(pending.operation, pending.identity)).toMatchObject({
         reservedResultBytes: 32 * 1024 * 1024,
       });
-      legacy.updateOperationReceipt(pending.operation, pending.identity, { updatedAt: now });
+      legacy.updateOperationReceipt(pending.operation, pending.identity, { updatedAt: receiptNow });
       const weakened = JSON.parse(fs.readFileSync(receiptPath, "utf8"));
+      expect(weakened.version).toBe(3);
       weakened.receipts[0].reservedResultBytes = 0;
       fs.writeFileSync(receiptPath, JSON.stringify(weakened), "utf8");
 
-      expect(() => new MarkdownBackend(tmpDir).initialize()).toThrow(
-        /Pending receipt lacks its worst-case reservation/,
+      expect(() => new MarkdownBackend(tmpDir).initialize()).toThrow(/reservation is invalid/i);
+
+      const retryable = {
+        ...pending,
+        identity: "junban-1.2.123456789012345678902",
+        issuedAt: 2,
+        state: "retryable",
+        reservedResultBytes: 32 * 1024 * 1024,
+      };
+      fs.writeFileSync(
+        receiptPath,
+        JSON.stringify({
+          version: 2,
+          prunedThroughIssuedAt: 0,
+          updatedAt: receiptNow,
+          receipts: [retryable],
+        }),
+        "utf8",
       );
+      const upgradedRetry = new MarkdownBackend(tmpDir);
+      upgradedRetry.initialize();
+      expect(
+        upgradedRetry.getOperationReceipt(retryable.operation, retryable.identity),
+      ).toMatchObject({
+        state: "retryable",
+        reservedResultBytes: 0,
+      });
     });
 
     it("rejects persisted duplicate metadata rows on re-initialization", () => {

@@ -7,6 +7,7 @@ import { formatRecurrenceLabel } from "./RecurrencePicker.js";
 import { TaskMutationFeedback, taskMutationThrownMessage } from "./TaskMutationFeedback.js";
 import { useGeneralSettings } from "../context/SettingsContext.js";
 import { isTaskMutationApplied, type TaskMutationOutcome } from "../task-mutations.js";
+import { generateOperationIdentity } from "../../utils/ids.js";
 
 const PRIORITY_MAP: Record<string, number> = { p1: 1, p2: 2, p3: 3, p4: 4 };
 const PRIORITY_DECORATION_CLASSES: Record<number, string> = {
@@ -35,11 +36,6 @@ interface TaskInputProps {
 }
 
 let parseTaskLoader: Promise<typeof import("../../parser/task-parser.js")> | null = null;
-let fallbackSubmissionId = 0;
-
-function nextSubmissionId(): string {
-  return globalThis.crypto?.randomUUID?.() ?? `task-input-${Date.now()}-${++fallbackSubmissionId}`;
-}
 
 async function loadTaskParser() {
   if (!parseTaskLoader) {
@@ -119,7 +115,7 @@ export function TaskInput({
     const submission =
       retained?.value === submittedValue
         ? retained
-        : { value: submittedValue, idempotencyKey: nextSubmissionId() };
+        : { value: submittedValue, idempotencyKey: generateOperationIdentity() };
     activeSubmissionRef.current = submission;
     setSubmitting(true);
     setSubmitError(null);

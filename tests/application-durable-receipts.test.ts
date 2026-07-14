@@ -38,8 +38,7 @@ function receipt(
     state,
     resultJson,
     resultBytes: resultJson ? new TextEncoder().encode(resultJson).byteLength : 0,
-    reservedResultBytes:
-      state === "pending" || state === "retryable" ? OPERATION_RECEIPT_MAX_RESULT_BYTES : 0,
+    reservedResultBytes: state === "pending" ? OPERATION_RECEIPT_MAX_RESULT_BYTES : 0,
     createdAt: updatedAt,
     updatedAt,
   };
@@ -158,7 +157,7 @@ describe("durable application mutation receipts", () => {
     expect(legacy).not.toHaveBeenCalled();
   });
 
-  it("removes definitive pre-commit failures but retains reserved retryable identities", async () => {
+  it("removes definitive failures and leaves retryable identities idle without byte authority", async () => {
     const storage = createReceiptStorage();
     const validationIdentity = identity(103);
     await expect(
@@ -193,9 +192,9 @@ describe("durable application mutation receipts", () => {
     ).rejects.toBe(retryable);
     expect(storage.getOperationReceipt("tasks.update", retryIdentity)).toMatchObject({
       state: "retryable",
-      reservedResultBytes: OPERATION_RECEIPT_MAX_RESULT_BYTES,
+      reservedResultBytes: 0,
     });
-    const later = vi.fn();
+    const later = vi.fn(async () => "unrelated");
     await expect(
       executeWithDurableReceipt(
         storage as never,
@@ -204,18 +203,26 @@ describe("durable application mutation receipts", () => {
         fingerprint,
         later,
       ),
-    ).rejects.toMatchObject({ code: "IDEMPOTENCY_CAPACITY_EXCEEDED", committed: false });
-    expect(later).not.toHaveBeenCalled();
+    ).resolves.toBe("unrelated");
+    expect(later).toHaveBeenCalledOnce();
 
+    const retryDispatch = vi.fn(async () => {
+      expect(storage.getOperationReceipt("tasks.update", retryIdentity)).toMatchObject({
+        state: "pending",
+        reservedResultBytes: OPERATION_RECEIPT_MAX_RESULT_BYTES,
+      });
+      return "retried";
+    });
     await expect(
       executeWithDurableReceipt(
         storage as never,
         "tasks.update",
         retryIdentity,
         fingerprint,
-        async () => "retried",
+        retryDispatch,
       ),
     ).resolves.toBe("retried");
+    expect(retryDispatch).toHaveBeenCalledOnce();
   });
 
   it("keeps unknown possibly-committed work and never dispatches it again while live", async () => {
@@ -472,6 +479,35 @@ describe("durable application mutation receipts", () => {
         },
       ),
     ).resolves.toEqual(committedValue);
+  });
+
+  it("removes a claim when an unexpected preflight exception occurs before dispatch", async () => {
+    const storage = createReceiptStorage();
+    const operationIdentity = identity(9_500);
+    const dispatch = vi.fn(async () => "must not execute");
+
+    await expect(
+      executeWithDurableReceipt(
+        storage as never,
+        "tasks.update",
+        operationIdentity,
+        fingerprint,
+        dispatch,
+        { preflight: () => Promise.reject(new Error("preview unavailable")) },
+      ),
+    ).rejects.toMatchObject({ code: "INTERNAL_ERROR", committed: false, retryable: false });
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(storage.getOperationReceipt("tasks.update", operationIdentity)).toBeUndefined();
+
+    await expect(
+      executeWithDurableReceipt(
+        storage as never,
+        "tasks.update",
+        operationIdentity,
+        fingerprint,
+        async () => "safe retry",
+      ),
+    ).resolves.toBe("safe retry");
   });
 
   it("rejects an oversized exact result in preflight before domain commit", async () => {

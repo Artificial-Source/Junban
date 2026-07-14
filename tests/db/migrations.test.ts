@@ -66,13 +66,13 @@ function copyMigrationsThrough0009(): string {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-migrations-"));
   fs.mkdirSync(path.join(tempDir, "meta"), { recursive: true });
   for (const entry of fs.readdirSync(migrationsFolder)) {
-    if (/^001[0-6]_/.test(entry)) continue;
+    if (/^001[0-7]_/.test(entry)) continue;
     const source = path.join(migrationsFolder, entry);
     const dest = path.join(tempDir, entry);
     if (fs.statSync(source).isFile()) fs.copyFileSync(source, dest);
   }
   for (const entry of fs.readdirSync(path.join(migrationsFolder, "meta"))) {
-    if (/^001[0-6]_/.test(entry)) continue;
+    if (/^001[0-7]_/.test(entry)) continue;
     if (entry === "_journal.json") {
       const journal = JSON.parse(
         fs.readFileSync(path.join(migrationsFolder, "meta", entry), "utf-8"),
@@ -85,7 +85,8 @@ function copyMigrationsThrough0009(): string {
           migration.tag !== "0013_reminder_retention_indexes" &&
           migration.tag !== "0014_task_creation_identity" &&
           migration.tag !== "0015_operation_receipts" &&
-          migration.tag !== "0016_receipt_reservations",
+          migration.tag !== "0016_receipt_reservations" &&
+          migration.tag !== "0017_retryable_receipt_reservations",
       );
       fs.writeFileSync(path.join(tempDir, "meta", entry), JSON.stringify(journal, null, 2));
       continue;
@@ -207,6 +208,77 @@ describe("SQLite migrations", () => {
         { state: "pending", reserved: 32 * 1024 * 1024 },
         { state: "committed", reserved: 0 },
       ]);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("normalizes legacy retryable reservations and expires excess pending authority", () => {
+    const sqlite = new Database(":memory:");
+    try {
+      const executeMigration = (name: string) =>
+        sqlite.exec(
+          fs
+            .readFileSync(path.join(migrationsFolder, name), "utf8")
+            .replaceAll("--> statement-breakpoint", ""),
+        );
+      executeMigration("0015_operation_receipts.sql");
+      executeMigration("0016_receipt_reservations.sql");
+      const recent = new Date().toISOString();
+      const stale = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString();
+      sqlite
+        .prepare(
+          "INSERT INTO operation_receipt_authority (scope, pruned_through_issued_at, updated_at) VALUES ('task-mutations', 0, ?)",
+        )
+        .run(recent);
+      const insert = sqlite.prepare(
+        `INSERT INTO operation_receipts
+          (operation, identity, identity_version, issued_at, fingerprint, state,
+           result_json, result_bytes, reserved_result_bytes, created_at, updated_at)
+         VALUES ('tasks.update', ?, 1, ?, ?, ?, NULL, 0, 33554432, ?, ?)`,
+      );
+      insert.run("junban-1.1.123456789012345678901", 1, "a".repeat(64), "pending", recent, recent);
+      insert.run("junban-1.2.123456789012345678902", 2, "a".repeat(64), "pending", recent, recent);
+      insert.run(
+        "junban-1.3.123456789012345678903",
+        3,
+        "a".repeat(64),
+        "retryable",
+        recent,
+        recent,
+      );
+      insert.run("junban-1.4.123456789012345678904", 4, "a".repeat(64), "pending", stale, stale);
+
+      executeMigration("0017_retryable_receipt_reservations.sql");
+
+      expect(
+        sqlite
+          .prepare(
+            "SELECT issued_at AS issuedAt, state, reserved_result_bytes AS reserved FROM operation_receipts ORDER BY issued_at",
+          )
+          .all(),
+      ).toEqual([
+        { issuedAt: 2, state: "pending", reserved: 32 * 1024 * 1024 },
+        { issuedAt: 3, state: "retryable", reserved: 0 },
+      ]);
+      expect(
+        sqlite
+          .prepare(
+            "SELECT pruned_through_issued_at AS cutoff FROM operation_receipt_authority WHERE scope = 'task-mutations'",
+          )
+          .get(),
+      ).toEqual({ cutoff: 4 });
+      expect(() =>
+        sqlite
+          .prepare(
+            `INSERT INTO operation_receipts
+              (operation, identity, identity_version, issued_at, fingerprint, state,
+               result_json, result_bytes, reserved_result_bytes, created_at, updated_at)
+             VALUES ('tasks.update', 'junban-1.5.123456789012345678905', 1, 5, ?,
+                     'retryable', NULL, 0, 33554432, ?, ?)`,
+          )
+          .run("a".repeat(64), recent, recent),
+      ).toThrow(/CHECK constraint failed/);
     } finally {
       sqlite.close();
     }

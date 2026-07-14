@@ -7,6 +7,14 @@ export type TaskStatus = z.infer<typeof TaskStatus>;
 export const Priority = z.number().int().min(1).max(4).nullable();
 export type Priority = z.infer<typeof Priority>;
 
+/** Product limits shared by HTTP, Vite, direct, plugin, CLI, and import paths. */
+export const TASK_TAG_MAX_COUNT = 100;
+export const TAG_NAME_MAX_LENGTH = 100;
+export const BULK_TASK_MAX_COUNT = 500;
+
+export const TaskTagNameInput = z.string().trim().min(1).max(TAG_NAME_MAX_LENGTH);
+const TaskTagNamesInput = z.array(TaskTagNameInput).max(TASK_TAG_MAX_COUNT);
+
 const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 function isValidDateOnly(value: string): boolean {
@@ -37,7 +45,7 @@ const TaskInputFields = {
   recurrence: z.string().nullable().optional(),
   parentId: z.string().nullable().optional(),
   remindAt: ReminderDateTime.nullable().optional(),
-  tags: z.array(z.string()).optional(),
+  tags: TaskTagNamesInput.optional(),
   estimatedMinutes: z.number().int().min(1).nullable().optional(),
   actualMinutes: z.number().int().min(0).nullable().optional(),
   deadline: z.string().datetime().nullable().optional(),
@@ -49,7 +57,7 @@ const TaskInputFields = {
 export const CreateTaskInput = z.object({
   ...TaskInputFields,
   dueTime: z.boolean().optional().default(false),
-  tags: z.array(z.string()).optional().default([]),
+  tags: TaskTagNamesInput.optional().default([]),
 });
 export type CreateTaskInput = z.infer<typeof CreateTaskInput>;
 
@@ -107,13 +115,15 @@ export const RestoreTaskInput = z.object({
   isSomeday: z.boolean(),
   sectionId: z.string().nullable(),
   dreadLevel: z.number().int().min(1).max(5).nullable(),
-  tags: z.array(
-    z.object({
-      id: z.string(),
-      name: z.string(),
-      color: z.string(),
-    }),
-  ),
+  tags: z
+    .array(
+      z.object({
+        id: z.string(),
+        name: TaskTagNameInput,
+        color: z.string(),
+      }),
+    )
+    .max(TASK_TAG_MAX_COUNT),
   sortOrder: z.number().int(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -164,7 +174,7 @@ export const UpdateProjectInput = z
 export type UpdateProjectInput = z.infer<typeof UpdateProjectInput>;
 
 export const CreateTagInput = z.object({
-  name: z.string().min(1).max(100),
+  name: TaskTagNameInput,
   color: z.string().max(50).optional(),
 });
 export type CreateTagInput = z.infer<typeof CreateTagInput>;
@@ -174,14 +184,14 @@ const TemplateInputFields = {
   title: z.string().min(1).max(500),
   description: z.string().max(10000).nullable().optional(),
   priority: Priority.optional(),
-  tags: z.array(z.string()).optional(),
+  tags: TaskTagNamesInput.optional(),
   projectId: z.string().nullable().optional(),
   recurrence: z.string().nullable().optional(),
 } satisfies z.ZodRawShape;
 
 export const CreateTemplateInput = z.object({
   ...TemplateInputFields,
-  tags: z.array(z.string()).optional().default([]),
+  tags: TaskTagNamesInput.optional().default([]),
 });
 export type CreateTemplateInput = z.infer<typeof CreateTemplateInput>;
 
@@ -228,8 +238,20 @@ export const ReorderInput = z.object({
 });
 export type ReorderInput = z.infer<typeof ReorderInput>;
 
+const UniqueBulkTaskIdsInput = z
+  .array(z.string().min(1))
+  .max(BULK_TASK_MAX_COUNT)
+  .superRefine((ids, context) => {
+    if (new Set(ids).size !== ids.length) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Task IDs must be unique",
+      });
+    }
+  });
+
 export const BulkTaskIdsInput = z.object({
-  ids: z.array(z.string().min(1)).max(500),
+  ids: UniqueBulkTaskIdsInput,
 });
 export type BulkTaskIdsInput = z.infer<typeof BulkTaskIdsInput>;
 

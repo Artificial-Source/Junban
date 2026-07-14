@@ -15,6 +15,7 @@ import m0013 from "./migrations/0013_reminder_retention_indexes.sql?raw";
 import m0014 from "./migrations/0014_task_creation_identity.sql?raw";
 import m0015 from "./migrations/0015_operation_receipts.sql?raw";
 import m0016 from "./migrations/0016_receipt_reservations.sql?raw";
+import m0017 from "./migrations/0017_retryable_receipt_reservations.sql?raw";
 import type { Database } from "sql.js";
 import { assertSqliteForeignKeys, assertSqliteHealth } from "./sqlite-health.js";
 
@@ -162,6 +163,11 @@ const migrations: Migration[] = [
     sql: m0016,
     isApplied: (sqlite) => columnExists(sqlite, "operation_receipts", "reserved_result_bytes"),
   },
+  {
+    id: "0017_retryable_receipt_reservations",
+    sql: m0017,
+    isApplied: (sqlite) => operationReceiptsUseIdleRetryableReservations(sqlite),
+  },
 ];
 
 export const webMigrationIds = migrations.map(({ id }) => id);
@@ -298,6 +304,16 @@ function tableExists(sqlite: Database, tableName: string): boolean {
     sqlite,
     `SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ${quoteString(tableName)} LIMIT 1`,
   );
+}
+
+function operationReceiptsUseIdleRetryableReservations(sqlite: Database): boolean {
+  const result = sqlite.exec(
+    `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'operation_receipts' LIMIT 1`,
+  );
+  const sql = result[0]?.values[0]?.[0];
+  if (typeof sql !== "string") return false;
+  const normalized = sql.toLowerCase().replaceAll(/["`[\]\s]/g, "");
+  return normalized.includes("state='retryable'") && normalized.includes("reserved_result_bytes=0");
 }
 
 function indexExists(sqlite: Database, indexName: string): boolean {

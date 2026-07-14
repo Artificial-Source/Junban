@@ -154,8 +154,12 @@ describe("runWebMigrations", () => {
     try {
       runWebMigrations(sqlite);
       sqlite.run("DROP TABLE __junban_web_migrations");
+      const rerun: string[] = [];
 
-      expect(runWebMigrations(sqlite)).toBe(true);
+      expect(
+        runWebMigrations(sqlite, { beforeMigration: (migrationId) => rerun.push(migrationId) }),
+      ).toBe(true);
+      expect(rerun).toEqual([]);
       expect(recordedMigrations(sqlite)).toHaveLength(webMigrationIds.length);
     } finally {
       sqlite.close();

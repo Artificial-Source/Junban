@@ -137,6 +137,30 @@ describe("parseJunbanJSON", () => {
   });
 });
 
+describe("import tag limits", () => {
+  it("rejects over-count and over-length tags across JSON and text parsers", () => {
+    const labels = Array.from({ length: 101 }, (_, index) => `tag-${index}`);
+    const todoist = parseTodoistJSON(
+      JSON.stringify({ items: [{ content: "Task", labels, priority: 1, checked: false }] }),
+    );
+    expect(todoist.tasks).toEqual([]);
+    expect(todoist.warnings.join(" ")).toMatch(/limits exceeded/i);
+
+    const junban = parseJunbanJSON(
+      JSON.stringify({
+        version: "1.0",
+        tasks: [{ title: "Task", tags: [{ id: "tag", name: "x".repeat(101), color: "#000" }] }],
+      }),
+    );
+    expect(junban.tasks).toEqual([]);
+    expect(junban.warnings.join(" ")).toMatch(/invalid junban export/i);
+
+    const text = parseTextImport(`Task ${labels.map((tag) => `#${tag}`).join(" ")}`);
+    expect(text.tasks).toEqual([]);
+    expect(text.warnings.join(" ")).toMatch(/limits exceeded/i);
+  });
+});
+
 describe("parseTodoistJSON", () => {
   it("parses Todoist export with priority mapping", () => {
     const data = {

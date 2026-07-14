@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { executeWithDurableReceipt } from "../src/application/durable-receipts.js";
+import { ApplicationOperationError } from "../src/application/operations.js";
 import { MarkdownBackend } from "../src/storage/markdown-backend.js";
 import { OPERATION_RECEIPT_MAX_RESULT_BYTES } from "../src/storage/operation-receipt-retention.js";
 import { generateOperationIdentity } from "../src/utils/ids.js";
@@ -39,6 +40,32 @@ describe("persisted durable receipt authority", () => {
       executeWithDurableReceipt(recreated, "tasks.update", identity, fingerprint, domain),
     ).resolves.toEqual({ id: "task-1", title: "Committed" });
     expect(domain).not.toHaveBeenCalled();
+  }, 15_000);
+
+  it("recreates an idle retryable claim without retaining byte capacity", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "junban-durable-retry-"));
+    roots.push(root);
+    const identity = generateOperationIdentity();
+    const first = createBackend(root);
+    await expect(
+      executeWithDurableReceipt(first, "tasks.update", identity, fingerprint, async () => {
+        throw new ApplicationOperationError("INTERNAL_ERROR", "temporary", undefined, {
+          committed: false,
+          retryable: true,
+        });
+      }),
+    ).rejects.toMatchObject({ committed: false, retryable: true });
+    expect(first.getOperationReceipt("tasks.update", identity)).toMatchObject({
+      state: "retryable",
+      reservedResultBytes: 0,
+    });
+
+    const recreated = createBackend(root);
+    const retry = vi.fn(async () => ({ id: "retried" }));
+    await expect(
+      executeWithDurableReceipt(recreated, "tasks.update", identity, fingerprint, retry),
+    ).resolves.toEqual({ id: "retried" });
+    expect(retry).toHaveBeenCalledOnce();
   }, 15_000);
 
   it("replays an active sparse claim that finalizes behind the persisted cutoff", async () => {

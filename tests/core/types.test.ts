@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  BulkTaskIdsInput,
   CreateProjectInput,
   CreateTaskInput,
   CreateTemplateInput,
@@ -173,5 +174,26 @@ describe("CreateTaskInput schema", () => {
   it("defaults tags to empty array", () => {
     const result = CreateTaskInput.parse({ title: "t" });
     expect(result.tags).toEqual([]);
+  });
+
+  it("enforces task tag count and normalized name bounds on creates and updates", () => {
+    const legal = Array.from({ length: 100 }, (_, index) => `tag-${index}`);
+    expect(CreateTaskInput.parse({ title: "Bounded", tags: legal }).tags).toHaveLength(100);
+    expect(UpdateTaskInput.parse({ tags: legal }).tags).toHaveLength(100);
+    expect(() => CreateTaskInput.parse({ title: "Too many", tags: [...legal, "extra"] })).toThrow();
+    expect(() => UpdateTaskInput.parse({ tags: ["x".repeat(101)] })).toThrow();
+    expect(UpdateTaskInput.parse({ tags: [" padded "] })).toEqual({ tags: ["padded"] });
+  });
+});
+
+describe("BulkTaskIdsInput schema", () => {
+  it("accepts 500 unique IDs and rejects duplicate IDs at the schema boundary", () => {
+    expect(
+      BulkTaskIdsInput.parse({ ids: Array.from({ length: 500 }, (_, index) => `task-${index}`) })
+        .ids,
+    ).toHaveLength(500);
+    expect(() =>
+      BulkTaskIdsInput.parse({ ids: Array.from({ length: 500 }, () => "task-1") }),
+    ).toThrow(/unique/i);
   });
 });

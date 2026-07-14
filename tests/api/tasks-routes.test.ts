@@ -132,6 +132,7 @@ describe("taskRoutes import validation", () => {
       error: "tasks must be an array",
       code: "VALIDATION_ERROR",
       committed: false,
+      retryable: false,
     });
     expect(services.taskService.create).not.toHaveBeenCalled();
   });

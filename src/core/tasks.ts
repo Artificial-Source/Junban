@@ -1,4 +1,11 @@
-import type { CreateTaskInput, UpdateTaskInput, Task, Tag } from "./types.js";
+import {
+  TAG_NAME_MAX_LENGTH,
+  TASK_TAG_MAX_COUNT,
+  type CreateTaskInput,
+  type UpdateTaskInput,
+  type Task,
+  type Tag,
+} from "./types.js";
 import type {
   IStorage,
   ReminderOccurrenceRow,
@@ -16,7 +23,7 @@ import type { EventBus } from "./event-bus.js";
 import { filterTasks } from "./filters.js";
 import { sortByPriority } from "./priorities.js";
 import { generateId, getNextOccurrenceId } from "../utils/ids.js";
-import { ConflictError, NotFoundError } from "./errors.js";
+import { ConflictError, NotFoundError, ValidationError } from "./errors.js";
 import { getNextOccurrence } from "./recurrence.js";
 import { createLogger } from "../utils/logger.js";
 
@@ -154,6 +161,15 @@ export class TaskService {
   private normalizeUniqueTagNames(tagNames: string[] | undefined): string[] {
     if (!tagNames || tagNames.length === 0) {
       return [];
+    }
+    if (tagNames.length > TASK_TAG_MAX_COUNT) {
+      throw new ValidationError(`A task may have at most ${TASK_TAG_MAX_COUNT} tags`);
+    }
+    for (const tagName of tagNames) {
+      const normalizedLength = tagName.trim().length;
+      if (normalizedLength === 0 || normalizedLength > TAG_NAME_MAX_LENGTH) {
+        throw new ValidationError(`Tag names must contain 1 to ${TAG_NAME_MAX_LENGTH} characters`);
+      }
     }
 
     const seen = new Set<string>();
@@ -448,7 +464,11 @@ export class TaskService {
     return this.hydrateTasks(rows, this.queries.getTaskTags(id))[0]!;
   }
 
-  async update(id: string, input: UpdateTaskInput): Promise<TaskUpdateReceipt> {
+  async update(
+    id: string,
+    input: UpdateTaskInput,
+    validateReceipt?: (receipt: TaskUpdateReceipt) => void,
+  ): Promise<TaskUpdateReceipt> {
     const now = new Date().toISOString();
     const { tags: tagNames, ...fields } = input;
     const normalizedFields = {
@@ -458,7 +478,7 @@ export class TaskService {
         : {}),
     };
 
-    const { before, updated } = this.runTaskMutation(() => {
+    const { before, updated, receipt } = this.runTaskMutation(() => {
       const rows = this.queries.getTask(id);
       if (rows.length === 0) throw new NotFoundError("Task", id);
       const before = this.hydrateTasks(rows, this.queries.getTaskTags(id))[0]!;
@@ -476,7 +496,12 @@ export class TaskService {
         this.queries.reconcileReminderOccurrences(now);
       }
       const updated = this.hydrateTasks(this.queries.getTask(id), this.queries.getTaskTags(id))[0]!;
-      return { before, updated };
+      const receipt: TaskUpdateReceipt = {
+        ...updated,
+        updateDelta: { changedTasks: [{ id, before, after: updated }] },
+      };
+      validateReceipt?.(receipt);
+      return { before, updated, receipt };
     });
     logger.debug("Task updated", { id, fields: Object.keys(normalizedFields) });
     this.eventBus?.emit("task:update", { task: updated, changes: normalizedFields });
@@ -500,24 +525,25 @@ export class TaskService {
       });
     }
 
-    return {
-      ...updated,
-      updateDelta: { changedTasks: [{ id, before, after: updated }] },
-    };
+    return receipt;
   }
 
   async complete(
     id: string,
     options: { createNextOccurrence?: boolean } = {},
+    validateReceipt?: (receipt: TaskCompletionReceipt) => void,
   ): Promise<TaskCompletionReceipt> {
     const events: CompletionEvent[] = [];
     const delta: TaskCompletionDelta = { changedTasks: [], createdOccurrences: [] };
-    const completed = this.runTaskMutation(() =>
-      this.completeTaskRecord(id, options, events, delta),
-    );
+    const receipt = this.runTaskMutation(() => {
+      const completed = this.completeTaskRecord(id, options, events, delta);
+      const candidate = { ...completed, completionDelta: delta };
+      validateReceipt?.(candidate);
+      return candidate;
+    });
 
     this.emitCompletionEvents(events);
-    return { ...completed, completionDelta: delta };
+    return receipt;
   }
 
   private emitCompletionEvents(events: CompletionEvent[]): void {
@@ -826,16 +852,22 @@ export class TaskService {
    * Duplicate IDs retain duplicate result positions but only the first pending
    * occurrence transitions state or emits events; committed retries are no-ops.
    */
-  async completeMany(ids: string[]): Promise<TaskCompletionReceipt[]> {
+  async completeMany(
+    ids: string[],
+    validateReceipt?: (receipts: TaskCompletionReceipt[]) => void,
+  ): Promise<TaskCompletionReceipt[]> {
     logger.debug("Completing batch", { count: ids.length });
     const events: CompletionEvent[] = [];
     const delta: TaskCompletionDelta = { changedTasks: [], createdOccurrences: [] };
-    const results = this.runTaskMutation(() =>
-      ids.map((id) => this.completeTaskRecord(id, {}, events, delta)),
-    );
+    const receipts = this.runTaskMutation(() => {
+      const results = ids.map((id) => this.completeTaskRecord(id, {}, events, delta));
+      const candidates = results.map((task) => ({ ...task, completionDelta: delta }));
+      validateReceipt?.(candidates);
+      return candidates;
+    });
 
     this.emitCompletionEvents(events);
-    return results.map((task) => ({ ...task, completionDelta: delta }));
+    return receipts;
   }
 
   /** Delete multiple tasks in one transaction and return exact undo ownership. */
@@ -1098,7 +1130,11 @@ export class TaskService {
   }
 
   /** Update multiple tasks with the same changes. */
-  async updateMany(ids: string[], changes: UpdateTaskInput): Promise<TaskUpdateReceipt[]> {
+  async updateMany(
+    ids: string[],
+    changes: UpdateTaskInput,
+    validateReceipt?: (receipts: TaskUpdateReceipt[]) => void,
+  ): Promise<TaskUpdateReceipt[]> {
     logger.debug("Updating batch", { count: ids.length, fields: Object.keys(changes) });
     const { tags: tagNames, ...fields } = changes;
     const now = new Date().toISOString();
@@ -1109,7 +1145,7 @@ export class TaskService {
         : {}),
     };
 
-    const { results, delta } = this.runTaskMutation(() => {
+    const { results, receipts } = this.runTaskMutation(() => {
       const uniqueIds = [...new Set(ids)];
       const beforeRows = uniqueIds.flatMap((id) => this.queries.getTask(id));
       const beforeTasks = this.hydrateTasks(
@@ -1148,13 +1184,15 @@ export class TaskService {
             : [];
         }),
       };
-      return { results, delta };
+      const receipts = results.map((task) => ({ ...task, updateDelta: delta }));
+      validateReceipt?.(receipts);
+      return { results, delta, receipts };
     });
 
     for (const updated of new Map(results.map((task) => [task.id, task])).values()) {
       this.eventBus?.emit("task:update", { task: updated, changes: normalizedFields });
     }
-    return results.map((task) => ({ ...task, updateDelta: delta }));
+    return receipts;
   }
 
   /** Restore only rows still in the exact after-state owned by one update execution. */

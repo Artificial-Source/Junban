@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { TaskFilter } from "../core/filters.js";
 import { importTasksWithRollback } from "../core/import-execution.js";
-import { ImportedTaskInput } from "../core/import.js";
+import { IMPORT_TASK_MAX_COUNT, ImportedTasksInput } from "../core/import.js";
 import {
   ConflictError,
   NotFoundError,
@@ -21,6 +21,8 @@ import {
   CreateSectionInput,
   CreateTagInput,
   CreateTaskInput,
+  TAG_NAME_MAX_LENGTH,
+  TASK_TAG_MAX_COUNT,
   CreateTemplateInput,
   InstantiateTemplateInput,
   ReorderInput,
@@ -240,7 +242,7 @@ const TaskListInput = z.object({
   status: TaskStatus.optional(),
 });
 const ImportTasksInput = z.object({
-  tasks: z.array(ImportedTaskInput).max(10_000),
+  tasks: ImportedTasksInput,
 });
 const BulkTaskUpdateInput = z.object({
   ids: BulkTaskIdsInput.shape.ids,
@@ -256,7 +258,11 @@ const TaskRowSnapshotInput = RestoreTaskInput.omit({ tags: true }).extend({
   creationIdentity: z.string().nullable().optional(),
   creationFingerprint: z.string().nullable().optional(),
 });
-const TagRowSnapshotInput = z.object({ id: NonEmptyId, name: z.string(), color: z.string() });
+const TagRowSnapshotInput = z.object({
+  id: NonEmptyId,
+  name: z.string().min(1).max(TAG_NAME_MAX_LENGTH),
+  color: z.string(),
+});
 const TaskTagSnapshotInput = z.object({ taskId: NonEmptyId, tagId: NonEmptyId });
 const TaskCommentSnapshotInput = z.object({
   id: NonEmptyId,
@@ -296,8 +302,8 @@ const ReminderOccurrenceSnapshotInput = z.object({
 });
 const TaskOwnedSnapshotInput = z.object({
   task: TaskRowSnapshotInput,
-  tags: z.array(TagRowSnapshotInput).max(100_000),
-  taskTags: z.array(TaskTagSnapshotInput).max(100_000),
+  tags: z.array(TagRowSnapshotInput).max(TASK_TAG_MAX_COUNT),
+  taskTags: z.array(TaskTagSnapshotInput).max(TASK_TAG_MAX_COUNT),
   comments: z.array(TaskCommentSnapshotInput).max(500_000),
   activity: z.array(TaskActivitySnapshotInput).max(500_000),
   relations: z.array(TaskRelationSnapshotInput).max(500_000),
@@ -996,6 +1002,38 @@ function taskWithoutUpdateDelta(receipt: TaskUpdateReceipt): Task {
   return task;
 }
 
+function compactCompletionReceipt(receipts: TaskCompletionReceipt[]): BulkTaskCompletionReceipt {
+  return {
+    results: receipts.map(taskWithoutCompletionDelta),
+    completionDelta: receipts[0]?.completionDelta ?? {
+      changedTasks: [],
+      createdOccurrences: [],
+    },
+  };
+}
+
+function compactUpdateReceipt(receipts: TaskUpdateReceipt[]): BulkTaskUpdateReceipt {
+  return {
+    results: receipts.map(taskWithoutUpdateDelta),
+    updateDelta: receipts[0]?.updateDelta ?? { changedTasks: [] },
+  };
+}
+
+function estimatedUpdatedTagBytes(changes: unknown, taskCount: number): number {
+  if (
+    changes === null ||
+    typeof changes !== "object" ||
+    !("tags" in changes) ||
+    !Array.isArray((changes as { tags?: unknown }).tags)
+  ) {
+    return 0;
+  }
+  const tags = (changes as { tags: unknown[] }).tags;
+  // Each normalized tag can add a generated ID and default color, and appears
+  // in both the compact result and exact update delta after-state.
+  return taskCount * tags.reduce<number>((total, tag) => total + serializedBytes(tag) * 2 + 384, 0);
+}
+
 function taskMutationTargetIds(payload: unknown): string[] {
   if (payload === null || typeof payload !== "object") return [];
   if ("id" in payload && typeof (payload as { id?: unknown }).id === "string") {
@@ -1020,14 +1058,18 @@ function cascadeTasks(tasks: Task[], rootIds: readonly string[]): Task[] {
   }
   const selected: Task[] = [];
   const visited = new Set<string>();
-  const visit = (id: string): void => {
-    if (visited.has(id)) return;
+  const stack = [...rootIds].reverse();
+  while (stack.length > 0) {
+    const id = stack.pop()!;
+    if (visited.has(id)) continue;
     visited.add(id);
     const task = byId.get(id);
     if (task) selected.push(task);
-    for (const child of children.get(id) ?? []) visit(child.id);
-  };
-  for (const id of rootIds) visit(id);
+    const descendants = children.get(id) ?? [];
+    for (let index = descendants.length - 1; index >= 0; index -= 1) {
+      stack.push(descendants[index]!.id);
+    }
+  }
   return selected;
 }
 
@@ -1052,9 +1094,9 @@ async function preflightTaskMutationReceipt(
       assertDurableReceiptResultByteEstimate(TASK_RECEIPT_ESTIMATE_OVERHEAD_BYTES + inputBytes * 4);
       return;
     case "tasks.import":
-      // The current import result is compact. Reserving input-size headroom for
-      // bounded validation/rollback diagnostics keeps future result growth safe.
-      assertDurableReceiptResultByteEstimate(TASK_RECEIPT_ESTIMATE_OVERHEAD_BYTES + inputBytes);
+      // Imports return only a bounded count and one rollback error; generated
+      // task/tag IDs and joins are storage state, never replay-result payload.
+      assertDurableReceiptResultFits({ imported: IMPORT_TASK_MAX_COUNT, errors: [] });
       return;
     case "tasks.reorder":
     case "tasks.addRelation":
@@ -1074,7 +1116,8 @@ async function preflightTaskMutationReceipt(
       assertDurableReceiptResultByteEstimate(
         TASK_RECEIPT_ESTIMATE_OVERHEAD_BYTES +
           serializedBytes(current) * 3 +
-          serializedBytes(changes) * Math.max(2, current.length * 2),
+          serializedBytes(changes) * Math.max(2, current.length * 2) +
+          estimatedUpdatedTagBytes(changes, Math.max(1, current.length)),
       );
       return;
     }
@@ -1095,7 +1138,8 @@ async function preflightTaskMutationReceipt(
       assertDurableReceiptResultByteEstimate(
         TASK_RECEIPT_ESTIMATE_OVERHEAD_BYTES +
           serializedBytes(current) * 3 +
-          serializedBytes(changes) * Math.max(2, current.length * 2),
+          serializedBytes(changes) * Math.max(2, current.length * 2) +
+          estimatedUpdatedTagBytes(changes, Math.max(1, current.length)),
       );
       return;
     }
@@ -1122,14 +1166,17 @@ async function preflightTaskMutationReceipt(
           updatedAt: task.updatedAt,
         },
       }));
-      // A generated occurrence owns one additional task snapshot, exact tags,
-      // and at most one current reminder row. Two affected-task copies plus a
-      // fixed envelope conservatively cover that future result without
-      // duplicating per-result deltas.
+      // Every pending recurring task can add a server-generated task row, tag
+      // IDs/colors and task-tag joins, plus one reminder sidecar. Existing task
+      // bytes scale ID/name lengths; the fixed allowance covers generated UUIDs,
+      // timestamps, join keys, empty owned arrays, and reminder state.
+      const generatedOccurrenceBytes = affectedTasks
+        .filter((task) => task.status !== "completed" && task.recurrence)
+        .reduce((total, task) => total + serializedBytes(task) * 4 + 4096, 0);
       assertDurableReceiptResultByteEstimate(
         TASK_RECEIPT_ESTIMATE_OVERHEAD_BYTES +
           serializedBytes({ results, completionDelta: { changedTasks: states } }) +
-          serializedBytes(affectedTasks) * 2,
+          generatedOccurrenceBytes,
       );
       return;
     }
@@ -1357,7 +1404,11 @@ export function createApplicationOperations(
         }),
       update: (taskId, input, mutation) =>
         mutate("tasks.update", { id: taskId, input }, mutation, () =>
-          services.taskService.update(id(taskId), parseInput(UpdateTaskInput, input)),
+          services.taskService.update(
+            id(taskId),
+            parseInput(UpdateTaskInput, input),
+            assertDurableReceiptResultFits,
+          ),
         ),
       delete: (taskId, mutation) =>
         mutate("tasks.delete", { id: taskId }, mutation, () =>
@@ -1367,7 +1418,7 @@ export function createApplicationOperations(
         ),
       complete: (taskId, mutation) =>
         mutate("tasks.complete", { id: taskId }, mutation, () =>
-          services.taskService.complete(id(taskId)),
+          services.taskService.complete(id(taskId), {}, assertDurableReceiptResultFits),
         ),
       uncomplete: (taskId, mutation) =>
         mutate("tasks.uncomplete", { id: taskId }, mutation, () =>
@@ -1388,18 +1439,15 @@ export function createApplicationOperations(
         mutate("tasks.restore", input, mutation, () =>
           services.taskService.restoreTask(parseInput(RestoreTaskInput, input)),
         ),
-      bulkComplete: (input, mutation) =>
-        mutate("tasks.bulkComplete", input, mutation, async () => {
-          const { ids } = parseInput(BulkTaskIdsInput, input, "Invalid task IDs");
-          const receipts = await services.taskService.completeMany(ids);
-          return {
-            results: receipts.map(taskWithoutCompletionDelta),
-            completionDelta: receipts[0]?.completionDelta ?? {
-              changedTasks: [],
-              createdOccurrences: [],
-            },
-          };
-        }),
+      bulkComplete: async (input, mutation) => {
+        const { ids } = parseInput(BulkTaskIdsInput, input, "Invalid task IDs");
+        return mutate("tasks.bulkComplete", input, mutation, async () => {
+          const receipts = await services.taskService.completeMany(ids, (candidates) =>
+            assertDurableReceiptResultFits(compactCompletionReceipt(candidates)),
+          );
+          return compactCompletionReceipt(receipts);
+        });
+      },
       undoCompletion: (input, mutation) =>
         mutate("tasks.undoCompletion", input, mutation, () => {
           const { delta } = parseInput(UndoTaskCompletionInput, input);
@@ -1415,9 +1463,9 @@ export function createApplicationOperations(
           const { delta } = parseInput(UndoTaskDeleteInput, input);
           return services.taskService.undoDelete(delta as TaskDeleteDelta);
         }),
-      bulkDelete: (input, mutation) =>
-        mutate("tasks.bulkDelete", input, mutation, async () => {
-          const { ids } = parseInput(BulkTaskIdsInput, input, "Invalid task IDs");
+      bulkDelete: async (input, mutation) => {
+        const { ids } = parseInput(BulkTaskIdsInput, input, "Invalid task IDs");
+        return mutate("tasks.bulkDelete", input, mutation, async () => {
           const receipt = await services.taskService.deleteMany(ids, (candidate) =>
             assertDurableReceiptResultFits({
               results: candidate.tasks,
@@ -1428,40 +1476,52 @@ export function createApplicationOperations(
             results: receipt.tasks,
             deleteDelta: receipt.deleteDelta,
           };
-        }),
-      bulkUpdate: (input, mutation) =>
-        mutate("tasks.bulkUpdate", input, mutation, async () => {
-          const parsed = parseInput(BulkTaskUpdateInput, input);
-          const receipts = await services.taskService.updateMany(parsed.ids, parsed.changes);
-          return {
-            results: receipts.map(taskWithoutUpdateDelta),
-            updateDelta: receipts[0]?.updateDelta ?? { changedTasks: [] },
-          };
-        }),
+        });
+      },
+      bulkUpdate: async (input, mutation) => {
+        const parsed = parseInput(BulkTaskUpdateInput, input);
+        return mutate("tasks.bulkUpdate", input, mutation, async () => {
+          const receipts = await services.taskService.updateMany(
+            parsed.ids,
+            parsed.changes,
+            (candidates) => assertDurableReceiptResultFits(compactUpdateReceipt(candidates)),
+          );
+          return compactUpdateReceipt(receipts);
+        });
+      },
       reorder: (input, mutation) =>
         mutate("tasks.reorder", input, mutation, async () => {
           const { orderedIds } = parseInput(ReorderInput, input, "Invalid reorder payload");
           await services.taskService.reorder(orderedIds);
         }),
-      import: (input, mutation) =>
-        mutate("tasks.import", input, mutation, (context) => {
-          if (
-            typeof input !== "object" ||
-            input === null ||
-            !("tasks" in input) ||
-            !Array.isArray(input.tasks)
-          ) {
-            throw new ApplicationOperationError("VALIDATION_ERROR", "tasks must be an array");
-          }
-          const { tasks } = parseInput(ImportTasksInput, input);
-          return importTasksWithRollback(
+      import: async (input, mutation) => {
+        if (
+          typeof input !== "object" ||
+          input === null ||
+          !("tasks" in input) ||
+          !Array.isArray(input.tasks)
+        ) {
+          throw new ApplicationOperationError(
+            "VALIDATION_ERROR",
+            "tasks must be an array",
+            undefined,
+            {
+              committed: false,
+              retryable: false,
+            },
+          );
+        }
+        const { tasks } = parseInput(ImportTasksInput, input);
+        return mutate("tasks.import", input, mutation, (context) =>
+          importTasksWithRollback(
             { storage: services.storage, eventBus: services.eventBus },
             tasks,
             context.durableIdentity
               ? { identity: context.durableIdentity, fingerprint: context.fingerprint }
               : undefined,
-          );
-        }),
+          ),
+        );
+      },
       listRelations: () => execute(() => services.taskService.listAllRelations()),
       getRelations: (taskId) =>
         execute(async () => {

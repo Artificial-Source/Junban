@@ -212,7 +212,7 @@ export interface OperationReceiptRow {
   state: OperationReceiptState;
   resultJson: string | null;
   resultBytes: number;
-  /** Worst-case exact-result bytes held while a claim may still dispatch. */
+  /** Worst-case bytes while pending/in-flight; idle retryable and finalized rows hold zero. */
   reservedResultBytes: number;
   createdAt: string;
   updatedAt: string;

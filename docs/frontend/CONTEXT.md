@@ -237,7 +237,7 @@ This nesting order still matters because inner providers can depend on outer one
   - `calendar_default_mode: "day" | "week" | "month"` -- default calendar view mode
   - `daily_capacity_minutes: string` -- daily work capacity in minutes (default "480" = 8h), shown in Today view capacity bar
 - **Visual Side Effects:** On setting change, immediately applies:
-  - `accent_color` -> sets `--color-accent` and `--color-accent-hover` CSS properties (hover color is auto-darkened)
+  - `accent_color` -> clears the former inline hover derivative and sets only the decorative `--color-accent`; semantic hover/action/foreground/focus properties remain stylesheet-owned so an arbitrary persisted color cannot override their static compatibility fallbacks
   - `density` -> adds/removes `density-compact` / `density-comfortable` class on `<html>`
   - `font_size` -> adds/removes `font-small` / `font-large` class on `<html>`
   - `reduce_animations` -> toggles `reduce-motion` class on `<html>`

@@ -42,7 +42,7 @@
     "share:host": "node scripts/share-remote-server.mjs host",
     "share:host:start": "node scripts/share-remote-server.mjs start-host",
     "share:client": "node scripts/share-remote-server.mjs client",
-    "build": "tsc && vite build",
+    "build": "tsc && vite build && node scripts/check-built-theme-css.mjs",
     "build:cli": "node scripts/build-cli.mjs",
     "start": "vite preview",
     "lint": "eslint src/ tests/",

@@ -1,8 +1,18 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const retry = vi.fn<() => Promise<void>>();
+
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((nextResolve, nextReject) => {
+    resolve = nextResolve;
+    reject = nextReject;
+  });
+  return { promise, resolve, reject };
+}
 
 vi.mock("../../../src/ui/api/direct-services.js", () => ({
   getServices: vi.fn(),
@@ -46,4 +56,68 @@ describe("ApplicationLifecycleContext durability feedback", () => {
     expect(retry).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
+
+  it.each(["resolve", "reject"] as const)(
+    "keeps a newer retryable failure and its focus when an older retry %s settles",
+    async (settlement) => {
+      const user = userEvent.setup();
+      const firstRetrySettlement = deferred<void>();
+      const retryFirst = vi.fn(() => firstRetrySettlement.promise);
+      const retrySecond = vi.fn().mockResolvedValue(undefined);
+      render(
+        <ApplicationLifecycleProvider>
+          <button type="button">Application fallback</button>
+        </ApplicationLifecycleProvider>,
+      );
+
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent("junban:lifecycle-error", {
+            detail: { message: "Failure A", retry: retryFirst },
+          }),
+        );
+      });
+      const firstAlert = screen.getByRole("alert");
+      const firstGeneration = firstAlert.getAttribute("data-lifecycle-failure-generation");
+      const firstRetry = screen.getByRole("button", { name: "Retry save" });
+      await user.click(firstRetry);
+      expect(retryFirst).toHaveBeenCalledTimes(1);
+      expect(firstRetry).toHaveFocus();
+
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent("junban:lifecycle-error", {
+            detail: { message: "Failure B", retry: retrySecond },
+          }),
+        );
+      });
+
+      const secondAlert = screen.getByRole("alert");
+      const secondRetry = screen.getByRole("button", { name: "Retry save" });
+      expect(secondAlert).toHaveTextContent("Failure B");
+      expect(secondAlert).not.toHaveAttribute("data-lifecycle-failure-generation", firstGeneration);
+      expect(secondRetry).toBeEnabled();
+      await waitFor(() => expect(secondRetry).toHaveFocus());
+
+      // Direct durability retries dispatch this event before their promise
+      // resolves. It must remain scoped to A rather than clearing B.
+      act(() => window.dispatchEvent(new CustomEvent("junban:lifecycle-recovered")));
+      expect(screen.getByRole("alert")).toHaveTextContent("Failure B");
+      expect(secondRetry).toHaveFocus();
+
+      await act(async () => {
+        if (settlement === "resolve") firstRetrySettlement.resolve();
+        else firstRetrySettlement.reject(new Error("Failure A retry rejected"));
+      });
+
+      expect(screen.getByRole("alert")).toHaveTextContent("Failure B");
+      expect(screen.getByRole("alert")).not.toHaveTextContent("Failure A retry rejected");
+      expect(secondRetry).toBeEnabled();
+      expect(secondRetry).toHaveFocus();
+
+      await user.click(secondRetry);
+      expect(retrySecond).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    },
+  );
 });

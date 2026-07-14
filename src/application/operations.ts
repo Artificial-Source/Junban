@@ -45,6 +45,7 @@ import type { StatsService } from "../core/stats.js";
 import type { TagService } from "../core/tags.js";
 import {
   TASK_CASCADE_RECEIPT_MAX_COUNT,
+  TASK_REMINDER_RECEIPT_MAX_COUNT,
   type TaskService,
   type TaskCompletionDelta,
   type TaskCompletionReceipt,
@@ -312,7 +313,9 @@ const TaskOwnedSnapshotInput = z.object({
   comments: z.array(TaskCommentSnapshotInput).max(500_000),
   activity: z.array(TaskActivitySnapshotInput).max(500_000),
   relations: z.array(TaskRelationSnapshotInput).max(500_000),
-  reminderOccurrences: z.array(TaskCompletionReminderDeltaInput).max(500_000),
+  reminderOccurrences: z
+    .array(TaskCompletionReminderDeltaInput)
+    .max(TASK_REMINDER_RECEIPT_MAX_COUNT),
 });
 
 const TaskCompletionDeltaInput = z.object({
@@ -328,7 +331,9 @@ const TaskCompletionDeltaInput = z.object({
   createdOccurrences: z
     .array(z.object({ id: NonEmptyId, sourceId: NonEmptyId, snapshot: TaskOwnedSnapshotInput }))
     .max(TASK_CASCADE_RECEIPT_MAX_COUNT),
-  reminderOccurrences: z.array(TaskCompletionReminderDeltaInput).max(500_000).optional(),
+  reminderOccurrences: z
+    .array(TaskCompletionReminderDeltaInput)
+    .max(TASK_REMINDER_RECEIPT_MAX_COUNT),
 });
 const UndoTaskCompletionInput = z.object({ delta: TaskCompletionDeltaInput });
 const TaskUpdateDeltaInput = z.object({
@@ -340,7 +345,10 @@ const TaskUpdateDeltaInput = z.object({
         after: RestoreTaskInput,
       }),
     )
-    .max(10_000),
+    .max(TASK_CASCADE_RECEIPT_MAX_COUNT),
+  reminderOccurrences: z
+    .array(TaskCompletionReminderDeltaInput)
+    .max(TASK_REMINDER_RECEIPT_MAX_COUNT),
 });
 const UndoTaskUpdateInput = z.object({ delta: TaskUpdateDeltaInput });
 const TaskDeleteReminderDeltaInput = z.object({
@@ -1015,6 +1023,7 @@ function compactCompletionReceipt(receipts: TaskCompletionReceipt[]): BulkTaskCo
     completionDelta: receipts[0]?.completionDelta ?? {
       changedTasks: [],
       createdOccurrences: [],
+      reminderOccurrences: [],
     },
   };
 }
@@ -1022,7 +1031,7 @@ function compactCompletionReceipt(receipts: TaskCompletionReceipt[]): BulkTaskCo
 function compactUpdateReceipt(receipts: TaskUpdateReceipt[]): BulkTaskUpdateReceipt {
   return {
     results: receipts.map(taskWithoutUpdateDelta),
-    updateDelta: receipts[0]?.updateDelta ?? { changedTasks: [] },
+    updateDelta: receipts[0]?.updateDelta ?? { changedTasks: [], reminderOccurrences: [] },
   };
 }
 
@@ -1039,6 +1048,14 @@ function estimatedUpdatedTagBytes(changes: unknown, taskCount: number): number {
   // Each normalized tag can add a generated ID and default color, and appears
   // in both the compact result and exact update delta after-state.
   return taskCount * tags.reduce<number>((total, tag) => total + serializedBytes(tag) * 2 + 384, 0);
+}
+
+function reminderRowsForTasks(
+  services: ApplicationOperationServices,
+  taskIds: readonly string[],
+): ReminderOccurrenceRow[] {
+  const list = services.storage.listReminderOccurrencesByTaskIds;
+  return typeof list === "function" ? list.call(services.storage, [...taskIds]) : [];
 }
 
 function taskMutationTargetIds(payload: unknown): string[] {
@@ -1129,11 +1146,17 @@ async function preflightTaskMutationReceipt(
         payload !== null && typeof payload === "object" && "input" in payload
           ? (payload as { input?: unknown }).input
           : undefined;
+      const reminderRows = reminderRowsForTasks(
+        services,
+        current.map((task) => task.id),
+      );
       assertDurableReceiptResultByteEstimate(
         TASK_RECEIPT_ESTIMATE_OVERHEAD_BYTES +
           serializedBytes(current) * 3 +
           serializedBytes(changes) * Math.max(2, current.length * 2) +
-          estimatedUpdatedTagBytes(changes, Math.max(1, current.length)),
+          estimatedUpdatedTagBytes(changes, Math.max(1, current.length)) +
+          serializedBytes(reminderRows) * 2 +
+          current.length * 4096,
       );
       return;
     }
@@ -1151,11 +1174,17 @@ async function preflightTaskMutationReceipt(
         payload !== null && typeof payload === "object" && "changes" in payload
           ? (payload as { changes?: unknown }).changes
           : undefined;
+      const reminderRows = reminderRowsForTasks(
+        services,
+        current.map((task) => task.id),
+      );
       assertDurableReceiptResultByteEstimate(
         TASK_RECEIPT_ESTIMATE_OVERHEAD_BYTES +
           serializedBytes(current) * 3 +
           serializedBytes(changes) * Math.max(2, current.length * 2) +
-          estimatedUpdatedTagBytes(changes, Math.max(1, current.length)),
+          estimatedUpdatedTagBytes(changes, Math.max(1, current.length)) +
+          serializedBytes(reminderRows) * 2 +
+          current.length * 4096,
       );
       return;
     }
@@ -1200,10 +1229,15 @@ async function preflightTaskMutationReceipt(
       const generatedOccurrenceBytes = affectedTasks
         .filter((task) => task.status !== "completed" && task.recurrence)
         .reduce((total, task) => total + serializedBytes(task) * 4 + 4096, 0);
+      const reminderRows = reminderRowsForTasks(
+        services,
+        affectedTasks.map((task) => task.id),
+      );
       assertDurableReceiptResultByteEstimate(
         TASK_RECEIPT_ESTIMATE_OVERHEAD_BYTES +
           serializedBytes({ results, completionDelta: { changedTasks: states } }) +
-          generatedOccurrenceBytes,
+          generatedOccurrenceBytes +
+          serializedBytes(reminderRows) * 2,
       );
       // Completion is accepted only when the exact follow-up undo can also be
       // durably keyed. Undo returns every changed task with its full body/tags,

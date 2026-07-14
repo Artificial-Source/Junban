@@ -10,7 +10,8 @@ export async function doneTask(id: string, services: AppServices, options?: Done
     const task = await services.taskService.complete(id);
 
     if (options?.json) {
-      console.log(JSON.stringify(task, null, 2));
+      const { completionDelta: _completionDelta, ...publicTask } = task;
+      console.log(JSON.stringify(publicTask, null, 2));
     } else {
       console.log(` Completed: ${task.title} [${task.id.slice(0, 8)}]`);
     }

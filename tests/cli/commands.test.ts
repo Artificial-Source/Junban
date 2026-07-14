@@ -109,6 +109,7 @@ describe("CLI commands", () => {
       expect(logSpy).toHaveBeenCalledOnce();
       const output = JSON.parse(logSpy.mock.calls[0][0]);
       expect(output.status).toBe("completed");
+      expect(output).not.toHaveProperty("completionDelta");
     });
   });
 
@@ -160,6 +161,7 @@ describe("CLI commands", () => {
       expect(logSpy).toHaveBeenCalledOnce();
       const output = JSON.parse(logSpy.mock.calls[0][0]);
       expect(output.title).toBe("Edited");
+      expect(output).not.toHaveProperty("updateDelta");
     });
   });
 

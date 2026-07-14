@@ -192,6 +192,7 @@ Design properties:
 - plugin authors do not have to optional-chain every namespace
 - AI, UI, data, and command extensions all flow through one explicit surface
 - task/project/tag writes are validated against the same runtime schemas as core/API inputs before reaching services
+- stable v2 task results remain resource-shaped: update/complete strip internal undo deltas and delete maps the internal receipt's task count to `boolean`
 
 Major namespaces include:
 

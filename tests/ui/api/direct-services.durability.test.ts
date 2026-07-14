@@ -141,6 +141,49 @@ describe("direct application mutation fingerprints", () => {
 });
 
 describe("direct mutation durability feedback", () => {
+  it("preserves the exact update reminder delta while persistence is pending", async () => {
+    const receipt = {
+      id: "task-1",
+      title: "Updated",
+      updateDelta: {
+        changedTasks: [{ id: "task-1", before: { id: "task-1" }, after: { id: "task-1" } }],
+        reminderOccurrences: [
+          {
+            before: { id: "task-1@2099-01-01T08:00:00.000Z", status: "claimed", attempts: 4 },
+            after: { id: "task-1@2099-01-01T08:00:00.000Z", status: "cancelled", attempts: 4 },
+          },
+        ],
+      },
+    };
+    const update = vi.fn().mockResolvedValue(receipt);
+    const flush = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new Error("disk full"))
+      .mockResolvedValue(undefined);
+    const operations = createDirectApplicationOperations({
+      taskService: {
+        list: vi.fn().mockResolvedValue([{ id: "task-1", title: "Before" }]),
+        update,
+      },
+      storage: receiptStorage(),
+      flush,
+    } as never);
+    const mutation = { idempotencyKey: generateOperationIdentity() };
+
+    await expect(
+      operations.tasks.update("task-1", { title: "Updated" }, mutation),
+    ).rejects.toMatchObject({
+      committed: true,
+      retryable: true,
+      committedValue: receipt,
+    });
+    await expect(
+      operations.tasks.update("task-1", { title: "Updated" }, mutation),
+    ).resolves.toEqual(receipt);
+    expect(update).toHaveBeenCalledOnce();
+    expect(flush).toHaveBeenCalledTimes(2);
+  });
+
   it("generates and retains one identity for a public direct mutation retry", async () => {
     const bootstrapModule = await import("../../../src/bootstrap-web.js");
     const bootstrapSpy = vi.spyOn(bootstrapModule, "bootstrapWeb").mockResolvedValue({

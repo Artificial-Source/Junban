@@ -155,7 +155,7 @@ export function useTaskHandlers(
       ) => requireTaskMutationApplied(await updateTask(id, input, mutation)).value,
       completeManyTasks: async () => ({
         results: [],
-        completionDelta: { changedTasks: [], createdOccurrences: [] },
+        completionDelta: { changedTasks: [], createdOccurrences: [], reminderOccurrences: [] },
       }),
       undoTaskCompletion: async (
         delta: import("../../core/tasks.js").TaskCompletionDelta,
@@ -181,7 +181,10 @@ export function useTaskHandlers(
           reminderOccurrences: [],
         },
       }),
-      updateManyTasks: async () => ({ results: [], updateDelta: { changedTasks: [] } }),
+      updateManyTasks: async () => ({
+        results: [],
+        updateDelta: { changedTasks: [], reminderOccurrences: [] },
+      }),
       refreshTasks: async () => {
         await refreshTasks();
       },

@@ -96,10 +96,12 @@ function createServices() {
       list: vi.fn().mockResolvedValue([task]),
       create: vi.fn().mockResolvedValue(task),
       get: vi.fn(async (id: string) => (id === "missing" ? null : task)),
-      update: vi.fn().mockResolvedValue({ ...task, updateDelta: { changedTasks: [] } }),
+      update: vi
+        .fn()
+        .mockResolvedValue({ ...task, updateDelta: { changedTasks: [], reminderOccurrences: [] } }),
       complete: vi.fn().mockResolvedValue({
         ...task,
-        completionDelta: { changedTasks: [], createdOccurrences: [] },
+        completionDelta: { changedTasks: [], createdOccurrences: [], reminderOccurrences: [] },
       }),
       previewDelete: vi.fn(async (ids: string[]) =>
         ids.includes(task.id) ? singleDeleteReceipt : bulkDeleteReceipt,
@@ -114,6 +116,8 @@ function createServices() {
         validate?.(bulkDeleteReceipt);
         return bulkDeleteReceipt;
       }),
+      undoCompletion: vi.fn().mockResolvedValue([task]),
+      undoUpdate: vi.fn().mockResolvedValue([task]),
       previewUndoDelete: vi.fn().mockResolvedValue([task]),
       undoDelete: vi.fn().mockResolvedValue([task]),
       listAllRelations: vi.fn().mockResolvedValue([]),
@@ -1099,12 +1103,12 @@ describe("application transport parity", () => {
           id: "task-1",
           title: "Parity task",
           status: "completed",
-          completionDelta: { changedTasks: [], createdOccurrences: [] },
+          completionDelta: { changedTasks: [], createdOccurrences: [], reminderOccurrences: [] },
         },
       ],
       expected: {
         results: [{ id: "task-1", title: "Parity task", status: "completed" }],
-        completionDelta: { changedTasks: [], createdOccurrences: [] },
+        completionDelta: { changedTasks: [], createdOccurrences: [], reminderOccurrences: [] },
       },
     },
     {
@@ -1116,12 +1120,12 @@ describe("application transport parity", () => {
           id: "task-1",
           title: "Updated",
           status: "pending",
-          updateDelta: { changedTasks: [] },
+          updateDelta: { changedTasks: [], reminderOccurrences: [] },
         },
       ],
       expected: {
         results: [{ id: "task-1", title: "Updated", status: "pending" }],
-        updateDelta: { changedTasks: [] },
+        updateDelta: { changedTasks: [], reminderOccurrences: [] },
       },
     },
     {
@@ -1180,6 +1184,43 @@ describe("application transport parity", () => {
     },
   );
 
+  it("rejects completion deltas that omit reminder authority in every transport", async () => {
+    const delta = {
+      changedTasks: [
+        {
+          id: "task-1",
+          before: {
+            status: "pending",
+            completedAt: null,
+            updatedAt: "2026-07-14T12:00:00.000Z",
+          },
+          after: {
+            status: "completed",
+            completedAt: "2026-07-14T12:01:00.000Z",
+            updatedAt: "2026-07-14T12:01:00.000Z",
+          },
+        },
+      ],
+      createdOccurrences: [],
+    };
+    const identity = generateOperationIdentity();
+    const { response, directServices } = await expectParity({
+      method: "POST",
+      path: "/api/tasks/completion/undo",
+      body: { delta },
+      idempotencyKey: identity,
+      direct: (operations) =>
+        operations.tasks.undoCompletion({ delta }, { idempotencyKey: identity }),
+    });
+
+    expect(response).toMatchObject({
+      status: 400,
+      body: { code: "VALIDATION_ERROR", committed: false, retryable: false },
+    });
+    expect(directServices.taskService.undoCompletion).not.toHaveBeenCalled();
+    expect(directServices.storage.listOperationReceipts()).toEqual([]);
+  });
+
   it("serves exact delete undo with transport parity", async () => {
     const delta = {
       taskRows: [],
@@ -1225,7 +1266,10 @@ describe("application transport parity", () => {
         id: "task-1",
         title: "Updated",
         status: "pending",
-        updateDelta: { changedTasks: [{ id: "task-1", before: {}, after: {} }] },
+        updateDelta: {
+          changedTasks: [{ id: "task-1", before: {}, after: {} }],
+          reminderOccurrences: [],
+        },
       },
     },
     {
@@ -1240,6 +1284,7 @@ describe("application transport parity", () => {
         completionDelta: {
           changedTasks: [{ id: "task-1", before: {}, after: {} }],
           createdOccurrences: [],
+          reminderOccurrences: [],
         },
       },
     },

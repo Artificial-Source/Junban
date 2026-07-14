@@ -309,6 +309,8 @@ const TaskOwnedSnapshotInput = z.object({
   relations: z.array(TaskRelationSnapshotInput).max(500_000),
   reminderOccurrences: z.array(ReminderOccurrenceSnapshotInput).max(500_000),
 });
+const TASK_CASCADE_RECEIPT_MAX_COUNT = 15_000;
+
 const TaskCompletionDeltaInput = z.object({
   changedTasks: z
     .array(
@@ -318,10 +320,10 @@ const TaskCompletionDeltaInput = z.object({
         after: TaskCompletionStateInput,
       }),
     )
-    .max(10_000),
+    .max(TASK_CASCADE_RECEIPT_MAX_COUNT),
   createdOccurrences: z
     .array(z.object({ id: NonEmptyId, sourceId: NonEmptyId, snapshot: TaskOwnedSnapshotInput }))
-    .max(10_000),
+    .max(TASK_CASCADE_RECEIPT_MAX_COUNT),
 });
 const UndoTaskCompletionInput = z.object({ delta: TaskCompletionDeltaInput });
 const TaskUpdateDeltaInput = z.object({
@@ -341,7 +343,7 @@ const TaskDeleteReminderDeltaInput = z.object({
   after: ReminderOccurrenceSnapshotInput,
 });
 const TaskDeleteDeltaInput = z.object({
-  taskRows: z.array(TaskRowSnapshotInput).max(10_000),
+  taskRows: z.array(TaskRowSnapshotInput).max(TASK_CASCADE_RECEIPT_MAX_COUNT),
   tags: z.array(TagRowSnapshotInput).max(100_000),
   taskTags: z.array(TaskTagSnapshotInput).max(100_000),
   comments: z.array(TaskCommentSnapshotInput).max(500_000),

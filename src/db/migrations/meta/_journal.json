@@ -127,6 +127,13 @@
       "when": 1784020851665,
       "tag": "0017_retryable_receipt_reservations",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1784025874088,
+      "tag": "0018_receipt_physical_accounting",
+      "breakpoints": true
     }
   ]
 }

@@ -149,7 +149,7 @@ describe("runWebMigrations", () => {
     }
   });
 
-  it("records already-applied legacy schemas without rerunning DDL", () => {
+  it("records already-applied legacy schemas and runs the unmarked data correction", () => {
     const sqlite = createDb();
     try {
       runWebMigrations(sqlite);
@@ -159,7 +159,7 @@ describe("runWebMigrations", () => {
       expect(
         runWebMigrations(sqlite, { beforeMigration: (migrationId) => rerun.push(migrationId) }),
       ).toBe(true);
-      expect(rerun).toEqual([]);
+      expect(rerun).toEqual(["0018_receipt_physical_accounting"]);
       expect(recordedMigrations(sqlite)).toHaveLength(webMigrationIds.length);
     } finally {
       sqlite.close();

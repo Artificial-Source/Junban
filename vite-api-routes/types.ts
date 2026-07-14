@@ -48,21 +48,22 @@ export function getBodyParseErrorStatus(err: unknown): 400 | 413 | null {
 
 function readBoundedBody(req: IncomingMessage, maxBytes: number): Promise<string> {
   return new Promise((resolve, reject) => {
-    let body = "";
+    const chunks: Buffer[] = [];
     let bytes = 0;
     let rejected = false;
-    req.on("data", (chunk: Buffer) => {
+    req.on("data", (chunk: Buffer | Uint8Array | string) => {
       if (rejected) return;
-      bytes += chunk.byteLength;
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      bytes += buffer.byteLength;
       if (bytes > maxBytes) {
         rejected = true;
         reject(new RequestBodyTooLargeError(maxBytes));
         return;
       }
-      body += chunk;
+      chunks.push(buffer);
     });
     req.on("end", () => {
-      if (!rejected) resolve(body);
+      if (!rejected) resolve(Buffer.concat(chunks, bytes).toString("utf8"));
     });
     req.on("error", (err) => {
       if (!rejected) reject(err);

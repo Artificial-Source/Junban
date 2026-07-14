@@ -19,6 +19,7 @@ import {
 import { canonicalizeMarkdownVaultPath } from "../../src/storage/markdown/vault-path.js";
 import { reminderOccurrenceId } from "../../src/storage/interface.js";
 import type { TaskRow, ProjectRow, TagRow, TemplateRow } from "../../src/storage/interface.js";
+import { MARKDOWN_OPERATION_RECEIPT_AGGREGATE_MAX_BYTES } from "../../src/storage/operation-receipt-retention.js";
 
 const now = "2025-01-01T00:00:00.000Z";
 const crashOperations = [
@@ -2068,6 +2069,21 @@ describe("MarkdownBackend", () => {
       expect(() => danglingBackend.initialize()).toThrow(
         /Related task "missing-target" not found for relation/,
       );
+    });
+
+    it("rejects an oversized receipt aggregate before any full-file read", () => {
+      const receiptPath = path.join(tmpDir, "_operation_receipts.json");
+      fs.writeFileSync(receiptPath, "", "utf8");
+      fs.truncateSync(receiptPath, MARKDOWN_OPERATION_RECEIPT_AGGREGATE_MAX_BYTES + 1);
+      const readFile = vi.spyOn(fs, "readFileSync");
+      try {
+        expect(() => new MarkdownBackend(tmpDir).initialize()).toThrow(
+          /operation_receipts.*exceeds/i,
+        );
+        expect(readFile).not.toHaveBeenCalled();
+      } finally {
+        readFile.mockRestore();
+      }
     });
 
     it("rejects persisted duplicate operation receipt identities on re-initialization", () => {

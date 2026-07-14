@@ -23,8 +23,24 @@ WITH `classified` AS (
       + length(CAST(`operation` AS BLOB))
       + length(CAST(`identity` AS BLOB))
       + length(CAST(`fingerprint` AS BLOB))
-      + COALESCE(length(CAST(`result_json` AS BLOB)), 0)
-      + 128 AS `storage_bytes`,
+      + length(CAST(`created_at` AS BLOB))
+      + length(CAST(`updated_at` AS BLOB))
+      + 128 AS `logical_storage_bytes`,
+    length(CAST(json_object(
+      'operation', `operation`,
+      'identity', `identity`,
+      'identityVersion', `identity_version`,
+      'issuedAt', `issued_at`,
+      'fingerprint', `fingerprint`,
+      'state', `state`,
+      'resultJson', `result_json`,
+      'resultBytes', `result_bytes`,
+      'reservedResultBytes', CASE WHEN `state` = 'retryable' THEN 0 ELSE `reserved_result_bytes` END,
+      'createdAt', `created_at`,
+      'updatedAt', `updated_at`
+    ) AS BLOB))
+      + CASE WHEN `state` = 'pending' THEN 67108928 ELSE 0 END
+      AS `physical_storage_bytes`,
     CAST(strftime('%s', `updated_at`) AS INTEGER) AS `updated_epoch`
   FROM `operation_receipts`
 ),
@@ -49,16 +65,21 @@ WITH `classified` AS (
 ),
 `capacity` AS (
   SELECT *,
-    SUM(`storage_bytes`) OVER (
+    SUM(`logical_storage_bytes`) OVER (
       ORDER BY `issued_at` DESC, `operation` DESC, `identity` DESC
       ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
-    ) AS `cumulative_bytes`
+    ) AS `cumulative_logical_bytes`,
+    SUM(`physical_storage_bytes`) OVER (
+      ORDER BY `issued_at` DESC, `operation` DESC, `identity` DESC
+      ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+    ) AS `cumulative_physical_bytes`
   FROM `bounded`
 )
 SELECT `operation`, `identity`
 FROM `capacity`
 WHERE `retention_rank` <= 512
-  AND `cumulative_bytes` <= 67108864;--> statement-breakpoint
+  AND `cumulative_logical_bytes` <= 67108864
+  AND `cumulative_physical_bytes` + `retention_rank` - 1 <= 135266304;--> statement-breakpoint
 INSERT OR IGNORE INTO `operation_receipt_authority`
   (`scope`, `pruned_through_issued_at`, `updated_at`)
 SELECT 'task-mutations', 0, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')

@@ -66,13 +66,13 @@ function copyMigrationsThrough0009(): string {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-migrations-"));
   fs.mkdirSync(path.join(tempDir, "meta"), { recursive: true });
   for (const entry of fs.readdirSync(migrationsFolder)) {
-    if (/^001[0-7]_/.test(entry)) continue;
+    if (/^001[0-8]_/.test(entry)) continue;
     const source = path.join(migrationsFolder, entry);
     const dest = path.join(tempDir, entry);
     if (fs.statSync(source).isFile()) fs.copyFileSync(source, dest);
   }
   for (const entry of fs.readdirSync(path.join(migrationsFolder, "meta"))) {
-    if (/^001[0-7]_/.test(entry)) continue;
+    if (/^001[0-8]_/.test(entry)) continue;
     if (entry === "_journal.json") {
       const journal = JSON.parse(
         fs.readFileSync(path.join(migrationsFolder, "meta", entry), "utf-8"),
@@ -86,7 +86,8 @@ function copyMigrationsThrough0009(): string {
           migration.tag !== "0014_task_creation_identity" &&
           migration.tag !== "0015_operation_receipts" &&
           migration.tag !== "0016_receipt_reservations" &&
-          migration.tag !== "0017_retryable_receipt_reservations",
+          migration.tag !== "0017_retryable_receipt_reservations" &&
+          migration.tag !== "0018_receipt_physical_accounting",
       );
       fs.writeFileSync(path.join(tempDir, "meta", entry), JSON.stringify(journal, null, 2));
       continue;
@@ -250,6 +251,7 @@ describe("SQLite migrations", () => {
       insert.run("junban-1.4.123456789012345678904", 4, "a".repeat(64), "pending", stale, stale);
 
       executeMigration("0017_retryable_receipt_reservations.sql");
+      executeMigration("0018_receipt_physical_accounting.sql");
 
       expect(
         sqlite
@@ -283,6 +285,51 @@ describe("SQLite migrations", () => {
       sqlite.close();
     }
   });
+
+  it("counts finalized result JSON once and retains committed rows near logical capacity", () => {
+    const sqlite = new Database(":memory:");
+    try {
+      const executeMigration = (name: string) =>
+        sqlite.exec(
+          fs
+            .readFileSync(path.join(migrationsFolder, name), "utf8")
+            .replaceAll("--> statement-breakpoint", ""),
+        );
+      executeMigration("0015_operation_receipts.sql");
+      executeMigration("0016_receipt_reservations.sql");
+      const timestamp = new Date().toISOString();
+      const payload = "x".repeat(21 * 1024 * 1024 - 128);
+      const resultJson = JSON.stringify({ version: 1, hasValue: true, value: payload });
+      const insert = sqlite.prepare(
+        `INSERT INTO operation_receipts
+          (operation, identity, identity_version, issued_at, fingerprint, state,
+           result_json, result_bytes, reserved_result_bytes, created_at, updated_at)
+         VALUES ('tasks.update', ?, 1, ?, ?, 'committed', ?, ?, 0, ?, ?)`,
+      );
+      for (let issuedAt = 1; issuedAt <= 3; issuedAt += 1) {
+        insert.run(
+          `junban-1.${issuedAt}.12345678901234567890${issuedAt}`,
+          issuedAt,
+          "a".repeat(64),
+          resultJson,
+          Buffer.byteLength(resultJson),
+          timestamp,
+          timestamp,
+        );
+      }
+
+      executeMigration("0017_retryable_receipt_reservations.sql");
+      executeMigration("0018_receipt_physical_accounting.sql");
+
+      expect(
+        sqlite
+          .prepare("SELECT issued_at AS issuedAt FROM operation_receipts ORDER BY issued_at")
+          .all(),
+      ).toEqual([{ issuedAt: 1 }, { issuedAt: 2 }, { issuedAt: 3 }]);
+    } finally {
+      sqlite.close();
+    }
+  }, 30_000);
 
   it("preserves populated child rows when applying the FK table rebuild migration", () => {
     const tempMigrations = copyMigrationsThrough0009();

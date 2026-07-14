@@ -8,6 +8,8 @@ import {
   OPERATION_RECEIPT_MAX_RESULT_BYTES,
   OPERATION_RECEIPT_MAX_ROWS,
   OPERATION_RECEIPT_MAX_UNRESOLVED_AGE_MS,
+  operationReceiptCollectionStorageBytes,
+  operationReceiptStorageBytes,
 } from "../src/storage/operation-receipt-retention.js";
 import type { OperationReceiptRow } from "../src/storage/interface.js";
 import { createReceiptStorage } from "./helpers/receipt-storage.js";
@@ -45,6 +47,32 @@ function receipt(
 }
 
 describe("durable application mutation receipts", () => {
+  it("counts finalized Markdown row encoding and separators exactly", () => {
+    const resultJson = committedResult('quote " slash \\ control \n \u0001 割 \ud800');
+    const row: OperationReceiptRow = {
+      ...receipt(1, "committed"),
+      resultJson,
+      resultBytes: Buffer.byteLength(resultJson),
+    };
+    const persisted = {
+      operation: row.operation,
+      identity: row.identity,
+      identityVersion: row.identityVersion,
+      issuedAt: row.issuedAt,
+      fingerprint: row.fingerprint,
+      state: row.state,
+      resultJson: row.resultJson,
+      resultBytes: row.resultBytes,
+      reservedResultBytes: row.reservedResultBytes,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    };
+    const encodedRowBytes = Buffer.byteLength(JSON.stringify(persisted));
+
+    expect(operationReceiptStorageBytes(row)).toBe(encodedRowBytes);
+    expect(operationReceiptCollectionStorageBytes([row, row])).toBe(encodedRowBytes * 2 + 1);
+  });
+
   it("replays the exact serialized result after gateway recreation without dispatch", async () => {
     const storage = createReceiptStorage();
     const operationIdentity = identity(1);

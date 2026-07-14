@@ -1,11 +1,14 @@
 import { ConflictError, PostCommitDurabilityError } from "../core/errors.js";
 import type { IStorage, OperationReceiptRow } from "../storage/interface.js";
 import {
+  OPERATION_RECEIPT_MAX_PHYSICAL_TOTAL_BYTES,
   OPERATION_RECEIPT_MAX_RESULT_BYTES,
   OPERATION_RECEIPT_MAX_ROWS,
   OPERATION_RECEIPT_MAX_TOTAL_BYTES,
   OPERATION_RECEIPT_MAX_UNRESOLVED_AGE_MS,
   OPERATION_RECEIPT_MAX_UNRESOLVED_ROWS,
+  operationReceiptCollectionStorageBytes,
+  operationReceiptLogicalStorageBytes,
   operationReceiptStorageBytes,
 } from "../storage/operation-receipt-retention.js";
 import { parseOperationIdentity } from "../utils/ids.js";
@@ -255,19 +258,23 @@ function planCapacity(
 ): CapacityPlan {
   const deletedKeys = new Set<string>();
   let prunedThroughIssuedAt = authorityCutoff;
-  let remainingRows = receipts.length - (replacedKey ? 1 : 0);
-  let totalBytes = receipts.reduce((sum, receipt) => {
-    return receiptKey(receipt.operation, receipt.identity) === replacedKey
-      ? sum
-      : sum + operationReceiptStorageBytes(receipt);
-  }, 0);
+  const retainedReceipts = receipts.filter(
+    (receipt) => receiptKey(receipt.operation, receipt.identity) !== replacedKey,
+  );
+  let remainingRows = retainedReceipts.length;
+  let totalLogicalBytes = retainedReceipts.reduce(
+    (sum, receipt) => sum + operationReceiptLogicalStorageBytes(receipt),
+    0,
+  );
+  let totalPhysicalBytes = operationReceiptCollectionStorageBytes(retainedReceipts);
 
   const remove = (receipt: OperationReceiptRow): void => {
     const key = receiptKey(receipt.operation, receipt.identity);
     if (key === replacedKey || deletedKeys.has(key)) return;
     deletedKeys.add(key);
+    totalLogicalBytes -= operationReceiptLogicalStorageBytes(receipt);
+    totalPhysicalBytes -= operationReceiptStorageBytes(receipt) + (remainingRows > 1 ? 1 : 0);
     remainingRows -= 1;
-    totalBytes -= operationReceiptStorageBytes(receipt);
     prunedThroughIssuedAt = Math.max(prunedThroughIssuedAt, receipt.issuedAt);
   };
 
@@ -291,10 +298,13 @@ function planCapacity(
     remove(retainedUnresolved.shift()!);
   }
 
-  const replacementBytes = operationReceiptStorageBytes(replacement);
+  const replacementLogicalBytes = operationReceiptLogicalStorageBytes(replacement);
+  const replacementPhysicalBytes = operationReceiptStorageBytes(replacement);
   const hasCapacity = (): boolean =>
     remainingRows + 1 <= OPERATION_RECEIPT_MAX_ROWS &&
-    totalBytes + replacementBytes <= OPERATION_RECEIPT_MAX_TOTAL_BYTES;
+    totalLogicalBytes + replacementLogicalBytes <= OPERATION_RECEIPT_MAX_TOTAL_BYTES &&
+    totalPhysicalBytes + replacementPhysicalBytes + (remainingRows > 0 ? 1 : 0) <=
+      OPERATION_RECEIPT_MAX_PHYSICAL_TOTAL_BYTES;
 
   // Continue chronologically past retained sparse exceptions. Recent unresolved
   // rows and truly active claims stay live; committed/retryable rows around them
@@ -650,13 +660,24 @@ export async function executeWithDurableReceipt<T>(
             "The committed result exceeded its durable pre-dispatch reservation",
           );
         }
-        storage.updateOperationReceipt(operation, identity, {
+        const finalized: OperationReceiptRow = {
+          ...current,
           state,
           resultJson: serialized.resultJson,
           resultBytes: serialized.resultBytes,
           reservedResultBytes: 0,
           updatedAt: clock().toISOString(),
-        });
+        };
+        if (
+          !alreadyFinalized &&
+          operationReceiptStorageBytes(finalized) > operationReceiptStorageBytes(current)
+        ) {
+          throw new DurableReceiptBoundaryError(
+            "IDEMPOTENCY_OUTCOME_UNVERIFIABLE",
+            "The committed result exceeded its physical pre-dispatch reservation",
+          );
+        }
+        storage.updateOperationReceipt(operation, identity, finalized);
       });
     };
 

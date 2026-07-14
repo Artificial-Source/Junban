@@ -100,6 +100,7 @@ function servicesWithTasks(tasks: Task[]) {
       validate?.(deleteReceipt);
       return deleteReceipt;
     }),
+    undoCompletion: vi.fn(async () => tasks),
     previewUndoDelete: vi.fn(async () => tasks),
     undoDelete: vi.fn(async () => tasks),
   };
@@ -253,6 +254,41 @@ describe("compact bulk task receipt contract", () => {
       OPERATION_RECEIPT_MAX_RESULT_BYTES,
     );
   });
+
+  it("round-trips the supported 15,000-row completion and delete cascades through application validation", async () => {
+    const base = { ...maximalTask(0), title: "Cascade", description: null };
+    const tasks = Array.from({ length: 15_000 }, (_, index) => ({
+      ...base,
+      id: `cascade-${index}`,
+      sortOrder: index,
+    }));
+    const runtime = servicesWithTasks(tasks);
+    const operations = createApplicationOperations(runtime.services);
+    const completionDelta: TaskCompletionDelta = {
+      changedTasks: tasks.map((task) => ({
+        id: task.id,
+        before: {
+          status: task.status,
+          completedAt: task.completedAt,
+          updatedAt: task.updatedAt,
+        },
+        after: {
+          status: "completed",
+          completedAt: task.updatedAt,
+          updatedAt: task.updatedAt,
+        },
+      })),
+      createdOccurrences: [],
+    };
+    const deleteDelta = deleteDeltaForTasks(tasks);
+
+    await expect(operations.tasks.undoCompletion({ delta: completionDelta })).resolves.toHaveLength(
+      15_000,
+    );
+    await expect(operations.tasks.undoDelete({ delta: deleteDelta })).resolves.toHaveLength(15_000);
+    expect(runtime.taskService.undoCompletion).toHaveBeenCalledWith(completionDelta);
+    expect(runtime.taskService.undoDelete).toHaveBeenCalledWith(deleteDelta);
+  }, 30_000);
 
   it("admits a sidecar-heavy delete undo when its exact replay result fits", async () => {
     const task = maximalTask(1);

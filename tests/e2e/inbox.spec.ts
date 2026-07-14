@@ -16,7 +16,9 @@ test.describe("Inbox view", () => {
     await input.fill("Buy groceries");
     await input.press("Enter");
 
-    await expect(page.getByText("Buy groceries")).toBeVisible({ timeout: 5000 });
+    await expect(
+      page.getByRole("button", { name: "Task: Buy groceries", exact: true }),
+    ).toBeVisible({ timeout: 5000 });
     // Count should update
     await expect(page.getByText("1 task")).toBeVisible();
   });
@@ -85,10 +87,10 @@ test.describe("Inbox view", () => {
     await expect(page.getByText("Normal task")).toBeVisible();
 
     // P1 task has a priority border style (border-l-priority-1)
-    const urgentRow = page.getByLabel("Task: Urgent task");
-    await expect(urgentRow).toBeVisible();
-    // The row should have a priority-colored left border class
-    await expect(urgentRow).toHaveClass(/border-l-priority-1/);
+    const urgentTask = page.getByRole("button", { name: "Task: Urgent task", exact: true });
+    await expect(urgentTask).toBeVisible();
+    // The containing row should have a priority-colored left border class
+    await expect(urgentTask.locator("..")).toHaveClass(/border-l-priority-1/);
   });
 
   test("displays correct task count", async ({ page }) => {

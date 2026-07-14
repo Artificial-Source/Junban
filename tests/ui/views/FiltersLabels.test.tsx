@@ -27,7 +27,12 @@ vi.mock("../../../src/ui/api/index.js", () => ({
 
 import { PostCommitDurabilityError } from "../../../src/core/errors.js";
 import { ApiError } from "../../../src/ui/api/helpers.js";
-import { SAVED_FILTERS_CHANGED_EVENT, type SavedFilter } from "../../../src/ui/saved-filters.js";
+import {
+  getSavedFiltersCoordinatorState,
+  resetSavedFiltersCoordinatorForTests,
+  SAVED_FILTERS_CHANGED_EVENT,
+  type SavedFilter,
+} from "../../../src/ui/saved-filters.js";
 import { FiltersLabels } from "../../../src/ui/views/FiltersLabels.js";
 import type { Task } from "../../../src/core/types.js";
 
@@ -46,7 +51,7 @@ function SavedFiltersSidebarProbe({ initial }: { initial: SavedFilter[] }) {
 
   useEffect(() => {
     const handleChanged = (event: WindowEventMap[typeof SAVED_FILTERS_CHANGED_EVENT]) => {
-      setFilters(event.detail.filters);
+      if (event.detail.snapshot !== null) setFilters(event.detail.snapshot);
     };
     window.addEventListener(SAVED_FILTERS_CHANGED_EVENT, handleChanged);
     return () => window.removeEventListener(SAVED_FILTERS_CHANGED_EVENT, handleChanged);
@@ -87,6 +92,7 @@ describe("FiltersLabels", () => {
   const onNavigateToFilter = vi.fn();
 
   beforeEach(() => {
+    resetSavedFiltersCoordinatorForTests();
     vi.clearAllMocks();
     mockGetAppSetting.mockResolvedValue(null);
     mockSetAppSetting.mockResolvedValue(undefined);
@@ -181,23 +187,48 @@ describe("FiltersLabels", () => {
     expect(screen.getByPlaceholderText("Filter name")).toBeTruthy();
   });
 
-  it("adds a filter when form is submitted", async () => {
-    render(<FiltersLabels tasks={[]} onNavigateToFilter={onNavigateToFilter} />);
-    fireEvent.click(await screen.findByText("Add filter"));
+  it("adds a filter, publishes it to the sidebar, announces success, and focuses it", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <SavedFiltersSidebarProbe initial={[]} />
+        <FiltersLabels tasks={[]} onNavigateToFilter={onNavigateToFilter} />
+      </>,
+    );
+    await user.click(await screen.findByRole("button", { name: "Add filter" }));
+    await user.type(screen.getByRole("textbox", { name: "Filter name" }), "High priority");
+    await user.type(screen.getByRole("textbox", { name: "Filter query" }), "p1");
+    await user.click(screen.getByRole("button", { name: "Add" }));
 
-    fireEvent.change(screen.getByPlaceholderText("Filter name"), {
-      target: { value: "High priority" },
+    const destination = await screen.findByRole("button", {
+      name: 'Open filter "High priority" (p1)',
     });
-    fireEvent.change(screen.getByPlaceholderText("Query (e.g., p1, #work, overdue)"), {
-      target: { value: "p1" },
-    });
-    fireEvent.click(screen.getByText("Add"));
-
-    await waitFor(() => {
-      expect(screen.getByText("High priority")).toBeTruthy();
-      expect(mockSetAppSetting).toHaveBeenCalled();
-    });
+    await waitFor(() => expect(destination).toHaveFocus());
+    expect(screen.getByRole("status")).toHaveTextContent('Added filter "High priority".');
+    expect(
+      within(screen.getByRole("complementary", { name: "Saved filter sidebar" })).getByText(
+        "High priority",
+      ),
+    ).toBeInTheDocument();
+    expect(mockSetAppSetting).toHaveBeenCalledTimes(1);
   });
+
+  it.each(["cancel", "escape"])(
+    "returns focus to Add filter when the add form closes by %s",
+    async (closeMethod) => {
+      const user = userEvent.setup();
+      render(<FiltersLabels tasks={[]} onNavigateToFilter={onNavigateToFilter} />);
+      await user.click(await screen.findByRole("button", { name: "Add filter" }));
+
+      if (closeMethod === "cancel") {
+        await user.click(screen.getByRole("button", { name: "Cancel" }));
+      } else {
+        await user.keyboard("{Escape}");
+      }
+
+      await waitFor(() => expect(screen.getByRole("button", { name: "Add filter" })).toHaveFocus());
+    },
+  );
 
   it("retains and retries a filter draft after save failure", async () => {
     mockSetAppSetting
@@ -215,9 +246,40 @@ describe("FiltersLabels", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("draft list is retained");
     expect(screen.getByText("Draft filter")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Retry saving filters" }));
+    const retry = screen.getByRole("button", { name: "Retry saving filters" });
+    await waitFor(() => expect(retry).toHaveFocus());
+    fireEvent.click(retry);
     await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: 'Open filter "Draft filter" (p1)' })).toHaveFocus(),
+    );
     expect(mockSetAppSetting).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the focused retry control mounted while retry is pending and deliberately refocuses it after failure", async () => {
+    const user = userEvent.setup();
+    const retrySave = deferred<void>();
+    mockSetAppSetting
+      .mockRejectedValueOnce(new Error("first failure"))
+      .mockImplementationOnce(() => retrySave.promise);
+    render(<FiltersLabels tasks={[]} onNavigateToFilter={onNavigateToFilter} />);
+    await user.click(await screen.findByRole("button", { name: "Add filter" }));
+    await user.type(screen.getByRole("textbox", { name: "Filter name" }), "Retry draft");
+    await user.type(screen.getByRole("textbox", { name: "Filter query" }), "p1");
+    await user.click(screen.getByRole("button", { name: "Add" }));
+
+    const retry = await screen.findByRole("button", { name: "Retry saving filters" });
+    await waitFor(() => expect(retry).toHaveFocus());
+    await user.click(retry);
+    expect(retry).toBeInTheDocument();
+    expect(retry).toBeDisabled();
+    expect(retry).toHaveFocus();
+    expect(retry).toHaveAccessibleName("Retrying filter save…");
+
+    await act(async () => retrySave.reject(new Error("retry failure")));
+    const retryAgain = await screen.findByRole("button", { name: "Retry saving filters" });
+    await waitFor(() => expect(retryAgain).toHaveFocus());
+    expect(screen.getByRole("alert")).toHaveTextContent("retry failure");
   });
 
   it("clicking on a tag navigates to filter", async () => {
@@ -420,10 +482,12 @@ describe("FiltersLabels", () => {
         ),
       ).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: 'Open filter "Next filter" (p2)' })).toHaveFocus();
-      expect(screen.getByRole("status")).toHaveTextContent(
-        'Deleted filter "Delete me". The deletion was applied, but saving to disk is still pending.',
+      expect(screen.getByRole("status")).toHaveTextContent('Deleted filter "Delete me".');
+      const pendingAlert = screen.getByRole("alert");
+      expect(pendingAlert).toHaveTextContent(
+        "The filter change was applied, but saving is still pending.",
       );
-      expect(screen.getByRole("status")).toHaveTextContent(guidance);
+      expect(pendingAlert).toHaveTextContent(guidance);
       expect(
         screen.queryByRole("button", { name: 'Retry deleting filter "Delete me"' }),
       ).not.toBeInTheDocument();
@@ -452,8 +516,9 @@ describe("FiltersLabels", () => {
     await user.click(await screen.findByRole("button", { name: 'Delete filter "Only filter"' }));
 
     await waitFor(() => expect(screen.getByRole("button", { name: "Add filter" })).toHaveFocus());
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "The deletion was applied, but saving to disk is still pending",
+    expect(screen.getByRole("status")).toHaveTextContent('Deleted filter "Only filter".');
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The filter change was applied, but saving is still pending",
     );
     expect(
       within(screen.getByRole("complementary", { name: "Saved filter sidebar" })).queryByText(
@@ -463,7 +528,7 @@ describe("FiltersLabels", () => {
     expect(screen.queryByRole("button", { name: /Retry deleting/ })).not.toBeInTheDocument();
   });
 
-  it("prevents an unmounted older delete from overwriting a newer remounted add", async () => {
+  it("serializes an unmounted delete before a remounted semantic add without resurrecting data", async () => {
     const user = userEvent.setup();
     const initialFilters = [{ id: "filter-a", name: "Filter A", query: "p1" }];
     const deleteA = deferred<void>();
@@ -491,18 +556,25 @@ describe("FiltersLabels", () => {
     await user.type(screen.getByRole("textbox", { name: "Filter name" }), "Filter B");
     await user.type(screen.getByRole("textbox", { name: "Filter query" }), "p2");
     await user.click(screen.getByRole("button", { name: "Add" }));
-    expect(mockSetAppSetting).toHaveBeenCalledTimes(2);
+
+    // The server cannot observe the newer snapshot before the older commit settles.
+    expect(mockSetAppSetting).toHaveBeenCalledTimes(1);
+    await act(async () => deleteA.resolve());
+    await waitFor(() => expect(mockSetAppSetting).toHaveBeenCalledTimes(2));
+    const firstSerialized = mockSetAppSetting.mock.calls[0]?.[1] as string;
+    const secondSerialized = mockSetAppSetting.mock.calls[1]?.[1] as string;
+    expect(JSON.parse(firstSerialized)).toEqual([]);
+    expect(JSON.parse(secondSerialized)).toEqual([
+      expect.objectContaining({ name: "Filter B", query: "p2" }),
+    ]);
 
     await act(async () => addB.resolve());
     const sidebar = screen.getByRole("complementary", { name: "Saved filter sidebar" });
     await waitFor(() => expect(within(sidebar).getByText("Filter B")).toBeInTheDocument());
-
-    await act(async () => deleteA.resolve());
-    expect(within(sidebar).getByText("Filter B")).toBeInTheDocument();
-    expect(within(sidebar).getByText("Filter A")).toBeInTheDocument();
+    expect(within(sidebar).queryByText("Filter A")).not.toBeInTheDocument();
   });
 
-  it("keeps the acknowledged sidebar snapshot when the newest remounted write fails", async () => {
+  it("publishes an older applied mutation before a newer queued precommit failure", async () => {
     const user = userEvent.setup();
     const initialFilters = [{ id: "filter-a", name: "Filter A", query: "p1" }];
     const deleteA = deferred<void>();
@@ -531,13 +603,92 @@ describe("FiltersLabels", () => {
     await user.type(screen.getByRole("textbox", { name: "Filter query" }), "p2");
     await user.click(screen.getByRole("button", { name: "Add" }));
 
-    await act(async () => addB.reject(new Error("newest save failed")));
-    expect(await screen.findByRole("alert")).toHaveTextContent("newest save failed");
-
     await act(async () => deleteA.resolve());
     const sidebar = screen.getByRole("complementary", { name: "Saved filter sidebar" });
-    expect(within(sidebar).getByText("Filter A")).toBeInTheDocument();
+    await waitFor(() => expect(within(sidebar).queryByText("Filter A")).not.toBeInTheDocument());
+    await waitFor(() => expect(mockSetAppSetting).toHaveBeenCalledTimes(2));
+
+    await act(async () => addB.reject(new Error("newest save failed")));
+    expect(await screen.findByRole("alert")).toHaveTextContent("newest save failed");
+    expect(within(sidebar).queryByText("Filter A")).not.toBeInTheDocument();
     expect(within(sidebar).queryByText("Filter B")).not.toBeInTheDocument();
+    expect(getSavedFiltersCoordinatorState()).toMatchObject({
+      latestRequestedGeneration: 2,
+      latestAppliedGeneration: 1,
+      snapshot: [],
+    });
+  });
+
+  it("clears direct pending durability after the exact lifecycle retry is acknowledged", async () => {
+    const user = userEvent.setup();
+    const retryDurability = vi.fn().mockResolvedValue(undefined);
+    const filters = [{ id: "filter-1", name: "Direct pending", query: "p1" }];
+    mockGetAppSetting.mockResolvedValue(JSON.stringify(filters));
+    mockSetAppSetting.mockRejectedValueOnce(
+      new PostCommitDurabilityError(new Error("disk full"), retryDurability),
+    );
+    render(<FiltersLabels tasks={[]} onNavigateToFilter={onNavigateToFilter} />);
+
+    await user.click(await screen.findByRole("button", { name: 'Delete filter "Direct pending"' }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Use Retry save");
+    expect(getSavedFiltersCoordinatorState().currentDurability.state).toBe("persistence-pending");
+
+    await retryDurability();
+    act(() => window.dispatchEvent(new CustomEvent("junban:lifecycle-recovered")));
+
+    await waitFor(() =>
+      expect(
+        screen.queryByText(/filter change was applied, but saving is still pending/i),
+      ).toBeNull(),
+    );
+    expect(getSavedFiltersCoordinatorState()).toMatchObject({
+      snapshot: [],
+      currentDurability: { state: "durable" },
+      pendingDurability: [],
+    });
+  });
+
+  it("retains an exact fetch-mode pending snapshot and warning across management remount", async () => {
+    const user = userEvent.setup();
+    const filters = [{ id: "filter-1", name: "Remote pending", query: "p1" }];
+    mockGetAppSetting.mockResolvedValue(JSON.stringify(filters));
+    mockSetAppSetting.mockRejectedValueOnce(
+      new ApiError(
+        "server save pending",
+        503,
+        undefined,
+        new Headers(),
+        "POST_COMMIT_DURABILITY_FAILED",
+        true,
+        true,
+      ),
+    );
+
+    const { rerender } = render(
+      <FiltersLabels key="first" tasks={[]} onNavigateToFilter={onNavigateToFilter} />,
+    );
+    await user.click(await screen.findByRole("button", { name: 'Delete filter "Remote pending"' }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The exact applied filter list is retained",
+    );
+
+    rerender(<FiltersLabels key="second" tasks={[]} onNavigateToFilter={onNavigateToFilter} />);
+
+    expect(
+      screen.queryByRole("button", { name: 'Open filter "Remote pending" (p1)' }),
+    ).not.toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Check server storage before refreshing; do not repeat",
+    );
+    expect(mockSetAppSetting).toHaveBeenCalledTimes(1);
+    expect(getSavedFiltersCoordinatorState()).toMatchObject({
+      snapshot: [],
+      currentDurability: {
+        state: "persistence-pending",
+        recovery: "manual-guidance",
+        serializedFilters: "[]",
+      },
+    });
   });
 
   it("labels every input revealed by the filter and label disclosures", async () => {

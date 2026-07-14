@@ -1,4 +1,13 @@
-import { lazy, Suspense, useEffect, useRef, type ReactNode } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { ErrorBoundary } from "../components/ErrorBoundary.js";
 import { Sidebar } from "../components/Sidebar.js";
 import { Breadcrumb, type BreadcrumbItem } from "../components/Breadcrumb.js";
@@ -21,7 +30,8 @@ import type { RegisterNavigationBlocker, View } from "../hooks/useRouting.js";
 import type { ViewInfo, PanelInfo } from "../api/plugins.js";
 import type { ParsedTaskInput } from "./ViewRenderer.js";
 import type { ApplicationMutationOptions } from "../../application/operations.js";
-import type { TaskMutationOutcome } from "../task-mutations.js";
+import { isTaskMutationApplied, type TaskMutationOutcome } from "../task-mutations.js";
+import { focusAfterRecoveryNoticeRemoval } from "../context/RecoveryNoticeContext.js";
 import type { SettingsTab } from "../views/settings/types.js";
 
 const TaskDetailPanel = lazy(() =>
@@ -39,6 +49,26 @@ const MobileDrawer = lazy(() =>
   import("../components/MobileDrawer.js").then((module) => ({ default: module.MobileDrawer })),
 );
 const FAB = lazy(() => import("../components/FAB.js").then((module) => ({ default: module.FAB })));
+
+interface BulkFocusIntent {
+  generation: number;
+  candidateTaskIds: string[];
+}
+
+function isSafeBulkFocusTarget(target: HTMLElement, main: HTMLElement): boolean {
+  return (
+    target.isConnected &&
+    main.contains(target) &&
+    !target.matches(":disabled") &&
+    !target.closest('[hidden], [aria-hidden="true"], [inert]')
+  );
+}
+
+function focusBulkTarget(target: HTMLElement, main: HTMLElement): boolean {
+  if (!isSafeBulkFocusTarget(target, main)) return false;
+  target.focus({ preventScroll: true });
+  return document.activeElement === target;
+}
 
 interface AppLayoutProps {
   // Routing
@@ -218,6 +248,68 @@ export function AppLayout({
   children,
 }: AppLayoutProps) {
   const mainRef = useRef<HTMLElement>(null);
+  const nextBulkFocusGenerationRef = useRef(0);
+  const restoredBulkFocusGenerationRef = useRef(0);
+  const [bulkFocusIntent, setBulkFocusIntent] = useState<BulkFocusIntent | null>(null);
+
+  const trackBulkAction = useCallback(
+    async <T,>(
+      action: () => Promise<TaskMutationOutcome<T>>,
+      selectedTasksCanRemain: boolean,
+    ): Promise<TaskMutationOutcome<T>> => {
+      const selectedIds = multiSelectedIds;
+      const candidateTaskIds = Array.from(
+        mainRef.current?.querySelectorAll<HTMLElement>("[data-task-focus-control][data-task-id]") ??
+          [],
+      )
+        .map((control) => control.dataset.taskId)
+        .filter(
+          (taskId): taskId is string =>
+            taskId !== undefined && (selectedTasksCanRemain || !selectedIds.has(taskId)),
+        );
+
+      const outcome = await action();
+      if (isTaskMutationApplied(outcome)) {
+        setBulkFocusIntent({
+          generation: ++nextBulkFocusGenerationRef.current,
+          candidateTaskIds,
+        });
+      }
+      return outcome;
+    },
+    [multiSelectedIds],
+  );
+
+  useLayoutEffect(() => {
+    if (
+      !bulkFocusIntent ||
+      bulkFocusIntent.generation <= restoredBulkFocusGenerationRef.current ||
+      multiSelectedIds.size > 0
+    ) {
+      return;
+    }
+
+    const main = mainRef.current;
+    if (!main) return;
+    restoredBulkFocusGenerationRef.current = bulkFocusIntent.generation;
+
+    const candidateOrder = new Map(
+      bulkFocusIntent.candidateTaskIds.map((taskId, index) => [taskId, index]),
+    );
+    const taskTarget = Array.from(
+      main.querySelectorAll<HTMLElement>("[data-task-focus-control][data-task-id]"),
+    )
+      .filter((control) => isSafeBulkFocusTarget(control, main))
+      .sort(
+        (left, right) =>
+          (candidateOrder.get(left.dataset.taskId ?? "") ?? Number.MAX_SAFE_INTEGER) -
+          (candidateOrder.get(right.dataset.taskId ?? "") ?? Number.MAX_SAFE_INTEGER),
+      )
+      .find((control) => candidateOrder.has(control.dataset.taskId ?? ""));
+
+    if ((taskTarget && focusBulkTarget(taskTarget, main)) || focusBulkTarget(main, main)) return;
+    focusAfterRecoveryNoticeRemoval();
+  }, [bulkFocusIntent, multiSelectedIds.size]);
 
   useEffect(() => {
     mainRef.current?.focus({ preventScroll: true });
@@ -273,10 +365,12 @@ export function AppLayout({
               <Suspense fallback={null}>
                 <BulkActionBar
                   selectedCount={multiSelectedIds.size}
-                  onCompleteAll={handleBulkComplete}
-                  onDeleteAll={handleBulkDelete}
-                  onMoveToProject={handleBulkMoveToProject}
-                  onAddTag={handleBulkAddTag}
+                  onCompleteAll={() => trackBulkAction(handleBulkComplete, false)}
+                  onDeleteAll={() => trackBulkAction(handleBulkDelete, false)}
+                  onMoveToProject={(projectId) =>
+                    trackBulkAction(() => handleBulkMoveToProject(projectId), false)
+                  }
+                  onAddTag={(tag) => trackBulkAction(() => handleBulkAddTag(tag), true)}
                   onClear={clearSelection}
                   projects={projects}
                 />

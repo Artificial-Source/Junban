@@ -130,7 +130,7 @@ export const TaskItem = React.memo(function TaskItem({
 
   const rowClassName = getRowClassName(!!isMultiSelected, isSelected, task.status, task.priority);
   const checkboxClassName = [
-    "relative w-6 h-6 rounded-full border-2 flex-shrink-0 flex items-center justify-center",
+    "relative w-7 h-7 rounded-full border-2 flex-shrink-0 flex items-center justify-center",
     reducedMotion
       ? "transition-colors duration-200"
       : "transition-transform duration-150 hover:scale-110 active:scale-95",
@@ -177,7 +177,7 @@ export const TaskItem = React.memo(function TaskItem({
               ? `Collapse sub-tasks for ${task.title}`
               : `Expand ${totalChildCount} sub-tasks for ${task.title}`
           }
-          className="flex h-6 w-6 items-center justify-center rounded text-on-surface-muted hover:bg-surface-tertiary hover:text-on-surface-secondary flex-shrink-0 -ml-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          className="flex h-7 w-7 items-center justify-center rounded text-on-surface-muted hover:bg-surface-tertiary hover:text-on-surface-secondary flex-shrink-0 -ml-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         >
           {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
         </button>
@@ -195,7 +195,7 @@ export const TaskItem = React.memo(function TaskItem({
             dragHandleProps.onKeyDown?.(e);
           }}
           aria-label={`Reorder task ${task.title}`}
-          className="flex h-6 w-6 items-center justify-center rounded cursor-grab text-on-surface-muted hover:bg-surface-tertiary hover:text-on-surface-secondary select-none opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 transition-opacity duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          className="flex h-7 w-7 items-center justify-center rounded cursor-grab text-on-surface-muted hover:bg-surface-tertiary hover:text-on-surface-secondary select-none opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 transition-opacity duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         >
           <GripVertical size={16} />
         </button>
@@ -274,6 +274,8 @@ export const TaskItem = React.memo(function TaskItem({
       <button
         ref={openButtonRef}
         type="button"
+        data-task-focus-control
+        data-task-id={task.id}
         aria-label={`Task: ${task.title}${depth > 0 ? ` (sub-task, level ${depth})` : ""}`}
         onClick={handleOpenTask}
         className="min-w-0 flex-1 self-stretch rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface"

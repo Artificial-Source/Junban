@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -58,7 +59,12 @@ export function ApplicationLifecycleProvider({ children }: { children: ReactNode
       generation: ++nextFailureGenerationRef.current,
     };
 
-    if (focusedPreviousNotice) focusTransferGenerationRef.current = next.generation;
+    // A focused notice may already have queued a transfer to `previous`
+    // without React committing that intermediate generation. Carry that
+    // intent forward so A -> B -> C replacements in one batch focus C.
+    if (focusedPreviousNotice || focusTransferGenerationRef.current === previous?.generation) {
+      focusTransferGenerationRef.current = next.generation;
+    }
     persistenceFailureRef.current = next;
     setPersistenceFailure(next);
   }, []);
@@ -77,7 +83,7 @@ export function ApplicationLifecycleProvider({ children }: { children: ReactNode
     return true;
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const requestedGeneration = focusTransferGenerationRef.current;
     if (requestedGeneration === null || persistenceFailure?.generation !== requestedGeneration) {
       return;

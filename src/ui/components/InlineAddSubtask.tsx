@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useId, useState, useRef } from "react";
 import { Plus } from "lucide-react";
 import type { Task } from "../../core/types.js";
 import { isTaskMutationApplied, type TaskMutationOutcome } from "../task-mutations.js";
@@ -6,17 +6,19 @@ import { TaskMutationFeedback, taskMutationThrownMessage } from "./TaskMutationF
 
 interface InlineAddSubtaskProps {
   parentId: string;
+  parentTitle: string;
   depth: number;
   onAdd: (parentId: string, title: string) => Promise<TaskMutationOutcome<Task>>;
 }
 
-export function InlineAddSubtask({ parentId, depth, onAdd }: InlineAddSubtaskProps) {
+export function InlineAddSubtask({ parentId, parentTitle, depth, onAdd }: InlineAddSubtaskProps) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pendingRef = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const inputId = useId();
 
   useEffect(() => {
     if (!pending && error) inputRef.current?.focus({ preventScroll: true });
@@ -55,6 +57,8 @@ export function InlineAddSubtask({ parentId, depth, onAdd }: InlineAddSubtaskPro
   if (!editing) {
     return (
       <button
+        type="button"
+        aria-label={`Add sub-task under ${parentTitle}`}
         onClick={() => {
           setEditing(true);
           setTimeout(() => inputRef.current?.focus(), 0);
@@ -71,7 +75,11 @@ export function InlineAddSubtask({ parentId, depth, onAdd }: InlineAddSubtaskPro
   return (
     <div style={indentPadding} className="flex items-center gap-2 px-3 py-1.5">
       <div className="w-4 h-4 rounded-full border-2 border-on-surface-muted/40 flex-shrink-0" />
+      <label htmlFor={inputId} className="sr-only">
+        New sub-task title under {parentTitle}
+      </label>
       <input
+        id={inputId}
         ref={inputRef}
         type="text"
         value={value}

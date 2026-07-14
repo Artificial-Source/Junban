@@ -39,7 +39,7 @@
   - `onUpdateDueDate?`, `onContextMenu?`, `isBlocked?`
 - **Key Dependencies:** `lucide-react` icons, `DatePicker.tsx`, `TaskItemContent.tsx`, `TaskItemActions.tsx`, `core/types.js`
 - **Used By:** `TaskList.tsx` through the base and enhanced task-list implementations
-- **Notes:** The row container is non-interactive. Its `Task: {title}` button is the only open-details target; completion, edit, due-date, expand, and drag controls are sibling buttons with task-specific accessible names. Compact icon controls are at least 24 by 24 CSS pixels, stop Enter/Space propagation, expose focus-visible rings, and reveal hover actions with `group-focus-within`. Completion is awaited at the leaf, is disabled and `aria-busy` while unresolved, suppresses same-render repeat activation, and retains a focused local alert/retry after rejection. A committed-persistence-pending completion is already applied and is never domain-retried. The sortable path places pointer/keyboard listeners only on the named `Reorder task {title}` handle and supplies screen-reader keyboard instructions. Raw tag and priority colors appear only in `aria-hidden` decorative swatches; readable labels and completion boundaries use semantic foreground/action tokens that satisfy text and non-text contrast across Light, Dark, and Nord themes.
+- **Notes:** The row container is non-interactive. Its `Task: {title}` button is the only open-details target; it also exposes the stable task ID marker used by AppLayout's post-bulk focus owner. Completion, edit, due-date, expand, and drag controls are sibling buttons with task-specific accessible names. Compact task-row icon controls are 28 by 28 CSS pixels so transformed rendering remains safely above the 24px minimum; they stop Enter/Space propagation, expose focus-visible rings, and reveal hover actions with `group-focus-within`. Completion is awaited at the leaf, is disabled and `aria-busy` while unresolved, suppresses same-render repeat activation, and retains a focused local alert/retry after rejection. A committed-persistence-pending completion is already applied and is never domain-retried. The sortable path places pointer/keyboard listeners only on the named `Reorder task {title}` handle and supplies screen-reader keyboard instructions. Raw tag and priority colors appear only in `aria-hidden` decorative swatches; readable labels and completion boundaries use semantic foreground/action tokens that satisfy text and non-text contrast across Light, Dark, and Nord themes.
 
 ---
 
@@ -117,7 +117,7 @@
   - `onComplete?, onDelete?, onUpdate?, onReorder?` -- subtask action callbacks
 - **Key Dependencies:** `@dnd-kit/core`, `@dnd-kit/sortable`, `SubtaskBlock.tsx`, `lucide-react`
 - **Used By:** `TaskDetailPanel.tsx`, `TaskPage.tsx`
-- **Notes:** The section preserves add/reorder drafts until acknowledgement and reports rejected outcomes locally. Its header button exposes `aria-expanded` and `aria-controls`; collapse applies `hidden` to the controlled list/add workflow so it remains resolvable and stateful while leaving tab and assistive-technology traversal. DnD uses pointer plus keyboard sensors, a dedicated activator per child, and explicit screen-reader keyboard instructions. Progress uses the accent color and shows the completed/total count.
+- **Notes:** The section preserves add/reorder drafts until acknowledgement and reports rejected outcomes locally. Its header button exposes `aria-expanded` and `aria-controls`; collapse applies `hidden` to the controlled list/add workflow so it remains resolvable and stateful while leaving tab and assistive-technology traversal. DnD uses pointer plus keyboard sensors, a dedicated activator per child, and explicit screen-reader keyboard instructions. Progress uses the accent color and shows the completed/total count. The revealed add-title input has a unique explicit label that identifies the owning task and the task-details workflow.
 
 ---
 
@@ -128,11 +128,12 @@
 - **Key Exports:** `InlineAddSubtask`
 - **Props:**
   - `parentId: string`
+  - `parentTitle: string` -- supplies the user-facing parent name for the add control and editor label
   - `depth: number`
   - `onAdd: (parentId: string, title: string) => Promise<TaskMutationOutcome<Task>>`
 - **Key Dependencies:** `lucide-react` (Plus icon)
 - **Used By:** `TaskList.tsx`
-- **Notes:** Appears below expanded parent tasks. It awaits create, suppresses duplicate submission, clears only for applied outcomes, and retains its title/editor/focus with a local alert on rejection.
+- **Notes:** Appears below expanded parent tasks. Its add control and title input have explicit parent-task-specific accessible names distinct from the task-details editor. It awaits create, suppresses duplicate submission, clears only for applied outcomes, and retains its title/editor/focus with a local alert on rejection.
 
 ---
 
@@ -833,7 +834,7 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
 - **Path:** `src/ui/app/AppLayout.tsx`
 - **Purpose:** Composes global navigation, the main task view, bulk controls, detail surfaces, and mobile chrome.
 - **Task read-state behavior:** Before any snapshot loads, it renders `ViewSkeleton`; an initial `loadError` replaces the empty task surface with diagnostics guidance and an explicit **Retry** button. Once `hasLoaded` is true, a later `refreshError` is shown as a non-destructive alert above the still-rendered last-known task content, with its own **Retry** action. Mutation failures are not routed through this initial-load UI.
-- **Accessibility:** The skip link targets the single focusable `#main-content` landmark, and route changes focus that landmark without scrolling.
+- **Accessibility:** The skip link targets the single focusable `#main-content` landmark, and route changes focus that landmark without scrolling. AppLayout is also the persistent focus owner for successful bulk actions: after selection clears and the transient BulkActionBar unmounts, it focuses a still-rendered task-title control captured before the mutation, or the programmatically focusable main landmark when no valid task remains. Removed, hidden, inert, and disabled targets are never focused.
 
 ---
 
@@ -853,7 +854,7 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
   - `allTags: { id, name, color }[]`
 - **Key Dependencies:** `lucide-react`, dropdown menus for project/tag selection
 - **Used By:** `App.tsx`
-- **Notes:** Shows selected count and complete/delete/move/tag actions. Awaited operations disable duplicate activation. Rejection retains selection and the open project menu or tag draft, then restores the exact initiating control only after it is enabled and the local alert is rendered; disconnected or hidden targets are ignored. Only applied outcomes clear/close, and persistence-pending is applied without a domain retry.
+- **Notes:** Shows selected count and complete/delete/move/tag actions. Awaited operations disable duplicate activation. Rejection retains selection and the open project menu or tag draft, then restores the exact initiating control only after it is enabled and the local alert is rendered; disconnected or hidden targets are ignored. Applied outcomes, including committed-persistence-pending, clear selection and unmount the bar exactly once; AppLayout then restores focus to a stable remaining task control or `#main-content` without repeating the domain action.
 
 ---
 

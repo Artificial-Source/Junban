@@ -180,6 +180,7 @@ function VirtualizedTaskRows({
               >
                 <InlineAddSubtask
                   parentId={entry.task.id}
+                  parentTitle={entry.task.title}
                   depth={entry.depth}
                   onAdd={onAddSubtask!}
                 />
@@ -350,6 +351,7 @@ export function TaskListEnhanced(props: TaskListProps) {
                             <li key={`add-subtask-${entry.task.id}`}>
                               <InlineAddSubtask
                                 parentId={entry.task.id}
+                                parentTitle={entry.task.title}
                                 depth={entry.depth}
                                 onAdd={props.onAddSubtask!}
                               />

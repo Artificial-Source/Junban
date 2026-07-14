@@ -58,12 +58,13 @@ describe("ApplicationLifecycleContext durability feedback", () => {
   });
 
   it.each(["resolve", "reject"] as const)(
-    "keeps a newer retryable failure and its focus when an older retry %s settles",
+    "carries focused A -> B -> C replacement to the exact newest retry when A %s settles",
     async (settlement) => {
       const user = userEvent.setup();
       const firstRetrySettlement = deferred<void>();
       const retryFirst = vi.fn(() => firstRetrySettlement.promise);
       const retrySecond = vi.fn().mockResolvedValue(undefined);
+      const retryThird = vi.fn().mockResolvedValue(undefined);
       render(
         <ApplicationLifecycleProvider>
           <button type="button">Application fallback</button>
@@ -84,40 +85,54 @@ describe("ApplicationLifecycleContext durability feedback", () => {
       expect(retryFirst).toHaveBeenCalledTimes(1);
       expect(firstRetry).toHaveFocus();
 
+      // B is intentionally never committed. The focused-notice transfer intent
+      // must flow through it to C in this one React batch.
       act(() => {
         window.dispatchEvent(
           new CustomEvent("junban:lifecycle-error", {
             detail: { message: "Failure B", retry: retrySecond },
           }),
         );
+        window.dispatchEvent(
+          new CustomEvent("junban:lifecycle-error", {
+            detail: { message: "Failure C", retry: retryThird },
+          }),
+        );
       });
 
-      const secondAlert = screen.getByRole("alert");
-      const secondRetry = screen.getByRole("button", { name: "Retry save" });
-      expect(secondAlert).toHaveTextContent("Failure B");
-      expect(secondAlert).not.toHaveAttribute("data-lifecycle-failure-generation", firstGeneration);
-      expect(secondRetry).toBeEnabled();
-      await waitFor(() => expect(secondRetry).toHaveFocus());
+      const newestAlert = screen.getByRole("alert");
+      const newestRetry = screen.getByRole("button", { name: "Retry save" });
+      expect(newestAlert).toHaveTextContent("Failure C");
+      expect(newestAlert).not.toHaveAttribute("data-lifecycle-failure-generation", firstGeneration);
+      expect(newestRetry).toBeEnabled();
+      expect(newestRetry).toHaveFocus();
+      expect(document.body).not.toHaveFocus();
 
       // Direct durability retries dispatch this event before their promise
-      // resolves. It must remain scoped to A rather than clearing B.
+      // resolves. It must remain scoped to A rather than clearing C.
       act(() => window.dispatchEvent(new CustomEvent("junban:lifecycle-recovered")));
-      expect(screen.getByRole("alert")).toHaveTextContent("Failure B");
-      expect(secondRetry).toHaveFocus();
+      expect(screen.getByRole("alert")).toHaveTextContent("Failure C");
+      expect(newestRetry).toHaveFocus();
 
       await act(async () => {
         if (settlement === "resolve") firstRetrySettlement.resolve();
         else firstRetrySettlement.reject(new Error("Failure A retry rejected"));
       });
 
-      expect(screen.getByRole("alert")).toHaveTextContent("Failure B");
+      expect(screen.getByRole("alert")).toHaveTextContent("Failure C");
       expect(screen.getByRole("alert")).not.toHaveTextContent("Failure A retry rejected");
-      expect(secondRetry).toBeEnabled();
-      expect(secondRetry).toHaveFocus();
+      expect(newestRetry).toBeEnabled();
+      expect(newestRetry).toHaveFocus();
+      expect(document.body).not.toHaveFocus();
+      expect(retrySecond).not.toHaveBeenCalled();
 
-      await user.click(secondRetry);
-      expect(retrySecond).toHaveBeenCalledTimes(1);
+      await user.click(newestRetry);
+      expect(retryThird).toHaveBeenCalledTimes(1);
       await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Application fallback" })).toHaveFocus(),
+      );
+      expect(document.body).not.toHaveFocus();
     },
   );
 });

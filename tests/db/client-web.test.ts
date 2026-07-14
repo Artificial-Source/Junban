@@ -55,6 +55,39 @@ describe("sql.js mutation result normalization", () => {
     }
   });
 
+  it("chunks 32,768-task completion hydration below sql.js variable limits", async () => {
+    const sqlite = new SQL.Database();
+    try {
+      runWebMigrations(sqlite);
+      const db = drizzle(sqlite, { schema });
+      const storage = new SQLiteBackend(db, {
+        getRowsModified: () => sqlite.getRowsModified(),
+      });
+      const tasks = new TaskService(storage, new TagService(storage), new EventBus());
+      const first = await tasks.create({ title: "Large web population target" });
+      const base = storage.getTask(first.id)[0]!;
+      storage.runInTransaction(() => {
+        for (let index = 1; index < 32_768; index += 1) {
+          storage.insertTask({
+            ...base,
+            id: `web-population-${String(index).padStart(5, "0")}`,
+            title: `Web population ${index}`,
+            createdAt: "2026-07-14T00:00:00.000Z",
+            updatedAt: "2026-07-14T00:00:00.000Z",
+          });
+        }
+      });
+
+      const receipt = await tasks.complete(first.id);
+
+      expect(receipt.completionDelta.changedTasks).toHaveLength(1);
+      expect(storage.listTasks()).toHaveLength(32_768);
+      expect(storage.getTask(first.id)[0].status).toBe("completed");
+    } finally {
+      sqlite.close();
+    }
+  }, 60_000);
+
   it("restores exact delete sidecars transactionally through sql.js", async () => {
     const sqlite = new SQL.Database();
     try {

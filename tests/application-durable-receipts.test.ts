@@ -509,10 +509,18 @@ describe("durable application mutation receipts", () => {
     ).resolves.toEqual(committedValue);
   });
 
-  it("removes a claim when an unexpected preflight exception occurs before dispatch", async () => {
+  it("leaves receipt authority byte-identical when an unexpected preflight fails", async () => {
     const storage = createReceiptStorage();
+    storage.insertOperationReceipt(receipt(9_499, "committed"));
+    storage.setOperationReceiptAuthority({
+      scope: "task-mutations",
+      prunedThroughIssuedAt: 9_000,
+      updatedAt: "2026-07-14T09:00:00.000Z",
+    });
     const operationIdentity = identity(9_500);
     const dispatch = vi.fn(async () => "must not execute");
+    const receiptsBefore = storage.listOperationReceipts();
+    const authorityBefore = storage.getOperationReceiptAuthority();
 
     await expect(
       executeWithDurableReceipt(
@@ -525,7 +533,8 @@ describe("durable application mutation receipts", () => {
       ),
     ).rejects.toMatchObject({ code: "INTERNAL_ERROR", committed: false, retryable: false });
     expect(dispatch).not.toHaveBeenCalled();
-    expect(storage.getOperationReceipt("tasks.update", operationIdentity)).toBeUndefined();
+    expect(storage.listOperationReceipts()).toEqual(receiptsBefore);
+    expect(storage.getOperationReceiptAuthority()).toEqual(authorityBefore);
 
     await expect(
       executeWithDurableReceipt(
@@ -537,6 +546,106 @@ describe("durable application mutation receipts", () => {
       ),
     ).resolves.toBe("safe retry");
   });
+
+  it("does not mutate an idle retryable receipt when its redispatch preflight rejects", async () => {
+    const storage = createReceiptStorage();
+    const retryable = receipt(9_550, "retryable", "2026-07-14T09:30:00.000Z");
+    storage.insertOperationReceipt(retryable);
+    const authorityBefore = storage.getOperationReceiptAuthority();
+    const rejected = Object.assign(new ValidationError("retry preview rejected"), {
+      committed: false as const,
+      retryable: false as const,
+    });
+    const dispatch = vi.fn();
+
+    await expect(
+      executeWithDurableReceipt(
+        storage as never,
+        "tasks.update",
+        retryable.identity,
+        fingerprint,
+        dispatch,
+        { preflight: () => Promise.reject(rejected) },
+      ),
+    ).rejects.toBe(rejected);
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(storage.getOperationReceipt("tasks.update", retryable.identity)).toEqual(retryable);
+    expect(storage.getOperationReceiptAuthority()).toEqual(authorityBefore);
+  });
+
+  it("rechecks admission after preflight loses a cross-process race", async () => {
+    const storage = createReceiptStorage();
+    const operationIdentity = identity(9_600);
+    const dispatch = vi.fn(async () => "must not execute");
+    const preflight = vi.fn(() => {
+      storage.insertOperationReceipt(receipt(9_600, "committed"));
+    });
+
+    await expect(
+      executeWithDurableReceipt(
+        storage as never,
+        "tasks.update",
+        operationIdentity,
+        fingerprint,
+        dispatch,
+        { preflight },
+      ),
+    ).resolves.toBe(9_600);
+    expect(preflight).toHaveBeenCalledOnce();
+    expect(dispatch).not.toHaveBeenCalled();
+
+    const replayPreflight = vi.fn();
+    await expect(
+      executeWithDurableReceipt(
+        storage as never,
+        "tasks.update",
+        operationIdentity,
+        fingerprint,
+        dispatch,
+        { preflight: replayPreflight },
+      ),
+    ).resolves.toBe(9_600);
+    expect(replayPreflight).not.toHaveBeenCalled();
+  });
+
+  it("preserves two near-capacity exact outcomes when a 15,001-change preflight rejects", async () => {
+    const storage = createReceiptStorage();
+    const payload = "x".repeat(20 * 1024 * 1024);
+    for (const issuedAt of [9_700, 9_701]) {
+      await executeWithDurableReceipt(
+        storage as never,
+        "tasks.complete",
+        identity(issuedAt),
+        fingerprint,
+        async () => ({ payload }),
+      );
+    }
+    const receiptsBefore = storage.listOperationReceipts();
+    const authorityBefore = storage.getOperationReceiptAuthority();
+    const rejected = Object.assign(
+      new ValidationError("Completion may change at most 15,000 tasks"),
+      {
+        committed: false as const,
+        retryable: false as const,
+        details: { maximum: 15_000, actual: 15_001 },
+      },
+    );
+    const dispatch = vi.fn();
+
+    await expect(
+      executeWithDurableReceipt(
+        storage as never,
+        "tasks.complete",
+        identity(9_702),
+        fingerprint,
+        dispatch,
+        { preflight: () => Promise.reject(rejected) },
+      ),
+    ).rejects.toBe(rejected);
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(storage.listOperationReceipts()).toEqual(receiptsBefore);
+    expect(storage.getOperationReceiptAuthority()).toEqual(authorityBefore);
+  }, 30_000);
 
   it("rejects an oversized exact result in preflight before domain commit", async () => {
     const storage = createReceiptStorage();

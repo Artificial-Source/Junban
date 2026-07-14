@@ -8,7 +8,7 @@ import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { createApplicationOperations } from "../src/application/operations.js";
 import { TaskService } from "../src/core/tasks.js";
 import { TagService } from "../src/core/tags.js";
-import type { IStorage, TaskRow } from "../src/storage/interface.js";
+import type { IStorage, ReminderOccurrenceRow, TaskRow } from "../src/storage/interface.js";
 import type { MarkdownBackendOptions } from "../src/storage/markdown-backend.js";
 import { MARKDOWN_RECOGNIZED_FILE_CEILING } from "../src/storage/markdown/capacity.js";
 import { serializeTaskFile, taskFilename } from "../src/storage/markdown-utils.js";
@@ -161,6 +161,13 @@ function seedRecurringWorkload(storage: IStorage): void {
       createdAt: NOW,
     });
   });
+  // Establish real source audit rows before any timed completion work. Without
+  // this baseline, undo could merely materialize fresh reminders and appear exact.
+  storage.reconcileReminderOccurrences(NOW);
+}
+
+function sortedReminderRows(rows: readonly ReminderOccurrenceRow[]): ReminderOccurrenceRow[] {
+  return [...rows].sort((left, right) => left.id.localeCompare(right.id));
 }
 
 function measuredStorage(
@@ -418,6 +425,27 @@ async function runRecurringScenario(
   baseStorage: IStorage,
   transactionMetrics: TransactionMetrics[] = [],
 ): Promise<Record<string, number | string>> {
+  const sourceIds = Array.from(
+    { length: RECURRING_TASKS },
+    (_, index) => `recurring-${String(index).padStart(5, "0")}`,
+  );
+  const baselineSourceReminders = sortedReminderRows(
+    baseStorage.listReminderOccurrencesByTaskIds(sourceIds),
+  );
+  if (
+    baselineSourceReminders.length !== RECURRING_TASKS ||
+    baselineSourceReminders.some(
+      (reminder) =>
+        reminder.status !== "pending" ||
+        reminder.attempts !== 0 ||
+        reminder.nextAttemptAt !== reminder.scheduledAt,
+    )
+  ) {
+    throw new Error(`${backend} recurring fixture has no exact pending reminder baseline`);
+  }
+  const baselineSourceRemindersById = new Map(
+    baselineSourceReminders.map((reminder) => [reminder.id, reminder]),
+  );
   const measured = measuredStorage(baseStorage, RECURRING_TASKS);
   const taskService = new TaskService(measured.storage, new TagService(measured.storage));
   const operations = createApplicationOperations({
@@ -437,6 +465,14 @@ async function runRecurringScenario(
   if (
     delta.changedTasks.length !== RECURRING_TASKS ||
     delta.createdOccurrences.length !== RECURRING_TASKS ||
+    delta.reminderOccurrences?.length !== RECURRING_TASKS ||
+    delta.reminderOccurrences.some(
+      (transition) =>
+        transition.before === null ||
+        transition.after?.status !== "cancelled" ||
+        JSON.stringify(transition.before) !==
+          JSON.stringify(baselineSourceRemindersById.get(transition.before.id)),
+    ) ||
     delta.createdOccurrences.some(
       (occurrence) =>
         occurrence.snapshot.tags.length !== 1 ||
@@ -444,13 +480,19 @@ async function runRecurringScenario(
         occurrence.snapshot.comments.length !== 0 ||
         occurrence.snapshot.activity.length !== 0 ||
         occurrence.snapshot.relations.length !== 0 ||
-        occurrence.snapshot.reminderOccurrences.length !== 1,
+        occurrence.snapshot.reminderOccurrences.length !== 1 ||
+        occurrence.snapshot.reminderOccurrences[0]?.before !== null ||
+        occurrence.snapshot.reminderOccurrences[0]?.after?.status !== "pending",
     )
   ) {
     throw new Error(`${backend} recurring completion lost exact generated ownership`);
   }
   const generatedIds = new Set(delta.createdOccurrences.map((occurrence) => occurrence.id));
   const afterCompletion = baseStorage.listTasks();
+  const afterCompletionReminders = baseStorage.listReminderOccurrencesByTaskIds([
+    ...sourceIds,
+    ...generatedIds,
+  ]);
   if (
     afterCompletion.length !== RECURRING_TASKS * 2 ||
     afterCompletion
@@ -458,7 +500,13 @@ async function runRecurringScenario(
       .some((task) => task.status !== "pending") ||
     afterCompletion
       .filter((task) => !generatedIds.has(task.id))
-      .some((task) => task.status !== "completed")
+      .some((task) => task.status !== "completed") ||
+    afterCompletionReminders.length !== RECURRING_TASKS * 2 ||
+    afterCompletionReminders.some((reminder) =>
+      generatedIds.has(reminder.taskId)
+        ? reminder.status !== "pending"
+        : reminder.status !== "cancelled",
+    )
   ) {
     throw new Error(`${backend} recurring completion did not apply the exact source/generated set`);
   }
@@ -473,7 +521,7 @@ async function runRecurringScenario(
   if (
     measured.metrics.listTasks !== 2 ||
     measured.metrics.listTasksByParent !== 0 ||
-    measured.metrics.reminderScans !== 1 ||
+    measured.metrics.reminderScans !== 2 ||
     measured.metrics.relationScans !== 0 ||
     measured.metrics.commentBatchLookups !== 0 ||
     measured.metrics.activityBatchLookups !== 0 ||
@@ -513,8 +561,8 @@ async function runRecurringScenario(
     undone.value.some((task) => task.status !== "pending") ||
     remainingTasks.length !== RECURRING_TASKS ||
     remainingTasks.some((task) => task.status !== "pending" || generatedIds.has(task.id)) ||
-    remainingReminders.length !== RECURRING_TASKS ||
-    remainingReminders.some((reminder) => generatedIds.has(reminder.taskId)) ||
+    JSON.stringify(sortedReminderRows(remainingReminders)) !==
+      JSON.stringify(baselineSourceReminders) ||
     baseStorage.listTaskRelations().length !== Math.max(0, RECURRING_TASKS - 1) ||
     baseStorage.listTaskComments("recurring-00000").length !== 1 ||
     baseStorage.listTaskActivity("recurring-00000").length !== 1
@@ -532,7 +580,7 @@ async function runRecurringScenario(
   if (
     measured.metrics.listTasks !== 4 ||
     measured.metrics.listTasksByParent !== 0 ||
-    measured.metrics.reminderScans !== 2 ||
+    measured.metrics.reminderScans !== 3 ||
     measured.metrics.relationScans !== 1 ||
     measured.metrics.commentBatchLookups !== 1 ||
     measured.metrics.activityBatchLookups !== 1 ||

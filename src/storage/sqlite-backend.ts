@@ -3,7 +3,7 @@ import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core";
 import * as schema from "../db/schema.js";
 import { StorageError } from "../core/errors.js";
 import { collectTaskHierarchyClosure } from "../utils/task-hierarchy.js";
-import { createQueries } from "../db/queries.js";
+import { createQueries, SQLITE_SAFE_ID_BATCH_SIZE } from "../db/queries.js";
 import type {
   IStorage,
   TaskRow,
@@ -313,7 +313,8 @@ export class SQLiteBackend implements IStorage {
   }
 
   updateManyTasks(ids: string[], data: Partial<TaskRow>): MutationResult {
-    return this.q.updateManyTasks(ids, data);
+    const update = (): MutationResult => this.q.updateManyTasks(ids, data);
+    return this.activeTransactionDb ? update() : this.runInTransaction(update);
   }
 
   listTasksDueForReminder(beforeTime: string): TaskRow[] {
@@ -1050,15 +1051,28 @@ export class SQLiteBackend implements IStorage {
   }
 
   listReminderOccurrencesByTaskIds(taskIds: string[]): ReminderOccurrenceRow[] {
-    if (taskIds.length === 0) return [];
-    return (
-      this.db
-        .select()
-        .from(schema.reminderOccurrences)
-        .where(inArray(schema.reminderOccurrences.taskId, taskIds))
-        .orderBy(schema.reminderOccurrences.scheduledAt, schema.reminderOccurrences.id)
-        .all() as ReminderOccurrenceRow[]
-    ).map(cloneOccurrence);
+    const uniqueIds = [...new Set(taskIds)];
+    const occurrences: ReminderOccurrenceRow[] = [];
+    for (let offset = 0; offset < uniqueIds.length; offset += SQLITE_SAFE_ID_BATCH_SIZE) {
+      occurrences.push(
+        ...(this.db
+          .select()
+          .from(schema.reminderOccurrences)
+          .where(
+            inArray(
+              schema.reminderOccurrences.taskId,
+              uniqueIds.slice(offset, offset + SQLITE_SAFE_ID_BATCH_SIZE),
+            ),
+          )
+          .all() as ReminderOccurrenceRow[]),
+      );
+    }
+    return occurrences
+      .map(cloneOccurrence)
+      .sort(
+        (left, right) =>
+          left.scheduledAt.localeCompare(right.scheduledAt) || left.id.localeCompare(right.id),
+      );
   }
 
   getReminderDeliveryDiagnostics(nowInput: string): ReminderDeliveryDiagnostics {
@@ -1121,7 +1135,8 @@ export class SQLiteBackend implements IStorage {
   }
 
   deleteManyTaskTags(taskIds: string[]): MutationResult {
-    return this.q.deleteManyTaskTags(taskIds);
+    const remove = (): MutationResult => this.q.deleteManyTaskTags(taskIds);
+    return this.activeTransactionDb ? remove() : this.runInTransaction(remove);
   }
 
   // ── Projects ──

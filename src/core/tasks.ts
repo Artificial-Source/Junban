@@ -96,6 +96,11 @@ export interface TaskTagSnapshot {
 }
 
 /** Exact task-owned state used to prove ownership before removing a generated occurrence. */
+export interface TaskCompletionReminderDelta {
+  before: ReminderOccurrenceRow | null;
+  after: ReminderOccurrenceRow | null;
+}
+
 export interface TaskOwnedSnapshot {
   task: TaskRow;
   tags: TagRow[];
@@ -103,7 +108,8 @@ export interface TaskOwnedSnapshot {
   comments: TaskCommentRow[];
   activity: TaskActivityRow[];
   relations: TaskRelationRow[];
-  reminderOccurrences: ReminderOccurrenceRow[];
+  /** Exact reminder audit transitions at the deterministic generated task ID. */
+  reminderOccurrences: TaskCompletionReminderDelta[];
 }
 
 export interface UndoCompletionOccurrence {
@@ -127,6 +133,8 @@ export interface TaskCompletionDeltaEntry {
 export interface TaskCompletionDelta {
   changedTasks: TaskCompletionDeltaEntry[];
   createdOccurrences: UndoCompletionOccurrence[];
+  /** Exact source-task reminder transitions; optional only for legacy empty deltas. */
+  reminderOccurrences?: TaskCompletionReminderDelta[];
 }
 
 /** Task-compatible committed value with exact ownership for completion undo. */
@@ -300,19 +308,38 @@ export class TaskService {
     return grouped;
   }
 
+  private captureReminderTransitions(
+    beforeRows: readonly ReminderOccurrenceRow[],
+    afterRows: readonly ReminderOccurrenceRow[],
+  ): TaskCompletionReminderDelta[] {
+    const beforeById = new Map(beforeRows.map((row) => [row.id, row]));
+    const afterById = new Map(afterRows.map((row) => [row.id, row]));
+    return [...new Set([...beforeById.keys(), ...afterById.keys()])]
+      .sort((left, right) => left.localeCompare(right))
+      .map((id) => ({
+        before: beforeById.has(id) ? { ...beforeById.get(id)! } : null,
+        after: afterById.has(id) ? { ...afterById.get(id)! } : null,
+      }));
+  }
+
   /**
-   * Generated occurrences are transaction-owned rows. Construct their exact
-   * empty sidecar snapshots from the just-inserted value, then attach reminders
-   * from one authoritative post-reconciliation query for the whole set.
+   * Generated occurrences are transaction-owned task rows. Their reminder
+   * snapshots retain exact before/after audit transitions because a deterministic
+   * task ID may already have cancelled, delivered, or retry history.
    */
   private captureGeneratedOccurrenceSnapshots(
     occurrences: CompletionTraversalState["generatedOccurrences"],
+    reminderTransitions: readonly TaskCompletionReminderDelta[],
   ): UndoCompletionOccurrence[] {
     if (occurrences.length === 0) return [];
-    const reminderRows = this.queries.listReminderOccurrencesByTaskIds(
-      occurrences.map((occurrence) => occurrence.id),
-    );
-    const remindersByTaskId = this.groupByTaskId(reminderRows);
+    const remindersByTaskId = new Map<string, TaskCompletionReminderDelta[]>();
+    for (const transition of reminderTransitions) {
+      const taskId = transition.after?.taskId ?? transition.before?.taskId;
+      if (!taskId) continue;
+      const reminders = remindersByTaskId.get(taskId);
+      if (reminders) reminders.push(transition);
+      else remindersByTaskId.set(taskId, [transition]);
+    }
     return occurrences.map(({ id, sourceId, task }) => {
       const { tags, ...publicRow } = task;
       const taskRow: TaskRow = {
@@ -331,7 +358,10 @@ export class TaskService {
           comments: [],
           activity: [],
           relations: [],
-          reminderOccurrences: (remindersByTaskId.get(id) ?? []).map((row) => ({ ...row })),
+          reminderOccurrences: (remindersByTaskId.get(id) ?? []).map((transition) => ({
+            before: transition.before ? { ...transition.before } : null,
+            after: transition.after ? { ...transition.after } : null,
+          })),
         },
       };
     });
@@ -391,6 +421,7 @@ export class TaskService {
   private createTaskOwnershipIndex(
     taskIds: readonly string[],
     taskRows = this.queries.listTasks(),
+    reminderTaskIds: readonly string[] = taskIds,
   ): TaskOwnershipIndex {
     const ids = [...new Set(taskIds)];
     const idSet = new Set(ids);
@@ -425,7 +456,7 @@ export class TaskService {
       }
     }
     const remindersByTaskId = this.groupByTaskId(
-      this.queries.listReminderOccurrencesByTaskIds(ids),
+      this.queries.listReminderOccurrencesByTaskIds([...new Set(reminderTaskIds)]),
     );
     return {
       tasksById,
@@ -449,12 +480,90 @@ export class TaskService {
       (ownership.tagsByTaskId.get(taskId)?.length ?? 0) > 0 ||
       (ownership.commentsByTaskId.get(taskId)?.length ?? 0) > 0 ||
       (ownership.activityByTaskId.get(taskId)?.length ?? 0) > 0 ||
-      (ownership.relationsByTaskId.get(taskId)?.length ?? 0) > 0 ||
-      (ownership.remindersByTaskId.get(taskId)?.length ?? 0) > 0;
+      (ownership.relationsByTaskId.get(taskId)?.length ?? 0) > 0;
     if (hasDependentState) {
       throw new ConflictError(
         `Generated occurrence dependencies remain after task removal: ${taskId}`,
       );
+    }
+  }
+
+  private assertReminderTransitionsCurrent(
+    taskId: string,
+    transitions: readonly TaskCompletionReminderDelta[],
+    currentRows: readonly ReminderOccurrenceRow[],
+    rejectUnexpected: boolean,
+    requireAfter: boolean,
+  ): void {
+    const transitionsById = new Map<string, TaskCompletionReminderDelta>();
+    for (const transition of transitions) {
+      const before = transition.before;
+      const after = transition.after;
+      if (!before && !after) {
+        throw new ConflictError(`Completion reminder transition is empty: ${taskId}`);
+      }
+      const id = after?.id ?? before!.id;
+      if (transitionsById.has(id)) {
+        throw new ConflictError(`Completion reminder transition is duplicated: ${id}`);
+      }
+      for (const row of [before, after]) {
+        if (!row) continue;
+        if (
+          row.id !== id ||
+          row.taskId !== taskId ||
+          row.id !== reminderOccurrenceId(row.taskId, row.scheduledAt)
+        ) {
+          throw new ConflictError(`Completion reminder transition is invalid: ${id}`);
+        }
+      }
+      transitionsById.set(id, transition);
+    }
+
+    const currentById = new Map(currentRows.map((row) => [row.id, row]));
+    for (const current of currentRows) {
+      const transition = transitionsById.get(current.id);
+      if (!transition) {
+        if (rejectUnexpected) {
+          throw new ConflictError(`Generated occurrence reminder state diverged: ${taskId}`);
+        }
+        continue;
+      }
+      const matchesAfter = this.exactRecordMatches(current, transition.after);
+      if (
+        (requireAfter && !matchesAfter) ||
+        (!requireAfter && !matchesAfter && !this.exactRecordMatches(current, transition.before))
+      ) {
+        throw new ConflictError(`Completion reminder occurrence diverged: ${current.id}`);
+      }
+    }
+    for (const [id, transition] of transitionsById) {
+      const current = currentById.get(id);
+      if (
+        current === undefined &&
+        ((requireAfter && transition.after !== null) ||
+          (!requireAfter && transition.before !== null && transition.after !== null))
+      ) {
+        throw new ConflictError(`Completion reminder occurrence disappeared: ${id}`);
+      }
+    }
+  }
+
+  private restoreCompletionReminderTransitions(
+    transitions: readonly TaskCompletionReminderDelta[],
+  ): void {
+    for (const transition of transitions) {
+      const before = transition.before;
+      const after = transition.after;
+      const id = after?.id ?? before?.id;
+      if (!id) throw new ConflictError("Completion reminder transition is empty");
+      const current = this.queries.getReminderOccurrence(id);
+      if (before === null) {
+        if (current) this.queries.deleteReminderOccurrence(id);
+        continue;
+      }
+      if (this.exactRecordMatches(current, before)) continue;
+      if (current) this.queries.deleteReminderOccurrence(id);
+      this.queries.insertReminderOccurrence({ ...before });
     }
   }
 
@@ -495,17 +604,19 @@ export class TaskService {
         ownership.relationsByTaskId.get(snapshot.task.id) ?? [],
         snapshot.relations,
         relationKey,
-      ) ||
-      !matches(
-        ownership.remindersByTaskId.get(snapshot.task.id) ?? [],
-        snapshot.reminderOccurrences,
-        (occurrence) => occurrence.id,
       )
     ) {
       throw new ConflictError(
         `Generated occurrence dependencies changed after completion: ${snapshot.task.id}`,
       );
     }
+    this.assertReminderTransitionsCurrent(
+      snapshot.task.id,
+      snapshot.reminderOccurrences,
+      ownership.remindersByTaskId.get(snapshot.task.id) ?? [],
+      true,
+      true,
+    );
   }
 
   /** Insert one task inside the caller's transaction without exposing events early. */
@@ -680,7 +791,11 @@ export class TaskService {
     validateReceipt?: CompletionReceiptValidator,
   ): Promise<TaskCompletionReceipt> {
     const events: CompletionEvent[] = [];
-    const delta: TaskCompletionDelta = { changedTasks: [], createdOccurrences: [] };
+    const delta: TaskCompletionDelta = {
+      changedTasks: [],
+      createdOccurrences: [],
+      reminderOccurrences: [],
+    };
     const receipt = this.runTaskMutation(() => {
       const [completed] = this.completeTaskRecords([id], options, events, delta);
       const candidate = { ...completed, completionDelta: delta };
@@ -892,11 +1007,42 @@ export class TaskService {
       this.completeTaskRecordIterative(id, options, events, delta, traversal),
     );
 
-    if (delta.changedTasks.length > 0 || traversal.generatedOccurrences.length > 0) {
+    const changedTaskIds = new Set(delta.changedTasks.map((entry) => entry.id));
+    const generatedTaskIds = new Set(
+      traversal.generatedOccurrences.map((occurrence) => occurrence.id),
+    );
+    const reminderTaskIds = [...changedTaskIds, ...generatedTaskIds];
+    const reminderRowsBefore =
+      reminderTaskIds.length > 0
+        ? this.queries.listReminderOccurrencesByTaskIds(reminderTaskIds)
+        : [];
+    if (reminderTaskIds.length > 0) {
       this.queries.reconcileReminderOccurrences(new Date().toISOString());
     }
+    const reminderRowsAfter =
+      reminderTaskIds.length > 0
+        ? this.queries.listReminderOccurrencesByTaskIds(reminderTaskIds)
+        : [];
+    const reminderTransitions = this.captureReminderTransitions(
+      reminderRowsBefore,
+      reminderRowsAfter,
+    );
+    delta.reminderOccurrences = reminderTransitions.filter((transition) => {
+      const taskId = transition.after?.taskId ?? transition.before?.taskId;
+      return (
+        taskId !== undefined &&
+        changedTaskIds.has(taskId) &&
+        !this.exactRecordMatches(transition.before, transition.after)
+      );
+    });
     delta.createdOccurrences.push(
-      ...this.captureGeneratedOccurrenceSnapshots(traversal.generatedOccurrences),
+      ...this.captureGeneratedOccurrenceSnapshots(
+        traversal.generatedOccurrences,
+        reminderTransitions.filter((transition) => {
+          const taskId = transition.after?.taskId ?? transition.before?.taskId;
+          return taskId !== undefined && generatedTaskIds.has(taskId);
+        }),
+      ),
     );
 
     return results;
@@ -940,6 +1086,21 @@ export class TaskService {
         delta.createdOccurrences.map((occurrence) => [occurrence.id, occurrence]),
       ).values(),
     ];
+    const sourceReminderTransitions = delta.reminderOccurrences ?? [];
+    const generatedReminderTransitions = occurrences.flatMap(
+      (occurrence) => occurrence.snapshot.reminderOccurrences,
+    );
+    const allReminderTransitions = [...sourceReminderTransitions, ...generatedReminderTransitions];
+    const transitionIds = allReminderTransitions.map(
+      (transition) => transition.after?.id ?? transition.before?.id,
+    );
+    if (
+      allReminderTransitions.length > 500_000 ||
+      transitionIds.some((id) => !id) ||
+      new Set(transitionIds).size !== transitionIds.length
+    ) {
+      throw new ConflictError("Completion undo contains invalid reminder transitions");
+    }
     const removed: Task[] = [];
     const changed: Task[] = [];
     const reconciledAt = new Date().toISOString();
@@ -948,9 +1109,18 @@ export class TaskService {
       const taskRows = this.queries.listTasks();
       const tasksById = new Map(taskRows.map((row) => [row.id, row]));
       const occurrenceIds = occurrences.map((occurrence) => occurrence.id);
-      const ownership =
-        occurrences.length > 0 ? this.createTaskOwnershipIndex(occurrenceIds, taskRows) : undefined;
       const changedIds = changedTasks.map((entry) => entry.id);
+      const reminderTaskIds = [
+        ...occurrenceIds,
+        ...allReminderTransitions.flatMap((transition) => {
+          const taskId = transition.after?.taskId ?? transition.before?.taskId;
+          return taskId ? [taskId] : [];
+        }),
+      ];
+      const ownership =
+        occurrences.length > 0 || reminderTaskIds.length > 0
+          ? this.createTaskOwnershipIndex(occurrenceIds, taskRows, reminderTaskIds)
+          : undefined;
       const changedTagsByTaskId = new Map<string, TaskTagJoin[]>();
       for (const join of this.queries.getTaskTagsByTaskIds(changedIds)) {
         const taskId = join.task_tags.taskId;
@@ -960,7 +1130,6 @@ export class TaskService {
       }
       const changedIdSet = new Set(changedIds);
       const existingOccurrenceIds: string[] = [];
-      const existingOccurrenceIdSet = new Set<string>();
 
       // Validate the complete ownership set before any delete/update so all
       // conflict decisions use one authoritative transaction snapshot.
@@ -986,11 +1155,17 @@ export class TaskService {
             );
           }
           this.assertOwnedSnapshotAbsent(occurrence.snapshot, ownership!);
+          this.assertReminderTransitionsCurrent(
+            occurrence.id,
+            occurrence.snapshot.reminderOccurrences,
+            ownership!.remindersByTaskId.get(occurrence.id) ?? [],
+            true,
+            false,
+          );
           continue;
         }
         this.assertOwnedSnapshotCurrent(occurrence.snapshot, ownership!);
         existingOccurrenceIds.push(occurrence.id);
-        existingOccurrenceIdSet.add(occurrence.id);
         removed.push(
           this.hydrateTasks([current], ownership!.tagsByTaskId.get(occurrence.id) ?? [])[0]!,
         );
@@ -1000,6 +1175,7 @@ export class TaskService {
         left.status === right.status &&
         left.completedAt === right.completedAt &&
         left.updatedAt === right.updatedAt;
+      const changedTaskIsAfter = new Map<string, boolean>();
       for (const entry of changedTasks) {
         const row = tasksById.get(entry.id);
         if (!row) throw new NotFoundError("Task", entry.id);
@@ -1013,15 +1189,29 @@ export class TaskService {
             `Task changed after completion and cannot be undone: ${entry.id}`,
           );
         }
+        changedTaskIsAfter.set(entry.id, sameState(current, entry.after));
       }
 
-      for (const occurrence of occurrences) {
-        if (!existingOccurrenceIdSet.has(occurrence.id)) continue;
-        for (const reminder of occurrence.snapshot.reminderOccurrences) {
-          this.queries.deleteReminderOccurrence(reminder.id);
-          ownership!.remindersByTaskId.delete(occurrence.id);
+      const sourceTransitionsByTaskId = new Map<string, TaskCompletionReminderDelta[]>();
+      for (const transition of sourceReminderTransitions) {
+        const taskId = transition.after?.taskId ?? transition.before?.taskId;
+        if (!taskId || !changedIdSet.has(taskId)) {
+          throw new ConflictError("Completion source reminder was not changed");
         }
+        const transitions = sourceTransitionsByTaskId.get(taskId);
+        if (transitions) transitions.push(transition);
+        else sourceTransitionsByTaskId.set(taskId, [transition]);
       }
+      for (const [taskId, transitions] of sourceTransitionsByTaskId) {
+        this.assertReminderTransitionsCurrent(
+          taskId,
+          transitions,
+          ownership?.remindersByTaskId.get(taskId) ?? [],
+          false,
+          changedTaskIsAfter.get(taskId) === true,
+        );
+      }
+
       if (existingOccurrenceIds.length > 0) {
         this.queries.deleteManyTaskTags(existingOccurrenceIds);
         this.queries.deleteManyTasks(existingOccurrenceIds);
@@ -1042,6 +1232,7 @@ export class TaskService {
         changed.push(this.hydrateTasks([updatedRow], changedTagsByTaskId.get(entry.id) ?? [])[0]!);
       }
       this.queries.reconcileReminderOccurrences(reconciledAt);
+      this.restoreCompletionReminderTransitions(allReminderTransitions);
       return this.hydrateTasks(
         changedTasks.map((entry) => tasksById.get(entry.id)!),
         [...changedTagsByTaskId.values()].flat(),
@@ -1137,7 +1328,11 @@ export class TaskService {
   ): Promise<TaskCompletionReceipt[]> {
     logger.debug("Completing batch", { count: ids.length });
     const events: CompletionEvent[] = [];
-    const delta: TaskCompletionDelta = { changedTasks: [], createdOccurrences: [] };
+    const delta: TaskCompletionDelta = {
+      changedTasks: [],
+      createdOccurrences: [],
+      reminderOccurrences: [],
+    };
     const receipts = this.runTaskMutation(() => {
       const results = this.completeTaskRecords(ids, {}, events, delta);
       const candidates = results.map((task) => ({ ...task, completionDelta: delta }));

@@ -22,6 +22,18 @@ type QueryOptions = {
   getRowsModified?: () => number;
 };
 
+/** Below SQLite's legacy 999-variable limit, including two-list relation predicates. */
+export const SQLITE_SAFE_ID_BATCH_SIZE = 400;
+
+function uniqueIdBatches(ids: readonly string[]): string[][] {
+  const unique = [...new Set(ids)];
+  const batches: string[][] = [];
+  for (let offset = 0; offset < unique.length; offset += SQLITE_SAFE_ID_BATCH_SIZE) {
+    batches.push(unique.slice(offset, offset + SQLITE_SAFE_ID_BATCH_SIZE));
+  }
+  return batches;
+}
+
 export function createQueries(
   db: BaseSQLiteDatabase<"sync", unknown, typeof schema>,
   options: QueryOptions = {},
@@ -102,18 +114,35 @@ export function createQueries(
       runMutation(() => db.delete(schema.tasks).where(eq(schema.tasks.id, id)).run()),
 
     // ── Batch Task Operations ───────────────────────────
-    deleteManyTasks: (ids: string[]) =>
-      runMutation(() => db.delete(schema.tasks).where(inArray(schema.tasks.id, ids)).run()),
+    deleteManyTasks: (ids: string[]) => {
+      let changes = 0;
+      for (const batch of uniqueIdBatches(ids)) {
+        changes += runMutation(() =>
+          db.delete(schema.tasks).where(inArray(schema.tasks.id, batch)).run(),
+        ).changes;
+      }
+      return { changes };
+    },
 
-    updateManyTasks: (ids: string[], data: Partial<typeof schema.tasks.$inferInsert>) =>
-      runMutation(() =>
-        db.update(schema.tasks).set(data).where(inArray(schema.tasks.id, ids)).run(),
-      ),
+    updateManyTasks: (ids: string[], data: Partial<typeof schema.tasks.$inferInsert>) => {
+      let changes = 0;
+      for (const batch of uniqueIdBatches(ids)) {
+        changes += runMutation(() =>
+          db.update(schema.tasks).set(data).where(inArray(schema.tasks.id, batch)).run(),
+        ).changes;
+      }
+      return { changes };
+    },
 
-    deleteManyTaskTags: (taskIds: string[]) =>
-      runMutation(() =>
-        db.delete(schema.taskTags).where(inArray(schema.taskTags.taskId, taskIds)).run(),
-      ),
+    deleteManyTaskTags: (taskIds: string[]) => {
+      let changes = 0;
+      for (const batch of uniqueIdBatches(taskIds)) {
+        changes += runMutation(() =>
+          db.delete(schema.taskTags).where(inArray(schema.taskTags.taskId, batch)).run(),
+        ).changes;
+      }
+      return { changes };
+    },
 
     insertTaskWithId: (task: typeof schema.tasks.$inferInsert) =>
       runMutation(() => db.insert(schema.tasks).values(task).run()),
@@ -221,14 +250,20 @@ export function createQueries(
         .all(),
 
     getTaskTagsByTaskIds: (taskIds: string[]) =>
-      taskIds.length === 0
-        ? []
-        : db
+      uniqueIdBatches(taskIds)
+        .flatMap((batch) =>
+          db
             .select()
             .from(schema.taskTags)
             .innerJoin(schema.tags, eq(schema.taskTags.tagId, schema.tags.id))
-            .where(inArray(schema.taskTags.taskId, taskIds))
+            .where(inArray(schema.taskTags.taskId, batch))
             .all(),
+        )
+        .sort(
+          (left, right) =>
+            left.task_tags.taskId.localeCompare(right.task_tags.taskId) ||
+            left.task_tags.tagId.localeCompare(right.task_tags.tagId),
+        ),
 
     listAllTaskTags: () =>
       db
@@ -444,14 +479,18 @@ export function createQueries(
         .all(),
 
     listTaskCommentsByTaskIds: (taskIds: string[]) =>
-      taskIds.length === 0
-        ? []
-        : db
+      uniqueIdBatches(taskIds)
+        .flatMap((batch) =>
+          db
             .select()
             .from(schema.taskComments)
-            .where(inArray(schema.taskComments.taskId, taskIds))
-            .orderBy(schema.taskComments.createdAt, schema.taskComments.id)
+            .where(inArray(schema.taskComments.taskId, batch))
             .all(),
+        )
+        .sort(
+          (left, right) =>
+            left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id),
+        ),
 
     getTaskComment: (id: string) =>
       db.select().from(schema.taskComments).where(eq(schema.taskComments.id, id)).get(),
@@ -477,14 +516,18 @@ export function createQueries(
         .all(),
 
     listTaskActivityByTaskIds: (taskIds: string[]) =>
-      taskIds.length === 0
-        ? []
-        : db
+      uniqueIdBatches(taskIds)
+        .flatMap((batch) =>
+          db
             .select()
             .from(schema.taskActivity)
-            .where(inArray(schema.taskActivity.taskId, taskIds))
-            .orderBy(schema.taskActivity.createdAt, schema.taskActivity.id)
+            .where(inArray(schema.taskActivity.taskId, batch))
             .all(),
+        )
+        .sort(
+          (left, right) =>
+            left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id),
+        ),
 
     getTaskActivity: (id: string) =>
       db.select().from(schema.taskActivity).where(eq(schema.taskActivity.id, id)).get(),
@@ -538,19 +581,32 @@ export function createQueries(
         )
         .all(),
 
-    getTaskRelationsByTaskIds: (taskIds: string[]) =>
-      taskIds.length === 0
-        ? []
-        : db
-            .select()
-            .from(schema.taskRelations)
-            .where(
-              or(
-                inArray(schema.taskRelations.taskId, taskIds),
-                inArray(schema.taskRelations.relatedTaskId, taskIds),
-              ),
-            )
-            .all(),
+    getTaskRelationsByTaskIds: (taskIds: string[]) => {
+      const relations = new Map<string, typeof schema.taskRelations.$inferSelect>();
+      for (const batch of uniqueIdBatches(taskIds)) {
+        for (const relation of db
+          .select()
+          .from(schema.taskRelations)
+          .where(
+            or(
+              inArray(schema.taskRelations.taskId, batch),
+              inArray(schema.taskRelations.relatedTaskId, batch),
+            ),
+          )
+          .all()) {
+          relations.set(
+            `${relation.taskId}\u0000${relation.relatedTaskId}\u0000${relation.type}`,
+            relation,
+          );
+        }
+      }
+      return [...relations.values()].sort(
+        (left, right) =>
+          left.taskId.localeCompare(right.taskId) ||
+          left.relatedTaskId.localeCompare(right.relatedTaskId) ||
+          left.type.localeCompare(right.type),
+      );
+    },
 
     insertTaskRelation: (relation: typeof schema.taskRelations.$inferInsert) =>
       runMutation(() => db.insert(schema.taskRelations).values(relation).run()),

@@ -58,6 +58,80 @@ afterEach(() => {
 });
 
 describe("completion cascade receipt bounds", () => {
+  it("completes one task in a 32,768-row SQLite population without oversized ID queries", async () => {
+    const sqlite = new Database(":memory:");
+    sqlite.pragma("foreign_keys = ON");
+    cleanups.push(() => sqlite.close());
+    const db = drizzle(sqlite, { schema });
+    migrate(db, { migrationsFolder });
+    const storage = new SQLiteBackend(db);
+    const population = 32_768;
+    storage.runInTransaction(() => {
+      for (let index = 0; index < population; index += 1) {
+        storage.insertTask({
+          ...hierarchyTask(index),
+          parentId: null,
+        });
+      }
+      storage.insertTag({ id: "large-population-tag", name: "large", color: "#6b7280" });
+      storage.insertTaskTag("completion-bound-32767", "large-population-tag");
+      storage.insertTaskComment({
+        id: "large-population-comment",
+        taskId: "completion-bound-32767",
+        content: "chunked",
+        createdAt: NOW,
+        updatedAt: NOW,
+      });
+      storage.insertTaskActivity({
+        id: "large-population-activity",
+        taskId: "completion-bound-32767",
+        action: "created",
+        field: null,
+        oldValue: null,
+        newValue: null,
+        createdAt: NOW,
+      });
+      storage.insertTaskRelation({
+        taskId: "completion-bound-32766",
+        relatedTaskId: "completion-bound-32767",
+        type: "blocks",
+      });
+      storage.insertReminderOccurrence({
+        id: "completion-bound-32767@2099-07-14T08:30:00.000Z",
+        taskId: "completion-bound-32767",
+        scheduledAt: "2099-07-14T08:30:00.000Z",
+        status: "pending",
+        claimOwner: null,
+        claimExpiresAt: null,
+        attempts: 0,
+        nextAttemptAt: "2099-07-14T08:30:00.000Z",
+        deliveredAt: null,
+        deliveredChannel: null,
+        lastError: null,
+        createdAt: NOW,
+        updatedAt: NOW,
+      });
+    });
+    const allIds = storage.listTasks().map((task) => task.id);
+    expect(storage.getTaskTagsByTaskIds(allIds)).toHaveLength(1);
+    expect(storage.listTaskCommentsByTaskIds(allIds)).toHaveLength(1);
+    expect(storage.listTaskActivityByTaskIds(allIds)).toHaveLength(1);
+    expect(storage.getTaskRelationsByTaskIds(allIds)).toHaveLength(1);
+    expect(storage.listReminderOccurrencesByTaskIds(allIds)).toHaveLength(1);
+    const taskService = new TaskService(storage, new TagService(storage));
+    const childLookups = vi.spyOn(storage, "listTasksByParent");
+    const updates = vi.spyOn(storage, "updateTask");
+
+    const receipt = await taskService.complete("completion-bound-00000");
+
+    expect(receipt.completionDelta.changedTasks).toHaveLength(1);
+    expect(receipt.completionDelta.changedTasks[0].id).toBe("completion-bound-00000");
+    expect(storage.listTasks()).toHaveLength(population);
+    expect(storage.getTask("completion-bound-00000")[0].status).toBe("completed");
+    expect(updates).toHaveBeenCalledOnce();
+    expect(childLookups).not.toHaveBeenCalled();
+  }, 60_000);
+
   it("rejects 15,001 SQLite changes before the first task write or event", async () => {
     const sqlite = new Database(":memory:");
     sqlite.pragma("foreign_keys = ON");

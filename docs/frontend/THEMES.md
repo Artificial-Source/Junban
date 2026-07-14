@@ -144,7 +144,7 @@ The accent color can be overridden via Settings > Appearance and onboarding. Run
 
 Each theme derives explicit action, foreground, hover, and focus roles with relative OKLCH colors. Light fixes accessible roles to a dark lightness with white on-action text; Dark and Nord use light roles with dark on-action text. Hue comes from `--color-accent`, so customization remains recognizable without placing arbitrary color under readable text or on a required boundary. Components use `bg-accent-action`, `text-on-accent-action`, `text-accent-foreground`, `ring-focus`, and their semantic hover roles directly; there are no blanket compatibility selectors or contrast exceptions.
 
-Appearance exposes all 19 `DEFAULT_PROJECT_COLORS`; onboarding adds its own options. Browser matrices resolve every exposed color plus representative arbitrary valid hex values across Light, Dark, and Nord. They verify 4.5:1 text/link/action contrast and 3:1 action/focus boundaries on representative buttons, selections, previews, task controls, hover roles, and notices. A forced-colors matrix maps surfaces and semantic roles to `Canvas`, `CanvasText`, `Highlight`, `HighlightText`, and `LinkText`. Static tests reject reintroduction of raw content-bearing accent utilities.
+Appearance exposes all 19 `DEFAULT_PROJECT_COLORS`; onboarding adds its own options. Browser matrices resolve every exposed color plus representative arbitrary valid hex values across Light, Dark, and Nord. They verify 4.5:1 text/link/action contrast and 3:1 action/focus boundaries on representative buttons, selections, previews, task controls, hover roles, notices, and state-indicator roles. A forced-colors matrix maps surfaces and semantic roles to `Canvas`, `CanvasText`, `Highlight`, `HighlightText`, and `LinkText`; it also verifies non-shadow focus outlines on custom controls and a non-gradient typing fallback. Static tests reject reintroduction of raw content-bearing accent utilities or raw-accent CSS state indicators.
 
 ---
 
@@ -169,6 +169,10 @@ Appearance exposes all 19 `DEFAULT_PROJECT_COLORS`; onboarding adds its own opti
   - `.font-small` -- 14px base
   - `.font-large` -- 18px base
   - Default is 16px
+- **Forced Colors:**
+  - semantic roles map to system colors
+  - a global unlayered `:focus-visible` outline using `Highlight` overrides outline-removal utilities when forced colors suppress ring box shadows
+  - animated typing state falls back to a static `Highlight` fill with a `CanvasText` boundary
 - **Reduce Motion:**
   - `.reduce-motion` applies the app preference globally to elements and pseudo-elements
   - `@media (prefers-reduced-motion: reduce)` applies the same behavior for the OS preference without requiring the app setting
@@ -185,4 +189,4 @@ Appearance exposes all 19 `DEFAULT_PROJECT_COLORS`; onboarding adds its own opti
 
 - Muted text tokens in all built-in themes are set to WCAG AA contrast against each theme surface. `tests/ui/themes/contrast.test.ts` protects the baseline for `--color-on-surface-muted`.
 - Decorative and semantic accent roles are separate. Do not use raw `--color-accent` as text, a focus indicator, a control boundary, or a filled action background.
-- Runtime browser coverage protects every selectable accent, arbitrary valid persisted hex values, and forced-colors roles across all built-in themes.
+- Runtime browser coverage protects every selectable accent, arbitrary valid persisted hex values, CSS state indicators, and forced-colors roles/focus outlines across all built-in themes.

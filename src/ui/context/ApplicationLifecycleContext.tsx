@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -30,6 +31,7 @@ const ApplicationLifecycleContext = createContext<ApplicationLifecycleContextVal
 export function ApplicationLifecycleProvider({ children }: { children: ReactNode }) {
   const [persistenceFailure, setPersistenceFailure] = useState<PersistenceFailure | null>(null);
   const [retryingPersistence, setRetryingPersistence] = useState(false);
+  const persistenceNoticeRef = useRef<HTMLDivElement>(null);
   const persistenceError = persistenceFailure?.message ?? null;
   const directServices = useDirectServices();
 
@@ -52,7 +54,12 @@ export function ApplicationLifecycleProvider({ children }: { children: ReactNode
       setPersistenceFailure({ message: "Junban could not save your data." });
     };
     const handleLifecycleRecovered = (): void => {
+      const notice = persistenceNoticeRef.current;
+      const focusedControlWillBeRemoved =
+        notice?.contains(document.activeElement) === true &&
+        notice.querySelector("[data-lifecycle-persistence-retry]") !== null;
       setPersistenceFailure((current) => (current?.retry ? null : current));
+      if (focusedControlWillBeRemoved) focusAfterRecoveryNoticeRemoval();
     };
     window.addEventListener("junban:lifecycle-error", handleLifecycleError);
     window.addEventListener("junban:lifecycle-recovered", handleLifecycleRecovered);
@@ -121,6 +128,7 @@ export function ApplicationLifecycleProvider({ children }: { children: ReactNode
       {persistenceError && (
         <RecoveryNoticePortal>
           <div
+            ref={persistenceNoticeRef}
             role="alert"
             className="pointer-events-auto flex items-start justify-between gap-4 rounded-xl border border-red-400/60 bg-red-950 px-4 py-3 text-sm text-red-50 shadow-xl"
           >
@@ -129,6 +137,7 @@ export function ApplicationLifecycleProvider({ children }: { children: ReactNode
               {persistenceFailure?.retry && (
                 <button
                   type="button"
+                  data-lifecycle-persistence-retry
                   className="rounded bg-white/10 px-2 py-1 font-medium hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-60"
                   onClick={() => void retryPersistence()}
                   disabled={retryingPersistence}

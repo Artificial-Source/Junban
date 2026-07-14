@@ -472,6 +472,9 @@ describe("TaskDetailPanel", () => {
           <button type="button" onClick={() => routing.handleNavigate("today")}>
             Open today
           </button>
+          <button type="button" onClick={() => routing.registerNavigationBlocker(() => false)}>
+            Open idle focus mode
+          </button>
           <TaskDetailPanel
             {...defaultProps}
             onUpdate={onUpdate}
@@ -488,6 +491,7 @@ describe("TaskDetailPanel", () => {
     const title = screen.getByLabelText("Task title");
     fireEvent.change(title, { target: { value: "Pending popstate title" } });
     fireEvent.blur(title);
+    fireEvent.click(screen.getByRole("button", { name: "Open idle focus mode" }));
     window.history.back();
 
     await waitFor(() => expect(screen.getByText(/Save in progress/)).toBeInTheDocument());

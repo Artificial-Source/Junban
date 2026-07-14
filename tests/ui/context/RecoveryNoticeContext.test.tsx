@@ -56,7 +56,13 @@ function SettingsFailureHarness() {
   );
 }
 
-function FocusedModal({ nested = false }: { nested?: boolean }) {
+function FocusedModal({
+  nested = false,
+  label = "Task details",
+}: {
+  nested?: boolean;
+  label?: string;
+}) {
   const parentRef = useRef<HTMLDivElement>(null);
   const childRef = useRef<HTMLDivElement>(null);
   const [childOpen, setChildOpen] = useState(false);
@@ -64,7 +70,7 @@ function FocusedModal({ nested = false }: { nested?: boolean }) {
   useFocusTrap(childRef, childOpen);
 
   return (
-    <div role="dialog" aria-modal="true" aria-label="Task details">
+    <div role="dialog" aria-modal="true" aria-label={label}>
       <div ref={parentRef} data-testid="task-detail-trap">
         <button type="button" data-autofocus onClick={() => setChildOpen(true)}>
           Open nested modal
@@ -114,6 +120,12 @@ function dispatchDurabilityFailure() {
         },
       }),
     );
+  });
+}
+
+function dispatchDurabilityRecovered() {
+  act(() => {
+    window.dispatchEvent(new CustomEvent("junban:lifecycle-recovered"));
   });
 }
 
@@ -197,6 +209,55 @@ describe("recovery notice focus ownership", () => {
       expect(screen.getByRole("button", { name: "Open nested modal" })).toHaveFocus(),
     );
     expect(trap).toContainElement(document.activeElement as HTMLElement);
+    expect(document.body).not.toHaveFocus();
+  });
+
+  it("repairs focus inside active Settings when lifecycle recovery removes its focused notice", async () => {
+    render(
+      <RecoveryNoticeProvider>
+        <ApplicationLifecycleProvider>
+          <FocusedModal label="Settings" />
+        </ApplicationLifecycleProvider>
+      </RecoveryNoticeProvider>,
+    );
+    dispatchDurabilityFailure();
+
+    const settings = screen.getByRole("dialog", { name: "Settings" });
+    const retry = await screen.findByRole("button", { name: "Retry save" });
+    await waitFor(() => expect(settings).toContainElement(retry));
+    retry.focus();
+    expect(retry).toHaveFocus();
+
+    dispatchDurabilityRecovered();
+
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Open nested modal" })).toHaveFocus(),
+    );
+    expect(settings).toContainElement(document.activeElement as HTMLElement);
+    expect(document.body).not.toHaveFocus();
+  });
+
+  it("repairs focus to the global fallback after automatic lifecycle recovery", async () => {
+    render(
+      <RecoveryNoticeProvider>
+        <ApplicationLifecycleProvider>
+          <main id="main-content" tabIndex={-1}>
+            Application
+          </main>
+        </ApplicationLifecycleProvider>
+      </RecoveryNoticeProvider>,
+    );
+    dispatchDurabilityFailure();
+
+    const dismiss = await screen.findByRole("button", { name: "Dismiss" });
+    dismiss.focus();
+    expect(dismiss).toHaveFocus();
+
+    dispatchDurabilityRecovered();
+
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    await waitFor(() => expect(document.getElementById("main-content")).toHaveFocus());
     expect(document.body).not.toHaveFocus();
   });
 

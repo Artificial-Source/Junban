@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 
 const mockUpdateSetting = vi.fn();
 let mockSettings: Record<string, string> = {};
@@ -663,9 +663,10 @@ describe("Sidebar", () => {
     render(<Sidebar {...defaultProps} projects={projects} />);
 
     const sectionToggle = screen.getByRole("button", { name: "My Projects" });
+    const sectionRegionId = sectionToggle.getAttribute("aria-controls");
     expect(sectionToggle).toHaveAttribute("aria-expanded", "true");
-    expect(sectionToggle).toHaveAttribute("aria-controls", "sidebar-section-projects");
-    expect(document.getElementById("sidebar-section-projects")).toBeInTheDocument();
+    expect(sectionRegionId).toContain("-sidebar-section-projects");
+    expect(document.getElementById(sectionRegionId!)).toBeInTheDocument();
 
     const parentToggle = screen.getByRole("button", { name: "Expand Work subprojects" });
     const childRegionId = parentToggle.getAttribute("aria-controls");
@@ -682,9 +683,65 @@ describe("Sidebar", () => {
 
     fireEvent.click(sectionToggle);
     expect(sectionToggle).toHaveAttribute("aria-expanded", "false");
-    expect(document.getElementById("sidebar-section-projects")).toBeNull();
+    expect(document.getElementById(sectionRegionId!)).toBeNull();
     expect(screen.queryByRole("button", { name: /Work subprojects/ })).not.toBeInTheDocument();
     expect(screen.queryByText("Launch")).not.toBeInTheDocument();
+  });
+
+  it("namespaces every disclosure region when sidebars are mounted concurrently", () => {
+    mockSettings = { sidebar_favorite_views: "today" };
+    const projects = [
+      makeProject({ id: "parent", name: "Work", isFavorite: true }),
+      makeProject({ id: "child", name: "Launch", parentId: "parent" }),
+    ];
+    const props = {
+      ...defaultProps,
+      projects,
+      savedFilters: [{ id: "custom", name: "Custom", query: "tag:custom" }],
+      pluginViews: [makePluginView({ id: "community", name: "Community", pluginId: "community" })],
+    };
+
+    render(
+      <>
+        <Sidebar {...props} />
+        <Sidebar {...props} />
+      </>,
+    );
+
+    const sidebars = screen.getAllByRole("complementary", { name: "Main navigation" });
+    expect(sidebars).toHaveLength(2);
+    const allRegionIds = new Set<string>();
+
+    for (const sidebar of sidebars) {
+      for (const name of ["Favorite Views", "Favorites", "My Projects", "My Views", "Tools"]) {
+        const toggle = within(sidebar).getByRole("button", { name });
+        const controlsId = toggle.getAttribute("aria-controls");
+        expect(controlsId).toBeTruthy();
+        expect(
+          Array.from(sidebar.querySelectorAll<HTMLElement>("[id]")).some(
+            (region) => region.id === controlsId,
+          ),
+        ).toBe(true);
+        expect(allRegionIds.has(controlsId!)).toBe(false);
+        allRegionIds.add(controlsId!);
+      }
+
+      const projectToggle = within(sidebar).getByRole("button", {
+        name: "Expand Work subprojects",
+      });
+      fireEvent.click(projectToggle);
+      const childRegionId = within(sidebar)
+        .getByRole("button", { name: "Collapse Work subprojects" })
+        .getAttribute("aria-controls");
+      expect(childRegionId).toBeTruthy();
+      expect(
+        Array.from(sidebar.querySelectorAll<HTMLElement>("[id]")).some(
+          (region) => region.id === childRegionId,
+        ),
+      ).toBe(true);
+      expect(allRegionIds.has(childRegionId!)).toBe(false);
+      allRegionIds.add(childRegionId!);
+    }
   });
 
   it("gives section reorder and New project controls 24px targets", () => {

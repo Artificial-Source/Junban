@@ -478,6 +478,14 @@ test.describe("critical workflow accessibility", () => {
           };
         };
 
+        const stateIndicator = document.createElement("span");
+        stateIndicator.className = "typing-shimmer";
+        stateIndicator.setAttribute("aria-hidden", "true");
+        stateIndicator.style.position = "fixed";
+        stateIndicator.style.width = "5rem";
+        stateIndicator.style.height = "0.25rem";
+        document.body.append(stateIndicator);
+
         const previews = Array.from(
           document.querySelectorAll<HTMLElement>('[data-testid^="task-input-preview-"]'),
         );
@@ -515,6 +523,7 @@ test.describe("critical workflow accessibility", () => {
               foregroundHover: colorForToken("--color-accent-foreground-hover"),
               focus: colorForToken("--color-focus"),
               surface: colorForToken("--color-surface"),
+              stateIndicator: colorsFor(stateIndicator),
               toastBackground: colorsFor(toastElement).background,
               toastAction: colorsFor(toastAction),
             });
@@ -522,6 +531,7 @@ test.describe("critical workflow accessibility", () => {
         }
 
         probe.remove();
+        stateIndicator.remove();
         return rows;
       },
       { accents: ACCENT_MATRIX_COLORS },
@@ -566,6 +576,14 @@ test.describe("critical workflow accessibility", () => {
       expect(
         contrastRatio(row.focus, row.surface),
         `${row.theme}/${row.accent}: focus indicator contrast`,
+      ).toBeGreaterThanOrEqual(3);
+      expect(
+        row.stateIndicator.background,
+        `${row.theme}/${row.accent}: typing state uses the semantic action token`,
+      ).toEqual(row.action);
+      expect(
+        contrastRatio(row.stateIndicator.background, row.surface),
+        `${row.theme}/${row.accent}: typing state indicator contrast`,
       ).toBeGreaterThanOrEqual(3);
       expect(
         contrastRatio(row.toastAction.foreground, row.toastBackground),
@@ -851,13 +869,40 @@ test.describe("critical workflow accessibility", () => {
   test("forced-colors mode preserves semantic actions, selection, and focus", async ({
     page,
   }, testInfo) => {
+    await createProjectViaApi(page, "Forced colors project");
+    await createTaskViaApi(page, "Forced colors task");
     await page.emulateMedia({ forcedColors: "active", colorScheme: "dark" });
     await page.reload();
 
-    const addTask = page.getByRole("button", { name: "Add task" });
-    await expect(addTask).toBeVisible();
-    await addTask.focus();
-    await expect(addTask).toBeFocused();
+    const focusControls = [
+      page.getByRole("button", { name: "Add task" }),
+      page.getByRole("button", { name: "My Projects", exact: true }),
+      page.getByRole("button", { name: "Complete task: Forced colors task" }),
+    ];
+    for (const control of focusControls) {
+      await expect(control).toBeVisible();
+      await control.focus();
+      await expect(control).toBeFocused();
+      const outline = await control.evaluate((element) => {
+        const style = getComputedStyle(element);
+        return { style: style.outlineStyle, width: style.outlineWidth };
+      });
+      expect(outline.style).not.toBe("none");
+      expect(Number.parseFloat(outline.width)).toBeGreaterThan(0);
+    }
+
+    await page.evaluate(() => {
+      const indicator = document.createElement("div");
+      indicator.id = "forced-colors-typing-indicator";
+      indicator.className = "typing-shimmer";
+      indicator.setAttribute("aria-hidden", "true");
+      indicator.style.width = "5rem";
+      indicator.style.height = "0.25rem";
+      document.body.append(indicator);
+    });
+    const typingIndicator = page.locator("#forced-colors-typing-indicator");
+    await expect(typingIndicator).toHaveCSS("background-image", "none");
+    await expect(typingIndicator).toHaveCSS("border-top-style", "solid");
 
     const metrics = await page.evaluate(() => {
       const canvas = document.createElement("canvas");

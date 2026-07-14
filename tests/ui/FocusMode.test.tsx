@@ -1,7 +1,10 @@
 import { describe, it, expect, vi } from "vitest";
 import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { ConfirmDialog } from "../../src/ui/components/ConfirmDialog.js";
 import { FocusMode } from "../../src/ui/components/FocusMode.js";
+import { Toast } from "../../src/ui/components/Toast.js";
+import { RecoveryNoticeProvider } from "../../src/ui/context/RecoveryNoticeContext.js";
 import type { Task } from "../../src/core/types.js";
 import type { TaskMutationOutcome } from "../../src/ui/task-mutations.js";
 
@@ -65,30 +68,70 @@ describe("FocusMode", () => {
     expect(screen.getByText("All done!")).toBeDefined();
   });
 
-  it("calls onClose when Escape is pressed", () => {
-    const onClose = vi.fn();
-    const tasks = [makeTask()];
-    render(<FocusMode tasks={tasks} onComplete={vi.fn()} onClose={onClose} />);
-
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
-  it("calls onComplete when Space is pressed", () => {
-    const onComplete = vi.fn();
-    const tasks = [makeTask({ id: "t1" })];
-    render(<FocusMode tasks={tasks} onComplete={onComplete} onClose={vi.fn()} />);
-
-    fireEvent.keyDown(document, { key: " " });
-    expect(onComplete).toHaveBeenCalledWith("t1");
-  });
-
-  it("leaves Space activation on Exit, Previous, and Skip to the native buttons", async () => {
+  it("keeps Escape, N, and P available while Focus Mode buttons have actual focus", async () => {
     const user = userEvent.setup();
     const onComplete = vi.fn();
     const onClose = vi.fn();
-    const tasks = [makeTask({ id: "t1", title: "First" }), makeTask({ id: "t2", title: "Second" })];
+    const tasks = [
+      makeTask({ id: "t1", title: "First" }),
+      makeTask({ id: "t2", title: "Second" }),
+      makeTask({ id: "t3", title: "Third" }),
+    ];
     render(<FocusMode tasks={tasks} onComplete={onComplete} onClose={onClose} />);
+
+    const exit = screen.getByRole("button", { name: "Exit focus mode" });
+    exit.focus();
+    await user.keyboard("n");
+    expect(screen.getByText("Second")).toBeInTheDocument();
+
+    const complete = screen.getByRole("button", { name: "Complete" });
+    complete.focus();
+    await user.keyboard("p");
+    expect(screen.getByText("First")).toBeInTheDocument();
+
+    const skip = screen.getByRole("button", { name: "Skip to next task" });
+    skip.focus();
+    await user.keyboard("n");
+    expect(screen.getByText("Second")).toBeInTheDocument();
+
+    const previous = screen.getByRole("button", { name: "Previous task" });
+    previous.focus();
+    await user.keyboard("p");
+    expect(screen.getByText("First")).toBeInTheDocument();
+
+    skip.focus();
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it("leaves Space activation on Exit, Complete, Previous, and Skip to the native buttons", async () => {
+    const user = userEvent.setup();
+    const first = makeTask({ id: "t1", title: "First" });
+    const tasks = [first, makeTask({ id: "t2", title: "Second" })];
+    const onComplete = vi.fn().mockResolvedValue({
+      state: "durably-acknowledged",
+      operation: "tasks.complete",
+      committed: true,
+      durablyAcknowledged: true,
+      value: first,
+    });
+    const onClose = vi.fn();
+    render(<FocusMode tasks={tasks} onComplete={onComplete} onClose={onClose} />);
+
+    const complete = screen.getByRole("button", { name: "Complete" });
+    let completeKeydownDefaultPrevented: boolean | undefined;
+    const observeCompleteKeydown = (event: KeyboardEvent) => {
+      if (event.key === " " && event.target === complete) {
+        completeKeydownDefaultPrevented = event.defaultPrevented;
+      }
+    };
+    document.addEventListener("keydown", observeCompleteKeydown);
+    complete.focus();
+    await user.keyboard(" ");
+    document.removeEventListener("keydown", observeCompleteKeydown);
+    expect(completeKeydownDefaultPrevented).toBe(false);
+    expect(onComplete).toHaveBeenCalledWith("t1");
 
     const skip = screen.getByRole("button", { name: "Skip to next task" });
     skip.focus();
@@ -104,27 +147,62 @@ describe("FocusMode", () => {
     exit.focus();
     await user.keyboard(" ");
     expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets a real portaled Toast action own Space without completing the focused task", async () => {
+    const user = userEvent.setup();
+    const onComplete = vi.fn();
+    const onToastAction = vi.fn();
+    render(
+      <RecoveryNoticeProvider>
+        <FocusMode tasks={[makeTask()]} onComplete={onComplete} onClose={vi.fn()} />
+        <Toast
+          id="focus-toast"
+          message="Undone: task update"
+          actionLabel="Redo"
+          onAction={onToastAction}
+          onDismiss={vi.fn()}
+        />
+      </RecoveryNoticeProvider>,
+    );
+
+    const focusMode = screen.getByRole("dialog", { name: "Focus mode" });
+    const toastAction = screen.getByRole("button", { name: "Redo" });
+    await waitFor(() => expect(focusMode).toContainElement(screen.getByRole("alert")));
+
+    toastAction.focus();
+    await user.keyboard(" ");
+
+    expect(onToastAction).toHaveBeenCalledTimes(1);
     expect(onComplete).not.toHaveBeenCalled();
   });
 
-  it("lets a portaled control own Space without completing the focused task", async () => {
+  it("does not claim shortcuts owned by a topmost nested modal", async () => {
     const user = userEvent.setup();
-    const onComplete = vi.fn();
-    const onPortalAction = vi.fn();
-    render(<FocusMode tasks={[makeTask()]} onComplete={onComplete} onClose={vi.fn()} />);
+    const onClose = vi.fn();
+    const onCancel = vi.fn();
+    const tasks = [makeTask({ id: "t1", title: "First" }), makeTask({ id: "t2", title: "Second" })];
+    render(
+      <>
+        <FocusMode tasks={tasks} onComplete={vi.fn()} onClose={onClose} />
+        <ConfirmDialog
+          open
+          title="Nested confirmation"
+          message="Keep Focus Mode behind this dialog."
+          onConfirm={vi.fn()}
+          onCancel={onCancel}
+        />
+      </>,
+    );
 
-    const portalControl = document.createElement("button");
-    portalControl.type = "button";
-    portalControl.textContent = "Retry save";
-    portalControl.addEventListener("click", onPortalAction);
-    document.body.appendChild(portalControl);
+    const nestedAction = screen.getByRole("button", { name: "Delete" });
+    expect(nestedAction).toHaveFocus();
+    await user.keyboard("np{Escape}");
 
-    portalControl.focus();
-    await user.keyboard(" ");
-
-    expect(onPortalAction).toHaveBeenCalledTimes(1);
-    expect(onComplete).not.toHaveBeenCalled();
-    portalControl.remove();
+    expect(screen.getByText("First")).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
   it("ignores Space from editable and ARIA control origins", () => {
@@ -151,9 +229,16 @@ describe("FocusMode", () => {
     expect(onComplete).not.toHaveBeenCalled();
   });
 
-  it("ignores modified, repeated, and composing Space but preserves the canvas shortcut", () => {
+  it("ignores modified, repeated, and composing Space but preserves a real noninteractive origin", async () => {
+    const user = userEvent.setup();
     const onComplete = vi.fn();
     render(<FocusMode tasks={[makeTask()]} onComplete={onComplete} onClose={vi.fn()} />);
+
+    const canvas = document.createElement("canvas");
+    canvas.tabIndex = -1;
+    screen.getByRole("dialog", { name: "Focus mode" }).appendChild(canvas);
+    canvas.focus();
+    expect(canvas).toHaveFocus();
 
     for (const event of [
       { ctrlKey: true },
@@ -163,15 +248,31 @@ describe("FocusMode", () => {
       { repeat: true },
       { isComposing: true },
     ]) {
-      fireEvent.keyDown(document, { key: " ", ...event });
+      fireEvent.keyDown(canvas, { key: " ", ...event });
     }
     expect(onComplete).not.toHaveBeenCalled();
 
-    const canvas = document.createElement("canvas");
-    document.body.appendChild(canvas);
-    fireEvent.keyDown(canvas, { key: " " });
+    await user.keyboard(" ");
     expect(onComplete).toHaveBeenCalledTimes(1);
     canvas.remove();
+  });
+
+  it("respects canceled and composing shortcuts from an actual focused Focus Mode control", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const tasks = [makeTask({ id: "t1", title: "First" }), makeTask({ id: "t2", title: "Second" })];
+    render(<FocusMode tasks={tasks} onComplete={vi.fn()} onClose={onClose} />);
+
+    const exit = screen.getByRole("button", { name: "Exit focus mode" });
+    exit.focus();
+    exit.addEventListener("keydown", (event) => event.preventDefault(), { once: true });
+    await user.keyboard("n");
+    fireEvent.keyDown(exit, { key: "n", isComposing: true });
+    fireEvent.keyDown(exit, { key: "n", repeat: true });
+    fireEvent.keyDown(exit, { key: "Escape", ctrlKey: true });
+
+    expect(screen.getByText("First")).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("blocks navigation, close, and repeat completion while saving", async () => {

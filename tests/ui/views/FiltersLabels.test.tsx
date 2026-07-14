@@ -224,12 +224,110 @@ describe("FiltersLabels", () => {
     deleteFilter.focus();
     await user.keyboard(" ");
     await waitFor(() => expect(deleteFilter).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Add filter" })).toHaveFocus();
+    expect(screen.getByRole("status")).toHaveTextContent('Deleted filter "High priority".');
     expect(mockSetAppSetting).toHaveBeenCalledTimes(1);
 
     const openLabel = screen.getByRole("button", { name: 'Open label "work"' });
     openLabel.focus();
     await user.keyboard(" ");
     expect(onNavigateToFilter).toHaveBeenLastCalledWith("#work");
+  });
+
+  it.each([
+    {
+      position: "first",
+      deletedName: "First filter",
+      expectedName: 'Open filter "Second filter" (p2)',
+    },
+    {
+      position: "middle",
+      deletedName: "Second filter",
+      expectedName: 'Open filter "Third filter" (p3)',
+    },
+    {
+      position: "last",
+      deletedName: "Third filter",
+      expectedName: 'Open filter "Second filter" (p2)',
+    },
+  ])(
+    "moves focus to the adjacent filter after deleting the $position item",
+    async ({ deletedName, expectedName }) => {
+      const user = userEvent.setup();
+      mockGetAppSetting.mockResolvedValue(
+        JSON.stringify([
+          { id: "filter-1", name: "First filter", query: "p1" },
+          { id: "filter-2", name: "Second filter", query: "p2" },
+          { id: "filter-3", name: "Third filter", query: "p3" },
+        ]),
+      );
+      render(<FiltersLabels tasks={[]} onNavigateToFilter={onNavigateToFilter} />);
+
+      const deleteFilter = await screen.findByRole("button", {
+        name: `Delete filter "${deletedName}"`,
+      });
+      deleteFilter.focus();
+      await user.keyboard(" ");
+
+      await waitFor(() => expect(screen.getByRole("button", { name: expectedName })).toHaveFocus());
+      expect(screen.getByRole("status")).toHaveAttribute("aria-live", "polite");
+      expect(screen.getByRole("status")).toHaveAttribute("aria-atomic", "true");
+      expect(screen.getByRole("status")).toHaveTextContent(`Deleted filter "${deletedName}".`);
+      expect(onNavigateToFilter).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps the polite deletion announcement bounded for long filter names", async () => {
+    const user = userEvent.setup();
+    const longName = `Long ${"filter ".repeat(30)}`;
+    mockGetAppSetting.mockResolvedValue(
+      JSON.stringify([{ id: "filter-1", name: longName, query: "p1" }]),
+    );
+    render(<FiltersLabels tasks={[]} onNavigateToFilter={onNavigateToFilter} />);
+
+    const deleteFilter = await screen.findByRole("button", {
+      name: `Delete filter "${longName}"`,
+    });
+    deleteFilter.focus();
+    await user.keyboard(" ");
+
+    const status = screen.getByRole("status");
+    await waitFor(() => expect(status).not.toHaveTextContent(longName));
+    expect(status.textContent?.length).toBeLessThanOrEqual(100);
+    expect(status).toHaveTextContent(/^Deleted filter "Long filter/);
+  });
+
+  it("retains the deleted filter, action focus, and retryable error when persistence fails", async () => {
+    const user = userEvent.setup();
+    mockGetAppSetting.mockResolvedValue(
+      JSON.stringify([
+        { id: "filter-1", name: "Keep me", query: "p1" },
+        { id: "filter-2", name: "Next filter", query: "p2" },
+      ]),
+    );
+    mockSetAppSetting.mockRejectedValueOnce(new Error("delete unavailable"));
+    render(<FiltersLabels tasks={[]} onNavigateToFilter={onNavigateToFilter} />);
+
+    const deleteFilter = await screen.findByRole("button", {
+      name: 'Delete filter "Keep me"',
+    });
+    deleteFilter.focus();
+    await user.keyboard(" ");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      'Filter "Keep me" was not deleted. delete unavailable',
+    );
+    expect(screen.getByRole("button", { name: 'Open filter "Keep me" (p1)' })).toBeInTheDocument();
+    expect(deleteFilter).toBeInTheDocument();
+    await waitFor(() => expect(deleteFilter).toHaveFocus());
+    expect(onNavigateToFilter).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: 'Retry deleting filter "Keep me"' }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: 'Open filter "Next filter" (p2)' })).toHaveFocus(),
+    );
+    expect(screen.getByRole("status")).toHaveTextContent('Deleted filter "Keep me".');
+    expect(mockSetAppSetting).toHaveBeenCalledTimes(2);
   });
 
   it("labels every input revealed by the filter and label disclosures", async () => {

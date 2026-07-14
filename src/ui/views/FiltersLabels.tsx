@@ -17,6 +17,20 @@ function generateId(): string {
   return Math.random().toString(36).slice(2, 10);
 }
 
+function boundedFilterName(name: string): string {
+  const normalized = name.replace(/\s+/g, " ").trim();
+  return normalized.length <= 80 ? normalized : `${normalized.slice(0, 77)}…`;
+}
+
+type FilterWriteFailure =
+  | { kind: "snapshot"; filters: SavedFilter[]; error: string }
+  | { kind: "delete"; filterId: string; filterName: string; error: string };
+
+type FilterFocusRequest =
+  | { kind: "destination"; filterId: string }
+  | { kind: "delete"; filterId: string }
+  | { kind: "add" };
+
 export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps) {
   const generatedId = useId();
   const filtersRegionId = `${generatedId}-filters`;
@@ -38,11 +52,10 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
     hasData: boolean;
     error: string | null;
   }>({ status: "loading", hasData: false, error: null });
-  const [filterWriteFailure, setFilterWriteFailure] = useState<{
-    filters: SavedFilter[];
-    error: string;
-  } | null>(null);
+  const [filterWriteFailure, setFilterWriteFailure] = useState<FilterWriteFailure | null>(null);
   const [filterWritePending, setFilterWritePending] = useState(false);
+  const [filterDeletionStatus, setFilterDeletionStatus] = useState("");
+  const [filterFocusRequest, setFilterFocusRequest] = useState<FilterFocusRequest | null>(null);
   const [tagLoadState, setTagLoadState] = useState<{
     status: "loading" | "ready" | "error";
     hasData: boolean;
@@ -51,7 +64,11 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
   const mountedRef = useRef(false);
   const filterLoadSequenceRef = useRef(0);
   const filterWriteSequenceRef = useRef(0);
+  const filterWritePendingRef = useRef(false);
   const tagLoadSequenceRef = useRef(0);
+  const filterDestinationRefs = useRef(new Map<string, HTMLButtonElement>());
+  const filterDeleteRefs = useRef(new Map<string, HTMLButtonElement>());
+  const addFilterButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -59,9 +76,25 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
       mountedRef.current = false;
       filterLoadSequenceRef.current += 1;
       filterWriteSequenceRef.current += 1;
+      filterWritePendingRef.current = false;
       tagLoadSequenceRef.current += 1;
     };
   }, []);
+
+  useEffect(() => {
+    if (!filterFocusRequest || filterWritePending) return;
+
+    const target =
+      filterFocusRequest.kind === "destination"
+        ? filterDestinationRefs.current.get(filterFocusRequest.filterId)
+        : filterFocusRequest.kind === "delete"
+          ? filterDeleteRefs.current.get(filterFocusRequest.filterId)
+          : addFilterButtonRef.current;
+    if (!target?.isConnected) return;
+
+    target.focus({ preventScroll: true });
+    setFilterFocusRequest(null);
+  }, [filterFocusRequest, filterWritePending, savedFilters]);
 
   const loadSavedFilters = useCallback(async () => {
     const sequence = ++filterLoadSequenceRef.current;
@@ -129,13 +162,17 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
   }, [loadTags]);
 
   const persistFilters = useCallback((filters: SavedFilter[]) => {
+    if (filterWritePendingRef.current) return;
+
     const sequence = ++filterWriteSequenceRef.current;
+    filterWritePendingRef.current = true;
     setSavedFilters(filters);
     setFilterWritePending(true);
     setFilterWriteFailure(null);
     void api.setAppSetting(SAVED_FILTERS_KEY, JSON.stringify(filters)).then(
       () => {
         if (!mountedRef.current || sequence !== filterWriteSequenceRef.current) return;
+        filterWritePendingRef.current = false;
         setFilterWritePending(false);
       },
       (error: unknown) => {
@@ -144,8 +181,9 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
           error instanceof Error ? error.message : "Saved filters could not be saved",
         );
         log.error("Failed to persist filters", { error: message });
+        filterWritePendingRef.current = false;
         setFilterWritePending(false);
-        setFilterWriteFailure({ filters, error: message });
+        setFilterWriteFailure({ kind: "snapshot", filters, error: message });
       },
     );
   }, []);
@@ -163,9 +201,54 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
     setShowAddFilter(false);
   };
 
-  const handleDeleteFilter = (id: string) => {
-    persistFilters(savedFilters.filter((f) => f.id !== id));
-  };
+  const handleDeleteFilter = useCallback(
+    async (id: string) => {
+      if (filterWritePendingRef.current) return;
+
+      const deletedIndex = savedFilters.findIndex((filter) => filter.id === id);
+      if (deletedIndex < 0) return;
+
+      const deletedFilter = savedFilters[deletedIndex];
+      const nextFilter = savedFilters[deletedIndex + 1] ?? savedFilters[deletedIndex - 1] ?? null;
+      const nextFilters = savedFilters.filter((filter) => filter.id !== id);
+      const sequence = ++filterWriteSequenceRef.current;
+      filterWritePendingRef.current = true;
+      setFilterWritePending(true);
+      setFilterWriteFailure(null);
+      setFilterDeletionStatus("");
+
+      try {
+        await api.setAppSetting(SAVED_FILTERS_KEY, JSON.stringify(nextFilters));
+        if (!mountedRef.current || sequence !== filterWriteSequenceRef.current) return;
+
+        setSavedFilters(nextFilters);
+        setFilterDeletionStatus(`Deleted filter "${boundedFilterName(deletedFilter.name)}".`);
+        setFilterFocusRequest(
+          nextFilter ? { kind: "destination", filterId: nextFilter.id } : { kind: "add" },
+        );
+      } catch (error) {
+        if (!mountedRef.current || sequence !== filterWriteSequenceRef.current) return;
+
+        const message = sanitizeUrlsInTextForLogging(
+          error instanceof Error ? error.message : "Saved filter could not be deleted",
+        );
+        log.error("Failed to delete filter", { error: message });
+        setFilterWriteFailure({
+          kind: "delete",
+          filterId: deletedFilter.id,
+          filterName: deletedFilter.name,
+          error: message,
+        });
+        setFilterFocusRequest({ kind: "delete", filterId: deletedFilter.id });
+      } finally {
+        if (mountedRef.current && sequence === filterWriteSequenceRef.current) {
+          filterWritePendingRef.current = false;
+          setFilterWritePending(false);
+        }
+      }
+    },
+    [savedFilters],
+  );
 
   const handleAddTag = async () => {
     if (!newTagName.trim()) return;
@@ -238,19 +321,40 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
             )}
             {filterWriteFailure && (
               <div className="mx-3 my-2 rounded border border-error/30 bg-error/5 p-2" role="alert">
-                <p className="text-sm text-error">
-                  Filter changes are not saved. Your draft list is retained.{" "}
-                  {filterWriteFailure.error}
-                </p>
-                <button
-                  type="button"
-                  className="mt-2 rounded border border-current px-2 py-1 text-xs font-medium text-error hover:bg-error/10"
-                  onClick={() => persistFilters(filterWriteFailure.filters)}
-                >
-                  Retry saving filters
-                </button>
+                {filterWriteFailure.kind === "snapshot" ? (
+                  <>
+                    <p className="text-sm text-error">
+                      Filter changes are not saved. Your draft list is retained.{" "}
+                      {filterWriteFailure.error}
+                    </p>
+                    <button
+                      type="button"
+                      className="mt-2 rounded border border-current px-2 py-1 text-xs font-medium text-error hover:bg-error/10"
+                      onClick={() => persistFilters(filterWriteFailure.filters)}
+                    >
+                      Retry saving filters
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-sm text-error">
+                      Filter "{filterWriteFailure.filterName}" was not deleted.{" "}
+                      {filterWriteFailure.error}
+                    </p>
+                    <button
+                      type="button"
+                      className="mt-2 rounded border border-current px-2 py-1 text-xs font-medium text-error hover:bg-error/10"
+                      onClick={() => void handleDeleteFilter(filterWriteFailure.filterId)}
+                    >
+                      Retry deleting filter "{filterWriteFailure.filterName}"
+                    </button>
+                  </>
+                )}
               </div>
             )}
+            <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+              {filterDeletionStatus}
+            </div>
             {filterLoadState.status === "ready" && savedFilters.length === 0 && !showAddFilter && (
               <p className="text-sm text-on-surface-muted py-2 px-3">
                 Your list of filters will show up here.
@@ -264,6 +368,10 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
                   className="group flex items-center rounded-lg transition-colors hover:bg-surface-secondary focus-within:bg-surface-secondary"
                 >
                   <button
+                    ref={(element) => {
+                      if (element) filterDestinationRefs.current.set(filter.id, element);
+                      else filterDestinationRefs.current.delete(filter.id);
+                    }}
                     type="button"
                     onClick={() => onNavigateToFilter(filter.query)}
                     aria-label={`Open filter "${filter.name}" (${filter.query})`}
@@ -282,8 +390,12 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
                     </span>
                   </button>
                   <button
+                    ref={(element) => {
+                      if (element) filterDeleteRefs.current.set(filter.id, element);
+                      else filterDeleteRefs.current.delete(filter.id);
+                    }}
                     type="button"
-                    onClick={() => handleDeleteFilter(filter.id)}
+                    onClick={() => void handleDeleteFilter(filter.id)}
                     aria-label={`Delete filter "${filter.name}"`}
                     disabled={filterWritePending}
                     className="mr-2 flex h-7 w-7 flex-shrink-0 items-center justify-center rounded text-on-surface-muted opacity-0 transition-opacity hover:text-error group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:opacity-40"
@@ -342,6 +454,7 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
                 </div>
               ) : (
                 <button
+                  ref={addFilterButtonRef}
                   onClick={() => setShowAddFilter(true)}
                   className="flex items-center gap-2 mt-1 px-3 py-1.5 text-sm text-on-surface-muted hover:text-accent-foreground-hover transition-colors"
                 >

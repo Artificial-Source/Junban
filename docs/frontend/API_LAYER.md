@@ -117,7 +117,9 @@ vite-api-routes/     -- Inline /api route handlers used when VITE_USE_BACKEND is
 
 `src/ui/quick-capture-protocol.ts` is the pure renderer-to-renderer contract for desktop Quick Capture. Canonical Tauri event names carry the protocol version (`junban://quick-capture/v1/request` and `/ack`), while both request and acknowledgement validators reject extra fields, malformed values, overlong IDs/strings/arrays, and invalid dates. The request contains only `{ requestId, task }`. Acknowledgements correlate that exact ID and distinguish durable success, a known applied commit whose persistence is still pending, and failed/unknown outcomes with bounded safe message and retry metadata.
 
-The capture webview listens for its targeted acknowledgement before `emitTo("main", ...)`. The main receiver validates before mutation, forwards `requestId` as the existing task API/direct-service `idempotencyKey`, awaits `TaskMutationOutcome`, and only then targets the acknowledgement back to `quick-capture`. Consequently concurrent duplicates join and completed duplicates replay through the existing Hono/Vite/direct mutation gateway; reusing the ID with changed task input returns `CONFLICT` before domain work. Known applied-persistence-pending results are never resubmitted by the capture window. Timeouts and unavailable listener/emit/window APIs retain the same draft and identity for safe replay instead of manufacturing optimistic success. IPC errors and acknowledgements contain no task text, persistence paths, fingerprints, or raw internal error messages.
+The capture webview listens for its targeted acknowledgement before `emitTo("main", ...)`. The main receiver validates before mutation, forwards `requestId` as the existing task API/direct-service `idempotencyKey`, awaits `TaskMutationOutcome`, and only then targets the acknowledgement back to `quick-capture`. Consequently concurrent duplicates join and completed duplicates replay through the existing Hono/Vite/direct mutation gateway; reusing the ID with changed task input returns `CONFLICT` before domain work. For a known applied-persistence-pending result, **Check save** emits the exact retained request payload and identity through the receiver; repeated activation coalesces while in flight, and a recovered gateway can return its retained durable result without a second domain create. This is a persistence/replay check, never a new create identity.
+
+Timeouts and unavailable listener/emit/window APIs retain the same draft and identity only where the returned contract permits safe replay. Editing a failed draft explicitly begins a new logical capture with a new identity, while fenced listeners prevent a late acknowledgement from clearing it. A pending task remains visibly marked as already applied and can be explicitly closed (including with Escape); blur never submits or silently resolves it, and the main application's **Retry save** durability recovery remains the fallback. If a repeated identity is terminally expired or unverifiable, Quick Capture keeps the known-applied semantics, disables create, and directs the user to main-app recovery rather than manufacturing a replacement key. IPC errors and acknowledgements contain no task text, persistence paths, fingerprints, or raw internal error messages.
 
 ---
 
@@ -125,14 +127,14 @@ The capture webview listens for its targeted acknowledgement before `emitTo("mai
 
 `src/api/reminders.ts` and `vite-api-routes/reminders.ts` expose the same authenticated typed application operations; packaged direct callers use `ApplicationOperations.reminders` without a transport-specific implementation.
 
-| Endpoint | Body | Result |
-| -------- | ---- | ------ |
-| `POST /api/reminders/owner/acquire` | `{ ownerId }` | `{ acquired, lease }` |
-| `POST /api/reminders/owner/renew` | `{ ownerId }` | `{ acquired, lease }` |
-| `POST /api/reminders/owner/release` | `{ ownerId }` | `{ released }` |
-| `POST /api/reminders/claim` | `{ ownerId, limit? }` | bounded newly claimed plus still-active same-owner occurrence array |
-| `POST /api/reminders/:id/delivered` | `{ ownerId, channel }` | delivered audit row |
-| `POST /api/reminders/:id/failed` | `{ ownerId, error }` | released pending/cancelled row with bounded retry |
+| Endpoint                            | Body                   | Result                                                              |
+| ----------------------------------- | ---------------------- | ------------------------------------------------------------------- |
+| `POST /api/reminders/owner/acquire` | `{ ownerId }`          | `{ acquired, lease }`                                               |
+| `POST /api/reminders/owner/renew`   | `{ ownerId }`          | `{ acquired, lease }`                                               |
+| `POST /api/reminders/owner/release` | `{ ownerId }`          | `{ released }`                                                      |
+| `POST /api/reminders/claim`         | `{ ownerId, limit? }`  | bounded newly claimed plus still-active same-owner occurrence array |
+| `POST /api/reminders/:id/delivered` | `{ ownerId, channel }` | delivered audit row                                                 |
+| `POST /api/reminders/:id/failed`    | `{ ownerId, error }`   | released pending/cancelled row with bounded retry                   |
 
 Owner IDs are trimmed printable strings capped at 128 characters, channels at 64, failure request text at 10,000 before sanitization/persistence at 1,000, and claim limits at 100. Occurrence IDs are decoded exactly once; IDs containing an encoded task slash therefore remain canonical when the whole ID is URL-encoded. Mutations accept `Idempotency-Key`, preserve canonical error envelopes across Hono/Vite/direct paths, and rely on idempotent storage state transitions for retries. All HTTP routes retain normal API token/Host/CORS/body-limit middleware.
 

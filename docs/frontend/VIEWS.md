@@ -199,9 +199,10 @@ Purpose:
 
 Behavior:
 
-- One generated request ID belongs to one logical draft and is retained across only safe retries. The sender registers its targeted acknowledgement listener before emitting the versioned targeted request to `main`.
-- Enter/concurrent submission is suppressed while unresolved. Blur and Escape cannot hide an unresolved or error state, and missing window/event APIs leave the controlled draft intact.
-- Only `durably-acknowledged` clears and hides. A known applied-but-persistence-pending acknowledgement keeps the draft as a disabled visible reference, explains that recovery continues in the main app, and offers no domain resubmit. Failed, timeout, listener, and emit outcomes expose bounded safe text in `role="alert"`; Retry appears only when the same idempotent submission is safe to check again.
+- One generated request ID belongs to one logical draft and is retained across only contract-safe retries. The sender registers its targeted acknowledgement listener before emitting the versioned targeted request to `main`.
+- Enter/concurrent submission is suppressed while unresolved. Blur never resubmits or hides an unresolved/error state, and missing window/event APIs leave the controlled draft intact. Escape cannot hide a failed or commit-unknown draft; after the alert clearly says the task is already applied and persistence is pending, Escape has the same safe behavior as the explicit **Close** action.
+- Only `durably-acknowledged` clears and hides automatically. A known applied-but-persistence-pending acknowledgement keeps the draft as a disabled visible reference and moves focus to **Check save**. That action sends the exact original request ID and identical task payload through the receiver, coalesces repeated clicks, and can transition a durable replay to the cleared/hidden state without another create. **Close** clears only the capture-window reference and leaves the applied task to the main application's **Retry save** durability recovery.
+- Failed, timeout, listener, and emit outcomes expose bounded safe text in `role="alert"`; Retry appears only when the same identity is contractually safe to replay. Editing such a failed draft explicitly begins a new logical capture and identity. A terminal expired/unverifiable replay after an applied acknowledgement remains disabled, warns not to submit again, and offers only main-app recovery/Close rather than falling back to a new key.
 - Attempt listeners and timers are fenced on cleanup. Mismatched, malformed, stale, and late acknowledgements cannot clear a newer draft.
 
 ## AI And Plugin Views

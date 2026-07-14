@@ -21,6 +21,7 @@ interface LogicalSubmission {
 
 interface ActiveAttempt {
   requestId: string;
+  knownApplied: boolean;
   cancelled: boolean;
   timeout: ReturnType<typeof globalThis.setTimeout> | null;
   unlisten: (() => void) | null;
@@ -30,7 +31,13 @@ type CaptureStatus =
   | { kind: "idle" }
   | { kind: "submitting"; requestId: string }
   | { kind: "error"; requestId: string; message: string; retrySafe: boolean }
-  | { kind: "committed-persistence-pending"; requestId: string; message: string };
+  | {
+      kind: "committed-persistence-pending";
+      requestId: string;
+      message: string;
+      checking: boolean;
+    }
+  | { kind: "applied-persistence-unverifiable"; requestId: string; message: string };
 
 const TIMEOUT_MESSAGE =
   "Junban did not confirm the task in time. Your draft is unchanged; retry to safely check the same submission.";
@@ -40,6 +47,10 @@ const EMIT_MESSAGE =
   "Quick Capture could not confirm delivery to the main app. Your draft is unchanged and is safe to retry.";
 const UNAVAILABLE_MESSAGE =
   "Quick Capture cannot reach the main app right now. Your draft is unchanged and is safe to retry.";
+const PENDING_CHECK_UNAVAILABLE_MESSAGE =
+  "The task is already added, but Junban could not check whether saving finished. Check save again with this same submission, or close and use Retry save in the main app. Do not submit it again.";
+const APPLIED_UNVERIFIABLE_MESSAGE =
+  "This task was already applied, but Junban can no longer verify this capture's save identity. Do not submit it again. Close Quick Capture and use Retry save or durability recovery in the main app.";
 
 function safelyUnlisten(unlisten: () => void): void {
   try {
@@ -47,6 +58,18 @@ function safelyUnlisten(unlisten: () => void): void {
   } catch {
     // Some event adapters can fail synchronously during teardown.
   }
+}
+
+function isKnownAppliedStatus(
+  status: CaptureStatus,
+): status is Extract<
+  CaptureStatus,
+  { kind: "committed-persistence-pending" | "applied-persistence-unverifiable" }
+> {
+  return (
+    status.kind === "committed-persistence-pending" ||
+    status.kind === "applied-persistence-unverifiable"
+  );
 }
 
 /** Minimal, acknowledgement-driven sender rendered in the Tauri quick-capture webview. */
@@ -59,10 +82,16 @@ export function QuickCapture() {
   const statusRef = useRef<CaptureStatus>({ kind: "idle" });
   const logicalSubmissionRef = useRef<LogicalSubmission | null>(null);
   const activeAttemptRef = useRef<ActiveAttempt | null>(null);
+  const checkSaveRef = useRef<HTMLButtonElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
 
   const updateStatus = useCallback((next: CaptureStatus) => {
     statusRef.current = next;
     if (mountedRef.current) setStatus(next);
+  }, []);
+
+  const focusDraftInput = useCallback(() => {
+    if (mountedRef.current) setFocusTrigger((current) => current + 1);
   }, []);
 
   const finishAttempt = useCallback((attempt: ActiveAttempt) => {
@@ -92,29 +121,56 @@ export function QuickCapture() {
     (attempt: ActiveAttempt, message: string) => {
       if (activeAttemptRef.current !== attempt || attempt.cancelled) return;
       finishAttempt(attempt);
+      if (attempt.knownApplied) {
+        updateStatus({
+          kind: "committed-persistence-pending",
+          requestId: attempt.requestId,
+          message: PENDING_CHECK_UNAVAILABLE_MESSAGE,
+          checking: false,
+        });
+        return;
+      }
       updateStatus({ kind: "error", requestId: attempt.requestId, message, retrySafe: true });
+      focusDraftInput();
     },
-    [finishAttempt, updateStatus],
+    [finishAttempt, focusDraftInput, updateStatus],
   );
 
   const sendLogicalSubmission = useCallback(
-    (logical: LogicalSubmission) => {
-      if (
-        activeAttemptRef.current ||
-        statusRef.current.kind === "submitting" ||
-        statusRef.current.kind === "committed-persistence-pending"
+    (logical: LogicalSubmission, knownApplied = false) => {
+      if (activeAttemptRef.current) return;
+
+      const currentStatus = statusRef.current;
+      if (knownApplied) {
+        if (
+          currentStatus.kind !== "committed-persistence-pending" ||
+          currentStatus.requestId !== logical.request.requestId ||
+          currentStatus.checking
+        ) {
+          return;
+        }
+        updateStatus({ ...currentStatus, checking: true });
+      } else if (
+        currentStatus.kind !== "idle" &&
+        !(
+          currentStatus.kind === "error" &&
+          currentStatus.requestId === logical.request.requestId &&
+          currentStatus.retrySafe
+        )
       ) {
         return;
+      } else {
+        updateStatus({ kind: "submitting", requestId: logical.request.requestId });
       }
 
       const attempt: ActiveAttempt = {
         requestId: logical.request.requestId,
+        knownApplied,
         cancelled: false,
         timeout: null,
         unlisten: null,
       };
       activeAttemptRef.current = attempt;
-      updateStatus({ kind: "submitting", requestId: attempt.requestId });
       attempt.timeout = globalThis.setTimeout(
         () => failAttempt(attempt, TIMEOUT_MESSAGE),
         QUICK_CAPTURE_ACK_TIMEOUT_MS,
@@ -159,7 +215,26 @@ export function QuickCapture() {
                   kind: "committed-persistence-pending",
                   requestId: ack.requestId,
                   message: ack.message,
+                  checking: false,
                 });
+                return;
+              }
+
+              if (attempt.knownApplied) {
+                updateStatus(
+                  ack.retryable
+                    ? {
+                        kind: "committed-persistence-pending",
+                        requestId: ack.requestId,
+                        message: PENDING_CHECK_UNAVAILABLE_MESSAGE,
+                        checking: false,
+                      }
+                    : {
+                        kind: "applied-persistence-unverifiable",
+                        requestId: ack.requestId,
+                        message: APPLIED_UNVERIFIABLE_MESSAGE,
+                      },
+                );
                 return;
               }
 
@@ -169,6 +244,7 @@ export function QuickCapture() {
                 message: ack.message,
                 retrySafe: ack.retryable,
               });
+              focusDraftInput();
             },
             { target: { kind: "WebviewWindow", label: QUICK_CAPTURE_WINDOW_LABEL } },
           );
@@ -194,8 +270,19 @@ export function QuickCapture() {
         }
       })();
     },
-    [failAttempt, finishAttempt, hideWindow, updateStatus],
+    [failAttempt, finishAttempt, focusDraftInput, hideWindow, updateStatus],
   );
+
+  const dismissKnownApplied = useCallback(() => {
+    if (!isKnownAppliedStatus(statusRef.current)) return;
+    const activeAttempt = activeAttemptRef.current;
+    if (activeAttempt) finishAttempt(activeAttempt);
+    logicalSubmissionRef.current = null;
+    draftRef.current = "";
+    setDraft("");
+    updateStatus({ kind: "idle" });
+    void hideWindow();
+  }, [finishAttempt, hideWindow, updateStatus]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -207,6 +294,14 @@ export function QuickCapture() {
   }, [finishAttempt]);
 
   useEffect(() => {
+    if (status.kind === "committed-persistence-pending") {
+      (status.checking ? closeRef.current : checkSaveRef.current)?.focus({ preventScroll: true });
+    } else if (status.kind === "applied-persistence-unverifiable") {
+      closeRef.current?.focus({ preventScroll: true });
+    }
+  }, [status]);
+
+  useEffect(() => {
     const handleFocus = () => setFocusTrigger((current) => current + 1);
     window.addEventListener("focus", handleFocus);
     return () => window.removeEventListener("focus", handleFocus);
@@ -214,11 +309,16 @@ export function QuickCapture() {
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && statusRef.current.kind === "idle") void hideWindow();
+      if (event.key !== "Escape") return;
+      if (statusRef.current.kind === "idle") {
+        void hideWindow();
+      } else if (isKnownAppliedStatus(statusRef.current)) {
+        dismissKnownApplied();
+      }
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [hideWindow]);
+  }, [dismissKnownApplied, hideWindow]);
 
   useEffect(() => {
     const handleBlur = () => {
@@ -285,10 +385,30 @@ export function QuickCapture() {
     sendLogicalSubmission(logical);
   }, [sendLogicalSubmission]);
 
+  const handleCheckSave = useCallback(() => {
+    const currentStatus = statusRef.current;
+    const logical = logicalSubmissionRef.current;
+    if (
+      currentStatus.kind !== "committed-persistence-pending" ||
+      currentStatus.checking ||
+      !logical ||
+      logical.draft !== draftRef.current
+    ) {
+      return;
+    }
+    sendLogicalSubmission(logical, true);
+  }, [sendLogicalSubmission]);
+
   const unresolved =
-    status.kind === "submitting" || status.kind === "committed-persistence-pending";
+    status.kind === "submitting" ||
+    status.kind === "committed-persistence-pending" ||
+    status.kind === "applied-persistence-unverifiable";
   const feedback =
-    status.kind === "error" || status.kind === "committed-persistence-pending" ? status : null;
+    status.kind === "error" ||
+    status.kind === "committed-persistence-pending" ||
+    status.kind === "applied-persistence-unverifiable"
+      ? status
+      : null;
 
   return (
     <div
@@ -308,18 +428,46 @@ export function QuickCapture() {
         <div
           id="quick-capture-feedback"
           role="alert"
-          className="flex items-center justify-between gap-3 px-1 text-xs text-on-surface"
+          aria-busy={
+            feedback.kind === "committed-persistence-pending" && feedback.checking
+              ? true
+              : undefined
+          }
+          className="flex items-start justify-between gap-3 px-1 text-xs text-on-surface"
         >
           <span>{feedback.message}</span>
-          {feedback.kind === "error" && feedback.retrySafe ? (
-            <button
-              type="button"
-              onClick={handleRetry}
-              className="shrink-0 rounded-md border border-border px-3 py-1.5 font-medium focus:outline-none focus:ring-2 focus:ring-accent"
-            >
-              Retry
-            </button>
-          ) : null}
+          <span className="flex shrink-0 gap-2">
+            {feedback.kind === "error" && feedback.retrySafe ? (
+              <button
+                type="button"
+                onClick={handleRetry}
+                className="rounded-md border border-border px-3 py-1.5 font-medium focus:outline-none focus:ring-2 focus:ring-accent"
+              >
+                Retry
+              </button>
+            ) : null}
+            {feedback.kind === "committed-persistence-pending" ? (
+              <button
+                ref={checkSaveRef}
+                type="button"
+                onClick={handleCheckSave}
+                disabled={feedback.checking}
+                className="rounded-md border border-border px-3 py-1.5 font-medium focus:outline-none focus:ring-2 focus:ring-accent disabled:opacity-60"
+              >
+                {feedback.checking ? "Checking save…" : "Check save"}
+              </button>
+            ) : null}
+            {isKnownAppliedStatus(feedback) ? (
+              <button
+                ref={closeRef}
+                type="button"
+                onClick={dismissKnownApplied}
+                className="rounded-md border border-border px-3 py-1.5 font-medium focus:outline-none focus:ring-2 focus:ring-accent"
+              >
+                Close
+              </button>
+            ) : null}
+          </span>
         </div>
       ) : null}
     </div>

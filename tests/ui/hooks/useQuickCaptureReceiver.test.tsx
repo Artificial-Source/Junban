@@ -115,7 +115,7 @@ describe("useQuickCaptureReceiver", () => {
     });
   });
 
-  it("maps failures to safe retry metadata without exposing task or internal error content", async () => {
+  it("honors terminal unknown metadata without exposing task or internal error content", async () => {
     const createTask = vi.fn().mockResolvedValue({
       state: "failed",
       operation: "tasks.create",
@@ -136,14 +136,39 @@ describe("useQuickCaptureReceiver", () => {
       state: "failed",
       commitState: "unknown",
       message:
-        "Junban could not confirm whether the task was added. Retry to safely check the same submission.",
-      retryable: true,
+        "Junban can no longer safely verify this capture identity. Check the main app before beginning a different capture; do not submit this task again.",
+      retryable: false,
     });
     expect(JSON.stringify(ack)).not.toContain("Sensitive title");
     expect(JSON.stringify(ack)).not.toContain("private/storage");
   });
 
-  it("maps known applied persistence-pending outcomes to a no-resubmit ack", async () => {
+  it("offers same-key replay when an unknown outcome explicitly guarantees it is retryable", async () => {
+    const createTask = vi.fn().mockResolvedValue({
+      state: "failed",
+      operation: "tasks.create",
+      committed: undefined,
+      code: "NETWORK_ERROR",
+      message: "transport details",
+      retryable: true,
+    } satisfies TaskMutationOutcome<Task>);
+    renderHook(() => useQuickCaptureReceiver(createTask));
+    const listener = await waitForListener();
+
+    deliver(listener, request());
+
+    await waitFor(() => expect(mocks.emitTo).toHaveBeenCalledTimes(1));
+    expect(mocks.emitTo.mock.calls[0]![2]).toEqual({
+      requestId: "request_123",
+      state: "failed",
+      commitState: "unknown",
+      message:
+        "Junban could not confirm whether the task was added. Retry to safely check the same submission.",
+      retryable: true,
+    });
+  });
+
+  it("maps known applied persistence-pending outcomes to a replay-only check ack", async () => {
     const createTask = vi.fn().mockResolvedValue({
       state: "committed-persistence-pending",
       operation: "tasks.create",
@@ -163,7 +188,96 @@ describe("useQuickCaptureReceiver", () => {
       requestId: "request_123",
       state: "committed-persistence-pending",
       message:
-        "Task added, but saving is still finishing in the main app. Keep the main app open so Junban can recover it there. Do not submit it again.",
+        "Task added, but saving is still pending. Check save with this exact submission, or close and use Retry save in the main app. Do not submit it again.",
+      retryable: false,
+    });
+  });
+
+  it("returns a durable replay for the same pending request without another domain create", async () => {
+    const domainCreate = vi.fn(() => task);
+    const retained = new Map<string, Task>();
+    let persistencePending = true;
+    const createTask = vi.fn(
+      async (
+        _input: unknown,
+        mutation: { idempotencyKey?: string },
+      ): Promise<TaskMutationOutcome<Task>> => {
+        const key = mutation.idempotencyKey!;
+        let created = retained.get(key);
+        if (!created) {
+          created = domainCreate();
+          retained.set(key, created);
+        }
+        if (persistencePending) {
+          persistencePending = false;
+          return {
+            state: "committed-persistence-pending",
+            operation: "tasks.create",
+            committed: true,
+            durablyAcknowledged: false,
+            code: "POST_COMMIT_DURABILITY_FAILED",
+            message: "disk details",
+            retryable: true,
+          };
+        }
+        return { ...durable, value: created };
+      },
+    );
+    renderHook(() => useQuickCaptureReceiver(createTask));
+    const listener = await waitForListener();
+    const payload = request();
+
+    deliver(listener, payload);
+    await waitFor(() => expect(mocks.emitTo).toHaveBeenCalledTimes(1));
+    deliver(listener, payload);
+    await waitFor(() => expect(mocks.emitTo).toHaveBeenCalledTimes(2));
+
+    expect(createTask).toHaveBeenCalledTimes(2);
+    expect(createTask.mock.calls[0]).toEqual(createTask.mock.calls[1]);
+    expect(domainCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.emitTo.mock.calls[1]![2]).toEqual({
+      requestId: payload.requestId,
+      state: "durably-acknowledged",
+    });
+  });
+
+  it("honors a terminal unknown outcome instead of claiming same-key replay is safe", async () => {
+    const createTask = vi.fn().mockResolvedValue({
+      state: "failed",
+      operation: "tasks.create",
+      committed: undefined,
+      code: "IDEMPOTENCY_KEY_UNVERIFIABLE",
+      message: "internal retention details",
+      retryable: false,
+    } satisfies TaskMutationOutcome<Task>);
+    renderHook(() => useQuickCaptureReceiver(createTask));
+    const listener = await waitForListener();
+
+    deliver(listener, request());
+
+    await waitFor(() => expect(mocks.emitTo).toHaveBeenCalledTimes(1));
+    expect(mocks.emitTo.mock.calls[0]![2]).toEqual({
+      requestId: "request_123",
+      state: "failed",
+      commitState: "unknown",
+      message:
+        "Junban can no longer safely verify this capture identity. Check the main app before beginning a different capture; do not submit this task again.",
+      retryable: false,
+    });
+  });
+
+  it("treats an unexpected receiver failure as unverifiable rather than replay-safe", async () => {
+    const createTask = vi.fn().mockRejectedValue(new Error("unexpected adapter failure"));
+    renderHook(() => useQuickCaptureReceiver(createTask));
+    const listener = await waitForListener();
+
+    deliver(listener, request());
+
+    await waitFor(() => expect(mocks.emitTo).toHaveBeenCalledTimes(1));
+    expect(mocks.emitTo.mock.calls[0]![2]).toMatchObject({
+      requestId: "request_123",
+      state: "failed",
+      commitState: "unknown",
       retryable: false,
     });
   });

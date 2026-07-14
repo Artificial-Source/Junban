@@ -1,5 +1,5 @@
 import path from "node:path";
-import { assertMarkdownCapacity } from "./capacity.js";
+import { assertMarkdownCapacity, isMarkdownCapacityExemptPath } from "./capacity.js";
 import type { MarkdownTransaction } from "./recovery.js";
 
 function capacityPathKey(transaction: MarkdownTransaction, filePath: string): string {
@@ -18,10 +18,12 @@ export function initializeMarkdownTransactionCapacity(
     ceiling,
     caseInsensitivePaths,
     recognizedPaths: new Set(
-      Array.from(recognizedPaths, (filePath) => {
-        const resolved = path.resolve(filePath);
-        return caseInsensitivePaths ? resolved.toLowerCase() : resolved;
-      }),
+      Array.from(recognizedPaths)
+        .filter((filePath) => !isMarkdownCapacityExemptPath(filePath))
+        .map((filePath) => {
+          const resolved = path.resolve(filePath);
+          return caseInsensitivePaths ? resolved.toLowerCase() : resolved;
+        }),
     ),
   };
 }
@@ -41,7 +43,7 @@ export function reserveMarkdownRecognizedPath(
   filePath: string,
 ): void {
   const capacity = transaction?.capacity;
-  if (!transaction || !capacity) return;
+  if (!transaction || !capacity || isMarkdownCapacityExemptPath(filePath)) return;
   const key = capacityPathKey(transaction, filePath);
   if (capacity.recognizedPaths.has(key)) return;
   assertMarkdownCapacity(capacity.recognizedPaths.size, capacity.ceiling, 1);
@@ -70,6 +72,16 @@ export function reserveMarkdownRecognizedPathReplacement(
 ): void {
   const capacity = transaction?.capacity;
   if (!transaction || !capacity) return;
+  if (isMarkdownCapacityExemptPath(destinationPath)) {
+    if (!isMarkdownCapacityExemptPath(sourcePath)) {
+      capacity.recognizedPaths.delete(capacityPathKey(transaction, sourcePath));
+    }
+    return;
+  }
+  if (isMarkdownCapacityExemptPath(sourcePath)) {
+    reserveMarkdownRecognizedPath(transaction, destinationPath);
+    return;
+  }
   const sourceKey = capacityPathKey(transaction, sourcePath);
   const destinationKey = capacityPathKey(transaction, destinationPath);
   if (sourceKey === destinationKey || capacity.recognizedPaths.has(destinationKey)) return;

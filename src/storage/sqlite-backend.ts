@@ -2,6 +2,7 @@ import { and, desc, eq, gt, inArray, lte, ne, sql } from "drizzle-orm";
 import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core";
 import * as schema from "../db/schema.js";
 import { StorageError } from "../core/errors.js";
+import { collectTaskHierarchyClosure } from "../utils/task-hierarchy.js";
 import { createQueries } from "../db/queries.js";
 import type {
   IStorage,
@@ -188,6 +189,9 @@ type SQLiteBackendOptions = {
 
 type ReminderDatabase = BaseSQLiteDatabase<"sync", unknown, typeof schema>;
 
+/** Keep self-referential FK cascades below SQLite's default trigger-depth limit. */
+const SQLITE_HIERARCHY_DELETE_BATCH_SIZE = 500;
+
 function cloneOccurrence(row: ReminderOccurrenceRow): ReminderOccurrenceRow {
   return { ...row };
 }
@@ -265,11 +269,44 @@ export class SQLiteBackend implements IStorage {
   }
 
   deleteTask(id: string): MutationResult {
-    return this.q.deleteTask(id);
+    return this.deleteManyTasks([id]);
   }
 
   deleteManyTasks(ids: string[]): MutationResult {
-    return this.q.deleteManyTasks(ids);
+    if (ids.length === 0) return { changes: 0 };
+    const deleteBatches = (): MutationResult => {
+      const closure = collectTaskHierarchyClosure(this.q.listTasks(), ids);
+      const idsByDepth = new Map<number, string[]>();
+      let maximumDepth = 0;
+      for (const row of closure.rows) {
+        const depth = closure.depthById.get(row.id) ?? 0;
+        maximumDepth = Math.max(maximumDepth, depth);
+        const atDepth = idsByDepth.get(depth);
+        if (atDepth) atDepth.push(row.id);
+        else idsByDepth.set(depth, [row.id]);
+      }
+
+      let changes = 0;
+      // Deleting one depth at a time means no batch contains an ancestor and
+      // descendant, so self-referential FK cascades cannot recurse through a
+      // 15k chain. Chunking also bounds SQLite host parameters on every build.
+      for (let depth = maximumDepth; depth >= 0; depth -= 1) {
+        const atDepth = idsByDepth.get(depth) ?? [];
+        for (
+          let offset = 0;
+          offset < atDepth.length;
+          offset += SQLITE_HIERARCHY_DELETE_BATCH_SIZE
+        ) {
+          changes += this.mutationChanges(
+            this.q.deleteManyTasks(
+              atDepth.slice(offset, offset + SQLITE_HIERARCHY_DELETE_BATCH_SIZE),
+            ),
+          );
+        }
+      }
+      return { changes };
+    };
+    return this.activeTransactionDb ? deleteBatches() : this.runInTransaction(deleteBatches);
   }
 
   updateManyTasks(ids: string[], data: Partial<TaskRow>): MutationResult {

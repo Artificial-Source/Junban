@@ -62,6 +62,7 @@ import {
 } from "./markdown/recovery.js";
 import {
   assertMarkdownCapacity,
+  countCapacityRecognizedFiles,
   MARKDOWN_RECOGNIZED_FILE_CEILING,
   markdownCapacityInfo,
   type MarkdownVaultCapacityInfo,
@@ -90,6 +91,10 @@ import {
   validateLoadedIntegrity,
   finalizeMarkdownGenerationCache,
   migrateLegacyMetadataPaths,
+  persistTaskMeta,
+  persistTags,
+  persistTaskRelations,
+  persistReminders,
 } from "./markdown/persistence.js";
 
 const logger = createLogger("storage-md");
@@ -155,10 +160,17 @@ function createMarkdownIndexes(
     templateIndex: new Map(),
     sectionIndex: new Map(),
     taskCommentIndex: new Map(),
+    taskCommentIdentityIndex: new Map(),
     taskActivityIndex: new Map(),
+    taskActivityIdentityIndex: new Map(),
     taskMetaPaths: new Map(),
     dailyStatIndex: new Map(),
     taskRelationList: [],
+    pendingTaskFileRewrites: new Set(),
+    pendingTaskMetaPersistence: new Set(),
+    pendingTagsPersistence: false,
+    pendingTaskRelationsPersistence: false,
+    pendingRemindersPersistence: false,
     aiMemoryIndex: new Map(),
     reminderOccurrenceIndex: new Map(),
     reminderDeliveryLease: null,
@@ -184,6 +196,29 @@ function migrateLegacyMarkdownPaths(idx: MarkdownIndexes): void {
     }
   }
   migrateLegacyMetadataPaths(idx);
+}
+
+function flushMarkdownPendingPersistence(idx: MarkdownIndexes): void {
+  for (const taskId of [...idx.pendingTaskFileRewrites]) {
+    taskOps.rewriteTaskFile(idx, taskId);
+    idx.pendingTaskFileRewrites.delete(taskId);
+  }
+  for (const taskId of [...idx.pendingTaskMetaPersistence]) {
+    persistTaskMeta(idx, taskId);
+    idx.pendingTaskMetaPersistence.delete(taskId);
+  }
+  if (idx.pendingTagsPersistence) {
+    persistTags(idx);
+    idx.pendingTagsPersistence = false;
+  }
+  if (idx.pendingTaskRelationsPersistence) {
+    persistTaskRelations(idx);
+    idx.pendingTaskRelationsPersistence = false;
+  }
+  if (idx.pendingRemindersPersistence) {
+    persistReminders(idx);
+    idx.pendingRemindersPersistence = false;
+  }
 }
 
 function loadMarkdownIndexes(
@@ -403,7 +438,7 @@ export class MarkdownBackend implements IStorage {
   preflightRecognizedFileCapacity(additionalFiles: number): void {
     const recognizedFiles =
       markdownTransactionRecognizedFiles(this.idx.transaction) ??
-      this.idx.generationCache.files.size;
+      countCapacityRecognizedFiles(this.idx);
     assertMarkdownCapacity(recognizedFiles, this.recognizedFileCeiling, additionalFiles);
   }
 
@@ -985,6 +1020,7 @@ export class MarkdownBackend implements IStorage {
       let result: T;
       try {
         result = operation();
+        flushMarkdownPendingPersistence(this._idx);
       } finally {
         this.writeDepth -= 1;
       }

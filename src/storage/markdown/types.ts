@@ -119,10 +119,18 @@ export interface MarkdownIndexes {
   templateIndex: Map<string, TemplateRow>;
   sectionIndex: Map<string, SectionRow>;
   taskCommentIndex: Map<string, TaskCommentRow[]>; // taskId -> comments
+  taskCommentIdentityIndex: Map<string, TaskCommentRow>; // commentId -> row
   taskActivityIndex: Map<string, TaskActivityRow[]>; // taskId -> activities
+  taskActivityIdentityIndex: Map<string, TaskActivityRow>; // activityId -> row
   taskMetaPaths: Map<string, string>; // taskId -> recognized owned file path
   dailyStatIndex: Map<string, DailyStatRow>; // date -> stat
   taskRelationList: TaskRelationRow[];
+  /** Transaction-local write coalescing for task frontmatter and sidecars. */
+  pendingTaskFileRewrites: Set<string>;
+  pendingTaskMetaPersistence: Set<string>;
+  pendingTagsPersistence: boolean;
+  pendingTaskRelationsPersistence: boolean;
+  pendingRemindersPersistence: boolean;
   aiMemoryIndex: Map<string, AiMemoryRow>;
   reminderOccurrenceIndex: Map<string, ReminderOccurrenceRow>;
   reminderDeliveryLease: ReminderDeliveryLeaseRow | null;

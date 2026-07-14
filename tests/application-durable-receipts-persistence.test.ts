@@ -4,6 +4,8 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { executeWithDurableReceipt } from "../src/application/durable-receipts.js";
 import { ApplicationOperationError } from "../src/application/operations.js";
+import { TaskService } from "../src/core/tasks.js";
+import { TagService } from "../src/core/tags.js";
 import { MarkdownBackend } from "../src/storage/markdown-backend.js";
 import { OPERATION_RECEIPT_MAX_RESULT_BYTES } from "../src/storage/operation-receipt-retention.js";
 import { generateOperationIdentity } from "../src/utils/ids.js";
@@ -22,6 +24,42 @@ afterEach(() => {
 });
 
 describe("persisted durable receipt authority", () => {
+  it("dispatches and replays a true task deletion at the user-file ceiling", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "junban-durable-capacity-delete-"));
+    roots.push(root);
+    const identity = generateOperationIdentity();
+    const seed = createBackend(root);
+    const seedTasks = new TaskService(seed, new TagService(seed));
+    const task = await seedTasks.create({ title: "Delete at capacity" });
+    const first = new MarkdownBackend(root, true, { recognizedFileCeilingForTests: 1 });
+    first.initialize();
+    const tasks = new TaskService(first, new TagService(first));
+    expect(first.getCapacityInfo().recognizedFiles).toBe(1);
+    expect(fs.existsSync(path.join(root, "_operation_receipts.json"))).toBe(false);
+
+    const result = await executeWithDurableReceipt(
+      first,
+      "tasks.delete",
+      identity,
+      fingerprint,
+      () => tasks.delete(task.id),
+    );
+
+    expect(result.tasks.map((deleted) => deleted.id)).toEqual([task.id]);
+    expect(first.getTask(task.id)).toEqual([]);
+    expect(first.getCapacityInfo().recognizedFiles).toBe(0);
+    expect(fs.existsSync(path.join(root, "_operation_receipts.json"))).toBe(true);
+
+    const recreated = new MarkdownBackend(root, true, { recognizedFileCeilingForTests: 1 });
+    recreated.initialize();
+    const replayDispatch = vi.fn();
+    await expect(
+      executeWithDurableReceipt(recreated, "tasks.delete", identity, fingerprint, replayDispatch),
+    ).resolves.toEqual(result);
+    expect(replayDispatch).not.toHaveBeenCalled();
+    expect(recreated.getCapacityInfo().recognizedFiles).toBe(0);
+  }, 15_000);
+
   it("replays completed receipts after backend recreation without process-local authority", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "junban-durable-replay-"));
     roots.push(root);

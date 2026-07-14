@@ -17,6 +17,7 @@ import {
   StorageError,
 } from "../../src/core/errors.js";
 import { canonicalizeMarkdownVaultPath } from "../../src/storage/markdown/vault-path.js";
+import { reminderOccurrenceId } from "../../src/storage/interface.js";
 import type { TaskRow, ProjectRow, TagRow, TemplateRow } from "../../src/storage/interface.js";
 
 const now = "2025-01-01T00:00:00.000Z";
@@ -1527,6 +1528,95 @@ describe("MarkdownBackend", () => {
   });
 
   describe("durable private metadata replacement", () => {
+    it("coalesces task and sidecar persistence within a composite transaction", () => {
+      backend.runInTransaction(() => {
+        backend.insertTask(makeTask());
+        for (let index = 0; index < 20; index += 1) {
+          backend.insertTag({
+            id: `batched-tag-${index}`,
+            name: `Batched tag ${index}`,
+            color: null,
+          });
+          backend.insertTask(
+            makeTask({
+              id: `batched-related-${index}`,
+              title: `Related ${index}`,
+              remindAt: now,
+              sortOrder: index + 1,
+            }),
+          );
+        }
+      });
+      backend.reconcileReminderOccurrences(now);
+      const occurrences = Array.from({ length: 20 }, (_, index) => {
+        const id = reminderOccurrenceId(`batched-related-${index}`, now);
+        const occurrence = backend.getReminderOccurrence(id);
+        if (!occurrence) throw new Error(`Missing reminder occurrence ${id}`);
+        return occurrence;
+      });
+      const taskPath = path.resolve(tmpDir, "inbox", taskFilename("Buy groceries", "task-abc123"));
+      const metaPath = path.resolve(tmpDir, "_task_meta", metadataFilename("task-abc123"));
+      const tagPath = path.resolve(tmpDir, "_tags.yaml");
+      const relationPath = path.resolve(tmpDir, "_task_relations.yaml");
+      const reminderPath = path.resolve(tmpDir, "_reminders.yaml");
+      const rename = vi.spyOn(fs, "renameSync");
+
+      backend.runInTransaction(() => {
+        for (let index = 0; index < 20; index += 1) {
+          backend.insertTag({
+            id: `transaction-tag-${index}`,
+            name: `Transaction tag ${index}`,
+            color: null,
+          });
+          backend.insertTaskTag("task-abc123", `batched-tag-${index}`);
+          backend.insertTaskComment({
+            id: `batched-comment-${index}`,
+            taskId: "task-abc123",
+            content: `Comment ${index}`,
+            createdAt: now,
+            updatedAt: now,
+          });
+          backend.insertTaskActivity({
+            id: `batched-activity-${index}`,
+            taskId: "task-abc123",
+            action: "updated",
+            field: null,
+            oldValue: null,
+            newValue: null,
+            createdAt: now,
+          });
+          backend.insertTaskRelation({
+            taskId: "task-abc123",
+            relatedTaskId: `batched-related-${index}`,
+            type: "blocks",
+          });
+          const occurrence = occurrences[index];
+          backend.deleteReminderOccurrence(occurrence.id);
+          backend.insertReminderOccurrence({
+            ...occurrence,
+            lastError: `Batched reminder ${index}`,
+          });
+        }
+      });
+
+      for (const destinationPath of [taskPath, metaPath, tagPath, relationPath, reminderPath]) {
+        const publications = rename.mock.calls.filter(
+          ([, destination]) => path.resolve(String(destination)) === destinationPath,
+        );
+        expect(publications, destinationPath).toHaveLength(1);
+      }
+      const reloaded = new MarkdownBackend(tmpDir);
+      reloaded.initialize();
+      expect(reloaded.listTags()).toHaveLength(40);
+      expect(reloaded.getTaskTags("task-abc123")).toHaveLength(20);
+      expect(reloaded.listTaskComments("task-abc123")).toHaveLength(20);
+      expect(reloaded.listTaskActivity("task-abc123")).toHaveLength(20);
+      expect(reloaded.getTaskRelations("task-abc123")).toHaveLength(20);
+      expect(reloaded.getReminderOccurrence(occurrences[0].id)?.lastError).toBe(
+        "Batched reminder 0",
+      );
+    });
+
     it("keeps settings bytes unchanged on an injected ENOSPC write", () => {
       backend.setAppSetting("theme", "dark");
       const filePath = path.join(tmpDir, "_settings.yaml");

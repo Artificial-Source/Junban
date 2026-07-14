@@ -595,6 +595,116 @@ describe.each(backends)("%s composite write guarantees", (kind) => {
     expect(await taskService.get(occurrence.id)).toBeNull();
   });
 
+  it("conflicts when an absent generated occurrence identity has a replacement owner", async () => {
+    const { storage, taskService } = createHarness(kind);
+    const source = await taskService.create({
+      title: "Recurring source with replacement",
+      recurrence: "daily",
+      dueDate: "2026-07-14T09:00:00.000Z",
+      tags: ["replacement-tag"],
+    });
+    const receipt = await taskService.complete(source.id);
+    const occurrence = receipt.completionDelta.createdOccurrences[0];
+    const replacementId = `replacement-${occurrence.id}`;
+    storage.deleteTask(occurrence.id);
+    storage.insertTask({
+      ...occurrence.snapshot.task,
+      id: replacementId,
+      title: "Replacement recurrence owner",
+      remindAt: "2026-07-15T08:00:00.000Z",
+      createdAt: "2026-07-14T10:00:00.000Z",
+      updatedAt: "2026-07-14T10:00:00.000Z",
+    });
+    storage.insertTask({
+      ...occurrence.snapshot.task,
+      id: `peer-${replacementId}`,
+      title: "Replacement relation peer",
+      recurrenceSourceId: null,
+      createdAt: "2026-07-14T10:00:00.000Z",
+      updatedAt: "2026-07-14T10:00:00.000Z",
+    });
+    const tag = occurrence.snapshot.tags[0];
+    storage.insertTaskTag(replacementId, tag.id);
+    storage.insertTaskComment({
+      id: `comment-${replacementId}`,
+      taskId: replacementId,
+      content: "Replacement comment",
+      createdAt: "2026-07-14T10:00:00.000Z",
+      updatedAt: "2026-07-14T10:00:00.000Z",
+    });
+    storage.insertTaskActivity({
+      id: `activity-${replacementId}`,
+      taskId: replacementId,
+      action: "created",
+      field: null,
+      oldValue: null,
+      newValue: null,
+      createdAt: "2026-07-14T10:00:00.000Z",
+    });
+    storage.insertTaskRelation({
+      taskId: replacementId,
+      relatedTaskId: `peer-${replacementId}`,
+      type: "blocks",
+    });
+    storage.reconcileReminderOccurrences("2026-07-14T10:00:00.000Z");
+    const reminder = storage
+      .getReminderDeliveryDiagnostics("2026-07-14T10:00:00.000Z")
+      .occurrences.find((candidate) => candidate.taskId === replacementId);
+    expect(reminder).toBeDefined();
+
+    for (let replay = 0; replay < 2; replay += 1) {
+      await expect(taskService.undoCompletion(receipt.completionDelta)).rejects.toMatchObject({
+        code: "CONFLICT",
+      });
+    }
+
+    expect(await taskService.get(source.id)).toMatchObject({ status: "completed" });
+    expect(storage.getTaskByRecurrenceSourceId(source.id)).toMatchObject([
+      { id: replacementId, title: "Replacement recurrence owner" },
+    ]);
+    expect(storage.getTaskTags(replacementId)[0]).toMatchObject({
+      task_tags: { taskId: replacementId, tagId: tag.id },
+    });
+    expect(storage.getTaskComment(`comment-${replacementId}`)?.content).toBe("Replacement comment");
+    expect(storage.getTaskActivity(`activity-${replacementId}`)?.taskId).toBe(replacementId);
+    expect(storage.getTaskRelations(replacementId)).toEqual([
+      { taskId: replacementId, relatedTaskId: `peer-${replacementId}`, type: "blocks" },
+    ]);
+    expect(storage.getReminderOccurrence(reminder!.id)).toEqual(reminder);
+  });
+
+  it.skipIf(kind !== "sqlite")(
+    "deletes and restores a hierarchy deeper than SQLite trigger recursion",
+    async () => {
+      const { storage, taskService } = createHarness(kind);
+      const root = await taskService.create({ title: "Deep SQLite root" });
+      const rootRow = storage.getTask(root.id)[0];
+      const count = 1_200;
+      storage.runInTransaction(() => {
+        for (let index = 1; index < count; index += 1) {
+          storage.insertTask({
+            ...rootRow,
+            id: `deep-sqlite-${index}`,
+            title: `Deep SQLite ${index}`,
+            parentId: index === 1 ? root.id : `deep-sqlite-${index - 1}`,
+            sortOrder: index,
+          });
+        }
+      });
+
+      const receipt = await taskService.delete(root.id);
+      expect(receipt.deleteDelta.taskRows).toHaveLength(count);
+      expect(storage.listTasks()).toEqual([]);
+
+      await taskService.undoDelete(receipt.deleteDelta);
+      expect(storage.listTasks()).toHaveLength(count);
+      expect(storage.getTask(`deep-sqlite-${count - 1}`)[0].parentId).toBe(
+        `deep-sqlite-${count - 2}`,
+      );
+    },
+    30_000,
+  );
+
   it("captures and atomically restores the complete delete-owned task tree", async () => {
     const { storage, taskService } = createHarness(kind);
     const root = await taskService.create({

@@ -111,19 +111,43 @@ pnpm measure:markdown-transactions
 
 The script creates 100/500/1,000/5,000/15,000-task vaults plus unrelated attachments and `.git` objects, the full 2,000-row retained terminal reminder history, and the dedicated owner-lease file. It initializes the recognized-file generation cache, measures targeted and full-list reads, performs three one-task updates, and performs three owner-lease renewals at 30-second intervals at each size. The 15,000-task stress case intentionally has two existing reminder files above the ordinary total recognized-file creator ceiling; both measured operations replace existing paths and remain supported. It exits nonzero if a renewal changes history bytes, journals more than four entries or more than lease-sized payload, either median task/renewal latency exceeds 1,000 ms, a warmed operation parses or hashes more than one changed file, targeted reads exceed 250 µs, full-list reads exceed 100 ms, task latency growth exceeds `2 × sqrt(task-count growth)`, or touched journal state grows with vault size.
 
-The ceiling is total recognized Junban files, so project, chat, task-metadata, plugin, and aggregate metadata files consume capacity alongside task files. It is intentionally below the observed 20,000-task locked mutation (~783 ms); 50,000 tasks measured ~1.95 seconds and failed the 1,000 ms budget. SQLite and the dedicated migration reader are uncapped. See [Storage](../backend/STORAGE.md#supported-markdown-vault-size-and-verified-sqlite-migration) for migration and recovery steps.
+The ceiling is total user-recognized Junban files, so project, chat, task-metadata, plugin, reminder, and other domain aggregates consume capacity alongside task files. The one bounded `_operation_receipts.json` authority path is reserved/exempt from that user ceiling so dispatch can authorize a cleanup deletion at capacity; it remains in physical refresh/checksum work and is independently byte/row/disk bounded. The user ceiling is intentionally below the observed 20,000-task locked mutation (~783 ms); 50,000 tasks measured ~1.95 seconds and failed the 1,000 ms budget. SQLite and the dedicated migration reader are uncapped. See [Storage](../backend/STORAGE.md#supported-markdown-vault-size-and-verified-sqlite-migration) for migration and recovery steps.
 
-Linux x64 / Node v22.22.2 evidence from 2026-07-13:
+Linux x64 / Node v22.22.2 evidence from 2026-07-14:
 
-|  Tasks | Recognized | Parsed / hashed | Target / list read | Refresh | Task median / max | 30s renewal median | Task / lease payload | History rewrites |
-| -----: | ---------: | --------------: | -----------------: | ------: | ----------------: | -----------------: | -------------------: | ---------------: |
-|    100 |        102 |           1 / 1 |   0.7 µs / 0.0 ms |  6.3 ms |    39.8 / 42.7 ms |            51.9 ms |          465 / 187 B |                0 |
-|    500 |        502 |           1 / 1 |   0.5 µs / 0.0 ms | 21.6 ms |    63.0 / 64.4 ms |            62.4 ms |          465 / 187 B |                0 |
-|  1,000 |      1,002 |           1 / 1 |   0.5 µs / 0.0 ms | 37.3 ms |    73.6 / 92.6 ms |            75.8 ms |          465 / 187 B |                0 |
-|  5,000 |      5,002 |           1 / 1 |   1.1 µs / 0.3 ms | 175.0 ms |  226.4 / 227.5 ms |           230.2 ms |          465 / 187 B |                0 |
-| 15,000 |     15,002 |           1 / 1 |   5.5 µs / 2.6 ms | 566.0 ms |  676.1 / 705.7 ms |           711.9 ms |          465 / 187 B |                0 |
+|  Tasks | Recognized | Parsed / hashed | Target / list read |  Refresh | Task median / max | 30s renewal median | Task / lease payload | History rewrites |
+| -----: | ---------: | --------------: | -----------------: | -------: | ----------------: | -----------------: | -------------------: | ---------------: |
+|    100 |        103 |           1 / 1 |    0.8 µs / 0.0 ms |   6.8 ms |    40.9 / 68.6 ms |            43.3 ms |          555 / 187 B |                0 |
+|    500 |        503 |           1 / 1 |    0.6 µs / 0.0 ms |  22.5 ms |    58.7 / 61.8 ms |            58.4 ms |          555 / 187 B |                0 |
+|  1,000 |      1,003 |           1 / 1 |    0.6 µs / 0.1 ms |  37.8 ms |    73.7 / 80.5 ms |            75.5 ms |          555 / 187 B |                0 |
+|  5,000 |      5,003 |           1 / 1 |    1.0 µs / 0.3 ms | 173.5 ms |  225.0 / 230.4 ms |           230.0 ms |          555 / 187 B |                0 |
+| 15,000 |     15,003 |           1 / 1 |    1.9 µs / 1.9 ms | 534.6 ms |  624.0 / 633.4 ms |           634.8 ms |          555 / 187 B |                0 |
 
-At 15,000 tasks plus the two fixed reminder files, median task latency is 676.1 ms (323.9 ms below budget) and median renewal latency is 711.9 ms (288.1 ms below budget). Each renewal journals only the 187-byte lease and leaves the 807,149-byte history unchanged. The 1,000 ms limit is intentional CI/cross-machine headroom, not a target to consume. Keep parse-count, payload, and latency-growth checks: bounded journal state alone does not prevent a full-vault reparse or history-rewrite regression.
+At 15,000 tasks plus the two fixed reminder files and reserved receipt authority, median task latency is 624.0 ms (376.0 ms below budget) and median renewal latency is 634.8 ms (365.2 ms below budget). Each renewal journals only the 187-byte lease and leaves the 807,149-byte history unchanged. The 1,000 ms limit is intentional CI/cross-machine headroom, not a target to consume. Keep parse-count, payload, and latency-growth checks: bounded journal state alone does not prevent a full-vault reparse or history-rewrite regression.
+
+### 15k hierarchy delete/undo
+
+Run the destructive scale boundary after changing task hierarchy traversal, delete/restore receipts, SQLite hierarchy deletion, Markdown task metadata indexes, batching, or recovery:
+
+```bash
+pnpm measure:task-delete-undo
+```
+
+The disposable benchmark creates separate realistic 15,000-task wide and deep inbox hierarchies in Markdown and SQLite. It deletes one root, validates the exact parent-before-child receipt, restores all tasks, and replays the same undo idempotently. It counts hierarchy comparison work and fails at 100 million, which catches recursive/full-map-per-child regressions independently of wall-clock noise. It also fails above 600 seconds for delete or undo and above 60 seconds for the idempotent replay. These high wall budgets are intentional: private Markdown deletion journals the original bytes of all 15,000 files, and restore journals both 15,000 absent final paths and their 15,000 atomic temporary publications. Set `JUNBAN_BENCH_BACKENDS=markdown` or `sqlite` to measure only one backend.
+
+Linux x64 / Node v22.22.2 evidence from 2026-07-14:
+
+| Shape | Comparison work |  Delete |    Undo | Replay | Delete / undo journal entries |      Receipt |
+| :---- | --------------: | ------: | ------: | -----: | ----------------------------: | -----------: |
+| Wide  |          89,999 | 141.8 s | 244.7 s |  4.7 s |               15,001 / 30,001 | 16,919,694 B |
+| Deep  |          89,999 |  98.9 s | 216.9 s |  3.8 s |               15,001 / 30,001 | 16,919,694 B |
+
+| SQLite shape | Comparison work | Delete |   Undo | Replay |      Receipt |
+| :----------- | --------------: | -----: | -----: | -----: | -----------: |
+| Wide         |          89,999 |  2.2 s | 11.2 s | 10.0 s | 16,919,694 B |
+| Deep         |          89,999 |  3.1 s | 12.4 s | 10.6 s | 16,919,694 B |
+
+Every shape/backend completed with no stack overflow or SQLite trigger-depth failure, restored exact task state, and left a repeated undo unchanged. The 600-second budget is more than 2× the slowest observed filesystem-heavy sample; the 60-second replay budget preserves broad cross-machine headroom. This is a safety and atomic-recovery benchmark, not a claim that deleting 15,000 Markdown files is an interactive operation.
 
 ## Current Low-Risk Optimizations
 
@@ -134,6 +158,8 @@ The current startup path also includes a few small scheduling optimizations aime
 - onboarding and saved-filter hydration use shorter deferred timeouts so UI state stabilizes sooner without moving them onto the critical render path
 - built-in plugin bootstrap can load enabled built-ins in parallel in the web path
 - task-service hot paths now avoid whole-database scans for child lookup and reminder-tag hydration
+- destructive hierarchy closure/order is iterative and linear-work; Markdown deletion builds one child map rather than rescanning all tasks per descendant, and SQLite deletes child-first by depth in bounded batches to avoid trigger recursion
+- Markdown comment/activity exact IDs use O(1) owner indexes, while outer task transactions coalesce repeated frontmatter, task-sidecar, and relation-aggregate writes
 - bulk tag updates resolve shared tags once per batch instead of once per task
 
 ## Bundle and Chunk Budget

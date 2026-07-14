@@ -77,6 +77,10 @@ before invoking the write callback. Disk remains authoritative over the cache.
   still discovers recognized paths but reparses only changed file generations. Unknown
   attachments and `.git` objects are neither cached, journaled, nor deleted; project deletion
   or migration leaves a non-empty former project directory in place after removing owned metadata.
+- The bounded `_operation_receipts.json` authority remains physically recognized, validated,
+  journaled, migrated, and disk/receipt limited, but its reserved system path is excluded from the
+  15,000 user-recognized-file mutation ceiling so dispatch can authorize a cleanup deletion at or
+  above capacity.
 - Invalid duplicate IDs, unknown persisted task tag names, dangling references, duplicate
   metadata ownership, and exact or case-fold-equivalent canonical-path ownership mismatches
   are rejected rather than silently repaired or rewritten.

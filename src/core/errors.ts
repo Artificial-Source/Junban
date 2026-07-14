@@ -55,8 +55,8 @@ export class MarkdownVaultCapacityError extends StorageError {
   ) {
     const state =
       recognizedFiles > ceiling
-        ? `contains ${recognizedFiles.toLocaleString("en-US")} recognized Junban files, above the supported ${ceiling.toLocaleString("en-US")}-file ceiling`
-        : `has ${recognizedFiles.toLocaleString("en-US")} recognized Junban files and this write would reach ${projectedRecognizedFiles.toLocaleString("en-US")}, above the supported ${ceiling.toLocaleString("en-US")}-file ceiling`;
+        ? `contains ${recognizedFiles.toLocaleString("en-US")} user-recognized Junban files, above the supported ${ceiling.toLocaleString("en-US")}-file ceiling`
+        : `has ${recognizedFiles.toLocaleString("en-US")} user-recognized Junban files and this write would reach ${projectedRecognizedFiles.toLocaleString("en-US")}, above the supported ${ceiling.toLocaleString("en-US")}-file ceiling`;
     super(
       `Markdown vault ${state}. No files were changed; the vault remains readable. Migrate all persisted records with "junban storage migrate --source <vault> --destination <new-sqlite-path>".`,
     );

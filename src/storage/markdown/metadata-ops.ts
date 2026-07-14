@@ -34,6 +34,26 @@ import {
 } from "./persistence.js";
 import { rewriteTaskFile, updateTask } from "./task-ops.js";
 
+function rewriteTaskFileForMutation(idx: MarkdownIndexes, taskId: string): void {
+  if (idx.transaction) idx.pendingTaskFileRewrites.add(taskId);
+  else rewriteTaskFile(idx, taskId);
+}
+
+function persistTaskMetaForMutation(idx: MarkdownIndexes, taskId: string): void {
+  if (idx.transaction) idx.pendingTaskMetaPersistence.add(taskId);
+  else persistTaskMeta(idx, taskId);
+}
+
+function persistTagsForMutation(idx: MarkdownIndexes): void {
+  if (idx.transaction) idx.pendingTagsPersistence = true;
+  else persistTags(idx);
+}
+
+function persistTaskRelationsForMutation(idx: MarkdownIndexes): void {
+  if (idx.transaction) idx.pendingTaskRelationsPersistence = true;
+  else persistTaskRelations(idx);
+}
+
 // ── Tags ──
 
 export function listTags(idx: MarkdownIndexes): TagRow[] {
@@ -60,7 +80,7 @@ export function insertTag(idx: MarkdownIndexes, tag: TagRow): MutationResult {
     throw new StorageError(`Tag name "${tag.name}" already exists`);
   }
   idx.tagIndex.set(tag.id, tag);
-  persistTags(idx);
+  persistTagsForMutation(idx);
   return OK;
 }
 
@@ -71,11 +91,11 @@ export function deleteTag(idx: MarkdownIndexes, id: string): MutationResult {
   idx.tagIndex.delete(id);
   for (const [taskId, tagIds] of idx.taskTagIndex) {
     if (tagIds.delete(id)) {
-      rewriteTaskFile(idx, taskId);
+      rewriteTaskFileForMutation(idx, taskId);
     }
     if (tagIds.size === 0) idx.taskTagIndex.delete(taskId);
   }
-  persistTags(idx);
+  persistTagsForMutation(idx);
   return OK;
 }
 
@@ -327,18 +347,15 @@ export function listTaskComments(idx: MarkdownIndexes, taskId: string): TaskComm
 }
 
 export function getTaskComment(idx: MarkdownIndexes, id: string): TaskCommentRow | undefined {
-  for (const comments of idx.taskCommentIndex.values()) {
-    const comment = comments.find((candidate) => candidate.id === id);
-    if (comment) return { ...comment };
-  }
-  return undefined;
+  const comment = idx.taskCommentIdentityIndex.get(id);
+  return comment ? { ...comment } : undefined;
 }
 
 export function insertTaskComment(idx: MarkdownIndexes, comment: TaskCommentRow): MutationResult {
   if (!idx.taskIndex.has(comment.taskId)) {
     throw new StorageError(`task not found for comment metadata: ${comment.taskId}`);
   }
-  if (getTaskComment(idx, comment.id)) {
+  if (idx.taskCommentIdentityIndex.has(comment.id)) {
     throw new StorageError(`task comment already exists: ${comment.id}`);
   }
   let comments = idx.taskCommentIndex.get(comment.taskId);
@@ -347,7 +364,8 @@ export function insertTaskComment(idx: MarkdownIndexes, comment: TaskCommentRow)
     idx.taskCommentIndex.set(comment.taskId, comments);
   }
   comments.push(comment);
-  persistTaskMeta(idx, comment.taskId);
+  idx.taskCommentIdentityIndex.set(comment.id, comment);
+  persistTaskMetaForMutation(idx, comment.taskId);
   return OK;
 }
 
@@ -356,27 +374,52 @@ export function updateTaskComment(
   id: string,
   data: Partial<TaskCommentRow>,
 ): MutationResult {
-  for (const [taskId, comments] of idx.taskCommentIndex) {
-    const i = comments.findIndex((c) => c.id === id);
-    if (i >= 0) {
-      comments[i] = { ...comments[i], ...data };
-      persistTaskMeta(idx, taskId);
-      return OK;
-    }
+  const current = idx.taskCommentIdentityIndex.get(id);
+  if (!current) return NOOP;
+  const taskId = current.taskId;
+  const comments = idx.taskCommentIndex.get(taskId);
+  const index = comments?.findIndex((comment) => comment.id === id) ?? -1;
+  if (!comments || index < 0) {
+    throw new StorageError(`task comment identity index is inconsistent: ${id}`);
   }
-  return NOOP;
+  const next = { ...comments[index], ...data };
+  if (!idx.taskIndex.has(next.taskId)) {
+    throw new StorageError(`task not found for comment metadata: ${next.taskId}`);
+  }
+  const identityOwner = idx.taskCommentIdentityIndex.get(next.id);
+  if (next.id !== id && identityOwner) {
+    throw new StorageError(`task comment already exists: ${next.id}`);
+  }
+
+  comments.splice(index, 1);
+  if (comments.length === 0) idx.taskCommentIndex.delete(taskId);
+  let destination = idx.taskCommentIndex.get(next.taskId);
+  if (!destination) {
+    destination = [];
+    idx.taskCommentIndex.set(next.taskId, destination);
+  }
+  destination.push(next);
+  idx.taskCommentIdentityIndex.delete(id);
+  idx.taskCommentIdentityIndex.set(next.id, next);
+  persistTaskMetaForMutation(idx, taskId);
+  if (next.taskId !== taskId) persistTaskMetaForMutation(idx, next.taskId);
+  return OK;
 }
 
 export function deleteTaskComment(idx: MarkdownIndexes, id: string): MutationResult {
-  for (const [taskId, comments] of idx.taskCommentIndex) {
-    const i = comments.findIndex((c) => c.id === id);
-    if (i >= 0) {
-      comments.splice(i, 1);
-      persistTaskMeta(idx, taskId);
-      return OK;
-    }
+  const current = idx.taskCommentIdentityIndex.get(id);
+  if (!current) return NOOP;
+  const taskId = current.taskId;
+  const comments = idx.taskCommentIndex.get(taskId);
+  const index = comments?.findIndex((comment) => comment.id === id) ?? -1;
+  if (!comments || index < 0) {
+    throw new StorageError(`task comment identity index is inconsistent: ${id}`);
   }
-  return NOOP;
+  comments.splice(index, 1);
+  if (comments.length === 0) idx.taskCommentIndex.delete(taskId);
+  idx.taskCommentIdentityIndex.delete(id);
+  persistTaskMetaForMutation(idx, taskId);
+  return OK;
 }
 
 // ── Task Activity ──
@@ -391,11 +434,8 @@ export function listTaskActivity(idx: MarkdownIndexes, taskId: string): TaskActi
 }
 
 export function getTaskActivity(idx: MarkdownIndexes, id: string): TaskActivityRow | undefined {
-  for (const activities of idx.taskActivityIndex.values()) {
-    const activity = activities.find((candidate) => candidate.id === id);
-    if (activity) return { ...activity };
-  }
-  return undefined;
+  const activity = idx.taskActivityIdentityIndex.get(id);
+  return activity ? { ...activity } : undefined;
 }
 
 export function insertTaskActivity(
@@ -405,7 +445,7 @@ export function insertTaskActivity(
   if (!idx.taskIndex.has(activity.taskId)) {
     throw new StorageError(`task not found for activity metadata: ${activity.taskId}`);
   }
-  if (getTaskActivity(idx, activity.id)) {
+  if (idx.taskActivityIdentityIndex.has(activity.id)) {
     throw new StorageError(`task activity already exists: ${activity.id}`);
   }
   let activities = idx.taskActivityIndex.get(activity.taskId);
@@ -414,20 +454,25 @@ export function insertTaskActivity(
     idx.taskActivityIndex.set(activity.taskId, activities);
   }
   activities.push(activity);
-  persistTaskMeta(idx, activity.taskId);
+  idx.taskActivityIdentityIndex.set(activity.id, activity);
+  persistTaskMetaForMutation(idx, activity.taskId);
   return OK;
 }
 
 export function deleteTaskActivity(idx: MarkdownIndexes, id: string): MutationResult {
-  for (const [taskId, activities] of idx.taskActivityIndex) {
-    const index = activities.findIndex((activity) => activity.id === id);
-    if (index >= 0) {
-      activities.splice(index, 1);
-      persistTaskMeta(idx, taskId);
-      return OK;
-    }
+  const current = idx.taskActivityIdentityIndex.get(id);
+  if (!current) return NOOP;
+  const taskId = current.taskId;
+  const activities = idx.taskActivityIndex.get(taskId);
+  const index = activities?.findIndex((activity) => activity.id === id) ?? -1;
+  if (!activities || index < 0) {
+    throw new StorageError(`task activity identity index is inconsistent: ${id}`);
   }
-  return NOOP;
+  activities.splice(index, 1);
+  if (activities.length === 0) idx.taskActivityIndex.delete(taskId);
+  idx.taskActivityIdentityIndex.delete(id);
+  persistTaskMetaForMutation(idx, taskId);
+  return OK;
 }
 
 // ── Daily Stats ──
@@ -486,7 +531,7 @@ export function insertTaskRelation(
     );
   }
   idx.taskRelationList.push({ ...relation });
-  persistTaskRelations(idx);
+  persistTaskRelationsForMutation(idx);
   return OK;
 }
 
@@ -500,7 +545,7 @@ export function deleteTaskRelation(
   );
   if (i < 0) return NOOP;
   idx.taskRelationList.splice(i, 1);
-  persistTaskRelations(idx);
+  persistTaskRelationsForMutation(idx);
   return OK;
 }
 
@@ -510,7 +555,7 @@ export function deleteAllTaskRelations(idx: MarkdownIndexes, taskId: string): Mu
     (r) => r.taskId !== taskId && r.relatedTaskId !== taskId,
   );
   const removed = before - idx.taskRelationList.length;
-  if (removed > 0) persistTaskRelations(idx);
+  if (removed > 0) persistTaskRelationsForMutation(idx);
   return { changes: removed };
 }
 

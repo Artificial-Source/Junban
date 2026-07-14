@@ -25,6 +25,7 @@ import { sortByPriority } from "./priorities.js";
 import { generateId, getNextOccurrenceId } from "../utils/ids.js";
 import { ConflictError, NotFoundError, ValidationError } from "./errors.js";
 import { getNextOccurrence } from "./recurrence.js";
+import { collectTaskHierarchyClosure } from "../utils/task-hierarchy.js";
 import { createLogger } from "../utils/logger.js";
 
 const logger = createLogger("tasks");
@@ -695,6 +696,12 @@ export class TaskService {
         }
         const rows = this.queries.getTask(occurrence.id);
         if (rows.length === 0) {
+          const recurrenceOwner = this.queries.getTaskByRecurrenceSourceId(occurrence.sourceId)[0];
+          if (recurrenceOwner) {
+            throw new ConflictError(
+              `Completion undo recurrence identity has a replacement owner: ${occurrence.sourceId}`,
+            );
+          }
           this.assertOwnedSnapshotAbsent(occurrence.snapshot);
           continue;
         }
@@ -761,50 +768,15 @@ export class TaskService {
     return uncompleted;
   }
 
-  private deleteRowsForRoots(ids: string[]): { uniqueRootIds: string[]; deletedRows: TaskRow[] } {
-    const uniqueRootIds = [...new Set(ids)];
-    const allRows = this.queries.listTasks();
-    const rowById = new Map(allRows.map((row) => [row.id, row]));
-    const childrenByParent = new Map<string, TaskRow[]>();
-    for (const row of allRows) {
-      if (!row.parentId) continue;
-      const children = childrenByParent.get(row.parentId) ?? [];
-      children.push(row);
-      childrenByParent.set(row.parentId, children);
-    }
-    const deletedRows: TaskRow[] = [];
-    const deletedIds = new Set<string>();
-    const capture = (taskId: string): void => {
-      if (deletedIds.has(taskId)) return;
-      const row = rowById.get(taskId);
-      if (!row) return;
-      deletedIds.add(taskId);
-      deletedRows.push(row);
-      for (const child of childrenByParent.get(taskId) ?? []) capture(child.id);
-    };
-    for (const taskId of uniqueRootIds) capture(taskId);
-    const capturedDepth = (row: TaskRow): number => {
-      let depth = 0;
-      let parentId = row.parentId;
-      const visited = new Set<string>();
-      while (parentId && deletedIds.has(parentId) && !visited.has(parentId)) {
-        visited.add(parentId);
-        depth += 1;
-        parentId = rowById.get(parentId)?.parentId ?? null;
-      }
-      return depth;
-    };
-    // Undo can restore this stable parent-before-child ordering even when the
-    // caller selected overlapping roots in child-first order.
-    deletedRows.sort((left, right) => capturedDepth(left) - capturedDepth(right));
-    return { uniqueRootIds, deletedRows };
+  private deleteRowsForRoots(ids: string[]): TaskRow[] {
+    return collectTaskHierarchyClosure(this.queries.listTasks(), [...new Set(ids)]).rows;
   }
 
   private deleteTaskRecords(
     ids: string[],
     validateReceipt?: (receipt: TaskDeleteReceipt) => void,
   ): TaskDeleteReceipt {
-    const { uniqueRootIds, deletedRows } = this.deleteRowsForRoots(ids);
+    const deletedRows = this.deleteRowsForRoots(ids);
     const deletedIds = new Set(deletedRows.map((row) => row.id));
     const tagRows = this.queries.getTaskTagsByTaskIds([...deletedIds]);
     const tasks = this.hydrateTasks(deletedRows, tagRows);
@@ -815,7 +787,9 @@ export class TaskService {
 
     if (deletedIds.size > 0) {
       this.queries.deleteManyTaskTags([...deletedIds]);
-      this.queries.deleteManyTasks(uniqueRootIds);
+      // Supplying the exact closure child-first lets SQLite bound FK cascade
+      // depth while Markdown removes the same closure in one iterative pass.
+      this.queries.deleteManyTasks(deletedRows.map((row) => row.id).reverse());
       for (const reminder of deleteDelta.reminderOccurrences) {
         if (this.exactRecordMatches(reminder.before, reminder.after)) continue;
         this.queries.deleteReminderOccurrence(reminder.before.id);
@@ -827,7 +801,7 @@ export class TaskService {
 
   /** Exact, non-mutating candidate used by the application replay-size gate. */
   async previewDelete(ids: string[]): Promise<TaskDeleteReceipt> {
-    const { deletedRows } = this.deleteRowsForRoots(ids);
+    const deletedRows = this.deleteRowsForRoots(ids);
     const deletedIds = deletedRows.map((row) => row.id);
     return {
       tasks: this.hydrateTasks(deletedRows, this.queries.getTaskTagsByTaskIds(deletedIds)),

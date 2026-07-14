@@ -33,13 +33,15 @@ export function parseSavedFilters(value: string | null): SavedFilter[] {
   return cloneFilters(parsed);
 }
 
+export type SavedFiltersUpdatePatch = Partial<Pick<SavedFilter, "name" | "query" | "color">>;
+
 /** A replayable user-level operation, never a stale replacement list. */
 export type SavedFiltersMutation =
   | { kind: "add"; filter: SavedFilter }
   | {
       kind: "update";
       filterId: string;
-      changes: Partial<Pick<SavedFilter, "name" | "query" | "color">>;
+      changes: SavedFiltersUpdatePatch;
     }
   | { kind: "delete"; filterId: string };
 
@@ -51,13 +53,15 @@ export interface SavedFiltersPendingDurability {
 
 /**
  * An exact pre-commit failure retained independently of the component that
- * submitted it. `baseFilter` supports compare-and-set retry while `draft`
- * keeps the user's editable add/update values available after remount.
+ * submitted it. `baseFilter` and `fieldPatch` support compare-and-set retry
+ * while `draft` keeps the user's editable add/update values after remount.
  */
 export interface SavedFiltersRetainedFailure {
   generation: number;
   mutation: SavedFiltersMutation;
   baseFilter: SavedFilter | null;
+  /** Exact update fields intended by this operation; null for add/delete. */
+  fieldPatch: SavedFiltersUpdatePatch | null;
   draft: SavedFilter | null;
   error: string;
   status: "retryable" | "conflict";
@@ -81,6 +85,8 @@ export interface SavedFiltersCoordinatorState {
       };
   /** Definitive pre-commit failures awaiting retry, edit, or discard. */
   retainedFailures: SavedFiltersRetainedFailure[];
+  /** Retained failure generations with a queued or executing exact retry. */
+  activeRetryGenerations: number[];
 }
 
 export interface SavedFiltersChangedDetail extends SavedFiltersCoordinatorState {
@@ -125,12 +131,14 @@ interface InternalPendingDurability extends SavedFiltersPendingDurability {
 
 interface MutationContext {
   baseFilter: SavedFilter | null;
+  fieldPatch: SavedFiltersUpdatePatch | null;
   draft: SavedFilter | null;
 }
 
 interface MutationOptions {
   retryFailureGeneration?: number;
   supersedesFailureGeneration?: number;
+  activeRetryPromise?: Promise<SavedFiltersWriteResult>;
 }
 
 type RecoveryEvaluation =
@@ -149,6 +157,10 @@ let lifecycleRecoveryListenerInstalled = false;
 
 function cloneFilter(filter: SavedFilter | null): SavedFilter | null {
   return filter ? { ...filter } : null;
+}
+
+function cloneFieldPatch(patch: SavedFiltersUpdatePatch | null): SavedFiltersUpdatePatch | null {
+  return patch ? { ...patch } : null;
 }
 
 function cloneFilters(filters: SavedFilter[]): SavedFilter[] {
@@ -179,6 +191,7 @@ function cloneFailure(record: SavedFiltersRetainedFailure): SavedFiltersRetained
     generation: record.generation,
     mutation: cloneMutation(record.mutation),
     baseFilter: cloneFilter(record.baseFilter),
+    fieldPatch: cloneFieldPatch(record.fieldPatch),
     draft: cloneFilter(record.draft),
     error: record.error,
     status: record.status,
@@ -202,6 +215,7 @@ export function getSavedFiltersCoordinatorState(): SavedFiltersCoordinatorState 
         }
       : { state: "durable" },
     retainedFailures: Array.from(retainedFailures.values(), cloneFailure),
+    activeRetryGenerations: Array.from(activeFailureRetries.keys()),
   };
 }
 
@@ -286,6 +300,7 @@ function mutationContext(
     case "add":
       return {
         baseFilter: cloneFilter(current.find((filter) => filter.id === mutation.filter.id) ?? null),
+        fieldPatch: null,
         draft: { ...mutation.filter },
       };
     case "update": {
@@ -300,11 +315,15 @@ function mutationContext(
               ...(mutation.changes.color === undefined ? {} : { color: mutation.changes.color }),
             }
           : null;
-      return { baseFilter: cloneFilter(baseFilter), draft: cloneFilter(completeDraft) };
+      return {
+        baseFilter: cloneFilter(baseFilter),
+        fieldPatch: { ...mutation.changes },
+        draft: cloneFilter(completeDraft),
+      };
     }
     case "delete": {
       const baseFilter = current.find((filter) => filter.id === mutation.filterId) ?? null;
-      return { baseFilter: cloneFilter(baseFilter), draft: null };
+      return { baseFilter: cloneFilter(baseFilter), fieldPatch: null, draft: null };
     }
   }
 }
@@ -377,22 +396,34 @@ function evaluateFailureRecovery(
     }
     case "update": {
       const current = filters.find((filter) => filter.id === mutation.filterId);
-      if (!current || !baseFilter || !draft) {
+      const fieldPatch = failure.fieldPatch;
+      if (!current || !baseFilter || !draft || !fieldPatch) {
         return {
           state: "conflict",
           message: "The filter changed or was removed before this update could be retried.",
         };
       }
-      const keys = changedUpdateKeys(mutation.changes);
-      if (keys.every((key) => current[key] === draft[key])) return { state: "reconciled" };
-      if (keys.some((key) => current[key] !== baseFilter[key] && current[key] !== draft[key])) {
+      const keys = changedUpdateKeys(fieldPatch);
+      if (keys.every((key) => current[key] === fieldPatch[key])) {
+        return { state: "reconciled" };
+      }
+      if (
+        keys.some((key) => current[key] !== baseFilter[key] && current[key] !== fieldPatch[key])
+      ) {
         return {
           state: "conflict",
           message:
             "A newer change updated the same filter fields. Edit or discard the retained change.",
         };
       }
-      return { state: "apply", filters: applyMutation(filters, mutation) };
+      return {
+        state: "apply",
+        filters: applyMutation(filters, {
+          kind: "update",
+          filterId: mutation.filterId,
+          changes: fieldPatch,
+        }),
+      };
     }
     case "delete": {
       const current = filters.find((filter) => filter.id === mutation.filterId);
@@ -406,6 +437,64 @@ function evaluateFailureRecovery(
       return { state: "apply", filters: applyMutation(filters, mutation) };
     }
   }
+}
+
+function updatePatchKeysMatch(
+  expected: SavedFiltersUpdatePatch,
+  actual: SavedFiltersUpdatePatch,
+): boolean {
+  const expectedKeys = changedUpdateKeys(expected);
+  const actualKeys = changedUpdateKeys(actual);
+  return (
+    expectedKeys.length === actualKeys.length &&
+    expectedKeys.every((key) => actualKeys.includes(key))
+  );
+}
+
+function evaluateSupersedingRecovery(
+  filters: SavedFilter[],
+  failure: SavedFiltersRetainedFailure,
+  replacement: SavedFiltersMutation,
+): RecoveryEvaluation {
+  if (failure.mutation.kind === "add" && replacement.kind === "add") {
+    if (failure.mutation.filter.id !== replacement.filter.id) {
+      return {
+        state: "conflict",
+        message: "The retained draft identity changed. Discard it before adding another filter.",
+      };
+    }
+    return evaluateFailureRecovery(filters, {
+      ...failure,
+      mutation: cloneMutation(replacement),
+      draft: { ...replacement.filter },
+    });
+  }
+
+  if (failure.mutation.kind === "update" && replacement.kind === "update") {
+    if (
+      failure.mutation.filterId !== replacement.filterId ||
+      !failure.fieldPatch ||
+      !updatePatchKeysMatch(failure.fieldPatch, replacement.changes)
+    ) {
+      return {
+        state: "conflict",
+        message:
+          "The edited recovery no longer matches the retained field patch. Discard it before starting another update.",
+      };
+    }
+    const current = filters.find((filter) => filter.id === replacement.filterId) ?? null;
+    return evaluateFailureRecovery(filters, {
+      ...failure,
+      mutation: cloneMutation(replacement),
+      fieldPatch: { ...replacement.changes },
+      draft: current ? { ...current, ...replacement.changes } : null,
+    });
+  }
+
+  return {
+    state: "conflict",
+    message: "The edited recovery no longer matches the retained saved-filter change.",
+  };
 }
 
 function reconcileRetainedFailures(): void {
@@ -444,6 +533,7 @@ function retainFailure(
     generation,
     mutation: cloneMutation(mutation),
     baseFilter: cloneFilter(context.baseFilter),
+    fieldPatch: cloneFieldPatch(context.fieldPatch),
     draft: cloneFilter(context.draft),
     error: boundedFailureMessage(error, fallbackFor(mutation)),
     status: "retryable",
@@ -499,6 +589,16 @@ export function adoptSavedFiltersSnapshot(
   return true;
 }
 
+function finishActiveRetry(options: MutationOptions): void {
+  if (
+    options.retryFailureGeneration !== undefined &&
+    options.activeRetryPromise &&
+    activeFailureRetries.get(options.retryFailureGeneration) === options.activeRetryPromise
+  ) {
+    activeFailureRetries.delete(options.retryFailureGeneration);
+  }
+}
+
 function enqueueSavedFiltersMutation(
   mutation: SavedFiltersMutation,
   persist: (serializedFilters: string) => Promise<void>,
@@ -516,6 +616,7 @@ function enqueueSavedFiltersMutation(
     if (options.retryFailureGeneration !== undefined) {
       const retained = retainedFailures.get(options.retryFailureGeneration);
       if (!retained) {
+        finishActiveRetry(options);
         publishCoordinatorState("recovered", generation);
         return {
           state: "reconciled",
@@ -528,6 +629,7 @@ function enqueueSavedFiltersMutation(
 
       context = {
         baseFilter: cloneFilter(retained.baseFilter),
+        fieldPatch: cloneFieldPatch(retained.fieldPatch),
         draft: cloneFilter(retained.draft),
       };
       const evaluation =
@@ -540,6 +642,57 @@ function enqueueSavedFiltersMutation(
 
       if (evaluation.state === "reconciled") {
         retainedFailures.delete(options.retryFailureGeneration);
+        finishActiveRetry(options);
+        publishCoordinatorState("recovered", generation);
+        return {
+          state: "reconciled",
+          generation,
+          previousFilters,
+          filters: previousFilters,
+          published: true,
+        };
+      }
+      if (evaluation.state === "conflict") {
+        retained.status = "conflict";
+        retained.conflict = boundedFailureMessage(
+          evaluation.message,
+          "The retained change conflicts",
+        );
+        finishActiveRetry(options);
+        publishCoordinatorState("failed", generation);
+        return {
+          state: "failed",
+          generation,
+          previousFilters,
+          filters: previousFilters,
+          published: false,
+          error: new Error(retained.conflict),
+          failure: cloneFailure(retained),
+        };
+      }
+      nextFilters = evaluation.filters;
+    } else if (options.supersedesFailureGeneration !== undefined) {
+      const retained = retainedFailures.get(options.supersedesFailureGeneration);
+      if (!retained) {
+        publishCoordinatorState("recovered", generation);
+        return {
+          state: "reconciled",
+          generation,
+          previousFilters,
+          filters: previousFilters,
+          published: true,
+        };
+      }
+
+      const evaluation =
+        authoritativeFilters === null
+          ? {
+              state: "conflict" as const,
+              message: "Saved filters must finish loading before this change can be edited.",
+            }
+          : evaluateSupersedingRecovery(authoritativeFilters, retained, descriptor);
+      if (evaluation.state === "reconciled") {
+        retainedFailures.delete(options.supersedesFailureGeneration);
         publishCoordinatorState("recovered", generation);
         return {
           state: "reconciled",
@@ -595,6 +748,7 @@ function enqueueSavedFiltersMutation(
     } catch (error) {
       if (!isCommittedPersistencePending(error)) {
         const failure = retainFailure(generation, descriptor, context, error, options);
+        finishActiveRetry(options);
         publishCoordinatorState("failed", generation);
         return {
           state: "failed",
@@ -613,6 +767,7 @@ function enqueueSavedFiltersMutation(
     latestAppliedWriteGeneration = generation;
     removeSupersededFailure(options);
     reconcileRetainedFailures();
+    finishActiveRetry(options);
 
     if (pendingError === undefined) {
       // A successful post-commit boundary also acknowledges any earlier pending
@@ -689,22 +844,41 @@ export function retrySavedFiltersMutation(
     });
   }
 
-  const execution = enqueueSavedFiltersMutation(cloneMutation(failure.mutation), persist, {
-    retryFailureGeneration: failureGeneration,
+  let resolveActive!: (result: SavedFiltersWriteResult) => void;
+  let rejectActive!: (error: unknown) => void;
+  const activePromise = new Promise<SavedFiltersWriteResult>((resolve, reject) => {
+    resolveActive = resolve;
+    rejectActive = reject;
   });
-  activeFailureRetries.set(failureGeneration, execution);
-  const clearActiveRetry = () => {
-    if (activeFailureRetries.get(failureGeneration) === execution) {
+  // Reserve before enqueue publishes, so synchronous consumers also observe
+  // and join this exact retry rather than racing a duplicate into the queue.
+  activeFailureRetries.set(failureGeneration, activePromise);
+
+  let execution: Promise<SavedFiltersWriteResult>;
+  try {
+    execution = enqueueSavedFiltersMutation(cloneMutation(failure.mutation), persist, {
+      retryFailureGeneration: failureGeneration,
+      activeRetryPromise: activePromise,
+    });
+  } catch (error) {
+    activeFailureRetries.delete(failureGeneration);
+    rejectActive(error);
+    return activePromise;
+  }
+
+  void execution.then(resolveActive, (error) => {
+    if (activeFailureRetries.get(failureGeneration) === activePromise) {
       activeFailureRetries.delete(failureGeneration);
+      publishCoordinatorState("failed", failureGeneration);
     }
-  };
-  void execution.then(clearActiveRetry, clearActiveRetry);
-  return execution;
+    rejectActive(error);
+  });
+  return activePromise;
 }
 
 /** Explicitly discard a retained pre-commit failure and its draft. */
 export function discardSavedFiltersMutationFailure(generation: number): boolean {
-  if (!retainedFailures.delete(generation)) return false;
+  if (activeFailureRetries.has(generation) || !retainedFailures.delete(generation)) return false;
   publishCoordinatorState("discarded", generation);
   return true;
 }

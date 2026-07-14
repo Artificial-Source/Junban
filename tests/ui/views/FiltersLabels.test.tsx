@@ -647,6 +647,52 @@ describe("FiltersLabels", () => {
     expect(getSavedFiltersCoordinatorState().retainedFailures).toEqual([]);
   });
 
+  it("merges only the failed update patch into the latest filter when editing recovery", async () => {
+    const user = userEvent.setup();
+    const initialFilters = [{ id: "edit-me", name: "Original", query: "p1" }];
+    mockGetAppSetting.mockResolvedValue(JSON.stringify(initialFilters));
+    mockSetAppSetting.mockRejectedValueOnce(new Error("query update unavailable"));
+
+    render(<FiltersLabels tasks={[]} onNavigateToFilter={onNavigateToFilter} />);
+    await user.click(await screen.findByRole("button", { name: 'Edit filter "Original"' }));
+    const query = screen.getByRole("textbox", { name: "Filter query" });
+    await user.clear(query);
+    await user.type(query, "p2");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await screen.findByRole("alert");
+    const failed = getSavedFiltersCoordinatorState().retainedFailures[0];
+    expect(failed).toMatchObject({
+      baseFilter: { id: "edit-me", name: "Original", query: "p1" },
+      fieldPatch: { query: "p2" },
+    });
+
+    await act(async () => {
+      await coordinateSavedFiltersMutation(
+        { kind: "update", filterId: "edit-me", changes: { name: "Newer name" } },
+        async () => undefined,
+      );
+    });
+
+    await user.click(screen.getByRole("button", { name: "Edit retained draft" }));
+    const restoredName = screen.getByRole("textbox", { name: "Filter name" });
+    const restoredQuery = screen.getByRole("textbox", { name: "Filter query" });
+    expect(restoredName).toHaveValue("Newer name");
+    expect(restoredName).toBeDisabled();
+    expect(restoredQuery).toHaveValue("p2");
+    expect(restoredQuery).toHaveFocus();
+    await user.clear(restoredQuery);
+    await user.type(restoredQuery, "p4");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: 'Open filter "Newer name" (p4)' })).toHaveFocus(),
+    );
+    expect(JSON.parse(mockSetAppSetting.mock.calls.at(-1)?.[1] as string)).toEqual([
+      { id: "edit-me", name: "Newer name", query: "p4" },
+    ]);
+  });
+
   it("retains and cancels a delete failure that settles after unmount", async () => {
     const user = userEvent.setup();
     const initialFilters = [{ id: "keep", name: "Keep after leaving", query: "p1" }];
@@ -699,6 +745,58 @@ describe("FiltersLabels", () => {
     expect(mockSetAppSetting).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps retry recovery busy across remount and refuses edit or cancel until settlement", async () => {
+    const user = userEvent.setup();
+    const initialFilters = [{ id: "retry-me", name: "Retry me", query: "p1" }];
+    const retrySave = deferred<void>();
+    mockGetAppSetting.mockResolvedValue(JSON.stringify(initialFilters));
+    mockSetAppSetting
+      .mockRejectedValueOnce(new Error("update unavailable"))
+      .mockImplementationOnce(() => retrySave.promise);
+
+    const { rerender } = render(
+      <FiltersLabels key="first" tasks={[]} onNavigateToFilter={onNavigateToFilter} />,
+    );
+    await user.click(await screen.findByRole("button", { name: 'Edit filter "Retry me"' }));
+    const query = screen.getByRole("textbox", { name: "Filter query" });
+    await user.clear(query);
+    await user.type(query, "p2");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const retry = await screen.findByRole("button", { name: "Retry saving filters" });
+    await user.click(retry);
+    await waitFor(() => expect(mockSetAppSetting).toHaveBeenCalledTimes(2));
+
+    rerender(<FiltersLabels key="second" tasks={[]} onNavigateToFilter={onNavigateToFilter} />);
+
+    const retrying = await screen.findByRole("button", { name: "Retrying filter save…" });
+    const edit = screen.getByRole("button", { name: "Edit retained draft" });
+    const cancel = screen.getByRole("button", { name: "Cancel change" });
+    for (const control of [retrying, edit, cancel]) {
+      expect(control).toBeDisabled();
+      expect(control).toHaveAttribute("aria-busy", "true");
+    }
+    fireEvent.click(edit);
+    fireEvent.click(cancel);
+    expect(screen.queryByRole("textbox", { name: "Filter name" })).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).not.toHaveTextContent("Discarded unsaved");
+    expect(getSavedFiltersCoordinatorState()).toMatchObject({
+      activeRetryGenerations: [expect.any(Number)],
+      retainedFailures: [
+        expect.objectContaining({ mutation: expect.objectContaining({ kind: "update" }) }),
+      ],
+    });
+
+    await act(async () => retrySave.resolve());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: 'Open filter "Retry me" (p2)' })).toHaveFocus(),
+    );
+    expect(screen.queryByRole("button", { name: "Cancel change" })).not.toBeInTheDocument();
+    expect(getSavedFiltersCoordinatorState()).toMatchObject({
+      activeRetryGenerations: [],
+      retainedFailures: [],
+    });
+  });
+
   it("announces an external conflicting mutation and repairs focused recovery", async () => {
     const user = userEvent.setup();
     const initialFilters = [{ id: "shared", name: "Shared filter", query: "p1" }];
@@ -731,6 +829,44 @@ describe("FiltersLabels", () => {
       screen.getByRole("button", { name: 'Open filter "Shared filter" (p3)' }),
     ).toBeInTheDocument();
   });
+
+  it.each([
+    ["Retry", "Retry saving filters"],
+    ["Edit", "Edit retained draft"],
+    ["Cancel", "Cancel change"],
+  ])(
+    "repairs focus when a reconciled failure removes its focused %s control",
+    async (_control, accessibleName) => {
+      const user = userEvent.setup();
+      const initialFilters = [{ id: "shared", name: "Shared filter", query: "p1" }];
+      mockGetAppSetting.mockResolvedValue(JSON.stringify(initialFilters));
+      mockSetAppSetting.mockRejectedValueOnce(new Error("update unavailable"));
+      render(<FiltersLabels tasks={[]} onNavigateToFilter={onNavigateToFilter} />);
+
+      await user.click(await screen.findByRole("button", { name: 'Edit filter "Shared filter"' }));
+      const query = screen.getByRole("textbox", { name: "Filter query" });
+      await user.clear(query);
+      await user.type(query, "p2");
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+      const recoveryControl = await screen.findByRole("button", { name: accessibleName });
+      recoveryControl.focus();
+      expect(recoveryControl).toHaveFocus();
+
+      await act(async () => {
+        await coordinateSavedFiltersMutation(
+          { kind: "update", filterId: "shared", changes: { query: "p2" } },
+          async () => undefined,
+        );
+      });
+
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: 'Open filter "Shared filter" (p2)' }),
+        ).toHaveFocus(),
+      );
+      expect(screen.queryByRole("button", { name: accessibleName })).not.toBeInTheDocument();
+    },
+  );
 
   it("serializes an unmounted delete before a remounted semantic add without resurrecting data", async () => {
     const user = userEvent.setup();

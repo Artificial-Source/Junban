@@ -317,6 +317,8 @@ export function defineStorageContract(
         });
       }
 
+      storage.insertTaskRelation({ taskId: "abc", relatedTaskId: "ABC", type: "blocks" });
+
       expect(storage.listChatMessages("abc")[0].content).toBe("Chat abc");
       expect(storage.listChatMessages("ABC")[0].content).toBe("Chat ABC");
       expect(storage.listTaskComments("abc")[0].content).toBe("Comment abc");
@@ -326,6 +328,22 @@ export function defineStorageContract(
       expect(storage.listTaskActivity("abc")[0].id).toBe("activity-abc");
       expect(storage.listTaskActivity("ABC")[0].id).toBe("activity-ABC");
       expect(storage.getTaskActivity("activity-abc")?.taskId).toBe("abc");
+      expect(storage.listTaskCommentsByTaskIds(["ABC", "missing"])).toEqual([
+        expect.objectContaining({ id: "comment-ABC", taskId: "ABC" }),
+      ]);
+      expect(storage.listTaskActivityByTaskIds(["abc", "missing"])).toEqual([
+        expect.objectContaining({ id: "activity-abc", taskId: "abc" }),
+      ]);
+      expect(storage.getTaskRelationsByTaskIds(["ABC"])).toEqual([
+        { taskId: "abc", relatedTaskId: "ABC", type: "blocks" },
+      ]);
+      expect(storage.listReminderOccurrencesByTaskIds(["abc", "missing"])).toEqual([
+        expect.objectContaining({ id: reminderOccurrenceId("abc", NOW), taskId: "abc" }),
+      ]);
+      expect(storage.listTaskCommentsByTaskIds([])).toEqual([]);
+      expect(storage.listTaskActivityByTaskIds([])).toEqual([]);
+      expect(storage.getTaskRelationsByTaskIds([])).toEqual([]);
+      expect(storage.listReminderOccurrencesByTaskIds([])).toEqual([]);
       expect(storage.deleteTaskActivity("activity-abc").changes).toBe(1);
       expect(storage.getTaskActivity("activity-abc")).toBeUndefined();
       expect(storage.getReminderOccurrence(reminderOccurrenceId("abc", NOW))?.taskId).toBe("abc");

@@ -679,6 +679,10 @@ export class MarkdownBackend implements IStorage {
     return reminderOps.getReminderDeliveryDiagnostics(this.idx, now);
   }
 
+  listReminderOccurrencesByTaskIds(taskIds: string[]): ReminderOccurrenceRow[] {
+    return reminderOps.listReminderOccurrencesByTaskIds(this.idx, taskIds);
+  }
+
   listTasksByParent(parentId: string): TaskRow[] {
     return taskOps.listTasksByParent(this.idx, parentId);
   }
@@ -875,6 +879,10 @@ export class MarkdownBackend implements IStorage {
     return metadataOps.listTaskComments(this.idx, taskId);
   }
 
+  listTaskCommentsByTaskIds(taskIds: string[]): TaskCommentRow[] {
+    return metadataOps.listTaskCommentsByTaskIds(this.idx, taskIds);
+  }
+
   getTaskComment(id: string): TaskCommentRow | undefined {
     return metadataOps.getTaskComment(this.idx, id);
   }
@@ -895,6 +903,10 @@ export class MarkdownBackend implements IStorage {
 
   listTaskActivity(taskId: string): TaskActivityRow[] {
     return metadataOps.listTaskActivity(this.idx, taskId);
+  }
+
+  listTaskActivityByTaskIds(taskIds: string[]): TaskActivityRow[] {
+    return metadataOps.listTaskActivityByTaskIds(this.idx, taskIds);
   }
 
   getTaskActivity(id: string): TaskActivityRow | undefined {
@@ -931,6 +943,10 @@ export class MarkdownBackend implements IStorage {
 
   getTaskRelations(taskId: string): TaskRelationRow[] {
     return metadataOps.getTaskRelations(this.idx, taskId);
+  }
+
+  getTaskRelationsByTaskIds(taskIds: string[]): TaskRelationRow[] {
+    return metadataOps.getTaskRelationsByTaskIds(this.idx, taskIds);
   }
 
   insertTaskRelation(relation: TaskRelationRow): MutationResult {

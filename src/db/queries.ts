@@ -443,6 +443,16 @@ export function createQueries(
         .orderBy(schema.taskComments.createdAt, schema.taskComments.id)
         .all(),
 
+    listTaskCommentsByTaskIds: (taskIds: string[]) =>
+      taskIds.length === 0
+        ? []
+        : db
+            .select()
+            .from(schema.taskComments)
+            .where(inArray(schema.taskComments.taskId, taskIds))
+            .orderBy(schema.taskComments.createdAt, schema.taskComments.id)
+            .all(),
+
     getTaskComment: (id: string) =>
       db.select().from(schema.taskComments).where(eq(schema.taskComments.id, id)).get(),
 
@@ -465,6 +475,16 @@ export function createQueries(
         .where(eq(schema.taskActivity.taskId, taskId))
         .orderBy(schema.taskActivity.createdAt, schema.taskActivity.id)
         .all(),
+
+    listTaskActivityByTaskIds: (taskIds: string[]) =>
+      taskIds.length === 0
+        ? []
+        : db
+            .select()
+            .from(schema.taskActivity)
+            .where(inArray(schema.taskActivity.taskId, taskIds))
+            .orderBy(schema.taskActivity.createdAt, schema.taskActivity.id)
+            .all(),
 
     getTaskActivity: (id: string) =>
       db.select().from(schema.taskActivity).where(eq(schema.taskActivity.id, id)).get(),
@@ -517,6 +537,20 @@ export function createQueries(
           ),
         )
         .all(),
+
+    getTaskRelationsByTaskIds: (taskIds: string[]) =>
+      taskIds.length === 0
+        ? []
+        : db
+            .select()
+            .from(schema.taskRelations)
+            .where(
+              or(
+                inArray(schema.taskRelations.taskId, taskIds),
+                inArray(schema.taskRelations.relatedTaskId, taskIds),
+              ),
+            )
+            .all(),
 
     insertTaskRelation: (relation: typeof schema.taskRelations.$inferInsert) =>
       runMutation(() => db.insert(schema.taskRelations).values(relation).run()),

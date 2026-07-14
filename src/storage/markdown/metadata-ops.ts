@@ -346,6 +346,13 @@ export function listTaskComments(idx: MarkdownIndexes, taskId: string): TaskComm
     );
 }
 
+export function listTaskCommentsByTaskIds(
+  idx: MarkdownIndexes,
+  taskIds: string[],
+): TaskCommentRow[] {
+  return taskIds.flatMap((taskId) => listTaskComments(idx, taskId));
+}
+
 export function getTaskComment(idx: MarkdownIndexes, id: string): TaskCommentRow | undefined {
   const comment = idx.taskCommentIdentityIndex.get(id);
   return comment ? { ...comment } : undefined;
@@ -433,6 +440,13 @@ export function listTaskActivity(idx: MarkdownIndexes, taskId: string): TaskActi
     );
 }
 
+export function listTaskActivityByTaskIds(
+  idx: MarkdownIndexes,
+  taskIds: string[],
+): TaskActivityRow[] {
+  return taskIds.flatMap((taskId) => listTaskActivity(idx, taskId));
+}
+
 export function getTaskActivity(idx: MarkdownIndexes, id: string): TaskActivityRow | undefined {
   const activity = idx.taskActivityIdentityIndex.get(id);
   return activity ? { ...activity } : undefined;
@@ -509,6 +523,17 @@ export function listTaskRelations(idx: MarkdownIndexes): TaskRelationRow[] {
 
 export function getTaskRelations(idx: MarkdownIndexes, taskId: string): TaskRelationRow[] {
   return idx.taskRelationList.filter((r) => r.taskId === taskId || r.relatedTaskId === taskId);
+}
+
+export function getTaskRelationsByTaskIds(
+  idx: MarkdownIndexes,
+  taskIds: string[],
+): TaskRelationRow[] {
+  if (taskIds.length === 0) return [];
+  const ids = new Set(taskIds);
+  return idx.taskRelationList
+    .filter((relation) => ids.has(relation.taskId) || ids.has(relation.relatedTaskId))
+    .map((relation) => ({ ...relation }));
 }
 
 export function insertTaskRelation(

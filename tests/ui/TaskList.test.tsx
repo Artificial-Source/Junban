@@ -76,6 +76,37 @@ describe("TaskList", () => {
     expect(onSelect).toHaveBeenCalledWith("task-1");
   });
 
+  it("opens the explicitly named inline sub-task editor from the keyboard", async () => {
+    const user = userEvent.setup();
+    const parent = createTask({ id: "parent", title: "Keyboard parent" });
+    const child = createTask({ id: "child", title: "Existing child", parentId: parent.id });
+
+    render(
+      <TaskList
+        tasks={[parent, child]}
+        onToggle={() => {}}
+        onSelect={() => {}}
+        selectedTaskId={null}
+        onAddSubtask={vi.fn()}
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Expand 1 sub-tasks for Keyboard parent" }),
+    );
+    const addButton = screen.getByRole("button", {
+      name: "Add sub-task under Keyboard parent",
+    });
+    addButton.focus();
+    await user.keyboard("{Enter}");
+
+    const input = screen.getByRole("textbox", {
+      name: "New sub-task title under Keyboard parent",
+    });
+    expect(input).toHaveAccessibleName("New sub-task title under Keyboard parent");
+    expect(input).toHaveFocus();
+  });
+
   it("highlights the selected task", () => {
     const tasks = [
       createTask({ id: "1", title: "Selected task" }),

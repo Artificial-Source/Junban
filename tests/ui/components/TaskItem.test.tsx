@@ -87,9 +87,12 @@ describe("TaskItem", () => {
     isSelected: false,
   };
 
-  it("renders the task title", () => {
+  it("renders the task title and stable post-bulk focus marker", () => {
     render(<TaskItem {...defaultProps} />);
     expect(screen.getByText("My Task")).toBeTruthy();
+    const openTask = screen.getByRole("button", { name: "Task: My Task" });
+    expect(openTask).toHaveAttribute("data-task-focus-control");
+    expect(openTask).toHaveAttribute("data-task-id", "t1");
   });
 
   it("calls onToggle when checkbox button is clicked", () => {
@@ -272,7 +275,7 @@ describe("TaskItem", () => {
     expect(onSelect).not.toHaveBeenCalled();
   });
 
-  it("keeps compact task controls at least 24px and keyboard-reveals actions", () => {
+  it("keeps compact task controls at 28px and keyboard-reveals actions", () => {
     render(<TaskItem {...defaultProps} dragHandleProps={{ tabIndex: 0 }} />);
 
     for (const name of [
@@ -281,7 +284,7 @@ describe("TaskItem", () => {
       "Set due date for My Task",
       "Reorder task My Task",
     ]) {
-      expect(screen.getByRole("button", { name }).className).toMatch(/(?:h-6.*w-6|w-6.*h-6)/);
+      expect(screen.getByRole("button", { name }).className).toMatch(/(?:h-7.*w-7|w-7.*h-7)/);
     }
     expect(screen.getByLabelText("Edit task: My Task").parentElement?.className).toContain(
       "group-focus-within:opacity-100",

@@ -289,13 +289,52 @@ test.describe("critical workflow accessibility", () => {
 
     await navigateTo(page, "Inbox");
     await waitForOpaqueTaskAncestors(page, "Sub-task parent");
+    const expandSubtasks = page.getByRole("button", {
+      name: "Expand 2 sub-tasks for Sub-task parent",
+    });
+    await expandSubtasks.focus();
+    await expect(expandSubtasks).toBeFocused();
+    await expandSubtasks.press("Enter");
+    const inlineAdd = page.getByRole("button", {
+      name: "Add sub-task under Sub-task parent",
+    });
+    await inlineAdd.focus();
+    await inlineAdd.press("Enter");
+    const inlineTitle = page.getByRole("textbox", {
+      name: "New sub-task title under Sub-task parent",
+    });
+    await expect(inlineTitle).toBeFocused();
     await expectNoUnexpectedAxeViolations(page, testInfo, {
-      name: "seeded-tagged-p2-task-list",
+      name: "seeded-inline-sub-task-editor",
       include: "#main-content",
       knownFindings: [],
     });
+
     await openTaskDetail(page, "Sub-task parent");
     const details = page.getByRole("dialog", { name: "Task details" });
+    await details.evaluate(async (dialog) => {
+      const surface = dialog.firstElementChild;
+      const animations = [
+        ...dialog.getAnimations(),
+        ...(surface instanceof HTMLElement ? surface.getAnimations() : []),
+      ];
+      await Promise.all(animations.map((animation) => animation.finished));
+    });
+    const detailAdd = details.getByRole("button", {
+      name: "Add sub-task in task details for Sub-task parent",
+    });
+    await detailAdd.focus();
+    await detailAdd.press("Enter");
+    const detailTitle = details.getByRole("textbox", {
+      name: "New sub-task title in task details for Sub-task parent",
+    });
+    await expect(detailTitle).toBeFocused();
+    await expectNoUnexpectedAxeViolations(page, testInfo, {
+      name: "seeded-detail-sub-task-editor",
+      include: '[role="dialog"][aria-label="Task details"]',
+      knownFindings: [],
+    });
+
     const subtaskMove = details.getByRole("button", { name: "Reorder sub-task Keyboard child" });
     const subtaskComplete = details.getByRole("button", {
       name: "Complete sub-task: Keyboard child",

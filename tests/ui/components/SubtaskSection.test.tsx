@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 vi.mock("lucide-react", () => ({
   Plus: (props: any) => <svg data-testid="plus-icon" {...props} />,
@@ -120,13 +121,21 @@ describe("SubtaskSection", () => {
     expect(screen.getByText("Add sub-task")).toBeTruthy();
   });
 
-  it("shows add subtask input when plus button is clicked", () => {
+  it("opens the explicitly named detail add editor from the keyboard", async () => {
+    const user = userEvent.setup();
     render(<SubtaskSection {...defaultProps} />);
 
-    const addBtn = screen.getByTitle("Add sub-task");
-    fireEvent.click(addBtn);
+    const addButton = screen.getByRole("button", {
+      name: "Add sub-task in task details for Parent Task",
+    });
+    addButton.focus();
+    await user.keyboard("{Enter}");
 
-    expect(screen.getByPlaceholderText("Add a sub-task...")).toBeTruthy();
+    const input = screen.getByRole("textbox", {
+      name: "New sub-task title in task details for Parent Task",
+    });
+    expect(input).toHaveAccessibleName("New sub-task title in task details for Parent Task");
+    expect(input).toHaveFocus();
   });
 
   it("retains an add draft, expanded controls, and focus when creation is rejected", async () => {

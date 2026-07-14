@@ -1,5 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { useState } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 vi.mock("../../../src/ui/context/SettingsContext.js", () => ({
   useGeneralSettings: () => ({
@@ -13,8 +15,33 @@ vi.mock("../../../src/ui/context/SettingsContext.js", () => ({
   }),
 }));
 
+const appLayoutFixtures = vi.hoisted(() => {
+  let taskTitles: string[] = [];
+  return {
+    getTaskTitles: () => taskTitles,
+    setTaskTitles: (nextTitles: string[]) => {
+      taskTitles = nextTitles;
+    },
+  };
+});
+
 vi.mock("../../../src/ui/app/ViewRenderer.js", () => ({
-  ViewRenderer: () => <section>Rendered view</section>,
+  ViewRenderer: () => (
+    <section>
+      <h1>Rendered view</h1>
+      {appLayoutFixtures.getTaskTitles().map((title) => (
+        <button
+          key={title}
+          type="button"
+          data-task-focus-control
+          data-task-id={title.toLowerCase().replaceAll(" ", "-")}
+          aria-label={`Task: ${title}`}
+        >
+          {title}
+        </button>
+      ))}
+    </section>
+  ),
 }));
 
 import { AppLayout } from "../../../src/ui/app/AppLayout.js";
@@ -103,7 +130,73 @@ function makeProps(overrides: Record<string, unknown> = {}) {
   } as any;
 }
 
+type BulkActionName = "complete" | "delete" | "move" | "tag";
+
+const acknowledgedBulkOutcome = {
+  state: "durably-acknowledged" as const,
+  operation: "tasks.bulkUpdate" as const,
+  committed: true as const,
+  durablyAcknowledged: true as const,
+  value: [],
+};
+
+const pendingBulkOutcome = {
+  state: "committed-persistence-pending" as const,
+  operation: "tasks.bulkUpdate" as const,
+  committed: true as const,
+  durablyAcknowledged: false as const,
+  value: [],
+  message: "Applied; persistence is pending",
+  retryable: true as const,
+};
+
+function BulkFocusHarness({
+  action,
+  outcome = acknowledgedBulkOutcome,
+  onRun,
+}: {
+  action: BulkActionName;
+  outcome?: typeof acknowledgedBulkOutcome | typeof pendingBulkOutcome;
+  onRun: () => void;
+}) {
+  const [selectedIds, setSelectedIds] = useState(() => new Set(["selected-task"]));
+  const [tasks, setTasks] = useState([{ id: "selected-task" }, { id: "remaining-task" }]);
+
+  const apply = async () => {
+    onRun();
+    const nextTitles = action === "delete" ? [] : ["Remaining task"];
+    appLayoutFixtures.setTaskTitles(nextTitles);
+    setTasks(nextTitles.map((title) => ({ id: title.toLowerCase().replaceAll(" ", "-") })));
+    setSelectedIds(new Set());
+    return outcome;
+  };
+
+  return (
+    <AppLayout
+      {...makeProps({
+        tasks,
+        multiSelectedIds: selectedIds,
+        projects: [{ id: "work", name: "Work" }],
+        handleBulkComplete: action === "complete" ? apply : vi.fn(),
+        handleBulkDelete: action === "delete" ? apply : vi.fn(),
+        handleBulkMoveToProject: action === "move" ? apply : vi.fn(),
+        handleBulkAddTag: action === "tag" ? apply : vi.fn(),
+      })}
+    />
+  );
+}
+
+function expectSafeFocus(target: HTMLElement) {
+  expect(target).toHaveFocus();
+  expect(target.isConnected).toBe(true);
+  expect(target).not.toBe(document.body);
+  expect(target.closest('[hidden], [aria-hidden="true"], [inert]')).toBeNull();
+}
+
 describe("AppLayout accessibility semantics", () => {
+  beforeEach(() => {
+    appLayoutFixtures.setTaskTitles([]);
+  });
   it("links the skip navigation control to the single focusable main landmark", () => {
     render(<AppLayout {...makeProps()} />);
 
@@ -232,6 +325,61 @@ describe("AppLayout accessibility semantics", () => {
       }
     }
   });
+
+  it.each([
+    ["complete", "Complete", false, false],
+    ["delete", "Delete", true, false],
+    ["move", "Work", false, true],
+    ["tag", "New tag", false, false],
+  ] as const)(
+    "restores stable focus after an applied bulk %s unmounts its action bar",
+    async (action, targetName, expectsMain, persistencePending) => {
+      const user = userEvent.setup();
+      const onRun = vi.fn();
+      appLayoutFixtures.setTaskTitles(["Selected task", "Remaining task"]);
+      render(
+        <BulkFocusHarness
+          action={action}
+          outcome={persistencePending ? pendingBulkOutcome : acknowledgedBulkOutcome}
+          onRun={onRun}
+        />,
+      );
+
+      if (action === "move") {
+        const move = await screen.findByRole("button", { name: "Move" });
+        move.focus();
+        expect(move).toHaveFocus();
+        await user.keyboard("{Enter}");
+        const project = screen.getByRole("button", { name: targetName });
+        project.focus();
+        expect(project).toHaveFocus();
+        await user.keyboard("{Enter}");
+      } else if (action === "tag") {
+        const tag = await screen.findByRole("button", { name: "Tag" });
+        tag.focus();
+        expect(tag).toHaveFocus();
+        await user.keyboard("{Enter}");
+        const input = screen.getByPlaceholderText("Tag name");
+        await waitFor(() => expect(input).toHaveFocus());
+        await user.type(input, targetName);
+        await user.keyboard("{Enter}");
+      } else {
+        const target = await screen.findByRole("button", { name: targetName });
+        target.focus();
+        expect(target).toHaveFocus();
+        await user.keyboard("{Enter}");
+      }
+
+      await waitFor(() => expect(screen.queryByText("1 selected")).not.toBeInTheDocument());
+      expect(onRun).toHaveBeenCalledOnce();
+      if (expectsMain) {
+        expect(screen.queryByRole("button", { name: /^Task:/ })).not.toBeInTheDocument();
+        expectSafeFocus(screen.getByRole("main"));
+      } else {
+        expectSafeFocus(screen.getByRole("button", { name: "Task: Remaining task" }));
+      }
+    },
+  );
 
   it("moves focus when a full task route changes to another task", () => {
     const { rerender } = render(

@@ -56,6 +56,7 @@ export function SubtaskSection({
 }: SubtaskSectionProps) {
   const [subtasksExpanded, setSubtasksExpanded] = useState(true);
   const contentId = useId();
+  const addInputId = useId();
   const [addingSubtask, setAddingSubtask] = useState(false);
   const [subtaskTitle, setSubtaskTitle] = useState("");
   const subtaskInputRef = useRef<HTMLInputElement>(null);
@@ -228,6 +229,8 @@ export function SubtaskSection({
         </button>
         {onAddSubtask && (
           <button
+            type="button"
+            aria-label={`Add sub-task in task details for ${task.title}`}
             onClick={() => {
               setAddingSubtask(true);
               setSubtasksExpanded(true);
@@ -301,7 +304,11 @@ export function SubtaskSection({
                 {/* Spacer for drag handle alignment */}
                 <span className="w-[14px] flex-shrink-0" />
                 <div className="w-4 h-4 rounded-full border-2 border-dashed border-on-surface-muted/40 flex-shrink-0" />
+                <label htmlFor={addInputId} className="sr-only">
+                  New sub-task title in task details for {task.title}
+                </label>
                 <input
+                  id={addInputId}
                   ref={subtaskInputRef}
                   type="text"
                   value={subtaskTitle}

@@ -34,13 +34,15 @@ export type QuickCaptureCreateTask = (
 ) => Promise<TaskMutationOutcome<Task>>;
 
 const PENDING_MESSAGE =
-  "Task added, but saving is still finishing in the main app. Keep the main app open so Junban can recover it there. Do not submit it again.";
+  "Task added, but saving is still pending. Check save with this exact submission, or close and use Retry save in the main app. Do not submit it again.";
 const INVALID_REQUEST_MESSAGE =
   "Junban could not use this capture request. Edit the draft and submit it again.";
 const CONFLICT_MESSAGE =
   "This capture no longer matches its original submission. Edit the draft and submit it again.";
-const UNKNOWN_MESSAGE =
+const UNKNOWN_RETRYABLE_MESSAGE =
   "Junban could not confirm whether the task was added. Retry to safely check the same submission.";
+const UNKNOWN_FINAL_MESSAGE =
+  "Junban can no longer safely verify this capture identity. Check the main app before beginning a different capture; do not submit this task again.";
 const RETRYABLE_FAILURE_MESSAGE = "The task was not added. Retry when you are ready.";
 const FINAL_FAILURE_MESSAGE =
   "The task could not be added. Edit the draft before submitting it again.";
@@ -87,10 +89,12 @@ function ackFromOutcome(
     return failedAck(requestId, commitState, FINAL_FAILURE_MESSAGE, false);
   }
 
-  const retryable = outcome.retryable || outcome.committed === undefined;
+  const retryable = outcome.retryable;
   const message =
     commitState === "unknown"
-      ? UNKNOWN_MESSAGE
+      ? retryable
+        ? UNKNOWN_RETRYABLE_MESSAGE
+        : UNKNOWN_FINAL_MESSAGE
       : retryable
         ? RETRYABLE_FAILURE_MESSAGE
         : FINAL_FAILURE_MESSAGE;
@@ -144,7 +148,9 @@ export function useQuickCaptureReceiver(handleCreateTask: QuickCaptureCreateTask
                   });
                   ack = ackFromOutcome(request.requestId, outcome);
                 } catch {
-                  ack = failedAck(request.requestId, "unknown", UNKNOWN_MESSAGE, true);
+                  // An unexpected throw has no typed replay guarantee. Preserve the identity and
+                  // require main-app inspection instead of suggesting an unsafe automatic retry.
+                  ack = failedAck(request.requestId, "unknown", UNKNOWN_FINAL_MESSAGE, false);
                 }
               }
 

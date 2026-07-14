@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -40,6 +41,7 @@ vi.mock("../../../src/ui/components/TaskInput.js", () => ({
   TaskInput: ({
     onSubmit,
     placeholder,
+    autoFocusTrigger,
     value,
     onValueChange,
     disabled,
@@ -47,39 +49,48 @@ vi.mock("../../../src/ui/components/TaskInput.js", () => ({
   }: {
     onSubmit: (value: unknown, submittedValue: string) => void;
     placeholder?: string;
+    autoFocusTrigger?: number;
     value: string;
     onValueChange: (value: string) => void;
     disabled?: boolean;
     inputAriaDescribedBy?: string;
-  }) => (
-    <input
-      data-testid="task-input"
-      placeholder={placeholder}
-      value={value}
-      disabled={disabled}
-      aria-describedby={inputAriaDescribedBy}
-      onChange={(event) => onValueChange(event.target.value)}
-      onKeyDown={(event) => {
-        if (event.key !== "Enter") return;
-        onSubmit(
-          {
-            title: value || "test task",
-            priority: null,
-            tags: [],
-            project: null,
-            dueDate: null,
-            dueTime: false,
-            recurrence: null,
-            estimatedMinutes: null,
-            deadline: null,
-            isSomeday: false,
-            dreadLevel: null,
-          },
-          value,
-        );
-      }}
-    />
-  ),
+  }) => {
+    const inputRef = useRef<HTMLInputElement>(null);
+    useEffect(() => {
+      if (autoFocusTrigger) inputRef.current?.focus();
+    }, [autoFocusTrigger]);
+
+    return (
+      <input
+        ref={inputRef}
+        data-testid="task-input"
+        placeholder={placeholder}
+        value={value}
+        disabled={disabled}
+        aria-describedby={inputAriaDescribedBy}
+        onChange={(event) => onValueChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter") return;
+          onSubmit(
+            {
+              title: value || "test task",
+              priority: null,
+              tags: [],
+              project: null,
+              dueDate: null,
+              dueTime: false,
+              recurrence: null,
+              estimatedMinutes: null,
+              deadline: null,
+              isSomeday: false,
+              dreadLevel: null,
+            },
+            value,
+          );
+        }}
+      />
+    );
+  },
 }));
 
 function currentRequest(index = mocks.emitTo.mock.calls.length - 1): QuickCaptureRequestPayload {
@@ -90,6 +101,16 @@ function acknowledge(index: number, ack: QuickCaptureAckPayload): void {
   act(() => {
     mocks.listeners[index]?.({ payload: ack });
   });
+}
+
+function pendingAck(requestId: string): QuickCaptureAckPayload {
+  return {
+    requestId,
+    state: "committed-persistence-pending",
+    message:
+      "Task added, but saving is still pending. Check save with this exact submission, or close and use Retry save in the main app. Do not submit it again.",
+    retryable: false,
+  };
 }
 
 async function submitDraft(draft = "Buy milk"): Promise<HTMLInputElement> {
@@ -152,7 +173,7 @@ describe("QuickCapture sender", () => {
     expect(mocks.unlisteners[0]).toHaveBeenCalledTimes(1);
   });
 
-  it("retains the draft and stable request ID after a retryable failed ack", async () => {
+  it("retains the draft, focus, and stable request ID after a contract-safe failed ack", async () => {
     render(<QuickCapture />);
     const input = await submitDraft();
     const firstRequest = currentRequest();
@@ -168,6 +189,7 @@ describe("QuickCapture sender", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("not added");
     expect(input.value).toBe("Buy milk");
     expect(input.disabled).toBe(false);
+    await waitFor(() => expect(input).toHaveFocus());
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 
     await waitFor(() => expect(mocks.emitTo).toHaveBeenCalledTimes(2));
@@ -252,30 +274,114 @@ describe("QuickCapture sender", () => {
       retryable: true,
     });
     fireEvent.blur(window);
+    fireEvent.keyDown(document, { key: "Escape" });
     expect(mocks.hide).not.toHaveBeenCalled();
   });
 
-  it("keeps known-applied persistence-pending captures visible and disables resubmit", async () => {
+  it("checks a pending save with the identical request, coalesces clicks, and clears on durable replay", async () => {
     render(<QuickCapture />);
     const input = await submitDraft();
     const request = currentRequest();
 
-    acknowledge(0, {
+    acknowledge(0, pendingAck(request.requestId));
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("main app");
+    expect(alert).toHaveTextContent("Do not submit");
+    const checkSave = screen.getByRole("button", { name: "Check save" });
+    await waitFor(() => expect(checkSave).toHaveFocus());
+    expect(input.value).toBe("Buy milk");
+    expect(input.disabled).toBe(true);
+
+    fireEvent.click(checkSave);
+    fireEvent.click(checkSave);
+
+    await waitFor(() => expect(mocks.emitTo).toHaveBeenCalledTimes(2));
+    expect(currentRequest()).toEqual(request);
+    expect(screen.getByRole("button", { name: "Checking save…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Close" })).toHaveFocus();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(mocks.emitTo).toHaveBeenCalledTimes(2);
+
+    acknowledge(1, { requestId: request.requestId, state: "durably-acknowledged" });
+
+    expect(input.value).toBe("");
+    await waitFor(() => expect(mocks.hide).toHaveBeenCalledTimes(1));
+    expect(mocks.unlisteners[1]).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows explicit Close and Escape only after clearly acknowledging the applied-pending task", async () => {
+    const first = render(<QuickCapture />);
+    const firstInput = await submitDraft("Close pending");
+    const firstRequest = currentRequest();
+    acknowledge(0, pendingAck(firstRequest.requestId));
+
+    fireEvent.blur(window);
+    expect(mocks.hide).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+
+    await waitFor(() => expect(mocks.hide).toHaveBeenCalledTimes(1));
+    expect(firstInput).toHaveValue("");
+    expect(screen.queryByRole("alert")).toBeNull();
+    first.unmount();
+
+    render(<QuickCapture />);
+    const secondInput = await submitDraft("Escape pending");
+    const secondRequest = currentRequest();
+    acknowledge(1, pendingAck(secondRequest.requestId));
+    expect(screen.getByRole("alert")).toHaveTextContent("Task added");
+
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    await waitFor(() => expect(mocks.hide).toHaveBeenCalledTimes(2));
+    expect(secondInput).toHaveValue("");
+  });
+
+  it("keeps applied semantics after an unverifiable retry and never falls back to a new key", async () => {
+    render(<QuickCapture />);
+    const input = await submitDraft("Already applied");
+    const request = currentRequest();
+    acknowledge(0, pendingAck(request.requestId));
+
+    fireEvent.click(screen.getByRole("button", { name: "Check save" }));
+    await waitFor(() => expect(mocks.emitTo).toHaveBeenCalledTimes(2));
+    acknowledge(1, {
       requestId: request.requestId,
-      state: "committed-persistence-pending",
-      message:
-        "Task added, but saving is still finishing in the main app. Keep the main app open so Junban can recover it there. Do not submit it again.",
+      state: "failed",
+      commitState: "unknown",
+      message: "This request identity can no longer be verified.",
       retryable: false,
     });
 
-    expect(screen.getByRole("alert")).toHaveTextContent("main app");
-    expect(screen.getByRole("alert")).toHaveTextContent("Do not submit");
-    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-    expect(input.value).toBe("Buy milk");
-    expect(input.disabled).toBe(true);
-    fireEvent.keyDown(input, { key: "Enter" });
-    expect(mocks.emitTo).toHaveBeenCalledTimes(1);
-    expect(mocks.hide).not.toHaveBeenCalled();
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("already applied");
+    expect(alert).toHaveTextContent("Do not submit it again");
+    expect(screen.queryByRole("button", { name: "Check save" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Close" })).toHaveFocus();
+    expect(input).toBeDisabled();
+    expect(mocks.emitTo).toHaveBeenCalledTimes(2);
+  });
+
+  it("retains the same applied identity when a pending save check is safely retryable", async () => {
+    render(<QuickCapture />);
+    await submitDraft("Pending check");
+    const request = currentRequest();
+    acknowledge(0, pendingAck(request.requestId));
+
+    fireEvent.click(screen.getByRole("button", { name: "Check save" }));
+    await waitFor(() => expect(mocks.emitTo).toHaveBeenCalledTimes(2));
+    acknowledge(1, {
+      requestId: request.requestId,
+      state: "failed",
+      commitState: "unknown",
+      message: "Check unavailable.",
+      retryable: true,
+    });
+
+    expect(screen.getByRole("alert")).toHaveTextContent("already added");
+    fireEvent.click(screen.getByRole("button", { name: "Check save" }));
+    await waitFor(() => expect(mocks.emitTo).toHaveBeenCalledTimes(3));
+    expect(currentRequest()).toEqual(request);
   });
 
   it("cleans up an unresolved listener on unmount and ignores its late ack", async () => {

@@ -271,6 +271,8 @@ describe("TaskContext", () => {
       code: "POST_COMMIT_DURABILITY_FAILED",
       committed: true,
       retryable: true,
+      hasCommittedValue: true,
+      committedValue: { id: "task-1", title: "Created task", status: "pending" },
     });
     taskApiMocks.createTask.mockRejectedValue(pendingError);
     taskApiMocks.listTasks.mockResolvedValue([]);

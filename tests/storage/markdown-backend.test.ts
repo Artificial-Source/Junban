@@ -1991,6 +1991,7 @@ describe("MarkdownBackend", () => {
         state: "committed",
         resultJson,
         resultBytes: new TextEncoder().encode(resultJson).byteLength,
+        reservedResultBytes: 0,
         createdAt: now,
         updatedAt: now,
       });
@@ -2001,6 +2002,46 @@ describe("MarkdownBackend", () => {
 
       expect(() => new MarkdownBackend(tmpDir).initialize()).toThrow(
         /Operation receipt .* is duplicated/,
+      );
+    });
+
+    it("upgrades legacy pending reservations and rejects weakened v2 reservations", () => {
+      const receiptPath = path.join(tmpDir, "_operation_receipts.json");
+      const pending = {
+        operation: "tasks.update",
+        identity: "junban-1.1.123456789012345678901",
+        identityVersion: 1,
+        issuedAt: 1,
+        fingerprint: "a".repeat(64),
+        state: "pending",
+        resultJson: null,
+        resultBytes: 0,
+        createdAt: now,
+        updatedAt: now,
+      };
+      fs.writeFileSync(
+        receiptPath,
+        JSON.stringify({
+          version: 1,
+          prunedThroughIssuedAt: 0,
+          updatedAt: now,
+          receipts: [pending],
+        }),
+        "utf8",
+      );
+
+      const legacy = new MarkdownBackend(tmpDir);
+      legacy.initialize();
+      expect(legacy.getOperationReceipt(pending.operation, pending.identity)).toMatchObject({
+        reservedResultBytes: 32 * 1024 * 1024,
+      });
+      legacy.updateOperationReceipt(pending.operation, pending.identity, { updatedAt: now });
+      const weakened = JSON.parse(fs.readFileSync(receiptPath, "utf8"));
+      weakened.receipts[0].reservedResultBytes = 0;
+      fs.writeFileSync(receiptPath, JSON.stringify(weakened), "utf8");
+
+      expect(() => new MarkdownBackend(tmpDir).initialize()).toThrow(
+        /Pending receipt lacks its worst-case reservation/,
       );
     });
 

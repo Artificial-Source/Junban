@@ -29,7 +29,7 @@ The converged HTTP operation domains return a top-level JSON envelope so existin
 }
 ```
 
-`details` is optional and is normally present for Zod validation failures. `ApiError` also preserves canonical `committed` and `retryable` booleans when an error envelope supplies them, so UI mutation classification does not collapse a known post-commit durability failure into an ordinary failure. The status mapping is fixed: `VALIDATION_ERROR`, `INVALID_JSON`, and `INVALID_URL_ENCODING` are 400; `NOT_FOUND` is 404; `CONFLICT` and actionable Markdown `MARKDOWN_VAULT_CAPACITY_EXCEEDED` failures are 409; `PAYLOAD_TOO_LARGE` is 413; and `INTERNAL_ERROR` is 500. Internal errors are masked. Unknown paths under the reserved `/api` namespace return `{ "error": "Not found", "code": "NOT_FOUND" }`; they never return the SPA HTML shell. Hono and Vite AI JSON limits both return `{ "error": "Request body too large", "code": "PAYLOAD_TOO_LARGE" }`. `INVALID_JSON` is emitted only by an explicit request-body parser; a `SyntaxError` from application code or corrupt stored JSON is `INTERNAL_ERROR`. Relation cycles, duplicate relations, task-restore collisions, and duplicate project/tag names use an explicit typed `ConflictError`; adapters never infer conflicts from error-message text. `GET /api/stats/daily` validates both dates as `YYYY-MM-DD` and rejects reversed ranges. This is a breaking contract for clients that compared complete legacy error objects or error text; use `code` instead. Authentication failures remain owned by the server/security middleware and are intentionally unchanged.
+`details` is optional and is normally present for Zod validation failures. `ApiError` also preserves canonical `committed` and `retryable` booleans when an error envelope supplies them. For task `POST_COMMIT_DURABILITY_FAILED` responses it additionally preserves `hasCommittedValue: true` and the exact `committedValue` (the value field is omitted only for an exact void result); `TaskMutationOutcome` uses that value and its completion/update/delete transaction delta to represent the change as applied and undoable instead of fabricating an `undefined` result. The status mapping is fixed: `VALIDATION_ERROR`, `INVALID_JSON`, and `INVALID_URL_ENCODING` are 400; `NOT_FOUND` is 404; `CONFLICT` and actionable Markdown `MARKDOWN_VAULT_CAPACITY_EXCEEDED` failures are 409; `PAYLOAD_TOO_LARGE` is 413; and `INTERNAL_ERROR` is 500. Internal errors are masked. Unknown paths under the reserved `/api` namespace return `{ "error": "Not found", "code": "NOT_FOUND" }`; they never return the SPA HTML shell. Hono and Vite AI JSON limits both return `{ "error": "Request body too large", "code": "PAYLOAD_TOO_LARGE" }`. `INVALID_JSON` is emitted only by an explicit request-body parser; a `SyntaxError` from application code or corrupt stored JSON is `INTERNAL_ERROR`. Relation cycles, duplicate relations, task-restore collisions, and duplicate project/tag names use an explicit typed `ConflictError`; adapters never infer conflicts from error-message text. `GET /api/stats/daily` validates both dates as `YYYY-MM-DD` and rejects reversed ranges. This is a breaking contract for clients that compared complete legacy error objects or error text; use `code` instead. Authentication failures remain owned by the server/security middleware and are intentionally unchanged.
 
 ```
 src/ui/api/
@@ -144,6 +144,31 @@ The legacy `GET /api/tasks/reminders/due` remains a read-only compatibility quer
 
 ---
 
+## Task mutation identity and receipt contract
+
+> **Breaking unreleased 1.x API change:** task mutation success payloads and several success statuses changed. Resource creation/restoration returns HTTP 201, relation removal returns 204, and other task mutations return the exact receipt described below. Clients written against the prior bare bulk arrays or delete object must migrate before the next 1.x release.
+
+An explicit task `Idempotency-Key` has the grammar `junban-1.<base36-issued-at>.<21-character-URL-safe-nonce>`. The nonce alphabet is `0-9A-Za-z_-`; the issued-at component is a non-negative millisecond timestamp. Call `generateOperationIdentity()` once when a logical action begins and retain that exact value for every uncertain retry. Never generate a replacement key merely because a response was lost. Omitting the key intentionally creates a fresh internal identity per invocation and therefore never deduplicates two keyless actions.
+
+The durable receipt is the replay authority, including after task deletion, process recreation, or storage reload. Process-local state only joins an active request or persistence retry. Canonical terminal outcomes are:
+
+| Code                                  | Meaning and client action                                                                                                                                                      |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `IDEMPOTENCY_OUTCOME_EXPIRED`         | Persisted pruning authority proves that the old result is no longer replayable. Do not re-execute the uncertain old action with a new key. A new key is only for a genuinely new user action. |
+| `IDEMPOTENCY_OUTCOME_UNVERIFIABLE`    | The mutation may have committed, but Junban cannot return an exact verified result. Fail closed and reconcile/read state; do not retry the domain mutation under a replacement key. |
+| `IDEMPOTENCY_CAPACITY_EXCEEDED`       | No domain commit occurred. Retry the same identity only when `retryable: true`; `retryable: false` means that action's exact result cannot fit the bounded contract.             |
+| `POST_COMMIT_DURABILITY_FAILED`       | The domain change is already committed (`committed: true`, `retryable: true`). Retry persistence with the same identity; never issue the domain action again. Task HTTP/Vite responses include exact `committedValue`. |
+
+Bulk complete, update, and delete accept at most 500 task IDs and return compact shared-delta envelopes:
+
+```ts
+type BulkCompleteReceipt = { results: Task[]; completionDelta: TaskCompletionDelta };
+type BulkUpdateReceipt = { results: Task[]; updateDelta: TaskUpdateDelta };
+type BulkDeleteReceipt = { results: Task[]; deleteDelta: { relations: TaskRelationRow[] } };
+```
+
+The shared delta occurs only once at the top level, never once per task. This keeps the maximum legal 500-task response and durable replay receipt bounded. Hono and Vite both enforce request bytes and JSON parsing before validating idempotency metadata, so a malformed or oversized request cannot be changed into a key-validation response.
+
 ## tasks.ts
 
 - **Path:** `src/ui/api/tasks.ts`
@@ -155,13 +180,13 @@ The legacy `GET /api/tasks/reminders/due` remains a read-only compatibility quer
 | `listTasks`          | `(params?: { search?, projectId?, status? }) => Promise<Task[]>` | List all tasks with optional filters        |
 | `getTask`            | `(id) => Promise<Task>`                                          | Get one task for current-state validation   |
 | `createTask`         | `(input: CreateTaskInput) => Promise<Task>`                      | Create a new task                           |
-| `completeTask`       | `(id) => Promise<Task>`                                          | Mark task as completed                      |
-| `updateTask`         | `(id, input: UpdateTaskInput) => Promise<Task>`                  | Update task fields                          |
-| `deleteTask`         | `(id) => Promise<void>`                                          | Delete a task                               |
-| `restoreTask`        | `(task: Task) => Promise<Task>`                                  | Restore a previously deleted task           |
-| `completeManyTasks`  | `(ids) => Promise<Task[]>`                                       | Bulk complete                               |
-| `deleteManyTasks`    | `(ids) => Promise<void>`                                         | Bulk delete                                 |
-| `updateManyTasks`    | `(ids, changes) => Promise<Task[]>`                              | Bulk update                                 |
+| `completeTask`       | `(id) => Promise<TaskCompletionReceipt>`                          | Complete with exact undo delta               |
+| `updateTask`         | `(id, input: UpdateTaskInput) => Promise<TaskUpdateReceipt>`      | Update with exact undo delta                 |
+| `deleteTask`         | `(id) => Promise<TaskDeleteReceipt>`                              | Delete with exact restorable receipt         |
+| `restoreTask`        | `(task: Task) => Promise<Task>`                                   | Restore a previously deleted task            |
+| `completeManyTasks`  | `(ids) => Promise<BulkTaskCompletionReceipt>`                     | Bulk results plus one shared completion delta |
+| `deleteManyTasks`    | `(ids) => Promise<BulkTaskDeleteReceipt>`                         | Bulk results plus one shared delete delta    |
+| `updateManyTasks`    | `(ids, changes) => Promise<BulkTaskUpdateReceipt>`                | Bulk results plus one shared update delta    |
 | `fetchDueReminders`  | `() => Promise<Task[]>`                                          | Get tasks with due reminders                |
 | `listTaskTree`       | `() => Promise<Task[]>`                                          | Get flat task tree with hierarchy           |
 | `getChildren`        | `(parentId) => Promise<Task[]>`                                  | Get subtasks of a parent                    |
@@ -195,7 +220,7 @@ The legacy `GET /api/tasks/reminders/due` remains a read-only compatibility quer
   - `GET /api/tasks/:id/relations`
   - `POST /api/tasks/:id/relations`
   - `DELETE /api/tasks/:id/relations/:relatedId`
-- **Notes:** Every mutating function accepts a final optional `{ idempotencyKey }`. Fetch mode sends that stable value as `Idempotency-Key`; direct mode gives it to the persistence-aware gateway. Keys are trimmed, limited to 200 non-control characters, and reused only for the same logical target/body. Hono owns one task-route replay gateway and Vite owns one gateway per app-services lifetime. Both use canonical target/body fingerprints, join concurrent duplicates, replay a same-key result after a lost response, and return `CONFLICT` if the key is reused with changed input. When callers omit the header/options, application operations generate a fresh non-retained identity for each invocation, so unrelated keyless operations are never accidentally deduplicated. The Vite inline transport includes `/tasks/import` in the same contract. Imports retain rollback safety. Hono, Vite, and direct errors preserve post-commit `committed: true`/`retryable: true` metadata. Shared Zod validation still covers bulk IDs, reorder, patch, and relation payloads.
+- **Notes:** Every mutating function accepts a final optional `{ idempotencyKey }`. Fetch mode sends the structured stable value as `Idempotency-Key`; direct mode gives it to the persistence-aware gateway. Keys are trimmed, limited to 200 non-control characters, parsed with the versioned grammar above, and reused only for the same logical target/body. Durable storage—not the process-local gateway—is authoritative for completed replay, expiry, and pruning. Both transports use canonical target/body fingerprints, join active duplicates, replay a same-key exact result after a lost response, and return `CONFLICT` if the key is reused with changed input. When callers omit the header/options, application operations generate a fresh non-retained identity for each invocation, so unrelated keyless operations are never accidentally deduplicated. The Vite inline transport includes `/tasks/import` in the same contract. Imports retain rollback safety and growth-aware preflight limits. Hono, Vite, and direct errors preserve canonical commit/retry metadata, while task HTTP/Vite post-commit failures also carry the exact applied value. Shared Zod validation still covers the 500-ID bulk limit, reorder, patch, and relation payloads.
 
 ---
 

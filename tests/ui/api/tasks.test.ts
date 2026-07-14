@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { generateOperationIdentity } from "../../../src/utils/ids.js";
+import { taskMutationErrorOutcome } from "../../../src/ui/task-mutations.js";
 
 vi.mock("../../../src/utils/tauri.js", () => ({
   isTauri: () => false,
@@ -236,13 +237,16 @@ describe("deleteTask", () => {
 // ---------------------------------------------------------------------------
 describe("completeManyTasks", () => {
   it("POSTs to /api/tasks/bulk/complete with ids", async () => {
-    const tasks = [
-      { id: "t1", status: "completed" },
-      { id: "t2", status: "completed" },
-    ];
+    const receipt = {
+      results: [
+        { id: "t1", status: "completed" },
+        { id: "t2", status: "completed" },
+      ],
+      completionDelta: { changedTasks: [], createdOccurrences: [] },
+    };
     mockFetch.mockResolvedValueOnce({
       ok: true,
-      json: () => Promise.resolve(tasks),
+      json: () => Promise.resolve(receipt),
     });
 
     const result = await completeManyTasks(["t1", "t2"]);
@@ -252,7 +256,7 @@ describe("completeManyTasks", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ids: ["t1", "t2"] }),
     });
-    expect(result).toEqual(tasks);
+    expect(result).toEqual(receipt);
   });
 });
 
@@ -263,7 +267,11 @@ describe("deleteManyTasks", () => {
   it("POSTs to /api/tasks/bulk/delete with ids", async () => {
     mockFetch.mockResolvedValueOnce({
       ok: true,
-      json: () => Promise.resolve({ tasks: [{ id: "t1" }, { id: "t2" }], relations: [] }),
+      json: () =>
+        Promise.resolve({
+          results: [{ id: "t1" }, { id: "t2" }],
+          deleteDelta: { relations: [] },
+        }),
     });
 
     await deleteManyTasks(["t1", "t2"]);
@@ -291,10 +299,13 @@ describe("deleteManyTasks", () => {
 // ---------------------------------------------------------------------------
 describe("updateManyTasks", () => {
   it("POSTs to /api/tasks/bulk/update with ids and changes", async () => {
-    const updated = [{ id: "t1", priority: 1 }];
+    const receipt = {
+      results: [{ id: "t1", priority: 1 }],
+      updateDelta: { changedTasks: [] },
+    };
     mockFetch.mockResolvedValueOnce({
       ok: true,
-      json: () => Promise.resolve(updated),
+      json: () => Promise.resolve(receipt),
     });
 
     const result = await updateManyTasks(["t1"], { priority: 1 });
@@ -304,7 +315,7 @@ describe("updateManyTasks", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ids: ["t1"], changes: { priority: 1 } }),
     });
-    expect(result).toEqual(updated);
+    expect(result).toEqual(receipt);
   });
 });
 
@@ -429,6 +440,63 @@ describe("reorderTasks", () => {
 // ---------------------------------------------------------------------------
 // importTasks
 // ---------------------------------------------------------------------------
+describe("applied persistence-pending task transport", () => {
+  it.each([
+    {
+      operation: "tasks.update" as const,
+      call: () => updateTask("task-1", { title: "Updated" }),
+      value: {
+        id: "task-1",
+        title: "Updated",
+        updateDelta: { changedTasks: [{ id: "task-1", before: {}, after: {} }] },
+      },
+    },
+    {
+      operation: "tasks.complete" as const,
+      call: () => completeTask("task-1"),
+      value: {
+        id: "task-1",
+        status: "completed",
+        completionDelta: { changedTasks: [], createdOccurrences: [] },
+      },
+    },
+    {
+      operation: "tasks.delete" as const,
+      call: () => deleteTask("task-1"),
+      value: { tasks: [{ id: "task-1" }], relations: [] },
+    },
+  ])("preserves the exact $operation undo value", async ({ operation, call, value }) => {
+    mockFetch.mockResolvedValueOnce({
+      ok: false,
+      status: 503,
+      headers: new Headers(),
+      url: `http://localhost/api/${operation}`,
+      json: () =>
+        Promise.resolve({
+          error: "save pending",
+          code: "POST_COMMIT_DURABILITY_FAILED",
+          committed: true,
+          retryable: true,
+          hasCommittedValue: true,
+          committedValue: value,
+        }),
+    });
+
+    let error: unknown;
+    try {
+      await call();
+    } catch (caught) {
+      error = caught;
+    }
+    expect(taskMutationErrorOutcome(operation, error)).toMatchObject({
+      state: "committed-persistence-pending",
+      committed: true,
+      retryable: true,
+      value,
+    });
+  });
+});
+
 describe("importTasks", () => {
   it("POSTs to /api/tasks/import with tasks array", async () => {
     const importResult = { imported: 2, errors: [] };

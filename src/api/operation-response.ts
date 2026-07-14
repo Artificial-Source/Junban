@@ -16,13 +16,14 @@ export async function operationResponse<T>(
   c: Context,
   operation: () => Promise<T>,
   successStatus: ContentfulStatusCode | 204 = 200,
+  options: { includeCommittedValue?: boolean } = {},
 ): Promise<Response> {
   try {
     const value = await operation();
     if (successStatus === 204) return c.body(null, 204);
     return c.json(value, successStatus as ContentfulStatusCode);
   } catch (error) {
-    const { status, body } = operationErrorEnvelope(error);
+    const { status, body } = operationErrorEnvelope(error, options);
     return c.json(body, status);
   }
 }

@@ -18,6 +18,7 @@ export type TaskMutationOperation =
 interface CanonicalMutationError {
   code?: unknown;
   committed?: unknown;
+  hasCommittedValue?: unknown;
   committedValue?: unknown;
   retryable?: unknown;
 }
@@ -84,14 +85,17 @@ export function taskMutationErrorOutcome<T>(
   const retryable = typeof canonical?.retryable === "boolean" ? canonical.retryable : false;
   const message = error instanceof Error ? error.message : getErrorMessage(error);
 
-  if (canonical?.committed === true) {
+  if (
+    canonical?.committed === true &&
+    canonical.hasCommittedValue === true &&
+    Object.prototype.hasOwnProperty.call(canonical, "committedValue")
+  ) {
     return {
       state: "committed-persistence-pending",
       operation,
       committed: true,
       durablyAcknowledged: false,
-      value: (canonical as CanonicalMutationError & { committedValue?: unknown })
-        .committedValue as T,
+      value: canonical.committedValue as T,
       ...(code ? { code } : {}),
       message,
       retryable,

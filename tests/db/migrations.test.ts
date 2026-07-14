@@ -66,13 +66,13 @@ function copyMigrationsThrough0009(): string {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-migrations-"));
   fs.mkdirSync(path.join(tempDir, "meta"), { recursive: true });
   for (const entry of fs.readdirSync(migrationsFolder)) {
-    if (/^001[0-5]_/.test(entry)) continue;
+    if (/^001[0-6]_/.test(entry)) continue;
     const source = path.join(migrationsFolder, entry);
     const dest = path.join(tempDir, entry);
     if (fs.statSync(source).isFile()) fs.copyFileSync(source, dest);
   }
   for (const entry of fs.readdirSync(path.join(migrationsFolder, "meta"))) {
-    if (/^001[0-5]_/.test(entry)) continue;
+    if (/^001[0-6]_/.test(entry)) continue;
     if (entry === "_journal.json") {
       const journal = JSON.parse(
         fs.readFileSync(path.join(migrationsFolder, "meta", entry), "utf-8"),
@@ -84,7 +84,8 @@ function copyMigrationsThrough0009(): string {
           migration.tag !== "0012_durable_reminder_delivery" &&
           migration.tag !== "0013_reminder_retention_indexes" &&
           migration.tag !== "0014_task_creation_identity" &&
-          migration.tag !== "0015_operation_receipts",
+          migration.tag !== "0015_operation_receipts" &&
+          migration.tag !== "0016_receipt_reservations",
       );
       fs.writeFileSync(path.join(tempDir, "meta", entry), JSON.stringify(journal, null, 2));
       continue;
@@ -129,6 +130,83 @@ describe("SQLite migrations", () => {
         "creation_identity",
       );
       expect(indexExists(sqlite, "idx_tasks_creation_identity")).toBe(true);
+      expect(
+        sqlite.prepare("SELECT reserved_result_bytes FROM operation_receipts LIMIT 1").columns()[0]
+          ?.name,
+      ).toBe("reserved_result_bytes");
+      expect(() =>
+        sqlite
+          .prepare(
+            `INSERT INTO operation_receipts
+              (operation, identity, identity_version, issued_at, fingerprint, state,
+               result_json, result_bytes, reserved_result_bytes, created_at, updated_at)
+             VALUES (?, ?, 1, 1, ?, 'pending', NULL, 0, 0, ?, ?)`,
+          )
+          .run(
+            "tasks.update",
+            "junban-1.1.123456789012345678901",
+            "a".repeat(64),
+            "2026-07-13T12:00:00.000Z",
+            "2026-07-13T12:00:00.000Z",
+          ),
+      ).toThrow(/CHECK constraint failed/);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("upgrades persisted pending receipts to worst-case reservations", () => {
+    const sqlite = new Database(":memory:");
+    try {
+      const executeMigration = (name: string) =>
+        sqlite.exec(
+          fs
+            .readFileSync(path.join(migrationsFolder, name), "utf8")
+            .replaceAll("--> statement-breakpoint", ""),
+        );
+      executeMigration("0015_operation_receipts.sql");
+      const insert = sqlite.prepare(
+        `INSERT INTO operation_receipts
+          (operation, identity, identity_version, issued_at, fingerprint, state,
+           result_json, result_bytes, created_at, updated_at)
+         VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      const timestamp = "2026-07-13T12:00:00.000Z";
+      insert.run(
+        "tasks.update",
+        "junban-1.1.123456789012345678901",
+        1,
+        "a".repeat(64),
+        "pending",
+        null,
+        0,
+        timestamp,
+        timestamp,
+      );
+      const resultJson = JSON.stringify({ version: 1, hasValue: true, value: "done" });
+      insert.run(
+        "tasks.update",
+        "junban-1.2.123456789012345678902",
+        2,
+        "a".repeat(64),
+        "committed",
+        resultJson,
+        Buffer.byteLength(resultJson),
+        timestamp,
+        timestamp,
+      );
+
+      executeMigration("0016_receipt_reservations.sql");
+      expect(
+        sqlite
+          .prepare(
+            "SELECT state, reserved_result_bytes AS reserved FROM operation_receipts ORDER BY issued_at",
+          )
+          .all(),
+      ).toEqual([
+        { state: "pending", reserved: 32 * 1024 * 1024 },
+        { state: "committed", reserved: 0 },
+      ]);
     } finally {
       sqlite.close();
     }

@@ -28,10 +28,23 @@ export interface OperationErrorEnvelope {
   retryable?: boolean;
 }
 
+export interface OperationErrorEnvelopeOptions {
+  /** Task mutation transports return the exact known committed value for recovery. */
+  includeCommittedValue?: boolean;
+}
+
+export interface AppliedPersistencePendingErrorBody extends PostCommitDurabilityErrorBody {
+  hasCommittedValue: true;
+  committedValue?: unknown;
+}
+
 /** Map a transport-neutral operation failure onto the canonical HTTP contract. */
-export function operationErrorEnvelope(error: unknown): {
+export function operationErrorEnvelope(
+  error: unknown,
+  options: OperationErrorEnvelopeOptions = {},
+): {
   status: OperationErrorHttpStatus | 503;
-  body: OperationErrorEnvelope | PostCommitDurabilityErrorBody;
+  body: OperationErrorEnvelope | PostCommitDurabilityErrorBody | AppliedPersistencePendingErrorBody;
 } {
   if (
     error !== null &&
@@ -39,17 +52,31 @@ export function operationErrorEnvelope(error: unknown): {
     "code" in error &&
     (error as { code?: unknown }).code === POST_COMMIT_DURABILITY_ERROR_CODE
   ) {
+    const base: PostCommitDurabilityErrorBody = {
+      error:
+        "message" in error && typeof error.message === "string"
+          ? error.message
+          : "Database persistence is pending",
+      code: POST_COMMIT_DURABILITY_ERROR_CODE,
+      committed: true,
+      retryable: true,
+    };
+    const hasCommittedValue =
+      "hasCommittedValue" in error &&
+      (error as { hasCommittedValue?: unknown }).hasCommittedValue === true &&
+      "committedValue" in error;
     return {
       status: 503,
-      body: {
-        error:
-          "message" in error && typeof error.message === "string"
-            ? error.message
-            : "Database persistence is pending",
-        code: POST_COMMIT_DURABILITY_ERROR_CODE,
-        committed: true,
-        retryable: true,
-      },
+      body:
+        options.includeCommittedValue && hasCommittedValue
+          ? {
+              ...base,
+              hasCommittedValue: true as const,
+              ...((error as { committedValue: unknown }).committedValue === undefined
+                ? {}
+                : { committedValue: (error as { committedValue: unknown }).committedValue }),
+            }
+          : base,
     };
   }
 

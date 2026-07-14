@@ -167,7 +167,10 @@ export function useTaskHandlers(
         type: "blocks" = "blocks",
         mutation?: ApplicationMutationOptions,
       ) => addTaskRelation(taskId, relatedTaskId, type, mutation),
-      completeManyTasks: async () => [],
+      completeManyTasks: async () => ({
+        results: [],
+        completionDelta: { changedTasks: [], createdOccurrences: [] },
+      }),
       undoTaskCompletion: async (
         delta: import("../../core/tasks.js").TaskCompletionDelta,
         mutation?: ApplicationMutationOptions,
@@ -176,8 +179,8 @@ export function useTaskHandlers(
         delta: import("../../core/tasks.js").TaskUpdateDelta,
         mutation?: ApplicationMutationOptions,
       ) => requireTaskMutationApplied(await undoTaskUpdate(delta, mutation)).value,
-      deleteManyTasks: async () => ({ tasks: [], relations: [] }),
-      updateManyTasks: async () => [],
+      deleteManyTasks: async () => ({ results: [], deleteDelta: { relations: [] } }),
+      updateManyTasks: async () => ({ results: [], updateDelta: { changedTasks: [] } }),
       refreshTasks: async () => {
         await refreshTasks();
       },

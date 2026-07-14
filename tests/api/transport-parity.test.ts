@@ -7,6 +7,7 @@ import {
   ConflictError,
   MARKDOWN_VAULT_CAPACITY_ERROR_CODE,
   MarkdownVaultCapacityError,
+  PostCommitDurabilityError,
 } from "../../src/core/errors.js";
 import {
   ApplicationOperationError,
@@ -53,7 +54,18 @@ function createServices() {
       list: vi.fn().mockResolvedValue([task]),
       create: vi.fn().mockResolvedValue(task),
       get: vi.fn(async (id: string) => (id === "missing" ? null : task)),
+      update: vi.fn().mockResolvedValue({ ...task, updateDelta: { changedTasks: [] } }),
+      complete: vi.fn().mockResolvedValue({
+        ...task,
+        completionDelta: { changedTasks: [], createdOccurrences: [] },
+      }),
+      delete: vi.fn().mockResolvedValue({ tasks: [task], relations: [] }),
+      completeMany: vi.fn().mockResolvedValue([]),
+      updateMany: vi.fn().mockResolvedValue([]),
+      deleteMany: vi.fn().mockResolvedValue({ tasks: [], relations: [] }),
+      listAllRelations: vi.fn().mockResolvedValue([]),
       addRelation: vi.fn().mockResolvedValue(undefined),
+      removeRelation: vi.fn().mockResolvedValue(undefined),
     },
     projectService: {
       list: vi.fn().mockResolvedValue([]),
@@ -260,7 +272,9 @@ async function directRequest(
       ...(body === undefined ? {} : { body }),
     };
   } catch (error) {
-    const mapped = operationErrorEnvelope(error);
+    const mapped = operationErrorEnvelope(error, {
+      includeCommittedValue: request.path.startsWith("/api/tasks"),
+    });
     return { status: mapped.status, body: mapped.body };
   }
 }
@@ -691,6 +705,65 @@ describe("application transport parity", () => {
     });
   });
 
+  it.each([
+    {
+      name: "malformed JSON",
+      rawBody: "{",
+      expected: {
+        status: 400,
+        body: { error: "Invalid JSON in request body", code: "INVALID_JSON", committed: false },
+      },
+    },
+    {
+      name: "oversized JSON",
+      rawBody: `{"title":"${"x".repeat(DEFAULT_JSON_BODY_LIMIT_BYTES + 1)}"}`,
+      expected: {
+        status: 413,
+        body: { error: "Request body too large", code: "PAYLOAD_TOO_LARGE", committed: false },
+      },
+    },
+  ])("parses task $name before invalid idempotency metadata", async ({ rawBody, expected }) => {
+    const request: ContractRequest = {
+      method: "POST",
+      path: "/api/tasks",
+      rawBody,
+      idempotencyKey: "legacy-invalid-key",
+      direct: () => Promise.resolve(undefined),
+    };
+    const honoServices = createServices();
+    const viteServices = createServices();
+    const responses = await Promise.all([
+      createHonoRequest(honoServices)(request),
+      createViteRequest(viteServices)(request),
+    ]);
+    expect(responses).toEqual([expected, expected]);
+    expect(honoServices.taskService.create).not.toHaveBeenCalled();
+    expect(viteServices.taskService.create).not.toHaveBeenCalled();
+  });
+
+  it("enforces task body limits before invalid idempotency metadata on bodyless mutations", async () => {
+    const request: ContractRequest = {
+      method: "POST",
+      path: "/api/tasks/task-1/complete",
+      rawBody: "x".repeat(DEFAULT_JSON_BODY_LIMIT_BYTES + 1),
+      idempotencyKey: "legacy-invalid-key",
+      direct: () => Promise.resolve(undefined),
+    };
+    const honoServices = createServices();
+    const viteServices = createServices();
+    const responses = await Promise.all([
+      createHonoRequest(honoServices)(request),
+      createViteRequest(viteServices)(request),
+    ]);
+    const expected = {
+      status: 413,
+      body: { error: "Request body too large", code: "PAYLOAD_TOO_LARGE", committed: false },
+    };
+    expect(responses).toEqual([expected, expected]);
+    expect(honoServices.taskService.complete).not.toHaveBeenCalled();
+    expect(viteServices.taskService.complete).not.toHaveBeenCalled();
+  });
+
   it("decodes Hono/Vite AI route identifiers exactly once", async () => {
     const request: ContractRequest = {
       method: "POST",
@@ -789,6 +862,190 @@ describe("application transport parity", () => {
     }
   });
 
+  it.each([
+    {
+      path: "/api/tasks/bulk/complete",
+      body: { ids: ["task-1"] },
+      service: "completeMany" as const,
+      serviceValue: [
+        {
+          id: "task-1",
+          title: "Parity task",
+          status: "completed",
+          completionDelta: { changedTasks: [], createdOccurrences: [] },
+        },
+      ],
+      expected: {
+        results: [{ id: "task-1", title: "Parity task", status: "completed" }],
+        completionDelta: { changedTasks: [], createdOccurrences: [] },
+      },
+    },
+    {
+      path: "/api/tasks/bulk/update",
+      body: { ids: ["task-1"], changes: { title: "Updated" } },
+      service: "updateMany" as const,
+      serviceValue: [
+        {
+          id: "task-1",
+          title: "Updated",
+          status: "pending",
+          updateDelta: { changedTasks: [] },
+        },
+      ],
+      expected: {
+        results: [{ id: "task-1", title: "Updated", status: "pending" }],
+        updateDelta: { changedTasks: [] },
+      },
+    },
+    {
+      path: "/api/tasks/bulk/delete",
+      body: { ids: ["task-1"] },
+      service: "deleteMany" as const,
+      serviceValue: {
+        tasks: [{ id: "task-1", title: "Parity task", status: "pending" }],
+        relations: [],
+      },
+      expected: {
+        results: [{ id: "task-1", title: "Parity task", status: "pending" }],
+        deleteDelta: { relations: [] },
+      },
+    },
+  ])(
+    "returns the compact shared-delta envelope for $service in Hono and Vite",
+    async ({ path, body, service, serviceValue, expected }) => {
+      const request: ContractRequest = {
+        method: "POST",
+        path,
+        body,
+        idempotencyKey: generateOperationIdentity(),
+        direct: () => Promise.resolve(undefined),
+      };
+      const honoServices = createServices();
+      const viteServices = createServices();
+      for (const services of [honoServices, viteServices]) {
+        services.taskService[service].mockResolvedValue(serviceValue);
+      }
+
+      const responses = await Promise.all([
+        createHonoRequest(honoServices)(request),
+        createViteRequest(viteServices)(request),
+      ]);
+      expect(responses).toEqual([
+        { status: 200, body: expected },
+        { status: 200, body: expected },
+      ]);
+    },
+  );
+
+  it.each([
+    {
+      name: "update",
+      method: "PATCH",
+      path: "/api/tasks/task-1",
+      body: { title: "Updated" },
+      service: "update" as const,
+      committedValue: {
+        id: "task-1",
+        title: "Updated",
+        status: "pending",
+        updateDelta: { changedTasks: [{ id: "task-1", before: {}, after: {} }] },
+      },
+    },
+    {
+      name: "complete",
+      method: "POST",
+      path: "/api/tasks/task-1/complete",
+      service: "complete" as const,
+      committedValue: {
+        id: "task-1",
+        title: "Parity task",
+        status: "completed",
+        completionDelta: {
+          changedTasks: [{ id: "task-1", before: {}, after: {} }],
+          createdOccurrences: [],
+        },
+      },
+    },
+    {
+      name: "delete",
+      method: "DELETE",
+      path: "/api/tasks/task-1",
+      service: "delete" as const,
+      committedValue: {
+        tasks: [{ id: "task-1", title: "Parity task", status: "pending" }],
+        relations: [],
+      },
+    },
+  ])(
+    "carries the exact $name undo receipt in Hono and Vite persistence-pending responses",
+    async ({ method, path, body, service, committedValue }) => {
+      const request: ContractRequest = {
+        method,
+        path,
+        ...(body === undefined ? {} : { body }),
+        idempotencyKey: generateOperationIdentity(),
+        direct: () => Promise.resolve(undefined),
+      };
+      const honoServices = createServices();
+      const viteServices = createServices();
+      for (const services of [honoServices, viteServices]) {
+        services.taskService[service].mockRejectedValue(
+          new PostCommitDurabilityError(new Error("save pending"), undefined, committedValue),
+        );
+      }
+
+      const responses = await Promise.all([
+        createHonoRequest(honoServices)(request),
+        createViteRequest(viteServices)(request),
+      ]);
+      const expected = {
+        status: 503,
+        body: {
+          error:
+            "Your change is pending because Junban could not save it to disk: save pending. Check free disk space and file permissions, then retry; retrying will not duplicate the change.",
+          code: "POST_COMMIT_DURABILITY_FAILED",
+          committed: true,
+          retryable: true,
+          hasCommittedValue: true,
+          committedValue,
+        },
+      };
+      expect(responses).toEqual([expected, expected]);
+      expect(honoServices.taskService[service]).toHaveBeenCalledOnce();
+      expect(viteServices.taskService[service]).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("preserves an exact void task result in persistence-pending responses", async () => {
+    const identity = generateOperationIdentity();
+    const { response } = await expectParity(
+      {
+        method: "DELETE",
+        path: "/api/tasks/task-1/relations/task-2",
+        idempotencyKey: identity,
+        direct: (operations) =>
+          operations.tasks.removeRelation("task-1", "task-2", { idempotencyKey: identity }),
+      },
+      (services) => {
+        services.taskService.removeRelation.mockRejectedValue(
+          new PostCommitDurabilityError(new Error("save pending"), undefined, undefined),
+        );
+      },
+    );
+
+    expect(response).toEqual({
+      status: 503,
+      body: {
+        error:
+          "Your change is pending because Junban could not save it to disk: save pending. Check free disk space and file permissions, then retry; retrying will not duplicate the change.",
+        code: "POST_COMMIT_DURABILITY_FAILED",
+        committed: true,
+        retryable: true,
+        hasCommittedValue: true,
+      },
+    });
+  });
+
   it("preserves task post-commit durability metadata across all transports", async () => {
     const identity = generateOperationIdentity();
     const { response } = await expectParity(
@@ -803,13 +1060,11 @@ describe("application transport parity", () => {
       },
       (services) => {
         services.taskService.create.mockRejectedValue(
-          new (class extends Error {
-            readonly code = "POST_COMMIT_DURABILITY_FAILED";
-            readonly committed = true;
-            readonly retryable = true;
-          })(
-            "Your change is pending because Junban could not save it to disk: save pending. Check free disk space and file permissions, then retry; retrying will not duplicate the change.",
-          ),
+          new PostCommitDurabilityError(new Error("save pending"), undefined, {
+            id: "task-1",
+            title: "Parity task",
+            status: "pending",
+          }),
         );
       },
     );
@@ -822,6 +1077,8 @@ describe("application transport parity", () => {
         code: "POST_COMMIT_DURABILITY_FAILED",
         committed: true,
         retryable: true,
+        hasCommittedValue: true,
+        committedValue: { id: "task-1", title: "Parity task", status: "pending" },
       },
     });
   });
@@ -849,6 +1106,8 @@ describe("application transport parity", () => {
         code: "POST_COMMIT_DURABILITY_FAILED",
         committed: true,
         retryable: true,
+        hasCommittedValue: true,
+        committedValue: { id: "task-1", title: "Parity task", status: "pending" },
       },
     });
   });

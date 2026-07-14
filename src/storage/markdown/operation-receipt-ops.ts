@@ -106,13 +106,8 @@ export function setOperationReceiptAuthority(
   ) {
     throw new StorageError("Operation receipt authority is invalid or moved backwards");
   }
-  if (
-    [...idx.operationReceiptIndex.values()].some(
-      (receipt) => receipt.issuedAt <= authority.prunedThroughIssuedAt,
-    )
-  ) {
-    throw new StorageError("Operation receipt authority would invalidate a retained receipt");
-  }
+  // Exact retained sparse exceptions remain authoritative even when the
+  // chronological unknown-identity cutoff advances past their issuance time.
   idx.operationReceiptAuthority = { ...authority };
   persistOperationReceipts(idx);
 }

@@ -46,17 +46,7 @@ export function getBodyParseErrorStatus(err: unknown): 400 | 413 | null {
   return null;
 }
 
-export function parseBody(
-  req: IncomingMessage,
-  maxBytesOrOptions: number | ParseBodyOptions = DEFAULT_JSON_BODY_LIMIT_BYTES,
-): Promise<Record<string, unknown>> {
-  const maxBytes =
-    typeof maxBytesOrOptions === "number"
-      ? maxBytesOrOptions
-      : (maxBytesOrOptions.maxBytes ?? DEFAULT_JSON_BODY_LIMIT_BYTES);
-  const allowEmpty =
-    typeof maxBytesOrOptions === "number" ? true : (maxBytesOrOptions.allowEmpty ?? true);
-
+function readBoundedBody(req: IncomingMessage, maxBytes: number): Promise<string> {
   return new Promise((resolve, reject) => {
     let body = "";
     let bytes = 0;
@@ -72,20 +62,40 @@ export function parseBody(
       body += chunk;
     });
     req.on("end", () => {
-      if (rejected) return;
-      if (!body) {
-        if (allowEmpty) return resolve({});
-        reject(new InvalidJsonBodyError());
-        return;
-      }
-      try {
-        resolve(JSON.parse(body));
-      } catch {
-        reject(new InvalidJsonBodyError());
-      }
+      if (!rejected) resolve(body);
     });
     req.on("error", (err) => {
       if (!rejected) reject(err);
     });
   });
+}
+
+/** Enforce Hono's body-limit precedence on mutation routes that do not parse JSON. */
+export async function enforceBodyLimit(
+  req: IncomingMessage,
+  maxBytes = DEFAULT_JSON_BODY_LIMIT_BYTES,
+): Promise<void> {
+  await readBoundedBody(req, maxBytes);
+}
+
+export async function parseBody(
+  req: IncomingMessage,
+  maxBytesOrOptions: number | ParseBodyOptions = DEFAULT_JSON_BODY_LIMIT_BYTES,
+): Promise<Record<string, unknown>> {
+  const maxBytes =
+    typeof maxBytesOrOptions === "number"
+      ? maxBytesOrOptions
+      : (maxBytesOrOptions.maxBytes ?? DEFAULT_JSON_BODY_LIMIT_BYTES);
+  const allowEmpty =
+    typeof maxBytesOrOptions === "number" ? true : (maxBytesOrOptions.allowEmpty ?? true);
+  const body = await readBoundedBody(req, maxBytes);
+  if (!body) {
+    if (allowEmpty) return {};
+    throw new InvalidJsonBodyError();
+  }
+  try {
+    return JSON.parse(body) as Record<string, unknown>;
+  } catch {
+    throw new InvalidJsonBodyError();
+  }
 }

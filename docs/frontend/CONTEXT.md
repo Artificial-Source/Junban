@@ -45,7 +45,7 @@ This nesting order still matters because inner providers can depend on outer one
   - `state.loading` -- whether a task read is active
   - `state.loadError` -- blocking initial-read error only
   - `state.refreshError` -- non-destructive later refresh/reconciliation error
-  - Task create/update/complete/delete/restore and bulk methods return `Promise<TaskMutationOutcome<T>>`, where `T` is the real API value (`Task`, `Task[]`, or `void`); `createTask` also accepts the task API's optional retained `{ idempotencyKey }` mutation option
+  - Task create/update/complete/delete/restore and bulk methods return `Promise<TaskMutationOutcome<T>>`, where `T` is the exact API receipt (`Task`, single-operation transaction receipt, or compact bulk `{ results, *Delta }` envelope); `createTask` also accepts the task API's optional retained `{ idempotencyKey }` mutation option
   - `refreshTasks(): Promise<TaskRefreshOutcome>` -- records the correct initial/later read state and retains existing tasks on failure
 - **Mutation outcome states:**
   - `durably-acknowledged` -- committed and durably acknowledged, with the actual returned value

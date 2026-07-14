@@ -76,9 +76,13 @@ describe("taskRoutes idempotency", () => {
   it("validates keys and preserves post-commit durability metadata", async () => {
     const services = {
       taskService: {
-        create: vi
-          .fn()
-          .mockRejectedValue(new PostCommitDurabilityError(new Error("disk unavailable"))),
+        create: vi.fn().mockRejectedValue(
+          new PostCommitDurabilityError(new Error("disk unavailable"), undefined, {
+            id: "task-1",
+            title: "One",
+            status: "pending",
+          }),
+        ),
       },
       storage: createReceiptStorage(),
     } as any;
@@ -94,6 +98,8 @@ describe("taskRoutes idempotency", () => {
       code: "POST_COMMIT_DURABILITY_FAILED",
       committed: true,
       retryable: true,
+      hasCommittedValue: true,
+      committedValue: { id: "task-1", title: "One", status: "pending" },
     });
   });
 });
@@ -128,6 +134,60 @@ describe("taskRoutes import validation", () => {
       committed: false,
     });
     expect(services.taskService.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("taskRoutes compact bulk receipts", () => {
+  it("returns results with one shared exact delta for complete, update, and delete", async () => {
+    const task = { id: "task-1", title: "One", status: "pending", description: null };
+    const completionDelta = {
+      changedTasks: [
+        { id: task.id, before: { status: "pending" }, after: { status: "completed" } },
+      ],
+      createdOccurrences: [],
+    };
+    const updateDelta = {
+      changedTasks: [{ id: task.id, before: task, after: { ...task, title: "Updated" } }],
+    };
+    const services = {
+      taskService: {
+        list: vi.fn().mockResolvedValue([task]),
+        listAllRelations: vi.fn().mockResolvedValue([]),
+        completeMany: vi
+          .fn()
+          .mockResolvedValue([{ ...task, status: "completed", completionDelta }]),
+        updateMany: vi.fn().mockResolvedValue([{ ...task, title: "Updated", updateDelta }]),
+        deleteMany: vi.fn().mockResolvedValue({ tasks: [task], relations: [] }),
+      },
+      storage: createReceiptStorage(),
+    } as any;
+    const app = taskRoutes(services);
+    const request = (path: string, body: unknown) =>
+      app.request(
+        new Request(`http://localhost/${path}`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Idempotency-Key": generateOperationIdentity(),
+          },
+          body: JSON.stringify(body),
+        }),
+      );
+
+    await expect((await request("bulk/complete", { ids: [task.id] })).json()).resolves.toEqual({
+      results: [{ ...task, status: "completed" }],
+      completionDelta,
+    });
+    await expect(
+      (await request("bulk/update", { ids: [task.id], changes: { title: "Updated" } })).json(),
+    ).resolves.toEqual({
+      results: [{ ...task, title: "Updated" }],
+      updateDelta,
+    });
+    await expect((await request("bulk/delete", { ids: [task.id] })).json()).resolves.toEqual({
+      results: [task],
+      deleteDelta: { relations: [] },
+    });
   });
 });
 

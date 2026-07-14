@@ -82,7 +82,10 @@ describe("direct application mutation fingerprints", () => {
     const update = vi.fn().mockResolvedValue(updated);
     const flush = vi.fn().mockResolvedValue(undefined);
     const operations = createDirectApplicationOperations({
-      taskService: { update },
+      taskService: {
+        update,
+        list: vi.fn().mockResolvedValue([{ id: "task-1", title: "Original" }]),
+      },
       storage: receiptStorage(),
       flush,
     } as never);
@@ -103,7 +106,14 @@ describe("direct application mutation fingerprints", () => {
     const remove = vi.fn().mockResolvedValue(receipt);
     const flush = vi.fn().mockResolvedValue(undefined);
     const operations = createDirectApplicationOperations({
-      taskService: { delete: remove },
+      taskService: {
+        delete: remove,
+        list: vi.fn().mockResolvedValue([
+          { id: "task-1", title: "One" },
+          { id: "task-2", title: "Two" },
+        ]),
+        listAllRelations: vi.fn().mockResolvedValue([]),
+      },
       storage: receiptStorage(),
       flush,
     } as never);

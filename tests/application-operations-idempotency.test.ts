@@ -4,8 +4,10 @@ import {
   createApplicationMutationReplayGateway,
   createApplicationOperations,
 } from "../src/application/operations.js";
-import { generateOperationIdentity } from "../src/utils/ids.js";
+import { generateOperationIdentity, parseOperationIdentity } from "../src/utils/ids.js";
 import { PostCommitDurabilityError } from "../src/core/errors.js";
+import { executeWithDurableReceipt } from "../src/application/durable-receipts.js";
+import { createReceiptStorage } from "./helpers/receipt-storage.js";
 
 function request(identity: string, fingerprint: string, execute: () => Promise<string>) {
   return { identity, operation: "tasks.update", fingerprint, execute } as const;
@@ -99,6 +101,81 @@ describe("application mutation replay retention", () => {
     expect(blocked).not.toHaveBeenCalled();
     resolveFirst("first");
     await expect(first).resolves.toMatchObject({ state: "committed", value: "first" });
+  });
+
+  it("never lets process-local completed replay hide durable receipt expiry", async () => {
+    const gateway = createApplicationMutationReplayGateway(4);
+    const storage = createReceiptStorage();
+    const identity = generateOperationIdentity();
+    const issuedAt = parseOperationIdentity(identity)!.issuedAt;
+    const fingerprint = "a".repeat(64);
+    const domain = vi.fn(async () => "applied");
+    const durableRequest = () => ({
+      identity,
+      operation: "tasks.update",
+      fingerprint,
+      durableAuthority: true,
+      execute: () =>
+        executeWithDurableReceipt(storage as never, "tasks.update", identity, fingerprint, domain),
+    });
+
+    await expect(gateway.execute(durableRequest())).resolves.toMatchObject({
+      state: "committed",
+      value: "applied",
+    });
+    storage.deleteOperationReceipt("tasks.update", identity);
+    storage.setOperationReceiptAuthority({
+      scope: "task-mutations",
+      prunedThroughIssuedAt: issuedAt,
+      updatedAt: new Date().toISOString(),
+    });
+
+    await expect(gateway.execute(durableRequest())).resolves.toMatchObject({
+      state: "pre-commit-failure",
+      error: expect.objectContaining({ code: "IDEMPOTENCY_OUTCOME_EXPIRED" }),
+    });
+    expect(domain).toHaveBeenCalledOnce();
+  });
+
+  it("bounds active durable persistence retries without replacing durable authority", async () => {
+    const gateway = createApplicationMutationReplayGateway(1);
+    const firstRetry = vi.fn(async () => undefined);
+    let firstCall = 0;
+    const first = {
+      ...request("first", "one", async () => {
+        firstCall += 1;
+        throw new PostCommitDurabilityError(
+          new Error("first disk unavailable"),
+          firstCall === 1 ? firstRetry : undefined,
+          "first-applied",
+        );
+      }),
+      durableAuthority: true,
+    };
+    const second = {
+      ...request("second", "two", async () => {
+        throw new PostCommitDurabilityError(
+          new Error("second disk unavailable"),
+          async () => undefined,
+          "second-applied",
+        );
+      }),
+      durableAuthority: true,
+    };
+
+    await expect(gateway.execute(first)).resolves.toMatchObject({
+      state: "committed-persistence-pending",
+      value: "first-applied",
+    });
+    await expect(gateway.execute(second)).resolves.toMatchObject({
+      state: "committed-persistence-pending",
+      value: "second-applied",
+    });
+    await expect(gateway.execute(first)).resolves.toMatchObject({
+      state: "committed-persistence-pending",
+      value: "first-applied",
+    });
+    expect(firstRetry).not.toHaveBeenCalled();
   });
 
   it("retries only retained persistence after a committed response failed durability", async () => {

@@ -20,6 +20,8 @@ import {
   MARKDOWN_OPERATION_RECEIPT_AGGREGATE_MAX_BYTES,
   OPERATION_RECEIPT_MAX_RESULT_BYTES,
   OPERATION_RECEIPT_MAX_ROWS,
+  OPERATION_RECEIPT_MAX_TOTAL_BYTES,
+  operationReceiptStorageBytes,
 } from "../operation-receipt-retention.js";
 import {
   MARKDOWN_REMINDER_AGGREGATE_MAX_BYTES,
@@ -150,51 +152,92 @@ const ReminderLeaseAggregateDocument = z
   })
   .strict();
 
+const OperationReceiptFields = {
+  operation: z.string().min(1).max(100),
+  identity: z.string().min(1).max(200),
+  identityVersion: z.literal(1),
+  issuedAt: z.number().int().nonnegative(),
+  fingerprint: z.string().regex(/^[a-f\d]{64}$/),
+  state: z.enum(["pending", "retryable", "persistence-pending", "committed"]),
+  resultJson: z.string().nullable(),
+  resultBytes: z.number().int().nonnegative().max(OPERATION_RECEIPT_MAX_RESULT_BYTES),
+  createdAt: CanonicalReminderTimestamp,
+  updatedAt: CanonicalReminderTimestamp,
+} as const;
+
+function validateOperationReceipt(
+  receipt: z.infer<z.ZodObject<typeof OperationReceiptFields>> & {
+    reservedResultBytes?: number;
+  },
+  context: z.RefinementCtx,
+): void {
+  const parsedIdentity = parseOperationIdentity(receipt.identity);
+  if (parsedIdentity?.issuedAt !== receipt.issuedAt) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "Receipt identity is invalid" });
+  }
+  const hasExactResult = receipt.state === "committed" || receipt.state === "persistence-pending";
+  if (hasExactResult !== (receipt.resultJson !== null)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "Receipt result state is invalid" });
+  }
+  if (!hasExactResult && receipt.resultBytes !== 0) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "Pending receipt has result bytes" });
+  }
+  if (
+    !hasExactResult &&
+    receipt.reservedResultBytes !== undefined &&
+    receipt.reservedResultBytes !== OPERATION_RECEIPT_MAX_RESULT_BYTES
+  ) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "Pending receipt lacks its worst-case reservation",
+    });
+  }
+  if (hasExactResult && (receipt.reservedResultBytes ?? 0) !== 0) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "Final receipt retains a reservation",
+    });
+  }
+  if (
+    receipt.resultJson !== null &&
+    new TextEncoder().encode(receipt.resultJson).byteLength !== receipt.resultBytes
+  ) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "Receipt byte count is invalid" });
+  }
+}
+
+const LegacyOperationReceiptDocument = z
+  .object(OperationReceiptFields)
+  .strict()
+  .superRefine(validateOperationReceipt);
 const OperationReceiptDocument = z
   .object({
-    operation: z.string().min(1).max(100),
-    identity: z.string().min(1).max(200),
-    identityVersion: z.literal(1),
-    issuedAt: z.number().int().nonnegative(),
-    fingerprint: z.string().regex(/^[a-f\d]{64}$/),
-    state: z.enum(["pending", "retryable", "persistence-pending", "committed"]),
-    resultJson: z.string().nullable(),
-    resultBytes: z.number().int().nonnegative().max(OPERATION_RECEIPT_MAX_RESULT_BYTES),
-    createdAt: CanonicalReminderTimestamp,
-    updatedAt: CanonicalReminderTimestamp,
+    ...OperationReceiptFields,
+    reservedResultBytes: z.number().int().nonnegative().max(OPERATION_RECEIPT_MAX_RESULT_BYTES),
   })
   .strict()
-  .superRefine((receipt, context) => {
-    const parsedIdentity = parseOperationIdentity(receipt.identity);
-    if (parsedIdentity?.issuedAt !== receipt.issuedAt) {
-      context.addIssue({ code: z.ZodIssueCode.custom, message: "Receipt identity is invalid" });
-    }
-    const hasExactResult = receipt.state === "committed" || receipt.state === "persistence-pending";
-    if (hasExactResult !== (receipt.resultJson !== null)) {
-      context.addIssue({ code: z.ZodIssueCode.custom, message: "Receipt result state is invalid" });
-    }
-    if (!hasExactResult && receipt.resultBytes !== 0) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: "Pending receipt has result bytes",
-      });
-    }
-    if (
-      receipt.resultJson !== null &&
-      new TextEncoder().encode(receipt.resultJson).byteLength !== receipt.resultBytes
-    ) {
-      context.addIssue({ code: z.ZodIssueCode.custom, message: "Receipt byte count is invalid" });
-    }
-  });
+  .superRefine(validateOperationReceipt);
 
-const OperationReceiptsAggregateDocument = z
+const LegacyOperationReceiptsAggregateDocument = z
   .object({
     version: z.literal(1),
+    prunedThroughIssuedAt: z.number().int().nonnegative(),
+    updatedAt: CanonicalReminderTimestamp,
+    receipts: z.array(LegacyOperationReceiptDocument).max(OPERATION_RECEIPT_MAX_ROWS),
+  })
+  .strict();
+const OperationReceiptsAggregateDocument = z
+  .object({
+    version: z.literal(2),
     prunedThroughIssuedAt: z.number().int().nonnegative(),
     updatedAt: CanonicalReminderTimestamp,
     receipts: z.array(OperationReceiptDocument).max(OPERATION_RECEIPT_MAX_ROWS),
   })
   .strict();
+const LoadedOperationReceiptsAggregateDocument = z.union([
+  LegacyOperationReceiptsAggregateDocument,
+  OperationReceiptsAggregateDocument,
+]);
 
 type RemindersAggregate = z.infer<typeof RemindersAggregateDocument>;
 type ReminderLeaseAggregate = z.infer<typeof ReminderLeaseAggregateDocument>;
@@ -676,7 +719,7 @@ export function persistOperationReceipts(idx: MarkdownIndexes): void {
   const filePath = path.join(idx.basePath, "_operation_receipts.json");
   try {
     const document = {
-      version: 1 as const,
+      version: 2 as const,
       prunedThroughIssuedAt: idx.operationReceiptAuthority.prunedThroughIssuedAt,
       updatedAt: idx.operationReceiptAuthority.updatedAt,
       receipts: Array.from(idx.operationReceiptIndex.values(), (receipt) => ({ ...receipt })).sort(
@@ -1333,7 +1376,7 @@ export function loadOperationReceipts(idx: MarkdownIndexes): void {
         error instanceof Error ? error : undefined,
       );
     }
-    const parsed = OperationReceiptsAggregateDocument.safeParse(value);
+    const parsed = LoadedOperationReceiptsAggregateDocument.safeParse(value);
     if (!parsed.success) {
       throw new StorageError(
         `Operation receipt aggregate ${filePath} failed validation: ${parsed.error.issues
@@ -1349,17 +1392,25 @@ export function loadOperationReceipts(idx: MarkdownIndexes): void {
     prunedThroughIssuedAt: document.prunedThroughIssuedAt,
     updatedAt: document.updatedAt,
   };
+  let retainedBytes = 0;
   for (const raw of document.receipts) {
-    const receipt = { ...raw } as OperationReceiptRow;
+    const receipt: OperationReceiptRow = {
+      ...raw,
+      reservedResultBytes:
+        "reservedResultBytes" in raw
+          ? raw.reservedResultBytes
+          : raw.state === "pending" || raw.state === "retryable"
+            ? OPERATION_RECEIPT_MAX_RESULT_BYTES
+            : 0,
+    };
+    retainedBytes += operationReceiptStorageBytes(receipt);
+    if (retainedBytes > OPERATION_RECEIPT_MAX_TOTAL_BYTES) {
+      throw new StorageError("Operation receipt aggregate exceeds bounded reserved capacity");
+    }
     const key = `${receipt.operation}\u0000${receipt.identity}`;
     if (idx.operationReceiptIndex.has(key)) {
       throw new StorageError(
         `Operation receipt "${receipt.operation}" / "${receipt.identity}" is duplicated`,
-      );
-    }
-    if (receipt.issuedAt <= document.prunedThroughIssuedAt) {
-      throw new StorageError(
-        `Operation receipt "${receipt.operation}" / "${receipt.identity}" is at or before the pruning authority`,
       );
     }
     if (receipt.resultJson !== null) {

@@ -352,6 +352,7 @@ export function defineStorageContract(
         state: "committed" as const,
         resultJson,
         resultBytes: new TextEncoder().encode(resultJson).byteLength,
+        reservedResultBytes: 0,
         createdAt: NOW,
         updatedAt: NOW,
       };
@@ -372,13 +373,14 @@ export function defineStorageContract(
         state: "persistence-pending",
         resultJson,
       });
-      expect(() =>
-        storage.setOperationReceiptAuthority({
-          scope: "task-mutations",
-          prunedThroughIssuedAt: 1,
-          updatedAt: NOW,
-        }),
-      ).toThrow(/retained receipt/);
+      storage.setOperationReceiptAuthority({
+        scope: "task-mutations",
+        prunedThroughIssuedAt: 1,
+        updatedAt: NOW,
+      });
+      expect(storage.getOperationReceipt(receipt.operation, receipt.identity)).toMatchObject({
+        state: "persistence-pending",
+      });
       expect(
         storage.deleteOperationReceipts([
           { operation: receipt.operation, identity: receipt.identity },

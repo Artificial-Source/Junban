@@ -64,13 +64,18 @@ const mockTaskContext = {
   deleteTask: vi.fn().mockResolvedValue(acknowledged()),
   createTask: vi.fn().mockResolvedValue(acknowledged({ id: "created" })),
   restoreTask: vi.fn().mockResolvedValue(acknowledged({ id: "restored" })),
-  completeManyTasks: vi.fn().mockResolvedValue(acknowledged([])),
+  completeManyTasks: vi.fn().mockResolvedValue(
+    acknowledged({
+      results: [],
+      completionDelta: { changedTasks: [], createdOccurrences: [] },
+    }),
+  ),
   deleteManyTasks: vi
     .fn()
-    .mockResolvedValue(acknowledged({ tasks: [{ id: "t1" }], relations: [] })),
+    .mockResolvedValue(acknowledged({ results: [{ id: "t1" }], deleteDelta: { relations: [] } })),
   updateManyTasks: vi
     .fn()
-    .mockResolvedValue(acknowledged([{ id: "t1", updateDelta: mockBulkUpdateDelta }])),
+    .mockResolvedValue(acknowledged({ results: [{ id: "t1" }], updateDelta: mockBulkUpdateDelta })),
   undoTaskUpdate: vi.fn().mockResolvedValue(acknowledged([])),
   updateTask: vi.fn().mockResolvedValue(acknowledged({ id: "updated" })),
   refreshTasks: vi.fn().mockResolvedValue({ state: "loaded", tasks: [] }),
@@ -106,12 +111,17 @@ describe("useBulkActions", () => {
     mockTaskContext.deleteTask.mockResolvedValue(acknowledged());
     mockTaskContext.createTask.mockResolvedValue(acknowledged({ id: "created" }));
     mockTaskContext.restoreTask.mockResolvedValue(acknowledged({ id: "restored" }));
-    mockTaskContext.completeManyTasks.mockResolvedValue(acknowledged([]));
+    mockTaskContext.completeManyTasks.mockResolvedValue(
+      acknowledged({
+        results: [],
+        completionDelta: { changedTasks: [], createdOccurrences: [] },
+      }),
+    );
     mockTaskContext.deleteManyTasks.mockResolvedValue(
-      acknowledged({ tasks: [{ id: "t1" }], relations: [] }),
+      acknowledged({ results: [{ id: "t1" }], deleteDelta: { relations: [] } }),
     );
     mockTaskContext.updateManyTasks.mockResolvedValue(
-      acknowledged([{ id: "t1", updateDelta: mockBulkUpdateDelta }]),
+      acknowledged({ results: [{ id: "t1" }], updateDelta: mockBulkUpdateDelta }),
     );
     mockTaskContext.undoTaskUpdate.mockResolvedValue(acknowledged([]));
     mockTaskContext.updateTask.mockResolvedValue(acknowledged({ id: "updated" }));
@@ -157,7 +167,12 @@ describe("useBulkActions", () => {
   it("retains a bulk completion identity across an uncertain retry", async () => {
     mockTaskContext.completeManyTasks
       .mockResolvedValueOnce({ ...failed, committed: undefined, message: "unknown" })
-      .mockResolvedValueOnce(acknowledged([]));
+      .mockResolvedValueOnce(
+        acknowledged({
+          results: [],
+          completionDelta: { changedTasks: [], createdOccurrences: [] },
+        }),
+      );
     const selected = new Set(["t1", "t2"]);
     const { result } = renderHook(() => useBulkActions(selected, clearSelection));
 
@@ -177,6 +192,10 @@ describe("useBulkActions", () => {
       operation: "tasks.bulkComplete",
       committed: true,
       durablyAcknowledged: false,
+      value: {
+        results: [{ id: "t1" }],
+        completionDelta: { changedTasks: [], createdOccurrences: [] },
+      },
       message: "save pending",
       retryable: true,
     });

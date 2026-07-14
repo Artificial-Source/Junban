@@ -27,6 +27,7 @@ export async function operationResponse<T>(
   res: ServerResponse,
   operation: () => Promise<T>,
   successStatus = 200,
+  options: { includeCommittedValue?: boolean } = {},
 ): Promise<void> {
   try {
     const value = await operation();
@@ -38,6 +39,11 @@ export async function operationResponse<T>(
     res.setHeader("Content-Type", "application/json");
     res.end(JSON.stringify(value));
   } catch (error) {
+    if (options.includeCommittedValue) {
+      const { status, body } = operationErrorEnvelope(error, options);
+      sendJson(res, status, body);
+      return;
+    }
     sendCanonicalError(res, error);
   }
 }

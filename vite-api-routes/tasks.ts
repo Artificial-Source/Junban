@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AppServices } from "../src/bootstrap.js";
 import type { RouteRegistrar } from "./types.js";
-import { parseBody, requestUrl } from "./types.js";
+import { enforceBodyLimit, parseBody, requestUrl } from "./types.js";
 import {
   applicationMutationOptionsFromIdempotencyKey,
   createApplicationMutationReplayGateway,
@@ -36,19 +36,32 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
     operation: (operations: ApplicationOperations) => Promise<T>,
     successStatus = 200,
   ): Promise<void> =>
-    operationResponse(res, async () => operation(await getOperations()), successStatus);
+    operationResponse(res, async () => operation(await getOperations()), successStatus, {
+      includeCommittedValue: true,
+    });
 
   server.middlewares.use(async (req, res, next) => {
     const url = requestUrl(req);
     if (url.pathname !== "/api/tasks" && !url.pathname.startsWith("/api/tasks/")) return next();
     let capturedMutation: ApplicationMutationOptions | undefined;
     let mutationCaptured = false;
-    const body = () => {
+    const body = async () => {
+      // Match Hono middleware precedence: body byte limits and JSON parsing run
+      // before task-route idempotency metadata validation.
+      const parsed = await parseBody(req, { allowEmpty: false });
       capturedMutation = mutationOptions(req);
       mutationCaptured = true;
-      return parseBody(req, { allowEmpty: false });
+      return parsed;
     };
     const mutation = () => (mutationCaptured ? capturedMutation : mutationOptions(req));
+    let bodyLimitChecked = false;
+    const bodylessMutation = async (): Promise<ApplicationMutationOptions | undefined> => {
+      if (!bodyLimitChecked) {
+        await enforceBodyLimit(req);
+        bodyLimitChecked = true;
+      }
+      return mutationOptions(req);
+    };
 
     if (url.pathname === "/api/tasks") {
       if (req.method === "GET") {
@@ -139,26 +152,26 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
     }
 
     if (/^\/api\/tasks\/[^/]+\/complete$/.test(url.pathname) && req.method === "POST") {
-      await taskOperationResponse(res, (operations) =>
-        operations.tasks.complete(operationIdFromUrl(req.url!, 1), mutation()),
+      await taskOperationResponse(res, async (operations) =>
+        operations.tasks.complete(operationIdFromUrl(req.url!, 1), await bodylessMutation()),
       );
       return;
     }
     if (/^\/api\/tasks\/[^/]+\/uncomplete$/.test(url.pathname) && req.method === "POST") {
-      await taskOperationResponse(res, (operations) =>
-        operations.tasks.uncomplete(operationIdFromUrl(req.url!, 1), mutation()),
+      await taskOperationResponse(res, async (operations) =>
+        operations.tasks.uncomplete(operationIdFromUrl(req.url!, 1), await bodylessMutation()),
       );
       return;
     }
     if (/^\/api\/tasks\/[^/]+\/indent$/.test(url.pathname) && req.method === "POST") {
-      await taskOperationResponse(res, (operations) =>
-        operations.tasks.indent(operationIdFromUrl(req.url!, 1), mutation()),
+      await taskOperationResponse(res, async (operations) =>
+        operations.tasks.indent(operationIdFromUrl(req.url!, 1), await bodylessMutation()),
       );
       return;
     }
     if (/^\/api\/tasks\/[^/]+\/outdent$/.test(url.pathname) && req.method === "POST") {
-      await taskOperationResponse(res, (operations) =>
-        operations.tasks.outdent(operationIdFromUrl(req.url!, 1), mutation()),
+      await taskOperationResponse(res, async (operations) =>
+        operations.tasks.outdent(operationIdFromUrl(req.url!, 1), await bodylessMutation()),
       );
       return;
     }
@@ -171,11 +184,11 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
     if (/^\/api\/tasks\/[^/]+\/relations\/[^/]+$/.test(url.pathname) && req.method === "DELETE") {
       await taskOperationResponse(
         res,
-        (operations) =>
+        async (operations) =>
           operations.tasks.removeRelation(
             operationIdFromUrl(req.url!, 2),
             operationIdFromUrl(req.url!),
-            mutation(),
+            await bodylessMutation(),
           ),
         204,
       );
@@ -219,8 +232,8 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
         return;
       }
       if (req.method === "DELETE") {
-        await taskOperationResponse(res, (operations) =>
-          operations.tasks.delete(operationIdFromUrl(req.url!), mutation()),
+        await taskOperationResponse(res, async (operations) =>
+          operations.tasks.delete(operationIdFromUrl(req.url!), await bodylessMutation()),
         );
         return;
       }

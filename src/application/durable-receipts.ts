@@ -4,6 +4,8 @@ import {
   OPERATION_RECEIPT_MAX_RESULT_BYTES,
   OPERATION_RECEIPT_MAX_ROWS,
   OPERATION_RECEIPT_MAX_TOTAL_BYTES,
+  OPERATION_RECEIPT_MAX_UNRESOLVED_AGE_MS,
+  OPERATION_RECEIPT_MAX_UNRESOLVED_ROWS,
   operationReceiptStorageBytes,
 } from "../storage/operation-receipt-retention.js";
 import { parseOperationIdentity } from "../utils/ids.js";
@@ -37,7 +39,30 @@ interface ReplayEnvelope {
 type Admission<T> =
   | { kind: "execute" }
   | { kind: "replay"; value: T }
-  | { kind: "persistence-pending"; value: T };
+  | { kind: "persistence-pending"; value: T }
+  | { kind: "error"; error: unknown };
+
+export interface DurableReceiptExecutionOptions {
+  /** Conservative result validation performed after admission but before domain dispatch. */
+  preflight?: () => void | Promise<void>;
+  /** Test-only deterministic clock injection. */
+  now?: () => Date;
+}
+
+const activeClaims = new WeakMap<object, Set<string>>();
+
+function receiptKey(operation: string, identity: string): string {
+  return `${operation}\u0000${identity}`;
+}
+
+function activeClaimsFor(storage: IStorage): Set<string> {
+  let active = activeClaims.get(storage as object);
+  if (!active) {
+    active = new Set();
+    activeClaims.set(storage as object, active);
+  }
+  return active;
+}
 
 function receiptErrorCode(error: unknown): string | undefined {
   return error !== null && typeof error === "object" && "code" in error
@@ -47,7 +72,7 @@ function receiptErrorCode(error: unknown): string | undefined {
 
 function isCommittedPersistenceFailure(
   error: unknown,
-): error is PostCommitDurabilityError & { committedValue?: unknown } {
+): error is PostCommitDurabilityError & { hasCommittedValue: boolean } {
   return (
     error instanceof Error &&
     "committed" in error &&
@@ -57,8 +82,31 @@ function isCommittedPersistenceFailure(
   );
 }
 
+function hasExactCommittedValue(error: unknown): error is Error & {
+  hasCommittedValue: true;
+  committedValue: unknown;
+  retryDurability?: () => Promise<void>;
+} {
+  return (
+    isCommittedPersistenceFailure(error) &&
+    "hasCommittedValue" in error &&
+    (error as { hasCommittedValue?: unknown }).hasCommittedValue === true &&
+    "committedValue" in error
+  );
+}
+
 function isDefinitiveNonRetryableFailure(error: unknown): boolean {
-  return ["VALIDATION_ERROR", "NOT_FOUND", "CONFLICT"].includes(receiptErrorCode(error) ?? "");
+  if (["VALIDATION_ERROR", "NOT_FOUND", "CONFLICT"].includes(receiptErrorCode(error) ?? "")) {
+    return true;
+  }
+  return (
+    error !== null &&
+    typeof error === "object" &&
+    "committed" in error &&
+    (error as { committed?: unknown }).committed === false &&
+    "retryable" in error &&
+    (error as { retryable?: unknown }).retryable === false
+  );
 }
 
 function isRetryablePreCommitFailure(error: unknown): boolean {
@@ -93,11 +141,36 @@ function serializeResult(value: unknown): { resultJson: string; resultBytes: num
     throw new DurableReceiptBoundaryError(
       "IDEMPOTENCY_CAPACITY_EXCEEDED",
       "The exact mutation receipt exceeds the bounded replay capacity",
-      undefined,
+      false,
       false,
     );
   }
   return { resultJson, resultBytes };
+}
+
+/** Validate a concrete conservative result candidate before domain dispatch. */
+export function assertDurableReceiptResultFits(value: unknown): void {
+  serializeResult(value);
+}
+
+/** Validate a conservative byte estimate before domain dispatch. */
+export function assertDurableReceiptResultByteEstimate(estimatedBytes: number): void {
+  if (!Number.isSafeInteger(estimatedBytes) || estimatedBytes < 0) {
+    throw new DurableReceiptBoundaryError(
+      "INTERNAL_ERROR",
+      "The exact mutation receipt estimate is invalid",
+      false,
+      false,
+    );
+  }
+  if (estimatedBytes > OPERATION_RECEIPT_MAX_RESULT_BYTES) {
+    throw new DurableReceiptBoundaryError(
+      "IDEMPOTENCY_CAPACITY_EXCEEDED",
+      "The exact mutation receipt cannot fit in bounded replay storage",
+      false,
+      false,
+    );
+  }
 }
 
 function deserializeResult<T>(receipt: OperationReceiptRow): T {
@@ -140,12 +213,138 @@ function deserializeResult<T>(receipt: OperationReceiptRow): T {
   return (envelope.hasValue ? envelope.value : undefined) as T;
 }
 
+function isUnresolved(receipt: OperationReceiptRow): boolean {
+  return (
+    receipt.state === "pending" ||
+    receipt.state === "retryable" ||
+    receipt.state === "persistence-pending"
+  );
+}
+
+function isStaleUnresolved(receipt: OperationReceiptRow, now: Date): boolean {
+  const updatedAt = Date.parse(receipt.updatedAt);
+  return (
+    !Number.isFinite(updatedAt) ||
+    updatedAt > now.getTime() + MAX_IDENTITY_CLOCK_SKEW_MS ||
+    now.getTime() - updatedAt >= OPERATION_RECEIPT_MAX_UNRESOLVED_AGE_MS
+  );
+}
+
+function expiredError(message: string): DurableReceiptBoundaryError {
+  return new DurableReceiptBoundaryError("IDEMPOTENCY_OUTCOME_EXPIRED", message);
+}
+
+interface CapacityPlan {
+  deleted: Array<{ operation: string; identity: string }>;
+  prunedThroughIssuedAt: number;
+  fits: boolean;
+}
+
+/**
+ * Plan bounded retention without treating a sparse unresolved row as a
+ * chronological barrier. Exact retained exceptions remain valid because
+ * admission always checks them before consulting the cutoff.
+ */
+function planCapacity(
+  receipts: OperationReceiptRow[],
+  authorityCutoff: number,
+  replacement: OperationReceiptRow,
+  replacedKey: string | undefined,
+  active: ReadonlySet<string>,
+  now: Date,
+): CapacityPlan {
+  const deletedKeys = new Set<string>();
+  let prunedThroughIssuedAt = authorityCutoff;
+  let remainingRows = receipts.length - (replacedKey ? 1 : 0);
+  let totalBytes = receipts.reduce((sum, receipt) => {
+    return receiptKey(receipt.operation, receipt.identity) === replacedKey
+      ? sum
+      : sum + operationReceiptStorageBytes(receipt);
+  }, 0);
+
+  const remove = (receipt: OperationReceiptRow): void => {
+    const key = receiptKey(receipt.operation, receipt.identity);
+    if (key === replacedKey || deletedKeys.has(key)) return;
+    deletedKeys.add(key);
+    remainingRows -= 1;
+    totalBytes -= operationReceiptStorageBytes(receipt);
+    prunedThroughIssuedAt = Math.max(prunedThroughIssuedAt, receipt.issuedAt);
+  };
+
+  // Bound sparse unresolved exceptions independently from chronological rows.
+  const unresolved = receipts
+    .filter((receipt) => {
+      const key = receiptKey(receipt.operation, receipt.identity);
+      return key !== replacedKey && isUnresolved(receipt) && !active.has(key);
+    })
+    .sort(
+      (left, right) =>
+        Date.parse(left.updatedAt) - Date.parse(right.updatedAt) || left.issuedAt - right.issuedAt,
+    );
+  for (const receipt of unresolved) {
+    if (isStaleUnresolved(receipt, now)) remove(receipt);
+  }
+  const retainedUnresolved = unresolved.filter(
+    (receipt) => !deletedKeys.has(receiptKey(receipt.operation, receipt.identity)),
+  );
+  while (retainedUnresolved.length > OPERATION_RECEIPT_MAX_UNRESOLVED_ROWS) {
+    remove(retainedUnresolved.shift()!);
+  }
+
+  const replacementBytes = operationReceiptStorageBytes(replacement);
+  const hasCapacity = (): boolean =>
+    remainingRows + 1 <= OPERATION_RECEIPT_MAX_ROWS &&
+    totalBytes + replacementBytes <= OPERATION_RECEIPT_MAX_TOTAL_BYTES;
+
+  // Continue chronologically past retained sparse exceptions. Recent unresolved
+  // rows and truly active claims stay live; committed/retryable rows around them
+  // can still advance the persisted cutoff.
+  const chronological = [...receipts].sort(
+    (left, right) =>
+      left.issuedAt - right.issuedAt ||
+      left.operation.localeCompare(right.operation) ||
+      left.identity.localeCompare(right.identity),
+  );
+  for (const receipt of chronological) {
+    if (hasCapacity()) break;
+    const key = receiptKey(receipt.operation, receipt.identity);
+    if (key === replacedKey || deletedKeys.has(key)) continue;
+    if (isUnresolved(receipt)) continue;
+    remove(receipt);
+  }
+
+  return {
+    deleted: receipts
+      .filter((receipt) => deletedKeys.has(receiptKey(receipt.operation, receipt.identity)))
+      .map((receipt) => ({ operation: receipt.operation, identity: receipt.identity })),
+    prunedThroughIssuedAt,
+    fits: hasCapacity(),
+  };
+}
+
+function applyCapacityPlan(
+  storage: IStorage,
+  plan: CapacityPlan,
+  authorityCutoff: number,
+  now: Date,
+): void {
+  if (plan.deleted.length > 0) storage.deleteOperationReceipts(plan.deleted);
+  if (plan.prunedThroughIssuedAt > authorityCutoff) {
+    storage.setOperationReceiptAuthority({
+      scope: "task-mutations",
+      prunedThroughIssuedAt: plan.prunedThroughIssuedAt,
+      updatedAt: now.toISOString(),
+    });
+  }
+}
+
 function admission<T>(
   storage: IStorage,
   operation: string,
   identity: string,
   fingerprint: string,
   now: Date,
+  active: ReadonlySet<string>,
 ): Admission<T> {
   const structured = parseOperationIdentity(identity);
   if (!structured || structured.issuedAt > now.getTime() + MAX_IDENTITY_CLOCK_SKEW_MS) {
@@ -176,6 +375,27 @@ function admission<T>(
       if (existing.state === "committed") {
         return { kind: "replay", value: deserializeResult<T>(existing) };
       }
+      if (
+        isUnresolved(existing) &&
+        !active.has(receiptKey(existing.operation, existing.identity)) &&
+        isStaleUnresolved(existing, now)
+      ) {
+        storage.deleteOperationReceipt(operation, identity);
+        const authority = storage.getOperationReceiptAuthority();
+        if (existing.issuedAt > authority.prunedThroughIssuedAt) {
+          storage.setOperationReceiptAuthority({
+            scope: "task-mutations",
+            prunedThroughIssuedAt: existing.issuedAt,
+            updatedAt: now.toISOString(),
+          });
+        }
+        return {
+          kind: "error",
+          error: expiredError(
+            "The unresolved idempotency outcome exceeded bounded retention and expired",
+          ),
+        };
+      }
       if (existing.state === "persistence-pending") {
         return { kind: "persistence-pending", value: deserializeResult<T>(existing) };
       }
@@ -185,19 +405,51 @@ function admission<T>(
           "This mutation may already have committed; its exact outcome is not verifiable",
         );
       }
-      storage.updateOperationReceipt(operation, identity, {
+
+      // Retryable pre-commit work must reacquire a full result reservation before
+      // it can dispatch again. Legacy rows with no reservation are upgraded here.
+      const pendingReceipt: OperationReceiptRow = {
+        ...existing,
         state: "pending",
+        resultJson: null,
+        resultBytes: 0,
+        reservedResultBytes: OPERATION_RECEIPT_MAX_RESULT_BYTES,
         updatedAt: now.toISOString(),
-      });
+      };
+      const authority = storage.getOperationReceiptAuthority();
+      const receipts = storage.listOperationReceipts();
+      const plan = planCapacity(
+        receipts,
+        authority.prunedThroughIssuedAt,
+        pendingReceipt,
+        receiptKey(operation, identity),
+        active,
+        now,
+      );
+      applyCapacityPlan(storage, plan, authority.prunedThroughIssuedAt, now);
+      if (!plan.fits) {
+        return {
+          kind: "error",
+          error: new DurableReceiptBoundaryError(
+            "IDEMPOTENCY_CAPACITY_EXCEEDED",
+            "The durable idempotency receipt store is at capacity; retry this same identity later",
+            false,
+            true,
+          ),
+        };
+      }
+      storage.updateOperationReceipt(operation, identity, pendingReceipt);
       return { kind: "execute" };
     }
 
     const authority = storage.getOperationReceiptAuthority();
     if (structured.issuedAt <= authority.prunedThroughIssuedAt) {
-      throw new DurableReceiptBoundaryError(
-        "IDEMPOTENCY_OUTCOME_EXPIRED",
-        "The retained idempotency outcome has expired; use a new identity only for a new action",
-      );
+      return {
+        kind: "error",
+        error: expiredError(
+          "The retained idempotency outcome has expired; use a new identity only for a new action",
+        ),
+      };
     }
 
     const pendingReceipt: OperationReceiptRow = {
@@ -209,78 +461,36 @@ function admission<T>(
       state: "pending",
       resultJson: null,
       resultBytes: 0,
+      reservedResultBytes: OPERATION_RECEIPT_MAX_RESULT_BYTES,
       createdAt: now.toISOString(),
       updatedAt: now.toISOString(),
     };
-    const reservedReceiptBytes =
-      operationReceiptStorageBytes(pendingReceipt) + OPERATION_RECEIPT_MAX_RESULT_BYTES;
     const receipts = storage.listOperationReceipts();
-    let totalBytes = receipts.reduce(
-      (sum, receipt) => sum + operationReceiptStorageBytes(receipt),
-      0,
+    const plan = planCapacity(
+      receipts,
+      authority.prunedThroughIssuedAt,
+      pendingReceipt,
+      undefined,
+      active,
+      now,
     );
-    let remainingRows = receipts.length;
-    let prunedThrough = authority.prunedThroughIssuedAt;
-    const prunedReceipts: Array<{ operation: string; identity: string }> = [];
-    for (let index = 0; index < receipts.length; ) {
-      if (
-        remainingRows < OPERATION_RECEIPT_MAX_ROWS &&
-        totalBytes + reservedReceiptBytes <= OPERATION_RECEIPT_MAX_TOTAL_BYTES
-      ) {
-        break;
-      }
-      // The cutoff is a chronological frontier. Equal issuance timestamps are
-      // one authority generation and must be retained or retired together.
-      const issuedAt = receipts[index].issuedAt;
-      const generation: OperationReceiptRow[] = [];
-      while (index < receipts.length && receipts[index].issuedAt === issuedAt) {
-        generation.push(receipts[index]);
-        index += 1;
-      }
-      // A possible commit with unresolved persistence blocks the frontier. A
-      // retryable pre-commit result is safe to retire: an old retry then fails
-      // expired rather than executing.
-      if (
-        generation.some(
-          (receipt) => receipt.state === "pending" || receipt.state === "persistence-pending",
-        )
-      ) {
-        break;
-      }
-      for (const receipt of generation) {
-        prunedReceipts.push({ operation: receipt.operation, identity: receipt.identity });
-        remainingRows -= 1;
-        totalBytes -= operationReceiptStorageBytes(receipt);
-      }
-      prunedThrough = issuedAt;
+    applyCapacityPlan(storage, plan, authority.prunedThroughIssuedAt, now);
+    if (structured.issuedAt <= plan.prunedThroughIssuedAt) {
+      return {
+        kind: "error",
+        error: expiredError("The idempotency identity is older than retained replay authority"),
+      };
     }
-
-    if (
-      remainingRows >= OPERATION_RECEIPT_MAX_ROWS ||
-      totalBytes + reservedReceiptBytes > OPERATION_RECEIPT_MAX_TOTAL_BYTES
-    ) {
-      throw new DurableReceiptBoundaryError(
-        "IDEMPOTENCY_CAPACITY_EXCEEDED",
-        "The durable idempotency receipt store is at capacity; retry this same identity later",
-        false,
-        true,
-      );
-    }
-    if (structured.issuedAt <= prunedThrough) {
-      throw new DurableReceiptBoundaryError(
-        "IDEMPOTENCY_OUTCOME_EXPIRED",
-        "The idempotency identity is older than retained replay authority",
-      );
-    }
-    if (prunedReceipts.length > 0) {
-      storage.deleteOperationReceipts(prunedReceipts);
-    }
-    if (prunedThrough > authority.prunedThroughIssuedAt) {
-      storage.setOperationReceiptAuthority({
-        scope: "task-mutations",
-        prunedThroughIssuedAt: prunedThrough,
-        updatedAt: now.toISOString(),
-      });
+    if (!plan.fits) {
+      return {
+        kind: "error",
+        error: new DurableReceiptBoundaryError(
+          "IDEMPOTENCY_CAPACITY_EXCEEDED",
+          "The durable idempotency receipt store is at capacity; retry this same identity later",
+          false,
+          true,
+        ),
+      };
     }
 
     storage.insertOperationReceipt(pendingReceipt);
@@ -290,8 +500,8 @@ function admission<T>(
 
 /**
  * Execute one retained task mutation behind durable, bounded replay authority.
- * A pending claim is written before dispatch, so a crash can become
- * unverifiable but can never silently execute the identity a second time.
+ * A pending claim and its worst-case result reservation are written before
+ * dispatch, so a crash can become unverifiable but cannot execute twice.
  */
 export async function executeWithDurableReceipt<T>(
   storage: IStorage,
@@ -299,8 +509,13 @@ export async function executeWithDurableReceipt<T>(
   identity: string,
   fingerprint: string,
   execute: () => Promise<T>,
+  options: DurableReceiptExecutionOptions = {},
 ): Promise<T> {
-  const admitted = admission<T>(storage, operation, identity, fingerprint, new Date());
+  const clock = options.now ?? (() => new Date());
+  const active = activeClaimsFor(storage);
+  const key = receiptKey(operation, identity);
+  const admitted = admission<T>(storage, operation, identity, fingerprint, clock(), active);
+  if (admitted.kind === "error") throw admitted.error;
   if (admitted.kind === "replay") return admitted.value;
   if (admitted.kind === "persistence-pending") {
     throw new PostCommitDurabilityError(
@@ -313,130 +528,139 @@ export async function executeWithDurableReceipt<T>(
     );
   }
 
-  let value: T;
-  let committedPersistenceFailure:
-    | (PostCommitDurabilityError & { committedValue?: unknown })
-    | null = null;
+  active.add(key);
   try {
-    value = await execute();
-  } catch (error) {
-    if (isCommittedPersistenceFailure(error)) {
-      value = error.committedValue as T;
-      committedPersistenceFailure = error;
-    } else {
-      const now = new Date().toISOString();
-      if (isDefinitiveNonRetryableFailure(error)) {
-        storage.runInTransaction(() => {
-          const current = storage.getOperationReceipt(operation, identity);
-          if (current?.state === "pending" && current.fingerprint === fingerprint) {
-            storage.deleteOperationReceipt(operation, identity);
-          }
-        });
-        throw error;
-      }
-
-      if (isRetryablePreCommitFailure(error)) {
-        storage.runInTransaction(() => {
-          const current = storage.getOperationReceipt(operation, identity);
-          if (current?.state === "pending" && current.fingerprint === fingerprint) {
-            storage.updateOperationReceipt(operation, identity, {
-              state: "retryable",
-              updatedAt: now,
-            });
-          }
-        });
-        throw error;
-      }
-
-      // Unknown failures may have crossed the commit boundary. Keep the pending
-      // identity as fail-closed authority; replay must never dispatch it again.
-      throw new DurableReceiptBoundaryError(
-        "IDEMPOTENCY_OUTCOME_UNVERIFIABLE",
-        "This mutation may have committed, but its exact outcome is not verifiable",
-      );
-    }
-  }
-
-  let serialized: ReturnType<typeof serializeResult>;
-  try {
-    serialized = serializeResult(value);
-  } catch (error) {
-    // Dispatch already returned a committed value. An unretainable exact result
-    // is a committed persistence failure, never a pre-commit rejection.
-    throw new PostCommitDurabilityError(error, undefined, value);
-  }
-  const setReceiptState = async (state: "persistence-pending" | "committed"): Promise<void> => {
-    storage.runInTransaction(() => {
-      const current = storage.getOperationReceipt(operation, identity);
-      if (!current || current.fingerprint !== fingerprint) {
+    let value: T;
+    let committedPersistenceFailure:
+      | (Error & {
+          hasCommittedValue: true;
+          committedValue: unknown;
+          retryDurability?: () => Promise<void>;
+        })
+      | null = null;
+    try {
+      await options.preflight?.();
+      value = await execute();
+    } catch (error) {
+      if (hasExactCommittedValue(error)) {
+        value = error.committedValue as T;
+        committedPersistenceFailure = error;
+      } else if (isCommittedPersistenceFailure(error)) {
+        // A known commit without its exact value cannot be represented as an
+        // applied TaskMutationOutcome. Keep the pending authority fail-closed.
         throw new DurableReceiptBoundaryError(
           "IDEMPOTENCY_OUTCOME_UNVERIFIABLE",
-          "The committed mutation lost its durable receipt authority",
+          "This mutation committed, but its exact outcome is not verifiable",
         );
-      }
-      if (current.state === state) return;
-      const otherBytes = storage
-        .listOperationReceipts()
-        .filter((receipt) => receipt.operation !== operation || receipt.identity !== identity)
-        .reduce((sum, receipt) => sum + operationReceiptStorageBytes(receipt), 0);
-      const committedReceipt: OperationReceiptRow = {
-        ...current,
-        state,
-        resultJson: serialized.resultJson,
-        resultBytes: serialized.resultBytes,
-      };
-      if (
-        otherBytes + operationReceiptStorageBytes(committedReceipt) >
-        OPERATION_RECEIPT_MAX_TOTAL_BYTES
-      ) {
-        throw new DurableReceiptBoundaryError(
-          "IDEMPOTENCY_CAPACITY_EXCEEDED",
-          "The exact committed result cannot fit in bounded receipt storage",
-        );
-      }
-      storage.updateOperationReceipt(operation, identity, {
-        state,
-        resultJson: serialized.resultJson,
-        resultBytes: serialized.resultBytes,
-        updatedAt: new Date().toISOString(),
-      });
-    });
-  };
+      } else {
+        const updatedAt = clock().toISOString();
+        if (isDefinitiveNonRetryableFailure(error)) {
+          storage.runInTransaction(() => {
+            const current = storage.getOperationReceipt(operation, identity);
+            if (current?.state === "pending" && current.fingerprint === fingerprint) {
+              storage.deleteOperationReceipt(operation, identity);
+            }
+          });
+          throw error;
+        }
 
-  if (committedPersistenceFailure) {
+        if (isRetryablePreCommitFailure(error)) {
+          storage.runInTransaction(() => {
+            const current = storage.getOperationReceipt(operation, identity);
+            if (current?.state === "pending" && current.fingerprint === fingerprint) {
+              storage.updateOperationReceipt(operation, identity, {
+                state: "retryable",
+                updatedAt,
+              });
+            }
+          });
+          throw error;
+        }
+
+        // Unknown failures may have crossed the commit boundary. Keep the pending
+        // identity and its reservation as fail-closed authority.
+        throw new DurableReceiptBoundaryError(
+          "IDEMPOTENCY_OUTCOME_UNVERIFIABLE",
+          "This mutation may have committed, but its exact outcome is not verifiable",
+        );
+      }
+    }
+
+    let serialized: ReturnType<typeof serializeResult>;
     try {
-      await setReceiptState("persistence-pending");
+      serialized = serializeResult(value);
     } catch (error) {
+      // Application task operations preflight every potentially large result.
+      // This remains a fail-closed defense for custom callers or contract drift.
       throw new PostCommitDurabilityError(error, undefined, value);
     }
-    const originalRetry = committedPersistenceFailure.retryDurability;
-    if (originalRetry) {
-      const retryDurability = async (): Promise<void> => {
-        await originalRetry();
-        await setReceiptState("committed");
-      };
-      Object.defineProperty(committedPersistenceFailure, "retryDurability", {
-        value: retryDurability,
-        writable: false,
-        configurable: true,
+    const setReceiptState = async (state: "persistence-pending" | "committed"): Promise<void> => {
+      storage.runInTransaction(() => {
+        const current = storage.getOperationReceipt(operation, identity);
+        if (!current || current.fingerprint !== fingerprint) {
+          throw new DurableReceiptBoundaryError(
+            "IDEMPOTENCY_OUTCOME_UNVERIFIABLE",
+            "The committed mutation lost its durable receipt authority",
+          );
+        }
+        const alreadyFinalized =
+          current.resultJson === serialized.resultJson &&
+          current.resultBytes === serialized.resultBytes &&
+          current.reservedResultBytes === 0;
+        if (current.state === state) {
+          if (!alreadyFinalized) {
+            throw new DurableReceiptBoundaryError(
+              "IDEMPOTENCY_OUTCOME_UNVERIFIABLE",
+              "The finalized durable result disagrees with the committed mutation",
+            );
+          }
+          return;
+        }
+        if (!alreadyFinalized && serialized.resultBytes > current.reservedResultBytes) {
+          throw new DurableReceiptBoundaryError(
+            "IDEMPOTENCY_OUTCOME_UNVERIFIABLE",
+            "The committed result exceeded its durable pre-dispatch reservation",
+          );
+        }
+        storage.updateOperationReceipt(operation, identity, {
+          state,
+          resultJson: serialized.resultJson,
+          resultBytes: serialized.resultBytes,
+          reservedResultBytes: 0,
+          updatedAt: clock().toISOString(),
+        });
       });
-    }
-    if (!("committedValue" in committedPersistenceFailure)) {
-      Object.defineProperty(committedPersistenceFailure, "committedValue", {
-        value,
-        writable: false,
-        configurable: true,
-        enumerable: false,
-      });
-    }
-    throw committedPersistenceFailure;
-  }
+    };
 
-  const commitReceipt = (): Promise<void> => setReceiptState("committed");
-  try {
-    await commitReceipt();
-  } catch (error) {
-    throw new PostCommitDurabilityError(error, commitReceipt, value);
+    if (committedPersistenceFailure) {
+      try {
+        await setReceiptState("persistence-pending");
+      } catch (error) {
+        throw new PostCommitDurabilityError(error, undefined, value);
+      }
+      const originalRetry = committedPersistenceFailure.retryDurability;
+      if (originalRetry) {
+        const retryDurability = async (): Promise<void> => {
+          await originalRetry();
+          await setReceiptState("committed");
+        };
+        Object.defineProperty(committedPersistenceFailure, "retryDurability", {
+          value: retryDurability,
+          writable: false,
+          configurable: true,
+        });
+      }
+      throw committedPersistenceFailure;
+    }
+
+    const commitReceipt = (): Promise<void> => setReceiptState("committed");
+    try {
+      await commitReceipt();
+    } catch (error) {
+      throw new PostCommitDurabilityError(error, commitReceipt, value);
+    }
+    return value;
+  } finally {
+    active.delete(key);
   }
-  return value;
 }

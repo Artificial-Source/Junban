@@ -116,12 +116,32 @@ export function getReminderOccurrence(
   return occurrence ? cloneOccurrence(occurrence) : undefined;
 }
 
+export function getReminderOccurrencesByIds(
+  idx: MarkdownIndexes,
+  ids: string[],
+): ReminderOccurrenceRow[] {
+  return [...new Set(ids)].flatMap((id) => {
+    const occurrence = idx.reminderOccurrenceIndex.get(id);
+    return occurrence ? [cloneOccurrence(occurrence)] : [];
+  });
+}
+
 export function insertReminderOccurrence(idx: MarkdownIndexes, row: ReminderOccurrenceRow): void {
   if (idx.reminderOccurrenceIndex.has(row.id)) {
     throw new Error(`Reminder occurrence already exists: ${row.id}`);
   }
   idx.reminderOccurrenceIndex.set(row.id, cloneOccurrence(row));
   persistRemindersForMutation(idx);
+}
+
+export function upsertReminderOccurrences(
+  idx: MarkdownIndexes,
+  rows: ReminderOccurrenceRow[],
+): { changes: number } {
+  if (rows.length === 0) return { changes: 0 };
+  for (const row of rows) idx.reminderOccurrenceIndex.set(row.id, cloneOccurrence(row));
+  persistRemindersForMutation(idx);
+  return { changes: rows.length };
 }
 
 export function deleteReminderOccurrence(idx: MarkdownIndexes, id: string): { changes: number } {

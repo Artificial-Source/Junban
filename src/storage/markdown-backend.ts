@@ -529,6 +529,10 @@ export class MarkdownBackend implements IStorage {
     return this.coordinateWrite(() => taskOps.insertTaskWithId(this.idx, task));
   }
 
+  insertManyTasksWithIds(tasks: TaskRow[]): MutationResult {
+    return this.coordinateWrite(() => taskOps.insertManyTasksWithIds(this.idx, tasks));
+  }
+
   updateTask(id: string, data: Partial<TaskRow>): MutationResult {
     return this.coordinateWrite(() => taskOps.updateTask(this.idx, id, data));
   }
@@ -539,6 +543,10 @@ export class MarkdownBackend implements IStorage {
 
   deleteManyTasks(ids: string[]): MutationResult {
     return this.coordinateWrite(() => taskOps.deleteManyTasks(this.idx, ids));
+  }
+
+  deleteTaskRows(ids: string[]): MutationResult {
+    return this.coordinateWrite(() => taskOps.deleteTaskRows(this.idx, ids));
   }
 
   updateManyTasks(ids: string[], data: Partial<TaskRow>): MutationResult {
@@ -633,8 +641,16 @@ export class MarkdownBackend implements IStorage {
     return reminderOps.getReminderOccurrence(this.idx, id);
   }
 
+  getReminderOccurrencesByIds(ids: string[]): ReminderOccurrenceRow[] {
+    return reminderOps.getReminderOccurrencesByIds(this.idx, ids);
+  }
+
   insertReminderOccurrence(row: ReminderOccurrenceRow): void {
     this.coordinateWrite(() => reminderOps.insertReminderOccurrence(this.idx, row));
+  }
+
+  upsertReminderOccurrences(rows: ReminderOccurrenceRow[]): MutationResult {
+    return this.coordinateWrite(() => reminderOps.upsertReminderOccurrences(this.idx, rows));
   }
 
   deleteReminderOccurrence(id: string): MutationResult {
@@ -699,6 +715,10 @@ export class MarkdownBackend implements IStorage {
 
   insertTaskTag(taskId: string, tagId: string): MutationResult {
     return this.coordinateWrite(() => taskOps.insertTaskTag(this.idx, taskId, tagId));
+  }
+
+  insertManyTaskTags(taskTags: Array<{ taskId: string; tagId: string }>): MutationResult {
+    return this.coordinateWrite(() => taskOps.insertManyTaskTags(this.idx, taskTags));
   }
 
   deleteTaskTags(taskId: string): MutationResult {
@@ -861,6 +881,10 @@ export class MarkdownBackend implements IStorage {
     return metadataOps.getSection(this.idx, id);
   }
 
+  getSectionsByIds(ids: string[]): SectionRow[] {
+    return metadataOps.getSectionsByIds(this.idx, ids);
+  }
+
   insertSection(section: SectionRow): MutationResult {
     return this.coordinateWrite(() => metadataOps.insertSection(this.idx, section));
   }
@@ -887,8 +911,16 @@ export class MarkdownBackend implements IStorage {
     return metadataOps.getTaskComment(this.idx, id);
   }
 
+  getTaskCommentsByIds(ids: string[]): TaskCommentRow[] {
+    return metadataOps.getTaskCommentsByIds(this.idx, ids);
+  }
+
   insertTaskComment(comment: TaskCommentRow): MutationResult {
     return this.coordinateWrite(() => metadataOps.insertTaskComment(this.idx, comment));
+  }
+
+  insertManyTaskComments(comments: TaskCommentRow[]): MutationResult {
+    return this.coordinateWrite(() => metadataOps.insertManyTaskComments(this.idx, comments));
   }
 
   updateTaskComment(id: string, data: Partial<TaskCommentRow>): MutationResult {
@@ -913,8 +945,16 @@ export class MarkdownBackend implements IStorage {
     return metadataOps.getTaskActivity(this.idx, id);
   }
 
+  getTaskActivityByIds(ids: string[]): TaskActivityRow[] {
+    return metadataOps.getTaskActivityByIds(this.idx, ids);
+  }
+
   insertTaskActivity(activity: TaskActivityRow): MutationResult {
     return this.coordinateWrite(() => metadataOps.insertTaskActivity(this.idx, activity));
+  }
+
+  insertManyTaskActivity(activity: TaskActivityRow[]): MutationResult {
+    return this.coordinateWrite(() => metadataOps.insertManyTaskActivity(this.idx, activity));
   }
 
   deleteTaskActivity(id: string): MutationResult {
@@ -951,6 +991,10 @@ export class MarkdownBackend implements IStorage {
 
   insertTaskRelation(relation: TaskRelationRow): MutationResult {
     return this.coordinateWrite(() => metadataOps.insertTaskRelation(this.idx, relation));
+  }
+
+  insertManyTaskRelations(relations: TaskRelationRow[]): MutationResult {
+    return this.coordinateWrite(() => metadataOps.insertManyTaskRelations(this.idx, relations));
   }
 
   deleteTaskRelation(taskId: string, relatedTaskId: string): MutationResult {

@@ -185,6 +185,12 @@ export function insertTaskWithId(idx: MarkdownIndexes, task: TaskRow): MutationR
   return insertTask(idx, task);
 }
 
+export function insertManyTasksWithIds(idx: MarkdownIndexes, tasks: TaskRow[]): MutationResult {
+  let changes = 0;
+  for (const task of tasks) changes += insertTaskWithId(idx, task).changes;
+  return { changes };
+}
+
 export function updateTask(
   idx: MarkdownIndexes,
   id: string,
@@ -284,19 +290,14 @@ export function updateTask(
   return OK;
 }
 
-function deleteTaskClosure(idx: MarkdownIndexes, ids: string[]): number {
-  const closure = collectTaskHierarchyClosure(
-    Array.from(idx.taskIndex.values(), (entry) => entry.row),
-    ids,
-  ).rows;
-  if (closure.length === 0) return 0;
-  const deletedIds = new Set(closure.map((row) => row.id));
+function deleteExactTaskRows(idx: MarkdownIndexes, childFirstIds: string[]): number {
+  const deletedIds = new Set<string>();
+  for (const id of childFirstIds) {
+    if (idx.taskIndex.has(id)) deletedIds.add(id);
+  }
+  if (deletedIds.size === 0) return 0;
 
-  // Children are removed first without recursive calls. Parent-before-child is
-  // retained in TaskService receipts for undo; physical Markdown deletion has
-  // no ordering dependency and reverse order avoids transient dangling trees.
-  for (let index = closure.length - 1; index >= 0; index -= 1) {
-    const id = closure[index].id;
+  for (const id of childFirstIds) {
     const entry = idx.taskIndex.get(id);
     if (!entry) continue;
     try {
@@ -329,7 +330,15 @@ function deleteTaskClosure(idx: MarkdownIndexes, ids: string[]): number {
     (relation) => !deletedIds.has(relation.taskId) && !deletedIds.has(relation.relatedTaskId),
   );
   if (idx.taskRelationList.length !== relationsBefore) persistTaskRelationsForMutation(idx);
-  return closure.length;
+  return deletedIds.size;
+}
+
+function deleteTaskClosure(idx: MarkdownIndexes, ids: string[]): number {
+  const closure = collectTaskHierarchyClosure(
+    Array.from(idx.taskIndex.values(), (entry) => entry.row),
+    ids,
+  ).rows;
+  return deleteExactTaskRows(idx, closure.map((row) => row.id).reverse());
 }
 
 export function deleteTask(idx: MarkdownIndexes, id: string): MutationResult {
@@ -338,6 +347,10 @@ export function deleteTask(idx: MarkdownIndexes, id: string): MutationResult {
 
 export function deleteManyTasks(idx: MarkdownIndexes, ids: string[]): MutationResult {
   return { changes: deleteTaskClosure(idx, ids) };
+}
+
+export function deleteTaskRows(idx: MarkdownIndexes, childFirstIds: string[]): MutationResult {
+  return { changes: deleteExactTaskRows(idx, childFirstIds) };
 }
 
 export function updateManyTasks(
@@ -444,6 +457,15 @@ export function insertTaskTag(idx: MarkdownIndexes, taskId: string, tagId: strin
   // Coalesce frontmatter rewrites across an outer composite transaction.
   rewriteTaskFileForMutation(idx, taskId);
   return OK;
+}
+
+export function insertManyTaskTags(
+  idx: MarkdownIndexes,
+  taskTags: Array<{ taskId: string; tagId: string }>,
+): MutationResult {
+  let changes = 0;
+  for (const join of taskTags) changes += insertTaskTag(idx, join.taskId, join.tagId).changes;
+  return { changes };
 }
 
 export function deleteTaskTags(idx: MarkdownIndexes, taskId: string): MutationResult {

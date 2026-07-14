@@ -49,6 +49,9 @@ const COMPARISON_WORK_BUDGET = 100_000_000;
 const DELETE_BUDGET_MS = 600_000;
 const UNDO_BUDGET_MS = 600_000;
 const IDEMPOTENT_REPLAY_BUDGET_MS = 60_000;
+const SQLITE_DELETE_STATEMENT_BUDGET = 600;
+const SQLITE_UNDO_STATEMENT_BUDGET = 800;
+const SQLITE_REPLAY_STATEMENT_BUDGET = 100;
 const shapes = ["wide", "deep"] as const;
 type Shape = (typeof shapes)[number];
 type TransactionMetrics = Parameters<
@@ -104,6 +107,12 @@ function assertBudget(name: string, actual: number, budget: number): void {
   }
 }
 
+function assertStatementBudget(name: string, actual: number, budget: number): void {
+  if (actual > budget) {
+    throw new Error(`${name} exceeded statement budget: ${actual} > ${budget}`);
+  }
+}
+
 const results: Array<Record<string, number | string>> = [];
 if (selectedBackends.has("markdown")) {
   for (const shape of shapes) {
@@ -149,10 +158,16 @@ if (selectedBackends.has("markdown")) {
 
       const tasks = new TaskService(storage, new TagService(storage));
       const operations = createApplicationOperations({ taskService: tasks, storage } as never);
+      const deleteIdentity = generateOperationIdentity();
       transactionMetrics.length = 0;
-      const deleted = await elapsed(() => tasks.delete(rootId));
+      const deleted = await elapsed(() =>
+        operations.tasks.delete(rootId, { idempotencyKey: deleteIdentity }),
+      );
       const receipt = deleted.value;
-      const deleteMetrics = transactionMetrics.at(-1);
+      const deleteMetrics = transactionMetrics.reduce<TransactionMetrics | undefined>(
+        (largest, metrics) => (!largest || metrics.entries > largest.entries ? metrics : largest),
+        undefined,
+      );
       if (!deleteMetrics || receipt.deleteDelta.taskRows.length !== TASKS) {
         throw new Error(`${shape} deletion did not capture the exact 15k closure`);
       }
@@ -225,6 +240,8 @@ if (selectedBackends.has("markdown")) {
         undoJournalPayloadBytes: undoMetrics.payloadBytes,
         replayJournalEntries,
         receiptBytes: Buffer.byteLength(JSON.stringify(receipt), "utf8"),
+        durableDeleteResultBytes:
+          storage.getOperationReceipt("tasks.delete", deleteIdentity)?.resultBytes ?? 0,
         durableUndoResultBytes:
           storage.getOperationReceipt("tasks.undoDelete", undoIdentity)?.resultBytes ?? 0,
       });
@@ -241,7 +258,8 @@ if (selectedBackends.has("markdown")) {
 
 if (selectedBackends.has("sqlite")) {
   for (const shape of shapes) {
-    const sqlite = new Database(":memory:");
+    let statements = 0;
+    const sqlite = new Database(":memory:", { verbose: () => (statements += 1) });
     sqlite.pragma("foreign_keys = ON");
     const db = drizzle(sqlite, { schema });
     try {
@@ -267,29 +285,38 @@ if (selectedBackends.has("sqlite")) {
 
       const tasks = new TaskService(storage, new TagService(storage));
       const operations = createApplicationOperations({ taskService: tasks, storage } as never);
-      const deleted = await elapsed(() => tasks.delete(rootId));
+      const deleteIdentity = generateOperationIdentity();
+      statements = 0;
+      const deleted = await elapsed(() =>
+        operations.tasks.delete(rootId, { idempotencyKey: deleteIdentity }),
+      );
+      const deleteStatements = statements;
       const receipt = deleted.value;
       if (receipt.deleteDelta.taskRows.length !== TASKS || storage.listTasks().length !== 0) {
         throw new Error(`${shape} SQLite deletion did not remove the exact closure`);
       }
       const undoIdentity = generateOperationIdentity();
+      statements = 0;
       const undone = await elapsed(() =>
         operations.tasks.undoDelete(
           { delta: receipt.deleteDelta },
           { idempotencyKey: undoIdentity },
         ),
       );
+      const undoStatements = statements;
       if (undone.value.length !== TASKS || storage.listTasks().length !== TASKS) {
         throw new Error(
           `${shape} SQLite application-validated undo did not restore the exact closure`,
         );
       }
+      statements = 0;
       const replayed = await elapsed(() =>
         operations.tasks.undoDelete(
           { delta: receipt.deleteDelta },
           { idempotencyKey: undoIdentity },
         ),
       );
+      const replayStatements = statements;
       if (replayed.value.length !== TASKS || storage.listTasks().length !== TASKS) {
         throw new Error(`${shape} SQLite durable undo replay diverged`);
       }
@@ -301,6 +328,17 @@ if (selectedBackends.has("sqlite")) {
         replayed.durationMs,
         IDEMPOTENT_REPLAY_BUDGET_MS,
       );
+      assertStatementBudget(
+        `${shape} SQLite durable delete`,
+        deleteStatements,
+        SQLITE_DELETE_STATEMENT_BUDGET,
+      );
+      assertStatementBudget(`${shape} SQLite undo`, undoStatements, SQLITE_UNDO_STATEMENT_BUDGET);
+      assertStatementBudget(
+        `${shape} SQLite undo replay`,
+        replayStatements,
+        SQLITE_REPLAY_STATEMENT_BUDGET,
+      );
       results.push({
         backend: "sqlite",
         shape,
@@ -311,7 +349,12 @@ if (selectedBackends.has("sqlite")) {
         deleteMs: Number(deleted.durationMs.toFixed(1)),
         undoMs: Number(undone.durationMs.toFixed(1)),
         idempotentUndoReplayMs: Number(replayed.durationMs.toFixed(1)),
+        deleteStatements,
+        undoStatements,
+        replayStatements,
         receiptBytes: Buffer.byteLength(JSON.stringify(receipt), "utf8"),
+        durableDeleteResultBytes:
+          storage.getOperationReceipt("tasks.delete", deleteIdentity)?.resultBytes ?? 0,
         durableUndoResultBytes:
           storage.getOperationReceipt("tasks.undoDelete", undoIdentity)?.resultBytes ?? 0,
       });
@@ -327,12 +370,15 @@ console.log(
       measuredAt: new Date().toISOString(),
       platform: `${process.platform}-${process.arch}`,
       node: process.version,
-      operation: `delete one ${TASKS}-task wide/deep hierarchy, parse and durably undo it through ApplicationOperations, then replay without redispatch`,
+      operation: `preview and durably delete one ${TASKS}-task wide/deep hierarchy through ApplicationOperations, parse and durably undo it, then replay without redispatch`,
       budgets: {
         comparisonWorkUnits: COMPARISON_WORK_BUDGET,
         deleteMs: DELETE_BUDGET_MS,
         undoMs: UNDO_BUDGET_MS,
         idempotentUndoReplayMs: IDEMPOTENT_REPLAY_BUDGET_MS,
+        sqliteDeleteStatements: SQLITE_DELETE_STATEMENT_BUDGET,
+        sqliteUndoStatements: SQLITE_UNDO_STATEMENT_BUDGET,
+        sqliteReplayStatements: SQLITE_REPLAY_STATEMENT_BUDGET,
       },
       results,
     },

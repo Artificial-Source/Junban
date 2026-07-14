@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as schema from "../../src/db/schema.js";
 import { executeWithDurableReceipt } from "../../src/application/durable-receipts.js";
+import { createApplicationOperations } from "../../src/application/operations.js";
 import { TaskService } from "../../src/core/tasks.js";
 import { TagService } from "../../src/core/tags.js";
 import { EventBus } from "../../src/core/event-bus.js";
@@ -1549,6 +1550,50 @@ describe.each(backends)("%s composite write guarantees", (kind) => {
     expect(storage.getReminderOccurrence(reminderBefore.id)).toEqual(reminderBefore);
   }, 15_000);
 
+  it("rejects expected dependent identities occupied by an unrelated task", async () => {
+    const { storage, taskService } = createHarness(kind);
+    const root = await taskService.create({
+      title: "Delete identity owner",
+      remindAt: "2099-07-14T08:30:00.000Z",
+    });
+    storage.insertTaskComment({
+      id: "reoccupied-comment",
+      taskId: root.id,
+      content: "Owned comment",
+      createdAt: "2026-07-14T01:00:00.000Z",
+      updatedAt: "2026-07-14T01:00:00.000Z",
+    });
+    storage.insertTaskActivity({
+      id: "reoccupied-activity",
+      taskId: root.id,
+      action: "created",
+      field: null,
+      oldValue: null,
+      newValue: null,
+      createdAt: "2026-07-14T01:00:00.000Z",
+    });
+    const receipt = await taskService.delete(root.id);
+    const outside = await taskService.create({ title: "Unrelated identity owner" });
+    storage.insertTaskComment({
+      ...receipt.deleteDelta.comments[0],
+      taskId: outside.id,
+    });
+    storage.insertTaskActivity({
+      ...receipt.deleteDelta.activity[0],
+      taskId: outside.id,
+    });
+    const reminder = receipt.deleteDelta.reminderOccurrences[0];
+
+    await expect(taskService.undoDelete(receipt.deleteDelta)).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+
+    expect(storage.getTask(root.id)).toEqual([]);
+    expect(storage.getTaskComment("reoccupied-comment")?.taskId).toBe(outside.id);
+    expect(storage.getTaskActivity("reoccupied-activity")?.taskId).toBe(outside.id);
+    expect(storage.getReminderOccurrence(reminder.before.id)).toEqual(reminder.after);
+  });
+
   it("rolls back a delete undo conflict and later resumes matching partial state", async () => {
     const { storage, taskService } = createHarness(kind);
     const root = await taskService.create({ title: "Partially restored root" });
@@ -1588,6 +1633,40 @@ describe.each(backends)("%s composite write guarantees", (kind) => {
     await taskService.undoDelete(receipt.deleteDelta);
     expect(storage.getTask(child.id)).toHaveLength(1);
     expect(storage.listTaskComments(root.id)).toEqual(receipt.deleteDelta.comments);
+  });
+
+  it("recaptures delete ownership in-transaction instead of committing a stale preview", async () => {
+    const { storage, taskService, eventBus } = createHarness(kind);
+    const root = await taskService.create({ title: "Recaptured delete root" });
+    const originalPreview = taskService.previewDelete.bind(taskService);
+    let injected = false;
+    vi.spyOn(taskService, "previewDelete").mockImplementation(async (ids) => {
+      const preview = await originalPreview(ids);
+      if (!injected) {
+        injected = true;
+        storage.insertTaskComment({
+          id: "post-preview-comment",
+          taskId: root.id,
+          content: "Committed after preflight preview",
+          createdAt: "2026-07-14T05:00:00.000Z",
+          updatedAt: "2026-07-14T05:00:00.000Z",
+        });
+      }
+      return preview;
+    });
+    const operations = createApplicationOperations({ taskService, storage, eventBus } as never);
+
+    const receipt = await operations.tasks.delete(root.id, {
+      idempotencyKey: generateOperationIdentity(),
+    });
+
+    expect(receipt.deleteDelta.comments).toEqual([
+      expect.objectContaining({ id: "post-preview-comment", taskId: root.id }),
+    ]);
+    await taskService.undoDelete(receipt.deleteDelta);
+    expect(storage.getTaskComment("post-preview-comment")?.content).toBe(
+      "Committed after preflight preview",
+    );
   });
 
   it("runs exact delete receipt validation before any domain deletion", async () => {

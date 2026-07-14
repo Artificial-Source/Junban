@@ -66,6 +66,7 @@ interface StorageQueries {
   getTaskByCreationIdentity(identity: string): TaskRow[];
   insertTask(task: TaskRow): MutationResult;
   insertTaskWithId(task: TaskRow): MutationResult;
+  insertManyTasksWithIds(tasks: TaskRow[]): MutationResult;
   updateTask(id: string, data: Partial<TaskRow>): MutationResult;
   deleteTask(id: string): MutationResult;
   deleteManyTasks(ids: string[]): MutationResult;
@@ -90,6 +91,7 @@ interface StorageQueries {
   getTaskTagsByTaskIds(taskIds: string[]): TaskTagJoin[];
   listAllTaskTags(): TaskTagJoin[];
   insertTaskTag(taskId: string, tagId: string): MutationResult;
+  insertManyTaskTags(taskTags: Array<{ taskId: string; tagId: string }>): MutationResult;
   deleteTaskTags(taskId: string): MutationResult;
   deleteManyTaskTags(taskIds: string[]): MutationResult;
 
@@ -143,6 +145,7 @@ interface StorageQueries {
   // ── Sections ──
   listSections(projectId: string): SectionRow[];
   getSection(id: string): SectionRow | undefined;
+  getSectionsByIds(ids: string[]): SectionRow[];
   insertSection(section: SectionRow): MutationResult;
   updateSection(id: string, data: Partial<SectionRow>): MutationResult;
   deleteSection(id: string): MutationResult;
@@ -151,7 +154,9 @@ interface StorageQueries {
   listTaskComments(taskId: string): TaskCommentRow[];
   listTaskCommentsByTaskIds(taskIds: string[]): TaskCommentRow[];
   getTaskComment(id: string): TaskCommentRow | undefined;
+  getTaskCommentsByIds(ids: string[]): TaskCommentRow[];
   insertTaskComment(comment: TaskCommentRow): MutationResult;
+  insertManyTaskComments(comments: TaskCommentRow[]): MutationResult;
   updateTaskComment(id: string, data: Partial<TaskCommentRow>): MutationResult;
   deleteTaskComment(id: string): MutationResult;
 
@@ -159,7 +164,9 @@ interface StorageQueries {
   listTaskActivity(taskId: string): TaskActivityRow[];
   listTaskActivityByTaskIds(taskIds: string[]): TaskActivityRow[];
   getTaskActivity(id: string): TaskActivityRow | undefined;
+  getTaskActivityByIds(ids: string[]): TaskActivityRow[];
   insertTaskActivity(activity: TaskActivityRow): MutationResult;
+  insertManyTaskActivity(activity: TaskActivityRow[]): MutationResult;
   deleteTaskActivity(id: string): MutationResult;
 
   // ── Daily Stats ──
@@ -172,8 +179,12 @@ interface StorageQueries {
   getTaskRelations(taskId: string): TaskRelationRow[];
   getTaskRelationsByTaskIds(taskIds: string[]): TaskRelationRow[];
   insertTaskRelation(relation: TaskRelationRow): MutationResult;
+  insertManyTaskRelations(relations: TaskRelationRow[]): MutationResult;
   deleteTaskRelation(taskId: string, relatedTaskId: string): MutationResult;
   deleteAllTaskRelations(taskId: string): MutationResult;
+
+  getReminderOccurrencesByIds(ids: string[]): ReminderOccurrenceRow[];
+  upsertReminderOccurrences(rows: ReminderOccurrenceRow[]): MutationResult;
 
   // ── AI Memories ──
   listAiMemories(): AiMemoryRow[];
@@ -267,6 +278,11 @@ export class SQLiteBackend implements IStorage {
     return this.q.insertTaskWithId(task);
   }
 
+  insertManyTasksWithIds(tasks: TaskRow[]): MutationResult {
+    const insert = (): MutationResult => this.q.insertManyTasksWithIds(tasks);
+    return this.activeTransactionDb ? insert() : this.runInTransaction(insert);
+  }
+
   updateTask(id: string, data: Partial<TaskRow>): MutationResult {
     return this.q.updateTask(id, data);
   }
@@ -310,6 +326,20 @@ export class SQLiteBackend implements IStorage {
       return { changes };
     };
     return this.activeTransactionDb ? deleteBatches() : this.runInTransaction(deleteBatches);
+  }
+
+  deleteTaskRows(ids: string[]): MutationResult {
+    if (ids.length === 0) return { changes: 0 };
+    const remove = (): MutationResult => {
+      const uniqueIds = [...new Set(ids)];
+      // The caller supplies the exact closure from this transaction. Detaching
+      // its internal parent edges first avoids both recursive FK triggers and
+      // the quadratic cascade work caused by deleting ancestor/descendant IDs
+      // in the same IN statement. Rollback restores every detached edge.
+      this.q.updateManyTasks(uniqueIds, { parentId: null });
+      return this.q.deleteManyTasks(uniqueIds);
+    };
+    return this.activeTransactionDb ? remove() : this.runInTransaction(remove);
   }
 
   updateManyTasks(ids: string[], data: Partial<TaskRow>): MutationResult {
@@ -766,10 +796,19 @@ export class SQLiteBackend implements IStorage {
     );
   }
 
+  getReminderOccurrencesByIds(ids: string[]): ReminderOccurrenceRow[] {
+    return this.q.getReminderOccurrencesByIds(ids);
+  }
+
   insertReminderOccurrence(row: ReminderOccurrenceRow): void {
     this.withReminderTransaction((database) => {
       database.insert(schema.reminderOccurrences).values(row).run();
     });
+  }
+
+  upsertReminderOccurrences(rows: ReminderOccurrenceRow[]): MutationResult {
+    const upsert = (): MutationResult => this.q.upsertReminderOccurrences(rows);
+    return this.activeTransactionDb ? upsert() : this.runInTransaction(upsert);
   }
 
   deleteReminderOccurrence(id: string): MutationResult {
@@ -1130,6 +1169,11 @@ export class SQLiteBackend implements IStorage {
     return this.q.insertTaskTag(taskId, tagId);
   }
 
+  insertManyTaskTags(taskTags: Array<{ taskId: string; tagId: string }>): MutationResult {
+    const insert = (): MutationResult => this.q.insertManyTaskTags(taskTags);
+    return this.activeTransactionDb ? insert() : this.runInTransaction(insert);
+  }
+
   deleteTaskTags(taskId: string): MutationResult {
     return this.q.deleteTaskTags(taskId);
   }
@@ -1302,6 +1346,10 @@ export class SQLiteBackend implements IStorage {
     return this.q.getSection(id);
   }
 
+  getSectionsByIds(ids: string[]): SectionRow[] {
+    return this.q.getSectionsByIds(ids);
+  }
+
   insertSection(section: SectionRow): MutationResult {
     return this.q.insertSection(section);
   }
@@ -1328,8 +1376,17 @@ export class SQLiteBackend implements IStorage {
     return this.q.getTaskComment(id);
   }
 
+  getTaskCommentsByIds(ids: string[]): TaskCommentRow[] {
+    return this.q.getTaskCommentsByIds(ids);
+  }
+
   insertTaskComment(comment: TaskCommentRow): MutationResult {
     return this.q.insertTaskComment(comment);
+  }
+
+  insertManyTaskComments(comments: TaskCommentRow[]): MutationResult {
+    const insert = (): MutationResult => this.q.insertManyTaskComments(comments);
+    return this.activeTransactionDb ? insert() : this.runInTransaction(insert);
   }
 
   updateTaskComment(id: string, data: Partial<TaskCommentRow>): MutationResult {
@@ -1354,8 +1411,17 @@ export class SQLiteBackend implements IStorage {
     return this.q.getTaskActivity(id);
   }
 
+  getTaskActivityByIds(ids: string[]): TaskActivityRow[] {
+    return this.q.getTaskActivityByIds(ids);
+  }
+
   insertTaskActivity(activity: TaskActivityRow): MutationResult {
     return this.q.insertTaskActivity(activity);
+  }
+
+  insertManyTaskActivity(activity: TaskActivityRow[]): MutationResult {
+    const insert = (): MutationResult => this.q.insertManyTaskActivity(activity);
+    return this.activeTransactionDb ? insert() : this.runInTransaction(insert);
   }
 
   deleteTaskActivity(id: string): MutationResult {
@@ -1392,6 +1458,11 @@ export class SQLiteBackend implements IStorage {
 
   insertTaskRelation(relation: TaskRelationRow): MutationResult {
     return this.q.insertTaskRelation(relation);
+  }
+
+  insertManyTaskRelations(relations: TaskRelationRow[]): MutationResult {
+    const insert = (): MutationResult => this.q.insertManyTaskRelations(relations);
+    return this.activeTransactionDb ? insert() : this.runInTransaction(insert);
   }
 
   deleteTaskRelation(taskId: string, relatedTaskId: string): MutationResult {

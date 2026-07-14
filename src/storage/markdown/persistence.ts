@@ -1125,16 +1125,26 @@ export function loadTaskMeta(idx: MarkdownIndexes): void {
     }
     registerMetadataPath(idx, idx.taskMetaPaths, taskId, filePath, "Task metadata");
     if (comments.length > 0) {
-      idx.taskCommentIndex.set(
-        taskId,
-        (comments as TaskCommentRow[]).map((comment) => ({ ...comment })),
-      );
+      const loadedComments = (comments as TaskCommentRow[]).map((comment) => ({ ...comment }));
+      for (const comment of loadedComments) {
+        if (idx.taskCommentIdentityIndex.has(comment.id)) {
+          throw new StorageError(`Task comment "${comment.id}" already exists`);
+        }
+        idx.taskCommentIdentityIndex.set(comment.id, comment);
+      }
+      idx.taskCommentIndex.set(taskId, loadedComments);
     }
     if (activities.length > 0) {
-      idx.taskActivityIndex.set(
-        taskId,
-        (activities as TaskActivityRow[]).map((activity) => ({ ...activity })),
-      );
+      const loadedActivities = (activities as TaskActivityRow[]).map((activity) => ({
+        ...activity,
+      }));
+      for (const activity of loadedActivities) {
+        if (idx.taskActivityIdentityIndex.has(activity.id)) {
+          throw new StorageError(`Task activity "${activity.id}" already exists`);
+        }
+        idx.taskActivityIdentityIndex.set(activity.id, activity);
+      }
+      idx.taskActivityIndex.set(taskId, loadedActivities);
     }
   }
 }
@@ -1314,6 +1324,9 @@ export function validateLoadedIntegrity(idx: MarkdownIndexes): void {
         );
       }
       assertUniqueLoadedValue(commentIds, comment.id, "Task comment");
+      if (idx.taskCommentIdentityIndex.get(comment.id) !== comment) {
+        throw new StorageError(`Task comment "${comment.id}" identity index is inconsistent`);
+      }
     }
   }
   const activityIds = new Set<string>();
@@ -1328,6 +1341,9 @@ export function validateLoadedIntegrity(idx: MarkdownIndexes): void {
         );
       }
       assertUniqueLoadedValue(activityIds, activity.id, "Task activity");
+      if (idx.taskActivityIdentityIndex.get(activity.id) !== activity) {
+        throw new StorageError(`Task activity "${activity.id}" identity index is inconsistent`);
+      }
     }
   }
 

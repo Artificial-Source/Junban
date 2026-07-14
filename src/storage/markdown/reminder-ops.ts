@@ -24,6 +24,11 @@ function cloneOccurrence(row: ReminderOccurrenceRow): ReminderOccurrenceRow {
   return { ...row };
 }
 
+function persistRemindersForMutation(idx: MarkdownIndexes): void {
+  if (idx.transaction) idx.pendingRemindersPersistence = true;
+  else persistReminders(idx);
+}
+
 function normalizedTaskReminder(task: TaskRow | undefined): string | null {
   if (!task || task.status !== "pending" || !task.remindAt) return null;
   try {
@@ -116,12 +121,12 @@ export function insertReminderOccurrence(idx: MarkdownIndexes, row: ReminderOccu
     throw new Error(`Reminder occurrence already exists: ${row.id}`);
   }
   idx.reminderOccurrenceIndex.set(row.id, cloneOccurrence(row));
-  persistReminders(idx);
+  persistRemindersForMutation(idx);
 }
 
 export function deleteReminderOccurrence(idx: MarkdownIndexes, id: string): { changes: number } {
   if (!idx.reminderOccurrenceIndex.delete(id)) return { changes: 0 };
-  persistReminders(idx);
+  persistRemindersForMutation(idx);
   return { changes: 1 };
 }
 
@@ -230,7 +235,7 @@ export function reconcileReminderOccurrences(
 
   const compacted = compactReminderOccurrences(idx, now);
   const changes = materialized + reactivated + cancelled + releasedClaims + compacted;
-  if (changes > 0) persistReminders(idx);
+  if (changes > 0) persistRemindersForMutation(idx);
   return { changes, materialized, reactivated, cancelled, releasedClaims, compacted };
 }
 
@@ -300,7 +305,7 @@ export function claimDueReminderOccurrences(
     idx.reminderOccurrenceIndex.set(next.id, next);
     return cloneOccurrence(next);
   });
-  if (claimed.length > 0) persistReminders(idx);
+  if (claimed.length > 0) persistRemindersForMutation(idx);
   return {
     changes: reconciled.changes + claimed.length,
     occurrences: [...recovered, ...claimed],
@@ -359,7 +364,7 @@ export function completeReminderOccurrence(
     }
   }
   const compacted = compactReminderOccurrences(idx, deliveredAt);
-  persistReminders(idx);
+  persistRemindersForMutation(idx);
   if (taskChanges > 0) {
     // The task row and occurrence aggregate are committed by one outer vault journal.
     rewriteTaskFile(idx, current.taskId);
@@ -420,7 +425,7 @@ export function failReminderOccurrence(
       };
   idx.reminderOccurrenceIndex.set(occurrenceId, next);
   const compacted = compactReminderOccurrences(idx, failedAt);
-  persistReminders(idx);
+  persistRemindersForMutation(idx);
   return { changes: 1 + compacted, occurrence: cloneOccurrence(next) };
 }
 

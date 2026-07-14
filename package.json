@@ -64,6 +64,7 @@
     "test:e2e:smoke": "pnpm exec playwright test tests/e2e/inbox.spec.ts tests/e2e/today.spec.ts tests/e2e/closure-smoke.spec.ts tests/e2e/accessibility.spec.ts",
     "test:perf": "pnpm exec playwright test tests/e2e/performance.spec.ts",
     "measure:markdown-transactions": "tsx scripts/measure-markdown-transaction-amplification.ts",
+    "measure:task-delete-undo": "tsx scripts/measure-task-delete-undo.ts",
     "docs:check": "tsx scripts/docs-check.ts",
     "check": "pnpm lint && pnpm format:check && pnpm docs:check && pnpm workflow:check && pnpm db:check && pnpm typecheck && pnpm test",
     "check:ci": "pnpm check && pnpm test:coverage && pnpm test:e2e:smoke && pnpm audit --prod --audit-level low && pnpm audit --audit-level low && pnpm build",

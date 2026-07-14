@@ -3,14 +3,24 @@ import type { IStorage } from "../interface.js";
 import type { MarkdownIndexes } from "./types.js";
 
 /**
- * Supported ceiling for every recognized Junban record file in one Markdown vault.
+ * Supported ceiling for user-recognized Junban record files in one Markdown vault.
+ * The bounded operation-receipt authority is reserved system metadata: it remains
+ * validated, journaled, and disk-bounded, but cannot consume the final user slot
+ * needed to dispatch a true deletion.
  *
  * A 20,000-task measurement used about 783 ms of the 1,000 ms locked-mutation
- * budget. Capping all recognized files at 15,000 reserves at least 25% of that
+ * budget. Capping user-recognized files at 15,000 reserves at least 25% of that
  * measured scan population for project, chat, task-metadata, and aggregate files,
  * plus substantially more timing headroom. SQLite has no equivalent ceiling.
  */
 export const MARKDOWN_RECOGNIZED_FILE_CEILING = 15_000;
+
+export const MARKDOWN_CAPACITY_EXEMPT_FILE_NAMES = new Set(["_operation_receipts.json"]);
+
+export function isMarkdownCapacityExemptPath(filePath: string): boolean {
+  const normalized = filePath.replaceAll("\\", "/");
+  return MARKDOWN_CAPACITY_EXEMPT_FILE_NAMES.has(normalized.slice(normalized.lastIndexOf("/") + 1));
+}
 
 export const MARKDOWN_CAPACITY_MIGRATION_COMMAND =
   "junban storage migrate --source <vault> --destination <new-sqlite-path>";
@@ -58,11 +68,19 @@ export function countRecognizedTaskFiles(idx: MarkdownIndexes): number {
   return count;
 }
 
+export function countCapacityRecognizedFiles(idx: MarkdownIndexes): number {
+  let count = 0;
+  for (const [filePath] of idx.generationCache.files) {
+    if (!isMarkdownCapacityExemptPath(filePath)) count += 1;
+  }
+  return count;
+}
+
 export function markdownCapacityInfo(
   idx: MarkdownIndexes,
   ceiling = MARKDOWN_RECOGNIZED_FILE_CEILING,
 ): MarkdownVaultCapacityInfo {
-  const recognizedFiles = idx.generationCache.files.size;
+  const recognizedFiles = countCapacityRecognizedFiles(idx);
   const overLimit = recognizedFiles > ceiling;
   return {
     recognizedFiles,

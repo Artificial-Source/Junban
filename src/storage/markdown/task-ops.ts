@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseTaskFile, serializeTaskFile, taskFilename } from "../markdown-utils.js";
 import { StorageError } from "../../core/errors.js";
+import { collectTaskHierarchyClosure } from "../../utils/task-hierarchy.js";
 import type { TaskRow, MutationResult, MarkdownIndexes, TaskEntry } from "./types.js";
 import type { TaskStorageFilter } from "../interface.js";
 import { persistTaskMeta, persistTaskRelations } from "./persistence.js";
@@ -88,9 +89,25 @@ export function rewriteTaskFile(idx: MarkdownIndexes, taskId: string): void {
   const content = serializeTaskFile(entry.row, entry.row.title, entry.description, tagNames);
   try {
     writeMarkdownFile(idx, entry.filePath, content);
+    idx.pendingTaskFileRewrites.delete(taskId);
   } catch (err) {
     throw new StorageError(`write ${entry.filePath}`, err instanceof Error ? err : undefined);
   }
+}
+
+function rewriteTaskFileForMutation(idx: MarkdownIndexes, taskId: string): void {
+  if (idx.transaction) idx.pendingTaskFileRewrites.add(taskId);
+  else rewriteTaskFile(idx, taskId);
+}
+
+function persistTaskMetaForMutation(idx: MarkdownIndexes, taskId: string): void {
+  if (idx.transaction) idx.pendingTaskMetaPersistence.add(taskId);
+  else persistTaskMeta(idx, taskId);
+}
+
+function persistTaskRelationsForMutation(idx: MarkdownIndexes): void {
+  if (idx.transaction) idx.pendingTaskRelationsPersistence = true;
+  else persistTaskRelations(idx);
 }
 
 function validateTaskReferences(idx: MarkdownIndexes, task: TaskRow): void {
@@ -255,6 +272,7 @@ export function updateTask(
   }
 
   idx.taskIndex.set(id, { row: newRow, filePath: newFilePath, description: newDescription });
+  idx.pendingTaskFileRewrites.delete(id);
   if (oldRow.recurrenceSourceId !== newRow.recurrenceSourceId) {
     if (oldRow.recurrenceSourceId) idx.recurrenceSourceIndex.delete(oldRow.recurrenceSourceId);
     if (newRow.recurrenceSourceId) idx.recurrenceSourceIndex.set(newRow.recurrenceSourceId, id);
@@ -266,43 +284,60 @@ export function updateTask(
   return OK;
 }
 
-export function deleteTask(idx: MarkdownIndexes, id: string): MutationResult {
-  const entry = idx.taskIndex.get(id);
-  if (!entry) return NOOP;
+function deleteTaskClosure(idx: MarkdownIndexes, ids: string[]): number {
+  const closure = collectTaskHierarchyClosure(
+    Array.from(idx.taskIndex.values(), (entry) => entry.row),
+    ids,
+  ).rows;
+  if (closure.length === 0) return 0;
+  const deletedIds = new Set(closure.map((row) => row.id));
 
-  const childIds = Array.from(idx.taskIndex.values())
-    .filter((taskEntry) => taskEntry.row.parentId === id)
-    .map((taskEntry) => taskEntry.row.id);
-  for (const childId of childIds) {
-    deleteTask(idx, childId);
+  // Children are removed first without recursive calls. Parent-before-child is
+  // retained in TaskService receipts for undo; physical Markdown deletion has
+  // no ordering dependency and reverse order avoids transient dangling trees.
+  for (let index = closure.length - 1; index >= 0; index -= 1) {
+    const id = closure[index].id;
+    const entry = idx.taskIndex.get(id);
+    if (!entry) continue;
+    try {
+      deleteMarkdownFile(idx, entry.filePath);
+    } catch (err) {
+      throw new StorageError(`delete ${entry.filePath}`, err instanceof Error ? err : undefined);
+    }
+
+    idx.taskIndex.delete(id);
+    idx.pendingTaskFileRewrites.delete(id);
+    if (entry.row.recurrenceSourceId)
+      idx.recurrenceSourceIndex.delete(entry.row.recurrenceSourceId);
+    if (entry.row.creationIdentity)
+      idx.taskCreationIdentityIndex.delete(entry.row.creationIdentity);
+    idx.taskTagIndex.delete(id);
+
+    const comments = idx.taskCommentIndex.get(id) ?? [];
+    for (const comment of comments) idx.taskCommentIdentityIndex.delete(comment.id);
+    const activities = idx.taskActivityIndex.get(id) ?? [];
+    for (const activity of activities) idx.taskActivityIdentityIndex.delete(activity.id);
+    const hadTaskMetadata =
+      comments.length > 0 || activities.length > 0 || idx.taskMetaPaths.has(id);
+    idx.taskCommentIndex.delete(id);
+    idx.taskActivityIndex.delete(id);
+    if (hadTaskMetadata) persistTaskMetaForMutation(idx, id);
   }
 
-  try {
-    deleteMarkdownFile(idx, entry.filePath);
-  } catch (err) {
-    throw new StorageError(`delete ${entry.filePath}`, err instanceof Error ? err : undefined);
-  }
-  idx.taskIndex.delete(id);
-  if (entry.row.recurrenceSourceId) idx.recurrenceSourceIndex.delete(entry.row.recurrenceSourceId);
-  if (entry.row.creationIdentity) idx.taskCreationIdentityIndex.delete(entry.row.creationIdentity);
-  idx.taskTagIndex.delete(id);
-  idx.taskCommentIndex.delete(id);
-  idx.taskActivityIndex.delete(id);
-  persistTaskMeta(idx, id);
   const relationsBefore = idx.taskRelationList.length;
   idx.taskRelationList = idx.taskRelationList.filter(
-    (relation) => relation.taskId !== id && relation.relatedTaskId !== id,
+    (relation) => !deletedIds.has(relation.taskId) && !deletedIds.has(relation.relatedTaskId),
   );
-  if (idx.taskRelationList.length !== relationsBefore) persistTaskRelations(idx);
-  return OK;
+  if (idx.taskRelationList.length !== relationsBefore) persistTaskRelationsForMutation(idx);
+  return closure.length;
+}
+
+export function deleteTask(idx: MarkdownIndexes, id: string): MutationResult {
+  return deleteTaskClosure(idx, [id]) > 0 ? OK : NOOP;
 }
 
 export function deleteManyTasks(idx: MarkdownIndexes, ids: string[]): MutationResult {
-  let changes = 0;
-  for (const id of ids) {
-    if (deleteTask(idx, id).changes > 0) changes++;
-  }
-  return { changes };
+  return { changes: deleteTaskClosure(idx, ids) };
 }
 
 export function updateManyTasks(
@@ -406,8 +441,8 @@ export function insertTaskTag(idx: MarkdownIndexes, taskId: string, tagId: strin
   }
   set.add(tagId);
 
-  // Rewrite the task file to include updated tags
-  rewriteTaskFile(idx, taskId);
+  // Coalesce frontmatter rewrites across an outer composite transaction.
+  rewriteTaskFileForMutation(idx, taskId);
   return OK;
 }
 
@@ -415,8 +450,8 @@ export function deleteTaskTags(idx: MarkdownIndexes, taskId: string): MutationRe
   const had = idx.taskTagIndex.has(taskId);
   idx.taskTagIndex.delete(taskId);
 
-  // Rewrite the task file to remove tags from frontmatter
-  rewriteTaskFile(idx, taskId);
+  // Rewrite the task file to remove tags from frontmatter.
+  if (had) rewriteTaskFileForMutation(idx, taskId);
   return had ? OK : NOOP;
 }
 

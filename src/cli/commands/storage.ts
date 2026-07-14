@@ -92,7 +92,7 @@ function printStorageStatusReport(
     return;
   }
 
-  console.log(`Recognized Junban files: ${report.currentCount.toLocaleString("en-US")}`);
+  console.log(`User-recognized Junban files: ${report.currentCount.toLocaleString("en-US")}`);
   console.log(`Recognized task files: ${report.recognizedTaskFiles!.toLocaleString("en-US")}`);
   console.log(`Supported ceiling: ${report.ceiling!.toLocaleString("en-US")}`);
   console.log(
@@ -175,7 +175,7 @@ function reportHumanMigration(report: MarkdownToSqliteMigrationReport): void {
   console.log(`Source (read-only): ${report.source.path}`);
   console.log(`Destination: ${report.destination.path}`);
   console.log(
-    `Recognized Markdown files: ${report.source.recognizedFiles.toLocaleString("en-US")}${
+    `User-recognized Markdown files: ${report.source.recognizedFiles.toLocaleString("en-US")}${
       report.source.overMarkdownCeiling
         ? " (over ordinary mutation ceiling; migration remained uncapped)"
         : ""

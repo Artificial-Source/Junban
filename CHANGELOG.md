@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Closed final saved-filter recovery races: retained updates now compare exact intended field patches against their queue-time base, preserve disjoint newer fields, and visibly reject overlapping changes; exact retry busy state survives view remount, blocks discard atomically, and repairs focus when reconciliation removes a focused Retry, Edit, or Cancel control.
 - Kept Vite service bootstrap/migration resolution inside canonical operation response handling, and limited `INVALID_JSON` to explicit request-body parsers so internal or corrupt stored JSON `SyntaxError` failures remain masked `INTERNAL_ERROR` responses.
 - Replaced message-based conflict inference with typed domain/application error codes, including an explicit `ConflictError` for relation cycles.
 - Made AI configuration one atomic, browser-compatible application service across Hono, Vite inline, and packaged direct mode: secrets are validated/encrypted before commit, direct success waits for durable flush, and one redacted invalidation follows commit without partial provider changes.

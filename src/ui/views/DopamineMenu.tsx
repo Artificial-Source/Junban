@@ -1,7 +1,12 @@
-import { useState, useMemo, useCallback, useEffect } from "react";
+import { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { Zap } from "lucide-react";
 import { TaskList } from "../components/TaskList.js";
 import type { Task } from "../../core/types.js";
+import { isTaskMutationApplied, type TaskMutationOutcome } from "../task-mutations.js";
+import {
+  TaskMutationFeedback,
+  taskMutationThrownMessage,
+} from "../components/TaskMutationFeedback.js";
 
 /** Filter criteria for "quick win" tasks: pending + any of the easy-task signals. */
 export function filterQuickWins(tasks: Task[]): Task[] {
@@ -27,7 +32,7 @@ export function sortQuickWins(tasks: Task[]): Task[] {
 
 interface DopamineMenuProps {
   tasks: Task[];
-  onToggleTask: (id: string) => void;
+  onToggleTask: (id: string) => Promise<TaskMutationOutcome<Task>>;
   onSelectTask: (id: string) => void;
   selectedTaskId: string | null;
   selectedTaskIds?: Set<string>;
@@ -35,9 +40,9 @@ interface DopamineMenuProps {
     id: string,
     event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
   ) => void;
-  onReorder?: (orderedIds: string[]) => void;
-  onAddSubtask?: (parentId: string, title: string) => void;
-  onUpdateDueDate?: (taskId: string, dueDate: string | null) => void;
+  onReorder?: (orderedIds: string[]) => Promise<TaskMutationOutcome<void>>;
+  onAddSubtask?: (parentId: string, title: string) => Promise<TaskMutationOutcome<Task>>;
+  onUpdateDueDate?: (taskId: string, dueDate: string | null) => Promise<TaskMutationOutcome<Task>>;
   onContextMenu?: (
     taskId: string,
     position: { x: number; y: number },
@@ -105,18 +110,48 @@ export function DopamineMenu({
   onContextMenu,
 }: DopamineMenuProps) {
   const [showConfetti, setShowConfetti] = useState(false);
-  const [, setCompletedIds] = useState<Set<string>>(new Set());
+  const [pendingId, setPendingId] = useState<string | null>(null);
+  const pendingRef = useRef(false);
+  const [error, setError] = useState<string | null>(null);
 
   const quickWins = useMemo(() => sortQuickWins(filterQuickWins(tasks)), [tasks]);
 
   const handleToggle = useCallback(
-    (id: string) => {
-      const task = tasks.find((t) => t.id === id);
-      if (task && task.status === "pending") {
-        setShowConfetti(true);
-        setCompletedIds((prev) => new Set([...prev, id]));
+    async (id: string): Promise<TaskMutationOutcome<Task>> => {
+      if (pendingRef.current) {
+        return {
+          state: "failed",
+          operation: "tasks.complete",
+          committed: false,
+          code: "OPERATION_IN_PROGRESS",
+          message: "A task completion is already in progress.",
+          retryable: true,
+        };
       }
-      onToggleTask(id);
+      const task = tasks.find((candidate) => candidate.id === id);
+      pendingRef.current = true;
+      setPendingId(id);
+      setError(null);
+      try {
+        const outcome = await onToggleTask(id);
+        if (isTaskMutationApplied(outcome)) {
+          if (task?.status === "pending") setShowConfetti(true);
+        } else setError(outcome.message);
+        return outcome;
+      } catch (caught) {
+        const message = taskMutationThrownMessage(caught, "The task could not be completed.");
+        setError(message);
+        return {
+          state: "failed",
+          operation: "tasks.complete",
+          committed: undefined,
+          message,
+          retryable: false,
+        };
+      } finally {
+        pendingRef.current = false;
+        setPendingId(null);
+      }
     },
     [tasks, onToggleTask],
   );
@@ -124,7 +159,7 @@ export function DopamineMenu({
   const dismissConfetti = useCallback(() => setShowConfetti(false), []);
 
   return (
-    <div>
+    <div aria-busy={pendingId !== null || undefined}>
       <div className="flex items-center gap-3 mb-4 md:mb-6">
         <Zap size={28} className="text-amber-400" />
         <div>
@@ -133,6 +168,7 @@ export function DopamineMenu({
         </div>
       </div>
 
+      <TaskMutationFeedback message={error} />
       {quickWins.length === 0 ? (
         <div className="text-center py-16">
           <p className="text-lg text-on-surface-muted">

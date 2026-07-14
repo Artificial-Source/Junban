@@ -11,6 +11,8 @@ import type { ToastInfo } from "../context/UndoContext.js";
 import { useGeneralSettings } from "../context/SettingsContext.js";
 import { defaultReminderIso } from "../utils/local-wall-time.js";
 import type { ParsedTaskInput } from "./ViewRenderer.js";
+import type { ApplicationMutationOptions } from "../../application/operations.js";
+import type { TaskMutationOutcome } from "../task-mutations.js";
 
 interface AppCommand {
   id: string;
@@ -68,7 +70,7 @@ interface AppModalsProps {
   // Focus mode
   focusModeOpen: boolean;
   tasks: Task[];
-  handleToggleTask: (id: string) => void;
+  handleToggleTask: (id: string) => Promise<TaskMutationOutcome<Task>>;
   onCloseFocusMode: () => void;
 
   // Template selector
@@ -105,7 +107,10 @@ interface AppModalsProps {
   // Quick add
   quickAddOpen: boolean;
   onCloseQuickAdd: () => void;
-  handleCreateTask: (data: ParsedTaskInput) => void;
+  handleCreateTask: (
+    data: ParsedTaskInput,
+    mutation?: ApplicationMutationOptions,
+  ) => Promise<TaskMutationOutcome<Task>>;
 
   // Extract tasks
   extractTasksOpen: boolean;
@@ -159,7 +164,7 @@ interface AppModalsProps {
       returnFocusTarget: HTMLElement;
     } | null,
   ) => void;
-  handleUpdateTask: (id: string, data: UpdateTaskInput) => void;
+  handleUpdateTask: (id: string, data: UpdateTaskInput) => Promise<TaskMutationOutcome<Task>>;
 }
 
 export function AppModals({
@@ -364,12 +369,12 @@ export function AppModals({
               }
               onChange={(date, metadata) => {
                 if (customDatePicker.mode === "dueDate") {
-                  handleUpdateTask(customDatePicker.taskId, {
+                  return handleUpdateTask(customDatePicker.taskId, {
                     dueDate: date,
                     dueTime: date ? metadata.hasTime : false,
                   });
-                } else handleUpdateTask(customDatePicker.taskId, { remindAt: date });
-                setCustomDatePicker(null);
+                }
+                return handleUpdateTask(customDatePicker.taskId, { remindAt: date });
               }}
               showTime
               onClose={() => setCustomDatePicker(null)}

@@ -6,24 +6,29 @@ import { TaskInput } from "../components/TaskInput.js";
 import { TaskList } from "../components/TaskList.js";
 import { OverdueSection } from "../components/OverdueSection.js";
 import { EmptyState } from "../components/EmptyState.js";
-import type { Task, Project } from "../../core/types.js";
+import type { Task, Project, UpdateTaskInput } from "../../core/types.js";
+import type { ApplicationMutationOptions } from "../../application/operations.js";
+import type { TaskMutationOutcome } from "../task-mutations.js";
 
 interface UpcomingProps {
   tasks: Task[];
   projects: Project[];
-  onCreateTask: (input: ReturnType<typeof parseTask>) => void;
-  onToggleTask: (id: string) => void;
+  onCreateTask: (
+    input: ReturnType<typeof parseTask>,
+    mutation?: ApplicationMutationOptions,
+  ) => Promise<TaskMutationOutcome<Task>>;
+  onToggleTask: (id: string) => Promise<TaskMutationOutcome<Task>>;
   onSelectTask: (id: string) => void;
-  onUpdateTask: (id: string, updates: Record<string, unknown>) => void;
+  onUpdateTask: (id: string, updates: UpdateTaskInput) => Promise<TaskMutationOutcome<Task>>;
   selectedTaskId: string | null;
   selectedTaskIds?: Set<string>;
   onMultiSelect?: (
     id: string,
     event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
   ) => void;
-  onReorder?: (orderedIds: string[]) => void;
-  onAddSubtask?: (parentId: string, title: string) => void;
-  onUpdateDueDate?: (taskId: string, dueDate: string | null) => void;
+  onReorder?: (orderedIds: string[]) => Promise<TaskMutationOutcome<void>>;
+  onAddSubtask?: (parentId: string, title: string) => Promise<TaskMutationOutcome<Task>>;
+  onUpdateDueDate?: (taskId: string, dueDate: string | null) => Promise<TaskMutationOutcome<Task>>;
   onContextMenu?: (
     taskId: string,
     position: { x: number; y: number },
@@ -133,7 +138,7 @@ export function Upcoming({
       </p>
 
       <TaskInput
-        onSubmit={onCreateTask}
+        onSubmit={(input, _submittedValue, mutation) => onCreateTask(input, mutation)}
         placeholder='Add an upcoming task... (e.g., "plan trip next monday p2")'
         autoFocusTrigger={autoFocusTrigger}
       />

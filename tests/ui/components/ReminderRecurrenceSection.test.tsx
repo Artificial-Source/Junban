@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { Task } from "../../../src/core/types.js";
 
 const settingsMock = vi.hoisted(() => ({ offset: "30" }));
@@ -79,6 +79,25 @@ describe("ReminderRecurrenceSection reminder editor", () => {
     expect(onUpdate).toHaveBeenCalledWith("task-1", {
       remindAt: "2026-08-10T09:15:00.000Z",
     });
+  });
+
+  it("keeps a rejected reminder draft open with local feedback", async () => {
+    const onUpdate = vi.fn().mockResolvedValue({
+      state: "failed",
+      operation: "tasks.update",
+      committed: false,
+      message: "Reminder update rejected",
+      retryable: true,
+    });
+    render(<ReminderRecurrenceSection task={task()} onUpdate={onUpdate} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Set reminder" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    });
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Reminder update rejected");
+    expect(screen.getByRole("dialog", { name: "Choose date and time" })).toBeInTheDocument();
   });
 
   it("falls back to a future time when the task has no due datetime", () => {

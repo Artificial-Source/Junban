@@ -2,10 +2,12 @@ import { useState, useRef, useCallback } from "react";
 import { Calendar, AlertTriangle, X } from "lucide-react";
 import type { Task, UpdateTaskInput } from "../../../core/types.js";
 import { DatePicker } from "../DatePicker.js";
+import { TaskMutationFeedback, taskMutationThrownMessage } from "../TaskMutationFeedback.js";
+import { isTaskMutationApplied, type TaskMutationOutcome } from "../../task-mutations.js";
 
 interface DateFieldsProps {
   task: Task;
-  onUpdate: (id: string, input: UpdateTaskInput) => void;
+  onUpdate: (id: string, input: UpdateTaskInput) => Promise<TaskMutationOutcome<Task>>;
   showDeadline: boolean;
 }
 
@@ -15,29 +17,49 @@ export function DateFields({ task, onUpdate, showDeadline }: DateFieldsProps) {
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
   const dueDateBtnRef = useRef<HTMLButtonElement>(null);
   const deadlineBtnRef = useRef<HTMLButtonElement>(null);
+  const pendingRef = useRef(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const handleDueDateChange = useCallback(
-    (date: string | null) => {
-      if (!date) {
-        onUpdate(task.id, { dueDate: null, dueTime: false });
-      } else {
-        onUpdate(task.id, { dueDate: new Date(date).toISOString(), dueTime: false });
-      }
-      setShowDatePicker(false);
+    async (date: string | null) => {
+      if (!date) return onUpdate(task.id, { dueDate: null, dueTime: false });
+      return onUpdate(task.id, { dueDate: new Date(date).toISOString(), dueTime: false });
     },
     [task.id, onUpdate],
   );
 
   const handleDeadlineChange = useCallback(
-    (date: string | null) => {
-      onUpdate(task.id, { deadline: date ? new Date(date).toISOString() : null });
-      setShowDeadlinePicker(false);
-    },
+    async (date: string | null) =>
+      onUpdate(task.id, { deadline: date ? new Date(date).toISOString() : null }),
     [task.id, onUpdate],
   );
 
+  const clearValue = async (
+    update: () => Promise<TaskMutationOutcome<Task>>,
+    focusTarget: HTMLElement | null,
+  ) => {
+    if (pendingRef.current) return;
+    pendingRef.current = true;
+    setPending(true);
+    setError(null);
+    try {
+      const outcome = await update();
+      if (!isTaskMutationApplied(outcome)) {
+        setError(outcome.message);
+        requestAnimationFrame(() => focusTarget?.focus({ preventScroll: true }));
+      }
+    } catch (caught) {
+      setError(taskMutationThrownMessage(caught, "The date could not be updated."));
+      requestAnimationFrame(() => focusTarget?.focus({ preventScroll: true }));
+    } finally {
+      pendingRef.current = false;
+      setPending(false);
+    }
+  };
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" aria-busy={pending || undefined}>
       {/* Due Date */}
       <div className="relative">
         <label className="mb-2 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-on-surface-muted">
@@ -64,7 +86,10 @@ export function DateFields({ task, onUpdate, showDeadline }: DateFieldsProps) {
         </button>
         {task.dueDate && (
           <button
-            onClick={() => handleDueDateChange(null)}
+            onClick={(event) =>
+              void clearValue(() => handleDueDateChange(null), event.currentTarget)
+            }
+            disabled={pending}
             className="absolute top-0 right-0 text-on-surface-muted hover:text-on-surface transition-colors p-0.5"
             title="Clear date"
           >
@@ -111,7 +136,10 @@ export function DateFields({ task, onUpdate, showDeadline }: DateFieldsProps) {
           </button>
           {task.deadline && (
             <button
-              onClick={() => handleDeadlineChange(null)}
+              onClick={(event) =>
+                void clearValue(() => handleDeadlineChange(null), event.currentTarget)
+              }
+              disabled={pending}
               className="absolute top-0 right-0 text-on-surface-muted hover:text-on-surface transition-colors p-0.5"
               title="Clear deadline"
             >
@@ -129,6 +157,7 @@ export function DateFields({ task, onUpdate, showDeadline }: DateFieldsProps) {
           )}
         </div>
       )}
+      <TaskMutationFeedback message={error} />
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import { ChevronDown, ChevronRight, Plus, Trash2, Check, X } from "lucide-react";
 import { TaskList } from "../../components/TaskList.js";
 import type { Task, Section } from "../../../core/types.js";
+import type { TaskMutationOutcome } from "../../task-mutations.js";
 
 /** Inline section name editor (used for renaming). */
 function SectionNameEditor({
@@ -182,7 +183,7 @@ export function AddSectionButton({ onCreate }: { onCreate: (name: string) => voi
 interface SectionedTaskListProps {
   projectTasks: Task[];
   sortedSections: Section[];
-  onToggleTask: (id: string) => void;
+  onToggleTask: (id: string) => Promise<TaskMutationOutcome<Task>>;
   onSelectTask: (id: string) => void;
   selectedTaskId: string | null;
   selectedTaskIds?: Set<string>;
@@ -190,9 +191,9 @@ interface SectionedTaskListProps {
     id: string,
     event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
   ) => void;
-  onReorder?: (orderedIds: string[]) => void;
-  onAddSubtask?: (parentId: string, title: string) => void;
-  onUpdateDueDate?: (taskId: string, dueDate: string | null) => void;
+  onReorder?: (orderedIds: string[]) => Promise<TaskMutationOutcome<void>>;
+  onAddSubtask?: (parentId: string, title: string) => Promise<TaskMutationOutcome<Task>>;
+  onUpdateDueDate?: (taskId: string, dueDate: string | null) => Promise<TaskMutationOutcome<Task>>;
   onUpdateSection?: (id: string, data: { name?: string; isCollapsed?: boolean }) => void;
   onDeleteSection?: (id: string) => void;
 }

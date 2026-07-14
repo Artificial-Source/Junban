@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useRef, useState, type ComponentProps } from "react";
 import type { TimezoneOffsetResolver } from "../../../src/ui/utils/local-wall-time.js";
 
@@ -212,6 +212,29 @@ describe("DatePicker date/time draft", () => {
       hasTime: true,
     });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the date/time draft open and focused when an update is rejected", async () => {
+    const rejectedUpdate = vi.fn().mockResolvedValue({
+      state: "failed",
+      operation: "tasks.update",
+      committed: false,
+      message: "Reminder rejected",
+      retryable: true,
+    });
+    renderDateTimePicker({ onChange: rejectedUpdate });
+    const apply = screen.getByRole("button", { name: "Apply" });
+
+    await act(async () => {
+      fireEvent.click(apply);
+      await Promise.resolve();
+    });
+    act(() => vi.runOnlyPendingTimers());
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Reminder rejected");
+    expect(screen.getByTestId("date-picker")).toBeInTheDocument();
+    expect(apply).toHaveFocus();
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("keeps quick-option selection in the draft until Apply", () => {

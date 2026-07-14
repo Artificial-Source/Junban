@@ -15,6 +15,8 @@ interface ConfirmDialogProps {
   variant?: "danger" | "default";
   onConfirm: () => void;
   onCancel: () => void;
+  pending?: boolean;
+  error?: string | null;
 }
 
 export function ConfirmDialog({
@@ -26,6 +28,8 @@ export function ConfirmDialog({
   variant = "danger",
   onConfirm,
   onCancel,
+  pending = false,
+  error = null,
 }: ConfirmDialogProps) {
   const confirmRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -39,7 +43,7 @@ export function ConfirmDialog({
     const timer = setTimeout(() => confirmRef.current?.focus(), 50);
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !pending) {
         e.preventDefault();
         onCancel();
       }
@@ -49,7 +53,7 @@ export function ConfirmDialog({
       clearTimeout(timer);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [open, onCancel]);
+  }, [open, onCancel, pending]);
 
   if (!open) return null;
 
@@ -62,12 +66,13 @@ export function ConfirmDialog({
       aria-modal="true"
       aria-labelledby="confirm-dialog-title"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onCancel();
+        if (e.target === e.currentTarget && !pending) onCancel();
       }}
     >
       <div
         ref={dialogRef}
         className="bg-surface rounded-xl shadow-2xl max-w-sm w-full mx-4 p-6 border border-border animate-in zoom-in-95 duration-150"
+        aria-busy={pending || undefined}
       >
         <div className="flex items-start gap-3 mb-4">
           <div
@@ -85,9 +90,16 @@ export function ConfirmDialog({
           </div>
         </div>
 
+        {error && (
+          <p role="alert" className="mb-3 text-sm text-error">
+            {error}
+          </p>
+        )}
+
         <div className="flex justify-end gap-2">
           <button
             onClick={onCancel}
+            disabled={pending}
             className="px-4 py-2 text-sm font-medium text-on-surface-secondary hover:bg-surface-tertiary rounded-lg transition-colors"
           >
             {cancelLabel}
@@ -96,6 +108,7 @@ export function ConfirmDialog({
             ref={confirmRef}
             data-autofocus
             onClick={onConfirm}
+            disabled={pending}
             className={`px-4 py-2 text-sm font-medium text-white rounded-lg transition-colors ${
               isDanger ? "bg-error hover:bg-error/90" : "bg-accent hover:bg-accent-hover"
             }`}

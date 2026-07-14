@@ -1,11 +1,13 @@
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { Check } from "lucide-react";
 import type { Task } from "../../core/types.js";
 import { FrogIcon, getDreadLevelColor } from "./DreadLevelSelector.js";
+import { isTaskMutationApplied, type TaskMutationOutcome } from "../task-mutations.js";
+import { TaskMutationFeedback, taskMutationThrownMessage } from "./TaskMutationFeedback.js";
 
 interface EatTheFrogProps {
   tasks: Task[];
-  onToggleTask: (id: string) => void;
+  onToggleTask: (id: string) => Promise<TaskMutationOutcome<Task>>;
   onSelectTask: (id: string) => void;
 }
 
@@ -50,6 +52,9 @@ export function selectFrogTask(tasks: Task[]): Task | null {
 export function EatTheFrog({ tasks, onToggleTask, onSelectTask }: EatTheFrogProps) {
   const [dismissed, setDismissed] = useState(false);
   const [frogEaten, setFrogEaten] = useState(false);
+  const [pending, setPending] = useState(false);
+  const pendingRef = useRef(false);
+  const [error, setError] = useState<string | null>(null);
 
   const frogTask = useMemo(() => selectFrogTask(tasks), [tasks]);
 
@@ -57,16 +62,29 @@ export function EatTheFrog({ tasks, onToggleTask, onSelectTask }: EatTheFrogProp
   useEffect(() => {
     setDismissed(false);
     setFrogEaten(false);
+    setError(null);
   }, [frogTask?.id]);
 
-  const handleComplete = useCallback(() => {
-    if (!frogTask) return;
-    setFrogEaten(true);
-    onToggleTask(frogTask.id);
-    // Auto-dismiss after 3 seconds
-    setTimeout(() => {
-      setDismissed(true);
-    }, 3000);
+  const handleComplete = useCallback(async () => {
+    if (!frogTask || pendingRef.current) return;
+    pendingRef.current = true;
+    setPending(true);
+    setError(null);
+    try {
+      const outcome = await onToggleTask(frogTask.id);
+      if (!isTaskMutationApplied(outcome)) {
+        setError(outcome.message);
+        return;
+      }
+      setFrogEaten(true);
+      // Auto-dismiss only after the completion is known to be applied.
+      setTimeout(() => setDismissed(true), 3000);
+    } catch (caught) {
+      setError(taskMutationThrownMessage(caught, "The frog task could not be completed."));
+    } finally {
+      pendingRef.current = false;
+      setPending(false);
+    }
   }, [frogTask, onToggleTask]);
 
   if (!frogTask || dismissed) return null;
@@ -121,14 +139,16 @@ export function EatTheFrog({ tasks, onToggleTask, onSelectTask }: EatTheFrogProp
         <button
           onClick={(e) => {
             e.stopPropagation();
-            handleComplete();
+            void handleComplete();
           }}
+          disabled={pending}
           className="px-3 py-1.5 text-xs font-medium rounded-md bg-success/10 text-success hover:bg-success/20 transition-colors flex-shrink-0"
           aria-label="Complete frog task"
         >
           Done
         </button>
       </div>
+      <TaskMutationFeedback message={error} />
     </div>
   );
 }

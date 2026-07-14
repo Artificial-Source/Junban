@@ -14,8 +14,8 @@ test.describe("Bulk operations", () => {
     await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
 
     // Ctrl+click two tasks
-    await page.getByLabel("Task: Bulk task A").click({ modifiers: ["Control"] });
-    await page.getByLabel("Task: Bulk task B").click({ modifiers: ["Control"] });
+    await page.getByLabel("Task: Bulk task A", { exact: true }).click({ modifiers: ["Control"] });
+    await page.getByLabel("Task: Bulk task B", { exact: true }).click({ modifiers: ["Control"] });
 
     // Bulk action bar should show
     await expect(page.getByText("2 selected")).toBeVisible({ timeout: 5000 });
@@ -28,8 +28,8 @@ test.describe("Bulk operations", () => {
     await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
 
     // Multi-select both tasks
-    await page.getByLabel("Task: Complete me A").click({ modifiers: ["Control"] });
-    await page.getByLabel("Task: Complete me B").click({ modifiers: ["Control"] });
+    await page.getByLabel("Task: Complete me A", { exact: true }).click({ modifiers: ["Control"] });
+    await page.getByLabel("Task: Complete me B", { exact: true }).click({ modifiers: ["Control"] });
 
     await expect(page.getByText("2 selected")).toBeVisible();
 
@@ -50,8 +50,8 @@ test.describe("Bulk operations", () => {
     await page.reload();
     await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
 
-    await page.getByLabel("Task: Delete me A").click({ modifiers: ["Control"] });
-    await page.getByLabel("Task: Delete me B").click({ modifiers: ["Control"] });
+    await page.getByLabel("Task: Delete me A", { exact: true }).click({ modifiers: ["Control"] });
+    await page.getByLabel("Task: Delete me B", { exact: true }).click({ modifiers: ["Control"] });
 
     await expect(page.getByText("2 selected")).toBeVisible();
 
@@ -68,8 +68,8 @@ test.describe("Bulk operations", () => {
     await page.reload();
     await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
 
-    await page.getByLabel("Task: Move task A").click({ modifiers: ["Control"] });
-    await page.getByLabel("Task: Move task B").click({ modifiers: ["Control"] });
+    await page.getByLabel("Task: Move task A", { exact: true }).click({ modifiers: ["Control"] });
+    await page.getByLabel("Task: Move task B", { exact: true }).click({ modifiers: ["Control"] });
 
     await expect(page.getByText("2 selected")).toBeVisible();
 
@@ -92,7 +92,9 @@ test.describe("Bulk operations", () => {
     await page.reload();
     await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
 
-    await page.getByLabel("Task: Select then clear").click({ modifiers: ["Control"] });
+    await page
+      .getByLabel("Task: Select then clear", { exact: true })
+      .click({ modifiers: ["Control"] });
     await expect(page.getByText("1 selected")).toBeVisible();
 
     // Click the clear (X) button

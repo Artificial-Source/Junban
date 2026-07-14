@@ -1,13 +1,21 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useId } from "react";
 import { Plus, Flag, Hash, Calendar, FolderOpen, Repeat, Clock } from "lucide-react";
 import type { ParsedTask } from "../../parser/task-parser.js";
+import type { Task } from "../../core/types.js";
+import type { ApplicationMutationOptions } from "../../application/operations.js";
 import { formatRecurrenceLabel } from "./RecurrencePicker.js";
+import { TaskMutationFeedback, taskMutationThrownMessage } from "./TaskMutationFeedback.js";
 import { useGeneralSettings } from "../context/SettingsContext.js";
+import { isTaskMutationApplied, type TaskMutationOutcome } from "../task-mutations.js";
 
 const PRIORITY_MAP: Record<string, number> = { p1: 1, p2: 2, p3: 3, p4: 4 };
 
 interface TaskInputProps {
-  onSubmit: (input: ParsedTask, submittedValue: string) => void;
+  onSubmit: (
+    input: ParsedTask,
+    submittedValue: string,
+    mutation?: ApplicationMutationOptions,
+  ) => void | TaskMutationOutcome<Task> | Promise<void | TaskMutationOutcome<Task>>;
   placeholder?: string;
   autoFocusTrigger?: number;
   defaultDueDate?: Date;
@@ -19,6 +27,11 @@ interface TaskInputProps {
 }
 
 let parseTaskLoader: Promise<typeof import("../../parser/task-parser.js")> | null = null;
+let fallbackSubmissionId = 0;
+
+function nextSubmissionId(): string {
+  return globalThis.crypto?.randomUUID?.() ?? `task-input-${Date.now()}-${++fallbackSubmissionId}`;
+}
 
 async function loadTaskParser() {
   if (!parseTaskLoader) {
@@ -42,8 +55,17 @@ export function TaskInput({
   const value = controlledValue ?? uncontrolledValue;
   const controlled = controlledValue !== undefined;
   const [preview, setPreview] = useState<ParsedTask | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const submittingRef = useRef(false);
+  const activeSubmissionRef = useRef<{ value: string; idempotencyKey: string } | null>(null);
+  const errorId = useId();
   const { settings } = useGeneralSettings();
+
+  useEffect(() => {
+    if (!submitting && submitError) inputRef.current?.focus({ preventScroll: true });
+  }, [submitError, submitting]);
 
   useEffect(() => {
     if (autoFocusTrigger && autoFocusTrigger > 0) {
@@ -81,27 +103,57 @@ export function TaskInput({
     };
   }, []);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (disabled || !value.trim()) return;
+  const submitValue = async (submittedValue: string) => {
+    if (disabled || submittingRef.current || !submittedValue.trim()) return;
 
-    const submittedValue = value;
-    const { parseTask } = await loadTaskParser();
-    const parsed = parseTask(submittedValue);
-    // Apply default priority from settings if user didn't specify one
-    if (parsed.priority === null && settings.default_priority !== "none") {
-      parsed.priority = PRIORITY_MAP[settings.default_priority] ?? null;
+    submittingRef.current = true;
+    const retained = activeSubmissionRef.current;
+    const submission =
+      retained?.value === submittedValue
+        ? retained
+        : { value: submittedValue, idempotencyKey: nextSubmissionId() };
+    activeSubmissionRef.current = submission;
+    setSubmitting(true);
+    setSubmitError(null);
+
+    try {
+      const { parseTask } = await loadTaskParser();
+      const parsed = parseTask(submittedValue);
+      // Apply default priority from settings if user didn't specify one.
+      if (parsed.priority === null && settings.default_priority !== "none") {
+        parsed.priority = PRIORITY_MAP[settings.default_priority] ?? null;
+      }
+      // Apply default due date if parser found none.
+      if (parsed.dueDate === null && defaultDueDate) {
+        parsed.dueDate = defaultDueDate;
+      }
+      const outcome = await onSubmit(parsed, submittedValue, {
+        idempotencyKey: submission.idempotencyKey,
+      });
+      if (outcome && !isTaskMutationApplied(outcome)) {
+        setSubmitError(outcome.message);
+        requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+        return;
+      }
+
+      activeSubmissionRef.current = null;
+      if (!controlled) setUncontrolledValue("");
+    } catch (error) {
+      setSubmitError(taskMutationThrownMessage(error, "The task could not be created."));
+      requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
     }
-    // Apply default due date if parser found none
-    if (parsed.dueDate === null && defaultDueDate) {
-      parsed.dueDate = defaultDueDate;
-    }
-    onSubmit(parsed, submittedValue);
-    if (!controlled) setUncontrolledValue("");
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void submitValue(value);
   };
 
   return (
-    <form onSubmit={handleSubmit} className="mb-4" aria-busy={disabled || undefined}>
+    <form onSubmit={handleSubmit} className="mb-4" aria-busy={disabled || submitting || undefined}>
       <div className="relative">
         <div className="absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-muted">
           <Plus size={18} />
@@ -113,15 +165,33 @@ export function TaskInput({
           value={value}
           onChange={(e) => {
             const nextValue = e.target.value;
+            if (activeSubmissionRef.current?.value !== nextValue) {
+              activeSubmissionRef.current = null;
+              setSubmitError(null);
+            }
             if (!controlled) setUncontrolledValue(nextValue);
             onValueChange?.(nextValue);
           }}
-          disabled={disabled}
-          aria-describedby={inputAriaDescribedBy}
+          disabled={disabled || submitting}
+          aria-describedby={
+            [inputAriaDescribedBy, submitError ? errorId : null].filter(Boolean).join(" ") ||
+            undefined
+          }
           placeholder={placeholder ?? 'Add a task... (e.g., "buy milk tomorrow p1 #groceries")'}
           className="w-full pl-10 pr-4 py-2.5 border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent transition-shadow"
         />
       </div>
+      <TaskMutationFeedback message={submitError} id={errorId} />
+      {submitError && (
+        <button
+          type="button"
+          onClick={() => void submitValue(value)}
+          disabled={submitting}
+          className="mt-1 rounded-md border border-border px-2.5 py-1 text-xs font-medium text-on-surface-secondary hover:bg-surface-secondary disabled:opacity-50"
+        >
+          Retry add
+        </button>
+      )}
       {preview && (
         <div className="flex flex-wrap items-center gap-1.5 mt-1.5 px-1 text-xs">
           <span className="text-on-surface-secondary">{preview.title}</span>

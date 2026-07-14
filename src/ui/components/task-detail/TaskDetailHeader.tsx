@@ -13,16 +13,18 @@ import {
 import type { Task } from "../../../core/types.js";
 import { ConfirmDialog } from "../ConfirmDialog.js";
 import { useGeneralSettings } from "../../context/SettingsContext.js";
+import { isTaskMutationApplied, type TaskMutationOutcome } from "../../task-mutations.js";
+import { TaskMutationFeedback, taskMutationThrownMessage } from "../TaskMutationFeedback.js";
 
 interface TaskDetailHeaderProps {
   task: Task;
   allTasks: Task[];
   projectName: string;
   onClose: () => void;
-  onDelete: (id: string) => void;
+  onDelete: (id: string) => Promise<TaskMutationOutcome<void>>;
   onSelect?: (id: string) => void;
-  onIndent?: (id: string) => void;
-  onOutdent?: (id: string) => void;
+  onIndent?: (id: string) => Promise<TaskMutationOutcome<Task>>;
+  onOutdent?: (id: string) => Promise<TaskMutationOutcome<Task>>;
   onNavigatePrev?: () => void;
   onNavigateNext?: () => void;
   onOpenFullPage?: (id: string) => void;
@@ -48,6 +50,9 @@ export function TaskDetailHeader({
   const { settings } = useGeneralSettings();
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [mutationError, setMutationError] = useState<string | null>(null);
+  const pendingRef = useRef(false);
   const moreMenuRef = useRef<HTMLDivElement>(null);
 
   // Reset menu when task changes
@@ -59,6 +64,7 @@ export function TaskDetailHeader({
   useEffect(() => {
     if (!moreMenuOpen) return;
     const handleClick = (e: MouseEvent) => {
+      if (pendingRef.current) return;
       if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
         setMoreMenuOpen(false);
       }
@@ -66,6 +72,32 @@ export function TaskDetailHeader({
     document.addEventListener("mousedown", handleClick);
     return () => document.removeEventListener("mousedown", handleClick);
   }, [moreMenuOpen]);
+
+  const runAction = async <T,>(
+    action: () => Promise<TaskMutationOutcome<T>>,
+    fallback: string,
+    onApplied?: () => void,
+    focusTarget?: HTMLElement,
+  ) => {
+    if (pendingRef.current) return;
+    pendingRef.current = true;
+    setPending(true);
+    setMutationError(null);
+    try {
+      const outcome = await action();
+      if (isTaskMutationApplied(outcome)) onApplied?.();
+      else {
+        setMutationError(outcome.message);
+        requestAnimationFrame(() => focusTarget?.focus({ preventScroll: true }));
+      }
+    } catch (caught) {
+      setMutationError(taskMutationThrownMessage(caught, fallback));
+      requestAnimationFrame(() => focusTarget?.focus({ preventScroll: true }));
+    } finally {
+      pendingRef.current = false;
+      setPending(false);
+    }
+  };
 
   // Format created date for the more menu
   const createdDateLabel = new Date(task.createdAt).toLocaleDateString(undefined, {
@@ -137,10 +169,15 @@ export function TaskDetailHeader({
                 <div className="border-t border-border my-1" />
                 {onIndent && (
                   <button
-                    onClick={() => {
-                      onIndent(task.id);
-                      setMoreMenuOpen(false);
-                    }}
+                    onClick={(event) =>
+                      void runAction(
+                        () => onIndent(task.id),
+                        "The task could not be indented.",
+                        () => setMoreMenuOpen(false),
+                        event.currentTarget,
+                      )
+                    }
+                    disabled={pending}
                     className="w-full text-left px-3 py-2 flex items-center gap-2.5 hover:bg-surface-tertiary transition-colors text-on-surface"
                   >
                     <ArrowRight size={14} className="text-on-surface-muted" />
@@ -149,10 +186,15 @@ export function TaskDetailHeader({
                 )}
                 {onOutdent && task.parentId && (
                   <button
-                    onClick={() => {
-                      onOutdent(task.id);
-                      setMoreMenuOpen(false);
-                    }}
+                    onClick={(event) =>
+                      void runAction(
+                        () => onOutdent(task.id),
+                        "The task could not be outdented.",
+                        () => setMoreMenuOpen(false),
+                        event.currentTarget,
+                      )
+                    }
+                    disabled={pending}
                     className="w-full text-left px-3 py-2 flex items-center gap-2.5 hover:bg-surface-tertiary transition-colors text-on-surface"
                   >
                     <ArrowLeft size={14} className="text-on-surface-muted" />
@@ -163,19 +205,29 @@ export function TaskDetailHeader({
                   <div className="border-t border-border my-1" />
                 )}
                 <button
-                  onClick={() => {
-                    setMoreMenuOpen(false);
+                  onClick={(event) => {
                     if (settings.confirm_delete === "true") {
+                      setMoreMenuOpen(false);
                       setConfirmDeleteOpen(true);
                       return;
                     }
-                    onDelete(task.id);
+                    void runAction(
+                      () => onDelete(task.id),
+                      "The task could not be deleted.",
+                      undefined,
+                      event.currentTarget,
+                    );
                   }}
+                  disabled={pending}
                   className="w-full text-left px-3 py-2 flex items-center gap-2.5 hover:bg-surface-tertiary transition-colors text-error"
                 >
                   <Trash2 size={14} />
                   Delete task
                 </button>
+                <TaskMutationFeedback
+                  message={mutationError}
+                  className="px-3 py-2 text-xs text-error"
+                />
               </div>
             )}
           </div>
@@ -210,11 +262,16 @@ export function TaskDetailHeader({
         message="This task will be permanently deleted. This cannot be undone."
         confirmLabel="Delete"
         variant="danger"
-        onConfirm={() => {
-          setConfirmDeleteOpen(false);
-          onDelete(task.id);
-        }}
+        onConfirm={() =>
+          void runAction(
+            () => onDelete(task.id),
+            "The task could not be deleted.",
+            () => setConfirmDeleteOpen(false),
+          )
+        }
         onCancel={() => setConfirmDeleteOpen(false)}
+        pending={pending}
+        error={mutationError}
       />
     </>
   );

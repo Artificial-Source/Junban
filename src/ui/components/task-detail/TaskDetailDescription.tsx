@@ -1,10 +1,13 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Pencil } from "lucide-react";
 import { MarkdownMessage } from "../chat/MarkdownMessage.js";
+import type { Task } from "../../../core/types.js";
+import { isTaskMutationApplied, type TaskMutationOutcome } from "../../task-mutations.js";
+import { TaskMutationFeedback, taskMutationThrownMessage } from "../TaskMutationFeedback.js";
 
 interface TaskDetailDescriptionProps {
   description: string | null;
-  onDescriptionChange: (description: string | null) => void;
+  onDescriptionChange: (description: string | null) => Promise<TaskMutationOutcome<Task>>;
   taskId: string;
 }
 
@@ -15,6 +18,9 @@ export function TaskDetailDescription({
 }: TaskDetailDescriptionProps) {
   const [localDescription, setLocalDescription] = useState(description ?? "");
   const [editing, setEditing] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   // Reset when task changes
   useEffect(() => {
@@ -22,12 +28,28 @@ export function TaskDetailDescription({
     setEditing(false);
   }, [taskId, description]);
 
-  const handleBlur = () => {
+  const handleBlur = async () => {
     const newDesc = localDescription || null;
-    if (newDesc !== description) {
-      onDescriptionChange(newDesc);
+    if (newDesc === description) {
+      setEditing(false);
+      return;
     }
-    setEditing(false);
+    if (pending) return;
+    setPending(true);
+    setError(null);
+    try {
+      const outcome = await onDescriptionChange(newDesc);
+      if (isTaskMutationApplied(outcome)) setEditing(false);
+      else {
+        setError(outcome.message);
+        requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
+      }
+    } catch (caught) {
+      setError(taskMutationThrownMessage(caught, "The description could not be saved."));
+      requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
+    } finally {
+      setPending(false);
+    }
   };
 
   const startEditing = () => setEditing(true);
@@ -38,10 +60,13 @@ export function TaskDetailDescription({
       {editing ? (
         <div className={shellClass}>
           <textarea
+            ref={textareaRef}
             aria-label="Description"
             value={localDescription}
             onChange={(e) => setLocalDescription(e.target.value)}
-            onBlur={handleBlur}
+            onBlur={() => void handleBlur()}
+            disabled={pending}
+            aria-describedby={error ? `description-error-${taskId}` : undefined}
             autoFocus
             placeholder="Add a description..."
             className="block min-h-[56px] w-full resize-none border-none bg-transparent p-0 text-sm leading-6 text-on-surface placeholder-on-surface-muted/50 focus:outline-none focus:ring-0"
@@ -71,6 +96,7 @@ export function TaskDetailDescription({
           <span>Add a description...</span>
         </div>
       )}
+      <TaskMutationFeedback message={error} id={`description-error-${taskId}`} />
       {!editing && localDescription && (
         <button
           onClick={startEditing}

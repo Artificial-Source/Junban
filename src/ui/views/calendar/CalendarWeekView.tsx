@@ -3,6 +3,7 @@ import { Circle, CheckCircle2 } from "lucide-react";
 import { toDateKey } from "../../../utils/format-date.js";
 import { getWeekDays } from "./useCalendarNavigation.js";
 import type { Task, Project } from "../../../core/types.js";
+import type { TaskMutationOutcome } from "../../task-mutations.js";
 
 interface CalendarWeekViewProps {
   selectedDate: Date;
@@ -10,7 +11,7 @@ interface CalendarWeekViewProps {
   tasks: Task[];
   projects: Project[];
   onSelectTask: (id: string) => void;
-  onToggleTask: (id: string) => void;
+  onToggleTask: (id: string) => Promise<TaskMutationOutcome<Task>>;
   onDayClick: (date: Date) => void;
 }
 

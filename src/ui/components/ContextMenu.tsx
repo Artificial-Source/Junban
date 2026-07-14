@@ -1,4 +1,10 @@
 import { useEffect, useRef, useCallback, useState } from "react";
+import {
+  isTaskMutationApplied,
+  isTaskMutationOutcome,
+  type TaskMutationOutcome,
+} from "../task-mutations.js";
+import { TaskMutationFeedback, taskMutationThrownMessage } from "./TaskMutationFeedback.js";
 
 export interface ContextMenuItem {
   id: string;
@@ -13,7 +19,10 @@ export interface ContextMenuItem {
   keepOpen?: boolean;
   /** Suppress return-focus because the action opens a destination that takes focus ownership. */
   focusDestination?: boolean;
-  onClick?: () => void;
+  onClick?: () =>
+    | void
+    | TaskMutationOutcome<unknown>
+    | Promise<void | TaskMutationOutcome<unknown>>;
 }
 
 interface ContextMenuProps {
@@ -28,6 +37,9 @@ export function ContextMenu({ items, position, returnFocusTarget, onClose }: Con
   const [focusIndex, setFocusIndex] = useState(0);
   const [openSubmenu, setOpenSubmenu] = useState<string | null>(null);
   const [adjustedPosition, setAdjustedPosition] = useState(position);
+  const [pendingItemId, setPendingItemId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const pendingRef = useRef(false);
 
   // Viewport clamping — adjust position if menu overflows
   useEffect(() => {
@@ -46,7 +58,8 @@ export function ContextMenu({ items, position, returnFocusTarget, onClose }: Con
   }, [position]);
 
   const requestClose = useCallback(
-    (restoreFocus = true) => {
+    (restoreFocus = true, completedAction = false) => {
+      if (pendingRef.current && !completedAction) return;
       const menu = menuRef.current;
       const focusWasInsideMenu = menu?.contains(document.activeElement) ?? false;
       onClose();
@@ -62,6 +75,43 @@ export function ContextMenu({ items, position, returnFocusTarget, onClose }: Con
       }, 0);
     },
     [onClose, returnFocusTarget],
+  );
+
+  const runItem = useCallback(
+    (item: ContextMenuItem, focusTarget?: HTMLElement) => {
+      if (!item.onClick || item.disabled || pendingRef.current) return;
+      setActionError(null);
+
+      const finish = (result: void | TaskMutationOutcome<unknown>) => {
+        if (isTaskMutationOutcome(result) && !isTaskMutationApplied(result)) {
+          setActionError(result.message);
+          requestAnimationFrame(() => focusTarget?.focus({ preventScroll: true }));
+          return;
+        }
+        if (!item.keepOpen) requestClose(!item.focusDestination, true);
+      };
+      const fail = (error: unknown) => {
+        setActionError(taskMutationThrownMessage(error, "The action could not be completed."));
+        requestAnimationFrame(() => focusTarget?.focus({ preventScroll: true }));
+      };
+
+      try {
+        const result = item.onClick();
+        if (!(result instanceof Promise)) {
+          finish(result);
+          return;
+        }
+        pendingRef.current = true;
+        setPendingItemId(item.id);
+        void result.then(finish, fail).finally(() => {
+          pendingRef.current = false;
+          setPendingItemId(null);
+        });
+      } catch (error) {
+        fail(error);
+      }
+    },
+    [requestClose],
   );
 
   // Close on outside click, Escape, scroll
@@ -142,14 +192,14 @@ export function ContextMenu({ items, position, returnFocusTarget, onClose }: Con
           if (item?.submenu) {
             setOpenSubmenu(item.id);
           } else if (item?.onClick) {
-            item.onClick();
-            requestClose(!item.focusDestination);
+            const target = document.activeElement;
+            void runItem(item, target instanceof HTMLElement ? target : undefined);
           }
           break;
         }
       }
     },
-    [items, focusIndex, openSubmenu, requestClose],
+    [items, focusIndex, openSubmenu, runItem],
   );
 
   // Ensure menu stays in viewport
@@ -167,21 +217,22 @@ export function ContextMenu({ items, position, returnFocusTarget, onClose }: Con
       className="min-w-[180px] py-1 bg-surface border border-border rounded-lg shadow-xl animate-scale-fade-in"
       style={style}
       onKeyDown={handleKeyDown}
+      aria-busy={pendingItemId !== null || undefined}
     >
       {items.map((item) => (
         <div key={item.id} className="relative">
           <button
             role="menuitem"
-            aria-disabled={item.disabled}
+            aria-disabled={item.disabled || pendingItemId !== null}
+            disabled={pendingItemId !== null}
             tabIndex={-1}
-            onClick={() => {
+            onClick={(event) => {
               if (item.disabled) return;
               if (item.submenu) {
                 setOpenSubmenu(openSubmenu === item.id ? null : item.id);
                 return;
               }
-              item.onClick?.();
-              if (!item.keepOpen) requestClose(!item.focusDestination);
+              void runItem(item, event.currentTarget);
             }}
             onMouseEnter={() => {
               if (item.submenu) setOpenSubmenu(item.id);
@@ -210,12 +261,12 @@ export function ContextMenu({ items, position, returnFocusTarget, onClose }: Con
                 <div key={sub.id}>
                   <button
                     role="menuitem"
-                    aria-disabled={sub.disabled}
+                    aria-disabled={sub.disabled || pendingItemId !== null}
+                    disabled={pendingItemId !== null}
                     tabIndex={-1}
-                    onClick={() => {
+                    onClick={(event) => {
                       if (sub.disabled) return;
-                      sub.onClick?.();
-                      if (!sub.keepOpen) requestClose(!sub.focusDestination);
+                      void runItem(sub, event.currentTarget);
                     }}
                     className={`w-full flex items-center gap-2.5 px-3 py-1.5 text-sm text-left transition-colors ${
                       sub.disabled
@@ -243,6 +294,7 @@ export function ContextMenu({ items, position, returnFocusTarget, onClose }: Con
           {item.separator && <div className="my-1 border-t border-border/50" role="separator" />}
         </div>
       ))}
+      <TaskMutationFeedback message={actionError} className="px-3 py-2 text-xs text-error" />
     </div>
   );
 }

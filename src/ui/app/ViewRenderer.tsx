@@ -3,7 +3,9 @@ import { ErrorBoundary } from "../components/ErrorBoundary.js";
 import { ViewSkeleton } from "../components/Skeleton.js";
 import { useReducedMotion } from "../components/useReducedMotion.js";
 import { useAppState } from "../context/AppStateContext.js";
-import type { UpdateTaskInput } from "../../core/types.js";
+import type { Task, UpdateTaskInput } from "../../core/types.js";
+import type { ApplicationMutationOptions } from "../../application/operations.js";
+import { isTaskMutationApplied, type TaskMutationOutcome } from "../task-mutations.js";
 import type { SettingsTab } from "../views/settings/types.js";
 import { Inbox } from "../views/Inbox.js";
 import { Today } from "../views/Today.js";
@@ -51,18 +53,21 @@ export interface ParsedTaskInput {
 
 interface ViewRendererProps {
   addTaskTrigger: number;
-  handleCreateTask: (data: ParsedTaskInput) => void;
-  handleToggleTask: (id: string) => void;
+  handleCreateTask: (
+    data: ParsedTaskInput,
+    mutation?: ApplicationMutationOptions,
+  ) => Promise<TaskMutationOutcome<Task>>;
+  handleToggleTask: (id: string) => Promise<TaskMutationOutcome<Task>>;
   handleSelectTask: (id: string) => void;
-  handleUpdateTask: (id: string, data: UpdateTaskInput) => void;
-  handleDeleteTask: (id: string) => void;
+  handleUpdateTask: (id: string, data: UpdateTaskInput) => Promise<TaskMutationOutcome<Task>>;
+  handleDeleteTask: (id: string) => Promise<TaskMutationOutcome<void>>;
   handleMultiSelect: (
     id: string,
     event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
   ) => void;
-  handleReorder: (orderedIds: string[]) => void;
-  handleAddSubtask: (parentId: string, title: string) => void;
-  handleUpdateDueDate: (id: string, date: string | null) => void;
+  handleReorder: (orderedIds: string[]) => Promise<TaskMutationOutcome<void>>;
+  handleAddSubtask: (parentId: string, title: string) => Promise<TaskMutationOutcome<Task>>;
+  handleUpdateDueDate: (id: string, date: string | null) => Promise<TaskMutationOutcome<Task>>;
   handleContextMenu: (
     taskId: string,
     position: { x: number; y: number },
@@ -72,7 +77,7 @@ interface ViewRendererProps {
   handleCreateSection: (name: string) => void;
   handleUpdateSection: (id: string, data: { name?: string; isCollapsed?: boolean }) => void;
   handleDeleteSection: (id: string) => void;
-  handleMoveTask: (taskId: string, sectionId: string | null) => void;
+  handleMoveTask: (taskId: string, sectionId: string | null) => Promise<TaskMutationOutcome<Task>>;
   handleOpenSettingsTab: (tab: SettingsTab) => void;
 }
 
@@ -287,9 +292,10 @@ export function ViewRenderer({
             allTasks={tasks}
             projects={projects}
             onUpdate={handleUpdateTask}
-            onDelete={(id: string) => {
-              handleDeleteTask(id);
-              handleNavigate("inbox");
+            onDelete={async (id: string) => {
+              const outcome = await handleDeleteTask(id);
+              if (isTaskMutationApplied(outcome)) handleNavigate("inbox");
+              return outcome;
             }}
             onNavigateBack={() => window.history.back()}
             onSelect={(id: string) => handleNavigate("task", id)}

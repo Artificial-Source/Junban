@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 vi.mock("lucide-react", () => ({
   Plus: (props: any) => <svg data-testid="plus-icon" {...props} />,
@@ -7,7 +7,15 @@ vi.mock("lucide-react", () => ({
 }));
 
 vi.mock("@dnd-kit/core", () => ({
-  DndContext: (props: any) => <div>{props.children}</div>,
+  DndContext: (props: any) => (
+    <div>
+      <button
+        data-testid="simulate-reorder"
+        onClick={() => props.onDragEnd?.({ active: { id: "c1" }, over: { id: "c2" } })}
+      />
+      {props.children}
+    </div>
+  ),
   closestCenter: vi.fn(),
   PointerSensor: vi.fn(),
   useSensor: () => ({}),
@@ -110,6 +118,47 @@ describe("SubtaskSection", () => {
     fireEvent.click(addBtn);
 
     expect(screen.getByPlaceholderText("Add a sub-task...")).toBeTruthy();
+  });
+
+  it("retains an add draft, expanded controls, and focus when creation is rejected", async () => {
+    const onAddSubtask = vi.fn().mockResolvedValue({
+      state: "failed",
+      operation: "tasks.create",
+      committed: false,
+      message: "Sub-task rejected",
+      retryable: true,
+    });
+    render(<SubtaskSection {...defaultProps} onAddSubtask={onAddSubtask} />);
+    fireEvent.click(screen.getByTitle("Add sub-task"));
+    const input = screen.getByPlaceholderText("Add a sub-task...");
+    fireEvent.change(input, { target: { value: "Keep this draft" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Sub-task rejected");
+    expect(input).toHaveValue("Keep this draft");
+    expect(screen.getByText("Child 1")).toBeInTheDocument();
+    await waitFor(() => expect(input).toHaveFocus());
+  });
+
+  it("restores authoritative child order and reports a rejected reorder", async () => {
+    const onReorder = vi.fn().mockResolvedValue({
+      state: "failed",
+      operation: "tasks.reorder",
+      committed: false,
+      message: "Order rejected",
+      retryable: true,
+    });
+    render(<SubtaskSection {...defaultProps} onReorder={onReorder} />);
+
+    fireEvent.click(screen.getByTestId("simulate-reorder"));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Order rejected");
+    expect(onReorder).toHaveBeenCalledWith(["c2", "c1"]);
+    const blocks = screen.getAllByTestId(/subtask-c/);
+    expect(blocks.map((block) => block.getAttribute("data-testid"))).toEqual([
+      "subtask-c1",
+      "subtask-c2",
+    ]);
   });
 
   it("returns null when no children and no onAddSubtask", () => {

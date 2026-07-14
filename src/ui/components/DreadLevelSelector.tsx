@@ -58,13 +58,19 @@ interface DreadLevelSelectorProps {
   value: number | null;
   onChange: (level: number | null) => void;
   compact?: boolean;
+  disabled?: boolean;
 }
 
 /**
  * Interactive dread level selector — 5 frog icons.
  * Click to set level; click same level again to clear.
  */
-export function DreadLevelSelector({ value, onChange, compact = false }: DreadLevelSelectorProps) {
+export function DreadLevelSelector({
+  value,
+  onChange,
+  compact = false,
+  disabled = false,
+}: DreadLevelSelectorProps) {
   const handleClick = useCallback(
     (level: number) => {
       onChange(value === level ? null : level);
@@ -84,6 +90,7 @@ export function DreadLevelSelector({ value, onChange, compact = false }: DreadLe
             role="radio"
             aria-checked={value === level}
             aria-label={`${info.label} (${level} of 5)`}
+            disabled={disabled}
             onClick={() => handleClick(level)}
             className={`rounded-md transition-all duration-150 ${compact ? "p-0.5" : "p-1"} ${
               isActive ? "opacity-100 scale-110" : "opacity-30 hover:opacity-60"

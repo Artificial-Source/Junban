@@ -8,13 +8,14 @@ import { CalendarDayView } from "./calendar/CalendarDayView.js";
 import { useGeneralSettings } from "../context/SettingsContext.js";
 import { toDateKey } from "../../utils/format-date.js";
 import type { Task, Project } from "../../core/types.js";
+import type { TaskMutationOutcome } from "../task-mutations.js";
 
 interface CalendarProps {
   tasks: Task[];
   projects: Project[];
   onSelectTask: (id: string) => void;
-  onToggleTask: (id: string) => void;
-  onUpdateDueDate?: (taskId: string, dueDate: string | null) => void;
+  onToggleTask: (id: string) => Promise<TaskMutationOutcome<Task>>;
+  onUpdateDueDate?: (taskId: string, dueDate: string | null) => Promise<TaskMutationOutcome<Task>>;
   mode?: CalendarMode | null;
   onModeChange?: (mode: CalendarMode) => void;
 }

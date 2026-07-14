@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from "react";
 import { ChevronDown, ChevronRight, GripVertical } from "lucide-react";
 import type { Task } from "../../core/types.js";
+import type { TaskMutationOutcome } from "../task-mutations.js";
 import { getPriority } from "../../core/priorities.js";
 import { useGeneralSettings } from "../context/SettingsContext.js";
 import { useReducedMotion } from "./useReducedMotion.js";
@@ -12,7 +13,7 @@ import { useToday } from "../hooks/useToday.js";
 
 interface TaskItemProps {
   task: Task;
-  onToggle: (id: string) => void;
+  onToggle: (id: string) => Promise<TaskMutationOutcome<Task>>;
   onSelect: (id: string) => void;
   isSelected: boolean;
   isMultiSelected?: boolean;
@@ -30,7 +31,7 @@ interface TaskItemProps {
   totalChildCount?: number;
   expanded?: boolean;
   onToggleExpand?: (id: string) => void;
-  onUpdateDueDate?: (taskId: string, dueDate: string | null) => void;
+  onUpdateDueDate?: (taskId: string, dueDate: string | null) => Promise<TaskMutationOutcome<Task>>;
   onContextMenu?: (
     taskId: string,
     position: { x: number; y: number },

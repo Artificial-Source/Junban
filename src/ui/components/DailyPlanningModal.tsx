@@ -1,15 +1,17 @@
-import { useState, useMemo, useCallback } from "react";
+import { useState, useMemo, useCallback, useRef } from "react";
 import { AlertTriangle, ListChecks, Clock, Rocket } from "lucide-react";
 import { toDateKey } from "../../utils/format-date.js";
 import { useGeneralSettings } from "../context/SettingsContext.js";
-import type { Task, Project } from "../../core/types.js";
+import type { Task, Project, UpdateTaskInput } from "../../core/types.js";
+import { isTaskMutationApplied, type TaskMutationOutcome } from "../task-mutations.js";
+import { TaskMutationFeedback, taskMutationThrownMessage } from "./TaskMutationFeedback.js";
 
 interface DailyPlanningModalProps {
   open: boolean;
   onComplete: () => void;
   tasks: Task[];
   projects: Project[];
-  onUpdateTask: (id: string, updates: Record<string, unknown>) => void;
+  onUpdateTask: (id: string, updates: UpdateTaskInput) => Promise<TaskMutationOutcome<Task>>;
 }
 
 const STEPS = [
@@ -38,6 +40,9 @@ export function DailyPlanningModal({
   const [step, setStep] = useState(0);
   const [excludedIds, setExcludedIds] = useState<Set<string>>(new Set());
   const [estimates, setEstimates] = useState<Map<string, number>>(new Map());
+  const [pending, setPending] = useState(false);
+  const pendingRef = useRef(false);
+  const [error, setError] = useState<string | null>(null);
 
   const today = toDateKey(new Date());
 
@@ -73,8 +78,20 @@ export function DailyPlanningModal({
   }, [projects]);
 
   const handleReschedule = useCallback(
-    (id: string) => {
-      onUpdateTask(id, { dueDate: today });
+    async (id: string) => {
+      if (pendingRef.current) return;
+      pendingRef.current = true;
+      setPending(true);
+      setError(null);
+      try {
+        const outcome = await onUpdateTask(id, { dueDate: today });
+        if (!isTaskMutationApplied(outcome)) setError(outcome.message);
+      } catch (caught) {
+        setError(taskMutationThrownMessage(caught, "The task could not be rescheduled."));
+      } finally {
+        pendingRef.current = false;
+        setPending(false);
+      }
     },
     [onUpdateTask, today],
   );
@@ -96,15 +113,30 @@ export function DailyPlanningModal({
     });
   }, []);
 
-  const handleFinish = useCallback(() => {
-    // Apply any updated estimates
-    for (const [id, mins] of estimates) {
-      const task = todayTasks.find((t) => t.id === id);
-      if (task && mins !== (task.estimatedMinutes ?? 0)) {
-        onUpdateTask(id, { estimatedMinutes: mins });
+  const handleFinish = useCallback(async () => {
+    if (pendingRef.current) return;
+    pendingRef.current = true;
+    setPending(true);
+    setError(null);
+    try {
+      // Apply updated estimates in order and stop at the first rejected mutation.
+      for (const [id, mins] of estimates) {
+        const task = todayTasks.find((candidate) => candidate.id === id);
+        if (task && mins !== (task.estimatedMinutes ?? 0)) {
+          const outcome = await onUpdateTask(id, { estimatedMinutes: mins });
+          if (!isTaskMutationApplied(outcome)) {
+            setError(outcome.message);
+            return;
+          }
+        }
       }
+      onComplete();
+    } catch (caught) {
+      setError(taskMutationThrownMessage(caught, "The daily plan could not be saved."));
+    } finally {
+      pendingRef.current = false;
+      setPending(false);
     }
-    onComplete();
   }, [estimates, todayTasks, onUpdateTask, onComplete]);
 
   if (!open) return null;
@@ -138,7 +170,8 @@ export function DailyPlanningModal({
                   </div>
                   <div className="flex items-center gap-1.5 flex-shrink-0">
                     <button
-                      onClick={() => handleReschedule(task.id)}
+                      onClick={() => void handleReschedule(task.id)}
+                      disabled={pending}
                       className="px-2 py-1 text-xs font-medium rounded bg-accent/10 text-accent hover:bg-accent/20 transition-colors"
                     >
                       Reschedule to today
@@ -216,6 +249,7 @@ export function DailyPlanningModal({
                     <input
                       type="number"
                       min={0}
+                      disabled={pending}
                       value={estimates.get(task.id) ?? task.estimatedMinutes ?? 0}
                       onChange={(e) =>
                         handleEstimateChange(
@@ -282,11 +316,14 @@ export function DailyPlanningModal({
         {/* Step content */}
         {renderStepContent()}
 
+        <TaskMutationFeedback message={error} className="mt-4 text-sm text-error" />
+
         {/* Actions */}
         <div className="flex justify-between mt-6">
           {step > 0 ? (
             <button
               onClick={() => setStep((s) => s - 1)}
+              disabled={pending}
               className="px-4 py-2.5 text-sm text-on-surface-muted hover:text-on-surface transition-colors min-h-[44px]"
             >
               Back
@@ -294,13 +331,15 @@ export function DailyPlanningModal({
           ) : (
             <button
               onClick={onComplete}
+              disabled={pending}
               className="px-4 py-2.5 text-sm text-on-surface-muted hover:text-on-surface transition-colors min-h-[44px]"
             >
               Skip
             </button>
           )}
           <button
-            onClick={isLast ? handleFinish : () => setStep((s) => s + 1)}
+            onClick={isLast ? () => void handleFinish() : () => setStep((s) => s + 1)}
+            disabled={pending}
             className="px-5 py-2.5 text-sm font-medium bg-accent text-white rounded-lg hover:bg-accent/90 transition-colors min-h-[44px]"
           >
             {isLast ? "Start My Day" : "Next"}

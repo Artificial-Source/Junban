@@ -6,6 +6,12 @@ import { addTaskComment, deleteTaskComment, updateTaskComment } from "../api/com
 import type { View } from "../hooks/useRouting.js";
 import type { SoundEvent } from "../../utils/sounds.js";
 import type { Task, UpdateTaskInput } from "../../core/types.js";
+import {
+  isTaskMutationApplied,
+  requireTaskMutationApplied,
+  taskMutationErrorOutcome,
+  type TaskMutationOutcome,
+} from "../task-mutations.js";
 import { ensureVoiceModeEnabledForChatLaunch } from "../context/voice-settings.js";
 import {
   useQuickCaptureReceiver,
@@ -16,7 +22,7 @@ interface UseAppHandlersParams {
   currentView: View;
   selectedProjectId: string | null;
   handleNavigate: (view: View | string, id?: string) => void;
-  handleUpdateTask: (id: string, data: UpdateTaskInput) => void;
+  handleUpdateTask: (id: string, data: UpdateTaskInput) => Promise<TaskMutationOutcome<Task>>;
   handleCreateTask: QuickCaptureCreateTask;
   handleSelectTask: (id: string) => void;
   selectedTask: Task | null | undefined;
@@ -25,7 +31,7 @@ interface UseAppHandlersParams {
   fetchProjects: () => void;
   fetchSections: (projectId: string) => void;
   fetchCommentsAndActivity: (taskId: string) => void;
-  refreshTasks: () => void;
+  refreshTasks: () => void | Promise<unknown>;
   setAddTaskTrigger: React.Dispatch<React.SetStateAction<number>>;
   setTaskComments: React.Dispatch<
     React.SetStateAction<import("../../core/types.js").TaskComment[]>
@@ -102,24 +108,22 @@ export function useAppHandlers({
   }, [currentView, handleNavigate, setAddTaskTrigger]);
 
   const handleRestoreTask = useCallback(
-    async (id: string) => {
-      await handleUpdateTask(id, { status: "pending", completedAt: null });
-    },
+    async (id: string) => handleUpdateTask(id, { status: "pending", completedAt: null }),
     [handleUpdateTask],
   );
 
   const handleActivateTask = useCallback(
-    async (id: string) => {
-      await handleUpdateTask(id, { isSomeday: false });
-    },
+    async (id: string) => handleUpdateTask(id, { isSomeday: false }),
     [handleUpdateTask],
   );
 
   const handleDuplicateTask = useCallback(
     async (taskId: string) => {
       const task = tasks.find((t) => t.id === taskId);
-      if (!task) return;
-      await createTask({
+      if (!task) {
+        return taskMutationErrorOutcome<Task>("tasks.create", new Error("Task not found"));
+      }
+      const outcome = await createTask({
         title: `${task.title} (copy)`,
         description: task.description,
         priority: task.priority,
@@ -134,7 +138,8 @@ export function useAppHandlers({
         isSomeday: task.isSomeday,
         sectionId: task.sectionId,
       });
-      playSound("create");
+      if (isTaskMutationApplied(outcome)) playSound("create");
+      return outcome;
     },
     [tasks, createTask, playSound],
   );
@@ -150,15 +155,17 @@ export function useAppHandlers({
       projectId: string | null,
     ) => {
       for (const t of extractedTasks) {
-        await createTask({
-          title: t.title,
-          priority: t.priority,
-          dueDate: t.dueDate,
-          dueTime: false,
-          description: t.description,
-          projectId,
-          tags: [],
-        });
+        requireTaskMutationApplied(
+          await createTask({
+            title: t.title,
+            priority: t.priority,
+            dueDate: t.dueDate,
+            dueTime: false,
+            description: t.description,
+            projectId,
+            tags: [],
+          }),
+        );
       }
       playSound("create");
     },
@@ -203,9 +210,7 @@ export function useAppHandlers({
     [selectedProjectId, fetchSections, refreshTasks],
   );
   const handleMoveTask = useCallback(
-    async (taskId: string, sectionId: string | null) => {
-      await handleUpdateTask(taskId, { sectionId });
-    },
+    async (taskId: string, sectionId: string | null) => handleUpdateTask(taskId, { sectionId }),
     [handleUpdateTask],
   );
 

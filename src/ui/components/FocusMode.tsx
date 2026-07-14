@@ -2,17 +2,27 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { X, Check, SkipForward, ChevronLeft } from "lucide-react";
 import type { Task } from "../../core/types.js";
 import { useFocusTrap } from "../hooks/useFocusTrap.js";
+import { isTaskMutationApplied, type TaskMutationOutcome } from "../task-mutations.js";
+import { TaskMutationFeedback, taskMutationThrownMessage } from "./TaskMutationFeedback.js";
 
 interface FocusModeProps {
   tasks: Task[];
-  onComplete: (id: string) => void;
+  onComplete: (id: string) => Promise<TaskMutationOutcome<Task>>;
   onClose: () => void;
 }
 
 export function FocusMode({ tasks, onComplete, onClose }: FocusModeProps) {
   const [currentIndex, setCurrentIndex] = useState(0);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const pendingRef = useRef(false);
+  const completeButtonRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(dialogRef, true);
+
+  useEffect(() => {
+    if (!pending && error) completeButtonRef.current?.focus({ preventScroll: true });
+  }, [error, pending]);
 
   const currentTask = tasks[currentIndex] ?? null;
   const total = tasks.length;
@@ -30,13 +40,26 @@ export function FocusMode({ tasks, onComplete, onClose }: FocusModeProps) {
     }
   }, [currentIndex]);
 
-  const completeAndAdvance = useCallback(() => {
-    if (!currentTask) return;
-    onComplete(currentTask.id);
-    // After completing, the task list shrinks. Stay at same index (which now points to the next task).
-    // If we're at the end, we'll go to the last available.
-    if (currentIndex >= total - 1) {
-      setCurrentIndex(Math.max(0, total - 2));
+  const completeAndAdvance = useCallback(async () => {
+    if (!currentTask || pendingRef.current) return;
+    pendingRef.current = true;
+    setPending(true);
+    setError(null);
+    try {
+      const outcome = await onComplete(currentTask.id);
+      if (!isTaskMutationApplied(outcome)) {
+        setError(outcome.message);
+        requestAnimationFrame(() => completeButtonRef.current?.focus({ preventScroll: true }));
+        return;
+      }
+      // After completing, the task list shrinks. Stay at the same index when possible.
+      if (currentIndex >= total - 1) setCurrentIndex(Math.max(0, total - 2));
+    } catch (caught) {
+      setError(taskMutationThrownMessage(caught, "The task could not be completed."));
+      requestAnimationFrame(() => completeButtonRef.current?.focus({ preventScroll: true }));
+    } finally {
+      pendingRef.current = false;
+      setPending(false);
     }
   }, [currentTask, currentIndex, total, onComplete]);
 
@@ -51,7 +74,7 @@ export function FocusMode({ tasks, onComplete, onClose }: FocusModeProps) {
       switch (e.key) {
         case " ":
           e.preventDefault();
-          completeAndAdvance();
+          void completeAndAdvance();
           break;
         case "n":
         case "ArrowRight":
@@ -107,6 +130,7 @@ export function FocusMode({ tasks, onComplete, onClose }: FocusModeProps) {
       aria-modal="true"
       aria-label="Focus mode"
       className="fixed inset-0 z-50 bg-surface/95 backdrop-blur-sm flex flex-col"
+      aria-busy={pending || undefined}
     >
       {/* Header */}
       <div className="flex items-center justify-between px-6 py-4">
@@ -234,7 +258,9 @@ export function FocusMode({ tasks, onComplete, onClose }: FocusModeProps) {
         </button>
 
         <button
-          onClick={completeAndAdvance}
+          ref={completeButtonRef}
+          onClick={() => void completeAndAdvance()}
+          disabled={pending}
           className="flex items-center gap-2 px-8 py-3 rounded-lg text-base font-medium bg-success text-white hover:bg-success/90 transition-colors shadow-sm"
         >
           <Check size={20} /> Complete
@@ -249,6 +275,8 @@ export function FocusMode({ tasks, onComplete, onClose }: FocusModeProps) {
           Skip <SkipForward size={16} />
         </button>
       </div>
+
+      <TaskMutationFeedback message={error} className="px-6 pb-2 text-center text-sm text-error" />
 
       {/* Keyboard hint */}
       <div className="pb-4 text-center">

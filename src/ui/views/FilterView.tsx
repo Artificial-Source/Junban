@@ -5,6 +5,7 @@ import { parseQuery } from "../../core/query-parser.js";
 import { filterTasks } from "../../core/filters.js";
 import { api } from "../api/index.js";
 import type { Task } from "../../core/types.js";
+import type { TaskMutationOutcome } from "../task-mutations.js";
 
 interface SavedFilter {
   id: string;
@@ -16,7 +17,7 @@ interface SavedFilter {
 interface FilterViewProps {
   filterId: string;
   tasks: Task[];
-  onToggleTask: (id: string) => void;
+  onToggleTask: (id: string) => Promise<TaskMutationOutcome<Task>>;
   onSelectTask: (id: string) => void;
   selectedTaskId: string | null;
   selectedTaskIds?: Set<string>;
@@ -24,9 +25,9 @@ interface FilterViewProps {
     id: string,
     event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
   ) => void;
-  onReorder?: (orderedIds: string[]) => void;
-  onAddSubtask?: (parentId: string, title: string) => void;
-  onUpdateDueDate?: (taskId: string, dueDate: string | null) => void;
+  onReorder?: (orderedIds: string[]) => Promise<TaskMutationOutcome<void>>;
+  onAddSubtask?: (parentId: string, title: string) => Promise<TaskMutationOutcome<Task>>;
+  onUpdateDueDate?: (taskId: string, dueDate: string | null) => Promise<TaskMutationOutcome<Task>>;
   onContextMenu?: (
     taskId: string,
     position: { x: number; y: number },

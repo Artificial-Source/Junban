@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 vi.mock("lucide-react", () => ({
   ArrowLeft: (props: any) => <svg data-testid="arrow-left" {...props} />,
@@ -123,6 +123,24 @@ describe("TaskPage", () => {
     expect(defaultProps.onUpdate).toHaveBeenCalledWith("t1", {
       title: "Updated Title",
     });
+  });
+
+  it("retains and refocuses a rejected title draft", async () => {
+    const onUpdate = vi.fn().mockResolvedValue({
+      state: "failed",
+      operation: "tasks.update",
+      committed: false,
+      message: "Title rejected",
+      retryable: true,
+    });
+    render(<TaskPage {...defaultProps} onUpdate={onUpdate} />);
+    const input = screen.getByDisplayValue("My Task");
+    fireEvent.change(input, { target: { value: "Keep my edit" } });
+    fireEvent.blur(input);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Title rejected");
+    expect(input).toHaveValue("Keep my edit");
+    await waitFor(() => expect(input).toHaveFocus());
   });
 
   it("does not call onUpdate when title is unchanged", () => {

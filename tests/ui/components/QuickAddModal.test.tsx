@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { QuickAddModal } from "../../../src/ui/components/QuickAddModal.js";
 
 // Mock TaskInput since it has complex deps
@@ -100,5 +100,37 @@ describe("QuickAddModal", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onCreateTask).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the modal open on a rejected create and closes for a known applied pending create", async () => {
+    const onClose = vi.fn();
+    const onCreateTask = vi
+      .fn()
+      .mockResolvedValueOnce({
+        state: "failed",
+        operation: "tasks.create",
+        committed: false,
+        message: "Create rejected",
+        retryable: true,
+      })
+      .mockResolvedValueOnce({
+        state: "committed-persistence-pending",
+        operation: "tasks.create",
+        committed: true,
+        durablyAcknowledged: false,
+        message: "Recovery pending",
+        retryable: true,
+      });
+    render(<QuickAddModal open={true} onClose={onClose} onCreateTask={onCreateTask} />);
+    const input = screen.getByTestId("task-input");
+
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(onCreateTask).toHaveBeenCalledTimes(1));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "Quick Add" })).toBeInTheDocument();
+
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(onCreateTask).toHaveBeenCalledTimes(2);
   });
 });

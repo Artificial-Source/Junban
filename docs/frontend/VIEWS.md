@@ -170,6 +170,8 @@ Purpose:
 
 - full-page task detail editing and navigation
 
+Task mutation callbacks remain `Promise<TaskMutationOutcome<…>>` from `App` through `AppLayout` and `ViewRenderer`. Rejected title/description/subtask/metadata edits retain their local draft and focus. A rejected route-task delete does not navigate; navigation happens only after `isTaskMutationApplied`, including the known-applied persistence-pending state.
+
 ### Dopamine Menu
 
 `src/ui/views/DopamineMenu.tsx`
@@ -177,6 +179,8 @@ Purpose:
 Purpose:
 
 - low-friction, quick-win task selection
+
+Completion is awaited before confetti. Rejected completion reports a local error and never celebrates; a committed-persistence-pending completion is already applied and celebrates once without resubmission.
 
 ### Quick Capture
 
@@ -276,6 +280,10 @@ Current tab areas include:
 - about
 
 When changing settings UX, update this doc and `docs/frontend/CONTEXT.md` if the provider wiring or feature-scoped mounting model changes. The current automated dialog, keyboard, mobile reflow, all-tab axe gate, and remaining non-Settings A11Y-001 exceptions are documented in [`../guides/ACCESSIBILITY.md`](../guides/ACCESSIBILITY.md).
+
+## Mutation Outcome Ownership
+
+Task-creating views adapt `TaskInput`'s exact draft callback to `handleCreateTask(parsed, mutation)` without erasing the returned outcome. Planning/focus workflows await each mutation and do not advance or close after rejection. Bulk and context-menu leaves retain selection/menu/tag drafts on failure. Date/reminder/recurrence/tag/duration leaves own their pending and error state so route components do not guess whether a mutation applied. Global durability recovery remains owned by application lifecycle/task context.
 
 ## Routing And Composition Notes
 

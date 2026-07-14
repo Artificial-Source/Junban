@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { EatTheFrog } from "../../../src/ui/components/EatTheFrog.js";
 import type { Task } from "../../../src/core/types.js";
 
@@ -77,6 +77,51 @@ describe("EatTheFrog component", () => {
       />,
     );
     expect(screen.getByText("Done")).toBeDefined();
+  });
+
+  it("does not show success copy when completion is rejected", async () => {
+    const onToggleTask = vi.fn().mockResolvedValue({
+      state: "failed",
+      operation: "tasks.complete",
+      committed: false,
+      message: "Frog completion rejected",
+      retryable: true,
+    });
+    render(
+      <EatTheFrog
+        tasks={[makeTask({ title: "Hard thing", dreadLevel: 5 })]}
+        onToggleTask={onToggleTask}
+        onSelectTask={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Complete frog task" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Frog completion rejected");
+    expect(screen.queryByText("Frog eaten!")).not.toBeInTheDocument();
+  });
+
+  it("shows success copy for a known applied persistence-pending completion", async () => {
+    const onToggleTask = vi.fn().mockResolvedValue({
+      state: "committed-persistence-pending",
+      operation: "tasks.complete",
+      committed: true,
+      durablyAcknowledged: false,
+      message: "Recovery pending",
+      retryable: true,
+    });
+    render(
+      <EatTheFrog
+        tasks={[makeTask({ title: "Hard thing", dreadLevel: 5 })]}
+        onToggleTask={onToggleTask}
+        onSelectTask={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Complete frog task" }));
+
+    expect(await screen.findByText("Frog eaten!")).toBeInTheDocument();
+    expect(onToggleTask).toHaveBeenCalledTimes(1);
   });
 
   it("renders nothing for empty task list", () => {

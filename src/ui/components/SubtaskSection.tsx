@@ -11,6 +11,8 @@ import {
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import type { Task } from "../../core/types.js";
 import { SortableSubtaskBlock } from "./SubtaskBlock.js";
+import { isTaskMutationApplied, type TaskMutationOutcome } from "../task-mutations.js";
+import { TaskMutationFeedback, taskMutationThrownMessage } from "./TaskMutationFeedback.js";
 
 interface SubtaskSectionProps {
   task: Task;
@@ -20,12 +22,13 @@ interface SubtaskSectionProps {
   focusedSubtaskIdx: number;
   onEditTitleChange: (val: string) => void;
   onStartEdit: (child: Task) => void;
-  onSaveEdit: () => void;
+  onSaveEdit: () => Promise<TaskMutationOutcome<Task>>;
   onCancelEdit: () => void;
-  onToggle?: (id: string) => void;
+  editPending?: boolean;
+  onToggle?: (id: string) => Promise<TaskMutationOutcome<Task>>;
   onSelect?: (id: string) => void;
-  onAddSubtask?: (parentId: string, title: string) => void;
-  onReorder?: (orderedIds: string[]) => void;
+  onAddSubtask?: (parentId: string, title: string) => Promise<TaskMutationOutcome<Task>>;
+  onReorder?: (orderedIds: string[]) => Promise<TaskMutationOutcome<void>>;
   onFocusedIdxChange: (idx: number) => void;
 }
 
@@ -39,6 +42,7 @@ export function SubtaskSection({
   onStartEdit,
   onSaveEdit,
   onCancelEdit,
+  editPending = false,
   onToggle,
   onSelect,
   onAddSubtask,
@@ -49,6 +53,9 @@ export function SubtaskSection({
   const [addingSubtask, setAddingSubtask] = useState(false);
   const [subtaskTitle, setSubtaskTitle] = useState("");
   const subtaskInputRef = useRef<HTMLInputElement>(null);
+  const pendingRef = useRef(false);
+  const [pending, setPending] = useState(false);
+  const [mutationError, setMutationError] = useState<string | null>(null);
   const [localChildOrder, setLocalChildOrder] = useState<string[] | null>(null);
 
   // Reset local state when task changes
@@ -85,8 +92,9 @@ export function SubtaskSection({
   }, [localChildOrder, children]);
 
   const handleSubtaskDragEnd = useCallback(
-    (event: DragEndEvent) => {
+    async (event: DragEndEvent) => {
       const { active, over } = event;
+      if (pendingRef.current) return;
       if (!over || active.id === over.id) return;
 
       const currentIds = localChildOrder ?? children.map((c) => c.id);
@@ -99,7 +107,26 @@ export function SubtaskSection({
       reordered.splice(newIndex, 0, moved);
 
       setLocalChildOrder(reordered);
-      onReorder?.(reordered);
+      if (!onReorder) return;
+
+      pendingRef.current = true;
+      setPending(true);
+      setMutationError(null);
+      try {
+        const outcome = await onReorder(reordered);
+        if (!isTaskMutationApplied(outcome)) {
+          setLocalChildOrder(null);
+          setMutationError(outcome.message);
+        }
+      } catch (caught) {
+        setLocalChildOrder(null);
+        setMutationError(
+          taskMutationThrownMessage(caught, "The sub-task order could not be saved."),
+        );
+      } finally {
+        pendingRef.current = false;
+        setPending(false);
+      }
     },
     [children, localChildOrder, onReorder],
   );
@@ -126,12 +153,22 @@ export function SubtaskSection({
     [orderedChildren, focusedSubtaskIdx, onStartEdit, onFocusedIdxChange],
   );
 
-  const handleAddSubtask = () => {
+  const handleAddSubtask = async () => {
     const trimmed = subtaskTitle.trim();
-    if (trimmed && onAddSubtask) {
-      onAddSubtask(task.id, trimmed);
-      setSubtaskTitle("");
-      setTimeout(() => subtaskInputRef.current?.focus(), 0);
+    if (!trimmed || !onAddSubtask || pendingRef.current) return;
+    pendingRef.current = true;
+    setPending(true);
+    setMutationError(null);
+    try {
+      const outcome = await onAddSubtask(task.id, trimmed);
+      if (isTaskMutationApplied(outcome)) setSubtaskTitle("");
+      else setMutationError(outcome.message);
+    } catch (caught) {
+      setMutationError(taskMutationThrownMessage(caught, "The sub-task could not be added."));
+    } finally {
+      pendingRef.current = false;
+      setPending(false);
+      requestAnimationFrame(() => subtaskInputRef.current?.focus({ preventScroll: true }));
     }
   };
 
@@ -142,7 +179,7 @@ export function SubtaskSection({
   if (orderedChildren.length === 0 && !onAddSubtask) return null;
 
   return (
-    <div className="pt-2">
+    <div className="pt-2" aria-busy={pending || undefined}>
       {/* Section header */}
       <div className="flex items-center justify-between px-2">
         <button
@@ -194,7 +231,7 @@ export function SubtaskSection({
           <DndContext
             sensors={subtaskSensors}
             collisionDetection={closestCenter}
-            onDragEnd={handleSubtaskDragEnd}
+            onDragEnd={(event) => void handleSubtaskDragEnd(event)}
           >
             <SortableContext
               items={orderedChildren.map((c) => c.id)}
@@ -211,6 +248,7 @@ export function SubtaskSection({
                   onStartEdit={() => onStartEdit(child)}
                   onSaveEdit={onSaveEdit}
                   onCancelEdit={onCancelEdit}
+                  editPending={editPending}
                   onToggle={onToggle}
                   onSelect={onSelect}
                 />
@@ -231,16 +269,18 @@ export function SubtaskSection({
                   value={subtaskTitle}
                   onChange={(e) => setSubtaskTitle(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") handleAddSubtask();
-                    if (e.key === "Escape") {
+                    if (e.key === "Enter") void handleAddSubtask();
+                    if (e.key === "Escape" && !pending) {
                       setSubtaskTitle("");
                       setAddingSubtask(false);
                     }
                   }}
                   onBlur={() => {
                     if (!subtaskTitle.trim()) setAddingSubtask(false);
-                    else handleAddSubtask();
+                    else void handleAddSubtask();
                   }}
+                  disabled={pending}
+                  aria-describedby={mutationError ? `subtask-error-${task.id}` : undefined}
                   placeholder="Add a sub-task..."
                   autoFocus
                   className="flex-1 text-sm bg-transparent border-none outline-none text-on-surface placeholder-on-surface-muted/50"
@@ -259,6 +299,7 @@ export function SubtaskSection({
                 Add sub-task
               </button>
             ))}
+          <TaskMutationFeedback message={mutationError} id={`subtask-error-${task.id}`} />
         </div>
       </div>
     </div>

@@ -280,12 +280,12 @@ describe("useTaskHandlers", () => {
     mockCompleteTask.mockResolvedValueOnce(failed);
     const { result } = renderHook(() => useTaskHandlers(null));
 
-    await expect(
-      act(async () => {
-        await result.current.handleToggleTask("t1");
-      }),
-    ).rejects.toThrow("mutation failed");
+    let outcome: unknown;
+    await act(async () => {
+      outcome = await result.current.handleToggleTask("t1");
+    });
 
+    expect(outcome).toMatchObject({ state: "failed", message: "mutation failed" });
     expect(mockPlaySound).not.toHaveBeenCalledWith("complete");
   });
 
@@ -354,12 +354,12 @@ describe("useTaskHandlers", () => {
     const { result } = renderHook(() => useTaskHandlers(null));
     act(() => result.current.handleSelectTask("t1"));
 
-    await expect(
-      act(async () => {
-        await result.current.handleDeleteTask("t1");
-      }),
-    ).rejects.toThrow("mutation failed");
+    let outcome: unknown;
+    await act(async () => {
+      outcome = await result.current.handleDeleteTask("t1");
+    });
 
+    expect(outcome).toMatchObject({ state: "failed", message: "mutation failed" });
     expect(result.current.selectedTaskId).toBe("t1");
     expect(mockPlaySound).not.toHaveBeenCalledWith("delete");
   });
@@ -467,15 +467,20 @@ describe("useTaskHandlers", () => {
     expect(mockOutdentTask).toHaveBeenCalledWith("t1");
   });
 
-  it("surfaces direct indent, outdent, and reorder failures", async () => {
+  it("surfaces and reconciles direct indent, outdent, and reorder failures", async () => {
     const { result } = renderHook(() => useTaskHandlers(null));
     mockIndentTask.mockRejectedValueOnce(new Error("indent failed"));
     mockOutdentTask.mockRejectedValueOnce(new Error("outdent failed"));
     mockReorderTasks.mockRejectedValueOnce(new Error("reorder failed"));
 
-    await expect(result.current.handleIndent("t1")).rejects.toThrow("indent failed");
-    await expect(result.current.handleOutdent("t1")).rejects.toThrow("outdent failed");
-    await expect(result.current.handleReorder(["t1"])).rejects.toThrow("reorder failed");
+    const indent = await result.current.handleIndent("t1");
+    const outdent = await result.current.handleOutdent("t1");
+    const reorder = await result.current.handleReorder(["t1"]);
+
+    expect(indent).toMatchObject({ state: "failed", message: "indent failed" });
+    expect(outdent).toMatchObject({ state: "failed", message: "outdent failed" });
+    expect(reorder).toMatchObject({ state: "failed", message: "reorder failed" });
+    expect(mockRefreshTasks).toHaveBeenCalledTimes(3);
   });
 
   it("handleReorder calls api.reorderTasks", async () => {

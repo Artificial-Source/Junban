@@ -9,6 +9,7 @@ import { TagsSection } from "./task-metadata/TagsSection.js";
 import { ReminderRecurrenceSection } from "./task-metadata/ReminderRecurrenceSection.js";
 import { DurationSection } from "./task-metadata/DurationSection.js";
 import { DeleteAction } from "./task-metadata/DeleteAction.js";
+import type { TaskMutationOutcome } from "../task-mutations.js";
 
 const PRIORITY_LABELS: Record<number, string> = {
   1: "P1",
@@ -19,8 +20,8 @@ const PRIORITY_LABELS: Record<number, string> = {
 
 interface TaskMetadataSidebarProps {
   task: Task;
-  onUpdate: (id: string, input: UpdateTaskInput) => void;
-  onDelete: (id: string) => void;
+  onUpdate: (id: string, input: UpdateTaskInput) => Promise<TaskMutationOutcome<Task>>;
+  onDelete: (id: string) => Promise<TaskMutationOutcome<void>>;
   availableTags?: string[];
   tagLoadState?: DataLoadState;
   onRetryTags?: () => void;

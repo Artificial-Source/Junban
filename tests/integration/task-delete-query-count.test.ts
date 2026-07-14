@@ -63,12 +63,19 @@ describe("task delete query bounds", () => {
       const storage = new SQLiteBackend(db);
       const rows = Array.from({ length: TASK_COUNT }, (_, index) => task(index));
       const sidecarRows = rows.filter((_, index) => index % 100 === 0);
+      const tags = Array.from({ length: 100 }, (_, index) => ({
+        id: `q${index}`,
+        name: `q${index}`,
+        color: "#6b7280",
+      }));
+      const taggedRows = rows.slice(0, 1_001);
+      const taskTags = taggedRows.flatMap((row) =>
+        tags.map((tag) => ({ taskId: row.id, tagId: tag.id })),
+      );
       storage.runInTransaction(() => {
         storage.insertManyTasksWithIds(rows);
-        storage.insertTag({ id: "delete-query-tag", name: "query-bound", color: "#6b7280" });
-        storage.insertManyTaskTags(
-          sidecarRows.map((row) => ({ taskId: row.id, tagId: "delete-query-tag" })),
-        );
+        for (const tag of tags) storage.insertTag(tag);
+        storage.insertManyTaskTags(taskTags);
         storage.insertManyTaskComments(
           sidecarRows.map((row) => ({
             id: `comment-${row.id}`,
@@ -129,7 +136,7 @@ describe("task delete query bounds", () => {
         idempotencyKey: generateOperationIdentity(),
       });
       const deleteStatements = statements;
-      expect(receipt.deleteDelta.taskTags).toHaveLength(sidecarRows.length);
+      expect(receipt.deleteDelta.taskTags).toHaveLength(100_100);
       expect(receipt.deleteDelta.comments).toHaveLength(sidecarRows.length);
       expect(receipt.deleteDelta.activity).toHaveLength(sidecarRows.length);
       expect(receipt.deleteDelta.relations).toHaveLength(sidecarRows.length - 1);
@@ -145,7 +152,7 @@ describe("task delete query bounds", () => {
       expect(restored).toHaveLength(TASK_COUNT);
       expect(storage.listTasks()).toHaveLength(TASK_COUNT);
       const taskIds = rows.map((row) => row.id);
-      expect(storage.getTaskTagsByTaskIds(taskIds)).toHaveLength(sidecarRows.length);
+      expect(storage.getTaskTagsByTaskIds(taskIds)).toHaveLength(100_100);
       expect(storage.listTaskCommentsByTaskIds(taskIds)).toHaveLength(sidecarRows.length);
       expect(storage.listTaskActivityByTaskIds(taskIds)).toHaveLength(sidecarRows.length);
       expect(storage.getTaskRelationsByTaskIds(taskIds)).toHaveLength(sidecarRows.length - 1);

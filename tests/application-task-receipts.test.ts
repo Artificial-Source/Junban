@@ -2,12 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 import { createApplicationOperations } from "../src/application/operations.js";
 import { OPERATION_RECEIPT_MAX_RESULT_BYTES } from "../src/storage/operation-receipt-retention.js";
 import type { Task } from "../src/core/types.js";
-import type {
-  TaskCompletionDelta,
-  TaskCompletionReceipt,
-  TaskDeleteDelta,
-  TaskUpdateDelta,
-  TaskUpdateReceipt,
+import {
+  TASK_DELETE_SIDECAR_MAX_COUNT,
+  TASK_DELETE_TASK_TAG_MAX_COUNT,
+  type TaskCompletionDelta,
+  type TaskCompletionReceipt,
+  type TaskDeleteDelta,
+  type TaskUpdateDelta,
+  type TaskUpdateReceipt,
 } from "../src/core/tasks.js";
 import { generateOperationIdentity } from "../src/utils/ids.js";
 import { createReceiptStorage } from "./helpers/receipt-storage.js";
@@ -106,11 +108,18 @@ function servicesWithTasks(tasks: Task[]) {
       return completionReceipts;
     }),
     updateMany: vi.fn(async () => updateReceipts),
+    delete: vi.fn(async (_id, validate) => {
+      validate?.(deleteReceipt);
+      return deleteReceipt;
+    }),
     deleteMany: vi.fn(async (_ids, validate) => {
       validate?.(deleteReceipt);
       return deleteReceipt;
     }),
     undoCompletion: vi.fn(async () => tasks),
+    previewUndoUpdate: vi.fn(async (delta: TaskUpdateDelta) => [
+      ...new Map(delta.changedTasks.map((entry) => [entry.id, entry.before])).values(),
+    ]),
     undoUpdate: vi.fn(async () => tasks),
     previewUndoDelete: vi.fn(async () => tasks),
     undoDelete: vi.fn(async () => tasks),
@@ -454,6 +463,240 @@ describe("compact bulk task receipt contract", () => {
     await expect(operations.tasks.undoUpdate({ delta })).resolves.toHaveLength(15_000);
     expect(runtime.taskService.undoUpdate).toHaveBeenCalledWith(delta);
   }, 30_000);
+
+  it.each([
+    ["tags", TASK_DELETE_SIDECAR_MAX_COUNT, { id: "g", name: "g", color: "#000" }],
+    ["taskTags", TASK_DELETE_TASK_TAG_MAX_COUNT, { taskId: "task-0001", tagId: "g" }],
+    [
+      "comments",
+      TASK_DELETE_SIDECAR_MAX_COUNT,
+      {
+        id: "c",
+        taskId: "task-0001",
+        content: "c",
+        createdAt: "legacy-created",
+        updatedAt: "legacy-updated",
+      },
+    ],
+    [
+      "activity",
+      TASK_DELETE_SIDECAR_MAX_COUNT,
+      {
+        id: "a",
+        taskId: "task-0001",
+        action: "created",
+        field: null,
+        oldValue: null,
+        newValue: null,
+        createdAt: "legacy-created",
+      },
+    ],
+    [
+      "relations",
+      TASK_DELETE_SIDECAR_MAX_COUNT,
+      { taskId: "task-0001", relatedTaskId: "task-0001", type: "blocks" },
+    ],
+    [
+      "reminderOccurrences",
+      TASK_DELETE_SIDECAR_MAX_COUNT,
+      {
+        before: {
+          id: "task-0001@2026-07-13T12:00:00.000Z",
+          taskId: "task-0001",
+          scheduledAt: "2026-07-13T12:00:00.000Z",
+          status: "pending",
+          claimOwner: null,
+          claimExpiresAt: null,
+          attempts: 0,
+          nextAttemptAt: "2026-07-13T12:00:00.000Z",
+          deliveredAt: null,
+          deliveredChannel: null,
+          lastError: null,
+          createdAt: "2026-07-13T12:00:00.000Z",
+          updatedAt: "2026-07-13T12:00:00.000Z",
+        },
+        after: {
+          id: "task-0001@2026-07-13T12:00:00.000Z",
+          taskId: "task-0001",
+          scheduledAt: "2026-07-13T12:00:00.000Z",
+          status: "cancelled",
+          claimOwner: null,
+          claimExpiresAt: null,
+          attempts: 0,
+          nextAttemptAt: "2026-07-13T12:00:00.000Z",
+          deliveredAt: null,
+          deliveredChannel: null,
+          lastError: null,
+          createdAt: "2026-07-13T12:00:00.000Z",
+          updatedAt: "2026-07-13T12:01:00.000Z",
+        },
+      },
+    ],
+  ] as const)(
+    "rejects an over-limit %s delete sidecar before dispatch",
+    async (field, maximum, row) => {
+      const task = maximalTask(1);
+      const delta = deleteDeltaForTasks([task]);
+      Object.assign(delta, { [field]: Array(maximum + 1).fill(row) });
+      const receipt = { tasks: [task], deleteDelta: delta };
+      const runtime = servicesWithTasks([task]);
+      runtime.taskService.previewDelete.mockResolvedValue(receipt);
+      const operations = createApplicationOperations(runtime.services);
+
+      await expect(
+        operations.tasks.delete(task.id, { idempotencyKey: generateOperationIdentity() }),
+      ).rejects.toMatchObject({
+        code: "VALIDATION_ERROR",
+        committed: false,
+        retryable: false,
+      });
+      expect(runtime.taskService.delete).not.toHaveBeenCalled();
+      expect(runtime.storage.listOperationReceipts()).toEqual([]);
+    },
+  );
+
+  it("round-trips a delete receipt with more than 100,000 supported tag joins", async () => {
+    const base = {
+      ...maximalTask(0),
+      title: "t",
+      description: null,
+      projectId: null,
+      remindAt: null,
+      deadline: null,
+      sectionId: null,
+    };
+    const tags = Array.from({ length: 100 }, (_, index) => ({
+      id: `g${index}`,
+      name: `g${index}`,
+      color: "#000",
+    }));
+    const tasks = Array.from({ length: 1_001 }, (_, index) => ({
+      ...base,
+      id: `t${index}`,
+      tags,
+      sortOrder: index,
+    }));
+    const deleteDelta = deleteDeltaForTasks(tasks);
+    deleteDelta.tags = tags;
+    deleteDelta.taskTags = tasks.flatMap((task) =>
+      tags.map((tag) => ({ taskId: task.id, tagId: tag.id })),
+    );
+    const receipt = { tasks, deleteDelta };
+    const runtime = servicesWithTasks(tasks);
+    runtime.taskService.previewDelete.mockResolvedValue(receipt);
+    runtime.taskService.deleteMany.mockImplementation(async (_ids, validate) => {
+      validate?.(receipt);
+      return receipt;
+    });
+    runtime.taskService.previewUndoDelete.mockResolvedValue(tasks);
+    runtime.taskService.undoDelete.mockResolvedValue(tasks);
+    const operations = createApplicationOperations(runtime.services);
+
+    expect(deleteDelta.taskTags.length).toBeGreaterThan(100_000);
+    expect(bytes({ results: tasks, deleteDelta })).toBeLessThan(OPERATION_RECEIPT_MAX_RESULT_BYTES);
+    const deleted = await operations.tasks.bulkDelete(
+      { ids: [tasks[0]!.id] },
+      { idempotencyKey: generateOperationIdentity() },
+    );
+    const restored = await operations.tasks.undoDelete(
+      { delta: deleted.deleteDelta },
+      { idempotencyKey: generateOperationIdentity() },
+    );
+
+    expect(deleted.deleteDelta.taskTags).toHaveLength(100_100);
+    expect(restored).toEqual(tasks);
+    expect(runtime.taskService.deleteMany).toHaveBeenCalledOnce();
+    expect(runtime.taskService.undoDelete).toHaveBeenCalledOnce();
+  }, 30_000);
+
+  it("sizes update undo from the exact deduplicated before-task result", async () => {
+    const beforeTasks = Array.from({ length: 500 }, (_, index) => ({
+      ...maximalTask(index),
+      description: "b".repeat(10_000),
+    }));
+    const delta: TaskUpdateDelta = {
+      changedTasks: beforeTasks.map((before) => ({
+        id: before.id,
+        before,
+        after: {
+          ...before,
+          description: "a".repeat(38_000),
+          updatedAt: "2026-07-13T12:01:00.000Z",
+        },
+      })),
+      reminderOccurrences: [],
+    };
+    const runtime = servicesWithTasks(beforeTasks);
+    const operations = createApplicationOperations(runtime.services);
+    const receiptBytes = bytes({ delta });
+
+    expect(receiptBytes).toBeGreaterThan(23 * 1024 * 1024);
+    expect(receiptBytes).toBeLessThan(25 * 1024 * 1024);
+    await expect(
+      operations.tasks.undoUpdate({ delta }, { idempotencyKey: generateOperationIdentity() }),
+    ).resolves.toEqual(beforeTasks);
+    expect(runtime.taskService.previewUndoUpdate).toHaveBeenCalledWith(delta);
+    expect(runtime.taskService.undoUpdate).toHaveBeenCalledWith(delta);
+    expect(runtime.storage.listOperationReceipts()[0]).toMatchObject({ state: "committed" });
+  }, 30_000);
+
+  it("rejects update undo when its exact before-task result exceeds replay capacity", async () => {
+    const before = {
+      ...maximalTask(1),
+      description: "b".repeat(OPERATION_RECEIPT_MAX_RESULT_BYTES),
+    };
+    const delta: TaskUpdateDelta = {
+      changedTasks: [
+        {
+          id: before.id,
+          before,
+          after: { ...before, updatedAt: "2026-07-13T12:01:00.000Z" },
+        },
+      ],
+      reminderOccurrences: [],
+    };
+    const runtime = servicesWithTasks([before]);
+    const operations = createApplicationOperations(runtime.services);
+
+    await expect(
+      operations.tasks.undoUpdate({ delta }, { idempotencyKey: generateOperationIdentity() }),
+    ).rejects.toMatchObject({
+      code: "IDEMPOTENCY_CAPACITY_EXCEEDED",
+      committed: false,
+      retryable: false,
+    });
+    expect(runtime.taskService.undoUpdate).not.toHaveBeenCalled();
+    expect(runtime.storage.listOperationReceipts()).toEqual([]);
+  }, 30_000);
+
+  it("accepts completion undo state produced from an arbitrary restored updatedAt string", async () => {
+    const task = { ...maximalTask(1), updatedAt: "legacy-updated-at" };
+    const delta: TaskCompletionDelta = {
+      changedTasks: [
+        {
+          id: task.id,
+          before: {
+            status: task.status,
+            completedAt: task.completedAt,
+            updatedAt: task.updatedAt,
+          },
+          after: {
+            status: "completed",
+            completedAt: "2026-07-13T12:01:00.000Z",
+            updatedAt: "2026-07-13T12:01:00.000Z",
+          },
+        },
+      ],
+      createdOccurrences: [],
+      reminderOccurrences: [],
+    };
+    const runtime = servicesWithTasks([task]);
+
+    await expect(
+      createApplicationOperations(runtime.services).tasks.undoCompletion({ delta }),
+    ).resolves.toEqual([task]);
+    expect(runtime.taskService.undoCompletion).toHaveBeenCalledWith(delta);
+  });
 
   it("admits a sidecar-heavy delete undo when its exact replay result fits", async () => {
     const task = maximalTask(1);

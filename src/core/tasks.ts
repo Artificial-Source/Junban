@@ -1,4 +1,6 @@
+import { z } from "zod";
 import {
+  RestoreTaskInput,
   TAG_NAME_MAX_LENGTH,
   TASK_TAG_MAX_COUNT,
   type CreateTaskInput,
@@ -42,6 +44,14 @@ type BulkCompletionReceiptValidator = (
 ) => void;
 
 export const TASK_CASCADE_RECEIPT_MAX_COUNT = 15_000;
+/** Maximum supported task-tag join count in one full-vault delete delta. */
+export const TASK_DELETE_TASK_TAG_MAX_COUNT = TASK_CASCADE_RECEIPT_MAX_COUNT * TASK_TAG_MAX_COUNT;
+/**
+ * Defensive non-join sidecar ceiling. The authoritative 32 MiB request/result
+ * boundary is tighter for serialized rows, while this prevents unbounded direct
+ * object graphs without rejecting any realistically byte-admissible receipt.
+ */
+export const TASK_DELETE_SIDECAR_MAX_COUNT = 500_000;
 /** Shared defensive schema bound for exact completion/update reminder audit. */
 export const TASK_REMINDER_RECEIPT_MAX_COUNT = 500_000;
 
@@ -180,6 +190,117 @@ export interface TaskDeleteDelta {
 export interface TaskDeleteReceipt {
   tasks: Task[];
   deleteDelta: TaskDeleteDelta;
+}
+
+const DeleteDeltaNonEmptyId = z.string().min(1);
+const DeleteTaskRowSnapshotInput = RestoreTaskInput.omit({ tags: true }).extend({
+  recurrenceSourceId: z.string().nullable(),
+  creationIdentity: z.string().nullable().optional(),
+  creationFingerprint: z.string().nullable().optional(),
+});
+const DeleteTagRowSnapshotInput = z.object({
+  id: DeleteDeltaNonEmptyId,
+  name: z.string().min(1).max(TAG_NAME_MAX_LENGTH),
+  color: z.string(),
+});
+const DeleteTaskTagSnapshotInput = z.object({
+  taskId: DeleteDeltaNonEmptyId,
+  tagId: DeleteDeltaNonEmptyId,
+});
+const DeleteTaskCommentSnapshotInput = z.object({
+  id: DeleteDeltaNonEmptyId,
+  taskId: DeleteDeltaNonEmptyId,
+  content: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+const DeleteTaskActivitySnapshotInput = z.object({
+  id: DeleteDeltaNonEmptyId,
+  taskId: DeleteDeltaNonEmptyId,
+  action: z.string(),
+  field: z.string().nullable(),
+  oldValue: z.string().nullable(),
+  newValue: z.string().nullable(),
+  createdAt: z.string(),
+});
+const DeleteTaskRelationSnapshotInput = z.object({
+  taskId: DeleteDeltaNonEmptyId,
+  relatedTaskId: DeleteDeltaNonEmptyId,
+  type: z.literal("blocks"),
+});
+const DeleteReminderOccurrenceSnapshotInput = z.object({
+  id: DeleteDeltaNonEmptyId,
+  taskId: DeleteDeltaNonEmptyId,
+  scheduledAt: z.string().datetime(),
+  status: z.enum(["pending", "claimed", "delivered", "cancelled"]),
+  claimOwner: z.string().nullable(),
+  claimExpiresAt: z.string().datetime().nullable(),
+  attempts: z.number().int().nonnegative(),
+  nextAttemptAt: z.string().datetime(),
+  deliveredAt: z.string().datetime().nullable(),
+  deliveredChannel: z.string().nullable(),
+  lastError: z.string().nullable(),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+});
+const DeleteReminderDeltaInput = z.object({
+  before: DeleteReminderOccurrenceSnapshotInput,
+  after: DeleteReminderOccurrenceSnapshotInput,
+});
+const TaskDeleteDeltaInput = z.object({
+  taskRows: z.array(DeleteTaskRowSnapshotInput).max(TASK_CASCADE_RECEIPT_MAX_COUNT),
+  tags: z.array(DeleteTagRowSnapshotInput).max(TASK_DELETE_SIDECAR_MAX_COUNT),
+  taskTags: z.array(DeleteTaskTagSnapshotInput).max(TASK_DELETE_TASK_TAG_MAX_COUNT),
+  comments: z.array(DeleteTaskCommentSnapshotInput).max(TASK_DELETE_SIDECAR_MAX_COUNT),
+  activity: z.array(DeleteTaskActivitySnapshotInput).max(TASK_DELETE_SIDECAR_MAX_COUNT),
+  relations: z.array(DeleteTaskRelationSnapshotInput).max(TASK_DELETE_SIDECAR_MAX_COUNT),
+  reminderOccurrences: z.array(DeleteReminderDeltaInput).max(TASK_DELETE_SIDECAR_MAX_COUNT),
+});
+
+const DELETE_DELTA_CARDINALITY_LIMITS = {
+  taskRows: TASK_CASCADE_RECEIPT_MAX_COUNT,
+  tags: TASK_DELETE_SIDECAR_MAX_COUNT,
+  taskTags: TASK_DELETE_TASK_TAG_MAX_COUNT,
+  comments: TASK_DELETE_SIDECAR_MAX_COUNT,
+  activity: TASK_DELETE_SIDECAR_MAX_COUNT,
+  relations: TASK_DELETE_SIDECAR_MAX_COUNT,
+  reminderOccurrences: TASK_DELETE_SIDECAR_MAX_COUNT,
+} as const;
+
+function deleteDeltaValidationError(details: unknown): ValidationError & {
+  committed: false;
+  retryable: false;
+} {
+  return Object.assign(new ValidationError("Delete delta validation failed", details), {
+    committed: false as const,
+    retryable: false as const,
+  });
+}
+
+/**
+ * Canonical delete-delta parser for produced candidates and undo input. Array
+ * lengths are checked before element parsing so a rejected direct object graph
+ * cannot amplify validation work.
+ */
+export function validateTaskDeleteDelta(value: unknown): TaskDeleteDelta {
+  if (value !== null && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    for (const [field, maximum] of Object.entries(DELETE_DELTA_CARDINALITY_LIMITS)) {
+      const candidate = record[field];
+      if (Array.isArray(candidate) && candidate.length > maximum) {
+        throw deleteDeltaValidationError({
+          formErrors: [],
+          fieldErrors: {
+            [field]: [`Array must contain at most ${maximum} element(s)`],
+          },
+        });
+      }
+    }
+  }
+
+  const parsed = TaskDeleteDeltaInput.safeParse(value);
+  if (!parsed.success) throw deleteDeltaValidationError(parsed.error.flatten());
+  return parsed.data as TaskDeleteDelta;
 }
 
 export interface TaskUpdateDeltaEntry {
@@ -1311,6 +1432,7 @@ export class TaskService {
     const deletedRows = this.deleteRowsForRoots(ids);
     const deletedIds = deletedRows.map((row) => row.id);
     const receipt = this.captureDeleteReceipt(deletedRows, new Date().toISOString());
+    validateTaskDeleteDelta(receipt.deleteDelta);
     validateReceipt?.(receipt);
 
     if (deletedIds.length > 0) {
@@ -1329,7 +1451,12 @@ export class TaskService {
 
   /** Exact, non-mutating candidate used by the application replay-size gate. */
   async previewDelete(ids: string[]): Promise<TaskDeleteReceipt> {
-    return this.captureDeleteReceipt(this.deleteRowsForRoots(ids), new Date().toISOString());
+    const receipt = this.captureDeleteReceipt(
+      this.deleteRowsForRoots(ids),
+      new Date().toISOString(),
+    );
+    validateTaskDeleteDelta(receipt.deleteDelta);
+    return receipt;
   }
 
   async delete(
@@ -1465,6 +1592,7 @@ export class TaskService {
       // expected comment/activity/reminder identity occupied by another task.
       const currentTaskRows = this.queries.listTasks();
       const currentTasksById = new Map(currentTaskRows.map((row) => [row.id, row]));
+      const existingTaskIdList = taskIdList.filter((id) => currentTasksById.has(id));
       const creationOwners = new Map<string, TaskRow>();
       const recurrenceOwners = new Map<string, TaskRow>();
       for (const row of currentTaskRows) {
@@ -1479,26 +1607,27 @@ export class TaskService {
       const currentSectionsById = new Map(
         this.queries.getSectionsByIds(sectionIds).map((section) => [section.id, section]),
       );
-      const currentTaskTags = this.queries.getTaskTagsByTaskIds(taskIdList);
-      const currentCommentsOwned = this.queries.listTaskCommentsByTaskIds(taskIdList);
+      const currentTaskTags = this.queries.getTaskTagsByTaskIds(existingTaskIdList);
+      const currentCommentsOwned = this.queries.listTaskCommentsByTaskIds(existingTaskIdList);
       const currentCommentsById = new Map(
         [
           ...currentCommentsOwned,
           ...this.queries.getTaskCommentsByIds([...commentsById.keys()]),
         ].map((comment) => [comment.id, comment]),
       );
-      const currentActivityOwned = this.queries.listTaskActivityByTaskIds(taskIdList);
+      const currentActivityOwned = this.queries.listTaskActivityByTaskIds(existingTaskIdList);
       const currentActivityById = new Map(
         [
           ...currentActivityOwned,
           ...this.queries.getTaskActivityByIds([...activityById.keys()]),
         ].map((activity) => [activity.id, activity]),
       );
-      const currentRelations = this.queries.getTaskRelationsByTaskIds(taskIdList);
+      const currentRelations = this.queries.getTaskRelationsByTaskIds(existingTaskIdList);
       const currentRelationsByKey = new Map(
         currentRelations.map((relation) => [relationKey(relation), relation]),
       );
-      const currentRemindersOwned = this.queries.listReminderOccurrencesByTaskIds(taskIdList);
+      const currentRemindersOwned =
+        this.queries.listReminderOccurrencesByTaskIds(existingTaskIdList);
       const currentRemindersById = new Map(
         [
           ...currentRemindersOwned,
@@ -1613,7 +1742,7 @@ export class TaskService {
       this.queries.insertManyTasksWithIds(missingTaskRows);
       restoredEventIds.push(...missingTaskRows.map((row) => row.id));
 
-      this.queries.deleteManyTaskTags(taskIdList);
+      this.queries.deleteManyTaskTags(existingTaskIdList);
       this.queries.insertManyTaskTags(delta.taskTags);
       this.queries.insertManyTaskComments(
         delta.comments.filter((comment) => !currentCommentsById.has(comment.id)),
@@ -1739,6 +1868,11 @@ export class TaskService {
     return receipts;
   }
 
+  /** Exact, non-mutating result returned by a matching update undo. */
+  async previewUndoUpdate(delta: TaskUpdateDelta): Promise<Task[]> {
+    return [...new Map(delta.changedTasks.map((entry) => [entry.id, entry.before])).values()];
+  }
+
   /** Restore only rows still in the exact after-state owned by one update execution. */
   async undoUpdate(delta: TaskUpdateDelta): Promise<Task[]> {
     if (!Array.isArray(delta.changedTasks) || !Array.isArray(delta.reminderOccurrences)) {
@@ -1853,10 +1987,7 @@ export class TaskService {
       }
       this.queries.reconcileReminderOccurrences(new Date().toISOString());
       this.restoreReminderTransitions(delta.reminderOccurrences);
-      return this.hydrateTasks(
-        ids.flatMap((id) => this.queries.getTask(id)),
-        this.queries.getTaskTagsByTaskIds(ids),
-      );
+      return entries.map((entry) => entry.before);
     });
     for (const task of changed) this.eventBus?.emit("task:update", { task, changes: {} });
     return restored;

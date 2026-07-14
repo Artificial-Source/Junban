@@ -1,10 +1,15 @@
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import type { Task } from "../../../src/core/types.js";
 
 vi.mock("lucide-react", () => ({
   Dices: (props: any) => <svg data-testid="dices-icon" {...props} />,
   X: (props: any) => <svg data-testid="x-icon" {...props} />,
+}));
+
+const motionPreference = vi.hoisted(() => ({ reduced: false }));
+vi.mock("../../../src/ui/components/useReducedMotion.js", () => ({
+  useReducedMotion: () => motionPreference.reduced,
 }));
 
 import { buildJarPool, pickRandom, TaskJar } from "../../../src/ui/components/TaskJar.js";
@@ -80,6 +85,14 @@ describe("TaskJar pool building", () => {
 });
 
 describe("TaskJar dialog", () => {
+  beforeEach(() => {
+    motionPreference.reduced = false;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("focuses the close button and restores focus to the trigger", () => {
     render(<TaskJar tasks={[makeTask({ id: "jar-task" })]} onSelectTask={vi.fn()} />);
 
@@ -94,6 +107,29 @@ describe("TaskJar dialog", () => {
 
     fireEvent.click(close);
     expect(document.activeElement).toBe(trigger);
+  });
+
+  it("reveals the selected task immediately without scheduling animation timers for reduced motion", () => {
+    motionPreference.reduced = true;
+    vi.useFakeTimers();
+    const schedule = vi.spyOn(globalThis, "setTimeout");
+    render(
+      <TaskJar
+        tasks={[
+          makeTask({ id: "jar-a", title: "First accessible task" }),
+          makeTask({ id: "jar-b", title: "Second accessible task" }),
+        ]}
+        onSelectTask={vi.fn()}
+      />,
+    );
+
+    schedule.mockClear();
+    fireEvent.click(screen.getByLabelText("Pick a random task"));
+
+    expect(screen.getByRole("button", { name: "Start This Task" })).toBeEnabled();
+    expect(screen.getByText(/accessible task$/)).toBeInTheDocument();
+    expect(screen.getByTestId("task-jar-selection")).not.toHaveClass("animate-pulse");
+    expect(schedule.mock.calls.filter(([, delay]) => Number(delay) >= 80)).toEqual([]);
   });
 });
 

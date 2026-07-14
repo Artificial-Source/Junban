@@ -195,6 +195,8 @@ export function Settings({ activeTab: initialTab, onClose, returnFocusTarget }: 
   const isMobile = useIsMobile();
   const backdropRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const mobileBackButtonRef = useRef<HTMLButtonElement>(null);
+  const mobileOriginTabRef = useRef<SettingsTab | null>(null);
   // Settings manages its own tab state. The initialTab prop is used only on mount
   // (or when changed from outside, e.g. command palette "Open AI settings").
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab ?? "general");
@@ -202,6 +204,13 @@ export function Settings({ activeTab: initialTab, onClose, returnFocusTarget }: 
   const [mobileSelectedTab, setMobileSelectedTab] = useState<SettingsTab | null>(
     isMobile && initialTab && initialTab !== "general" ? initialTab : null,
   );
+  const [mobileAnnouncement, setMobileAnnouncement] = useState(() => {
+    const initialMobileTab =
+      isMobile && initialTab && initialTab !== "general"
+        ? TABS.find((tab) => tab.id === initialTab)
+        : null;
+    return initialMobileTab ? `${initialMobileTab.label} settings opened` : "";
+  });
 
   // Sync if the caller changes initialTab after mount (e.g. re-opening at a different tab)
   const [prevInitialTab, setPrevInitialTab] = useState(initialTab);
@@ -209,22 +218,48 @@ export function Settings({ activeTab: initialTab, onClose, returnFocusTarget }: 
     setPrevInitialTab(initialTab);
     if (initialTab) {
       setActiveTab(initialTab);
-      if (isMobile && initialTab !== "general") {
-        setMobileSelectedTab(initialTab);
+      if (isMobile) {
+        const mobileTab = initialTab === "general" ? null : initialTab;
+        setMobileSelectedTab(mobileTab);
+        setMobileAnnouncement(
+          mobileTab
+            ? `${TABS.find((tab) => tab.id === mobileTab)?.label ?? "Settings"} settings opened`
+            : "Settings categories opened",
+        );
       }
     }
   }
 
   const handleTabChange = (tab: SettingsTab) => {
     setActiveTab(tab);
-    if (isMobile) {
-      setMobileSelectedTab(tab);
-    }
+  };
+
+  const handleMobileTabChange = (tab: TabMeta) => {
+    mobileOriginTabRef.current = tab.id;
+    setActiveTab(tab.id);
+    setMobileAnnouncement(`${tab.label} settings opened`);
+    setMobileSelectedTab(tab.id);
   };
 
   const handleMobileBack = () => {
+    setMobileAnnouncement("Settings categories opened");
     setMobileSelectedTab(null);
   };
+
+  useEffect(() => {
+    if (!isMobile) return;
+    if (mobileSelectedTab !== null) {
+      mobileBackButtonRef.current?.focus({ preventScroll: true });
+      return;
+    }
+
+    const originTab = mobileOriginTabRef.current;
+    if (!originTab) return;
+    dialogRef.current
+      ?.querySelector<HTMLButtonElement>(`[data-settings-mobile-tab="${originTab}"]`)
+      ?.focus({ preventScroll: true });
+    mobileOriginTabRef.current = null;
+  }, [isMobile, mobileSelectedTab]);
 
   useEffect(() => {
     markPerf("junban:settings-visible");
@@ -320,11 +355,17 @@ export function Settings({ activeTab: initialTab, onClose, returnFocusTarget }: 
             : "flex h-[85vh] max-h-[800px] w-[90vw] max-w-[960px] flex-row overflow-hidden rounded-xl border border-border bg-surface shadow-xl"
         }
       >
+        {isMobile && (
+          <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+            {mobileAnnouncement}
+          </div>
+        )}
         {isMobile ? (
           mobileSelectedTab !== null ? (
             <>
               <div className="flex flex-shrink-0 items-center gap-3 border-b border-border px-4 py-3">
                 <button
+                  ref={mobileBackButtonRef}
                   type="button"
                   data-autofocus
                   onClick={handleMobileBack}
@@ -369,7 +410,8 @@ export function Settings({ activeTab: initialTab, onClose, returnFocusTarget }: 
                         <button
                           type="button"
                           key={tab.id}
-                          onClick={() => handleTabChange(tab.id)}
+                          data-settings-mobile-tab={tab.id}
+                          onClick={() => handleMobileTabChange(tab)}
                           aria-labelledby={`settings-mobile-tab-${tab.id}`}
                           aria-describedby={
                             tab.subtitle ? `settings-mobile-tab-${tab.id}-description` : undefined

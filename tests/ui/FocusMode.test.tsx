@@ -102,10 +102,22 @@ describe("FocusMode", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Complete" })).toHaveFocus());
   });
 
-  it("shows priority badge when task has priority", () => {
-    const tasks = [makeTask({ priority: 1 })];
+  it("uses semantic contrast for the priority badge and primary completion action", () => {
+    const tasks = [makeTask({ priority: 2 })];
     render(<FocusMode tasks={tasks} onComplete={vi.fn()} onClose={vi.fn()} />);
-    expect(screen.getByText("P1")).toBeDefined();
+
+    const badge = screen.getByTestId("focus-priority");
+    expect(badge).toHaveTextContent("P2");
+    expect(badge).toHaveClass(
+      "border-accent-action",
+      "bg-surface-tertiary",
+      "text-on-surface-secondary",
+    );
+    expect(badge.querySelector('[aria-hidden="true"]')).toHaveClass("bg-priority-2");
+    expect(screen.getByRole("button", { name: "Complete" })).toHaveClass(
+      "bg-accent-action",
+      "text-on-accent-action",
+    );
   });
 
   it("shows tags", () => {

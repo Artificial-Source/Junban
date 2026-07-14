@@ -6,8 +6,10 @@ import {
   activateBuiltinPlugin,
   createProjectViaApi,
   createTaskViaApi,
+  localDateKey,
   navigateTo,
   openTaskDetail,
+  setAppSettingViaApi,
   setupPage,
   updateTaskViaApi,
 } from "./helpers.js";
@@ -372,6 +374,187 @@ test.describe("critical workflow accessibility", () => {
     );
   });
 
+  test("TaskInput previews, Focus Mode, and actionable toasts pass axe and the theme matrix", async ({
+    page,
+  }, testInfo) => {
+    const tagResponse = await page.request.post("/api/tags", {
+      data: { name: "focus-contrast", color: "#ffff00" },
+    });
+    expect(tagResponse.ok()).toBe(true);
+    const focusTask = await createTaskViaApi(page, "Focus contrast task", {
+      priority: 2,
+      tags: ["focus-contrast"],
+      dueDate: localDateKey(),
+    });
+    await updateTaskViaApi(page, focusTask.id, {
+      description: "A visible focus-mode description",
+    });
+    await page.reload();
+
+    const taskInput = page.getByPlaceholder(/Add a task/i);
+    await taskInput.fill(
+      "Preview every state tomorrow at 3pm daily p2 #accessibility +work ~1h30m",
+    );
+    const previewTokens = page.locator('[data-testid^="task-input-preview-"]');
+    await expect(previewTokens).toHaveCount(6);
+    expect(
+      await previewTokens
+        .locator("svg")
+        .evaluateAll((icons) => icons.every((icon) => icon.getAttribute("aria-hidden") === "true")),
+    ).toBe(true);
+    await expectNoUnexpectedAxeViolations(page, testInfo, {
+      name: "task-input-all-preview-states",
+      include: "#main-content form",
+      knownFindings: [],
+    });
+
+    const completeTask = page.getByRole("button", {
+      name: /Complete task: Focus contrast task/,
+    });
+    await completeTask.click();
+    await expect(completeTask).not.toBeVisible();
+    await page.locator("#main-content").focus();
+    await page.keyboard.press("Control+z");
+
+    const toast = page.getByRole("alert").filter({ hasText: /^Undone:/ });
+    await expect(toast).toBeVisible();
+    await expect(toast).toHaveCSS("opacity", "1");
+    await expect(toast.getByRole("button", { name: "Redo" })).toBeVisible();
+    await expectNoUnexpectedAxeViolations(page, testInfo, {
+      name: "actionable-toast",
+      include: "[data-toast-id]",
+      knownFindings: [],
+    });
+
+    await page.evaluate(() => {
+      window.location.hash = "#/inbox?focus=1";
+    });
+    const focusMode = page.getByRole("dialog", { name: "Focus mode" });
+    await expect(focusMode).toBeVisible();
+    await expect(focusMode.getByTestId("focus-priority")).toHaveText("P2");
+    await expect(focusMode.getByRole("button", { name: "Complete" })).toBeVisible();
+    await expect(focusMode.locator("[data-recovery-notice-host]")).toContainText("Undone:");
+    await expect(page.getByRole("alert").filter({ hasText: /^Undone:/ })).toHaveCount(1);
+    await expectNoUnexpectedAxeViolations(page, testInfo, {
+      name: "focus-mode-with-actionable-toast",
+      include: '[role="dialog"][aria-label="Focus mode"]',
+      knownFindings: [],
+    });
+
+    const matrix = await page.evaluate(
+      ({ accents }) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 1;
+        canvas.height = 1;
+        const context = canvas.getContext("2d", { willReadFrequently: true });
+        if (!context) throw new Error("Canvas 2D context unavailable");
+
+        const probe = document.createElement("span");
+        probe.style.position = "fixed";
+        probe.style.pointerEvents = "none";
+        document.body.appendChild(probe);
+
+        const resolveColor = (resolved: string): [number, number, number] => {
+          context.clearRect(0, 0, 1, 1);
+          context.fillStyle = resolved;
+          context.fillRect(0, 0, 1, 1);
+          const [red, green, blue] = context.getImageData(0, 0, 1, 1).data;
+          return [red, green, blue];
+        };
+        const colorForToken = (token: string): [number, number, number] => {
+          probe.style.color = `var(${token})`;
+          return resolveColor(getComputedStyle(probe).color);
+        };
+        const colorsFor = (element: HTMLElement) => {
+          const styles = getComputedStyle(element);
+          return {
+            foreground: resolveColor(styles.color),
+            background: resolveColor(styles.backgroundColor),
+            boundary: resolveColor(styles.borderTopColor),
+          };
+        };
+
+        const previews = Array.from(
+          document.querySelectorAll<HTMLElement>('[data-testid^="task-input-preview-"]'),
+        );
+        const priority = document.querySelector<HTMLElement>('[data-testid="focus-priority"]');
+        const complete = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
+          (button) => button.textContent?.trim() === "Complete",
+        );
+        const toastElement = document.querySelector<HTMLElement>("[data-toast-id]");
+        const toastAction = toastElement?.querySelector<HTMLElement>("[data-toast-action]");
+        if (previews.length !== 6 || !priority || !complete || !toastElement || !toastAction) {
+          throw new Error("Affected contrast probes were not rendered");
+        }
+        // Measure each settled theme endpoint rather than a transition frame left
+        // over from the previous matrix row.
+        complete.style.transition = "none";
+        toastAction.style.transition = "none";
+
+        const rows = [];
+        const root = document.documentElement;
+        for (const theme of ["light", "dark", "nord"]) {
+          root.classList.remove("dark", "nord");
+          if (theme === "dark") root.classList.add("dark");
+          if (theme === "nord") root.classList.add("dark", "nord");
+
+          for (const accent of accents) {
+            root.style.setProperty("--color-accent", accent);
+            rows.push({
+              theme,
+              accent,
+              previews: previews.map(colorsFor),
+              priority: colorsFor(priority),
+              complete: colorsFor(complete),
+              action: colorForToken("--color-accent-action"),
+              surface: colorForToken("--color-surface"),
+              toastBackground: colorsFor(toastElement).background,
+              toastAction: colorsFor(toastAction),
+            });
+          }
+        }
+
+        probe.remove();
+        return rows;
+      },
+      { accents: SELECTABLE_ACCENTS },
+    );
+
+    expect(matrix).toHaveLength(3 * SELECTABLE_ACCENTS.length);
+    for (const row of matrix) {
+      for (const token of [...row.previews, row.priority]) {
+        expect(
+          contrastRatio(token.foreground, token.background),
+          `${row.theme}/${row.accent}: preview text contrast`,
+        ).toBeGreaterThanOrEqual(4.5);
+        expect(
+          contrastRatio(token.boundary, token.background),
+          `${row.theme}/${row.accent}: preview boundary contrast`,
+        ).toBeGreaterThanOrEqual(3);
+      }
+      expect(
+        row.complete.background,
+        `${row.theme}/${row.accent}: Focus complete uses semantic action token`,
+      ).toEqual(row.action);
+      expect(
+        contrastRatio(row.complete.foreground, row.complete.background),
+        `${row.theme}/${row.accent}: Focus complete text contrast`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(row.complete.background, row.surface),
+        `${row.theme}/${row.accent}: Focus complete boundary contrast`,
+      ).toBeGreaterThanOrEqual(3);
+      expect(
+        contrastRatio(row.toastAction.foreground, row.toastBackground),
+        `${row.theme}/${row.accent}: toast action text contrast`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(row.toastAction.boundary, row.toastBackground),
+        `${row.theme}/${row.accent}: toast action boundary contrast`,
+      ).toBeGreaterThanOrEqual(3);
+    }
+  });
+
   test("runtime theme and selectable accent matrix meets contrast thresholds", async ({ page }) => {
     const tagResponse = await page.request.post("/api/tags", {
       data: { name: "contrast-matrix-tag", color: "#ffff00" },
@@ -578,6 +761,39 @@ test.describe("critical workflow accessibility", () => {
     expect(durationInMs(appMotion.transitionDuration)).toBeLessThanOrEqual(0.01);
   });
 
+  test("Task Jar immediately reveals its choice for OS and app reduced motion", async ({
+    page,
+  }) => {
+    await setAppSettingViaApi(page, "eat_the_frog_enabled", "true");
+    await createTaskViaApi(page, "Reduced motion jar one", { dueDate: localDateKey() });
+    await createTaskViaApi(page, "Reduced motion jar two", { dueDate: localDateKey() });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.reload();
+    await navigateTo(page, "Today");
+
+    const openJar = page.getByRole("button", { name: "Pick a random task" });
+    await openJar.click();
+    let jar = page.getByRole("dialog", { name: "Task Jar" });
+    await expect(jar.getByRole("button", { name: "Start This Task" })).toBeEnabled();
+    await expect(jar.getByTestId("task-jar-selection")).not.toHaveClass(/animate-pulse/);
+    await expect(jar.getByText(/Reduced motion jar (one|two)/, { exact: true })).toBeVisible();
+    await jar.getByRole("button", { name: "Close" }).click();
+
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          document.documentElement.classList.add("reduce-motion");
+          requestAnimationFrame(() => resolve());
+        }),
+    );
+    await openJar.click();
+    jar = page.getByRole("dialog", { name: "Task Jar" });
+    await expect(jar.getByRole("button", { name: "Start This Task" })).toBeEnabled();
+    await expect(jar.getByTestId("task-jar-selection")).not.toHaveClass(/animate-pulse/);
+    await expect(jar.getByText(/Reduced motion jar (one|two)/, { exact: true })).toBeVisible();
+  });
+
   test("Settings exposes one modal contract and every desktop tab passes axe", async ({
     page,
   }, testInfo) => {
@@ -677,14 +893,25 @@ test.describe("critical workflow accessibility", () => {
       knownFindings: [],
     });
 
-    await dialog.getByRole("button", { name: "Essentials", exact: true }).click();
-    const essentialsDialog = page.getByRole("dialog", { name: "Essentials" });
+    const essentialsOrigin = dialog.getByRole("button", { name: "Essentials", exact: true });
+    await essentialsOrigin.click();
+    let essentialsDialog = page.getByRole("dialog", { name: "Essentials" });
+    const settingsBack = essentialsDialog.getByRole("button", { name: "Back to settings" });
+    await expect(settingsBack).toBeFocused();
+    await expect(essentialsDialog.getByRole("status")).toHaveText("Essentials settings opened");
     await expect(essentialsDialog.getByText("Date & Time")).toBeVisible();
     await expectNoUnexpectedAxeViolations(page, testInfo, {
       name: "settings-mobile-essentials-320x240",
       include: '[data-testid="settings-surface"]',
       knownFindings: [],
     });
+
+    await settingsBack.click();
+    const restoredOrigin = dialog.getByRole("button", { name: "Essentials", exact: true });
+    await expect(restoredOrigin).toBeFocused();
+    await restoredOrigin.click();
+    essentialsDialog = page.getByRole("dialog", { name: "Essentials" });
+    await expect(essentialsDialog.getByRole("button", { name: "Back to settings" })).toBeFocused();
 
     await page.keyboard.press("Escape");
     await expect(essentialsDialog).not.toBeVisible();

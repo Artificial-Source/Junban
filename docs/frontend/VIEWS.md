@@ -175,7 +175,7 @@ Purpose:
 
 - full-page task detail editing and navigation
 
-Task mutation callbacks remain `Promise<TaskMutationOutcome<…>>` from `App` through `AppLayout` and `ViewRenderer`. Editor workflow is owned by `task.id`: same-task priority/metadata refreshes do not reset dirty title, description, subtask, metadata, or relation drafts and do not clear local failures. Each committed title/description field synchronizes only while its editor is clean and not pending. Every route-owned title, description, subtask, metadata, delete, and relation save contributes to one synchronous navigation guard. While unresolved, Back, breadcrumbs, internal/subtask links, programmatic navigation, and browser history movement retain the page and focus an accessible save-in-progress alert; reload and tab/window close also receive the browser's native `beforeunload` prompt. The unload listener exists only while a mutation is pending. Rejected edits retain draft and focus; explicit Retry/Cancel resolves dirty title or description recovery without a permanent navigation trap. A rejected route-task delete does not navigate; navigation happens only after `isTaskMutationApplied`, including the known-applied persistence-pending state.
+Task mutation callbacks remain `Promise<TaskMutationOutcome<…>>` from `App` through `AppLayout` and `ViewRenderer`. Editor workflow is owned by `task.id`: same-task priority/metadata refreshes do not reset dirty title, description, subtask, metadata, or relation drafts and do not clear local failures. Each committed title/description field synchronizes only while its editor is clean and not pending. Every route-owned title, description, subtask, metadata, delete, and relation save contributes to one synchronous navigation guard. While unresolved, Back, breadcrumbs, internal/subtask links, programmatic navigation, and browser history movement retain the page and focus an accessible save-in-progress alert; reload and tab/window close also receive the browser's native `beforeunload` prompt. The unload listener exists only while a mutation is pending. When the final save settles and removes the alert, focus returns to the connected control active before the alert, or to the stable Back control as fallback, never to `body`. Rejected edits retain draft and focus; explicit Retry/Cancel resolves dirty title or description recovery without a permanent navigation trap. A rejected route-task delete does not navigate; navigation happens only after `isTaskMutationApplied`, including the known-applied persistence-pending state.
 
 ### Dopamine Menu
 
@@ -265,10 +265,10 @@ It is responsible for:
 
 - one responsive, named `aria-modal` dialog shared by the desktop and mobile layouts (the stable `settings-surface` test hook scopes automated accessibility evidence)
 - initial focus, Tab/Shift+Tab containment, Escape and desktop-backdrop dismissal, body scroll locking, background `inert`/`aria-hidden` isolation, and exact launcher-focus restoration
-- mobile drill-down layout; closing Settings after launch from the mobile drawer reopens that drawer before restoring the exact Settings trigger
+- mobile drill-down layout; entering a category announces its settings context and focuses Back, Back restores the corresponding originating category row, and closing Settings after launch from the mobile drawer reopens that drawer before restoring the exact Settings trigger
 - tab switching with `aria-current` on the active desktop tab
 - lazy tab loading
-- shared recovery notices that remain live and visible while their one DOM host follows the topmost nested modal focus scope
+- shared recovery notices and actionable toasts that remain live and visible while their one DOM host follows the exact topmost nested modal focus scope
 
 `src/ui/views/settings/components.tsx` supplies the common control contract. Rows associate visible labels and descriptions with native controls; toggles are required-name native checkboxes; segmented and color choices are native radio groups; selects are labeled; and dependent controls use the actual `disabled` state. Tab-specific controls follow the same native-label/state rules, including sliders and extension/plugin settings.
 
@@ -287,7 +287,7 @@ Current tab areas include:
 - data
 - about
 
-When changing settings UX, update this doc and `docs/frontend/CONTEXT.md` if the provider wiring or feature-scoped mounting model changes. The current automated dialog, keyboard, mobile reflow, all-tab axe gate, and remaining non-Settings A11Y-001 exceptions are documented in [`../guides/ACCESSIBILITY.md`](../guides/ACCESSIBILITY.md).
+When changing settings UX, update this doc and `docs/frontend/CONTEXT.md` if the provider wiring or feature-scoped mounting model changes. The current automated dialog, keyboard, mobile reflow, and all-tab axe gate are documented in [`../guides/ACCESSIBILITY.md`](../guides/ACCESSIBILITY.md); the gate has no active A11Y-001 exceptions.
 
 ## Mutation Outcome Ownership
 

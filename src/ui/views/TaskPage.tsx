@@ -87,23 +87,51 @@ export function TaskPage({
   const workflowGenerationRef = useRef(0);
   const [navigationFeedback, setNavigationFeedback] = useState<string | null>(null);
   const navigationFeedbackRef = useRef<HTMLParagraphElement>(null);
+  const navigationFeedbackVisibleRef = useRef(false);
+  const navigationReturnFocusRef = useRef<HTMLElement | null>(null);
+  const backButtonRef = useRef<HTMLButtonElement>(null);
 
-  const trackMutation = useCallback(async <T,>(action: () => Promise<T>): Promise<T> => {
-    const generation = workflowGenerationRef.current;
-    ownedMutationCountRef.current += 1;
-    setOwnedMutationPending(true);
-    try {
-      return await action();
-    } finally {
-      if (workflowGenerationRef.current === generation) {
-        ownedMutationCountRef.current = Math.max(0, ownedMutationCountRef.current - 1);
-        if (ownedMutationCountRef.current === 0) {
-          setOwnedMutationPending(false);
-          if (!relationMutationPendingRef.current) setNavigationFeedback(null);
+  const clearNavigationFeedback = useCallback(() => {
+    const activeElement = document.activeElement;
+    const focusNeedsRestore =
+      navigationFeedbackVisibleRef.current &&
+      (activeElement === document.body ||
+        (activeElement instanceof Node && navigationFeedbackRef.current?.contains(activeElement)));
+    navigationFeedbackVisibleRef.current = false;
+    setNavigationFeedback(null);
+
+    if (!focusNeedsRestore) {
+      navigationReturnFocusRef.current = null;
+      return;
+    }
+
+    requestAnimationFrame(() => {
+      const priorTarget = navigationReturnFocusRef.current;
+      const target = priorTarget?.isConnected ? priorTarget : backButtonRef.current;
+      target?.focus({ preventScroll: true });
+      navigationReturnFocusRef.current = null;
+    });
+  }, []);
+
+  const trackMutation = useCallback(
+    async <T,>(action: () => Promise<T>): Promise<T> => {
+      const generation = workflowGenerationRef.current;
+      ownedMutationCountRef.current += 1;
+      setOwnedMutationPending(true);
+      try {
+        return await action();
+      } finally {
+        if (workflowGenerationRef.current === generation) {
+          ownedMutationCountRef.current = Math.max(0, ownedMutationCountRef.current - 1);
+          if (ownedMutationCountRef.current === 0) {
+            setOwnedMutationPending(false);
+            if (!relationMutationPendingRef.current) clearNavigationFeedback();
+          }
         }
       }
-    }
-  }, []);
+    },
+    [clearNavigationFeedback],
+  );
 
   const trackedUpdate = useCallback(
     (id: string, input: UpdateTaskInput) => trackMutation(() => onUpdate(id, input)),
@@ -168,6 +196,8 @@ export function TaskPage({
       setEditErrorKind(null);
       setOwnedMutationPending(false);
       setRelationMutationPending(false);
+      navigationFeedbackVisibleRef.current = false;
+      navigationReturnFocusRef.current = null;
       setNavigationFeedback(null);
       setRelBlocks([]);
       setRelBlockedBy([]);
@@ -224,14 +254,25 @@ export function TaskPage({
     void loadRelations(task.id);
   }, [loadRelations, task.id]);
 
-  const handleRelationPendingChange = useCallback((pending: boolean) => {
-    relationMutationPendingRef.current = pending;
-    setRelationMutationPending(pending);
-    if (!pending && ownedMutationCountRef.current === 0) setNavigationFeedback(null);
-  }, []);
+  const handleRelationPendingChange = useCallback(
+    (pending: boolean) => {
+      relationMutationPendingRef.current = pending;
+      setRelationMutationPending(pending);
+      if (!pending && ownedMutationCountRef.current === 0) clearNavigationFeedback();
+    },
+    [clearNavigationFeedback],
+  );
 
   const navigationIsBlocked = useCallback(() => {
     if (ownedMutationCountRef.current === 0 && !relationMutationPendingRef.current) return false;
+    if (!navigationFeedbackVisibleRef.current) {
+      const activeElement = document.activeElement;
+      navigationReturnFocusRef.current =
+        activeElement instanceof HTMLElement && activeElement !== document.body
+          ? activeElement
+          : backButtonRef.current;
+      navigationFeedbackVisibleRef.current = true;
+    }
     setNavigationFeedback("Save in progress. Wait for it to finish before leaving this task.");
     requestAnimationFrame(() => navigationFeedbackRef.current?.focus({ preventScroll: true }));
     return true;
@@ -416,6 +457,7 @@ export function TaskPage({
       {/* Top bar: back button + breadcrumb */}
       <div className="mb-4 flex items-center gap-2 border-b border-border pb-4">
         <button
+          ref={backButtonRef}
           type="button"
           onClick={() => guardNavigation(onNavigateBack)}
           className="rounded-md p-1.5 text-on-surface-muted transition-colors hover:bg-surface-tertiary hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"

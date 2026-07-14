@@ -938,6 +938,7 @@ test.describe("critical workflow accessibility", () => {
     const openFilter = main.getByRole("button", {
       name: 'Open filter "Keyboard filter" (p1)',
     });
+    const editFilter = main.getByRole("button", { name: 'Edit filter "Keyboard filter"' });
     const deleteFilter = main.getByRole("button", {
       name: 'Delete filter "Delete with keyboard"',
     });
@@ -947,6 +948,15 @@ test.describe("critical workflow accessibility", () => {
     expect(
       await openFilter.evaluate((navigation) => navigation.querySelector("button") === null),
     ).toBe(true);
+
+    await editFilter.focus();
+    await expect(editFilter).toBeFocused();
+    await expect(editFilter).toHaveCSS("opacity", "1");
+    await editFilter.press("Enter");
+    await expect(main.getByRole("textbox", { name: "Filter name" })).toHaveValue("Keyboard filter");
+    await expect(main.getByRole("textbox", { name: "Filter query" })).toHaveValue("p1");
+    await main.getByRole("textbox", { name: "Filter name" }).press("Escape");
+    await expect(editFilter).toBeFocused();
 
     await deleteFilter.focus();
     await expect(deleteFilter).toBeFocused();

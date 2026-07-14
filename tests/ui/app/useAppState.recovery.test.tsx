@@ -82,6 +82,7 @@ import { useAppState } from "../../../src/ui/app/useAppState.js";
 import {
   adoptSavedFiltersSnapshot,
   coordinateSavedFiltersMutation,
+  getSavedFiltersCoordinatorState,
   resetSavedFiltersCoordinatorForTests,
 } from "../../../src/ui/saved-filters.js";
 
@@ -260,6 +261,13 @@ describe("useAppState auxiliary read recovery", () => {
     expect(screen.getByTestId("filters-status")).toHaveTextContent("ready");
     expect(screen.getByTestId("filters")).toHaveTextContent("Known filter,Older write");
     expect(screen.getByTestId("filters")).not.toHaveTextContent("Newer write");
+    expect(getSavedFiltersCoordinatorState().retainedFailures).toEqual([
+      expect.objectContaining({
+        mutation: expect.objectContaining({ kind: "add" }),
+        draft: expect.objectContaining({ name: "Newer write", query: "p3" }),
+        error: "newest failed",
+      }),
+    ]);
   });
 
   it("retains last-known saved filters when a later read fails", async () => {

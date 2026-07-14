@@ -9,6 +9,7 @@ vi.mock("lucide-react", () => ({
   ChevronDown: (props: any) => <svg data-testid="chevron-down" {...props} />,
   ChevronRight: (props: any) => <svg data-testid="chevron-right" {...props} />,
   Plus: (props: any) => <svg data-testid="plus-icon" {...props} />,
+  Pencil: (props: any) => <svg data-testid="pencil-icon" {...props} />,
   X: (props: any) => <svg data-testid="x-icon" {...props} />,
   Filter: (props: any) => <svg data-testid="filter-icon" {...props} />,
 }));
@@ -28,6 +29,7 @@ vi.mock("../../../src/ui/api/index.js", () => ({
 import { PostCommitDurabilityError } from "../../../src/core/errors.js";
 import { ApiError } from "../../../src/ui/api/helpers.js";
 import {
+  coordinateSavedFiltersMutation,
   getSavedFiltersCoordinatorState,
   resetSavedFiltersCoordinatorForTests,
   SAVED_FILTERS_CHANGED_EVENT,
@@ -244,8 +246,8 @@ describe("FiltersLabels", () => {
     });
     fireEvent.click(screen.getByText("Add"));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("draft list is retained");
-    expect(screen.getByText("Draft filter")).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Your draft is retained");
+    expect(screen.getByRole("alert")).toHaveTextContent("Draft filter");
     const retry = screen.getByRole("button", { name: "Retry saving filters" });
     await waitFor(() => expect(retry).toHaveFocus());
     fireEvent.click(retry);
@@ -526,6 +528,208 @@ describe("FiltersLabels", () => {
       ),
     ).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Retry deleting/ })).not.toBeInTheDocument();
+  });
+
+  it("retains, sanitizes, and retries an add failure that settles after unmount", async () => {
+    const user = userEvent.setup();
+    const save = deferred<void>();
+    mockSetAppSetting.mockImplementationOnce(() => save.promise);
+
+    const { rerender } = render(
+      <>
+        <SavedFiltersSidebarProbe initial={[]} />
+        <FiltersLabels key="first" tasks={[]} onNavigateToFilter={onNavigateToFilter} />
+      </>,
+    );
+    await user.click(await screen.findByRole("button", { name: "Add filter" }));
+    await user.type(screen.getByRole("textbox", { name: "Filter name" }), "Unmounted draft");
+    await user.type(screen.getByRole("textbox", { name: "Filter query" }), "p1");
+    await user.click(screen.getByRole("button", { name: "Add" }));
+
+    rerender(
+      <>
+        <SavedFiltersSidebarProbe initial={[]} />
+        <FiltersLabels key="second" tasks={[]} onNavigateToFilter={onNavigateToFilter} />
+      </>,
+    );
+    await act(async () =>
+      save.reject(
+        new Error(
+          `save https://user:secret@example.com/private?token=secret#fragment ${"x".repeat(300)}`,
+        ),
+      ),
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Unmounted draft");
+    expect(alert).not.toHaveTextContent("secret");
+    const retained = getSavedFiltersCoordinatorState().retainedFailures[0];
+    expect(retained.error.length).toBeLessThanOrEqual(240);
+    expect(retained).toMatchObject({
+      mutation: { kind: "add", filter: { name: "Unmounted draft", query: "p1" } },
+      draft: { name: "Unmounted draft", query: "p1" },
+      status: "retryable",
+    });
+
+    const sidebar = screen.getByRole("complementary", { name: "Saved filter sidebar" });
+    expect(within(sidebar).queryByText("Unmounted draft")).not.toBeInTheDocument();
+    const retry = screen.getByRole("button", { name: "Retry saving filters" });
+    await waitFor(() => expect(retry).toHaveFocus());
+    await user.click(retry);
+
+    const destination = await screen.findByRole("button", {
+      name: 'Open filter "Unmounted draft" (p1)',
+    });
+    await waitFor(() => expect(destination).toHaveFocus());
+    expect(screen.getByRole("status")).toHaveTextContent('Added filter "Unmounted draft".');
+    expect(within(sidebar).getByText("Unmounted draft")).toBeInTheDocument();
+    expect(getSavedFiltersCoordinatorState().retainedFailures).toEqual([]);
+    expect(mockSetAppSetting).toHaveBeenCalledTimes(2);
+  });
+
+  it("rehydrates and edits an update failure that settles after unmount", async () => {
+    const user = userEvent.setup();
+    const initialFilters = [{ id: "edit-me", name: "Original", query: "p1" }];
+    const save = deferred<void>();
+    mockGetAppSetting.mockResolvedValue(JSON.stringify(initialFilters));
+    mockSetAppSetting.mockImplementationOnce(() => save.promise);
+
+    const { rerender } = render(
+      <>
+        <SavedFiltersSidebarProbe initial={initialFilters} />
+        <FiltersLabels key="first" tasks={[]} onNavigateToFilter={onNavigateToFilter} />
+      </>,
+    );
+    await user.click(await screen.findByRole("button", { name: 'Edit filter "Original"' }));
+    const name = screen.getByRole("textbox", { name: "Filter name" });
+    await user.clear(name);
+    await user.type(name, "Deferred update");
+    const query = screen.getByRole("textbox", { name: "Filter query" });
+    await user.clear(query);
+    await user.type(query, "p2");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    rerender(
+      <>
+        <SavedFiltersSidebarProbe initial={initialFilters} />
+        <FiltersLabels key="second" tasks={[]} onNavigateToFilter={onNavigateToFilter} />
+      </>,
+    );
+    await act(async () => save.reject(new Error("update unavailable after leaving")));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Deferred update");
+    expect(
+      within(screen.getByRole("complementary", { name: "Saved filter sidebar" })).getByText(
+        "Original",
+      ),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Edit retained draft" }));
+    const restoredName = screen.getByRole("textbox", { name: "Filter name" });
+    expect(restoredName).toHaveValue("Deferred update");
+    expect(screen.getByRole("textbox", { name: "Filter query" })).toHaveValue("p2");
+    expect(restoredName).toHaveFocus();
+
+    await user.clear(restoredName);
+    await user.type(restoredName, "Edited after failure");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    const destination = await screen.findByRole("button", {
+      name: 'Open filter "Edited after failure" (p2)',
+    });
+    await waitFor(() => expect(destination).toHaveFocus());
+    expect(screen.getByRole("status")).toHaveTextContent('Updated filter "Edited after failure".');
+    expect(
+      within(screen.getByRole("complementary", { name: "Saved filter sidebar" })).getByText(
+        "Edited after failure",
+      ),
+    ).toBeInTheDocument();
+    expect(getSavedFiltersCoordinatorState().retainedFailures).toEqual([]);
+  });
+
+  it("retains and cancels a delete failure that settles after unmount", async () => {
+    const user = userEvent.setup();
+    const initialFilters = [{ id: "keep", name: "Keep after leaving", query: "p1" }];
+    const save = deferred<void>();
+    mockGetAppSetting.mockResolvedValue(JSON.stringify(initialFilters));
+    mockSetAppSetting.mockImplementationOnce(() => save.promise);
+
+    const { rerender } = render(
+      <>
+        <SavedFiltersSidebarProbe initial={initialFilters} />
+        <FiltersLabels key="first" tasks={[]} onNavigateToFilter={onNavigateToFilter} />
+      </>,
+    );
+    await user.click(
+      await screen.findByRole("button", { name: 'Delete filter "Keep after leaving"' }),
+    );
+    rerender(
+      <>
+        <SavedFiltersSidebarProbe initial={initialFilters} />
+        <FiltersLabels key="second" tasks={[]} onNavigateToFilter={onNavigateToFilter} />
+      </>,
+    );
+    await act(async () => save.reject(new Error("delete unavailable after leaving")));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      'Filter "Keep after leaving" was not deleted',
+    );
+    expect(
+      screen.getByRole("button", { name: 'Open filter "Keep after leaving" (p1)' }),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("complementary", { name: "Saved filter sidebar" })).getByText(
+        "Keep after leaving",
+      ),
+    ).toBeInTheDocument();
+    const retry = screen.getByRole("button", {
+      name: 'Retry deleting filter "Keep after leaving"',
+    });
+    await waitFor(() => expect(retry).toHaveFocus());
+
+    await user.click(screen.getByRole("button", { name: "Cancel change" }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: 'Delete filter "Keep after leaving"' }),
+      ).toHaveFocus(),
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Discarded unsaved delete change");
+    expect(getSavedFiltersCoordinatorState().retainedFailures).toEqual([]);
+    expect(mockSetAppSetting).toHaveBeenCalledTimes(1);
+  });
+
+  it("announces an external conflicting mutation and repairs focused recovery", async () => {
+    const user = userEvent.setup();
+    const initialFilters = [{ id: "shared", name: "Shared filter", query: "p1" }];
+    mockGetAppSetting.mockResolvedValue(JSON.stringify(initialFilters));
+    mockSetAppSetting.mockRejectedValueOnce(new Error("update unavailable"));
+    render(<FiltersLabels tasks={[]} onNavigateToFilter={onNavigateToFilter} />);
+
+    await user.click(await screen.findByRole("button", { name: 'Edit filter "Shared filter"' }));
+    const query = screen.getByRole("textbox", { name: "Filter query" });
+    await user.clear(query);
+    await user.type(query, "p2");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const retry = await screen.findByRole("button", { name: "Retry saving filters" });
+    await waitFor(() => expect(retry).toHaveFocus());
+
+    await act(async () => {
+      await coordinateSavedFiltersMutation(
+        { kind: "update", filterId: "shared", changes: { query: "p3" } },
+        async () => undefined,
+      );
+    });
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("newer change updated the same filter fields");
+    expect(screen.queryByRole("button", { name: "Retry saving filters" })).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Edit retained draft" })).toHaveFocus(),
+    );
+    expect(
+      screen.getByRole("button", { name: 'Open filter "Shared filter" (p3)' }),
+    ).toBeInTheDocument();
   });
 
   it("serializes an unmounted delete before a remounted semantic add without resurrecting data", async () => {

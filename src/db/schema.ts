@@ -72,6 +72,7 @@ export const operationReceipts = sqliteTable(
     }).notNull(),
     resultJson: text("result_json"),
     resultBytes: integer("result_bytes").notNull().default(0),
+    reservedResultBytes: integer("reserved_result_bytes").notNull().default(0),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
@@ -82,8 +83,12 @@ export const operationReceipts = sqliteTable(
     check("operation_receipts_issued_at", sql`${table.issuedAt} >= 0`),
     check("operation_receipts_result_bytes", sql`${table.resultBytes} >= 0`),
     check(
+      "operation_receipts_reserved_result_bytes",
+      sql`${table.reservedResultBytes} >= 0 AND ${table.reservedResultBytes} <= ${32 * 1024 * 1024}`,
+    ),
+    check(
       "operation_receipts_result_state",
-      sql`(${table.state} IN ('committed', 'persistence-pending') AND ${table.resultJson} IS NOT NULL) OR (${table.state} IN ('pending', 'retryable') AND ${table.resultJson} IS NULL AND ${table.resultBytes} = 0)`,
+      sql`(${table.state} IN ('committed', 'persistence-pending') AND ${table.resultJson} IS NOT NULL AND ${table.reservedResultBytes} = 0) OR (${table.state} IN ('pending', 'retryable') AND ${table.resultJson} IS NULL AND ${table.resultBytes} = 0 AND ${table.reservedResultBytes} = ${32 * 1024 * 1024})`,
     ),
   ],
 );

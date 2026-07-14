@@ -129,10 +129,10 @@ describe("receipt-owned task actions", () => {
     const child = task("child", { parentId: root.id });
     const delta = completionDelta([root, child]);
     const service = api();
-    service.completeManyTasks.mockResolvedValue([
-      completionReceipt(root, delta),
-      completionReceipt(child, delta),
-    ]);
+    service.completeManyTasks.mockResolvedValue({
+      results: [completed(root), completed(child)],
+      completionDelta: delta,
+    });
     const action = createBulkCompleteAction(service, [root, child]);
 
     await action.execute();
@@ -169,7 +169,10 @@ describe("receipt-owned task actions", () => {
     const first = task("first");
     const second = task("second");
     const service = api();
-    service.deleteManyTasks.mockResolvedValue({ tasks: [first, second], relations: [] });
+    service.deleteManyTasks.mockResolvedValue({
+      results: [first, second],
+      deleteDelta: { relations: [] },
+    });
     service.restoreTask
       .mockResolvedValueOnce(undefined)
       .mockRejectedValueOnce(new Error("lost response"))
@@ -274,10 +277,10 @@ describe("receipt-owned task actions", () => {
       ],
     };
     const service = api();
-    service.updateManyTasks.mockResolvedValue([
-      { ...firstAfter, updateDelta: delta },
-      { ...secondAfter, updateDelta: delta },
-    ]);
+    service.updateManyTasks.mockResolvedValue({
+      results: [firstAfter, secondAfter],
+      updateDelta: delta,
+    });
     const action = createBulkUpdateAction(service, [first, second], { projectId: "p1" });
 
     await action.execute();

@@ -21,6 +21,7 @@ import type {
 import { reminderOccurrenceId } from "./interface.js";
 import { parseOperationIdentity } from "../utils/ids.js";
 import {
+  OPERATION_RECEIPT_MAX_RESULT_BYTES,
   OPERATION_RECEIPT_MAX_ROWS,
   OPERATION_RECEIPT_MAX_TOTAL_BYTES,
   operationReceiptStorageBytes,
@@ -475,15 +476,21 @@ export function assertMigrationIntegrity(snapshot: StorageMigrationSnapshot): vo
         `Migration source has invalid operation receipt identity: ${receipt.identity}`,
       );
     }
-    if (receipt.issuedAt <= snapshot.operationReceiptAuthority.prunedThroughIssuedAt) {
-      throw new Error(`Migration source has pruned operation receipt: ${receipt.identity}`);
-    }
     if (!/^[a-f\d]{64}$/.test(receipt.fingerprint)) {
       throw new Error(
         `Migration source has invalid operation receipt fingerprint: ${receipt.identity}`,
       );
     }
     const hasExactResult = receipt.state === "committed" || receipt.state === "persistence-pending";
+    const expectedReservation = hasExactResult ? 0 : OPERATION_RECEIPT_MAX_RESULT_BYTES;
+    if (
+      !Number.isSafeInteger(receipt.reservedResultBytes) ||
+      receipt.reservedResultBytes !== expectedReservation
+    ) {
+      throw new Error(
+        `Migration source has invalid operation receipt reservation: ${receipt.identity}`,
+      );
+    }
     if (hasExactResult !== (receipt.resultJson !== null)) {
       throw new Error(`Migration source has inconsistent operation receipt: ${receipt.identity}`);
     }

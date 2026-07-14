@@ -198,6 +198,8 @@ export class ApiError extends Error {
   readonly code?: string;
   readonly committed?: boolean;
   readonly retryable?: boolean;
+  readonly hasCommittedValue: boolean;
+  readonly committedValue?: unknown;
 
   constructor(
     message: string,
@@ -207,6 +209,7 @@ export class ApiError extends Error {
     code?: string,
     committed?: boolean,
     retryable?: boolean,
+    ...committedValue: [] | [unknown]
   ) {
     super(message);
     this.name = "ApiError";
@@ -216,6 +219,15 @@ export class ApiError extends Error {
     this.code = code;
     this.committed = committed;
     this.retryable = retryable;
+    this.hasCommittedValue = committedValue.length === 1;
+    if (this.hasCommittedValue) {
+      Object.defineProperty(this, "committedValue", {
+        value: committedValue[0],
+        writable: false,
+        configurable: false,
+        enumerable: false,
+      });
+    }
   }
 }
 
@@ -273,6 +285,7 @@ async function createApiError(res: Response): Promise<ApiError> {
   let code: string | undefined;
   let committed: boolean | undefined;
   let retryable: boolean | undefined;
+  let committedValue: [] | [unknown] = [];
   try {
     const body = (await res.json()) as {
       error?: unknown;
@@ -280,7 +293,15 @@ async function createApiError(res: Response): Promise<ApiError> {
       code?: unknown;
       committed?: unknown;
       retryable?: unknown;
+      hasCommittedValue?: unknown;
+      committedValue?: unknown;
     };
+    if (
+      body.hasCommittedValue === true ||
+      Object.prototype.hasOwnProperty.call(body, "committedValue")
+    ) {
+      committedValue = [body.committedValue];
+    }
     if (typeof body.error === "string" && body.error) message = body.error;
     details = body.details;
     if (typeof body.code === "string" && body.code) code = body.code;
@@ -297,6 +318,7 @@ async function createApiError(res: Response): Promise<ApiError> {
     code,
     committed,
     retryable,
+    ...committedValue,
   );
 }
 

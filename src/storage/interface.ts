@@ -212,11 +212,16 @@ export interface OperationReceiptRow {
   state: OperationReceiptState;
   resultJson: string | null;
   resultBytes: number;
+  /** Worst-case exact-result bytes held while a claim may still dispatch. */
+  reservedResultBytes: number;
   createdAt: string;
   updatedAt: string;
 }
 
-/** Unknown structured identities at or before this time were pruned and fail closed. */
+/**
+ * Unknown structured identities at or before this time were pruned and fail closed.
+ * Exact retained sparse exceptions are looked up before this chronological cutoff.
+ */
 export interface OperationReceiptAuthorityRow {
   scope: "task-mutations";
   prunedThroughIssuedAt: number;

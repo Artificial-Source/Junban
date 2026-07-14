@@ -186,6 +186,106 @@ export function createDirectMutationGateway(
       request: ApplicationMutationRequest<T>,
     ): Promise<ApplicationMutationOutcome<T>> {
       const key = mutationKey(request);
+      const pending = inFlight.get(key);
+      if (pending) {
+        if (pending.fingerprint !== request.fingerprint) return payloadConflict(request);
+        return pending.execution as Promise<ApplicationMutationOutcome<T>>;
+      }
+
+      if (request.durableAuthority) {
+        const execution = Promise.resolve().then(
+          async (): Promise<ApplicationMutationOutcome<T>> => {
+            let record = records.get(key);
+            let reserved = false;
+            if (!record) {
+              if (!reserveRecordSlot()) {
+                const flushRevision = currentRevision;
+                try {
+                  await flush();
+                  acknowledgeThrough(flushRevision);
+                } catch {
+                  // The durable mutation remains unstarted while recovery is attempted.
+                }
+                if (!reserveRecordSlot()) {
+                  return {
+                    state: "pre-commit-failure",
+                    identity: request.identity,
+                    error: new ApplicationOperationError(
+                      "IDEMPOTENCY_CAPACITY_EXCEEDED",
+                      "The direct idempotency gateway is at capacity; retry this same request shortly",
+                    ),
+                    retryable: true,
+                  };
+                }
+              }
+              reserved = true;
+            }
+
+            let value: T;
+            try {
+              // Durable receipt lookup always precedes use of the process-local
+              // active flush record, including after touch or runtime recovery.
+              value = await request.execute();
+            } catch (error) {
+              if (reserved) reservedRecordSlots -= 1;
+              if (
+                error !== null &&
+                typeof error === "object" &&
+                "committed" in error &&
+                (error as { committed?: unknown }).committed === true &&
+                "hasCommittedValue" in error &&
+                (error as { hasCommittedValue?: unknown }).hasCommittedValue === true &&
+                "committedValue" in error
+              ) {
+                const exact = error as {
+                  committedValue: unknown;
+                  retryDurability?: () => Promise<void>;
+                };
+                return {
+                  state: "committed-persistence-pending",
+                  identity: request.identity,
+                  value: exact.committedValue as T,
+                  persistenceError: error,
+                  retryPersistence: exact.retryDurability,
+                };
+              }
+              return { state: "pre-commit-failure", identity: request.identity, error };
+            }
+
+            if (!record) {
+              reservedRecordSlots -= 1;
+              record = {
+                fingerprint: request.fingerprint,
+                value,
+                revision: ++currentRevision,
+                persisted: false,
+                replayRequired: false,
+                identityRetained: request.identityRetained !== false,
+              };
+              records.set(key, record);
+            } else {
+              // The durable receipt supplied the canonical exact value.
+              record.value = value;
+            }
+
+            const outcome = await resolvePersistence(request, record);
+            if (outcome.state === "committed") records.delete(key);
+            return outcome;
+          },
+        );
+        const active = {
+          fingerprint: request.fingerprint,
+          execution: execution as Promise<ApplicationMutationOutcome<unknown>>,
+        };
+        inFlight.set(key, active);
+        try {
+          return await execution;
+        } finally {
+          if (inFlight.get(key) === active) inFlight.delete(key);
+          trim();
+        }
+      }
+
       const retained = records.get(key);
       if (retained && retained.fingerprint !== request.fingerprint) {
         return payloadConflict(request);
@@ -194,11 +294,6 @@ export function createDirectMutationGateway(
       if (retiredRecord) {
         if (retiredRecord.fingerprint !== request.fingerprint) return payloadConflict(request);
         return expiredOutcome(request);
-      }
-      const pending = inFlight.get(key);
-      if (pending) {
-        if (pending.fingerprint !== request.fingerprint) return payloadConflict(request);
-        return pending.execution as Promise<ApplicationMutationOutcome<T>>;
       }
 
       // Defer execution by one microtask so the in-flight entry is installed
@@ -242,17 +337,18 @@ export function createDirectMutationGateway(
         } catch (error) {
           reservedRecordSlots -= 1;
           if (
-            error instanceof PostCommitDurabilityError ||
-            (error !== null &&
-              typeof error === "object" &&
-              "committed" in error &&
-              (error as { committed?: unknown }).committed === true &&
-              "committedValue" in error)
+            error !== null &&
+            typeof error === "object" &&
+            "committed" in error &&
+            (error as { committed?: unknown }).committed === true &&
+            "hasCommittedValue" in error &&
+            (error as { hasCommittedValue?: unknown }).hasCommittedValue === true &&
+            "committedValue" in error
           ) {
             return {
               state: "committed-persistence-pending",
               identity: request.identity,
-              value: (error as { committedValue?: unknown }).committedValue as T,
+              value: (error as { committedValue: unknown }).committedValue as T,
               persistenceError: error,
               retryPersistence:
                 "retryDurability" in error &&

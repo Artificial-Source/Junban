@@ -9,7 +9,11 @@ import {
   type DomainErrorCode,
 } from "../core/errors.js";
 import { generateOperationIdentity, parseOperationIdentity } from "../utils/ids.js";
-import { executeWithDurableReceipt } from "./durable-receipts.js";
+import {
+  assertDurableReceiptResultByteEstimate,
+  assertDurableReceiptResultFits,
+  executeWithDurableReceipt,
+} from "./durable-receipts.js";
 import {
   AddTaskRelationInput,
   BulkTaskIdsInput,
@@ -118,6 +122,7 @@ function isPostCommitDurabilityError(error: unknown): error is Error & {
   code: "POST_COMMIT_DURABILITY_FAILED";
   committed: true;
   retryable: true;
+  hasCommittedValue?: boolean;
   committedValue?: unknown;
   retryDurability?: () => Promise<void>;
 } {
@@ -129,6 +134,21 @@ function isPostCommitDurabilityError(error: unknown): error is Error & {
     error.committed === true &&
     "retryable" in error &&
     error.retryable === true
+  );
+}
+
+function hasPostCommitValue(error: unknown): error is Error & {
+  code: "POST_COMMIT_DURABILITY_FAILED";
+  committed: true;
+  retryable: true;
+  hasCommittedValue: true;
+  committedValue: unknown;
+  retryDurability?: () => Promise<void>;
+} {
+  return (
+    isPostCommitDurabilityError(error) &&
+    error.hasCommittedValue === true &&
+    "committedValue" in error
   );
 }
 
@@ -294,6 +314,16 @@ export function createApplicationMutationReplayGateway(
   type RetiredRecord = { fingerprint: string };
   const completed = new Map<string, ReplayRecord>();
   const retired = new Map<string, RetiredRecord>();
+  // Durable task receipts own completed replay and expiry. This map exists only
+  // while the current process can still retry an active persistence boundary.
+  const durablePersistenceRetries = new Map<string, ReplayRecord>();
+  const retainDurablePersistenceRetry = (key: string, record: ReplayRecord): void => {
+    durablePersistenceRetries.delete(key);
+    durablePersistenceRetries.set(key, record);
+    while (durablePersistenceRetries.size > cacheLimit) {
+      durablePersistenceRetries.delete(durablePersistenceRetries.keys().next().value!);
+    }
+  };
   const inFlight = new Map<
     string,
     { fingerprint: string; outcome: Promise<ApplicationMutationOutcome<unknown>> }
@@ -347,7 +377,7 @@ export function createApplicationMutationReplayGateway(
         try {
           return { state: "committed", identity: request.identity, value: await request.execute() };
         } catch (error) {
-          if (isPostCommitDurabilityError(error)) {
+          if (hasPostCommitValue(error)) {
             return {
               state: "committed-persistence-pending",
               identity: request.identity,
@@ -366,6 +396,71 @@ export function createApplicationMutationReplayGateway(
         if (pending.fingerprint !== request.fingerprint) return conflict(request);
         return pending.outcome as Promise<ApplicationMutationOutcome<T>>;
       }
+
+      if (request.durableAuthority) {
+        if (inFlight.size >= cacheLimit) return capacity(request);
+        const durableOutcome = Promise.resolve().then(
+          async (): Promise<ApplicationMutationOutcome<T>> => {
+            try {
+              // Always consult durable authority before using any process-local
+              // retry closure. A touched/pruned receipt therefore cannot be
+              // hidden by an older in-memory replay record.
+              const value = await request.execute();
+              durablePersistenceRetries.delete(key);
+              return { state: "committed", identity: request.identity, value };
+            } catch (error) {
+              if (!hasPostCommitValue(error)) {
+                if (durablePersistenceRetries.get(key)?.fingerprint === request.fingerprint) {
+                  durablePersistenceRetries.delete(key);
+                }
+                return { state: "pre-commit-failure", identity: request.identity, error };
+              }
+
+              let pendingError = error;
+              const retained = durablePersistenceRetries.get(key);
+              if (retained?.fingerprint === request.fingerprint && retained.retryPersistence) {
+                retainDurablePersistenceRetry(key, retained);
+                try {
+                  await retained.retryPersistence();
+                  const value = await request.execute();
+                  durablePersistenceRetries.delete(key);
+                  return { state: "committed", identity: request.identity, value };
+                } catch (retryError) {
+                  if (hasPostCommitValue(retryError)) pendingError = retryError;
+                }
+              }
+
+              if (pendingError.retryDurability) {
+                retainDurablePersistenceRetry(key, {
+                  fingerprint: request.fingerprint,
+                  value: pendingError.committedValue,
+                  state: "persistence-pending",
+                  persistenceError: pendingError,
+                  retryPersistence: pendingError.retryDurability,
+                });
+              }
+              return {
+                state: "committed-persistence-pending",
+                identity: request.identity,
+                value: pendingError.committedValue as T,
+                persistenceError: pendingError,
+                retryPersistence: pendingError.retryDurability,
+              };
+            }
+          },
+        );
+        const active = {
+          fingerprint: request.fingerprint,
+          outcome: durableOutcome as Promise<ApplicationMutationOutcome<unknown>>,
+        };
+        inFlight.set(key, active);
+        try {
+          return await durableOutcome;
+        } finally {
+          if (inFlight.get(key) === active) inFlight.delete(key);
+        }
+      }
+
       const prior = completed.get(key);
       if (prior) {
         if (prior.fingerprint !== request.fingerprint) return conflict(request);
@@ -429,7 +524,7 @@ export function createApplicationMutationReplayGateway(
           retireOldest();
           return { state: "committed", identity: request.identity, value };
         } catch (error) {
-          if (isPostCommitDurabilityError(error)) {
+          if (hasPostCommitValue(error)) {
             completed.set(key, {
               fingerprint: request.fingerprint,
               value: error.committedValue,
@@ -629,6 +724,8 @@ export interface ApplicationMutationRequest<T> {
   execute: () => Promise<T>;
   /** False only when no caller can repeat this generated identity. */
   identityRetained?: boolean;
+  /** Completed replay/expiry is owned by a durable receipt store, not this process. */
+  durableAuthority?: boolean;
 }
 
 export type ApplicationMutationOutcome<T> =
@@ -668,6 +765,23 @@ export interface ApplicationOperationOptions {
   surfaceCommittedPersistencePending?: boolean;
 }
 
+export interface BulkTaskCompletionReceipt {
+  results: Task[];
+  completionDelta: TaskCompletionDelta;
+}
+
+export interface BulkTaskUpdateReceipt {
+  results: Task[];
+  updateDelta: TaskUpdateDelta;
+}
+
+export interface BulkTaskDeleteReceipt {
+  results: Task[];
+  deleteDelta: {
+    relations: TaskDeleteReceipt["relations"];
+  };
+}
+
 export interface ApplicationOperations {
   tasks: {
     list(input?: unknown): Promise<Task[]>;
@@ -690,11 +804,17 @@ export interface ApplicationOperations {
     bulkComplete(
       input: unknown,
       mutation?: ApplicationMutationOptions,
-    ): Promise<TaskCompletionReceipt[]>;
+    ): Promise<BulkTaskCompletionReceipt>;
     undoCompletion(input: unknown, mutation?: ApplicationMutationOptions): Promise<Task[]>;
     undoUpdate(input: unknown, mutation?: ApplicationMutationOptions): Promise<Task[]>;
-    bulkDelete(input: unknown, mutation?: ApplicationMutationOptions): Promise<TaskDeleteReceipt>;
-    bulkUpdate(input: unknown, mutation?: ApplicationMutationOptions): Promise<TaskUpdateReceipt[]>;
+    bulkDelete(
+      input: unknown,
+      mutation?: ApplicationMutationOptions,
+    ): Promise<BulkTaskDeleteReceipt>;
+    bulkUpdate(
+      input: unknown,
+      mutation?: ApplicationMutationOptions,
+    ): Promise<BulkTaskUpdateReceipt>;
     reorder(input: unknown, mutation?: ApplicationMutationOptions): Promise<void>;
     import(
       input: unknown,
@@ -781,6 +901,221 @@ export interface ApplicationOperations {
   };
 }
 
+const TASK_RECEIPT_ESTIMATE_OVERHEAD_BYTES = 1024 * 1024;
+
+function serializedBytes(value: unknown): number {
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(value);
+  } catch (error) {
+    throw new ApplicationOperationError(
+      "VALIDATION_ERROR",
+      `Mutation input is not serializable: ${error instanceof Error ? error.message : String(error)}`,
+      undefined,
+      { committed: false, retryable: false },
+    );
+  }
+  return new TextEncoder().encode(serialized).byteLength;
+}
+
+function taskWithoutCompletionDelta(receipt: TaskCompletionReceipt): Task {
+  const { completionDelta: _completionDelta, ...task } = receipt;
+  return task;
+}
+
+function taskWithoutUpdateDelta(receipt: TaskUpdateReceipt): Task {
+  const { updateDelta: _updateDelta, ...task } = receipt;
+  return task;
+}
+
+function taskMutationTargetIds(payload: unknown): string[] {
+  if (payload === null || typeof payload !== "object") return [];
+  if ("id" in payload && typeof (payload as { id?: unknown }).id === "string") {
+    return [(payload as { id: string }).id];
+  }
+  if ("ids" in payload && Array.isArray((payload as { ids?: unknown }).ids)) {
+    return (payload as { ids: unknown[] }).ids.filter(
+      (value): value is string => typeof value === "string",
+    );
+  }
+  return [];
+}
+
+function cascadeTasks(tasks: Task[], rootIds: readonly string[]): Task[] {
+  const children = new Map<string, Task[]>();
+  const byId = new Map(tasks.map((task) => [task.id, task]));
+  for (const task of tasks) {
+    if (!task.parentId) continue;
+    const siblings = children.get(task.parentId) ?? [];
+    siblings.push(task);
+    children.set(task.parentId, siblings);
+  }
+  const selected: Task[] = [];
+  const visited = new Set<string>();
+  const visit = (id: string): void => {
+    if (visited.has(id)) return;
+    visited.add(id);
+    const task = byId.get(id);
+    if (task) selected.push(task);
+    for (const child of children.get(id) ?? []) visit(child.id);
+  };
+  for (const id of rootIds) visit(id);
+  return selected;
+}
+
+/**
+ * Conservatively bound every retained task result before domain dispatch.
+ * Delete/complete include the targeted descendant closure and affected
+ * relations so cascade growth is not discovered only after commit. The
+ * exhaustive switch makes a newly added task mutation fail closed until it
+ * supplies a receipt-size preflight policy.
+ */
+async function preflightTaskMutationReceipt(
+  services: ApplicationOperationServices,
+  operationName: string,
+  payload: unknown,
+): Promise<void> {
+  const inputBytes = serializedBytes(payload);
+  const listTasks = async (): Promise<Task[]> => services.taskService.list();
+
+  switch (operationName) {
+    case "tasks.create":
+    case "tasks.restore":
+      assertDurableReceiptResultByteEstimate(TASK_RECEIPT_ESTIMATE_OVERHEAD_BYTES + inputBytes * 4);
+      return;
+    case "tasks.import":
+      // The current import result is compact. Reserving input-size headroom for
+      // bounded validation/rollback diagnostics keeps future result growth safe.
+      assertDurableReceiptResultByteEstimate(TASK_RECEIPT_ESTIMATE_OVERHEAD_BYTES + inputBytes);
+      return;
+    case "tasks.reorder":
+    case "tasks.addRelation":
+    case "tasks.removeRelation":
+      assertDurableReceiptResultFits(undefined);
+      return;
+    case "tasks.update": {
+      const targetId =
+        payload !== null && typeof payload === "object" && "id" in payload
+          ? String((payload as { id?: unknown }).id)
+          : "";
+      const current = (await listTasks()).filter((task) => task.id === targetId);
+      const changes =
+        payload !== null && typeof payload === "object" && "input" in payload
+          ? (payload as { input?: unknown }).input
+          : undefined;
+      assertDurableReceiptResultByteEstimate(
+        TASK_RECEIPT_ESTIMATE_OVERHEAD_BYTES +
+          serializedBytes(current) * 3 +
+          serializedBytes(changes) * Math.max(2, current.length * 2),
+      );
+      return;
+    }
+    case "tasks.bulkUpdate": {
+      const ids =
+        payload !== null && typeof payload === "object" && "ids" in payload
+          ? new Set(
+              Array.isArray((payload as { ids?: unknown }).ids)
+                ? ((payload as { ids: unknown[] }).ids.map(String) as string[])
+                : [],
+            )
+          : new Set<string>();
+      const current = (await listTasks()).filter((task) => ids.has(task.id));
+      const changes =
+        payload !== null && typeof payload === "object" && "changes" in payload
+          ? (payload as { changes?: unknown }).changes
+          : undefined;
+      assertDurableReceiptResultByteEstimate(
+        TASK_RECEIPT_ESTIMATE_OVERHEAD_BYTES +
+          serializedBytes(current) * 3 +
+          serializedBytes(changes) * Math.max(2, current.length * 2),
+      );
+      return;
+    }
+    case "tasks.complete":
+    case "tasks.bulkComplete": {
+      const allTasks = await listTasks();
+      const targetIds = taskMutationTargetIds(payload);
+      const affectedTasks = cascadeTasks(allTasks, targetIds);
+      const byId = new Map(allTasks.map((task) => [task.id, task]));
+      const results = targetIds.flatMap((id) => {
+        const task = byId.get(id);
+        return task ? [task] : [];
+      });
+      const states = affectedTasks.map((task) => ({
+        id: task.id,
+        before: {
+          status: task.status,
+          completedAt: task.completedAt,
+          updatedAt: task.updatedAt,
+        },
+        after: {
+          status: "completed" as const,
+          completedAt: task.updatedAt,
+          updatedAt: task.updatedAt,
+        },
+      }));
+      const occurrences = affectedTasks.map((task) => ({ id: task.id, sourceId: task.id }));
+      assertDurableReceiptResultFits({
+        results,
+        completionDelta: { changedTasks: states, createdOccurrences: occurrences },
+      });
+      return;
+    }
+    case "tasks.delete":
+    case "tasks.bulkDelete": {
+      const tasks = cascadeTasks(await listTasks(), taskMutationTargetIds(payload));
+      const affectedIds = new Set(tasks.map((task) => task.id));
+      const relations = (await services.taskService.listAllRelations()).filter(
+        (relation) => affectedIds.has(relation.taskId) || affectedIds.has(relation.relatedTaskId),
+      );
+      assertDurableReceiptResultFits({ results: tasks, deleteDelta: { relations } });
+      return;
+    }
+    case "tasks.undoCompletion": {
+      const changedIds =
+        payload !== null &&
+        typeof payload === "object" &&
+        "delta" in payload &&
+        payload.delta !== null &&
+        typeof payload.delta === "object" &&
+        "changedTasks" in payload.delta &&
+        Array.isArray(payload.delta.changedTasks)
+          ? payload.delta.changedTasks.flatMap((change) =>
+              change !== null &&
+              typeof change === "object" &&
+              "id" in change &&
+              typeof change.id === "string"
+                ? [change.id]
+                : [],
+            )
+          : [];
+      const ids = new Set(changedIds);
+      assertDurableReceiptResultFits((await listTasks()).filter((task) => ids.has(task.id)));
+      return;
+    }
+    case "tasks.undoUpdate":
+      assertDurableReceiptResultByteEstimate(TASK_RECEIPT_ESTIMATE_OVERHEAD_BYTES + inputBytes * 2);
+      return;
+    case "tasks.uncomplete":
+    case "tasks.indent":
+    case "tasks.outdent": {
+      const ids = new Set(taskMutationTargetIds(payload));
+      const current = (await listTasks()).filter((task) => ids.has(task.id));
+      assertDurableReceiptResultByteEstimate(
+        TASK_RECEIPT_ESTIMATE_OVERHEAD_BYTES + serializedBytes(current) * 2,
+      );
+      return;
+    }
+    default:
+      throw new ApplicationOperationError(
+        "INTERNAL_ERROR",
+        `Task mutation ${operationName} has no durable receipt preflight policy`,
+        undefined,
+        { committed: false, retryable: false },
+      );
+  }
+}
+
 export function createApplicationOperations(
   services: ApplicationOperationServices,
   options: ApplicationOperationOptions = {},
@@ -798,7 +1133,7 @@ export function createApplicationOperations(
       try {
         return { state: "committed", identity, value: await operation() };
       } catch (error) {
-        if (isPostCommitDurabilityError(error)) {
+        if (hasPostCommitValue(error)) {
           return {
             state: "committed-persistence-pending",
             identity,
@@ -855,11 +1190,15 @@ export function createApplicationOperations(
               retainedIdentity,
               fingerprint,
               executeOperation,
+              {
+                preflight: () => preflightTaskMutationReceipt(services, operationName, payload),
+              },
             )
           : executeOperation();
       },
       identityRetained:
         Boolean(retainedIdentity) && mutation?.identityRetainedAfterCompletion !== false,
+      durableAuthority: Boolean(retainedIdentity) && operationName.startsWith("tasks."),
     };
 
     try {
@@ -968,9 +1307,16 @@ export function createApplicationOperations(
           services.taskService.restoreTask(parseInput(RestoreTaskInput, input)),
         ),
       bulkComplete: (input, mutation) =>
-        mutate("tasks.bulkComplete", input, mutation, () => {
+        mutate("tasks.bulkComplete", input, mutation, async () => {
           const { ids } = parseInput(BulkTaskIdsInput, input, "Invalid task IDs");
-          return services.taskService.completeMany(ids);
+          const receipts = await services.taskService.completeMany(ids);
+          return {
+            results: receipts.map(taskWithoutCompletionDelta),
+            completionDelta: receipts[0]?.completionDelta ?? {
+              changedTasks: [],
+              createdOccurrences: [],
+            },
+          };
         }),
       undoCompletion: (input, mutation) =>
         mutate("tasks.undoCompletion", input, mutation, () => {
@@ -983,14 +1329,22 @@ export function createApplicationOperations(
           return services.taskService.undoUpdate(delta as TaskUpdateDelta);
         }),
       bulkDelete: (input, mutation) =>
-        mutate("tasks.bulkDelete", input, mutation, () => {
+        mutate("tasks.bulkDelete", input, mutation, async () => {
           const { ids } = parseInput(BulkTaskIdsInput, input, "Invalid task IDs");
-          return services.taskService.deleteMany(ids);
+          const receipt = await services.taskService.deleteMany(ids);
+          return {
+            results: receipt.tasks,
+            deleteDelta: { relations: receipt.relations },
+          };
         }),
       bulkUpdate: (input, mutation) =>
-        mutate("tasks.bulkUpdate", input, mutation, () => {
+        mutate("tasks.bulkUpdate", input, mutation, async () => {
           const parsed = parseInput(BulkTaskUpdateInput, input);
-          return services.taskService.updateMany(parsed.ids, parsed.changes);
+          const receipts = await services.taskService.updateMany(parsed.ids, parsed.changes);
+          return {
+            results: receipts.map(taskWithoutUpdateDelta),
+            updateDelta: receipts[0]?.updateDelta ?? { changedTasks: [] },
+          };
         }),
       reorder: (input, mutation) =>
         mutate("tasks.reorder", input, mutation, async () => {

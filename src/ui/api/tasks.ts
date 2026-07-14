@@ -10,6 +10,9 @@ import type {
 import {
   applicationMutationOptionsFromIdempotencyKey,
   type ApplicationMutationOptions,
+  type BulkTaskCompletionReceipt,
+  type BulkTaskDeleteReceipt,
+  type BulkTaskUpdateReceipt,
 } from "../../application/operations.js";
 import {
   useDirectServices,
@@ -177,14 +180,14 @@ export async function restoreTask(
 export async function completeManyTasks(
   ids: string[],
   mutation?: ApplicationMutationOptions,
-): Promise<TaskCompletionReceipt[]> {
+): Promise<BulkTaskCompletionReceipt> {
   if (useDirectServices()) {
     return executeDirectOperationMutation(
       (operations, retained) => operations.tasks.bulkComplete({ ids }, retained),
       mutation,
     );
   }
-  return handleResponse<TaskCompletionReceipt[]>(
+  return handleResponse<BulkTaskCompletionReceipt>(
     await apiFetch(`${BASE}/tasks/bulk/complete`, {
       method: "POST",
       ...taskMutationHeaderInit(mutation, true),
@@ -236,14 +239,14 @@ export async function undoTaskUpdate(
 export async function deleteManyTasks(
   ids: string[],
   mutation?: ApplicationMutationOptions,
-): Promise<TaskDeleteReceipt> {
+): Promise<BulkTaskDeleteReceipt> {
   if (useDirectServices()) {
     return executeDirectOperationMutation(
       (operations, retained) => operations.tasks.bulkDelete({ ids }, retained),
       mutation,
     );
   }
-  return handleResponse<TaskDeleteReceipt>(
+  return handleResponse<BulkTaskDeleteReceipt>(
     await apiFetch(`${BASE}/tasks/bulk/delete`, {
       method: "POST",
       ...taskMutationHeaderInit(mutation, true),
@@ -256,14 +259,14 @@ export async function updateManyTasks(
   ids: string[],
   changes: UpdateTaskInput,
   mutation?: ApplicationMutationOptions,
-): Promise<TaskUpdateReceipt[]> {
+): Promise<BulkTaskUpdateReceipt> {
   if (useDirectServices()) {
     return executeDirectOperationMutation(
       (operations, retained) => operations.tasks.bulkUpdate({ ids, changes }, retained),
       mutation,
     );
   }
-  return handleResponse<TaskUpdateReceipt[]>(
+  return handleResponse<BulkTaskUpdateReceipt>(
     await apiFetch(`${BASE}/tasks/bulk/update`, {
       method: "POST",
       ...taskMutationHeaderInit(mutation, true),

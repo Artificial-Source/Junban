@@ -1,4 +1,9 @@
-import type { ApplicationMutationOptions } from "../application/operations.js";
+import type {
+  ApplicationMutationOptions,
+  BulkTaskCompletionReceipt,
+  BulkTaskDeleteReceipt,
+  BulkTaskUpdateReceipt,
+} from "../application/operations.js";
 import { generateOperationIdentity } from "../utils/ids.js";
 import type { UndoableAction } from "./undo.js";
 import type {
@@ -31,7 +36,7 @@ interface ActionAPI {
   completeManyTasks: (
     ids: string[],
     mutation?: ApplicationMutationOptions,
-  ) => Promise<TaskCompletionReceipt[]>;
+  ) => Promise<BulkTaskCompletionReceipt>;
   undoTaskCompletion: (
     delta: TaskCompletionDelta,
     mutation?: ApplicationMutationOptions,
@@ -43,12 +48,12 @@ interface ActionAPI {
   deleteManyTasks: (
     ids: string[],
     mutation?: ApplicationMutationOptions,
-  ) => Promise<TaskDeleteReceipt>;
+  ) => Promise<BulkTaskDeleteReceipt>;
   updateManyTasks: (
     ids: string[],
     changes: UpdateTaskInput,
     mutation?: ApplicationMutationOptions,
-  ) => Promise<TaskUpdateReceipt[]>;
+  ) => Promise<BulkTaskUpdateReceipt>;
   refreshTasks: () => Promise<void>;
 }
 
@@ -79,20 +84,13 @@ class RetryableMutationStep {
   }
 }
 
-function requireCompletionDelta(
-  receipts: TaskCompletionReceipt[],
-  prior: TaskCompletionDelta | undefined,
-): TaskCompletionDelta {
-  return receipts[0]?.completionDelta ?? prior ?? { changedTasks: [], createdOccurrences: [] };
-}
-
 function createCompletionAction(
   api: ActionAPI,
   roots: Task[],
   complete: (
     ids: string[],
     mutation: ApplicationMutationOptions,
-  ) => Promise<TaskCompletionReceipt[]>,
+  ) => Promise<BulkTaskCompletionReceipt>,
   description: string,
 ): UndoableAction {
   const rootIds = roots.map((task) => task.id);
@@ -103,8 +101,8 @@ function createCompletionAction(
   return {
     description,
     async execute() {
-      const receipts = await executeStep.run((mutation) => complete(rootIds, mutation));
-      ownedDelta = requireCompletionDelta(receipts, ownedDelta);
+      const receipt = await executeStep.run((mutation) => complete(rootIds, mutation));
+      ownedDelta = receipt.completionDelta;
     },
     async undo() {
       if (!ownedDelta) throw new Error("Completion has no committed transaction receipt to undo");
@@ -118,7 +116,11 @@ export function createCompleteAction(api: ActionAPI, task: Task): UndoableAction
   return createCompletionAction(
     api,
     [task],
-    async ([id], mutation) => [await api.completeTask(id, mutation)],
+    async ([id], mutation) => {
+      const receipt = await api.completeTask(id, mutation);
+      const { completionDelta, ...task } = receipt;
+      return { results: [task], completionDelta };
+    },
     `Complete "${task.title}"`,
   );
 }
@@ -133,7 +135,7 @@ function createDeleteActionForTasks(
   executeDelete: (
     ids: string[],
     mutation: ApplicationMutationOptions,
-  ) => Promise<TaskDeleteReceipt>,
+  ) => Promise<BulkTaskDeleteReceipt>,
   description: string,
 ): UndoableAction {
   const ids = tasks.map((task) => task.id);
@@ -152,11 +154,11 @@ function createDeleteActionForTasks(
     description,
     async execute() {
       const receipt = await executeStep.run((mutation) => executeDelete(ids, mutation));
-      restoreRemaining = new Map(receipt.tasks.map((task) => [task.id, task]));
+      restoreRemaining = new Map(receipt.results.map((task) => [task.id, task]));
       relationRemaining = new Map(
-        receipt.relations.map((relation) => [relationKey(relation), relation]),
+        receipt.deleteDelta.relations.map((relation) => [relationKey(relation), relation]),
       );
-      for (const task of receipt.tasks) {
+      for (const task of receipt.results) {
         if (!restoreSteps.has(task.id)) restoreSteps.set(task.id, new RetryableMutationStep());
       }
       hasReceipt = true;
@@ -190,7 +192,10 @@ export function createDeleteAction(api: ActionAPI, task: Task): UndoableAction {
   return createDeleteActionForTasks(
     api,
     [task],
-    async ([id], mutation) => api.deleteTask(id, mutation),
+    async ([id], mutation) => {
+      const receipt = await api.deleteTask(id, mutation);
+      return { results: receipt.tasks, deleteDelta: { relations: receipt.relations } };
+    },
     `Delete "${task.title}"`,
   );
 }
@@ -249,10 +254,10 @@ export function createBulkUpdateAction(
   return {
     description: `Update ${tasks.length} tasks`,
     async execute() {
-      const receipts = await executeStep.run((mutation) =>
+      const receipt = await executeStep.run((mutation) =>
         api.updateManyTasks(ids, newFields, mutation),
       );
-      ownedDelta = receipts[0]?.updateDelta ?? ownedDelta ?? { changedTasks: [] };
+      ownedDelta = receipt.updateDelta;
     },
     async undo() {
       if (!ownedDelta) throw new Error("Bulk update has no committed transaction receipt to undo");

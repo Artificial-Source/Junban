@@ -142,13 +142,16 @@ export class PostCommitDurabilityError extends Error {
   readonly code = POST_COMMIT_DURABILITY_ERROR_CODE;
   readonly committed = true;
   readonly retryable = true;
+  readonly retryDurability?: () => Promise<void>;
+  readonly hasCommittedValue: boolean;
+  readonly committedValue?: unknown;
 
   constructor(
     cause: unknown,
     /** Retries only the retained durability boundary, never the storage mutation. */
-    readonly retryDurability?: () => Promise<void>,
-    /** Exact committed application value/delta retained for direct callers. */
-    readonly committedValue?: unknown,
+    retryDurability?: () => Promise<void>,
+    /** Pass a third argument (including explicit undefined for void) only when exact. */
+    ...committedValue: [] | [unknown]
   ) {
     const detail = cause instanceof Error ? cause.message : String(cause);
     super(
@@ -156,14 +159,18 @@ export class PostCommitDurabilityError extends Error {
     );
     this.name = "PostCommitDurabilityError";
     this.cause = cause;
+    this.retryDurability = retryDurability;
+    this.hasCommittedValue = committedValue.length === 1;
     // Committed results may contain task content. Keep them available to the
     // caller without allowing generic diagnostic serialization to expose them.
-    Object.defineProperty(this, "committedValue", {
-      value: committedValue,
-      writable: false,
-      configurable: false,
-      enumerable: false,
-    });
+    if (this.hasCommittedValue) {
+      Object.defineProperty(this, "committedValue", {
+        value: committedValue[0],
+        writable: false,
+        configurable: false,
+        enumerable: false,
+      });
+    }
   }
 }
 

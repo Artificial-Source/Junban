@@ -37,6 +37,12 @@ function withoutMutationValue<T>(outcome: TaskMutationOutcome<T>): TaskMutationO
   return outcome.state === "failed" ? outcome : { ...outcome, value: undefined };
 }
 
+function withBulkResults<T extends { results: Task[] }>(
+  outcome: TaskMutationOutcome<T>,
+): TaskMutationOutcome<Task[]> {
+  return outcome.state === "failed" ? outcome : { ...outcome, value: outcome.value.results };
+}
+
 async function performBulkOutcomeAction<T>(
   operation: TaskMutationOperation,
   undoManager: { perform(action: UndoableAction): Promise<void> },
@@ -152,7 +158,7 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
           ...actionApi,
           completeManyTasks: async (taskIds: string[], mutation?: ApplicationMutationOptions) => {
             const result = await completeManyTasks(taskIds, mutation);
-            next.outcome = result;
+            next.outcome = withBulkResults(result);
             return requireTaskMutationApplied(result).value;
           },
         };
@@ -165,7 +171,7 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
         retainedActionsRef.current.delete(fingerprint);
       }
     } else {
-      outcome = await completeManyTasks(ids);
+      outcome = withBulkResults(await completeManyTasks(ids));
     }
 
     if (isTaskMutationApplied(outcome)) {
@@ -234,7 +240,7 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
             mutation?: ApplicationMutationOptions,
           ) => {
             const result = await updateManyTasks(taskIds, changes, mutation);
-            next.outcome = result;
+            next.outcome = withBulkResults(result);
             return requireTaskMutationApplied(result).value;
           },
         };
@@ -247,7 +253,7 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
         retainedActionsRef.current.delete(fingerprint);
       }
     } else {
-      outcome = await updateManyTasks(ids, { projectId });
+      outcome = withBulkResults(await updateManyTasks(ids, { projectId }));
     }
 
     if (isTaskMutationApplied(outcome)) clearSelection();

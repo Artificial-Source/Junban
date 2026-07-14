@@ -1,0 +1,134 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { executeWithDurableReceipt } from "../src/application/durable-receipts.js";
+import { MarkdownBackend } from "../src/storage/markdown-backend.js";
+import { OPERATION_RECEIPT_MAX_RESULT_BYTES } from "../src/storage/operation-receipt-retention.js";
+import { generateOperationIdentity } from "../src/utils/ids.js";
+
+const roots: string[] = [];
+const fingerprint = "a".repeat(64);
+
+function createBackend(root: string): MarkdownBackend {
+  const backend = new MarkdownBackend(root);
+  backend.initialize();
+  return backend;
+}
+
+afterEach(() => {
+  for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
+});
+
+describe("persisted durable receipt authority", () => {
+  it("replays completed receipts after backend recreation without process-local authority", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "junban-durable-replay-"));
+    roots.push(root);
+    const identity = generateOperationIdentity();
+    const first = createBackend(root);
+    await expect(
+      executeWithDurableReceipt(first, "tasks.update", identity, fingerprint, async () => ({
+        id: "task-1",
+        title: "Committed",
+      })),
+    ).resolves.toEqual({ id: "task-1", title: "Committed" });
+
+    const recreated = createBackend(root);
+    const domain = vi.fn();
+    await expect(
+      executeWithDurableReceipt(recreated, "tasks.update", identity, fingerprint, domain),
+    ).resolves.toEqual({ id: "task-1", title: "Committed" });
+    expect(domain).not.toHaveBeenCalled();
+  }, 15_000);
+
+  it("replays an active sparse claim that finalizes behind the persisted cutoff", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "junban-durable-sparse-finalize-"));
+    roots.push(root);
+    const identity = "junban-1.1.123456789012345678901";
+    const current = new Date("2026-07-13T12:00:00.000Z");
+    const first = createBackend(root);
+    let finish!: (value: { id: string }) => void;
+    const domain = vi.fn(() => new Promise<{ id: string }>((resolve) => (finish = resolve)));
+    const execution = executeWithDurableReceipt(
+      first,
+      "tasks.update",
+      identity,
+      fingerprint,
+      domain,
+      { now: () => current },
+    );
+    await vi.waitFor(() => expect(domain).toHaveBeenCalledOnce());
+    first.setOperationReceiptAuthority({
+      scope: "task-mutations",
+      prunedThroughIssuedAt: 2,
+      updatedAt: current.toISOString(),
+    });
+    finish({ id: "committed-behind-cutoff" });
+    await expect(execution).resolves.toEqual({ id: "committed-behind-cutoff" });
+
+    const recreated = createBackend(root);
+    const replay = vi.fn();
+    await expect(
+      executeWithDurableReceipt(recreated, "tasks.update", identity, fingerprint, replay, {
+        now: () => current,
+      }),
+    ).resolves.toEqual({ id: "committed-behind-cutoff" });
+    expect(replay).not.toHaveBeenCalled();
+  }, 15_000);
+
+  it("persists a sparse live pending exception ahead of the cutoff, then expires it by age", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "junban-durable-sparse-"));
+    roots.push(root);
+    const identity = "junban-1.1.123456789012345678901";
+    const current = new Date("2026-07-13T12:00:00.000Z");
+    const first = createBackend(root);
+    first.insertOperationReceipt({
+      operation: "tasks.update",
+      identity,
+      identityVersion: 1,
+      issuedAt: 1,
+      fingerprint,
+      state: "pending",
+      resultJson: null,
+      resultBytes: 0,
+      reservedResultBytes: OPERATION_RECEIPT_MAX_RESULT_BYTES,
+      createdAt: current.toISOString(),
+      updatedAt: current.toISOString(),
+    });
+    first.setOperationReceiptAuthority({
+      scope: "task-mutations",
+      prunedThroughIssuedAt: 2,
+      updatedAt: current.toISOString(),
+    });
+
+    const recreated = createBackend(root);
+    await expect(
+      executeWithDurableReceipt(recreated, "tasks.update", identity, fingerprint, vi.fn(), {
+        now: () => current,
+      }),
+    ).rejects.toMatchObject({ code: "IDEMPOTENCY_OUTCOME_UNVERIFIABLE" });
+    await expect(
+      executeWithDurableReceipt(
+        recreated,
+        "tasks.update",
+        "junban-1.2.123456789012345678902",
+        fingerprint,
+        vi.fn(),
+        { now: () => current },
+      ),
+    ).rejects.toMatchObject({ code: "IDEMPOTENCY_OUTCOME_EXPIRED" });
+
+    recreated.updateOperationReceipt("tasks.update", identity, {
+      updatedAt: "2026-07-01T00:00:00.000Z",
+    });
+    await expect(
+      executeWithDurableReceipt(recreated, "tasks.update", identity, fingerprint, vi.fn(), {
+        now: () => current,
+      }),
+    ).rejects.toMatchObject({ code: "IDEMPOTENCY_OUTCOME_EXPIRED" });
+
+    const afterExpiry = createBackend(root);
+    expect(afterExpiry.getOperationReceipt("tasks.update", identity)).toBeUndefined();
+    expect(afterExpiry.getOperationReceiptAuthority().prunedThroughIssuedAt).toBe(2);
+  }, 15_000);
+});

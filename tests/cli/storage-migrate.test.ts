@@ -236,6 +236,7 @@ function createCompleteMarkdownVault(vault: string): MarkdownBackend {
     state: "committed",
     resultJson: receiptResult,
     resultBytes: Buffer.byteLength(receiptResult),
+    reservedResultBytes: 0,
     createdAt: now,
     updatedAt: now,
   });

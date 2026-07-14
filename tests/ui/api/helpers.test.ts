@@ -175,6 +175,28 @@ describe("response helpers", () => {
     });
   });
 
+  it("preserves an explicitly exact void committed value without an undefined JSON cast", async () => {
+    const response = new Response(
+      JSON.stringify({
+        error: "Save pending",
+        code: "POST_COMMIT_DURABILITY_FAILED",
+        committed: true,
+        retryable: true,
+        hasCommittedValue: true,
+      }),
+      { status: 503 },
+    );
+
+    try {
+      await handleVoidResponse(response);
+      throw new Error("Expected handleVoidResponse to throw");
+    } catch (error) {
+      expect(error).toBeInstanceOf(ApiError);
+      expect((error as ApiError).hasCommittedValue).toBe(true);
+      expect((error as ApiError).committedValue).toBeUndefined();
+    }
+  });
+
   it("throws ApiError for void responses without JSON bodies", async () => {
     const response = new Response("not-json", { status: 503 });
 

@@ -10,7 +10,20 @@ import {
   operationIdFromUrl,
   type ApplicationMutationOptions,
 } from "../application/operations.js";
-import { operationJsonBody, operationResponse } from "./operation-response.js";
+import {
+  operationJsonBody,
+  operationResponse as canonicalOperationResponse,
+} from "./operation-response.js";
+
+function taskOperationResponse<T>(
+  c: Context,
+  operation: () => Promise<T>,
+  successStatus: Parameters<typeof canonicalOperationResponse>[2] = 200,
+): Promise<Response> {
+  return canonicalOperationResponse(c, operation, successStatus, {
+    includeCommittedValue: true,
+  });
+}
 
 function mutationOptions(c: Context): ApplicationMutationOptions | undefined {
   return applicationMutationOptionsFromIdempotencyKey(c.req.header("Idempotency-Key"));
@@ -24,7 +37,7 @@ export function taskRoutes(services: AppServices): Hono {
   });
 
   app.get("/", (c) =>
-    operationResponse(c, () =>
+    taskOperationResponse(c, () =>
       operations.tasks.list({
         ...(c.req.query("search") ? { search: c.req.query("search") } : {}),
         ...(c.req.query("projectId") ? { projectId: c.req.query("projectId") } : {}),
@@ -34,54 +47,54 @@ export function taskRoutes(services: AppServices): Hono {
   );
 
   app.post("/", (c) =>
-    operationResponse(
+    taskOperationResponse(
       c,
       async () => operations.tasks.create(await operationJsonBody(c), mutationOptions(c)),
       201,
     ),
   );
-  app.get("/relations", (c) => operationResponse(c, () => operations.tasks.listRelations()));
-  app.get("/reminders/due", (c) => operationResponse(c, () => operations.tasks.dueReminders()));
-  app.get("/tree", (c) => operationResponse(c, () => operations.tasks.tree()));
+  app.get("/relations", (c) => taskOperationResponse(c, () => operations.tasks.listRelations()));
+  app.get("/reminders/due", (c) => taskOperationResponse(c, () => operations.tasks.dueReminders()));
+  app.get("/tree", (c) => taskOperationResponse(c, () => operations.tasks.tree()));
 
   app.post("/bulk/complete", (c) =>
-    operationResponse(c, async () =>
+    taskOperationResponse(c, async () =>
       operations.tasks.bulkComplete(await operationJsonBody(c), mutationOptions(c)),
     ),
   );
   app.post("/completion/undo", (c) =>
-    operationResponse(c, async () =>
+    taskOperationResponse(c, async () =>
       operations.tasks.undoCompletion(await operationJsonBody(c), mutationOptions(c)),
     ),
   );
   app.post("/update/undo", (c) =>
-    operationResponse(c, async () =>
+    taskOperationResponse(c, async () =>
       operations.tasks.undoUpdate(await operationJsonBody(c), mutationOptions(c)),
     ),
   );
   app.post("/bulk/delete", (c) =>
-    operationResponse(c, async () =>
+    taskOperationResponse(c, async () =>
       operations.tasks.bulkDelete(await operationJsonBody(c), mutationOptions(c)),
     ),
   );
   app.post("/bulk/update", (c) =>
-    operationResponse(c, async () =>
+    taskOperationResponse(c, async () =>
       operations.tasks.bulkUpdate(await operationJsonBody(c), mutationOptions(c)),
     ),
   );
   app.post("/reorder", (c) =>
-    operationResponse(c, async () => {
+    taskOperationResponse(c, async () => {
       await operations.tasks.reorder(await operationJsonBody(c), mutationOptions(c));
       return { ok: true };
     }),
   );
   app.post("/import", (c) =>
-    operationResponse(c, async () =>
+    taskOperationResponse(c, async () =>
       operations.tasks.import(await operationJsonBody(c), mutationOptions(c)),
     ),
   );
   app.post("/restore", (c) =>
-    operationResponse(
+    taskOperationResponse(
       c,
       async () => operations.tasks.restore(await operationJsonBody(c), mutationOptions(c)),
       201,
@@ -89,36 +102,36 @@ export function taskRoutes(services: AppServices): Hono {
   );
 
   app.get("/:id", (c) =>
-    operationResponse(c, () => operations.tasks.get(operationIdFromUrl(c.req.url))),
+    taskOperationResponse(c, () => operations.tasks.get(operationIdFromUrl(c.req.url))),
   );
   app.post("/:id/complete", (c) =>
-    operationResponse(c, () =>
+    taskOperationResponse(c, () =>
       operations.tasks.complete(operationIdFromUrl(c.req.url, 1), mutationOptions(c)),
     ),
   );
   app.post("/:id/uncomplete", (c) =>
-    operationResponse(c, () =>
+    taskOperationResponse(c, () =>
       operations.tasks.uncomplete(operationIdFromUrl(c.req.url, 1), mutationOptions(c)),
     ),
   );
   app.post("/:id/indent", (c) =>
-    operationResponse(c, () =>
+    taskOperationResponse(c, () =>
       operations.tasks.indent(operationIdFromUrl(c.req.url, 1), mutationOptions(c)),
     ),
   );
   app.post("/:id/outdent", (c) =>
-    operationResponse(c, () =>
+    taskOperationResponse(c, () =>
       operations.tasks.outdent(operationIdFromUrl(c.req.url, 1), mutationOptions(c)),
     ),
   );
   app.get("/:id/children", (c) =>
-    operationResponse(c, () => operations.tasks.children(operationIdFromUrl(c.req.url, 1))),
+    taskOperationResponse(c, () => operations.tasks.children(operationIdFromUrl(c.req.url, 1))),
   );
   app.get("/:id/relations", (c) =>
-    operationResponse(c, () => operations.tasks.getRelations(operationIdFromUrl(c.req.url, 1))),
+    taskOperationResponse(c, () => operations.tasks.getRelations(operationIdFromUrl(c.req.url, 1))),
   );
   app.post("/:id/relations", (c) =>
-    operationResponse(
+    taskOperationResponse(
       c,
       async () => {
         await operations.tasks.addRelation(
@@ -132,7 +145,7 @@ export function taskRoutes(services: AppServices): Hono {
     ),
   );
   app.delete("/:id/relations/:relatedId", (c) =>
-    operationResponse(
+    taskOperationResponse(
       c,
       () =>
         operations.tasks.removeRelation(
@@ -172,7 +185,7 @@ export function taskRoutes(services: AppServices): Hono {
   });
 
   app.patch("/:id", (c) =>
-    operationResponse(c, async () =>
+    taskOperationResponse(c, async () =>
       operations.tasks.update(
         operationIdFromUrl(c.req.url),
         await operationJsonBody(c),
@@ -181,7 +194,7 @@ export function taskRoutes(services: AppServices): Hono {
     ),
   );
   app.delete("/:id", (c) =>
-    operationResponse(c, () =>
+    taskOperationResponse(c, () =>
       operations.tasks.delete(operationIdFromUrl(c.req.url), mutationOptions(c)),
     ),
   );

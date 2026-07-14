@@ -1,10 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
-import { executeWithDurableReceipt } from "../src/application/durable-receipts.js";
+import {
+  assertDurableReceiptResultFits,
+  executeWithDurableReceipt,
+} from "../src/application/durable-receipts.js";
 import { PostCommitDurabilityError, ValidationError } from "../src/core/errors.js";
 import {
   OPERATION_RECEIPT_MAX_RESULT_BYTES,
   OPERATION_RECEIPT_MAX_ROWS,
+  OPERATION_RECEIPT_MAX_UNRESOLVED_AGE_MS,
 } from "../src/storage/operation-receipt-retention.js";
+import type { OperationReceiptRow } from "../src/storage/interface.js";
 import { createReceiptStorage } from "./helpers/receipt-storage.js";
 
 const fingerprint = "a".repeat(64);
@@ -17,15 +22,38 @@ function committedResult(value: unknown): string {
   return JSON.stringify({ version: 1, hasValue: value !== undefined, value });
 }
 
+function receipt(
+  issuedAt: number,
+  state: OperationReceiptRow["state"],
+  updatedAt = new Date().toISOString(),
+): OperationReceiptRow {
+  const resultJson =
+    state === "committed" || state === "persistence-pending" ? committedResult(issuedAt) : null;
+  return {
+    operation: "tasks.update",
+    identity: identity(issuedAt),
+    identityVersion: 1,
+    issuedAt,
+    fingerprint,
+    state,
+    resultJson,
+    resultBytes: resultJson ? new TextEncoder().encode(resultJson).byteLength : 0,
+    reservedResultBytes:
+      state === "pending" || state === "retryable" ? OPERATION_RECEIPT_MAX_RESULT_BYTES : 0,
+    createdAt: updatedAt,
+    updatedAt,
+  };
+}
+
 describe("durable application mutation receipts", () => {
   it("replays the exact serialized result after gateway recreation without dispatch", async () => {
     const storage = createReceiptStorage();
     const operationIdentity = identity(1);
-    const receipt = {
+    const value = {
       results: [{ id: "task-1", status: "completed" }],
-      delta: { changedTasks: [{ id: "task-1", priorStatus: "pending" }] },
+      completionDelta: { changedTasks: [{ id: "task-1" }], createdOccurrences: [] },
     };
-    const execute = vi.fn(async () => receipt);
+    const execute = vi.fn(async () => value);
 
     await expect(
       executeWithDurableReceipt(
@@ -35,7 +63,9 @@ describe("durable application mutation receipts", () => {
         fingerprint,
         execute,
       ),
-    ).resolves.toEqual(receipt);
+    ).resolves.toEqual(value);
+
+    // A new application gateway still consults the same persisted receipt.
     const replayDispatch = vi.fn(async () => ({ must: "not run" }));
     await expect(
       executeWithDurableReceipt(
@@ -45,15 +75,58 @@ describe("durable application mutation receipts", () => {
         fingerprint,
         replayDispatch,
       ),
-    ).resolves.toEqual(receipt);
-
+    ).resolves.toEqual(value);
     expect(execute).toHaveBeenCalledOnce();
     expect(replayDispatch).not.toHaveBeenCalled();
   });
 
+  it("resolves exact sparse exceptions before the persisted pruning cutoff", async () => {
+    const storage = createReceiptStorage();
+    const live = receipt(10, "pending");
+    const exact = receipt(11, "committed");
+    storage.insertOperationReceipt(live);
+    storage.insertOperationReceipt(exact);
+    storage.setOperationReceiptAuthority({
+      scope: "task-mutations",
+      prunedThroughIssuedAt: 100,
+      updatedAt: new Date().toISOString(),
+    });
+
+    const exactDispatch = vi.fn(async () => "must not execute");
+    await expect(
+      executeWithDurableReceipt(
+        storage as never,
+        "tasks.update",
+        exact.identity,
+        fingerprint,
+        exactDispatch,
+      ),
+    ).resolves.toBe(11);
+    expect(exactDispatch).not.toHaveBeenCalled();
+
+    await expect(
+      executeWithDurableReceipt(
+        storage as never,
+        "tasks.update",
+        live.identity,
+        fingerprint,
+        vi.fn(),
+      ),
+    ).rejects.toMatchObject({ code: "IDEMPOTENCY_OUTCOME_UNVERIFIABLE" });
+    await expect(
+      executeWithDurableReceipt(
+        storage as never,
+        "tasks.update",
+        identity(99),
+        fingerprint,
+        vi.fn(),
+      ),
+    ).rejects.toMatchObject({ code: "IDEMPOTENCY_OUTCOME_EXPIRED" });
+  });
+
   it("rejects changed payloads and malformed legacy identities before dispatch", async () => {
     const storage = createReceiptStorage();
-    const operationIdentity = identity(2);
+    const operationIdentity = identity(102);
     await executeWithDurableReceipt(
       storage as never,
       "tasks.create",
@@ -85,9 +158,9 @@ describe("durable application mutation receipts", () => {
     expect(legacy).not.toHaveBeenCalled();
   });
 
-  it("removes definitive pre-commit failures but retains retryable identities", async () => {
+  it("removes definitive pre-commit failures but retains reserved retryable identities", async () => {
     const storage = createReceiptStorage();
-    const validationIdentity = identity(3);
+    const validationIdentity = identity(103);
     await expect(
       executeWithDurableReceipt(
         storage as never,
@@ -101,7 +174,7 @@ describe("durable application mutation receipts", () => {
     ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
     expect(storage.getOperationReceipt("tasks.update", validationIdentity)).toBeUndefined();
 
-    const retryIdentity = identity(4);
+    const retryIdentity = identity(104);
     const retryable = Object.assign(new Error("busy"), {
       code: "IDEMPOTENCY_CAPACITY_EXCEEDED",
       committed: false as const,
@@ -118,7 +191,22 @@ describe("durable application mutation receipts", () => {
         },
       ),
     ).rejects.toBe(retryable);
-    expect(storage.getOperationReceipt("tasks.update", retryIdentity)?.state).toBe("retryable");
+    expect(storage.getOperationReceipt("tasks.update", retryIdentity)).toMatchObject({
+      state: "retryable",
+      reservedResultBytes: OPERATION_RECEIPT_MAX_RESULT_BYTES,
+    });
+    const later = vi.fn();
+    await expect(
+      executeWithDurableReceipt(
+        storage as never,
+        "tasks.update",
+        identity(106),
+        fingerprint,
+        later,
+      ),
+    ).rejects.toMatchObject({ code: "IDEMPOTENCY_CAPACITY_EXCEEDED", committed: false });
+    expect(later).not.toHaveBeenCalled();
+
     await expect(
       executeWithDurableReceipt(
         storage as never,
@@ -130,9 +218,9 @@ describe("durable application mutation receipts", () => {
     ).resolves.toBe("retried");
   });
 
-  it("keeps unknown possibly-committed work and never reports or dispatches it as pre-commit", async () => {
+  it("keeps unknown possibly-committed work and never dispatches it again while live", async () => {
     const storage = createReceiptStorage();
-    const operationIdentity = identity(5);
+    const operationIdentity = identity(105);
     await expect(
       executeWithDurableReceipt(
         storage as never,
@@ -144,7 +232,10 @@ describe("durable application mutation receipts", () => {
         },
       ),
     ).rejects.toMatchObject({ code: "IDEMPOTENCY_OUTCOME_UNVERIFIABLE" });
-    expect(storage.getOperationReceipt("tasks.delete", operationIdentity)?.state).toBe("pending");
+    expect(storage.getOperationReceipt("tasks.delete", operationIdentity)).toMatchObject({
+      state: "pending",
+      reservedResultBytes: OPERATION_RECEIPT_MAX_RESULT_BYTES,
+    });
     const replay = vi.fn(async () => "must not execute");
     await expect(
       executeWithDurableReceipt(
@@ -158,24 +249,14 @@ describe("durable application mutation receipts", () => {
     expect(replay).not.toHaveBeenCalled();
   });
 
-  it("fails admission before execution when only non-evictable authority fills capacity", async () => {
+  it("prunes committed generations past a recent sparse pending exception", async () => {
+    const now = new Date("2026-07-13T12:00:00.000Z");
     const storage = createReceiptStorage();
-    for (let issuedAt = 1; issuedAt <= OPERATION_RECEIPT_MAX_ROWS; issuedAt += 1) {
-      const unresolved = issuedAt === 1;
-      const resultJson = unresolved ? null : committedResult(issuedAt);
-      storage.insertOperationReceipt({
-        operation: "tasks.update",
-        identity: identity(issuedAt),
-        identityVersion: 1,
-        issuedAt,
-        fingerprint,
-        state: unresolved ? "pending" : "committed",
-        resultJson,
-        resultBytes: resultJson ? new TextEncoder().encode(resultJson).byteLength : 0,
-        createdAt: new Date(issuedAt).toISOString(),
-        updatedAt: new Date(issuedAt).toISOString(),
-      });
+    storage.insertOperationReceipt(receipt(1, "pending", now.toISOString()));
+    for (let issuedAt = 2; issuedAt <= OPERATION_RECEIPT_MAX_ROWS; issuedAt += 1) {
+      storage.insertOperationReceipt(receipt(issuedAt, "committed", now.toISOString()));
     }
+
     const dispatch = vi.fn(async () => "must not execute");
     await expect(
       executeWithDurableReceipt(
@@ -184,6 +265,7 @@ describe("durable application mutation receipts", () => {
         identity(OPERATION_RECEIPT_MAX_ROWS + 1),
         fingerprint,
         dispatch,
+        { now: () => now },
       ),
     ).rejects.toMatchObject({
       code: "IDEMPOTENCY_CAPACITY_EXCEEDED",
@@ -191,46 +273,159 @@ describe("durable application mutation receipts", () => {
       retryable: true,
     });
     expect(dispatch).not.toHaveBeenCalled();
-    expect(storage.listOperationReceipts()).toHaveLength(OPERATION_RECEIPT_MAX_ROWS);
-    expect(storage.getOperationReceiptAuthority().prunedThroughIssuedAt).toBe(0);
+    expect(storage.listOperationReceipts()).toEqual([
+      expect.objectContaining({ identity: identity(1), state: "pending" }),
+    ]);
+    expect(storage.getOperationReceiptAuthority().prunedThroughIssuedAt).toBe(
+      OPERATION_RECEIPT_MAX_ROWS,
+    );
   });
 
-  it("advances pruning authority and fails closed for an evicted old identity", async () => {
+  it("replays a sparse pending exception that commits after the cutoff advances", async () => {
+    const now = new Date("2026-07-13T12:00:00.000Z");
     const storage = createReceiptStorage();
-    for (let issuedAt = 1; issuedAt <= OPERATION_RECEIPT_MAX_ROWS; issuedAt += 1) {
-      const resultJson = committedResult(issuedAt);
-      storage.insertOperationReceipt({
-        operation: "tasks.update",
-        identity: identity(issuedAt),
-        identityVersion: 1,
-        issuedAt,
-        fingerprint,
-        state: "committed",
-        resultJson,
-        resultBytes: new TextEncoder().encode(resultJson).byteLength,
-        createdAt: new Date(issuedAt).toISOString(),
-        updatedAt: new Date(issuedAt).toISOString(),
-      });
-    }
-    await executeWithDurableReceipt(
+    let finish!: (value: { id: string }) => void;
+    const active = executeWithDurableReceipt(
       storage as never,
       "tasks.update",
-      identity(OPERATION_RECEIPT_MAX_ROWS + 1),
+      identity(1),
       fingerprint,
-      async () => "new",
+      () => new Promise<{ id: string }>((resolve) => (finish = resolve)),
+      { now: () => now },
     );
-    expect(storage.getOperationReceiptAuthority().prunedThroughIssuedAt).toBeGreaterThanOrEqual(1);
-    const oldDispatch = vi.fn(async () => "must not execute");
+    await vi.waitFor(() =>
+      expect(storage.getOperationReceipt("tasks.update", identity(1))).toMatchObject({
+        state: "pending",
+      }),
+    );
+    for (let issuedAt = 2; issuedAt <= OPERATION_RECEIPT_MAX_ROWS; issuedAt += 1) {
+      storage.insertOperationReceipt(receipt(issuedAt, "committed", now.toISOString()));
+    }
     await expect(
       executeWithDurableReceipt(
         storage as never,
         "tasks.update",
+        identity(OPERATION_RECEIPT_MAX_ROWS + 1),
+        fingerprint,
+        vi.fn(),
+        { now: () => now },
+      ),
+    ).rejects.toMatchObject({ code: "IDEMPOTENCY_CAPACITY_EXCEEDED" });
+    expect(storage.getOperationReceiptAuthority().prunedThroughIssuedAt).toBe(
+      OPERATION_RECEIPT_MAX_ROWS,
+    );
+
+    finish({ id: "late-commit" });
+    await expect(active).resolves.toEqual({ id: "late-commit" });
+    expect(storage.getOperationReceipt("tasks.update", identity(1))).toMatchObject({
+      state: "committed",
+    });
+
+    const recreated = createReceiptStorage();
+    for (const row of storage.listOperationReceipts()) recreated.insertOperationReceipt(row);
+    recreated.setOperationReceiptAuthority(storage.getOperationReceiptAuthority());
+    const domain = vi.fn();
+    await expect(
+      executeWithDurableReceipt(
+        recreated as never,
+        "tasks.update",
         identity(1),
         fingerprint,
-        oldDispatch,
+        domain,
+        { now: () => now },
+      ),
+    ).resolves.toEqual({ id: "late-commit" });
+    expect(domain).not.toHaveBeenCalled();
+  });
+
+  it("expires stale sparse exceptions, persists authority, and cannot stall forever", async () => {
+    const now = new Date("2026-07-13T12:00:00.000Z");
+    const staleAt = new Date(now.getTime() - OPERATION_RECEIPT_MAX_UNRESOLVED_AGE_MS - 1);
+    const storage = createReceiptStorage();
+    storage.insertOperationReceipt(receipt(600, "pending", staleAt.toISOString()));
+
+    await expect(
+      executeWithDurableReceipt(
+        storage as never,
+        "tasks.update",
+        identity(601),
+        fingerprint,
+        async () => "new",
+        { now: () => now },
+      ),
+    ).resolves.toBe("new");
+    expect(storage.getOperationReceipt("tasks.update", identity(600))).toBeUndefined();
+    expect(storage.getOperationReceiptAuthority().prunedThroughIssuedAt).toBe(600);
+
+    // Recreate an independent runtime from the persisted rows and cutoff.
+    const recreated = createReceiptStorage();
+    for (const row of storage.listOperationReceipts()) recreated.insertOperationReceipt(row);
+    recreated.setOperationReceiptAuthority(storage.getOperationReceiptAuthority());
+    const staleDispatch = vi.fn(async () => "must not execute");
+    await expect(
+      executeWithDurableReceipt(
+        recreated as never,
+        "tasks.update",
+        identity(600),
+        fingerprint,
+        staleDispatch,
+        { now: () => now },
       ),
     ).rejects.toMatchObject({ code: "IDEMPOTENCY_OUTCOME_EXPIRED" });
-    expect(oldDispatch).not.toHaveBeenCalled();
+    expect(staleDispatch).not.toHaveBeenCalled();
+  });
+
+  it("reserves worst-case bytes before concurrent dispatch and finalizes within reservation", async () => {
+    const storage = createReceiptStorage();
+    let finishFirst!: (value: { id: string }) => void;
+    const firstDispatch = vi.fn(
+      () => new Promise<{ id: string }>((resolve) => (finishFirst = resolve)),
+    );
+    const first = executeWithDurableReceipt(
+      storage as never,
+      "tasks.update",
+      identity(700),
+      fingerprint,
+      firstDispatch,
+    );
+    await vi.waitFor(() => expect(firstDispatch).toHaveBeenCalledOnce());
+    expect(storage.getOperationReceipt("tasks.update", identity(700))).toMatchObject({
+      state: "pending",
+      reservedResultBytes: OPERATION_RECEIPT_MAX_RESULT_BYTES,
+    });
+
+    const laterDispatch = vi.fn(async () => ({ id: "later" }));
+    await expect(
+      executeWithDurableReceipt(
+        storage as never,
+        "tasks.update",
+        identity(701),
+        fingerprint,
+        laterDispatch,
+      ),
+    ).rejects.toMatchObject({
+      code: "IDEMPOTENCY_CAPACITY_EXCEEDED",
+      committed: false,
+      retryable: true,
+    });
+    expect(laterDispatch).not.toHaveBeenCalled();
+
+    finishFirst({ id: "first" });
+    await expect(first).resolves.toEqual({ id: "first" });
+    expect(storage.getOperationReceipt("tasks.update", identity(700))).toMatchObject({
+      state: "committed",
+      reservedResultBytes: 0,
+    });
+    await expect(
+      executeWithDurableReceipt(
+        storage as never,
+        "tasks.update",
+        identity(701),
+        fingerprint,
+        laterDispatch,
+      ),
+    ).resolves.toEqual({ id: "later" });
+    expect(laterDispatch).toHaveBeenCalledOnce();
   });
 
   it("retains exact persistence-pending outcomes and makes retry terminal", async () => {
@@ -259,6 +454,7 @@ describe("durable application mutation receipts", () => {
     expect(error).toBeInstanceOf(PostCommitDurabilityError);
     expect(storage.getOperationReceipt("tasks.update", identity(9_000))).toMatchObject({
       state: "persistence-pending",
+      reservedResultBytes: 0,
     });
     await (error as PostCommitDurabilityError).retryDurability?.();
     expect(retryPersistence).toHaveBeenCalledOnce();
@@ -278,23 +474,29 @@ describe("durable application mutation receipts", () => {
     ).resolves.toEqual(committedValue);
   });
 
-  it("reports an unretainable committed result as persistence-pending with its value", async () => {
+  it("rejects an oversized exact result in preflight before domain commit", async () => {
     const storage = createReceiptStorage();
-    const value = { payload: "x".repeat(OPERATION_RECEIPT_MAX_RESULT_BYTES + 1) };
-    let error: unknown;
-    try {
-      await executeWithDurableReceipt(
+    const dispatch = vi.fn(async () => ({ must: "not commit" }));
+    await expect(
+      executeWithDurableReceipt(
         storage as never,
         "tasks.import",
         identity(10_000),
         fingerprint,
-        async () => value,
-      );
-    } catch (caught) {
-      error = caught;
-    }
-    expect(error).toBeInstanceOf(PostCommitDurabilityError);
-    expect(error).toMatchObject({ committed: true, retryable: true, committedValue: value });
-    expect(storage.getOperationReceipt("tasks.import", identity(10_000))?.state).toBe("pending");
+        dispatch,
+        {
+          preflight: () =>
+            assertDurableReceiptResultFits({
+              payload: "x".repeat(OPERATION_RECEIPT_MAX_RESULT_BYTES + 1),
+            }),
+        },
+      ),
+    ).rejects.toMatchObject({
+      code: "IDEMPOTENCY_CAPACITY_EXCEEDED",
+      committed: false,
+      retryable: false,
+    });
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(storage.getOperationReceipt("tasks.import", identity(10_000))).toBeUndefined();
   });
 });

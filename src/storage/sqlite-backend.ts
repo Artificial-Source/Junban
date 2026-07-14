@@ -333,13 +333,8 @@ export class SQLiteBackend implements IStorage {
     ) {
       throw new StorageError("Operation receipt authority is invalid or moved backwards");
     }
-    if (
-      this.listOperationReceipts().some(
-        (receipt) => receipt.issuedAt <= authority.prunedThroughIssuedAt,
-      )
-    ) {
-      throw new StorageError("Operation receipt authority would invalidate a retained receipt");
-    }
+    // Exact retained sparse exceptions are resolved before the chronological
+    // cutoff, so advancing authority past one does not invalidate it.
     this.q.setOperationReceiptAuthority(authority);
   }
 

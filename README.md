@@ -186,6 +186,12 @@ Plugin author docs:
 - Commander-based CLI
 - MCP server for external AI agents
 
+### API compatibility notice (unreleased 1.x)
+
+The next 1.x release contains **breaking task API success-payload and success-status changes**. Task/resource creation and restoration use HTTP 201, relation removal uses 204, and bulk complete/update/delete now return compact `{ results, completionDelta }`, `{ results, updateDelta }`, or `{ results, deleteDelta }` envelopes instead of bare arrays or the previous delete object. See `docs/frontend/API_LAYER.md` for the exact typed contracts and migration details.
+
+Explicit task `Idempotency-Key` values use `junban-1.<base36-issued-at>.<21-character-URL-safe-nonce>`. Generate one with `generateOperationIdentity()` per logical action and retain it across uncertain retries. `IDEMPOTENCY_OUTCOME_EXPIRED` means replay authority has expired; `IDEMPOTENCY_OUTCOME_UNVERIFIABLE` means the action may have committed but cannot safely be replayed; `IDEMPOTENCY_CAPACITY_EXCEEDED` is pre-commit; and `POST_COMMIT_DURABILITY_FAILED` means the change was applied and only persistence should be retried under the same identity. Task HTTP/Vite post-commit responses carry the exact committed value/delta needed for applied UI state and undo.
+
 ## Development
 
 See `docs/guides/SETUP.md` for the full setup guide.
@@ -257,6 +263,7 @@ Source-run dev commands use an isolated dev profile by default. Packaged desktop
 | `docs/guides/RELEASES.md`     | Packaging and release workflow          |
 | `docs/guides/CONTRIBUTING.md` | Contribution workflow                   |
 | `docs/guides/SECURITY.md`     | Security model                          |
+| `docs/frontend/API_LAYER.md`  | HTTP/direct API and idempotency contract |
 | `docs/plugins/API.md`         | Plugin author reference                 |
 | `docs/plugins/EXAMPLES.md`    | Plugin examples                         |
 | `docs/planning/ROADMAP.md`    | Product roadmap                         |

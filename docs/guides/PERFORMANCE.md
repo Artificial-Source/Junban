@@ -167,7 +167,7 @@ Run the destructive scale boundary after changing task hierarchy traversal, dele
 pnpm measure:task-delete-undo
 ```
 
-The disposable benchmark creates separate realistic 15,000-task wide and deep inbox hierarchies in Markdown and SQLite. Durable delete runs through `ApplicationOperations`: its size preflight captures an exact candidate, then domain execution recaptures and validates current ownership inside the transaction rather than trusting that preview. The benchmark validates the parent-before-child receipt, sends the full delta through durable undo parsing/admission, restores every task, and replays the persisted result without redispatch. Hierarchy comparison work fails at 100 million. Delete and undo fail above 600 seconds and replay above 60 seconds. SQLite additionally fails above 600 delete statements, 800 undo statements, or 100 replay statements. `tests/integration/task-delete-query-count.test.ts` independently uses a 15,000-task fixture with representative tags, comments, activity, relations, and reminders; it bounds a standalone preview below 250 statements and the complete preview + durable delete + undo sequence below 1,650.
+The disposable benchmark creates separate realistic 15,000-task wide and deep inbox hierarchies in Markdown and SQLite. Durable delete runs through `ApplicationOperations`: its size preflight captures and schema-validates an exact candidate, then domain execution recaptures and validates current ownership and the same canonical delta schema inside the transaction rather than trusting that preview. The benchmark validates the parent-before-child receipt, sends the full delta through durable undo parsing/admission, restores every task, and replays the persisted result without redispatch. Hierarchy comparison work fails at 100 million. Delete and undo fail above 600 seconds and replay above 60 seconds. SQLite additionally fails above 600 delete statements, 800 undo statements, or 100 replay statements. `tests/integration/task-delete-query-count.test.ts` independently uses a 15,000-task fixture with 100,100 supported task-tag joins plus representative comments, activity, relations, and reminders; it bounds a standalone preview below 250 statements and the complete preview + durable delete + undo sequence below 1,650 without weakening the 800-statement undo limit.
 
 The high filesystem wall budgets are intentional: private Markdown deletion journals the original bytes of all 15,000 files, and restore journals both 15,000 absent final paths and their 15,000 atomic temporary publications. Set `JUNBAN_BENCH_BACKENDS=markdown` or `sqlite` to measure only one backend.
 
@@ -175,13 +175,13 @@ Linux x64 / Node v22.22.2 evidence from 2026-07-14 (durable delete receipt/resul
 
 | Markdown shape | Comparison work | Durable delete |    Undo | Replay | Delete / undo journal entries | Delete receipt / durable delete / durable undo |
 | :------------- | --------------: | -------------: | ------: | -----: | ----------------------------: | ---------------------------------------------: |
-| Wide           |          89,999 |         94.0 s | 209.6 s |  1.1 s |               15,001 / 30,001 |             16,919,694 / 16,919,732 / 8,152,320 B |
-| Deep           |          89,999 |        103.3 s | 219.9 s |  1.4 s |               15,001 / 30,001 |             16,919,694 / 16,919,732 / 8,152,320 B |
+| Wide           |          89,999 |         94.0 s | 209.6 s |  1.1 s |               15,001 / 30,001 |          16,919,694 / 16,919,732 / 8,152,320 B |
+| Deep           |          89,999 |        103.3 s | 219.9 s |  1.4 s |               15,001 / 30,001 |          16,919,694 / 16,919,732 / 8,152,320 B |
 
-| SQLite shape | Comparison work | Durable delete | Undo | Replay | Delete / undo / replay statements | Delete receipt / durable delete / durable undo |
-| :----------- | --------------: | -------------: | ---: | -----: | --------------------------------: | ---------------------------------------------: |
-| Wide         |          89,999 |         1.19 s | 1.47 s | 0.18 s |                   512 / 632 / 3 |             16,919,694 / 16,919,732 / 8,152,320 B |
-| Deep         |          89,999 |         1.13 s | 1.37 s | 0.18 s |                   512 / 632 / 3 |             16,919,694 / 16,919,732 / 8,152,320 B |
+| SQLite shape | Comparison work | Durable delete |   Undo | Replay | Delete / undo / replay statements | Delete receipt / durable delete / durable undo |
+| :----------- | --------------: | -------------: | -----: | -----: | --------------------------------: | ---------------------------------------------: |
+| Wide         |          89,999 |         1.19 s | 1.47 s | 0.18 s |                     512 / 632 / 3 |          16,919,694 / 16,919,732 / 8,152,320 B |
+| Deep         |          89,999 |         1.13 s | 1.37 s | 0.18 s |                     512 / 632 / 3 |          16,919,694 / 16,919,732 / 8,152,320 B |
 
 Every shape/backend completed with no stack overflow or SQLite trigger-depth failure, restored exact task and dependent state, persisted both durable results, and replayed undo with no domain redispatch (zero Markdown replay journal entries and three SQLite receipt-lookup statements). Preview and execution each use bounded 400-ID task-tag/comment/activity/relation/reminder batches; undo validates one authoritative set of task, tag, identity, and sidecar indexes and uses chunked multi-row persistence. This is a safety and atomic-recovery benchmark, not a claim that deleting 15,000 Markdown files is an interactive operation.
 

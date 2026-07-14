@@ -1635,6 +1635,137 @@ describe.each(backends)("%s composite write guarantees", (kind) => {
     expect(storage.listTaskComments(root.id)).toEqual(receipt.deleteDelta.comments);
   });
 
+  it("round-trips a self-produced completion receipt with a legacy updatedAt string", async () => {
+    const { storage, taskService, eventBus } = createHarness(kind);
+    const timestamp = "2026-07-14T12:00:00.000Z";
+    const operations = createApplicationOperations({ taskService, storage, eventBus } as never);
+    const restored = await operations.tasks.restore({
+      id: "legacy-updated-at-task",
+      title: "Legacy timestamp",
+      description: null,
+      status: "pending",
+      priority: null,
+      dueDate: null,
+      dueTime: false,
+      completedAt: null,
+      projectId: null,
+      recurrence: null,
+      recurrenceSourceId: null,
+      parentId: null,
+      remindAt: null,
+      estimatedMinutes: null,
+      actualMinutes: null,
+      deadline: null,
+      isSomeday: false,
+      sectionId: null,
+      dreadLevel: null,
+      tags: [],
+      sortOrder: 0,
+      createdAt: timestamp,
+      updatedAt: "legacy-updated-at",
+    });
+
+    const receipt = await operations.tasks.complete(restored.id);
+    expect(receipt.completionDelta.changedTasks[0]?.before.updatedAt).toBe("legacy-updated-at");
+    await expect(
+      operations.tasks.undoCompletion({ delta: receipt.completionDelta }),
+    ).resolves.toEqual([
+      expect.objectContaining({ id: restored.id, updatedAt: "legacy-updated-at" }),
+    ]);
+    expect(await taskService.get(restored.id)).toMatchObject({
+      status: "pending",
+      updatedAt: "legacy-updated-at",
+    });
+  });
+
+  it("rejects a 15,001-task in-transaction delete candidate without writes, events, or a pending receipt", async () => {
+    const { storage, taskService, eventBus } = createHarness(kind);
+    const root = await taskService.create({ title: "Task-row boundary" });
+    const rootRow = storage.getTask(root.id)[0]!;
+    const oversizedRows = [
+      rootRow,
+      ...Array.from({ length: 15_000 }, (_, index) => ({
+        ...rootRow,
+        id: `over-limit-delete-${index}`,
+        title: `Over limit ${index}`,
+        parentId: root.id,
+        sortOrder: index + 1,
+      })),
+    ];
+    vi.spyOn(storage, "listTasks")
+      .mockReturnValueOnce([rootRow])
+      .mockReturnValueOnce(oversizedRows);
+    const deleted = vi.fn();
+    eventBus.on("task:delete", deleted);
+    const operations = createApplicationOperations({ taskService, storage, eventBus } as never);
+
+    await expect(
+      operations.tasks.delete(root.id, { idempotencyKey: generateOperationIdentity() }),
+    ).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+      committed: false,
+      retryable: false,
+      details: { fieldErrors: { taskRows: expect.any(Array) } },
+    });
+
+    expect(await taskService.get(root.id)).toMatchObject({ title: "Task-row boundary" });
+    expect(deleted).not.toHaveBeenCalled();
+    expect(storage.listOperationReceipts()).toEqual([]);
+  }, 30_000);
+
+  it("rejects an in-transaction over-limit delete sidecar without writes, events, or a pending receipt", async () => {
+    const { storage, taskService, eventBus } = createHarness(kind);
+    const timestamp = "2026-07-14T12:00:00.000Z";
+    const root = await taskService.restoreTask({
+      id: "r",
+      title: "Sidecar boundary",
+      description: null,
+      status: "pending",
+      priority: null,
+      dueDate: null,
+      dueTime: false,
+      completedAt: null,
+      projectId: null,
+      recurrence: null,
+      recurrenceSourceId: null,
+      parentId: null,
+      remindAt: null,
+      estimatedMinutes: null,
+      actualMinutes: null,
+      deadline: null,
+      isSomeday: false,
+      sectionId: null,
+      dreadLevel: null,
+      tags: [],
+      sortOrder: 0,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    });
+    const oversizedRelations = Array(500_001).fill({
+      taskId: root.id,
+      relatedTaskId: root.id,
+      type: "blocks" as const,
+    });
+    vi.spyOn(storage, "getTaskRelationsByTaskIds")
+      .mockReturnValueOnce([])
+      .mockReturnValueOnce(oversizedRelations);
+    const deleted = vi.fn();
+    eventBus.on("task:delete", deleted);
+    const operations = createApplicationOperations({ taskService, storage, eventBus } as never);
+
+    await expect(
+      operations.tasks.delete(root.id, { idempotencyKey: generateOperationIdentity() }),
+    ).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+      committed: false,
+      retryable: false,
+    });
+
+    expect(await taskService.get(root.id)).toMatchObject({ title: "Sidecar boundary" });
+    expect(deleted).not.toHaveBeenCalled();
+    expect(storage.listOperationReceipts()).toEqual([]);
+  }, 30_000);
+
   it("recaptures delete ownership in-transaction instead of committing a stale preview", async () => {
     const { storage, taskService, eventBus } = createHarness(kind);
     const root = await taskService.create({ title: "Recaptured delete root" });

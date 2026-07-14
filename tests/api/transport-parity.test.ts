@@ -30,6 +30,7 @@ import { registerRoutes } from "../../vite-api-routes/index.js";
 import { DEFAULT_JSON_BODY_LIMIT_BYTES } from "../../vite-api-routes/types.js";
 import { generateOperationIdentity } from "../../src/utils/ids.js";
 import { createReceiptStorage } from "../helpers/receipt-storage.js";
+import { OPERATION_RECEIPT_MAX_RESULT_BYTES } from "../../src/storage/operation-receipt-retention.js";
 
 function oversizedCompletionUndoTasks() {
   const description = "d".repeat(10_000);
@@ -58,6 +59,48 @@ function overLimitCompletionTasks() {
     recurrence: null,
     tags: [],
   }));
+}
+
+function overLimitDeleteReceipt() {
+  const timestamp = "2026-07-14T12:00:00.000Z";
+  const taskRows = Array.from({ length: 15_001 }, (_, index) => ({
+    id: index === 0 ? "over-limit-delete-root" : `over-limit-delete-child-${index}`,
+    title: `Task ${index}`,
+    description: null,
+    status: "pending" as const,
+    priority: null,
+    dueDate: null,
+    dueTime: false,
+    completedAt: null,
+    projectId: null,
+    recurrence: null,
+    recurrenceSourceId: null,
+    creationIdentity: null,
+    creationFingerprint: null,
+    parentId: index === 0 ? null : "over-limit-delete-root",
+    remindAt: null,
+    estimatedMinutes: null,
+    actualMinutes: null,
+    deadline: null,
+    isSomeday: false,
+    sectionId: null,
+    dreadLevel: null,
+    sortOrder: index,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  }));
+  return {
+    tasks: [],
+    deleteDelta: {
+      taskRows,
+      tags: [],
+      taskTags: [],
+      comments: [],
+      activity: [],
+      relations: [],
+      reminderOccurrences: [],
+    },
+  };
 }
 
 interface ContractResponse {
@@ -117,6 +160,11 @@ function createServices() {
         return bulkDeleteReceipt;
       }),
       undoCompletion: vi.fn().mockResolvedValue([task]),
+      previewUndoUpdate: vi.fn(
+        async (delta: { changedTasks: Array<{ id: string; before: unknown }> }) => [
+          ...new Map(delta.changedTasks.map((entry) => [entry.id, entry.before])).values(),
+        ],
+      ),
       undoUpdate: vi.fn().mockResolvedValue([task]),
       previewUndoDelete: vi.fn().mockResolvedValue([task]),
       undoDelete: vi.fn().mockResolvedValue([task]),
@@ -215,7 +263,13 @@ type Services = ReturnType<typeof createServices>;
 
 function createHonoRequest(services: Services) {
   const app = new Hono();
-  app.use("*", bodyLimit({ maxSize: DEFAULT_JSON_BODY_LIMIT_BYTES }));
+  const defaultLimit = bodyLimit({ maxSize: DEFAULT_JSON_BODY_LIMIT_BYTES });
+  const undoLimit = bodyLimit({ maxSize: OPERATION_RECEIPT_MAX_RESULT_BYTES });
+  app.use("*", (context, next) =>
+    /^\/api\/tasks\/(?:completion|update|delete)\/undo$/.test(context.req.path)
+      ? undoLimit(context, next)
+      : defaultLimit(context, next),
+  );
   app.onError((error, c) => {
     const canonical =
       error instanceof HTTPException && error.status === 413
@@ -1089,6 +1143,117 @@ describe("application transport parity", () => {
     }
     for (const runtime of services) {
       expect(runtime.taskService.complete).not.toHaveBeenCalled();
+      expect(runtime.storage.listOperationReceipts()).toEqual([]);
+    }
+  });
+
+  it("dispatches a 24 MiB update receipt when its exact undo result fits", async () => {
+    const timestamp = "2026-07-14T12:00:00.000Z";
+    const beforeTasks = Array.from({ length: 500 }, (_, index) => ({
+      id: `large-update-${index}`,
+      title: "Before",
+      description: "b".repeat(10_000),
+      status: "pending" as const,
+      priority: null,
+      dueDate: null,
+      dueTime: false,
+      completedAt: null,
+      projectId: null,
+      recurrence: null,
+      recurrenceSourceId: null,
+      parentId: null,
+      remindAt: null,
+      estimatedMinutes: null,
+      actualMinutes: null,
+      deadline: null,
+      isSomeday: false,
+      sectionId: null,
+      dreadLevel: null,
+      tags: [],
+      sortOrder: index,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    }));
+    const delta = {
+      changedTasks: beforeTasks.map((before) => ({
+        id: before.id,
+        before,
+        after: {
+          ...before,
+          description: "a".repeat(38_000),
+          updatedAt: "2026-07-14T12:01:00.000Z",
+        },
+      })),
+      reminderOccurrences: [],
+    };
+    const body = { delta };
+    const bodyBytes = new TextEncoder().encode(JSON.stringify(body)).byteLength;
+    expect(bodyBytes).toBeGreaterThan(23 * 1024 * 1024);
+    expect(bodyBytes).toBeLessThan(25 * 1024 * 1024);
+    const identity = generateOperationIdentity();
+    const request: ContractRequest = {
+      method: "POST",
+      path: "/api/tasks/update/undo",
+      body,
+      idempotencyKey: identity,
+      direct: (operations) => operations.tasks.undoUpdate(body, { idempotencyKey: identity }),
+    };
+    const services = [createServices(), createServices(), createServices()];
+    for (const runtime of services) {
+      runtime.taskService.previewUndoUpdate.mockResolvedValue(beforeTasks);
+      runtime.taskService.undoUpdate.mockResolvedValue(beforeTasks);
+    }
+
+    const responses = [
+      await createHonoRequest(services[0]!)(request),
+      await createViteRequest(services[1]!)(request),
+      await directRequest(services[2]!, request),
+    ];
+
+    for (const [index, response] of responses.entries()) {
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual(beforeTasks);
+      expect(services[index]!.taskService.previewUndoUpdate).toHaveBeenCalledOnce();
+      expect(services[index]!.taskService.undoUpdate).toHaveBeenCalledOnce();
+      expect(services[index]!.storage.listOperationReceipts()[0]).toMatchObject({
+        state: "committed",
+      });
+    }
+  }, 30_000);
+
+  it("rejects a 15,001-task delete candidate before dispatch in every transport", async () => {
+    const receipt = overLimitDeleteReceipt();
+    const identity = generateOperationIdentity();
+    const request: ContractRequest = {
+      method: "DELETE",
+      path: "/api/tasks/over-limit-delete-root",
+      idempotencyKey: identity,
+      direct: (operations) =>
+        operations.tasks.delete("over-limit-delete-root", { idempotencyKey: identity }),
+    };
+    const services = [createServices(), createServices(), createServices()];
+    for (const runtime of services) {
+      runtime.taskService.previewDelete.mockResolvedValue(receipt);
+      runtime.taskService.delete.mockImplementation(async (_id, validate) => {
+        validate?.(receipt);
+        return receipt;
+      });
+    }
+
+    const responses = await Promise.all([
+      createHonoRequest(services[0]!)(request),
+      createViteRequest(services[1]!)(request),
+      directRequest(services[2]!, request),
+    ]);
+
+    for (const response of responses) {
+      expect(response).toMatchObject({
+        status: 400,
+        body: { code: "VALIDATION_ERROR", committed: false, retryable: false },
+      });
+    }
+    for (const runtime of services) {
+      expect(runtime.taskService.delete).not.toHaveBeenCalled();
       expect(runtime.storage.listOperationReceipts()).toEqual([]);
     }
   });

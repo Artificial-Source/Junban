@@ -52,6 +52,7 @@ import {
   type TaskDeleteDelta,
   type TaskDeleteReceipt,
   type TaskUpdateDelta,
+  validateTaskDeleteDelta,
   type TaskUpdateReceipt,
 } from "../core/tasks.js";
 import type { TemplateService } from "../core/templates.js";
@@ -253,7 +254,8 @@ const BulkTaskUpdateInput = z.object({
 const TaskCompletionStateInput = z.object({
   status: TaskStatus,
   completedAt: z.string().datetime().nullable(),
-  updatedAt: z.string().datetime(),
+  // RestoreTaskInput intentionally accepts persisted legacy timestamp strings.
+  updatedAt: z.string(),
 });
 const TaskRowSnapshotInput = RestoreTaskInput.omit({ tags: true }).extend({
   recurrenceSourceId: z.string().nullable(),
@@ -351,20 +353,7 @@ const TaskUpdateDeltaInput = z.object({
     .max(TASK_REMINDER_RECEIPT_MAX_COUNT),
 });
 const UndoTaskUpdateInput = z.object({ delta: TaskUpdateDeltaInput });
-const TaskDeleteReminderDeltaInput = z.object({
-  before: ReminderOccurrenceSnapshotInput,
-  after: ReminderOccurrenceSnapshotInput,
-});
-const TaskDeleteDeltaInput = z.object({
-  taskRows: z.array(TaskRowSnapshotInput).max(TASK_CASCADE_RECEIPT_MAX_COUNT),
-  tags: z.array(TagRowSnapshotInput).max(100_000),
-  taskTags: z.array(TaskTagSnapshotInput).max(100_000),
-  comments: z.array(TaskCommentSnapshotInput).max(500_000),
-  activity: z.array(TaskActivitySnapshotInput).max(500_000),
-  relations: z.array(TaskRelationSnapshotInput).max(500_000),
-  reminderOccurrences: z.array(TaskDeleteReminderDeltaInput).max(500_000),
-});
-const UndoTaskDeleteInput = z.object({ delta: TaskDeleteDeltaInput });
+const UndoTaskDeleteEnvelopeInput = z.object({ delta: z.unknown() });
 const DateOnly = z.string().refine((value) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(`${value}T00:00:00.000Z`);
@@ -1118,13 +1107,14 @@ async function preflightTaskMutationReceipt(
   operationName: string,
   payload: unknown,
 ): Promise<void> {
-  const inputBytes = serializedBytes(payload);
   const listTasks = async (): Promise<Task[]> => services.taskService.list();
 
   switch (operationName) {
     case "tasks.create":
     case "tasks.restore":
-      assertDurableReceiptResultByteEstimate(TASK_RECEIPT_ESTIMATE_OVERHEAD_BYTES + inputBytes * 4);
+      assertDurableReceiptResultByteEstimate(
+        TASK_RECEIPT_ESTIMATE_OVERHEAD_BYTES + serializedBytes(payload) * 4,
+      );
       return;
     case "tasks.import":
       // Imports return only a bounded count and one rollback error; generated
@@ -1250,6 +1240,7 @@ async function preflightTaskMutationReceipt(
     case "tasks.delete":
     case "tasks.bulkDelete": {
       const preview = await services.taskService.previewDelete(taskMutationTargetIds(payload));
+      validateTaskDeleteDelta(preview.deleteDelta);
       assertDurableReceiptResultFits(
         operationName === "tasks.delete"
           ? preview
@@ -1279,15 +1270,17 @@ async function preflightTaskMutationReceipt(
       assertDurableReceiptResultFits((await listTasks()).filter((task) => ids.has(task.id)));
       return;
     }
-    case "tasks.undoUpdate":
-      assertDurableReceiptResultByteEstimate(TASK_RECEIPT_ESTIMATE_OVERHEAD_BYTES + inputBytes * 2);
-      return;
-    case "tasks.undoDelete": {
-      const parsed = UndoTaskDeleteInput.safeParse(payload);
-      if (!parsed.success) return;
+    case "tasks.undoUpdate": {
+      const { delta } = parseInput(UndoTaskUpdateInput, payload);
       assertDurableReceiptResultFits(
-        await services.taskService.previewUndoDelete(parsed.data.delta as TaskDeleteDelta),
+        await services.taskService.previewUndoUpdate(delta as TaskUpdateDelta),
       );
+      return;
+    }
+    case "tasks.undoDelete": {
+      const envelope = parseInput(UndoTaskDeleteEnvelopeInput, payload);
+      const delta = validateTaskDeleteDelta(envelope.delta);
+      assertDurableReceiptResultFits(await services.taskService.previewUndoDelete(delta));
       return;
     }
     case "tasks.uncomplete":
@@ -1534,8 +1527,8 @@ export function createApplicationOperations(
         }),
       undoDelete: (input, mutation) =>
         mutate("tasks.undoDelete", input, mutation, () => {
-          const { delta } = parseInput(UndoTaskDeleteInput, input);
-          return services.taskService.undoDelete(delta as TaskDeleteDelta);
+          const envelope = parseInput(UndoTaskDeleteEnvelopeInput, input);
+          return services.taskService.undoDelete(validateTaskDeleteDelta(envelope.delta));
         }),
       bulkDelete: async (input, mutation) => {
         const { ids } = parseInput(BulkTaskIdsInput, input, "Invalid task IDs");

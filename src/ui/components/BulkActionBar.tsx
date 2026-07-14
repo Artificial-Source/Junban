@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { CheckCircle, Trash2, FolderOpen, Tag, X } from "lucide-react";
 import type { Project } from "../../core/types.js";
 import { isTaskMutationApplied, type TaskMutationOutcome } from "../task-mutations.js";
@@ -12,6 +12,14 @@ interface BulkActionBarProps {
   onAddTag: (tag: string) => Promise<TaskMutationOutcome<unknown>>;
   onClear: () => void;
   projects: Project[];
+}
+
+function isSafeRecoveryTarget(target: HTMLElement): boolean {
+  return (
+    target.isConnected &&
+    !target.matches(":disabled") &&
+    !target.closest('[hidden], [aria-hidden="true"], [inert]')
+  );
 }
 
 export function BulkActionBar({
@@ -28,7 +36,31 @@ export function BulkActionBar({
   const [showTagInput, setShowTagInput] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Repeated failures can have the same message and final pending state, so a
+  // monotonic request guarantees that each one gets a committed focus pass.
+  const [focusRecoveryRequest, setFocusRecoveryRequest] = useState(0);
   const pendingRef = useRef(false);
+  const mountedRef = useRef(false);
+  const recoveryTargetRef = useRef<HTMLElement | null>(null);
+
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      recoveryTargetRef.current = null;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    // The alert and enabled controls must both be committed before focus moves.
+    if (pending || !error) return;
+
+    const target = recoveryTargetRef.current;
+    recoveryTargetRef.current = null;
+    if (target && isSafeRecoveryTarget(target)) {
+      target.focus({ preventScroll: true });
+    }
+  }, [error, focusRecoveryRequest, pending]);
 
   const runAction = async (
     action: () => Promise<TaskMutationOutcome<unknown>>,
@@ -37,21 +69,30 @@ export function BulkActionBar({
   ) => {
     if (pendingRef.current) return;
     pendingRef.current = true;
+    recoveryTargetRef.current = null;
     setPending(true);
     setError(null);
+
+    const retainFailure = (message: string) => {
+      if (!mountedRef.current) return;
+      recoveryTargetRef.current = focusTarget ?? null;
+      setError(message);
+      setFocusRecoveryRequest((request) => request + 1);
+    };
+
     try {
       const outcome = await action();
-      if (isTaskMutationApplied(outcome)) onApplied?.();
-      else {
-        setError(outcome.message);
-        requestAnimationFrame(() => focusTarget?.focus({ preventScroll: true }));
+      if (isTaskMutationApplied(outcome)) {
+        recoveryTargetRef.current = null;
+        if (mountedRef.current) onApplied?.();
+      } else {
+        retainFailure(outcome.message);
       }
     } catch (caught) {
-      setError(taskMutationThrownMessage(caught, "The bulk action could not be completed."));
-      requestAnimationFrame(() => focusTarget?.focus({ preventScroll: true }));
+      retainFailure(taskMutationThrownMessage(caught, "The bulk action could not be completed."));
     } finally {
       pendingRef.current = false;
-      setPending(false);
+      if (mountedRef.current) setPending(false);
     }
   };
 

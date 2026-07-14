@@ -853,7 +853,7 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
   - `allTags: { id, name, color }[]`
 - **Key Dependencies:** `lucide-react`, dropdown menus for project/tag selection
 - **Used By:** `App.tsx`
-- **Notes:** Shows selected count and complete/delete/move/tag actions. Awaited operations disable duplicate activation. Rejection retains selection, the open project menu or tag input draft, and focus with a local alert; only applied outcomes clear/close. Persistence-pending is applied and never retried.
+- **Notes:** Shows selected count and complete/delete/move/tag actions. Awaited operations disable duplicate activation. Rejection retains selection and the open project menu or tag draft, then restores the exact initiating control only after it is enabled and the local alert is rendered; disconnected or hidden targets are ignored. Only applied outcomes clear/close, and persistence-pending is applied without a domain retry.
 
 ---
 

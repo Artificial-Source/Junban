@@ -1,5 +1,14 @@
 import { useState, useEffect, useMemo, useCallback, useId, useRef } from "react";
-import { SlidersHorizontal, Tag, ChevronDown, ChevronRight, Plus, X, Filter } from "lucide-react";
+import {
+  SlidersHorizontal,
+  Tag,
+  ChevronDown,
+  ChevronRight,
+  Plus,
+  Pencil,
+  X,
+  Filter,
+} from "lucide-react";
 import { api } from "../api/index.js";
 import type { Task } from "../../core/types.js";
 import { createLogger } from "../../utils/logger.js";
@@ -7,14 +16,17 @@ import { sanitizeUrlsInTextForLogging } from "../../utils/url-sanitizer.js";
 import {
   adoptSavedFiltersSnapshot,
   coordinateSavedFiltersMutation,
+  discardSavedFiltersMutationFailure,
   getSavedFiltersCoordinatorState,
   getSavedFiltersWriteGeneration,
   parseSavedFilters,
+  retrySavedFiltersMutation,
   SAVED_FILTERS_CHANGED_EVENT,
   SAVED_FILTERS_KEY,
   type SavedFilter,
   type SavedFiltersCoordinatorState,
   type SavedFiltersMutation,
+  type SavedFiltersRetainedFailure,
 } from "../saved-filters.js";
 
 const log = createLogger("filters");
@@ -33,36 +45,22 @@ function boundedFilterName(name: string): string {
   return normalized.length <= 80 ? normalized : `${normalized.slice(0, 77)}…`;
 }
 
-type FilterMutationIntent =
-  | { kind: "add"; filter: SavedFilter }
-  | {
-      kind: "update";
-      filterId: string;
-      filterName: string;
-      changes: Extract<SavedFiltersMutation, { kind: "update" }>["changes"];
-    }
-  | { kind: "delete"; filterId: string; filterName: string };
-
-interface FilterWriteFailure {
-  intent: FilterMutationIntent;
-  error: string;
-}
+type FilterEditor =
+  | { kind: "add"; recoveryGeneration?: number }
+  | { kind: "update"; filterId: string; recoveryGeneration?: number };
 
 type FilterFocusRequest =
   | { kind: "destination"; filterId: string }
   | { kind: "delete"; filterId: string }
-  | { kind: "retry" }
+  | { kind: "edit"; filterId: string }
+  | { kind: "recovery"; generation: number }
+  | { kind: "editor" }
   | { kind: "add" };
 
-function mutationForIntent(intent: FilterMutationIntent): SavedFiltersMutation {
-  switch (intent.kind) {
-    case "add":
-      return { kind: "add", filter: intent.filter };
-    case "update":
-      return { kind: "update", filterId: intent.filterId, changes: intent.changes };
-    case "delete":
-      return { kind: "delete", filterId: intent.filterId };
-  }
+function retainedFailureName(failure: SavedFiltersRetainedFailure): string {
+  return boundedFilterName(
+    failure.draft?.name ?? failure.baseFilter?.name ?? failure.mutation.kind,
+  );
 }
 
 function pendingPersistenceGuidance(recovery: "application-lifecycle" | "manual-guidance"): string {
@@ -86,7 +84,7 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
     () => getSavedFiltersCoordinatorState().snapshot ?? [],
   );
   const [tags, setTags] = useState<{ id: string; name: string; color: string }[]>([]);
-  const [showAddFilter, setShowAddFilter] = useState(false);
+  const [filterEditor, setFilterEditor] = useState<FilterEditor | null>(null);
   const [newFilterName, setNewFilterName] = useState("");
   const [newFilterQuery, setNewFilterQuery] = useState("");
   const [showAddTag, setShowAddTag] = useState(false);
@@ -99,10 +97,16 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
     const hasData = getSavedFiltersCoordinatorState().snapshot !== null;
     return { status: hasData ? "ready" : "loading", hasData, error: null };
   });
-  const [filterWriteFailure, setFilterWriteFailure] = useState<FilterWriteFailure | null>(null);
   const [filterWritePending, setFilterWritePending] = useState(false);
+  const [filterRecoveryPendingGeneration, setFilterRecoveryPendingGeneration] = useState<
+    number | null
+  >(null);
   const [filterMutationStatus, setFilterMutationStatus] = useState("");
-  const [filterFocusRequest, setFilterFocusRequest] = useState<FilterFocusRequest | null>(null);
+  const [filterFocusRequest, setFilterFocusRequest] = useState<FilterFocusRequest | null>(() => {
+    const failures = getSavedFiltersCoordinatorState().retainedFailures;
+    const newestFailure = failures[failures.length - 1];
+    return newestFailure ? { kind: "recovery", generation: newestFailure.generation } : null;
+  });
   const [tagLoadState, setTagLoadState] = useState<{
     status: "loading" | "ready" | "error";
     hasData: boolean;
@@ -112,10 +116,15 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
   const filterLoadSequenceRef = useRef(0);
   const filterHasDataRef = useRef(getSavedFiltersCoordinatorState().snapshot !== null);
   const filterWritePendingRef = useRef(false);
+  const retainedFailuresRef = useRef(getSavedFiltersCoordinatorState().retainedFailures);
   const tagLoadSequenceRef = useRef(0);
   const filterDestinationRefs = useRef(new Map<string, HTMLButtonElement>());
+  const filterEditRefs = useRef(new Map<string, HTMLButtonElement>());
   const filterDeleteRefs = useRef(new Map<string, HTMLButtonElement>());
-  const filterRetryButtonRef = useRef<HTMLButtonElement>(null);
+  const filterRetryButtonRefs = useRef(new Map<number, HTMLButtonElement>());
+  const filterRecoveryEditButtonRefs = useRef(new Map<number, HTMLButtonElement>());
+  const filterDiscardButtonRefs = useRef(new Map<number, HTMLButtonElement>());
+  const filterNameInputRef = useRef<HTMLInputElement>(null);
   const addFilterButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -136,14 +145,26 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
         ? filterDestinationRefs.current.get(filterFocusRequest.filterId)
         : filterFocusRequest.kind === "delete"
           ? filterDeleteRefs.current.get(filterFocusRequest.filterId)
-          : filterFocusRequest.kind === "retry"
-            ? filterRetryButtonRef.current
-            : addFilterButtonRef.current;
+          : filterFocusRequest.kind === "edit"
+            ? filterEditRefs.current.get(filterFocusRequest.filterId)
+            : filterFocusRequest.kind === "recovery"
+              ? (filterRetryButtonRefs.current.get(filterFocusRequest.generation) ??
+                filterRecoveryEditButtonRefs.current.get(filterFocusRequest.generation) ??
+                filterDiscardButtonRefs.current.get(filterFocusRequest.generation))
+              : filterFocusRequest.kind === "editor"
+                ? filterNameInputRef.current
+                : addFilterButtonRef.current;
     if (!target?.isConnected) return;
 
     target.focus({ preventScroll: true });
     setFilterFocusRequest(null);
-  }, [filterFocusRequest, filterWritePending, savedFilters]);
+  }, [
+    filterCoordinatorState.retainedFailures,
+    filterEditor,
+    filterFocusRequest,
+    filterWritePending,
+    savedFilters,
+  ]);
 
   const loadSavedFilters = useCallback(async () => {
     const sequence = ++filterLoadSequenceRef.current;
@@ -199,24 +220,72 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
       event: WindowEventMap[typeof SAVED_FILTERS_CHANGED_EVENT],
     ) => {
       filterLoadSequenceRef.current += 1;
+      const focusedFailureGeneration = Array.from(filterRetryButtonRefs.current).find(
+        ([, element]) => element === document.activeElement,
+      )?.[0];
+      const previouslyFocusedFailure = retainedFailuresRef.current.find(
+        (failure) => failure.generation === focusedFailureGeneration,
+      );
+      retainedFailuresRef.current = event.detail.retainedFailures;
+
       setFilterCoordinatorState({
         snapshot: event.detail.snapshot?.map((filter) => ({ ...filter })) ?? null,
         latestRequestedGeneration: event.detail.latestRequestedGeneration,
         latestAppliedGeneration: event.detail.latestAppliedGeneration,
         pendingDurability: event.detail.pendingDurability.map((pending) => ({ ...pending })),
         currentDurability: { ...event.detail.currentDurability },
+        retainedFailures: event.detail.retainedFailures.map((failure) => ({
+          ...failure,
+          mutation:
+            failure.mutation.kind === "add"
+              ? { ...failure.mutation, filter: { ...failure.mutation.filter } }
+              : failure.mutation.kind === "update"
+                ? { ...failure.mutation, changes: { ...failure.mutation.changes } }
+                : { ...failure.mutation },
+          baseFilter: failure.baseFilter ? { ...failure.baseFilter } : null,
+          draft: failure.draft ? { ...failure.draft } : null,
+        })),
       });
 
       if (event.detail.snapshot !== null) {
         filterHasDataRef.current = true;
-        // A local precommit failure owns its retained draft. Other transitions
-        // publish the app-wide authoritative snapshot into this management view.
-        if (event.detail.transition !== "queued" && event.detail.transition !== "failed") {
+        // Queued events only fence reads. Every settlement restores the exact
+        // authority; failed add/update drafts remain in the coordinator alert.
+        if (event.detail.transition !== "queued") {
           setSavedFilters(event.detail.snapshot.map((filter) => ({ ...filter })));
         }
         setFilterLoadState({ status: "ready", hasData: true, error: null });
       } else if (event.detail.transition === "failed") {
         void loadSavedFilters();
+      }
+
+      if (event.detail.transition === "failed" && !filterWritePendingRef.current) {
+        const newestFailure =
+          event.detail.retainedFailures[event.detail.retainedFailures.length - 1];
+        if (newestFailure) {
+          setFilterFocusRequest({ kind: "recovery", generation: newestFailure.generation });
+        }
+      } else if (previouslyFocusedFailure && !filterWritePendingRef.current) {
+        const retained = event.detail.retainedFailures.find(
+          (failure) => failure.generation === previouslyFocusedFailure.generation,
+        );
+        if (retained) {
+          // A newer application can turn the focused retry into Edit/Cancel.
+          setFilterFocusRequest({ kind: "recovery", generation: retained.generation });
+        } else {
+          const targetId =
+            previouslyFocusedFailure.mutation.kind === "add"
+              ? previouslyFocusedFailure.mutation.filter.id
+              : previouslyFocusedFailure.mutation.filterId;
+          const targetStillExists = event.detail.snapshot?.some((filter) => filter.id === targetId);
+          setFilterFocusRequest(
+            targetStillExists
+              ? { kind: "destination", filterId: targetId }
+              : event.detail.snapshot?.[0]
+                ? { kind: "destination", filterId: event.detail.snapshot[0].id }
+                : { kind: "add" },
+          );
+        }
       }
     };
 
@@ -258,122 +327,203 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
     };
   }, [loadTags]);
 
-  const runFilterMutation = useCallback(async (intent: FilterMutationIntent, retry = false) => {
-    if (filterWritePendingRef.current) return;
+  const runFilterMutation = useCallback(
+    async (
+      mutation: SavedFiltersMutation,
+      options: {
+        retryFailure?: SavedFiltersRetainedFailure;
+        supersedesFailureGeneration?: number;
+      } = {},
+    ) => {
+      if (filterWritePendingRef.current) return;
 
-    filterWritePendingRef.current = true;
-    setFilterWritePending(true);
-    if (!retry) setFilterWriteFailure(null);
-    setFilterMutationStatus("");
+      filterWritePendingRef.current = true;
+      setFilterWritePending(true);
+      setFilterRecoveryPendingGeneration(options.retryFailure?.generation ?? null);
+      setFilterMutationStatus("");
 
-    if (intent.kind === "add") {
-      setSavedFilters((current) => {
-        const existing = current.findIndex((filter) => filter.id === intent.filter.id);
-        if (existing < 0) return [...current, { ...intent.filter }];
-        const next = [...current];
-        next[existing] = { ...intent.filter };
-        return next;
-      });
-    }
+      const outcome = options.retryFailure
+        ? await retrySavedFiltersMutation(options.retryFailure.generation, (serializedFilters) =>
+            api.setAppSetting(SAVED_FILTERS_KEY, serializedFilters),
+          )
+        : await coordinateSavedFiltersMutation(
+            mutation,
+            (serializedFilters) => api.setAppSetting(SAVED_FILTERS_KEY, serializedFilters),
+            { supersedesFailureGeneration: options.supersedesFailureGeneration },
+          );
+      if (!mountedRef.current) return;
 
-    const outcome = await coordinateSavedFiltersMutation(
-      mutationForIntent(intent),
-      (serializedFilters) => api.setAppSetting(SAVED_FILTERS_KEY, serializedFilters),
-    );
-    if (!mountedRef.current) return;
+      filterWritePendingRef.current = false;
+      setFilterWritePending(false);
+      setFilterRecoveryPendingGeneration(null);
 
-    filterWritePendingRef.current = false;
-    setFilterWritePending(false);
+      if (outcome.state === "failed") {
+        log.error("Failed to persist saved-filter mutation", {
+          kind: mutation.kind,
+          error: outcome.failure.error,
+        });
+        setSavedFilters(getSavedFiltersCoordinatorState().snapshot ?? outcome.previousFilters);
+        setFilterEditor(null);
+        setNewFilterName("");
+        setNewFilterQuery("");
+        setFilterFocusRequest(
+          !options.retryFailure && mutation.kind === "delete"
+            ? { kind: "delete", filterId: mutation.filterId }
+            : { kind: "recovery", generation: outcome.failure.generation },
+        );
+        return;
+      }
 
-    if (outcome.state === "failed") {
-      const fallback =
-        intent.kind === "delete"
-          ? "Saved filter could not be deleted"
-          : "Saved filters could not be saved";
-      const message = sanitizeUrlsInTextForLogging(
-        outcome.error instanceof Error ? outcome.error.message : fallback,
-      );
-      log.error("Failed to persist saved-filter mutation", {
-        kind: intent.kind,
-        error: message,
-      });
-      setSavedFilters(intent.kind === "delete" ? outcome.previousFilters : outcome.filters);
-      setFilterWriteFailure({ intent, error: message });
-      setFilterFocusRequest(
-        retry || intent.kind !== "delete"
-          ? { kind: "retry" }
-          : { kind: "delete", filterId: intent.filterId },
-      );
-      return;
-    }
-
-    setFilterWriteFailure(null);
-    setSavedFilters(outcome.filters);
-
-    if (intent.kind === "add") {
+      setSavedFilters(outcome.filters);
+      setFilterEditor(null);
       setNewFilterName("");
       setNewFilterQuery("");
-      setShowAddFilter(false);
-      setFilterMutationStatus(`Added filter "${boundedFilterName(intent.filter.name)}".`);
-      setFilterFocusRequest({ kind: "destination", filterId: intent.filter.id });
+
+      if (mutation.kind === "add") {
+        setFilterMutationStatus(`Added filter "${boundedFilterName(mutation.filter.name)}".`);
+        setFilterFocusRequest({ kind: "destination", filterId: mutation.filter.id });
+        return;
+      }
+
+      if (mutation.kind === "update") {
+        const updated = outcome.filters.find((filter) => filter.id === mutation.filterId);
+        setFilterMutationStatus(
+          `Updated filter "${boundedFilterName(updated?.name ?? options.retryFailure?.draft?.name ?? mutation.filterId)}".`,
+        );
+        setFilterFocusRequest({ kind: "destination", filterId: mutation.filterId });
+        return;
+      }
+
+      const deletedFilter =
+        outcome.previousFilters.find((filter) => filter.id === mutation.filterId) ??
+        options.retryFailure?.baseFilter ??
+        null;
+      const deletedIndex = outcome.previousFilters.findIndex(
+        (filter) => filter.id === mutation.filterId,
+      );
+      const adjacent =
+        deletedIndex < 0
+          ? null
+          : (outcome.previousFilters[deletedIndex + 1] ??
+            outcome.previousFilters[deletedIndex - 1] ??
+            null);
+      const focusFilter =
+        (adjacent && outcome.filters.find((filter) => filter.id === adjacent.id)) ??
+        outcome.filters[0] ??
+        null;
+      setFilterMutationStatus(
+        `Deleted filter "${boundedFilterName(deletedFilter?.name ?? mutation.filterId)}".`,
+      );
+      setFilterFocusRequest(
+        focusFilter ? { kind: "destination", filterId: focusFilter.id } : { kind: "add" },
+      );
+    },
+    [],
+  );
+
+  const submitFilterEditor = () => {
+    if (!filterEditor || !newFilterName.trim() || !newFilterQuery.trim()) return;
+    const recoveryGeneration = filterEditor.recoveryGeneration;
+
+    if (filterEditor.kind === "add") {
+      const retained = filterCoordinatorState.retainedFailures.find(
+        (failure) => failure.generation === recoveryGeneration,
+      );
+      void runFilterMutation(
+        {
+          kind: "add",
+          filter: {
+            id: retained?.draft?.id ?? generateId(),
+            name: newFilterName.trim(),
+            query: newFilterQuery.trim(),
+            ...(retained?.draft?.color ? { color: retained.draft.color } : {}),
+          },
+        },
+        { supersedesFailureGeneration: recoveryGeneration },
+      );
       return;
     }
 
-    if (intent.kind === "update") {
-      setFilterMutationStatus(`Updated filter "${boundedFilterName(intent.filterName)}".`);
-      setFilterFocusRequest({ kind: "destination", filterId: intent.filterId });
-      return;
-    }
-
-    const deletedIndex = outcome.previousFilters.findIndex(
-      (filter) => filter.id === intent.filterId,
-    );
-    const adjacent =
-      deletedIndex < 0
-        ? null
-        : (outcome.previousFilters[deletedIndex + 1] ??
-          outcome.previousFilters[deletedIndex - 1] ??
-          null);
-    const focusFilter =
-      (adjacent && outcome.filters.find((filter) => filter.id === adjacent.id)) ??
-      outcome.filters[0] ??
-      null;
-    setFilterMutationStatus(`Deleted filter "${boundedFilterName(intent.filterName)}".`);
-    setFilterFocusRequest(
-      focusFilter ? { kind: "destination", filterId: focusFilter.id } : { kind: "add" },
-    );
-  }, []);
-
-  const handleAddFilter = () => {
-    if (!newFilterName.trim() || !newFilterQuery.trim()) return;
-    void runFilterMutation({
-      kind: "add",
-      filter: {
-        id: generateId(),
-        name: newFilterName.trim(),
-        query: newFilterQuery.trim(),
+    void runFilterMutation(
+      {
+        kind: "update",
+        filterId: filterEditor.filterId,
+        changes: { name: newFilterName.trim(), query: newFilterQuery.trim() },
       },
-    });
+      { supersedesFailureGeneration: recoveryGeneration },
+    );
   };
 
-  const closeAddFilter = useCallback(() => {
-    if (filterWritePendingRef.current) return;
-    if (filterWriteFailure?.intent.kind === "add") {
-      setFilterWriteFailure(null);
-      setSavedFilters(getSavedFiltersCoordinatorState().snapshot ?? []);
-    }
+  const openAddFilter = () => {
+    setFilterMutationStatus("");
     setNewFilterName("");
     setNewFilterQuery("");
-    setShowAddFilter(false);
-    setFilterFocusRequest({ kind: "add" });
-  }, [filterWriteFailure]);
+    setFilterEditor({ kind: "add" });
+  };
+
+  const openFilterEditor = (filter: SavedFilter) => {
+    if (filterWritePendingRef.current) return;
+    setFilterMutationStatus("");
+    setNewFilterName(filter.name);
+    setNewFilterQuery(filter.query);
+    setFilterEditor({ kind: "update", filterId: filter.id });
+    setFilterFocusRequest({ kind: "editor" });
+  };
+
+  const editRetainedFailure = (failure: SavedFiltersRetainedFailure) => {
+    if (filterWritePendingRef.current || failure.mutation.kind === "delete" || !failure.draft) {
+      return;
+    }
+    setNewFilterName(failure.draft.name);
+    setNewFilterQuery(failure.draft.query);
+    setFilterEditor(
+      failure.mutation.kind === "add"
+        ? { kind: "add", recoveryGeneration: failure.generation }
+        : {
+            kind: "update",
+            filterId: failure.mutation.filterId,
+            recoveryGeneration: failure.generation,
+          },
+    );
+    setFilterFocusRequest({ kind: "editor" });
+  };
+
+  const closeFilterEditor = useCallback(() => {
+    if (filterWritePendingRef.current) return;
+    const currentEditor = filterEditor;
+    setNewFilterName("");
+    setNewFilterQuery("");
+    setFilterEditor(null);
+    setFilterFocusRequest(
+      currentEditor?.recoveryGeneration !== undefined
+        ? { kind: "recovery", generation: currentEditor.recoveryGeneration }
+        : currentEditor?.kind === "update"
+          ? { kind: "edit", filterId: currentEditor.filterId }
+          : { kind: "add" },
+    );
+  }, [filterEditor]);
+
+  const discardRetainedFailure = (failure: SavedFiltersRetainedFailure) => {
+    if (filterWritePendingRef.current) return;
+    discardSavedFiltersMutationFailure(failure.generation);
+    setFilterMutationStatus(
+      `Discarded unsaved ${failure.mutation.kind} change for "${retainedFailureName(failure)}".`,
+    );
+    setFilterFocusRequest(
+      failure.mutation.kind === "delete" && failure.baseFilter
+        ? { kind: "delete", filterId: failure.baseFilter.id }
+        : failure.mutation.kind === "update" && failure.baseFilter
+          ? { kind: "edit", filterId: failure.baseFilter.id }
+          : { kind: "add" },
+    );
+  };
 
   const handleDeleteFilter = useCallback(
     (id: string) => {
       if (filterWritePendingRef.current) return;
       const filter = savedFilters.find((candidate) => candidate.id === id);
       if (!filter) return;
-      void runFilterMutation({ kind: "delete", filterId: id, filterName: filter.name });
+      void runFilterMutation({ kind: "delete", filterId: id });
     },
     [runFilterMutation, savedFilters],
   );
@@ -447,34 +597,92 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
                 </button>
               </div>
             )}
-            {filterWriteFailure && (
-              <div
-                className="mx-3 my-2 rounded border border-error/30 bg-error/5 p-2"
-                role="alert"
-                aria-busy={filterWritePending || undefined}
-              >
-                <p className="text-sm text-error">
-                  {filterWriteFailure.intent.kind === "delete"
-                    ? `Filter "${filterWriteFailure.intent.filterName}" was not deleted. `
-                    : "Filter changes are not saved. Your draft list is retained. "}
-                  {filterWriteFailure.error}
-                </p>
-                <button
-                  ref={filterRetryButtonRef}
-                  type="button"
-                  className="mt-2 rounded border border-current px-2 py-1 text-xs font-medium text-error hover:bg-error/10 disabled:cursor-wait disabled:opacity-60"
-                  onClick={() => void runFilterMutation(filterWriteFailure.intent, true)}
-                  disabled={filterWritePending}
-                  aria-busy={filterWritePending || undefined}
+            {filterCoordinatorState.retainedFailures.map((failure) => {
+              const failureName = retainedFailureName(failure);
+              const retryPending = filterRecoveryPendingGeneration === failure.generation;
+              return (
+                <div
+                  key={failure.generation}
+                  className="mx-3 my-2 rounded border border-error/30 bg-error/5 p-2"
+                  role="alert"
+                  aria-busy={retryPending || undefined}
                 >
-                  {filterWritePending
-                    ? "Retrying filter save…"
-                    : filterWriteFailure.intent.kind === "delete"
-                      ? `Retry deleting filter "${filterWriteFailure.intent.filterName}"`
-                      : "Retry saving filters"}
-                </button>
-              </div>
-            )}
+                  <p
+                    id={`${generatedId}-filter-failure-${failure.generation}`}
+                    className="text-sm text-error"
+                  >
+                    {failure.mutation.kind === "delete"
+                      ? `Filter "${failureName}" was not deleted. `
+                      : failure.mutation.kind === "update"
+                        ? `Changes to filter "${failureName}" were not saved. Your draft is retained. `
+                        : `Filter "${failureName}" was not added. Your draft is retained. `}
+                    {failure.error}
+                    {failure.conflict ? ` ${failure.conflict}` : ""}
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {failure.status === "retryable" && (
+                      <button
+                        ref={(element) => {
+                          if (element) {
+                            filterRetryButtonRefs.current.set(failure.generation, element);
+                          } else {
+                            filterRetryButtonRefs.current.delete(failure.generation);
+                          }
+                        }}
+                        type="button"
+                        className="rounded border border-current px-2 py-1 text-xs font-medium text-error hover:bg-error/10 disabled:cursor-wait disabled:opacity-60"
+                        onClick={() =>
+                          void runFilterMutation(failure.mutation, { retryFailure: failure })
+                        }
+                        disabled={filterWritePending}
+                        aria-busy={retryPending || undefined}
+                        aria-describedby={`${generatedId}-filter-failure-${failure.generation}`}
+                      >
+                        {retryPending
+                          ? "Retrying filter save…"
+                          : failure.mutation.kind === "delete"
+                            ? `Retry deleting filter "${failureName}"`
+                            : "Retry saving filters"}
+                      </button>
+                    )}
+                    {failure.mutation.kind !== "delete" && failure.draft && (
+                      <button
+                        ref={(element) => {
+                          if (element) {
+                            filterRecoveryEditButtonRefs.current.set(failure.generation, element);
+                          } else {
+                            filterRecoveryEditButtonRefs.current.delete(failure.generation);
+                          }
+                        }}
+                        type="button"
+                        className="rounded border border-current px-2 py-1 text-xs font-medium text-error hover:bg-error/10 disabled:cursor-wait disabled:opacity-60"
+                        onClick={() => editRetainedFailure(failure)}
+                        disabled={filterWritePending}
+                        aria-describedby={`${generatedId}-filter-failure-${failure.generation}`}
+                      >
+                        Edit retained draft
+                      </button>
+                    )}
+                    <button
+                      ref={(element) => {
+                        if (element) {
+                          filterDiscardButtonRefs.current.set(failure.generation, element);
+                        } else {
+                          filterDiscardButtonRefs.current.delete(failure.generation);
+                        }
+                      }}
+                      type="button"
+                      className="rounded border border-current px-2 py-1 text-xs font-medium text-error hover:bg-error/10 disabled:cursor-wait disabled:opacity-60"
+                      onClick={() => discardRetainedFailure(failure)}
+                      disabled={filterWritePending}
+                      aria-describedby={`${generatedId}-filter-failure-${failure.generation}`}
+                    >
+                      Cancel change
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
             {filterCoordinatorState.currentDurability.state === "persistence-pending" && (
               <div
                 className="mx-3 my-2 rounded border border-amber-400/40 bg-amber-950/30 p-2 text-sm text-amber-100"
@@ -487,7 +695,7 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
             <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
               {filterMutationStatus}
             </div>
-            {filterLoadState.status === "ready" && savedFilters.length === 0 && !showAddFilter && (
+            {filterLoadState.status === "ready" && savedFilters.length === 0 && !filterEditor && (
               <p className="text-sm text-on-surface-muted py-2 px-3">
                 Your list of filters will show up here.
               </p>
@@ -523,6 +731,19 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
                   </button>
                   <button
                     ref={(element) => {
+                      if (element) filterEditRefs.current.set(filter.id, element);
+                      else filterEditRefs.current.delete(filter.id);
+                    }}
+                    type="button"
+                    onClick={() => openFilterEditor(filter)}
+                    aria-label={`Edit filter "${filter.name}"`}
+                    disabled={filterWritePending}
+                    className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded text-on-surface-muted opacity-0 transition-opacity hover:text-accent-foreground-hover group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <Pencil size={14} aria-hidden="true" />
+                  </button>
+                  <button
+                    ref={(element) => {
                       if (element) filterDeleteRefs.current.set(filter.id, element);
                       else filterDeleteRefs.current.delete(filter.id);
                     }}
@@ -539,23 +760,24 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
             </div>
 
             {filterLoadState.hasData &&
-              (showAddFilter ? (
+              (filterEditor ? (
                 <form
                   className="mt-2 px-3 space-y-2"
                   onSubmit={(event) => {
                     event.preventDefault();
-                    handleAddFilter();
+                    submitFilterEditor();
                   }}
                   onKeyDown={(event) => {
                     if (event.key !== "Escape") return;
                     event.preventDefault();
-                    closeAddFilter();
+                    closeFilterEditor();
                   }}
                 >
                   <label htmlFor={filterNameInputId} className="sr-only">
                     Filter name
                   </label>
                   <input
+                    ref={filterNameInputRef}
                     id={filterNameInputId}
                     type="text"
                     value={newFilterName}
@@ -580,14 +802,20 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
                   <div className="flex gap-2">
                     <button
                       type="submit"
-                      disabled={filterWritePending || filterWriteFailure?.intent.kind === "add"}
+                      disabled={filterWritePending}
                       className="px-3 py-1 text-xs font-medium rounded-md bg-accent-action text-on-accent-action hover:bg-accent-action-hover transition-colors disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      {filterWritePending ? "Adding…" : "Add"}
+                      {filterWritePending
+                        ? filterEditor.kind === "add"
+                          ? "Adding…"
+                          : "Saving…"
+                        : filterEditor.kind === "add"
+                          ? "Add"
+                          : "Save changes"}
                     </button>
                     <button
                       type="button"
-                      onClick={closeAddFilter}
+                      onClick={closeFilterEditor}
                       disabled={filterWritePending}
                       className="px-3 py-1 text-xs font-medium rounded-md text-on-surface-secondary hover:bg-surface-tertiary transition-colors disabled:cursor-not-allowed disabled:opacity-50"
                     >
@@ -599,10 +827,7 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
                 <button
                   ref={addFilterButtonRef}
                   type="button"
-                  onClick={() => {
-                    setFilterMutationStatus("");
-                    setShowAddFilter(true);
-                  }}
+                  onClick={openAddFilter}
                   className="flex items-center gap-2 mt-1 px-3 py-1.5 text-sm text-on-surface-muted hover:text-accent-foreground-hover transition-colors"
                 >
                   <Plus size={14} aria-hidden="true" />

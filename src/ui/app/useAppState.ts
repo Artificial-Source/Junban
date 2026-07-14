@@ -380,6 +380,8 @@ export function useAppState(routing: {
     ) => {
       // Queuing a mutation fences reads immediately. Applied, failed, and
       // recovered transitions all carry the coordinator's latest authority.
+      // A definite pre-commit failure retains its descriptor in the app-lifetime
+      // coordinator while this app-level/sidebar snapshot stays acknowledged.
       savedFiltersRequestSequence.current += 1;
       setSavedFiltersRetryPending(false);
 

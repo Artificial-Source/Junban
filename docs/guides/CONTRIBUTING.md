@@ -187,7 +187,7 @@ pnpm check:full        # check:ci plus performance e2e
 
 E2E strategy:
 
-- `pnpm test:e2e:accessibility` runs the WCAG-tagged axe, keyboard/focus, zoom, reduced-motion, and full theme/accent contrast checks for critical app-shell, task, toast, Focus Mode, Task Jar, and Settings states. The gate has no rule disables or active axe exceptions; its evidence policy is documented in [ACCESSIBILITY.md](ACCESSIBILITY.md).
+- `pnpm test:e2e:accessibility` runs the WCAG-tagged axe, keyboard/focus, zoom, reduced-motion, and full theme/accent contrast checks for critical app-shell, task, toast, Focus Mode, Task Jar, Filters & Labels, and Settings states. The gate has no rule disables or active axe exceptions; its evidence policy is documented in [ACCESSIBILITY.md](ACCESSIBILITY.md).
 - `pnpm test:e2e:smoke` is the PR/release smoke subset and currently runs `inbox`, `today`, `closure-smoke`, and the accessibility gate.
 - `pnpm test:e2e` runs the full Playwright suite and is the manual/pre-release or future nightly candidate when broader browser coverage is needed.
 - Playwright runs against the server-backed `dev:full` graph. Use `pnpm test:packaged-runtime` when a change affects the packaged Tauri direct-service/sql.js bootstrap or persistence boundary; its AppData filesystem is an in-memory mock and its explicit flush/dispose/recreate sequence complements, rather than duplicates, database recovery tests.

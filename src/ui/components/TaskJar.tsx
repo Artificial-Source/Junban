@@ -3,6 +3,7 @@ import { Dices, X } from "lucide-react";
 import type { Task } from "../../core/types.js";
 import { toDateKey } from "../../utils/format-date.js";
 import { useFocusTrap } from "../hooks/useFocusTrap.js";
+import { useReducedMotion } from "./useReducedMotion.js";
 
 /** Build the pool of tasks eligible for the jar: pending + due today or overdue. */
 export function buildJarPool(tasks: Task[]): Task[] {
@@ -31,27 +32,25 @@ export function TaskJar({ tasks, onSelectTask }: TaskJarProps) {
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
   const [spinning, setSpinning] = useState(false);
   const [displayTitle, setDisplayTitle] = useState("");
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const reducedMotion = useReducedMotion();
   useFocusTrap(dialogRef, open);
 
   const pool = useMemo(() => buildJarPool(tasks), [tasks]);
 
   const cleanup = useCallback(() => {
-    if (intervalRef.current) clearInterval(intervalRef.current);
-    if (timeoutRef.current) clearTimeout(timeoutRef.current);
-    intervalRef.current = null;
-    timeoutRef.current = null;
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = null;
   }, []);
 
   useEffect(() => cleanup, [cleanup]);
 
   const runAnimation = useCallback(
     (target: Task) => {
-      if (pool.length <= 1) {
-        // Skip animation for 0 or 1 tasks
-        setSelectedTask(target);
+      cleanup();
+      setSelectedTask(target);
+      if (reducedMotion || pool.length <= 1) {
         setDisplayTitle(target.title);
         setSpinning(false);
         return;
@@ -77,14 +76,20 @@ export function TaskJar({ tasks, onSelectTask }: TaskJarProps) {
 
         // Slow down over time
         currentInterval = Math.min(80 + (elapsed / totalDuration) * 250, 300);
-        intervalRef.current = setTimeout(tick, currentInterval);
+        timerRef.current = setTimeout(tick, currentInterval);
       };
 
-      cleanup();
-      intervalRef.current = setTimeout(tick, currentInterval);
+      timerRef.current = setTimeout(tick, currentInterval);
     },
-    [pool, cleanup],
+    [cleanup, pool, reducedMotion],
   );
+
+  useEffect(() => {
+    if (!reducedMotion || !spinning || !selectedTask) return;
+    cleanup();
+    setDisplayTitle(selectedTask.title);
+    setSpinning(false);
+  }, [cleanup, reducedMotion, selectedTask, spinning]);
 
   const handleOpen = useCallback(() => {
     setOpen(true);
@@ -180,8 +185,9 @@ export function TaskJar({ tasks, onSelectTask }: TaskJarProps) {
               ) : (
                 <>
                   <div
-                    className={`min-h-[80px] flex items-center justify-center rounded-lg bg-surface-secondary border border-border/60 px-4 py-6 mb-4 transition-all ${
-                      spinning ? "animate-pulse" : "animate-pop-in"
+                    data-testid="task-jar-selection"
+                    className={`mb-4 flex min-h-[80px] items-center justify-center rounded-lg border border-border/60 bg-surface-secondary px-4 py-6 transition-all ${
+                      spinning ? "animate-pulse" : reducedMotion ? "" : "animate-pop-in"
                     }`}
                   >
                     <p

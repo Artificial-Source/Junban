@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
+import { RecoveryNoticePortal } from "../context/RecoveryNoticeContext.js";
 
 function boundedActionError(error: unknown): string {
   const raw =
@@ -91,38 +92,40 @@ export function Toast({
   };
 
   return (
-    <div
-      ref={toastRef}
-      role="alert"
-      aria-live="assertive"
-      aria-atomic="true"
-      aria-busy={actionPending || undefined}
-      data-toast-id={id}
-      className="fixed bottom-[calc(var(--height-bottom-nav)+1rem)] md:bottom-16 left-1/2 z-50 flex items-center gap-3 px-4 py-2.5 bg-on-surface text-surface rounded-lg shadow-lg text-sm animate-toast-in"
-    >
-      <span>{message}</span>
-      {actionError && (
-        <span className="max-w-64 text-xs font-medium text-surface">{actionError}</span>
-      )}
-      {actionLabel && onAction && (
+    <RecoveryNoticePortal>
+      <div
+        ref={toastRef}
+        role="alert"
+        aria-live="assertive"
+        aria-atomic="true"
+        aria-busy={actionPending || undefined}
+        data-toast-id={id}
+        className="pointer-events-auto fixed bottom-[calc(var(--height-bottom-nav)+1rem)] left-1/2 z-50 flex items-center gap-3 rounded-lg bg-on-surface px-4 py-2.5 text-sm text-surface shadow-lg animate-toast-in md:bottom-16"
+      >
+        <span>{message}</span>
+        {actionError && (
+          <span className="max-w-64 text-xs font-medium text-surface">{actionError}</span>
+        )}
+        {actionLabel && onAction && (
+          <button
+            type="button"
+            data-toast-action
+            onClick={() => void handleAction()}
+            disabled={actionPending}
+            className="rounded border border-surface px-1.5 py-0.5 font-medium text-surface underline transition-colors hover:bg-surface hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-surface disabled:cursor-wait disabled:opacity-60"
+          >
+            {actionLabel}
+          </button>
+        )}
         <button
           type="button"
-          data-toast-action
-          onClick={() => void handleAction()}
-          disabled={actionPending}
-          className="font-medium text-accent hover:text-accent-hover underline disabled:cursor-wait disabled:opacity-60"
+          onClick={() => dismissFromControl()}
+          aria-label="Dismiss notification"
+          className="ml-1 rounded text-surface transition-colors hover:bg-surface hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-surface"
         >
-          {actionLabel}
+          <X size={14} aria-hidden="true" />
         </button>
-      )}
-      <button
-        type="button"
-        onClick={() => dismissFromControl()}
-        aria-label="Dismiss notification"
-        className="ml-1 text-surface/60 hover:text-surface transition-colors"
-      >
-        <X size={14} aria-hidden="true" />
-      </button>
-    </div>
+      </div>
+    </RecoveryNoticePortal>
   );
 }

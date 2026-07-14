@@ -122,10 +122,19 @@ describe("Settings modal contract", () => {
     expect(dialog).toHaveAttribute("aria-modal", "true");
     expect(screen.getByRole("button", { name: "Close settings" })).toHaveFocus();
 
-    await user.click(screen.getByRole("button", { name: "Essentials", exact: true }));
+    const origin = screen.getByRole("button", { name: "Essentials", exact: true });
+    await user.click(origin);
     expect(screen.getByRole("dialog", { name: "Essentials" })).toBe(dialog);
-    expect(screen.getByRole("button", { name: "Back to settings" })).toBeInTheDocument();
+    const back = screen.getByRole("button", { name: "Back to settings" });
+    expect(back).toHaveFocus();
+    expect(screen.getByRole("status")).toHaveTextContent("Essentials settings opened");
 
+    await user.click(back);
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBe(dialog);
+    const restoredOrigin = screen.getByRole("button", { name: "Essentials", exact: true });
+    expect(restoredOrigin).toHaveFocus();
+
+    await user.click(restoredOrigin);
     fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(screen.getByRole("button", { name: "Open settings" })).toHaveFocus();

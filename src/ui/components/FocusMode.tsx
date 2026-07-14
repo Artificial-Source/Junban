@@ -5,6 +5,13 @@ import { useFocusTrap } from "../hooks/useFocusTrap.js";
 import { isTaskMutationApplied, type TaskMutationOutcome } from "../task-mutations.js";
 import { TaskMutationFeedback, taskMutationThrownMessage } from "./TaskMutationFeedback.js";
 
+const PRIORITY_DECORATION_CLASSES: Record<number, string> = {
+  1: "bg-priority-1",
+  2: "bg-priority-2",
+  3: "bg-priority-3",
+  4: "bg-priority-4",
+};
+
 interface FocusModeProps {
   tasks: Task[];
   onComplete: (id: string) => Promise<TaskMutationOutcome<Task>>;
@@ -164,16 +171,13 @@ export function FocusMode({ tasks, onComplete, onClose }: FocusModeProps) {
           {/* Priority indicator */}
           {currentTask.priority && (
             <span
-              className={`inline-block text-xs font-medium px-2 py-0.5 rounded-full mb-4 ${
-                currentTask.priority === 1
-                  ? "bg-priority-1/15 text-priority-1"
-                  : currentTask.priority === 2
-                    ? "bg-priority-2/15 text-priority-2"
-                    : currentTask.priority === 3
-                      ? "bg-priority-3/15 text-priority-3"
-                      : "bg-priority-4/15 text-priority-4"
-              }`}
+              data-testid="focus-priority"
+              className="mb-4 inline-flex items-center gap-1.5 rounded-full border border-accent-action bg-surface-tertiary px-2 py-0.5 text-xs font-medium text-on-surface-secondary"
             >
+              <span
+                aria-hidden="true"
+                className={`h-1.5 w-1.5 rounded-full ${PRIORITY_DECORATION_CLASSES[currentTask.priority]}`}
+              />
               P{currentTask.priority}
             </span>
           )}
@@ -261,7 +265,7 @@ export function FocusMode({ tasks, onComplete, onClose }: FocusModeProps) {
           ref={completeButtonRef}
           onClick={() => void completeAndAdvance()}
           disabled={pending}
-          className="flex items-center gap-2 px-8 py-3 rounded-lg text-base font-medium bg-success text-white hover:bg-success/90 transition-colors shadow-sm"
+          className="flex items-center gap-2 rounded-lg bg-accent-action px-8 py-3 text-base font-medium text-on-accent-action shadow-sm transition-colors hover:bg-accent-action-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
         >
           <Check size={20} /> Complete
         </button>

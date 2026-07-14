@@ -9,6 +9,7 @@ vi.mock("lucide-react", () => ({
   Calendar: (props: any) => <svg data-testid="calendar-icon" {...props} />,
   FolderOpen: (props: any) => <svg data-testid="folder-icon" {...props} />,
   Repeat: (props: any) => <svg data-testid="repeat-icon" {...props} />,
+  Clock: (props: any) => <svg data-testid="clock-icon" {...props} />,
 }));
 
 // Mock task parser — use vi.fn() so we can change behavior per test
@@ -260,6 +261,48 @@ describe("TaskInput", () => {
     );
     await waitFor(() => expect(input).toHaveValue(""));
     expect(screen.queryByRole("button", { name: "Retry add" })).not.toBeInTheDocument();
+  });
+
+  it("renders every parser-preview state with semantic text and boundaries", async () => {
+    mockParseTask.mockReturnValue({
+      title: "Plan release",
+      priority: 2,
+      tags: ["accessibility"],
+      project: "work",
+      dueDate: new Date("2026-03-01T15:00:00.000Z"),
+      dueTime: true,
+      recurrence: "daily",
+      estimatedMinutes: 90,
+      deadline: null,
+      isSomeday: false,
+      dreadLevel: null,
+    });
+    render(<TaskInput onSubmit={() => {}} />);
+
+    fireEvent.change(screen.getByPlaceholderText(/add a task/i), {
+      target: { value: "preview all states" },
+    });
+
+    await waitFor(() => expect(screen.getByText("Plan release")).toBeInTheDocument());
+    const tokens = screen.getAllByTestId(/task-input-preview-/);
+    expect(tokens).toHaveLength(6);
+    for (const token of tokens) {
+      expect(token).toHaveClass(
+        "border-accent-action",
+        "bg-surface-tertiary",
+        "text-on-surface-secondary",
+      );
+    }
+    for (const icon of [
+      "flag-icon",
+      "calendar-icon",
+      "hash-icon",
+      "folder-icon",
+      "repeat-icon",
+      "clock-icon",
+    ]) {
+      expect(screen.getByTestId(icon)).toHaveAttribute("aria-hidden", "true");
+    }
   });
 
   it("renders custom placeholder", () => {

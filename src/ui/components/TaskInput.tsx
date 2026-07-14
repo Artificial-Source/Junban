@@ -9,6 +9,14 @@ import { useGeneralSettings } from "../context/SettingsContext.js";
 import { isTaskMutationApplied, type TaskMutationOutcome } from "../task-mutations.js";
 
 const PRIORITY_MAP: Record<string, number> = { p1: 1, p2: 2, p3: 3, p4: 4 };
+const PRIORITY_DECORATION_CLASSES: Record<number, string> = {
+  1: "text-priority-1",
+  2: "text-priority-2",
+  3: "text-priority-3",
+  4: "text-priority-4",
+};
+const PREVIEW_TOKEN_CLASSES =
+  "inline-flex items-center gap-1 rounded-md border border-accent-action bg-surface-tertiary px-1.5 py-0.5 text-on-surface-secondary";
 
 interface TaskInputProps {
   onSubmit: (
@@ -156,7 +164,7 @@ export function TaskInput({
     <form onSubmit={handleSubmit} className="mb-4" aria-busy={disabled || submitting || undefined}>
       <div className="relative">
         <div className="absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-muted">
-          <Plus size={18} />
+          <Plus size={18} aria-hidden="true" />
         </div>
         <input
           ref={inputRef}
@@ -197,41 +205,50 @@ export function TaskInput({
           <span className="text-on-surface-secondary">{preview.title}</span>
           {preview.priority && (
             <span
-              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md font-medium bg-priority-${preview.priority}/15 text-priority-${preview.priority}`}
+              data-testid="task-input-preview-priority"
+              className={`${PREVIEW_TOKEN_CLASSES} font-medium`}
             >
-              <Flag size={10} />P{preview.priority}
+              <Flag
+                size={10}
+                aria-hidden="true"
+                className={PRIORITY_DECORATION_CLASSES[preview.priority]}
+              />
+              P{preview.priority}
             </span>
           )}
           {preview.dueDate && (
-            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-accent/15 text-accent">
-              <Calendar size={10} />
+            <span data-testid="task-input-preview-due-date" className={PREVIEW_TOKEN_CLASSES}>
+              <Calendar size={10} aria-hidden="true" className="text-accent" />
               {preview.dueDate.toLocaleDateString()}
             </span>
           )}
           {preview.tags.map((tag) => (
-            <span
-              key={tag}
-              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-purple-500/15 text-purple-500"
-            >
-              <Hash size={10} />
+            <span key={tag} data-testid="task-input-preview-tag" className={PREVIEW_TOKEN_CLASSES}>
+              <Hash size={10} aria-hidden="true" className="text-purple-500" />
               {tag}
             </span>
           ))}
           {preview.project && (
-            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-success/15 text-success">
-              <FolderOpen size={10} />
+            <span data-testid="task-input-preview-project" className={PREVIEW_TOKEN_CLASSES}>
+              <FolderOpen size={10} aria-hidden="true" className="text-success" />
               {preview.project}
             </span>
           )}
           {preview.recurrence && (
-            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-teal-500/15 text-teal-500 font-medium">
-              <Repeat size={10} />
+            <span
+              data-testid="task-input-preview-recurrence"
+              className={`${PREVIEW_TOKEN_CLASSES} font-medium`}
+            >
+              <Repeat size={10} aria-hidden="true" className="text-teal-500" />
               {formatRecurrenceLabel(preview.recurrence)}
             </span>
           )}
           {preview.estimatedMinutes != null && (
-            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-sky-500/15 text-sky-500 font-medium">
-              <Clock size={10} />
+            <span
+              data-testid="task-input-preview-duration"
+              className={`${PREVIEW_TOKEN_CLASSES} font-medium`}
+            >
+              <Clock size={10} aria-hidden="true" className="text-sky-500" />
               {preview.estimatedMinutes < 60
                 ? `${preview.estimatedMinutes}m`
                 : `${Math.floor(preview.estimatedMinutes / 60)}h${preview.estimatedMinutes % 60 > 0 ? `${preview.estimatedMinutes % 60}m` : ""}`}

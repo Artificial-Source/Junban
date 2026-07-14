@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { useState } from "react";
+import userEvent from "@testing-library/user-event";
+import { useRef, useState } from "react";
 import { Toast } from "../../../src/ui/components/Toast.js";
+import { RecoveryNoticeProvider } from "../../../src/ui/context/RecoveryNoticeContext.js";
+import { useFocusTrap } from "../../../src/ui/hooks/useFocusTrap.js";
 
 function ToastHarness({
   onAction,
@@ -24,6 +27,38 @@ function ToastHarness({
       }}
     />
   ) : null;
+}
+
+function NestedToastHarness({ onAction }: { onAction: () => void | Promise<void> }) {
+  const parentRef = useRef<HTMLDivElement>(null);
+  const nestedRef = useRef<HTMLDivElement>(null);
+  const [nestedOpen, setNestedOpen] = useState(false);
+  useFocusTrap(parentRef, true);
+  useFocusTrap(nestedRef, nestedOpen);
+
+  return (
+    <RecoveryNoticeProvider>
+      <div ref={parentRef} role="dialog" aria-modal="true" aria-label="Settings">
+        <button type="button" data-autofocus onClick={() => setNestedOpen(true)}>
+          Open nested modal
+        </button>
+        {nestedOpen && (
+          <div ref={nestedRef} role="dialog" aria-modal="true" aria-label="Nested settings">
+            <button type="button" data-autofocus onClick={() => setNestedOpen(false)}>
+              Close nested modal
+            </button>
+          </div>
+        )}
+        <Toast
+          id="toast-nested"
+          message="Undone: Settings action"
+          actionLabel="Redo"
+          onAction={onAction}
+          onDismiss={() => undefined}
+        />
+      </div>
+    </RecoveryNoticeProvider>
+  );
 }
 
 describe("Toast", () => {
@@ -61,6 +96,10 @@ describe("Toast", () => {
     act(() => vi.advanceTimersByTime(10_000));
     expect(onDismiss).not.toHaveBeenCalled();
     expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Redo" })).toHaveClass(
+      "border-surface",
+      "text-surface",
+    );
   });
 
   it("waits for an asynchronous action before dismissing", async () => {
@@ -162,6 +201,34 @@ describe("Toast", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     await waitFor(() => expect(opener).toHaveFocus());
     opener.remove();
+  });
+
+  it("moves the same actionable toast into the exact topmost nested focus trap", async () => {
+    const user = userEvent.setup();
+    const onAction = vi.fn();
+    render(<NestedToastHarness onAction={onAction} />);
+
+    const parent = screen.getByRole("dialog", { name: "Settings" });
+    const alert = screen.getByRole("alert");
+    await waitFor(() => expect(parent).toContainElement(alert));
+
+    const opener = screen.getByRole("button", { name: "Open nested modal" });
+    await user.click(opener);
+    const nested = screen.getByRole("dialog", { name: "Nested settings" });
+    await waitFor(() => expect(nested).toContainElement(alert));
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Redo" })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Dismiss notification" })).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "Close nested modal" }));
+    await waitFor(() => expect(parent).toContainElement(alert));
+    expect(opener).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "Redo" }));
+    expect(onAction).toHaveBeenCalledTimes(1);
   });
 
   it("does not steal focus from a destination focused by the action", async () => {

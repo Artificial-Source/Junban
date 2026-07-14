@@ -275,7 +275,9 @@ describe("TaskPage", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Save metadata" }));
-    fireEvent.click(screen.getByRole("button", { name: "Go back" }));
+    const back = screen.getByRole("button", { name: "Go back" });
+    back.focus();
+    fireEvent.click(back);
     fireEvent.click(screen.getByRole("button", { name: "Open internal task" }));
 
     expect(onNavigateBack).not.toHaveBeenCalled();
@@ -294,6 +296,8 @@ describe("TaskPage", () => {
       retryable: true,
     });
     await waitFor(() => expect(screen.queryByText(/Save in progress/)).not.toBeInTheDocument());
+    await waitFor(() => expect(back).toHaveFocus());
+    expect(document.body).not.toHaveFocus();
 
     fireEvent.click(screen.getByRole("button", { name: "Go back" }));
     expect(onNavigateBack).toHaveBeenCalledTimes(1);

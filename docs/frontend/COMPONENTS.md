@@ -18,7 +18,7 @@
   - `disabled?`, `inputAriaDescribedBy?` -- unresolved-state and feedback association controls
 - **Key Dependencies:** lazy `parseTask` from `../../parser/task-parser.js`, `SettingsContext` task defaults
 - **Used By:** `Inbox.tsx`, `Today.tsx`, `Upcoming.tsx`, `Project.tsx`, and `QuickCapture.tsx`
-- **Notes:** Shows a live preview line below the input displaying parsed due date, priority, and tags. Create activation is awaited and duplicate submission is disabled. A failed or commit-unknown outcome retains the draft, focus, stable idempotency key, accessible error, and explicit safe retry; both durable and committed-persistence-pending outcomes clear the draft without repeating the create. Controlled owners still decide when clearing is safe; Quick Capture keeps its separate acknowledgement protocol. Preview tokens are styled as colored pill badges with icons.
+- **Notes:** Shows a live preview line below the input displaying every parsed state. Create activation is awaited and duplicate submission is disabled. A failed or commit-unknown outcome retains the draft, focus, stable idempotency key, accessible error, and explicit safe retry; both durable and committed-persistence-pending outcomes clear the draft without repeating the create. Controlled owners still decide when clearing is safe; Quick Capture keeps its separate acknowledgement protocol. Preview labels and boundaries use contrast-safe semantic surface/accent tokens; priority, tag, date, project, recurrence, and duration colors remain only on `aria-hidden` decorative icons.
 
 ---
 
@@ -882,7 +882,7 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
   - `onSkip?: () => void`
 - **Key Dependencies:** `lucide-react`, `core/types.js`
 - **Used By:** `App.tsx`
-- **Notes:** Keyboard shortcuts: Space to complete, N for next, P for previous, Escape to exit. Completion is awaited and duplicate activation disabled; rejection keeps the same task/current index, restores Complete focus, and announces the error.
+- **Notes:** Keyboard shortcuts: Space to complete, N for next, P for previous, Escape to exit. Completion is awaited and duplicate activation disabled; rejection keeps the same task/current index, restores Complete focus, and announces the error. The priority label uses semantic text/boundary colors with only its `aria-hidden` dot retaining the raw priority color, and Complete uses the contrast-safe filled-action token pair across Light, Dark, Nord, and every selectable accent.
 
 ---
 
@@ -940,9 +940,9 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
   - `onDismiss: (id: string) => void` -- removes this toast only
   - `duration?: number` -- milliseconds for non-actionable feedback (default 5000)
   - `returnFocusTarget?: HTMLElement | null` -- queue-time focus fallback
-- **Key Dependencies:** None
+- **Key Dependencies:** `RecoveryNoticeContext.tsx` focus-owned portal
 - **Used By:** `App.tsx` (via UndoContext)
-- **Notes:** Uses `role="alert"` with assertive, atomic live-region semantics and exposes a labeled dismiss control. Non-actionable feedback may auto-dismiss; actionable toasts remain until the user acts or dismisses them. While an async action is pending, repeat activation is guarded and its button is disabled. Fulfillment dismisses only that stable toast ID. Rejection is caught inside the component, leaves the exact action visible and enabled, shows a bounded error, and restores action focus for retry—there is no rejected event-handler promise. Keyboard focus returns to the prior connected element unless the action focused a new destination. `UndoContext` preserves reminder FIFO order and binds Redo to the exact stack token; rejected redo keeps both the action toast and redo entry. Reminder **View** resolves the current route when clicked, navigates between full task routes, and otherwise opens task detail; delivery acknowledgement occurs when this toast is enqueued, never when **View** is later activated.
+- **Notes:** Uses `role="alert"` with assertive, atomic live-region semantics and exposes a labeled dismiss control. The same stable toast node is portaled into the exact topmost active `data-focus-trap-active` scope, including Settings and nested dialogs, then falls back globally under `body`; this keeps Undo/Redo/View in the active tab loop without changing queue identity or action semantics. Non-actionable feedback may auto-dismiss; actionable toasts remain until the user acts or dismisses them. While an async action is pending, repeat activation is guarded and its button is disabled. Fulfillment dismisses only that stable toast ID. Rejection is caught inside the component, leaves the exact action visible and enabled, shows a bounded error, and restores action focus for retry—there is no rejected event-handler promise. Keyboard focus returns to the prior connected element unless the action focused a new destination. Toast text, actions, and action boundaries use the inverse semantic surface pair rather than a raw accent foreground. `UndoContext` preserves reminder FIFO order and binds Redo to the exact stack token; rejected redo keeps both the action toast and redo entry. Reminder **View** resolves the current route when clicked, navigates between full task routes, and otherwise opens task detail; delivery acknowledgement occurs when this toast is enqueued, never when **View** is later activated.
 
 ---
 
@@ -1059,9 +1059,9 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
 - **Props:**
   - `tasks: Task[]` -- all tasks (filtered internally to pending + due today/overdue)
   - `onSelectTask: (id: string) => void` -- navigate to the selected task
-- **Key Dependencies:** `lucide-react` (Dices, X), `toDateKey` from `utils/format-date.js`
+- **Key Dependencies:** `lucide-react` (Dices, X), `toDateKey` from `utils/format-date.js`, `useReducedMotion`
 - **Used By:** `Today.tsx`
-- **Notes:** `buildJarPool` filters to pending tasks due today or overdue. `pickRandom` selects a random task excluding the current one. Slot-machine CSS animation cycles through task titles before landing on the chosen one. Dismiss button (X) closes the jar. Button disabled when pool is empty. Buttons expose focus-visible outlines for keyboard users.
+- **Notes:** `buildJarPool` filters to pending tasks due today or overdue. `pickRandom` selects a random task excluding the current one. Slot-machine JavaScript/CSS animation cycles through task titles before landing on the chosen one only when motion is allowed. Either OS `prefers-reduced-motion` or the app Reduce animations setting cancels an in-flight cycle and reveals the selected task immediately; a reduced-motion selection schedules no animation timer. Dismiss button (X) closes the jar. Button disabled when pool is empty. Buttons expose focus-visible outlines for keyboard users.
 
 ---
 

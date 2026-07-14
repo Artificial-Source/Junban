@@ -2,6 +2,8 @@ import { useState } from "react";
 import { AlertTriangle, Calendar, ChevronDown, ChevronRight } from "lucide-react";
 import type { Task, Project } from "../../core/types.js";
 import type { TaskMutationOutcome } from "../task-mutations.js";
+import { useTaskCompletion } from "../hooks/useTaskCompletion.js";
+import { TaskMutationFeedback } from "./TaskMutationFeedback.js";
 
 /** Map priority level to Tailwind border color class for the checkbox circle */
 function getPriorityBorderClass(priority: number | null): string {
@@ -26,6 +28,80 @@ interface OverdueSectionProps {
   selectedTaskId: string | null;
 }
 
+function OverdueTaskRow({
+  task,
+  project,
+  selected,
+  onSelectTask,
+  onToggleTask,
+}: {
+  task: Task;
+  project: Project | null;
+  selected: boolean;
+  onSelectTask: (id: string) => void;
+  onToggleTask: (id: string) => Promise<TaskMutationOutcome<Task>>;
+}) {
+  const {
+    activate: activateCompletion,
+    buttonRef: completionButtonRef,
+    error: completionError,
+    pending: completionPending,
+  } = useTaskCompletion({ task, onToggle: onToggleTask });
+  const errorId = `overdue-completion-error-${task.id}`;
+
+  return (
+    <div
+      className={`relative flex items-start gap-3 rounded-lg border-b border-border/30 px-3 py-3 transition-colors last:border-b-0 ${
+        selected ? "bg-accent/5 ring-1 ring-accent/50" : "hover:bg-surface-secondary"
+      }`}
+    >
+      <button
+        ref={completionButtonRef}
+        type="button"
+        onClick={() => void activateCompletion()}
+        disabled={completionPending}
+        aria-busy={completionPending || undefined}
+        aria-describedby={completionError ? errorId : undefined}
+        aria-label={`Complete task: ${task.title}`}
+        className={`mt-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full border-2 ${getPriorityBorderClass(task.priority)} transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60`}
+      />
+      <button
+        type="button"
+        onClick={() => onSelectTask(task.id)}
+        aria-label={`Open task: ${task.title}`}
+        className="min-w-0 flex-1 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+      >
+        <span className="block truncate text-sm text-on-surface">{task.title}</span>
+        <span className="mt-0.5 flex items-center gap-1 text-xs font-medium text-error">
+          <Calendar size={11} aria-hidden="true" />
+          {new Date(task.dueDate!).toLocaleDateString(undefined, {
+            month: "short",
+            day: "numeric",
+            year: "numeric",
+            hour: "numeric",
+            minute: "2-digit",
+          })}
+        </span>
+      </button>
+      {project && (
+        <span className="mt-0.5 flex flex-shrink-0 items-center gap-1.5 text-xs text-on-surface-muted">
+          <span
+            className="h-2 w-2 rounded-full"
+            style={{ backgroundColor: project.color }}
+            aria-hidden="true"
+          />
+          {project.name}
+        </span>
+      )}
+      <TaskMutationFeedback
+        id={errorId}
+        message={completionError}
+        className="absolute bottom-0 left-12 right-3 translate-y-full rounded-md border border-error/30 bg-surface p-2 text-xs text-error shadow-lg z-20"
+      />
+    </div>
+  );
+}
+
 export function OverdueSection({
   tasks,
   projects,
@@ -39,82 +115,46 @@ export function OverdueSection({
   if (tasks.length === 0) return null;
 
   return (
-    <div className="mb-6">
-      <div className="flex items-center gap-2 mb-2">
+    <section className="mb-6" aria-labelledby="overdue-heading">
+      <div className="mb-2 flex items-center gap-2">
         <button
+          type="button"
           onClick={() => setExpanded(!expanded)}
-          className="flex items-center gap-1 text-sm font-semibold text-error hover:text-error/80 transition-colors"
+          aria-expanded={expanded}
+          aria-controls="overdue-task-list"
+          className="flex min-h-6 items-center gap-1 rounded text-sm font-semibold text-error transition-colors hover:text-error/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
         >
-          {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-          <AlertTriangle size={14} />
-          Overdue
+          {expanded ? (
+            <ChevronDown size={16} aria-hidden="true" />
+          ) : (
+            <ChevronRight size={16} aria-hidden="true" />
+          )}
+          <AlertTriangle size={14} aria-hidden="true" />
+          <span id="overdue-heading">Overdue</span>
         </button>
-        <span className="text-xs text-error font-medium">{tasks.length}</span>
+        <span className="text-xs font-medium text-error">{tasks.length}</span>
         <button
-          onClick={onReschedule}
-          className="ml-auto text-xs text-accent hover:text-accent/80 font-medium transition-colors"
+          type="button"
+          onClick={() => void onReschedule()}
+          className="ml-auto min-h-6 rounded px-1 text-xs font-medium text-accent transition-colors hover:text-accent/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
         >
           Reschedule
         </button>
       </div>
       {expanded && (
-        <div>
-          {tasks.map((task) => {
-            const project = task.projectId ? projects.get(task.projectId) : null;
-            const borderClass = getPriorityBorderClass(task.priority);
-            return (
-              <div
-                key={task.id}
-                role="button"
-                tabIndex={0}
-                onClick={() => onSelectTask(task.id)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    onSelectTask(task.id);
-                  }
-                }}
-                className={`flex items-start gap-3 px-3 py-3 rounded-lg cursor-pointer transition-colors border-b border-border/30 last:border-b-0 ${
-                  selectedTaskId === task.id
-                    ? "bg-accent/5 ring-1 ring-accent/50"
-                    : "hover:bg-surface-secondary"
-                }`}
-              >
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onToggleTask(task.id);
-                  }}
-                  aria-label="Complete task"
-                  className={`w-5 h-5 rounded-full border-2 ${borderClass} flex-shrink-0 transition-colors mt-0.5`}
-                />
-                <div className="flex-1 min-w-0">
-                  <span className="text-sm text-on-surface block truncate">{task.title}</span>
-                  <span className="text-xs text-error font-medium flex items-center gap-1 mt-0.5">
-                    <Calendar size={11} />
-                    {new Date(task.dueDate!).toLocaleDateString(undefined, {
-                      month: "short",
-                      day: "numeric",
-                      year: "numeric",
-                      hour: "numeric",
-                      minute: "2-digit",
-                    })}
-                  </span>
-                </div>
-                {project && (
-                  <span className="flex items-center gap-1.5 text-xs text-on-surface-muted flex-shrink-0 mt-0.5">
-                    <span
-                      className="w-2 h-2 rounded-full"
-                      style={{ backgroundColor: project.color }}
-                    />
-                    {project.name}
-                  </span>
-                )}
-              </div>
-            );
-          })}
+        <div id="overdue-task-list">
+          {tasks.map((task) => (
+            <OverdueTaskRow
+              key={task.id}
+              task={task}
+              project={task.projectId ? (projects.get(task.projectId) ?? null) : null}
+              selected={selectedTaskId === task.id}
+              onSelectTask={onSelectTask}
+              onToggleTask={onToggleTask}
+            />
+          ))}
         </div>
       )}
-    </div>
+    </section>
   );
 }

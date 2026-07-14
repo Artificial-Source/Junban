@@ -1,4 +1,3 @@
-import { useState } from "react";
 import type { Task, UpdateTaskInput } from "../../core/types.js";
 import type { DataLoadState } from "../context/AppStateContext.js";
 import { useGeneralSettings } from "../context/SettingsContext.js";
@@ -36,12 +35,6 @@ export function TaskMetadataSidebar({
   onRetryTags,
 }: TaskMetadataSidebarProps) {
   const { settings } = useGeneralSettings();
-
-  // Reset local state when task changes
-  const [trackedTaskId, setTrackedTaskId] = useState(task.id);
-  if (task.id !== trackedTaskId) {
-    setTrackedTaskId(task.id);
-  }
 
   const dueLabel = task.dueDate
     ? new Date(task.dueDate).toLocaleDateString(undefined, {

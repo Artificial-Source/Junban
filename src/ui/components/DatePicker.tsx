@@ -189,6 +189,7 @@ export function DatePicker({
   );
   const [mutationPending, setMutationPending] = useState(false);
   const [mutationError, setMutationError] = useState<string | null>(null);
+  const [dismissFeedback, setDismissFeedback] = useState<string | null>(null);
   const mutationPendingRef = useRef(false);
   const ref = useRef<HTMLDivElement>(null);
   const usePortal = fixedPosition != null || triggerRef != null;
@@ -200,6 +201,7 @@ export function DatePicker({
   const timezoneId = useId();
   const errorId = useId();
   const mutationErrorId = useId();
+  const dismissFeedbackId = useId();
 
   const selectedDateStr = showTime ? draftDate : value ? value.split("T")[0] : null;
 
@@ -238,7 +240,15 @@ export function DatePicker({
     return () => window.removeEventListener("resize", updatePosition);
   }, [updatePosition]);
 
-  useClickOutside(ref, onClose);
+  const requestDismiss = useCallback(() => {
+    if (mutationPendingRef.current) {
+      setDismissFeedback("Save in progress. Wait for it to finish before closing the date picker.");
+      return;
+    }
+    onClose();
+  }, [onClose]);
+
+  useClickOutside(ref, requestDismiss);
   useFocusTrap(ref, true, returnFocusTarget, triggerRef);
 
   // Capture Escape before parent dialogs so dismissing the picker does not also close task detail.
@@ -248,11 +258,11 @@ export function DatePicker({
       event.preventDefault();
       event.stopPropagation();
       event.stopImmediatePropagation();
-      onClose();
+      requestDismiss();
     };
     window.addEventListener("keydown", handler, true);
     return () => window.removeEventListener("keydown", handler, true);
-  }, [onClose]);
+  }, [requestDismiss]);
 
   const prevMonth = () => {
     if (viewMonth === 0) {
@@ -284,9 +294,11 @@ export function DatePicker({
         activatedControl ??
         (document.activeElement instanceof HTMLElement ? document.activeElement : null);
       setMutationError(null);
+      setDismissFeedback(null);
 
       const finish = (result: void | TaskMutationOutcome<unknown>) => {
         if (isTaskMutationOutcome(result) && !isTaskMutationApplied(result)) {
+          setDismissFeedback(null);
           setMutationError(result.message);
           requestAnimationFrame(() => focusTarget?.focus({ preventScroll: true }));
           return;
@@ -294,6 +306,7 @@ export function DatePicker({
         onClose();
       };
       const fail = (error: unknown) => {
+        setDismissFeedback(null);
         setMutationError(taskMutationThrownMessage(error, "The date could not be saved."));
         requestAnimationFrame(() => focusTarget?.focus({ preventScroll: true }));
       };
@@ -446,6 +459,7 @@ export function DatePicker({
           showTime ? timezoneId : null,
           dateTimeError ? errorId : null,
           mutationError ? mutationErrorId : null,
+          dismissFeedback ? dismissFeedbackId : null,
         ]
           .filter(Boolean)
           .join(" ") || undefined
@@ -642,14 +656,18 @@ export function DatePicker({
       </div>
 
       <TaskMutationFeedback message={mutationError} id={mutationErrorId} />
+      <TaskMutationFeedback
+        message={dismissFeedback}
+        id={dismissFeedbackId}
+        className="mt-2 rounded-md border border-warning/40 bg-warning/10 p-2 text-xs text-on-surface"
+      />
 
       {showTime && (
         <div className="-mx-3 -mb-3 mt-3 flex flex-shrink-0 justify-end gap-2 border-t border-border bg-surface px-3 py-3">
           <button
             type="button"
-            onClick={onClose}
-            disabled={mutationPending}
-            className="min-h-11 rounded-md px-3 text-sm text-on-surface-secondary hover:bg-surface-secondary"
+            onClick={requestDismiss}
+            className="min-h-11 rounded-md px-3 text-sm text-on-surface-secondary hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
           >
             Cancel
           </button>

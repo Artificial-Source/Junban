@@ -92,6 +92,8 @@ Purpose:
 - kanban-style task organization for project work
 - drag-and-drop movement between sections/columns
 
+Board columns are named regions with native named task lists. Cards use separate task-named controls for move, completion, and opening details; card containers are non-interactive. The move control is the sole `setActivatorNodeRef` pointer/keyboard activator, hover-hidden actions reveal on focus, and `DndContext` supplies KeyboardSensor instructions plus column-aware arrow-key coordinates. Move and completion outcomes are awaited with same-render duplicate suppression, `aria-busy`, local alerts, and focused retry. Known applied persistence-pending completion is never domain-retried.
+
 ### Calendar
 
 `src/ui/views/Calendar.tsx`
@@ -110,6 +112,8 @@ Related subviews and hooks live in `src/ui/views/calendar/`.
 Purpose:
 
 - Eisenhower-style priority organization
+
+Matrix quadrants are named regions with native named task lists, and each card has sibling Move, Complete, and Open task buttons (24px minimum for compact controls). Keyboard drag activation uses the named move button, `setActivatorNodeRef`, KeyboardSensor, column-aware arrow-key coordinates, and screen-reader instructions. Quadrant updates and completion are awaited; rejected outcomes retain the card context and expose a local focused retry rather than becoming an unhandled promise.
 
 ### Stats
 
@@ -170,7 +174,7 @@ Purpose:
 
 - full-page task detail editing and navigation
 
-Task mutation callbacks remain `Promise<TaskMutationOutcome<…>>` from `App` through `AppLayout` and `ViewRenderer`. Rejected title/description/subtask/metadata edits retain their local draft and focus. A rejected route-task delete does not navigate; navigation happens only after `isTaskMutationApplied`, including the known-applied persistence-pending state.
+Task mutation callbacks remain `Promise<TaskMutationOutcome<…>>` from `App` through `AppLayout` and `ViewRenderer`. Editor workflow is owned by `task.id`: same-task priority/metadata refreshes do not reset dirty title, description, or subtask drafts and do not clear local failures. Each committed title/description field synchronizes only while its editor is clean and not pending. Rejected edits retain draft and focus. A rejected route-task delete does not navigate; navigation happens only after `isTaskMutationApplied`, including the known-applied persistence-pending state.
 
 ### Dopamine Menu
 

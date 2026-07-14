@@ -2,7 +2,15 @@ import { expect, test } from "@playwright/test";
 import { DEFAULT_PROJECT_COLORS } from "../../src/config/defaults.js";
 import { ACCENT_COLORS } from "../../src/ui/components/onboarding/constants.js";
 import { expectNoUnexpectedAxeViolations } from "./accessibility.js";
-import { createTaskViaApi, navigateTo, openTaskDetail, setupPage } from "./helpers.js";
+import {
+  activateBuiltinPlugin,
+  createProjectViaApi,
+  createTaskViaApi,
+  navigateTo,
+  openTaskDetail,
+  setupPage,
+  updateTaskViaApi,
+} from "./helpers.js";
 
 type Rgb = [number, number, number];
 
@@ -73,9 +81,18 @@ test.describe("critical workflow accessibility", () => {
     await expect(editTask).toBeFocused();
     await expect(editTask.locator("..")).toHaveCSS("opacity", "1");
 
-    await taskControls[0].focus();
-    await taskControls[0].press("Space");
-    await expect(page.getByRole("dialog", { name: "Task details" })).toHaveCount(0);
+    await expectNoUnexpectedAxeViolations(page, testInfo, {
+      name: "inbox-main",
+      include: "#main-content",
+      knownFindings: [],
+    });
+
+    await expectNoUnexpectedAxeViolations(page, testInfo, {
+      name: "app-shell",
+      include: "body",
+      exclude: "#main-content",
+      knownFindings: [],
+    });
 
     await taskOpen.focus();
     await taskOpen.press("Enter");
@@ -83,6 +100,10 @@ test.describe("critical workflow accessibility", () => {
     await expect(taskDetails).toBeVisible();
     await taskDetails.getByRole("button", { name: "Close" }).click();
     await expect(taskDetails).not.toBeVisible();
+
+    await taskControls[0].focus();
+    await taskControls[0].press("Space");
+    await expect(page.getByRole("dialog", { name: "Task details" })).toHaveCount(0);
 
     const main = page.getByRole("main");
     const skipLink = page.getByRole("link", { name: "Skip to main content" });
@@ -112,21 +133,135 @@ test.describe("critical workflow accessibility", () => {
       expect(box!.height).toBeGreaterThanOrEqual(24);
     }
 
+    await navigateTo(page, "Today");
+    await expect(main).toBeFocused();
+  });
+
+  test("seeded Board, Matrix, and sub-task controls are semantic, keyboard operable, and pass axe", async ({
+    page,
+  }, testInfo) => {
+    const project = await createProjectViaApi(page, "Accessible Board", { viewStyle: "board" });
+    const sectionResponse = await page.request.post("/api/sections", {
+      data: { projectId: project.id, name: "Doing" },
+    });
+    const section = await sectionResponse.json();
+    await createTaskViaApi(page, "Board keyboard task", { projectId: project.id });
+    await createTaskViaApi(page, "Matrix keyboard task", { priority: 3 });
+    const parent = await createTaskViaApi(page, "Sub-task parent");
+    const child = await createTaskViaApi(page, "Keyboard child");
+    const sibling = await createTaskViaApi(page, "Keyboard sibling");
+    await updateTaskViaApi(page, child.id, { parentId: parent.id });
+    await updateTaskViaApi(page, sibling.id, { parentId: parent.id });
+    await activateBuiltinPlugin(page, "matrix");
+    await page.reload();
+    await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
+
+    const expectCompactControl = async (control: ReturnType<typeof page.getByRole>) => {
+      await expect(control).toBeVisible();
+      const box = await control.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.width).toBeGreaterThanOrEqual(24);
+      expect(box!.height).toBeGreaterThanOrEqual(24);
+      await control.focus();
+      await expect(control).toBeFocused();
+    };
+
+    await navigateTo(page, "Accessible Board");
+    const boardMove = page.getByRole("button", { name: "Move task Board keyboard task" });
+    const boardComplete = page.getByRole("button", {
+      name: /Complete task: Board keyboard task/,
+    });
+    const boardOpen = page.getByRole("button", { name: "Open task: Board keyboard task" });
+    await expectCompactControl(boardMove);
+    await expectCompactControl(boardComplete);
+    await expect(boardOpen).toBeVisible();
+    await boardMove.focus();
+    await expect(boardMove).toHaveCSS("opacity", "1");
     await expectNoUnexpectedAxeViolations(page, testInfo, {
-      name: "inbox-main",
+      name: "seeded-board",
       include: "#main-content",
       knownFindings: [],
     });
+    await boardMove.press("Space");
+    await expect(boardMove).toHaveAttribute("aria-pressed", "true");
+    await page.waitForTimeout(50);
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByRole("status").filter({ hasText: section.id })).toContainText(
+      "was moved over droppable area",
+    );
+    await boardMove.press("Space");
+    await expect(boardMove).not.toHaveAttribute("aria-pressed");
+    await expect(
+      page.getByRole("region", { name: "Doing" }).getByRole("button", {
+        name: "Open task: Board keyboard task",
+      }),
+    ).toBeVisible();
 
+    await navigateTo(page, "Matrix");
+    const matrixMove = page.getByRole("button", { name: "Move task Matrix keyboard task" });
+    const matrixComplete = page.getByRole("button", {
+      name: "Complete task: Matrix keyboard task",
+    });
+    const matrixOpen = page.getByRole("button", { name: "Open task: Matrix keyboard task" });
+    await expectCompactControl(matrixMove);
+    await expectCompactControl(matrixComplete);
+    await expect(matrixOpen).toBeVisible();
+    await matrixMove.focus();
+    await expect(matrixMove).toHaveCSS("opacity", "1");
     await expectNoUnexpectedAxeViolations(page, testInfo, {
-      name: "app-shell",
-      include: "body",
-      exclude: "#main-content",
+      name: "seeded-matrix",
+      include: "#main-content",
       knownFindings: [],
     });
+    await matrixMove.press("Space");
+    await expect(matrixMove).toHaveAttribute("aria-pressed", "true");
+    await page.waitForTimeout(50);
+    await page.keyboard.press("ArrowLeft");
+    await expect(page.getByRole("status").filter({ hasText: "q3" })).toContainText(
+      "was moved over droppable area",
+    );
+    await matrixMove.press("Space");
+    await expect(matrixMove).not.toHaveAttribute("aria-pressed");
+    await expect(
+      page.getByRole("region", { name: /Delegate/ }).getByRole("button", {
+        name: "Open task: Matrix keyboard task",
+      }),
+    ).toBeVisible();
 
-    await navigateTo(page, "Today");
-    await expect(main).toBeFocused();
+    await navigateTo(page, "Inbox");
+    await openTaskDetail(page, "Sub-task parent");
+    const details = page.getByRole("dialog", { name: "Task details" });
+    const subtaskMove = details.getByRole("button", { name: "Reorder sub-task Keyboard child" });
+    const subtaskComplete = details.getByRole("button", {
+      name: "Complete sub-task: Keyboard child",
+    });
+    const subtaskOpen = details.getByRole("button", { name: "Open sub-task: Keyboard child" });
+    await expectCompactControl(subtaskMove);
+    await expectCompactControl(subtaskComplete);
+    await expectCompactControl(subtaskOpen);
+    await subtaskMove.focus();
+    await expect(subtaskMove).toHaveCSS("opacity", "1");
+    await expectNoUnexpectedAxeViolations(page, testInfo, {
+      name: "seeded-sub-task-controls",
+      include: '[role="dialog"][aria-label="Task details"]',
+      knownFindings: [],
+    });
+    await subtaskMove.press("Space");
+    await expect(subtaskMove).toHaveAttribute("aria-pressed", "true");
+    await page.waitForTimeout(50);
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("status").filter({ hasText: sibling.id })).toContainText(
+      "was moved over droppable area",
+    );
+    await subtaskMove.press("Space");
+    await expect(subtaskMove).not.toHaveAttribute("aria-pressed");
+    await expect
+      .poll(async () =>
+        details
+          .getByRole("button", { name: /^Open sub-task:/ })
+          .evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label"))),
+      )
+      .toEqual(["Open sub-task: Keyboard sibling", "Open sub-task: Keyboard child"]);
   });
 
   test("reminder date/time dialog remains labeled and usable in a 320px viewport", async ({

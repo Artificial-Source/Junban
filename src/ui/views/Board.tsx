@@ -1,9 +1,10 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import {
   DndContext,
   DragOverlay,
   useDroppable,
   useDraggable,
+  KeyboardSensor,
   PointerSensor,
   useSensor,
   useSensors,
@@ -19,6 +20,8 @@ import {
   TaskMutationFeedback,
   taskMutationThrownMessage,
 } from "../components/TaskMutationFeedback.js";
+import { useTaskCompletion } from "../hooks/useTaskCompletion.js";
+import { columnKeyboardCoordinates } from "../dnd/columnKeyboardCoordinates.js";
 
 interface BoardProps {
   project: Project;
@@ -50,9 +53,14 @@ function DraggableCard({
   onSelect: (id: string) => void;
   isSelected: boolean;
 }) {
-  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
-    id: task.id,
-  });
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, isDragging } =
+    useDraggable({ id: task.id });
+  const {
+    activate: activateCompletion,
+    buttonRef: completionButtonRef,
+    error: completionError,
+    pending: completionPending,
+  } = useTaskCompletion({ task, onToggle });
 
   const style: React.CSSProperties = transform
     ? { transform: `translate3d(${transform.x}px, ${transform.y}px, 0)` }
@@ -65,61 +73,69 @@ function DraggableCard({
   const priorityCircleColor = task.priority
     ? `border-priority-${task.priority}`
     : "border-on-surface-muted";
+  const completionErrorId = `board-completion-error-${task.id}`;
 
   return (
-    <div
+    <article
       ref={setNodeRef}
       style={style}
-      className={`group bg-surface rounded-md p-3 border border-border shadow-sm cursor-pointer transition-all duration-150 ${priorityBorder} ${
+      aria-busy={completionPending || undefined}
+      className={`group relative rounded-md border border-border bg-surface p-3 shadow-sm transition-all duration-150 ${priorityBorder} ${
         isDragging ? "opacity-30" : ""
       } ${isSelected ? "ring-1 ring-accent bg-accent/5" : "hover:shadow-md"}`}
-      onClick={() => onSelect(task.id)}
     >
       <div className="flex items-start gap-2">
-        {/* Drag handle */}
-        <span
+        {/* Actual pointer and keyboard drag activator. */}
+        <button
+          type="button"
           {...attributes}
           {...listeners}
-          role="img"
-          aria-label="Drag to reorder"
-          className="cursor-grab text-on-surface-muted hover:text-on-surface-secondary select-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 mt-0.5 flex-shrink-0"
+          ref={setActivatorNodeRef}
+          id={`board-drag-${task.id}`}
+          aria-label={`Move task ${task.title}`}
+          className="mt-0.5 flex h-6 w-6 flex-shrink-0 cursor-grab items-center justify-center rounded text-on-surface-muted opacity-0 transition-opacity duration-150 hover:text-on-surface-secondary group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
         >
-          <GripVertical size={14} />
-        </span>
+          <GripVertical size={14} aria-hidden="true" />
+        </button>
 
-        {/* Checkbox circle */}
+        {/* Completion is a sibling of opening and dragging. */}
         <button
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggle(task.id);
-          }}
+          ref={completionButtonRef}
+          type="button"
+          onClick={() => void activateCompletion()}
+          disabled={completionPending}
+          aria-busy={completionPending || undefined}
+          aria-describedby={completionError ? completionErrorId : undefined}
           aria-label={
             task.status === "completed"
-              ? "Mark task incomplete"
-              : `Complete task${priority ? ` (${priority.label})` : ""}`
+              ? `Mark task incomplete: ${task.title}`
+              : `Complete task: ${task.title}${priority ? ` (${priority.label})` : ""}`
           }
-          className={`w-4 h-4 rounded-full border-2 flex-shrink-0 mt-0.5 transition-all duration-200 ${
+          className={`mt-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full border-2 transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60 ${
             task.status === "completed" ? "bg-success border-success" : priorityCircleColor
           }`}
         />
 
-        {/* Title */}
-        <span
-          className={`text-sm flex-1 min-w-0 ${
+        {/* Dedicated semantic open-details target. */}
+        <button
+          type="button"
+          onClick={() => onSelect(task.id)}
+          aria-label={`Open task: ${task.title}`}
+          className={`min-h-6 min-w-0 flex-1 rounded text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action ${
             task.status === "completed" ? "line-through text-on-surface-muted" : "text-on-surface"
           }`}
         >
           {task.title}
-        </span>
+        </button>
       </div>
 
       {/* Metadata row: tags + due date */}
       {(task.tags.length > 0 || task.dueDate) && (
-        <div className="flex items-center gap-1.5 mt-2 ml-6 flex-wrap">
+        <div className="ml-8 mt-2 flex flex-wrap items-center gap-1.5">
           {task.tags.map((tag) => (
             <span
               key={tag.id}
-              className={`font-mono text-xs px-1.5 py-0 rounded-md ${
+              className={`rounded-md px-1.5 py-0 font-mono text-xs ${
                 tag.color ? "" : "bg-surface-tertiary text-on-surface-secondary"
               }`}
               style={
@@ -133,17 +149,22 @@ function DraggableCard({
           ))}
           {task.dueDate && (
             <span
-              className={`text-xs flex items-center gap-1 flex-shrink-0 ${
-                isOverdue ? "text-error font-medium" : "text-on-surface-muted"
+              className={`flex flex-shrink-0 items-center gap-1 text-xs ${
+                isOverdue ? "font-medium text-error" : "text-on-surface-muted"
               }`}
             >
-              <Calendar size={11} />
+              <Calendar size={11} aria-hidden="true" />
               {new Date(task.dueDate).toLocaleDateString()}
             </span>
           )}
         </div>
       )}
-    </div>
+      <TaskMutationFeedback
+        id={completionErrorId}
+        message={completionError}
+        className="mt-2 rounded-md border border-error/30 bg-error/5 p-2 text-xs text-error"
+      />
+    </article>
   );
 }
 
@@ -166,51 +187,52 @@ function BoardColumn({
   const { setNodeRef, isOver } = useDroppable({ id: columnId });
 
   return (
-    <div
+    <section
       ref={setNodeRef}
-      className={`w-full md:min-w-[280px] md:max-w-[320px] bg-surface-secondary rounded-lg p-3 flex flex-col flex-shrink-0 transition-colors duration-150 ${
+      aria-label={`${title} board column`}
+      className={`flex w-full flex-shrink-0 flex-col rounded-lg bg-surface-secondary p-3 transition-colors duration-150 md:min-w-[280px] md:max-w-[320px] ${
         isOver ? "ring-2 ring-accent/50 bg-accent/5" : ""
       }`}
     >
-      {/* Column header */}
-      <div className="flex items-center justify-between mb-3 px-1">
+      <div className="mb-3 flex items-center justify-between px-1">
         <h3 className="text-sm font-semibold text-on-surface">{title}</h3>
-        <span className="text-xs text-on-surface-muted bg-surface-tertiary px-1.5 py-0.5 rounded-full">
+        <span className="rounded-full bg-surface-tertiary px-1.5 py-0.5 text-xs text-on-surface-muted">
           {tasks.length}
         </span>
       </div>
 
-      {/* Cards */}
-      <div className="flex flex-col gap-2 flex-1 min-h-[60px]">
-        {tasks.map((task) => (
-          <DraggableCard
-            key={task.id}
-            task={task}
-            onToggle={onToggle}
-            onSelect={onSelect}
-            isSelected={selectedTaskId === task.id}
-          />
-        ))}
-        {tasks.length === 0 && (
-          <div className="text-xs text-on-surface-muted text-center py-4 border-2 border-dashed border-border/50 rounded-md">
+      <div className="flex min-h-[60px] flex-1 flex-col">
+        {tasks.length > 0 ? (
+          <ul className="space-y-2" aria-label={`Tasks in ${title}`}>
+            {tasks.map((task) => (
+              <li key={task.id}>
+                <DraggableCard
+                  task={task}
+                  onToggle={onToggle}
+                  onSelect={onSelect}
+                  isSelected={selectedTaskId === task.id}
+                />
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="rounded-md border-2 border-dashed border-border/50 py-4 text-center text-xs text-on-surface-muted">
             Drop tasks here
-          </div>
+          </p>
         )}
       </div>
-    </div>
+    </section>
   );
 }
 
-/** Card rendered inside the drag overlay (floating ghost). */
 function DragOverlayCard({ task }: { task: Task }) {
   const priorityBorder = task.priority ? (PRIORITY_BORDER_COLORS[task.priority] ?? "") : "";
-
   return (
     <div
-      className={`bg-surface rounded-md p-3 border border-accent/30 shadow-lg rotate-2 opacity-90 min-w-[260px] ${priorityBorder}`}
+      className={`min-w-[260px] rotate-2 rounded-md border border-accent/30 bg-surface p-3 opacity-90 shadow-lg ${priorityBorder}`}
     >
       <div className="flex items-start gap-2">
-        <span className="text-on-surface-muted mt-0.5">
+        <span className="mt-0.5 text-on-surface-muted" aria-hidden="true">
           <GripVertical size={14} />
         </span>
         <span className="text-sm text-on-surface">{task.title}</span>
@@ -232,12 +254,14 @@ export function Board({
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
   const [movePending, setMovePending] = useState(false);
   const [moveError, setMoveError] = useState<string | null>(null);
+  const movePendingRef = useRef(false);
 
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }));
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: columnKeyboardCoordinates }),
+  );
 
   const sortedSections = [...sections].sort((a, b) => a.sortOrder - b.sortOrder);
-
-  // Group tasks by sectionId
   const noSectionTasks = tasks.filter((t) => t.sectionId === null);
   const tasksBySection = new Map<string, Task[]>();
   for (const section of sortedSections) {
@@ -254,77 +278,76 @@ export function Board({
   const handleDragEnd = useCallback(
     async (event: DragEndEvent) => {
       setActiveDragId(null);
+      if (movePendingRef.current) return;
       const { active, over } = event;
       if (!over) return;
 
       const taskId = active.id as string;
       const targetColumnId = over.id as string;
-
-      // Determine the new sectionId (null for "no-section" column)
       const newSectionId = targetColumnId === "__no_section__" ? null : targetColumnId;
+      const task = tasks.find((candidate) => candidate.id === taskId);
+      if (!task || task.sectionId === newSectionId) return;
 
-      // Find the task's current sectionId
-      const task = tasks.find((t) => t.id === taskId);
-      if (!task) return;
-
-      // Only call onMoveTask if the section actually changed
-      if (task.sectionId !== newSectionId) {
-        setMovePending(true);
-        setMoveError(null);
-        try {
-          const outcome = await onMoveTask(taskId, newSectionId);
-          if (!isTaskMutationApplied(outcome)) setMoveError(outcome.message);
-        } catch (caught) {
-          setMoveError(taskMutationThrownMessage(caught, "The task could not be moved."));
-        } finally {
-          setMovePending(false);
+      movePendingRef.current = true;
+      setMovePending(true);
+      setMoveError(null);
+      try {
+        const outcome = await onMoveTask(taskId, newSectionId);
+        if (!isTaskMutationApplied(outcome)) {
+          setMoveError(outcome.message);
+          requestAnimationFrame(() => document.getElementById(`board-drag-${taskId}`)?.focus());
         }
+      } catch (caught) {
+        setMoveError(taskMutationThrownMessage(caught, "The task could not be moved."));
+        requestAnimationFrame(() => document.getElementById(`board-drag-${taskId}`)?.focus());
+      } finally {
+        movePendingRef.current = false;
+        setMovePending(false);
       }
     },
     [tasks, onMoveTask],
   );
 
-  const handleDragCancel = useCallback(() => {
-    setActiveDragId(null);
-  }, []);
-
+  const handleDragCancel = useCallback(() => setActiveDragId(null), []);
   const activeDragTask = activeDragId ? tasks.find((t) => t.id === activeDragId) : null;
 
   return (
     <DndContext
       sensors={movePending ? [] : sensors}
+      accessibility={{
+        screenReaderInstructions: {
+          draggable:
+            "To move a task, press Space on its Move task button. Use the arrow keys to choose a board column, then press Space to drop or Escape to cancel.",
+        },
+      }}
       onDragStart={handleDragStart}
       onDragEnd={(event) => void handleDragEnd(event)}
       onDragCancel={handleDragCancel}
     >
-      <div>
+      <div aria-busy={movePending || undefined}>
         <TaskMutationFeedback message={moveError} />
-      </div>
-      <div className="flex flex-col md:flex-row gap-4 md:overflow-x-auto pb-4 -mx-2 px-2 md:snap-x md:snap-mandatory">
-        {/* "No section" column */}
-        <BoardColumn
-          columnId="__no_section__"
-          title="No section"
-          tasks={noSectionTasks}
-          onToggle={onToggleTask}
-          onSelect={onSelectTask}
-          selectedTaskId={selectedTaskId}
-        />
-
-        {/* One column per section */}
-        {sortedSections.map((section) => (
+        <div className="-mx-2 flex flex-col gap-4 px-2 pb-4 md:flex-row md:overflow-x-auto md:snap-x md:snap-mandatory">
           <BoardColumn
-            key={section.id}
-            columnId={section.id}
-            title={section.name}
-            tasks={tasksBySection.get(section.id) ?? []}
+            columnId="__no_section__"
+            title="No section"
+            tasks={noSectionTasks}
             onToggle={onToggleTask}
             onSelect={onSelectTask}
             selectedTaskId={selectedTaskId}
           />
-        ))}
+          {sortedSections.map((section) => (
+            <BoardColumn
+              key={section.id}
+              columnId={section.id}
+              title={section.name}
+              tasks={tasksBySection.get(section.id) ?? []}
+              onToggle={onToggleTask}
+              onSelect={onSelectTask}
+              selectedTaskId={selectedTaskId}
+            />
+          ))}
+        </div>
       </div>
-
       <DragOverlay>{activeDragTask ? <DragOverlayCard task={activeDragTask} /> : null}</DragOverlay>
     </DndContext>
   );

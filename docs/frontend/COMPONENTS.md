@@ -29,7 +29,7 @@
 - **Key Exports:** `TaskItem` (wrapped in `React.memo`)
 - **Props:**
   - `task: Task` -- the task data
-  - `onToggle: (id: string) => void`
+  - `onToggle: (id: string) => Promise<TaskMutationOutcome<Task>>`
   - `onSelect: (id: string) => void`
   - `isSelected: boolean`, `isMultiSelected?: boolean`, `showCheckbox?: boolean`
   - `onMultiSelect?: (id, modifierState) => void`
@@ -39,7 +39,7 @@
   - `onUpdateDueDate?`, `onContextMenu?`, `isBlocked?`
 - **Key Dependencies:** `lucide-react` icons, `DatePicker.tsx`, `TaskItemContent.tsx`, `TaskItemActions.tsx`, `core/types.js`
 - **Used By:** `TaskList.tsx` through the base and enhanced task-list implementations
-- **Notes:** The row container is non-interactive. Its `Task: {title}` button is the only open-details target; completion, edit, due-date, expand, and drag controls are sibling buttons with task-specific accessible names. Compact icon controls are at least 24 by 24 CSS pixels, stop Enter/Space propagation, expose focus-visible rings, and reveal hover actions with `group-focus-within`. The sortable path places keyboard/pointer listeners only on the named `Reorder task {title}` handle.
+- **Notes:** The row container is non-interactive. Its `Task: {title}` button is the only open-details target; completion, edit, due-date, expand, and drag controls are sibling buttons with task-specific accessible names. Compact icon controls are at least 24 by 24 CSS pixels, stop Enter/Space propagation, expose focus-visible rings, and reveal hover actions with `group-focus-within`. Completion is awaited at the leaf, is disabled and `aria-busy` while unresolved, suppresses same-render repeat activation, and retains a focused local alert/retry after rejection. A committed-persistence-pending completion is already applied and is never domain-retried. The sortable path places pointer/keyboard listeners only on the named `Reorder task {title}` handle and supplies screen-reader keyboard instructions.
 
 ---
 
@@ -50,7 +50,7 @@
 - **Key Exports:** `TaskList`
 - **Props:**
   - `tasks: Task[]`
-  - `onToggle: (id: string) => void`
+  - `onToggle: (id: string) => Promise<TaskMutationOutcome<Task>>`
   - `onSelect: (id: string) => void`
   - `onReorder?: (orderedIds: string[]) => Promise<TaskMutationOutcome<void>>`
   - `selectedTaskId: string | null`
@@ -87,21 +87,21 @@
   - `onAddComment?, onUpdateComment?, onDeleteComment?` -- awaited comment mutation callbacks
 - **Key Dependencies:** `SubtaskSection.tsx`, `TaskMetadataSidebar.tsx`, `MarkdownMessage.tsx`, `TaskCommentsActivity.tsx`, `lucide-react`
 - **Used By:** `App.tsx` (rendered as overlay when a task is selected)
-- **Notes:** Title, description, subtask add/edit, hierarchy, reorder, metadata, and delete callbacks retain `Promise<TaskMutationOutcome<…>>` through the leaf. Editors/drafts, expanded controls, order, confirmation context, and focus remain on rejected outcomes; controls disable while pending. Applied persistence-pending transitions like an applied change while the global lifecycle recovery remains visible. Comment draft handling remains independently awaited and unchanged. Focus is trapped in the dialog while open.
+- **Notes:** Title, description, subtask add/edit, hierarchy, reorder, metadata, relation, comment, and delete mutations are awaited within the modal. The panel resets workflow state only when `task.id` changes; same-task refreshes preserve dirty title/description/subtask/comment/relation drafts and local failures, while each clean idle committed field can synchronize independently. Relation reads are task-scoped loading/ready/error states: task changes immediately hide old-task data, same-task refresh failures retain last-known data, and Retry is local. Editors, order, confirmation context, and focus remain on rejected outcomes. All close/navigation paths are guarded while an owned mutation is unresolved, with accessible save-in-progress feedback, so a later failure cannot be unmounted. Applied persistence-pending transitions once as an applied change while global lifecycle recovery remains visible. Focus is trapped in the dialog while open, including nested portal-owned date pickers.
 
 ---
 
 ### SubtaskBlock.tsx
 
 - **Path:** `src/ui/components/SubtaskBlock.tsx` (141 lines)
-- **Purpose:** Renders an individual subtask row with inline editing, completion toggle, and delete button. Wraps in a sortable container for DnD.
+- **Purpose:** Renders an individual subtask row with semantic title editing, completion, open-details, and a dedicated sortable activator.
 - **Key Exports:** `SubtaskBlock`, `SortableSubtaskBlock`
 - **Props:**
   - `subtask: Task`
   - `onComplete, onDelete, onUpdate` -- callbacks
 - **Key Dependencies:** `@dnd-kit/sortable`, `@dnd-kit/utilities`, `lucide-react`
 - **Used By:** `SubtaskSection.tsx`
-- **Notes:** Double-click or Enter to start editing. Escape cancels edit. Saves on blur or Enter.
+- **Notes:** Title editing, opening, completion, and drag activation are task-named sibling native controls rather than a pointer-only title. Compact controls are at least 24px with focus-visible treatment; hover-hidden actions also reveal on focus. Completion follows the awaited leaf contract with duplicate suppression, `aria-busy`, a local alert, and focused retry. `SortableSubtaskBlock` attaches listeners and `setActivatorNodeRef` only to the named reorder button.
 
 ---
 
@@ -117,7 +117,7 @@
   - `onComplete?, onDelete?, onUpdate?, onReorder?` -- subtask action callbacks
 - **Key Dependencies:** `@dnd-kit/core`, `@dnd-kit/sortable`, `SubtaskBlock.tsx`, `lucide-react`
 - **Used By:** `TaskDetailPanel.tsx`, `TaskPage.tsx`
-- **Notes:** Collapsed by default if there are no subtasks. Progress bar uses accent color. Shows "X of Y" completion count.
+- **Notes:** The section preserves add/reorder drafts until acknowledgement and reports rejected outcomes locally. DnD uses pointer plus keyboard sensors, a dedicated activator per child, and explicit screen-reader keyboard instructions. Progress uses the accent color and shows the completed/total count.
 
 ---
 
@@ -160,12 +160,12 @@
   - `tasks: Task[]` -- overdue tasks
   - `projects: Map<string, Project>` -- project lookup map
   - `onSelectTask: (id: string) => void`
-  - `onToggleTask: (id: string) => void`
+  - `onToggleTask: (id: string) => Promise<TaskMutationOutcome<Task>>`
   - `onReschedule: (taskId: string) => void`
   - `selectedTaskId?: string | null`
 - **Key Dependencies:** `lucide-react` (AlertTriangle, ChevronDown, ChevronRight, Calendar), `core/types.js`
 - **Used By:** `Today.tsx`, `Upcoming.tsx`
-- **Notes:** Collapsible section with red "Overdue" header and count badge. Each task has a calendar icon button to reschedule to today.
+- **Notes:** The section/header expose native disclosure semantics. Each overdue row has sibling `Open task: {title}` and `Complete task: {title}` controls instead of a clickable container. Completion is awaited, duplicate activation is blocked while `aria-busy`, and rejection leaves a visible local alert plus focused retry; applied-persistence-pending is not retried.
 
 ---
 
@@ -653,7 +653,7 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
   - `portalTarget?: HTMLElement | null` -- owning modal subtree captured by a trigger before the picker opens
 - **Key Dependencies:** `ui/utils/local-wall-time.ts`, `useClickOutside.ts`, `useFocusTrap.ts`
 - **Used By:** task item date controls, task metadata, and context-menu custom date/reminder flows
-- **Notes:** Date-only mode retains immediate selection. Date/time mode is an `aria-modal` dialog with a focus trap and explicit draft/apply behavior. The picker awaits an async mutation result, disables duplicate activation, and closes only for applied outcomes; rejection retains the exact date/time/DST draft and restores action focus with a local alert. Stored reminder values remain absolute UTC instants. DST gaps and repeated-time disambiguation are unchanged.
+- **Notes:** Date-only mode retains immediate selection. Date/time mode is an `aria-modal` dialog with a focus trap and explicit draft/apply behavior. The picker awaits an async mutation result, disables duplicate activation, and closes only for applied outcomes; rejection retains the exact date/time/DST draft and restores action focus with a local alert. Escape, outside press, and Cancel are guarded while a mutation is unresolved and announce save-in-progress feedback instead of unmounting the pending selection or its later failure. Nested picker Escape handling remains inside the owning task-detail modal. Stored reminder values remain absolute UTC instants; DST gaps and repeated-time disambiguation are unchanged.
 
 ---
 
@@ -941,7 +941,7 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
   - `returnFocusTarget?: HTMLElement | null` -- queue-time focus fallback
 - **Key Dependencies:** None
 - **Used By:** `App.tsx` (via UndoContext)
-- **Notes:** Uses `role="alert"` with assertive, atomic live-region semantics and exposes a labeled dismiss control. Non-actionable feedback may auto-dismiss; actionable toasts remain until the user acts or dismisses them. While an async action is pending, repeat activation is guarded and its button is disabled. Manual dismissal and action completion both remove only the toast's stable ID, so a late completion cannot consume the next queue item. Keyboard focus returns to the prior connected element unless the action focused a new destination. `UndoContext` preserves reminder FIFO order while replacing invalid undo actions. Reminder **View** resolves the current route when clicked, navigates between full task routes, and otherwise opens task detail; delivery acknowledgement occurs when this toast is enqueued, never when **View** is later activated.
+- **Notes:** Uses `role="alert"` with assertive, atomic live-region semantics and exposes a labeled dismiss control. Non-actionable feedback may auto-dismiss; actionable toasts remain until the user acts or dismisses them. While an async action is pending, repeat activation is guarded and its button is disabled. Fulfillment dismisses only that stable toast ID. Rejection is caught inside the component, leaves the exact action visible and enabled, shows a bounded error, and restores action focus for retry—there is no rejected event-handler promise. Keyboard focus returns to the prior connected element unless the action focused a new destination. `UndoContext` preserves reminder FIFO order and binds Redo to the exact stack token; rejected redo keeps both the action toast and redo entry. Reminder **View** resolves the current route when clicked, navigates between full task routes, and otherwise opens task detail; delivery acknowledgement occurs when this toast is enqueued, never when **View** is later activated.
 
 ---
 

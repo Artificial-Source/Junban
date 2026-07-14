@@ -77,6 +77,29 @@ describe("Toast", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("keeps the exact action visible and re-enabled when it rejects, then dismisses on retry success", async () => {
+    const onAction = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new Error("Redo persistence failed"))
+      .mockResolvedValueOnce(undefined);
+    render(<ToastHarness onAction={onAction} />);
+    const action = screen.getByRole("button", { name: "View" });
+
+    fireEvent.click(action);
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent("Redo persistence failed"),
+    );
+
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(action).not.toBeDisabled();
+    expect(action).toHaveFocus();
+    expect(onAction).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(action);
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(onAction).toHaveBeenCalledTimes(2);
+  });
+
   it("guards a pending action and its eventual completion dismisses only its own ID", async () => {
     let resolveAction!: () => void;
     const pendingAction = new Promise<void>((resolve) => {

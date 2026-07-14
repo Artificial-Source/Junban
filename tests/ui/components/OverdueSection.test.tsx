@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 vi.mock("lucide-react", () => ({
   AlertTriangle: (props: any) => <svg data-testid="alert-icon" {...props} />,
@@ -10,6 +10,14 @@ vi.mock("lucide-react", () => ({
 
 import { OverdueSection } from "../../../src/ui/components/OverdueSection.js";
 import type { Task, Project } from "../../../src/core/types.js";
+
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((resolvePromise) => {
+    resolve = resolvePromise;
+  });
+  return { promise, resolve };
+}
 
 function makeTask(overrides: Partial<Task> = {}): Task {
   return {
@@ -38,7 +46,13 @@ describe("OverdueSection", () => {
     tasks: [makeTask()],
     projects: new Map<string, Project>(),
     onSelectTask: vi.fn(),
-    onToggleTask: vi.fn(),
+    onToggleTask: vi.fn().mockResolvedValue({
+      state: "durably-acknowledged",
+      operation: "tasks.complete",
+      committed: true,
+      durablyAcknowledged: true,
+      value: makeTask(),
+    }),
     onReschedule: vi.fn(),
     selectedTaskId: null,
   };
@@ -58,8 +72,48 @@ describe("OverdueSection", () => {
   it("calls onToggleTask when circle is clicked", () => {
     const onToggleTask = vi.fn();
     render(<OverdueSection {...defaultProps} onToggleTask={onToggleTask} />);
-    fireEvent.click(screen.getByLabelText("Complete task"));
+    fireEvent.click(screen.getByLabelText("Complete task: Test Task"));
     expect(onToggleTask).toHaveBeenCalledWith("t1");
+  });
+
+  it("uses named sibling open and completion controls at least 24px wide", () => {
+    render(<OverdueSection {...defaultProps} />);
+    const complete = screen.getByRole("button", { name: "Complete task: Test Task" });
+    const open = screen.getByRole("button", { name: "Open task: Test Task" });
+    expect(complete.parentElement).toBe(open.parentElement);
+    expect(complete.className).toContain("h-6");
+    expect(complete.className).toContain("w-6");
+    expect(complete.className).toContain("focus-visible:ring-2");
+    expect(open.className).toContain("focus-visible:ring-2");
+  });
+
+  it("blocks repeat completion and exposes a local focused retry", async () => {
+    const save = deferred<{
+      state: "failed";
+      operation: "tasks.complete";
+      committed: false;
+      message: string;
+      retryable: true;
+    }>();
+    const onToggleTask = vi.fn().mockReturnValue(save.promise);
+    render(<OverdueSection {...defaultProps} onToggleTask={onToggleTask} />);
+    const complete = screen.getByRole("button", { name: "Complete task: Test Task" });
+    fireEvent.click(complete);
+    fireEvent.click(complete);
+    expect(onToggleTask).toHaveBeenCalledTimes(1);
+    expect(complete).toBeDisabled();
+
+    await act(async () =>
+      save.resolve({
+        state: "failed",
+        operation: "tasks.complete",
+        committed: false,
+        message: "Overdue completion rejected",
+        retryable: true,
+      }),
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("Overdue completion rejected");
+    await waitFor(() => expect(complete).toHaveFocus());
   });
 
   it("calls onSelectTask when row is clicked", () => {

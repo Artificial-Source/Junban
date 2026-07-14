@@ -116,7 +116,8 @@ export function UndoProvider({ children }: { children: ReactNode }) {
           label: "Redo",
           onClick: async () => {
             const redoneEntry = await undoManager.redoWithToken(entry.token);
-            if (redoneEntry) enqueueToast(`Redone: ${redoneEntry.action.description}`);
+            if (!redoneEntry) throw new Error("This redo action is no longer available.");
+            enqueueToast(`Redone: ${redoneEntry.action.description}`);
           },
         },
         entry.token,

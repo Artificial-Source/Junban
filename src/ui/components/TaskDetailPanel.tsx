@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, useCallback } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Task, UpdateTaskInput, TaskComment, TaskActivity } from "../../core/types.js";
 import type { DataLoadState, ScopedDataLoadState } from "../context/AppStateContext.js";
 import * as taskApi from "../api/tasks.js";
 import { SubtaskSection } from "./SubtaskSection.js";
 import { TaskMetadataSidebar } from "./TaskMetadataSidebar.js";
 import { useGeneralSettings } from "../context/SettingsContext.js";
-import { TaskRelations } from "./task-detail/TaskRelations.js";
+import { TaskRelations, type TaskRelationsLoadState } from "./task-detail/TaskRelations.js";
 import { TaskCommentsActivity } from "./task-detail/TaskCommentsActivity.js";
 import { TaskDetailHeader } from "./task-detail/TaskDetailHeader.js";
 import { TaskDetailDescription } from "./task-detail/TaskDetailDescription.js";
@@ -86,6 +86,64 @@ export function TaskDetailPanel({
   const dialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(dialogRef, true);
 
+  // The modal owns every mutation started within it so dismissal cannot discard
+  // a later failure. A generation fences results from a deliberately changed task.
+  const [trackedMutationPending, setTrackedMutationPending] = useState(false);
+  const pendingMutationCountRef = useRef(0);
+  const relationMutationPendingRef = useRef(false);
+  const [relationMutationPending, setRelationMutationPending] = useState(false);
+  const workflowGenerationRef = useRef(0);
+  const scopedTaskIdRef = useRef(task.id);
+  const committedTitleRef = useRef(task.title);
+  const [dismissFeedback, setDismissFeedback] = useState<string | null>(null);
+
+  const trackMutation = useCallback(async <T,>(action: () => Promise<T>): Promise<T> => {
+    const generation = workflowGenerationRef.current;
+    pendingMutationCountRef.current += 1;
+    setTrackedMutationPending(true);
+    try {
+      return await action();
+    } finally {
+      if (workflowGenerationRef.current === generation) {
+        pendingMutationCountRef.current = Math.max(0, pendingMutationCountRef.current - 1);
+        if (pendingMutationCountRef.current === 0) {
+          setTrackedMutationPending(false);
+          if (!relationMutationPendingRef.current) setDismissFeedback(null);
+        }
+      }
+    }
+  }, []);
+
+  const trackedUpdate = useCallback(
+    (id: string, input: UpdateTaskInput) => trackMutation(() => onUpdate(id, input)),
+    [onUpdate, trackMutation],
+  );
+  const trackedDelete = useCallback(
+    (id: string) => trackMutation(() => onDelete(id)),
+    [onDelete, trackMutation],
+  );
+  const trackedIndent = useCallback(
+    (id: string) => trackMutation(() => onIndent!(id)),
+    [onIndent, trackMutation],
+  );
+  const trackedOutdent = useCallback(
+    (id: string) => trackMutation(() => onOutdent!(id)),
+    [onOutdent, trackMutation],
+  );
+  const trackedAddSubtask = useCallback(
+    (parentId: string, childTitle: string) =>
+      trackMutation(() => onAddSubtask!(parentId, childTitle)),
+    [onAddSubtask, trackMutation],
+  );
+  const trackedToggleSubtask = useCallback(
+    (id: string) => trackMutation(() => onToggleSubtask!(id)),
+    [onToggleSubtask, trackMutation],
+  );
+  const trackedReorder = useCallback(
+    (orderedIds: string[]) => trackMutation(() => onReorder!(orderedIds)),
+    [onReorder, trackMutation],
+  );
+
   // Comments & activity tab state
   const [activeTab, setActiveTab] = useState<"comments" | "activity">("comments");
   const [newComment, setNewComment] = useState("");
@@ -99,76 +157,163 @@ export function TaskDetailPanel({
   const [editingSubtaskTitle, setEditingSubtaskTitle] = useState("");
   const [focusedSubtaskIdx, setFocusedSubtaskIdx] = useState(-1);
 
-  // Relations state
+  // Relations are explicitly scoped. Old-task arrays may exist in state for one
+  // render, but loadState prevents them from being exposed under the new task.
   const [relBlocks, setRelBlocks] = useState<Task[]>([]);
   const [relBlockedBy, setRelBlockedBy] = useState<Task[]>([]);
+  const [relationLoadState, setRelationLoadState] = useState<TaskRelationsLoadState>({
+    status: "loading",
+    scopeId: task.id,
+    hasData: false,
+    error: null,
+  });
+  const relationRequestRef = useRef(0);
   const [relSearch, setRelSearch] = useState("");
   const [relSearchOpen, setRelSearchOpen] = useState(false);
 
+  // Reset workflow state only for a new task identity. A same-task metadata or
+  // refresh render leaves drafts and local errors intact, and only syncs a clean,
+  // idle title field to its latest committed value.
   useEffect(() => {
-    setTitle(task.title);
-    setEditingSubtaskId(null);
-    setEditingSubtaskTitle("");
-    setFocusedSubtaskIdx(-1);
-    setTaskEditError(null);
-    newCommentRef.current = "";
-    setNewComment("");
-    setEditingCommentId(null);
-    setEditingCommentContent("");
-    setRelSearch("");
-    setRelSearchOpen(false);
-  }, [task]);
+    if (scopedTaskIdRef.current !== task.id) {
+      scopedTaskIdRef.current = task.id;
+      committedTitleRef.current = task.title;
+      workflowGenerationRef.current += 1;
+      pendingMutationCountRef.current = 0;
+      relationMutationPendingRef.current = false;
+      taskEditPendingRef.current = false;
+      setTrackedMutationPending(false);
+      setRelationMutationPending(false);
+      setDismissFeedback(null);
+      setTitle(task.title);
+      setTaskEditPending(false);
+      setTaskEditError(null);
+      setActiveTab("comments");
+      newCommentRef.current = "";
+      setNewComment("");
+      setEditingCommentId(null);
+      setEditingCommentContent("");
+      setCommentError(null);
+      setEditingSubtaskId(null);
+      setEditingSubtaskTitle("");
+      setFocusedSubtaskIdx(-1);
+      setRelBlocks([]);
+      setRelBlockedBy([]);
+      setRelationLoadState({
+        status: "loading",
+        scopeId: task.id,
+        hasData: false,
+        error: null,
+      });
+      setRelSearch("");
+      setRelSearchOpen(false);
+      return;
+    }
 
-  // Load relations
-  useEffect(() => {
-    let cancelled = false;
-    taskApi.getTaskRelations(task.id).then((r) => {
-      if (!cancelled) {
-        setRelBlocks(r.blocks);
-        setRelBlockedBy(r.blockedBy);
-      }
+    if (!taskEditPendingRef.current) {
+      const previousCommitted = committedTitleRef.current;
+      committedTitleRef.current = task.title;
+      setTitle((current) => (current === previousCommitted ? task.title : current));
+    }
+  }, [task.id, task.title, taskEditPending]);
+
+  const loadRelations = useCallback(async (taskId: string) => {
+    const request = ++relationRequestRef.current;
+    setRelationLoadState((current) => {
+      const sameScope = current.scopeId === taskId;
+      return {
+        status: "loading",
+        scopeId: taskId,
+        hasData: sameScope && current.hasData,
+        error: null,
+      };
     });
-    return () => {
-      cancelled = true;
-    };
-  }, [task.id]);
+    try {
+      const relations = await taskApi.getTaskRelations(taskId);
+      if (relationRequestRef.current !== request || scopedTaskIdRef.current !== taskId) return;
+      setRelBlocks(relations.blocks);
+      setRelBlockedBy(relations.blockedBy);
+      setRelationLoadState({ status: "ready", scopeId: taskId, hasData: true, error: null });
+    } catch (caught) {
+      if (relationRequestRef.current !== request || scopedTaskIdRef.current !== taskId) return;
+      setRelationLoadState((current) => ({
+        status: "error",
+        scopeId: taskId,
+        hasData: current.scopeId === taskId && current.hasData,
+        error: taskMutationThrownMessage(caught, "Relations could not be loaded."),
+      }));
+    }
+  }, []);
 
-  // Escape to close
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+    void loadRelations(task.id);
+  }, [loadRelations, task.id]);
+
+  const handleRelationPendingChange = useCallback((pending: boolean) => {
+    relationMutationPendingRef.current = pending;
+    setRelationMutationPending(pending);
+    if (!pending && pendingMutationCountRef.current === 0) setDismissFeedback(null);
+  }, []);
+
+  const mutationPending = trackedMutationPending || relationMutationPending;
+  const requestClose = useCallback(() => {
+    if (pendingMutationCountRef.current > 0 || relationMutationPendingRef.current) {
+      setDismissFeedback("Save in progress. Wait for it to finish before closing task details.");
+      return;
+    }
+    onClose();
+  }, [onClose]);
+
+  const guardTaskNavigation = useCallback((action?: () => void) => {
+    if (!action) return;
+    if (pendingMutationCountRef.current > 0 || relationMutationPendingRef.current) {
+      setDismissFeedback("Save in progress. Wait for it to finish before leaving this task.");
+      return;
+    }
+    action();
+  }, []);
+
+  // Escape is guarded while an owned save is unresolved. Nested modal handlers
+  // capture and stop their own Escape before this listener.
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") requestClose();
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
+  }, [requestClose]);
 
   const handleTitleBlur = async () => {
     const trimmed = title.trim();
     if (!trimmed || trimmed === task.title || taskEditPendingRef.current) return;
+    const requestTaskId = task.id;
     taskEditPendingRef.current = true;
     setTaskEditPending(true);
     setTaskEditError(null);
     try {
-      const outcome = await onUpdate(task.id, { title: trimmed });
+      const outcome = await trackedUpdate(task.id, { title: trimmed });
+      if (scopedTaskIdRef.current !== requestTaskId) return;
       if (!isTaskMutationApplied(outcome)) {
         setTaskEditError(outcome.message);
         requestAnimationFrame(() => titleRef.current?.focus({ preventScroll: true }));
       }
     } catch (caught) {
+      if (scopedTaskIdRef.current !== requestTaskId) return;
       setTaskEditError(taskMutationThrownMessage(caught, "The task title could not be saved."));
       requestAnimationFrame(() => titleRef.current?.focus({ preventScroll: true }));
     } finally {
-      taskEditPendingRef.current = false;
-      setTaskEditPending(false);
+      if (scopedTaskIdRef.current === requestTaskId) {
+        taskEditPendingRef.current = false;
+        setTaskEditPending(false);
+      }
     }
   };
 
   const handleDescriptionChange = useCallback(
-    async (description: string | null) => onUpdate(task.id, { description }),
-    [task.id, onUpdate],
+    async (description: string | null) => trackedUpdate(task.id, { description }),
+    [task.id, trackedUpdate],
   );
 
-  // Subtask inline edit handlers
   const handleStartEdit = useCallback((child: Task) => {
     setEditingSubtaskId(child.id);
     setEditingSubtaskTitle(child.title);
@@ -187,11 +332,13 @@ export function TaskDetailPanel({
       return durablyAcknowledgedTaskMutation("tasks.update", original);
     }
 
+    const requestTaskId = task.id;
     taskEditPendingRef.current = true;
     setTaskEditPending(true);
     setTaskEditError(null);
     try {
-      const outcome = await onUpdate(editingSubtaskId, { title: trimmed });
+      const outcome = await trackedUpdate(editingSubtaskId, { title: trimmed });
+      if (scopedTaskIdRef.current !== requestTaskId) return outcome;
       if (isTaskMutationApplied(outcome)) {
         setEditingSubtaskId(null);
         setEditingSubtaskTitle("");
@@ -200,20 +347,26 @@ export function TaskDetailPanel({
       }
       return outcome;
     } catch (caught) {
-      setTaskEditError(taskMutationThrownMessage(caught, "The sub-task title could not be saved."));
+      if (scopedTaskIdRef.current === requestTaskId) {
+        setTaskEditError(
+          taskMutationThrownMessage(caught, "The sub-task title could not be saved."),
+        );
+      }
       return taskMutationErrorOutcome<Task>("tasks.update", caught);
     } finally {
-      taskEditPendingRef.current = false;
-      setTaskEditPending(false);
+      if (scopedTaskIdRef.current === requestTaskId) {
+        taskEditPendingRef.current = false;
+        setTaskEditPending(false);
+      }
     }
-  }, [editingSubtaskId, editingSubtaskTitle, allTasks, onUpdate, task]);
+  }, [editingSubtaskId, editingSubtaskTitle, allTasks, trackedUpdate, task]);
 
   const handleCancelEdit = useCallback(() => {
+    if (taskEditPendingRef.current) return;
     setEditingSubtaskId(null);
     setEditingSubtaskTitle("");
   }, []);
 
-  // Comment handlers
   const handleNewCommentChange = useCallback((value: string) => {
     newCommentRef.current = value;
     setNewComment(value);
@@ -223,14 +376,16 @@ export function TaskDetailPanel({
     const submittedDraft = newCommentRef.current;
     const trimmed = submittedDraft.trim();
     if (!trimmed || !onAddComment) return;
+    const requestTaskId = task.id;
 
-    // Clear the captured draft before starting the async save. The ref makes a second
-    // Enter/click in the same render a no-op and tracks any newer draft while this save settles.
+    // Clearing the captured draft closes the same-render duplicate-submit window.
+    // A rejected save restores it only if no newer draft has replaced it.
     newCommentRef.current = "";
     setNewComment("");
     setCommentError(null);
 
     const handleFailure = (error: unknown) => {
+      if (scopedTaskIdRef.current !== requestTaskId) return;
       setCommentError(error instanceof Error ? error.message : "The comment could not be saved.");
       if (newCommentRef.current === "") {
         newCommentRef.current = submittedDraft;
@@ -239,42 +394,47 @@ export function TaskDetailPanel({
     };
 
     try {
-      void onAddComment(task.id, trimmed).catch(handleFailure);
+      void trackMutation(() => onAddComment(task.id, trimmed)).catch(handleFailure);
     } catch (error: unknown) {
       handleFailure(error);
     }
-  }, [onAddComment, task.id]);
+  }, [onAddComment, task.id, trackMutation]);
 
   const handleSaveCommentEdit = useCallback(
     (commentId: string) => {
       const trimmed = editingCommentContent.trim();
       if (!trimmed || !onUpdateComment) return;
+      const requestTaskId = task.id;
       setCommentError(null);
-      void onUpdateComment(commentId, trimmed)
+      void trackMutation(() => onUpdateComment(commentId, trimmed))
         .then(() => {
+          if (scopedTaskIdRef.current !== requestTaskId) return;
           setEditingCommentId(null);
           setEditingCommentContent("");
         })
         .catch((error: unknown) => {
+          if (scopedTaskIdRef.current !== requestTaskId) return;
           setCommentError(
             error instanceof Error ? error.message : "The comment edit could not be saved.",
           );
         });
     },
-    [editingCommentContent, onUpdateComment],
+    [editingCommentContent, onUpdateComment, task.id, trackMutation],
   );
 
   const handleDeleteComment = useCallback(
     (commentId: string) => {
       if (!onDeleteComment) return;
+      const requestTaskId = task.id;
       setCommentError(null);
-      void onDeleteComment(commentId).catch((error: unknown) => {
+      void trackMutation(() => onDeleteComment(commentId)).catch((error: unknown) => {
+        if (scopedTaskIdRef.current !== requestTaskId) return;
         setCommentError(
           error instanceof Error ? error.message : "The comment could not be deleted.",
         );
       });
     },
-    [onDeleteComment],
+    [onDeleteComment, task.id, trackMutation],
   );
 
   const showCommentsActivity =
@@ -286,39 +446,47 @@ export function TaskDetailPanel({
       role="dialog"
       aria-modal="true"
       aria-label="Task details"
-      onClick={onClose}
+      aria-busy={mutationPending || undefined}
+      aria-describedby={dismissFeedback ? `task-detail-dismiss-feedback-${task.id}` : undefined}
+      onClick={requestClose}
     >
       <div
         ref={dialogRef}
         className="bg-surface shadow-xl border border-border flex flex-col fixed bottom-0 left-0 right-0 h-[85vh] max-h-[calc(100vh-var(--height-bottom-nav))] rounded-t-xl md:relative md:inset-auto md:rounded-lg md:w-full md:max-w-4xl md:h-[85vh] md:max-h-[85vh] md:mx-4 animate-slide-up-fade md:animate-scale-fade-in"
-        onClick={(e) => e.stopPropagation()}
+        onClick={(event) => event.stopPropagation()}
       >
-        {/* Header */}
         <TaskDetailHeader
           task={task}
           allTasks={allTasks}
           projectName={projectName}
-          onClose={onClose}
-          onDelete={onDelete}
-          onSelect={onSelect}
-          onIndent={onIndent}
-          onOutdent={onOutdent}
-          onNavigatePrev={onNavigatePrev}
-          onNavigateNext={onNavigateNext}
-          onOpenFullPage={onOpenFullPage}
+          onClose={requestClose}
+          onDelete={trackedDelete}
+          onSelect={onSelect ? (id) => guardTaskNavigation(() => onSelect(id)) : undefined}
+          onIndent={onIndent ? trackedIndent : undefined}
+          onOutdent={onOutdent ? trackedOutdent : undefined}
+          onNavigatePrev={() => guardTaskNavigation(onNavigatePrev)}
+          onNavigateNext={() => guardTaskNavigation(onNavigateNext)}
+          onOpenFullPage={
+            onOpenFullPage ? (id) => guardTaskNavigation(() => onOpenFullPage(id)) : undefined
+          }
           hasPrev={hasPrev}
           hasNext={hasNext}
         />
 
-        {/* Two-column body */}
+        <TaskMutationFeedback
+          id={`task-detail-dismiss-feedback-${task.id}`}
+          message={dismissFeedback}
+          className="mx-3 mt-2 rounded-md border border-warning/40 bg-warning/10 p-2 text-xs text-on-surface md:mx-6"
+        />
+
         <div className="flex flex-col md:flex-row flex-1 overflow-hidden">
-          {/* Left column -- main content */}
           <div className="flex-1 overflow-auto p-3 md:p-6 space-y-4">
             <input
               ref={titleRef}
               type="text"
+              aria-label="Task title"
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(event) => setTitle(event.target.value)}
               onBlur={() => void handleTitleBlur()}
               disabled={taskEditPending}
               aria-describedby={taskEditError ? `task-edit-error-${task.id}` : undefined}
@@ -328,7 +496,6 @@ export function TaskDetailPanel({
 
             <TaskMutationFeedback message={taskEditError} id={`task-edit-error-${task.id}`} />
 
-            {/* Description */}
             <TaskDetailDescription
               description={task.description}
               onDescriptionChange={handleDescriptionChange}
@@ -346,14 +513,13 @@ export function TaskDetailPanel({
               onSaveEdit={handleSaveEdit}
               onCancelEdit={handleCancelEdit}
               editPending={taskEditPending}
-              onToggle={onToggleSubtask}
-              onSelect={onSelect}
-              onAddSubtask={onAddSubtask}
-              onReorder={onReorder}
+              onToggle={onToggleSubtask ? trackedToggleSubtask : undefined}
+              onSelect={onSelect ? (id) => guardTaskNavigation(() => onSelect(id)) : undefined}
+              onAddSubtask={onAddSubtask ? trackedAddSubtask : undefined}
+              onReorder={onReorder ? trackedReorder : undefined}
               onFocusedIdxChange={setFocusedSubtaskIdx}
             />
 
-            {/* Relations */}
             <TaskRelations
               task={task}
               allTasks={allTasks}
@@ -361,14 +527,16 @@ export function TaskDetailPanel({
               setRelBlocks={setRelBlocks}
               relBlockedBy={relBlockedBy}
               setRelBlockedBy={setRelBlockedBy}
+              loadState={relationLoadState}
+              onRetryLoad={() => void loadRelations(task.id)}
               relSearch={relSearch}
               setRelSearch={setRelSearch}
               relSearchOpen={relSearchOpen}
               setRelSearchOpen={setRelSearchOpen}
-              onSelect={onSelect}
+              onSelect={onSelect ? (id) => guardTaskNavigation(() => onSelect(id)) : undefined}
+              onMutationPendingChange={handleRelationPendingChange}
             />
 
-            {/* Comments & Activity */}
             {showCommentsActivity && (
               <TaskCommentsActivity
                 activeTab={activeTab}
@@ -393,11 +561,11 @@ export function TaskDetailPanel({
             )}
           </div>
 
-          {/* Right column -- metadata sidebar */}
           <TaskMetadataSidebar
+            key={task.id}
             task={task}
-            onUpdate={onUpdate}
-            onDelete={onDelete}
+            onUpdate={trackedUpdate}
+            onDelete={trackedDelete}
             availableTags={availableTags}
             tagLoadState={tagLoadState}
             onRetryTags={onRetryTags}

@@ -1,9 +1,10 @@
-import React, { useCallback, useState, useMemo } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import {
   DndContext,
   DragOverlay,
   useDroppable,
   useDraggable,
+  KeyboardSensor,
   PointerSensor,
   useSensor,
   useSensors,
@@ -13,7 +14,13 @@ import {
 import { GripVertical } from "lucide-react";
 import { toDateKey } from "../../utils/format-date.js";
 import type { Task, UpdateTaskInput } from "../../core/types.js";
-import type { TaskMutationOutcome } from "../task-mutations.js";
+import { isTaskMutationApplied, type TaskMutationOutcome } from "../task-mutations.js";
+import { useTaskCompletion } from "../hooks/useTaskCompletion.js";
+import { columnKeyboardCoordinates } from "../dnd/columnKeyboardCoordinates.js";
+import {
+  TaskMutationFeedback,
+  taskMutationThrownMessage,
+} from "../components/TaskMutationFeedback.js";
 
 interface MatrixProps {
   tasks: Task[];
@@ -78,113 +85,157 @@ function classifyTask(task: Task, today: string): Quadrant {
 
 function DraggableTaskCard({
   task,
+  onToggle,
   onSelect,
   isSelected,
 }: {
   task: Task;
+  onToggle: (id: string) => Promise<TaskMutationOutcome<Task>>;
   onSelect: (id: string) => void;
   isSelected: boolean;
 }) {
-  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
-    id: task.id,
-  });
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, isDragging } =
+    useDraggable({ id: task.id });
+  const {
+    activate: activateCompletion,
+    buttonRef: completionButtonRef,
+    error: completionError,
+    pending: completionPending,
+  } = useTaskCompletion({ task, onToggle });
 
   const style: React.CSSProperties = transform
     ? { transform: `translate3d(${transform.x}px, ${transform.y}px, 0)` }
     : {};
+  const completionErrorId = `matrix-completion-error-${task.id}`;
 
   return (
-    <div
+    <article
       ref={setNodeRef}
       style={style}
-      className={`group flex items-center gap-2 bg-surface rounded-md px-2.5 py-2.5 md:py-1.5 border border-border text-sm cursor-pointer transition-all min-h-[44px] md:min-h-0 ${
+      aria-busy={completionPending || undefined}
+      className={`group relative flex min-h-[44px] items-center gap-2 rounded-md border border-border bg-surface px-2.5 py-2.5 text-sm transition-all md:min-h-0 md:py-1.5 ${
         isDragging ? "opacity-30" : ""
       } ${isSelected ? "ring-1 ring-accent bg-accent/5" : "hover:shadow-sm"}`}
-      onClick={() => onSelect(task.id)}
     >
-      <span
+      <button
+        type="button"
         {...attributes}
         {...listeners}
-        role="img"
-        aria-label="Drag to reorder"
-        className="cursor-grab text-on-surface-muted hover:text-on-surface-secondary opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0"
+        ref={setActivatorNodeRef}
+        id={`matrix-drag-${task.id}`}
+        aria-label={`Move task ${task.title}`}
+        className="flex h-6 w-6 flex-shrink-0 cursor-grab items-center justify-center rounded text-on-surface-muted opacity-0 transition-opacity hover:text-on-surface-secondary group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
       >
-        <GripVertical size={14} />
-      </span>
-      <span className="text-on-surface truncate flex-1">{task.title}</span>
+        <GripVertical size={14} aria-hidden="true" />
+      </button>
+      <button
+        ref={completionButtonRef}
+        type="button"
+        onClick={() => void activateCompletion()}
+        disabled={completionPending}
+        aria-busy={completionPending || undefined}
+        aria-describedby={completionError ? completionErrorId : undefined}
+        aria-label={`Complete task: ${task.title}`}
+        className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full border-2 border-on-surface-muted transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
+      />
+      <button
+        type="button"
+        onClick={() => onSelect(task.id)}
+        aria-label={`Open task: ${task.title}`}
+        className="min-h-6 min-w-0 flex-1 truncate rounded text-left text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action"
+      >
+        {task.title}
+      </button>
       {task.priority && task.priority <= 2 && (
-        <span className="text-[10px] px-1 rounded bg-error/10 text-error flex-shrink-0">
+        <span className="flex-shrink-0 rounded bg-error/10 px-1 text-[10px] text-error">
           P{task.priority}
         </span>
       )}
-    </div>
+      <TaskMutationFeedback
+        id={completionErrorId}
+        message={completionError}
+        className="absolute left-8 right-2 top-full z-20 mt-1 rounded-md border border-error/30 bg-surface p-2 text-xs text-error shadow-lg"
+      />
+    </article>
   );
 }
 
 function DroppableQuadrant({
   config,
   tasks,
+  onToggle,
   onSelect,
   selectedTaskId,
 }: {
   config: QuadrantConfig;
   tasks: Task[];
+  onToggle: (id: string) => Promise<TaskMutationOutcome<Task>>;
   onSelect: (id: string) => void;
   selectedTaskId: string | null;
 }) {
   const { isOver, setNodeRef } = useDroppable({ id: config.id });
 
   return (
-    <div
+    <section
       ref={setNodeRef}
-      className={`rounded-lg border p-2 md:p-3 flex flex-col min-h-[150px] md:min-h-[200px] transition-colors ${config.bgClass} ${config.borderClass} ${
+      aria-labelledby={`matrix-${config.id}-heading`}
+      className={`flex min-h-[150px] flex-col rounded-lg border p-2 transition-colors md:min-h-[200px] md:p-3 ${config.bgClass} ${config.borderClass} ${
         isOver ? "ring-2 ring-accent" : ""
       }`}
     >
       <div className="mb-2">
-        <h3 className="text-sm font-semibold text-on-surface">{config.title}</h3>
+        <h2 id={`matrix-${config.id}-heading`} className="text-sm font-semibold text-on-surface">
+          {config.title}
+        </h2>
         <p className="text-xs text-on-surface-muted">{config.subtitle}</p>
       </div>
-      <div className="flex-1 space-y-1.5 overflow-auto">
-        {tasks.map((task) => (
-          <DraggableTaskCard
-            key={task.id}
-            task={task}
-            onSelect={onSelect}
-            isSelected={selectedTaskId === task.id}
-          />
-        ))}
-        {tasks.length === 0 && (
-          <p className="text-xs text-on-surface-muted/50 text-center py-4">Drop tasks here</p>
+      <div className="flex-1 overflow-auto">
+        {tasks.length > 0 ? (
+          <ul className="space-y-1.5" aria-label={`Tasks in ${config.title}`}>
+            {tasks.map((task) => (
+              <li key={task.id}>
+                <DraggableTaskCard
+                  task={task}
+                  onToggle={onToggle}
+                  onSelect={onSelect}
+                  isSelected={selectedTaskId === task.id}
+                />
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="py-4 text-center text-xs text-on-surface-muted">Drop tasks here</p>
         )}
       </div>
-      <div className="mt-2 text-xs text-on-surface-muted text-right">
+      <div className="mt-2 text-right text-xs text-on-surface-muted">
         {tasks.length} {tasks.length === 1 ? "task" : "tasks"}
       </div>
-    </div>
+    </section>
   );
 }
 
 export function Matrix({
   tasks,
-  onToggleTask: _onToggleTask,
+  onToggleTask,
   onSelectTask,
   onUpdateTask,
   selectedTaskId,
 }: MatrixProps) {
   const today = toDateKey(new Date());
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
+  const [movePending, setMovePending] = useState(false);
+  const [moveError, setMoveError] = useState<string | null>(null);
+  const movePendingRef = useRef(false);
 
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: columnKeyboardCoordinates }),
+  );
 
   const pendingTasks = useMemo(() => tasks.filter((t) => t.status === "pending"), [tasks]);
-
   const quadrantTasks = useMemo(() => {
     const map: Record<Quadrant, Task[]> = { q1: [], q2: [], q3: [], q4: [] };
-    for (const task of pendingTasks) {
-      const q = classifyTask(task, today);
-      map[q].push(task);
-    }
+    for (const task of pendingTasks) map[classifyTask(task, today)].push(task);
     return map;
   }, [pendingTasks, today]);
 
@@ -197,22 +248,19 @@ export function Matrix({
   }, []);
 
   const handleDragEnd = useCallback(
-    (event: DragEndEvent) => {
+    async (event: DragEndEvent) => {
       setDraggedTaskId(null);
+      if (movePendingRef.current) return;
       const { active, over } = event;
       if (!over) return;
 
       const taskId = active.id as string;
       const targetQuadrant = over.id as Quadrant;
-      const task = pendingTasks.find((t) => t.id === taskId);
-      if (!task) return;
-
-      const currentQuadrant = classifyTask(task, today);
-      if (currentQuadrant === targetQuadrant) return;
+      const task = pendingTasks.find((candidate) => candidate.id === taskId);
+      if (!task || classifyTask(task, today) === targetQuadrant) return;
 
       const todayISO = new Date().toISOString();
-      const updates: Record<string, unknown> = {};
-
+      const updates: UpdateTaskInput = {};
       switch (targetQuadrant) {
         case "q1":
           updates.priority = 1;
@@ -232,38 +280,66 @@ export function Matrix({
           break;
       }
 
-      onUpdateTask(taskId, updates);
+      movePendingRef.current = true;
+      setMovePending(true);
+      setMoveError(null);
+      try {
+        const outcome = await onUpdateTask(taskId, updates);
+        if (!isTaskMutationApplied(outcome)) {
+          setMoveError(outcome.message);
+          requestAnimationFrame(() => document.getElementById(`matrix-drag-${taskId}`)?.focus());
+        }
+      } catch (caught) {
+        setMoveError(taskMutationThrownMessage(caught, "The task could not be moved."));
+        requestAnimationFrame(() => document.getElementById(`matrix-drag-${taskId}`)?.focus());
+      } finally {
+        movePendingRef.current = false;
+        setMovePending(false);
+      }
     },
     [pendingTasks, today, onUpdateTask],
   );
 
   return (
-    <div className="h-full flex flex-col">
-      <div className="flex items-center justify-between mb-4 md:mb-6">
-        <h1 className="text-2xl md:text-3xl font-bold text-on-surface">Matrix</h1>
+    <div className="flex h-full flex-col" aria-busy={movePending || undefined}>
+      <div className="mb-4 flex items-center justify-between md:mb-6">
+        <h1 className="text-2xl font-bold text-on-surface md:text-3xl">Matrix</h1>
         <span className="text-sm text-on-surface-muted">
           {pendingTasks.length} {pendingTasks.length === 1 ? "task" : "tasks"}
         </span>
       </div>
+      <TaskMutationFeedback message={moveError} />
 
-      <DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 flex-1">
+      <DndContext
+        sensors={movePending ? [] : sensors}
+        accessibility={{
+          screenReaderInstructions: {
+            draggable:
+              "To move a task, press Space on its Move task button. Use the arrow keys to choose a matrix quadrant, then press Space to drop or Escape to cancel.",
+          },
+        }}
+        onDragStart={handleDragStart}
+        onDragEnd={(event) => void handleDragEnd(event)}
+        onDragCancel={() => setDraggedTaskId(null)}
+      >
+        <div className="grid flex-1 grid-cols-1 gap-4 md:grid-cols-2">
           {QUADRANTS.map((config) => (
             <DroppableQuadrant
               key={config.id}
               config={config}
               tasks={quadrantTasks[config.id]}
+              onToggle={onToggleTask}
               onSelect={onSelectTask}
               selectedTaskId={selectedTaskId}
             />
           ))}
         </div>
         <DragOverlay>
-          {draggedTask && (
-            <div className="bg-surface rounded-md px-2.5 py-1.5 border border-accent shadow-lg text-sm text-on-surface">
+          {draggedTask ? (
+            <div className="rounded-md border border-accent bg-surface px-2.5 py-1.5 text-sm text-on-surface shadow-lg">
               {draggedTask.title}
             </div>
-          )}
+          ) : null}
         </DragOverlay>
       </DndContext>
     </div>

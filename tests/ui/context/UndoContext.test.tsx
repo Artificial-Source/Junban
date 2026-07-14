@@ -70,6 +70,16 @@ function TestConsumer({ actionLog = [] }: { actionLog?: string[] }) {
         Toast action
       </button>
       <button
+        data-testid="safe-toast-action"
+        onClick={() =>
+          void Promise.resolve(toast?.onAction?.()).catch((error: Error) =>
+            setOperationError(error.message),
+          )
+        }
+      >
+        Safe toast action
+      </button>
+      <button
         data-testid="show-toast"
         onClick={() => showToast("Custom message", { label: "Do it", onClick: () => {} })}
       >
@@ -107,6 +117,22 @@ function TestConsumer({ actionLog = [] }: { actionLog?: string[] }) {
         }}
       >
         Perform failing undo
+      </button>
+      <button
+        data-testid="perform-failing-redo"
+        onClick={async () => {
+          const execute = vi
+            .fn<() => Promise<void>>()
+            .mockResolvedValueOnce(undefined)
+            .mockRejectedValueOnce(new Error("redo rejected"));
+          await undoManager.perform({
+            description: "Failing redo",
+            execute,
+            undo: vi.fn().mockResolvedValue(undefined),
+          });
+        }}
+      >
+        Perform failing redo
       </button>
       <button
         data-testid="perform-action-a"
@@ -277,6 +303,27 @@ describe("UndoContext", () => {
     expect(screen.getByTestId("toast")).toHaveTextContent("null");
     expect(screen.getByTestId("can-undo")).toHaveTextContent("true");
     expect(screen.getByTestId("can-redo")).toHaveTextContent("false");
+  });
+
+  it("keeps the exact redo toast and stack entry when its action rejects", async () => {
+    render(
+      <UndoProvider>
+        <TestConsumer />
+      </UndoProvider>,
+    );
+    await act(async () => screen.getByTestId("perform-failing-redo").click());
+    await act(async () => screen.getByTestId("undo").click());
+
+    expect(screen.getByTestId("toast-message")).toHaveTextContent("Undone: Failing redo");
+    act(() => screen.getByTestId("safe-toast-action").click());
+    await waitFor(() =>
+      expect(screen.getByTestId("operation-error")).toHaveTextContent("redo rejected"),
+    );
+
+    expect(screen.getByTestId("toast-message")).toHaveTextContent("Undone: Failing redo");
+    expect(screen.getByTestId("toast-action-label")).toHaveTextContent("Redo");
+    expect(screen.getByTestId("can-redo")).toHaveTextContent("true");
+    expect(screen.getByTestId("can-undo")).toHaveTextContent("false");
   });
 
   it("redo does nothing when redo stack is empty", async () => {

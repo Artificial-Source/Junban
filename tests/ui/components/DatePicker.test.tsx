@@ -20,6 +20,14 @@ const newYork2024: TimezoneOffsetResolver = (instantMs) => {
   return 300;
 };
 
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((resolvePromise) => {
+    resolve = resolvePromise;
+  });
+  return { promise, resolve };
+}
+
 function dateButton(dateValue: string): HTMLButtonElement {
   const button = document.querySelector<HTMLButtonElement>(`[data-date="${dateValue}"]`);
   if (!button) throw new Error(`Missing calendar day ${dateValue}`);
@@ -212,6 +220,45 @@ describe("DatePicker date/time draft", () => {
       hasTime: true,
     });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("guards Escape, outside click, and Cancel while a save is unresolved", async () => {
+    const save = deferred<{
+      state: "failed";
+      operation: "tasks.update";
+      committed: false;
+      message: string;
+      retryable: true;
+    }>();
+    renderDateTimePicker({ onChange: () => save.promise });
+    fireEvent.click(dateButton("2026-03-16"));
+    const apply = screen.getByRole("button", { name: "Apply" });
+    fireEvent.click(apply);
+
+    expect(apply).toBeDisabled();
+    expect(screen.getByTestId("date-picker")).toHaveAttribute("aria-busy", "true");
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.mouseDown(document.body);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("Save in progress");
+    expect(dateButton("2026-03-16")).toHaveAttribute("aria-pressed", "true");
+
+    await act(async () =>
+      save.resolve({
+        state: "failed",
+        operation: "tasks.update",
+        committed: false,
+        message: "Date save rejected",
+        retryable: true,
+      }),
+    );
+    act(() => vi.runOnlyPendingTimers());
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Date save rejected");
+    expect(onClose).not.toHaveBeenCalled();
+    expect(apply).toHaveFocus();
   });
 
   it("keeps the date/time draft open and focused when an update is rejected", async () => {

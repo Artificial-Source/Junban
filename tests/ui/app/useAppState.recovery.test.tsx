@@ -134,6 +134,23 @@ describe("useAppState auxiliary read recovery", () => {
     expect(screen.getByTestId("onboarding-open")).toHaveTextContent("true");
   });
 
+  it("uses every acknowledged onboarding read to decide both open and closed", async () => {
+    appStateMocks.onboardingSetting
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce("true")
+      .mockResolvedValueOnce("false");
+    render(<RecoveryHarness />);
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+
+    await waitFor(() => expect(screen.getByTestId("onboarding-open")).toHaveTextContent("true"));
+    fireEvent.click(screen.getByRole("button", { name: "Retry setup status" }));
+    await waitFor(() => expect(screen.getByTestId("onboarding-open")).toHaveTextContent("false"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry setup status" }));
+    await waitFor(() => expect(screen.getByTestId("onboarding-open")).toHaveTextContent("true"));
+    expect(screen.getByTestId("onboarding-status")).toHaveTextContent("ready");
+  });
+
   it("distinguishes saved-filter failure from empty and recovers the list", async () => {
     appStateMocks.savedFiltersSetting
       .mockRejectedValueOnce(new Error("filters unavailable"))
@@ -152,5 +169,22 @@ describe("useAppState auxiliary read recovery", () => {
     await waitFor(() => expect(screen.getByTestId("filters-status")).toHaveTextContent("ready"));
     expect(screen.getByTestId("filters-has-data")).toHaveTextContent("true");
     expect(screen.getByTestId("filters")).toHaveTextContent("Recovered filter");
+  });
+
+  it("retains last-known saved filters when a later read fails", async () => {
+    appStateMocks.savedFiltersSetting
+      .mockResolvedValueOnce(JSON.stringify([{ id: "one", name: "Known filter", query: "p1" }]))
+      .mockRejectedValueOnce(new Error("refresh unavailable"));
+    render(<RecoveryHarness />);
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+
+    await waitFor(() => expect(screen.getByTestId("filters-status")).toHaveTextContent("ready"));
+    expect(screen.getByTestId("filters")).toHaveTextContent("Known filter");
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry saved filters" }));
+    await waitFor(() => expect(screen.getByTestId("filters-status")).toHaveTextContent("error"));
+    expect(screen.getByTestId("filters-has-data")).toHaveTextContent("true");
+    expect(screen.getByTestId("filters")).toHaveTextContent("Known filter");
+    expect(screen.getByTestId("filters-error")).toHaveTextContent("refresh unavailable");
   });
 });

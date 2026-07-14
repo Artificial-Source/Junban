@@ -166,12 +166,19 @@ export function PluginView({ viewId, viewInfo }: PluginViewProps) {
     const requestSequence = ++componentRequestSequenceRef.current;
     let cancelled = false;
     let retryTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
+    let finishRetryWait: (() => void) | null = null;
     setResolvedComponent(null);
     setComponentLoadState({ status: "loading", hasData: false, error: null });
 
     const wait = (delay: number) =>
       new Promise<void>((resolve) => {
-        retryTimer = globalThis.setTimeout(resolve, delay);
+        const finish = () => {
+          retryTimer = null;
+          finishRetryWait = null;
+          resolve();
+        };
+        finishRetryWait = finish;
+        retryTimer = globalThis.setTimeout(finish, delay);
       });
 
     void (async () => {
@@ -180,16 +187,20 @@ export function PluginView({ viewId, viewInfo }: PluginViewProps) {
       for (let attempt = 0; attempt < 3; attempt += 1) {
         try {
           const component = await resolveBuiltinComponent(pluginId);
+          if (cancelled || requestSequence !== componentRequestSequenceRef.current) return;
           if (component) {
-            if (cancelled || requestSequence !== componentRequestSequenceRef.current) return;
             setResolvedComponent(() => component);
             setComponentLoadState({ status: "ready", hasData: true, error: null });
             return;
           }
         } catch (error) {
+          if (cancelled || requestSequence !== componentRequestSequenceRef.current) return;
           latestError = error;
         }
-        if (attempt < 2) await wait(250 * 2 ** attempt);
+        if (attempt < 2) {
+          await wait(250 * 2 ** attempt);
+          if (cancelled || requestSequence !== componentRequestSequenceRef.current) return;
+        }
       }
       throw latestError;
     })().catch((error: unknown) => {
@@ -208,6 +219,7 @@ export function PluginView({ viewId, viewInfo }: PluginViewProps) {
       cancelled = true;
       componentRequestSequenceRef.current += 1;
       if (retryTimer !== null) globalThis.clearTimeout(retryTimer);
+      finishRetryWait?.();
     };
   }, [componentIdentity, componentRetrySequence, isReact, viewId, viewInfo]);
 

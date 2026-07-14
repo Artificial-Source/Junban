@@ -81,6 +81,33 @@ describe("PluginSettingsPanel", () => {
     expect(input).toHaveValue("my unsaved draft");
   });
 
+  it("fences stale setting loads across plugin A to B to A navigation", async () => {
+    const olderA = deferred<Record<string, unknown>>();
+    const staleB = deferred<Record<string, unknown>>();
+    const currentA = deferred<Record<string, unknown>>();
+    pluginSettingsMocks.getPluginSettings
+      .mockImplementationOnce(() => olderA.promise)
+      .mockImplementationOnce(() => staleB.promise)
+      .mockImplementationOnce(() => currentA.promise);
+
+    const view = render(<PluginSettings pluginId="plugin-a" definitions={definitions} />);
+    await waitFor(() => expect(pluginSettingsMocks.getPluginSettings).toHaveBeenCalledTimes(1));
+    view.rerender(<PluginSettings pluginId="plugin-b" definitions={definitions} />);
+    await waitFor(() => expect(pluginSettingsMocks.getPluginSettings).toHaveBeenCalledTimes(2));
+    view.rerender(<PluginSettings pluginId="plugin-a" definitions={definitions} />);
+    await waitFor(() => expect(pluginSettingsMocks.getPluginSettings).toHaveBeenCalledTimes(3));
+
+    await act(async () => currentA.resolve({ greeting: "current A" }));
+    expect(screen.getByRole("textbox", { name: "Greeting" })).toHaveValue("current A");
+    await act(async () => olderA.resolve({ greeting: "stale A" }));
+    await act(async () => staleB.reject(new Error("stale B failure")));
+
+    expect(screen.getByRole("textbox", { name: "Greeting" })).toHaveValue("current A");
+    expect(screen.queryByText("stale A")).not.toBeInTheDocument();
+    expect(screen.queryByText("stale B failure")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("namespaces write settlement across plugin A to B to A navigation", async () => {
     const oldAWrite = deferred<void>();
     const currentAWrite = deferred<void>();
@@ -115,6 +142,44 @@ describe("PluginSettingsPanel", () => {
     await waitFor(() => expect(pluginSettingsMocks.updatePluginSetting).toHaveBeenCalledTimes(2));
     expect(screen.getByRole("textbox", { name: "Greeting" })).toHaveValue("current A draft");
     expect(screen.getByText("Saving Greeting...")).toBeInTheDocument();
+
+    await act(async () => currentAWrite.resolve());
+    await waitFor(() => expect(screen.queryByText("Saving Greeting...")).not.toBeInTheDocument());
+    expect(screen.getByRole("textbox", { name: "Greeting" })).toHaveValue("current A draft");
+  });
+
+  it("ignores a rejected old A write while the current A write remains queued", async () => {
+    const oldAWrite = deferred<void>();
+    const currentAWrite = deferred<void>();
+    pluginSettingsMocks.getPluginSettings
+      .mockResolvedValueOnce({ greeting: "A initial" })
+      .mockResolvedValueOnce({ greeting: "B value" })
+      .mockResolvedValueOnce({ greeting: "A reloaded" });
+    pluginSettingsMocks.updatePluginSetting
+      .mockImplementationOnce(() => oldAWrite.promise)
+      .mockImplementationOnce(() => currentAWrite.promise);
+
+    const view = render(<PluginSettings pluginId="plugin-a" definitions={definitions} />);
+    const input = await screen.findByRole("textbox", { name: "Greeting" });
+    fireEvent.change(input, { target: { value: "old A draft" } });
+    view.rerender(<PluginSettings pluginId="plugin-b" definitions={definitions} />);
+    await waitFor(() =>
+      expect(screen.getByRole("textbox", { name: "Greeting" })).toHaveValue("B value"),
+    );
+    view.rerender(<PluginSettings pluginId="plugin-a" definitions={definitions} />);
+    await waitFor(() =>
+      expect(screen.getByRole("textbox", { name: "Greeting" })).toHaveValue("A reloaded"),
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: "Greeting" }), {
+      target: { value: "current A draft" },
+    });
+
+    await act(async () => oldAWrite.reject(new Error("old A failed")));
+    await waitFor(() => expect(pluginSettingsMocks.updatePluginSetting).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText("old A failed")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText("Saving Greeting...")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Greeting" })).toHaveValue("current A draft");
 
     await act(async () => currentAWrite.resolve());
     await waitFor(() => expect(screen.queryByText("Saving Greeting...")).not.toBeInTheDocument());

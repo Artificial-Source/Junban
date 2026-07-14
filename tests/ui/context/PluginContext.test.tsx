@@ -13,6 +13,16 @@ const pluginApiMocks = vi.hoisted(() => ({
 vi.mock("../../../src/ui/api/plugins.js", () => pluginApiMocks);
 import { PluginProvider, usePluginContext } from "../../../src/ui/context/PluginContext.js";
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
+
 function TestConsumer() {
   const {
     plugins,
@@ -60,8 +70,17 @@ function TestConsumer() {
       >
         Reconcile
       </button>
+      <button
+        data-testid="reconcile-newer"
+        onClick={() => void reconcileAppliedMutation("Newer change applied")}
+      >
+        Reconcile newer change
+      </button>
       <button data-testid="retry-reconciliation" onClick={() => void retryPluginReconciliation()}>
         Retry reconciliation
+      </button>
+      <button data-testid="mutation-control" disabled={reconciliationState !== null}>
+        Mutate plugin
       </button>
     </div>
   );
@@ -401,6 +420,79 @@ describe("PluginContext", () => {
     act(() => screen.getByTestId("retry-reconciliation").click());
     await waitFor(() => expect(screen.getByTestId("reconciliation")).toHaveTextContent("none"));
     expect(pluginApiMocks.listPlugins).toHaveBeenCalledTimes(2);
+  });
+
+  it("serializes overlapping reconciliations and ignores an older rejection", async () => {
+    render(
+      <PluginProvider>
+        <TestConsumer />
+      </PluginProvider>,
+    );
+    act(() => vi.advanceTimersByTime(300));
+    await waitFor(() => expect(screen.getByTestId("plugin-status")).toHaveTextContent("ready"));
+
+    vi.clearAllMocks();
+    const olderRefresh = deferred<[]>();
+    const newerRefresh = deferred<[]>();
+    pluginApiMocks.getPluginViews
+      .mockImplementationOnce(() => olderRefresh.promise)
+      .mockImplementationOnce(() => newerRefresh.promise);
+
+    act(() => {
+      screen.getByTestId("reconcile").click();
+      screen.getByTestId("reconcile-newer").click();
+    });
+
+    expect(screen.getByTestId("reconciliation")).toHaveTextContent(
+      "Newer change applied:refreshing",
+    );
+    expect(screen.getByTestId("mutation-control")).toBeDisabled();
+    await waitFor(() => expect(pluginApiMocks.getPluginViews).toHaveBeenCalledTimes(1));
+
+    await act(async () => olderRefresh.reject(new Error("older refresh failed")));
+    await waitFor(() => expect(pluginApiMocks.getPluginViews).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId("reconciliation")).toHaveTextContent(
+      "Newer change applied:refreshing",
+    );
+    expect(screen.getByTestId("reconciliation")).not.toHaveTextContent("older refresh failed");
+    expect(screen.getByTestId("mutation-control")).toBeDisabled();
+
+    await act(async () => newerRefresh.resolve([]));
+    await waitFor(() => expect(screen.getByTestId("reconciliation")).toHaveTextContent("none"));
+    expect(screen.getByTestId("mutation-control")).toBeEnabled();
+  });
+
+  it("does not let an older success clear a queued reconciliation", async () => {
+    render(
+      <PluginProvider>
+        <TestConsumer />
+      </PluginProvider>,
+    );
+    act(() => vi.advanceTimersByTime(300));
+    await waitFor(() => expect(screen.getByTestId("plugin-status")).toHaveTextContent("ready"));
+
+    vi.clearAllMocks();
+    const olderRefresh = deferred<[]>();
+    const newerRefresh = deferred<[]>();
+    pluginApiMocks.getPluginViews
+      .mockImplementationOnce(() => olderRefresh.promise)
+      .mockImplementationOnce(() => newerRefresh.promise);
+
+    act(() => {
+      screen.getByTestId("reconcile").click();
+      screen.getByTestId("reconcile-newer").click();
+    });
+    await act(async () => olderRefresh.resolve([]));
+
+    await waitFor(() => expect(pluginApiMocks.getPluginViews).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId("reconciliation")).toHaveTextContent(
+      "Newer change applied:refreshing",
+    );
+    expect(screen.getByTestId("mutation-control")).toBeDisabled();
+
+    await act(async () => newerRefresh.resolve([]));
+    await waitFor(() => expect(screen.getByTestId("reconciliation")).toHaveTextContent("none"));
+    expect(screen.getByTestId("mutation-control")).toBeEnabled();
   });
 
   it("retains last-known plugin data when a refresh fails and recovers on retry", async () => {

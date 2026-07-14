@@ -68,6 +68,13 @@ async function renderAboutTab() {
   return view;
 }
 
+function systemInfoValue(label: "Storage" | "Tasks" | "Plugins"): HTMLElement {
+  const labelElement = screen.getByText(label, { selector: "span" });
+  const value = labelElement.nextElementSibling;
+  if (!(value instanceof HTMLElement)) throw new Error(`Missing ${label} system info value`);
+  return value;
+}
+
 describe("AboutTab", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -133,7 +140,7 @@ describe("AboutTab", () => {
     expect(screen.getByText("SQLite")).toBeDefined();
   });
 
-  it("shows unknown system values after initial read failures and retries them", async () => {
+  it("shows independent unknown system values after initial read failures and retries them", async () => {
     mockGetStorageInfo
       .mockRejectedValueOnce(new Error("storage unavailable"))
       .mockResolvedValueOnce({ mode: "sqlite" });
@@ -146,15 +153,66 @@ describe("AboutTab", () => {
 
     await renderAboutTab();
 
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "System info could not be fully loaded: storage, tasks, plugins",
+    expect(screen.getAllByRole("alert")).toHaveLength(3);
+    expect(screen.getByText(/Storage could not be loaded/)).toHaveTextContent(
+      "storage unavailable",
     );
-    expect(screen.getAllByText("Unknown").length).toBeGreaterThanOrEqual(3);
+    expect(screen.getByText(/Tasks could not be loaded/)).toHaveTextContent("tasks unavailable");
+    expect(screen.getByText(/Plugins could not be loaded/)).toHaveTextContent(
+      "plugins unavailable",
+    );
+    expect(systemInfoValue("Storage")).toHaveTextContent("Unknown");
+    expect(systemInfoValue("Tasks")).toHaveTextContent("Unknown");
+    expect(systemInfoValue("Plugins")).toHaveTextContent("Unknown");
     expect(screen.queryByText("SQLite")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Retry system info" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry storage info" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry task count" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry plugin count" }));
     expect(await screen.findByText("SQLite")).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryAllByRole("alert")).toHaveLength(0));
+    expect(systemInfoValue("Tasks")).toHaveTextContent("0");
+    expect(systemInfoValue("Plugins")).toHaveTextContent("0");
+  });
+
+  it("retries only the failed system resource", async () => {
+    mockExportAllData
+      .mockRejectedValueOnce(new Error("tasks unavailable"))
+      .mockResolvedValueOnce({ tasks: [] });
+
+    await renderAboutTab();
+
+    expect(systemInfoValue("Storage")).toHaveTextContent("SQLite");
+    expect(systemInfoValue("Plugins")).toHaveTextContent("2");
+    expect(systemInfoValue("Tasks")).toHaveTextContent("Unknown");
+    expect(mockGetStorageInfo).toHaveBeenCalledTimes(1);
+    expect(mockListPlugins).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry task count" }));
+    await waitFor(() => expect(systemInfoValue("Tasks")).toHaveTextContent("0"));
+    expect(mockExportAllData).toHaveBeenCalledTimes(2);
+    expect(mockGetStorageInfo).toHaveBeenCalledTimes(1);
+    expect(mockListPlugins).toHaveBeenCalledTimes(1);
+  });
+
+  it("retains every last-known system value when a later refresh fails", async () => {
+    await renderAboutTab();
+    expect(systemInfoValue("Storage")).toHaveTextContent("SQLite");
+    expect(systemInfoValue("Tasks")).toHaveTextContent("3");
+    expect(systemInfoValue("Plugins")).toHaveTextContent("2");
+
+    mockGetStorageInfo.mockRejectedValueOnce(new Error("storage refresh unavailable"));
+    mockExportAllData.mockRejectedValueOnce(new Error("task refresh unavailable"));
+    mockListPlugins.mockRejectedValueOnce(new Error("plugin refresh unavailable"));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh system info" }));
+
+    await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(3));
+    expect(systemInfoValue("Storage")).toHaveTextContent("SQLite");
+    expect(systemInfoValue("Tasks")).toHaveTextContent("3");
+    expect(systemInfoValue("Plugins")).toHaveTextContent("2");
+    for (const alert of screen.getAllByRole("alert")) {
+      expect(alert).toHaveTextContent("Showing the last known value");
+    }
   });
 
   it("renders copyable error logs with backend diagnostics", async () => {

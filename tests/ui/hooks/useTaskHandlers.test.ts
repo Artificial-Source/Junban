@@ -6,7 +6,11 @@ const mockUpdateTask = vi.fn();
 const mockCompleteTask = vi.fn();
 const mockDeleteTask = vi.fn();
 const mockRestoreTask = vi.fn();
+const mockUndoTaskUpdate = vi.fn();
 const mockRefreshTasks = vi.fn();
+const mockUpdateDelta = {
+  changedTasks: [{ id: "t1", before: { id: "before" }, after: { id: "after" } }],
+};
 const mockPlaySound = vi.fn();
 const mockIndentTask = vi.fn();
 const mockOutdentTask = vi.fn();
@@ -73,6 +77,7 @@ vi.mock("../../../src/ui/context/TaskContext.js", () => ({
     deleteTask: (...args: any[]) => mockDeleteTask(...args),
     restoreTask: (...args: any[]) => mockRestoreTask(...args),
     undoTaskCompletion: vi.fn().mockResolvedValue(acknowledged([])),
+    undoTaskUpdate: (...args: any[]) => mockUndoTaskUpdate(...args),
     indentTask: (...args: any[]) => mockIndentTask(...args),
     outdentTask: (...args: any[]) => mockOutdentTask(...args),
     reorderTasks: (...args: any[]) => mockReorderTasks(...args),
@@ -107,7 +112,8 @@ describe("useTaskHandlers", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockCreateTask.mockResolvedValue(acknowledged({ id: "created" }));
-    mockUpdateTask.mockResolvedValue(acknowledged({ id: "updated" }));
+    mockUpdateTask.mockResolvedValue(acknowledged({ id: "updated", updateDelta: mockUpdateDelta }));
+    mockUndoTaskUpdate.mockResolvedValue(acknowledged([]));
     mockCompleteTask.mockResolvedValue(acknowledged({ id: "completed" }));
     mockDeleteTask.mockResolvedValue(acknowledged());
     mockRestoreTask.mockResolvedValue(acknowledged({ id: "restored" }));
@@ -406,13 +412,10 @@ describe("useTaskHandlers", () => {
       expect.objectContaining({ idempotencyKey: expect.any(String) }),
     );
 
-    // Verify the action can undo (old priority was 2)
     const action = mockPerform.mock.calls[0][0];
-    mockUpdateTask.mockClear();
     await action.undo();
-    expect(mockUpdateTask).toHaveBeenCalledWith(
-      "t1",
-      { priority: 2 },
+    expect(mockUndoTaskUpdate).toHaveBeenCalledWith(
+      mockUpdateDelta,
       expect.objectContaining({ idempotencyKey: expect.any(String) }),
     );
   });
@@ -425,12 +428,9 @@ describe("useTaskHandlers", () => {
     });
 
     const action = mockPerform.mock.calls[0][0];
-    mockUpdateTask.mockClear();
     await action.undo();
-    // t1 has tags: [{ name: "work" }], so old snapshot should be ["work"]
-    expect(mockUpdateTask).toHaveBeenCalledWith(
-      "t1",
-      { tags: ["work"] },
+    expect(mockUndoTaskUpdate).toHaveBeenCalledWith(
+      mockUpdateDelta,
       expect.objectContaining({ idempotencyKey: expect.any(String) }),
     );
   });
@@ -449,13 +449,10 @@ describe("useTaskHandlers", () => {
       expect.objectContaining({ idempotencyKey: expect.any(String) }),
     );
 
-    // Verify undo restores old dueDate
     const action = mockPerform.mock.calls[0][0];
-    mockUpdateTask.mockClear();
     await action.undo();
-    expect(mockUpdateTask).toHaveBeenCalledWith(
-      "t1",
-      { dueDate: "2026-03-01T00:00:00.000Z", dueTime: false },
+    expect(mockUndoTaskUpdate).toHaveBeenCalledWith(
+      mockUpdateDelta,
       expect.objectContaining({ idempotencyKey: expect.any(String) }),
     );
   });

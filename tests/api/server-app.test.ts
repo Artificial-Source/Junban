@@ -140,6 +140,7 @@ describe("server application composition", () => {
     await expect(oversizedDefault.json()).resolves.toEqual({
       error: "Request body too large",
       code: "PAYLOAD_TOO_LARGE",
+      committed: false,
     });
 
     const oversizedAi = await app.request("http://localhost/api/ai/chat", {
@@ -154,6 +155,7 @@ describe("server application composition", () => {
     await expect(oversizedAi.json()).resolves.toEqual({
       error: "Request body too large",
       code: "PAYLOAD_TOO_LARGE",
+      committed: false,
     });
 
     const allowedByVoiceLimit = await app.request("http://localhost/api/voice/transcribe", {

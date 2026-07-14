@@ -1,3 +1,5 @@
+import { parseOperationIdentity } from "../utils/ids.js";
+
 export const QUICK_CAPTURE_PROTOCOL_VERSION = 1 as const;
 export const QUICK_CAPTURE_REQUEST_EVENT = "junban://quick-capture/v1/request" as const;
 export const QUICK_CAPTURE_ACK_EVENT = "junban://quick-capture/v1/ack" as const;
@@ -11,7 +13,6 @@ const TAGS_MAX_LENGTH = 100;
 const PROJECT_MAX_LENGTH = 200;
 const RECURRENCE_MAX_LENGTH = 500;
 const ACK_MESSAGE_MAX_LENGTH = 500;
-const REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
 const ISO_DATE_TIME_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 
 export interface QuickCaptureTaskPayload {
@@ -70,7 +71,7 @@ function isNullableBoundedString(value: unknown, maximum: number): value is stri
 }
 
 function isRequestId(value: unknown): value is string {
-  return isBoundedString(value, 1, REQUEST_ID_MAX_LENGTH) && REQUEST_ID_PATTERN.test(value);
+  return isBoundedString(value, 1, REQUEST_ID_MAX_LENGTH) && parseOperationIdentity(value) !== null;
 }
 
 function isIsoDateTime(value: unknown): value is string {

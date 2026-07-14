@@ -224,6 +224,7 @@ describe("vite AI routes", () => {
     expect(response.json).toEqual({
       error: "Invalid JSON in request body",
       code: "INVALID_JSON",
+      committed: false,
     });
   });
 
@@ -244,7 +245,7 @@ describe("vite AI routes", () => {
 
     expect(response).toEqual({
       status: 413,
-      json: { error: "Request body too large", code: "PAYLOAD_TOO_LARGE" },
+      json: { error: "Request body too large", code: "PAYLOAD_TOO_LARGE", committed: false },
     });
   });
 
@@ -297,7 +298,12 @@ describe("vite AI routes", () => {
     const malformed = await request("POST", "/api/ai/sessions/session%ZZ/switch");
     expect(malformed).toEqual({
       status: 400,
-      json: { error: "Invalid URL encoding", code: "INVALID_URL_ENCODING" },
+      json: {
+        error: "Invalid URL encoding",
+        code: "INVALID_URL_ENCODING",
+        committed: false,
+        retryable: false,
+      },
     });
   });
 

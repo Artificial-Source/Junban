@@ -8,6 +8,7 @@ export type TaskMutationOperation =
   | "tasks.restore"
   | "tasks.bulkComplete"
   | "tasks.undoCompletion"
+  | "tasks.undoUpdate"
   | "tasks.bulkDelete"
   | "tasks.bulkUpdate"
   | "tasks.indent"
@@ -17,6 +18,7 @@ export type TaskMutationOperation =
 interface CanonicalMutationError {
   code?: unknown;
   committed?: unknown;
+  committedValue?: unknown;
   retryable?: unknown;
 }
 
@@ -28,11 +30,13 @@ export interface DurablyAcknowledgedTaskMutation<T> {
   value: T;
 }
 
-export interface PendingTaskMutation {
+export interface PendingTaskMutation<T = unknown> {
   state: "committed-persistence-pending";
   operation: TaskMutationOperation;
   committed: true;
   durablyAcknowledged: false;
+  /** Exact committed result/delta retained by the direct durability boundary. */
+  value: T;
   code?: string;
   message: string;
   retryable: boolean;
@@ -51,10 +55,10 @@ export interface FailedTaskMutation {
 /** The UI-facing result of one task domain mutation. */
 export type TaskMutationOutcome<T> =
   | DurablyAcknowledgedTaskMutation<T>
-  | PendingTaskMutation
+  | PendingTaskMutation<T>
   | FailedTaskMutation;
 
-export type AppliedTaskMutation<T> = DurablyAcknowledgedTaskMutation<T> | PendingTaskMutation;
+export type AppliedTaskMutation<T> = DurablyAcknowledgedTaskMutation<T> | PendingTaskMutation<T>;
 
 export function durablyAcknowledgedTaskMutation<T>(
   operation: TaskMutationOperation,
@@ -86,6 +90,8 @@ export function taskMutationErrorOutcome<T>(
       operation,
       committed: true,
       durablyAcknowledged: false,
+      value: (canonical as CanonicalMutationError & { committedValue?: unknown })
+        .committedValue as T,
       ...(code ? { code } : {}),
       message,
       retryable,

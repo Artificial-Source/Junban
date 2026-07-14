@@ -282,7 +282,12 @@ describe("vite plugin routes", () => {
     const malformed = await request("POST", "/api/plugins/commands/timer%ZZ");
     expect(malformed).toEqual({
       status: 400,
-      json: { error: "Invalid URL encoding", code: "INVALID_URL_ENCODING" },
+      json: {
+        error: "Invalid URL encoding",
+        code: "INVALID_URL_ENCODING",
+        committed: false,
+        retryable: false,
+      },
     });
     expect(commandRegistry.get).toHaveBeenCalledTimes(2);
   });

@@ -19,7 +19,7 @@ import {
   type TaskMutationOutcome,
 } from "../task-mutations.js";
 import { recordError } from "../errors/error-log.js";
-import { generateId } from "../../utils/ids.js";
+import { generateOperationIdentity } from "../../utils/ids.js";
 
 interface ParsedCreateTask {
   title: string;
@@ -59,7 +59,7 @@ function retainedMutationFor(
 ): ApplicationMutationOptions {
   let mutation = records.get(fingerprint);
   if (!mutation) {
-    mutation = { idempotencyKey: generateId() };
+    mutation = { idempotencyKey: generateOperationIdentity() };
     records.set(fingerprint, mutation);
   }
   return mutation;
@@ -71,6 +71,10 @@ function settleRetainedMutation<T, TValue>(
   outcome: TaskMutationOutcome<T>,
 ): void {
   if (isTaskMutationApplied(outcome) || outcome.committed === false) records.delete(fingerprint);
+}
+
+function withoutMutationValue<T>(outcome: TaskMutationOutcome<T>): TaskMutationOutcome<void> {
+  return outcome.state === "failed" ? outcome : { ...outcome, value: undefined };
 }
 
 async function performRetainedAction<T>(
@@ -120,6 +124,7 @@ export function useTaskHandlers(
     deleteTask,
     restoreTask,
     undoTaskCompletion,
+    undoTaskUpdate,
     indentTask,
     outdentTask,
     reorderTasks,
@@ -140,25 +145,20 @@ export function useTaskHandlers(
   // pre-commit/unknown failures reject so UndoManager never records false success.
   const actionApi = useMemo(
     () => ({
-      completeTask: async (id: string, mutation?: ApplicationMutationOptions) => {
-        requireTaskMutationApplied(await completeTask(id, mutation));
-      },
-      deleteTask: async (id: string, mutation?: ApplicationMutationOptions) => {
-        requireTaskMutationApplied(await deleteTask(id, mutation));
-      },
+      completeTask: async (id: string, mutation?: ApplicationMutationOptions) =>
+        requireTaskMutationApplied(await completeTask(id, mutation)).value,
+      deleteTask: async (id: string, mutation?: ApplicationMutationOptions) =>
+        requireTaskMutationApplied(await deleteTask(id, mutation)).value,
       updateTask: async (
         id: string,
         input: UpdateTaskInput,
         mutation?: ApplicationMutationOptions,
-      ) => {
-        requireTaskMutationApplied(await updateTask(id, input, mutation));
-      },
+      ) => requireTaskMutationApplied(await updateTask(id, input, mutation)).value,
       createTask: async (input: CreateTaskInput, mutation?: ApplicationMutationOptions) => {
         requireTaskMutationApplied(await createTask(input, mutation));
       },
-      restoreTask: async (task: Task, mutation?: ApplicationMutationOptions) => {
-        requireTaskMutationApplied(await restoreTask(task, mutation));
-      },
+      restoreTask: async (task: Task, mutation?: ApplicationMutationOptions) =>
+        requireTaskMutationApplied(await restoreTask(task, mutation)).value,
       listTasks: async () => state.tasks,
       listTaskRelations,
       addTaskRelation: (
@@ -167,18 +167,17 @@ export function useTaskHandlers(
         type: "blocks" = "blocks",
         mutation?: ApplicationMutationOptions,
       ) => addTaskRelation(taskId, relatedTaskId, type, mutation),
-      completeManyTasks: async () => {},
+      completeManyTasks: async () => [],
       undoTaskCompletion: async (
-        changedTaskIds: string[],
-        createdOccurrences: Array<{ id: string; sourceId: string }>,
+        delta: import("../../core/tasks.js").TaskCompletionDelta,
         mutation?: ApplicationMutationOptions,
-      ) => {
-        requireTaskMutationApplied(
-          await undoTaskCompletion(changedTaskIds, createdOccurrences, mutation),
-        );
-      },
-      deleteManyTasks: async () => {},
-      updateManyTasks: async () => {},
+      ) => requireTaskMutationApplied(await undoTaskCompletion(delta, mutation)).value,
+      undoTaskUpdate: async (
+        delta: import("../../core/tasks.js").TaskUpdateDelta,
+        mutation?: ApplicationMutationOptions,
+      ) => requireTaskMutationApplied(await undoTaskUpdate(delta, mutation)).value,
+      deleteManyTasks: async () => ({ tasks: [], relations: [] }),
+      updateManyTasks: async () => [],
       refreshTasks: async () => {
         await refreshTasks();
       },
@@ -190,6 +189,7 @@ export function useTaskHandlers(
       createTask,
       restoreTask,
       undoTaskCompletion,
+      undoTaskUpdate,
       refreshTasks,
       state.tasks,
     ],
@@ -307,12 +307,12 @@ export function useTaskHandlers(
         ) => {
           const result = await updateTask(taskId, input, mutation);
           next.outcome = result;
-          requireTaskMutationApplied(result);
+          return requireTaskMutationApplied(result).value;
         },
         completeTask: async (taskId: string, mutation?: ApplicationMutationOptions) => {
           const result = await completeTask(taskId, mutation);
           next.outcome = result;
-          requireTaskMutationApplied(result);
+          return requireTaskMutationApplied(result).value;
         },
       };
       next.action =
@@ -374,7 +374,7 @@ export function useTaskHandlers(
         ) => {
           const result = await updateTask(taskId, changes, mutation);
           next.outcome = result;
-          requireTaskMutationApplied(result);
+          return requireTaskMutationApplied(result).value;
         },
       };
       next.action = createUpdateAction(scopedActionApi, id, oldFields as UpdateTaskInput, input);
@@ -400,8 +400,8 @@ export function useTaskHandlers(
           ...actionApi,
           deleteTask: async (taskId: string, mutation?: ApplicationMutationOptions) => {
             const result = await deleteTask(taskId, mutation);
-            next.outcome = result;
-            requireTaskMutationApplied(result);
+            next.outcome = withoutMutationValue(result);
+            return requireTaskMutationApplied(result).value;
           },
         };
         next.action = createDeleteAction(scopedActionApi, task as Task);
@@ -411,7 +411,7 @@ export function useTaskHandlers(
       outcome = await performRetainedAction("tasks.delete", undoManager, record);
       settleRetainedMutation(retainedActionsRef.current, fingerprint, outcome);
     } else {
-      outcome = await deleteTask(id);
+      outcome = withoutMutationValue(await deleteTask(id));
     }
 
     if (isTaskMutationApplied(outcome)) {
@@ -449,7 +449,7 @@ export function useTaskHandlers(
           ) => {
             const result = await updateTask(id, changes, mutation);
             next.outcome = result;
-            requireTaskMutationApplied(result);
+            return requireTaskMutationApplied(result).value;
           },
         };
         next.action = createUpdateAction(scopedActionApi, taskId, oldFields, newFields);
@@ -469,7 +469,7 @@ export function useTaskHandlers(
       let retained = retainedSubtasksRef.current.get(fingerprint);
       if (!retained) {
         retained = {
-          mutation: { idempotencyKey: generateId() },
+          mutation: { idempotencyKey: generateOperationIdentity() },
           input: {
             title,
             priority: null,

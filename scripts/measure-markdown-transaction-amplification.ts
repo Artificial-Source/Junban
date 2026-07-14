@@ -40,6 +40,8 @@ function makeTask(index: number): TaskRow {
     projectId: null,
     recurrence: null,
     recurrenceSourceId: null,
+    creationIdentity: index === 0 ? "measure-create-identity" : null,
+    creationFingerprint: index === 0 ? "measure-create-fingerprint" : null,
     parentId: null,
     remindAt: null,
     estimatedMinutes: null,
@@ -113,7 +115,7 @@ function assertBudgets(results: Array<Record<string, number>>): void {
     // The stress fixture intentionally adds the two fixed reminder aggregates to the requested
     // task count. These existing-path writes remain legal even when 15,000 task files alone fill
     // the ordinary creator ceiling.
-    if (result.recognizedFiles > result.tasks + 2) {
+    if (result.recognizedFiles > result.tasks + 3) {
       throw new Error(`unexpected recognized Markdown files: ${result.recognizedFiles}`);
     }
     if (result.journalEntries > 4) {
@@ -131,9 +133,14 @@ function assertBudgets(results: Array<Record<string, number>>): void {
         `changed-file cache regression at ${result.tasks} tasks: parsed=${result.maxRefreshParsedFiles} hashed=${result.maxRefreshHashedFiles}`,
       );
     }
-    if (result.medianSingleTaskReadUs > 250 || result.medianListTasksMs > 100) {
+    if (
+      result.medianSingleTaskReadUs > 250 ||
+      result.medianCreationIdentityReadUs > 250 ||
+      result.medianOperationReceiptReadUs > 250 ||
+      result.medianListTasksMs > 100
+    ) {
       throw new Error(
-        `task read budget exceeded at ${result.tasks} tasks: target=${result.medianSingleTaskReadUs} us list=${result.medianListTasksMs} ms`,
+        `indexed read budget exceeded at ${result.tasks} tasks: target=${result.medianSingleTaskReadUs} us creation=${result.medianCreationIdentityReadUs} us receipt=${result.medianOperationReceiptReadUs} us list=${result.medianListTasksMs} ms`,
       );
     }
     if (result.medianTransactionMs > 1_000) {
@@ -229,6 +236,30 @@ for (const size of parseSizes()) {
       }),
       { mode: 0o600 },
     );
+    const operationResultJson = JSON.stringify({ version: 1, hasValue: false });
+    fs.writeFileSync(
+      path.join(root, "_operation_receipts.json"),
+      JSON.stringify({
+        version: 1,
+        prunedThroughIssuedAt: 0,
+        updatedAt: NOW,
+        receipts: [
+          {
+            operation: "tasks.update",
+            identity: "junban-1.1.123456789012345678901",
+            identityVersion: 1,
+            issuedAt: 1,
+            fingerprint: "a".repeat(64),
+            state: "committed",
+            resultJson: operationResultJson,
+            resultBytes: new TextEncoder().encode(operationResultJson).byteLength,
+            createdAt: NOW,
+            updatedAt: NOW,
+          },
+        ],
+      }),
+      { mode: 0o600 },
+    );
 
     const observed: Metrics[] = [];
     const refreshes: MarkdownRefreshMetrics[] = [];
@@ -273,11 +304,19 @@ for (const size of parseSizes()) {
     );
     const targetBytes = fs.statSync(taskPath).size;
     const singleReadSamples: number[] = [];
+    const creationIdentityReadSamples: number[] = [];
+    const operationReceiptReadSamples: number[] = [];
     const listReadSamples: number[] = [];
     for (let sample = 0; sample < 25; sample += 1) {
       let started = performance.now();
       storage.getTask("measure-000000");
       singleReadSamples.push((performance.now() - started) * 1_000);
+      started = performance.now();
+      storage.getTaskByCreationIdentity("measure-create-identity");
+      creationIdentityReadSamples.push((performance.now() - started) * 1_000);
+      started = performance.now();
+      storage.getOperationReceipt("tasks.update", "junban-1.1.123456789012345678901");
+      operationReceiptReadSamples.push((performance.now() - started) * 1_000);
       started = performance.now();
       storage.listTasks();
       listReadSamples.push(performance.now() - started);
@@ -339,6 +378,8 @@ for (const size of parseSizes()) {
         ).toFixed(1),
       ),
       medianSingleTaskReadUs: Number(percentile(singleReadSamples, 0.5).toFixed(1)),
+      medianCreationIdentityReadUs: Number(percentile(creationIdentityReadSamples, 0.5).toFixed(1)),
+      medianOperationReceiptReadUs: Number(percentile(operationReceiptReadSamples, 0.5).toFixed(1)),
       medianListTasksMs: Number(percentile(listReadSamples, 0.5).toFixed(1)),
       medianTransactionMs: Number(percentile(samples, 0.5).toFixed(1)),
       maxTransactionMs: Number(Math.max(...samples).toFixed(1)),
@@ -363,12 +404,12 @@ console.log(
       samplesPerSize: 3,
       readSamplesPerSize: 25,
       operation:
-        "update one task and renew a constant-size owner lease every 30 seconds with 2,000 retained terminal reminder audits",
+        "update one task, perform indexed task/creation/receipt reads, and renew a constant-size owner lease every 30 seconds with 2,000 retained terminal reminder audits",
       accounting:
         "authenticated touched-path journal, split lease/history bytes, and recognized-file generation cache parse/hash counts",
       supportedRecognizedFileCeiling: MARKDOWN_RECOGNIZED_FILE_CEILING,
       budgets:
-        "at 15,000 tasks plus two existing reminder state files: history unchanged by renewal, <=4 renewal journal entries, lease-sized renewal payload, <=1 changed file parsed/hashed, <=250 us target read, <=100 ms list read, <=1000 ms median task/renewal transaction, <=2*sqrt(task-growth) latency growth, bounded journal state",
+        "at 15,000 tasks plus reminder and receipt state: history unchanged by renewal, <=4 renewal journal entries, lease-sized renewal payload, <=1 changed file parsed/hashed, <=250 us task/creation-identity/receipt indexed read, <=100 ms list read, <=1000 ms median task/renewal transaction, <=2*sqrt(task-growth) latency growth, bounded journal state",
       regression:
         "passed: long-lived reminder history stays bounded and 30-second lease renewals write only constant-size lease state",
       results,

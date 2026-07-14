@@ -652,17 +652,9 @@
         "idx_task_relations_related_task_id": {
           "name": "idx_task_relations_related_task_id",
           "columns": [
-            {
-              "expression": "related_task_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
+            "related_task_id"
           ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
+          "isUnique": false
         }
       },
       "foreignKeys": {
@@ -727,17 +719,9 @@
         "idx_task_tags_tag_id": {
           "name": "idx_task_tags_tag_id",
           "columns": [
-            {
-              "expression": "tag_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
+            "tag_id"
           ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
+          "isUnique": false
         }
       },
       "foreignKeys": {
@@ -866,17 +850,9 @@
         "idx_task_templates_project_id": {
           "name": "idx_task_templates_project_id",
           "columns": [
-            {
-              "expression": "project_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
+            "project_id"
           ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
+          "isUnique": false
         }
       },
       "foreignKeys": {
@@ -1280,14 +1256,6 @@
           ],
           "isUnique": false
         },
-        "idx_reminder_occurrences_task_status": {
-          "name": "idx_reminder_occurrences_task_status",
-          "columns": [
-            "task_id",
-            "status"
-          ],
-          "isUnique": false
-        },
         "idx_reminder_occurrences_owner_claim": {
           "name": "idx_reminder_occurrences_owner_claim",
           "columns": [
@@ -1305,6 +1273,14 @@
             "id"
           ],
           "isUnique": false
+        },
+        "idx_reminder_occurrences_task_status": {
+          "name": "idx_reminder_occurrences_task_status",
+          "columns": [
+            "task_id",
+            "status"
+          ],
+          "isUnique": false
         }
       },
       "foreignKeys": {},
@@ -1313,31 +1289,31 @@
       "checkConstraints": {
         "reminder_occurrences_status": {
           "name": "reminder_occurrences_status",
-          "value": "`status` IN ('pending', 'claimed', 'delivered', 'cancelled')"
+          "value": "\"reminder_occurrences\".\"status\" IN ('pending', 'claimed', 'delivered', 'cancelled')"
         },
         "reminder_occurrences_attempts": {
           "name": "reminder_occurrences_attempts",
-          "value": "`attempts` >= 0"
+          "value": "\"reminder_occurrences\".\"attempts\" >= 0"
         },
         "reminder_occurrences_claim_state": {
           "name": "reminder_occurrences_claim_state",
-          "value": "(`status` = 'claimed' AND `claim_owner` IS NOT NULL AND `claim_expires_at` IS NOT NULL) OR (`status` <> 'claimed' AND `claim_owner` IS NULL AND `claim_expires_at` IS NULL)"
+          "value": "(\"reminder_occurrences\".\"status\" = 'claimed' AND \"reminder_occurrences\".\"claim_owner\" IS NOT NULL AND \"reminder_occurrences\".\"claim_expires_at\" IS NOT NULL) OR (\"reminder_occurrences\".\"status\" <> 'claimed' AND \"reminder_occurrences\".\"claim_owner\" IS NULL AND \"reminder_occurrences\".\"claim_expires_at\" IS NULL)"
         },
         "reminder_occurrences_delivery_state": {
           "name": "reminder_occurrences_delivery_state",
-          "value": "(`status` = 'delivered' AND `delivered_at` IS NOT NULL AND `delivered_channel` IS NOT NULL) OR (`status` <> 'delivered' AND `delivered_at` IS NULL AND `delivered_channel` IS NULL)"
+          "value": "(\"reminder_occurrences\".\"status\" = 'delivered' AND \"reminder_occurrences\".\"delivered_at\" IS NOT NULL AND \"reminder_occurrences\".\"delivered_channel\" IS NOT NULL) OR (\"reminder_occurrences\".\"status\" <> 'delivered' AND \"reminder_occurrences\".\"delivered_at\" IS NULL AND \"reminder_occurrences\".\"delivered_channel\" IS NULL)"
         },
         "reminder_occurrences_owner_length": {
           "name": "reminder_occurrences_owner_length",
-          "value": "`claim_owner` IS NULL OR (length(`claim_owner`) BETWEEN 1 AND 128)"
+          "value": "\"reminder_occurrences\".\"claim_owner\" IS NULL OR (length(\"reminder_occurrences\".\"claim_owner\") BETWEEN 1 AND 128)"
         },
         "reminder_occurrences_channel_length": {
           "name": "reminder_occurrences_channel_length",
-          "value": "`delivered_channel` IS NULL OR (length(`delivered_channel`) BETWEEN 1 AND 64)"
+          "value": "\"reminder_occurrences\".\"delivered_channel\" IS NULL OR (length(\"reminder_occurrences\".\"delivered_channel\") BETWEEN 1 AND 64)"
         },
         "reminder_occurrences_error_length": {
           "name": "reminder_occurrences_error_length",
-          "value": "`last_error` IS NULL OR length(`last_error`) <= 1000"
+          "value": "\"reminder_occurrences\".\"last_error\" IS NULL OR length(\"reminder_occurrences\".\"last_error\") <= 1000"
         }
       }
     },
@@ -1387,11 +1363,11 @@
       "checkConstraints": {
         "reminder_delivery_lease_scope": {
           "name": "reminder_delivery_lease_scope",
-          "value": "`scope` = 'global'"
+          "value": "\"reminder_delivery_lease\".\"scope\" = 'global'"
         },
         "reminder_delivery_lease_owner_length": {
           "name": "reminder_delivery_lease_owner_length",
-          "value": "length(`owner_id`) BETWEEN 1 AND 128"
+          "value": "length(\"reminder_delivery_lease\".\"owner_id\") BETWEEN 1 AND 128"
         }
       }
     }

@@ -32,6 +32,7 @@ const ROOT_METADATA_FILES = [
   "_daily_stats.yaml",
   "_task_relations.yaml",
   "_ai_memories.json",
+  "_operation_receipts.json",
   "_reminders.yaml",
   "_reminder_lease.yaml",
 ] as const;

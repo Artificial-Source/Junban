@@ -20,6 +20,7 @@ export function taskRoutes(services: AppServices): Hono {
   const app = new Hono();
   const operations = createApplicationOperations(services, {
     mutationGateway: createApplicationMutationReplayGateway(),
+    surfaceCommittedPersistencePending: true,
   });
 
   app.get("/", (c) =>
@@ -53,11 +54,15 @@ export function taskRoutes(services: AppServices): Hono {
       operations.tasks.undoCompletion(await operationJsonBody(c), mutationOptions(c)),
     ),
   );
+  app.post("/update/undo", (c) =>
+    operationResponse(c, async () =>
+      operations.tasks.undoUpdate(await operationJsonBody(c), mutationOptions(c)),
+    ),
+  );
   app.post("/bulk/delete", (c) =>
-    operationResponse(c, async () => {
-      await operations.tasks.bulkDelete(await operationJsonBody(c), mutationOptions(c));
-      return { ok: true };
-    }),
+    operationResponse(c, async () =>
+      operations.tasks.bulkDelete(await operationJsonBody(c), mutationOptions(c)),
+    ),
   );
   app.post("/bulk/update", (c) =>
     operationResponse(c, async () =>
@@ -176,10 +181,8 @@ export function taskRoutes(services: AppServices): Hono {
     ),
   );
   app.delete("/:id", (c) =>
-    operationResponse(
-      c,
-      () => operations.tasks.delete(operationIdFromUrl(c.req.url), mutationOptions(c)),
-      204,
+    operationResponse(c, () =>
+      operations.tasks.delete(operationIdFromUrl(c.req.url), mutationOptions(c)),
     ),
   );
 

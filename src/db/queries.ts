@@ -131,6 +131,86 @@ export function createQueries(
         )
         .all(),
 
+    // ── Durable Application Mutation Receipts ────────────
+    listOperationReceipts: () =>
+      db
+        .select()
+        .from(schema.operationReceipts)
+        .orderBy(
+          asc(schema.operationReceipts.issuedAt),
+          asc(schema.operationReceipts.operation),
+          asc(schema.operationReceipts.identity),
+        )
+        .all(),
+
+    getOperationReceipt: (operation: string, identity: string) =>
+      db
+        .select()
+        .from(schema.operationReceipts)
+        .where(
+          and(
+            eq(schema.operationReceipts.operation, operation),
+            eq(schema.operationReceipts.identity, identity),
+          ),
+        )
+        .get(),
+
+    insertOperationReceipt: (receipt: typeof schema.operationReceipts.$inferInsert) =>
+      runMutation(() => db.insert(schema.operationReceipts).values(receipt).run()),
+
+    updateOperationReceipt: (
+      operation: string,
+      identity: string,
+      data: Partial<typeof schema.operationReceipts.$inferInsert>,
+    ) =>
+      runMutation(() =>
+        db
+          .update(schema.operationReceipts)
+          .set(data)
+          .where(
+            and(
+              eq(schema.operationReceipts.operation, operation),
+              eq(schema.operationReceipts.identity, identity),
+            ),
+          )
+          .run(),
+      ),
+
+    deleteOperationReceipt: (operation: string, identity: string) =>
+      runMutation(() =>
+        db
+          .delete(schema.operationReceipts)
+          .where(
+            and(
+              eq(schema.operationReceipts.operation, operation),
+              eq(schema.operationReceipts.identity, identity),
+            ),
+          )
+          .run(),
+      ),
+
+    getOperationReceiptAuthority: () =>
+      db
+        .select()
+        .from(schema.operationReceiptAuthority)
+        .where(eq(schema.operationReceiptAuthority.scope, "task-mutations"))
+        .get(),
+
+    setOperationReceiptAuthority: (
+      authority: typeof schema.operationReceiptAuthority.$inferInsert,
+    ) => {
+      db.insert(schema.operationReceiptAuthority)
+        .values(authority)
+        .onConflictDoUpdate({
+          target: schema.operationReceiptAuthority.scope,
+          set: {
+            prunedThroughIssuedAt: authority.prunedThroughIssuedAt,
+            updatedAt: authority.updatedAt,
+          },
+        })
+        .run();
+    },
+
     // ── Task Tags (junction) ─────────────────────────────
     getTaskTags: (taskId: string) =>
       db

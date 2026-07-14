@@ -15,8 +15,16 @@ import type {
   TemplateRow,
   ReminderDeliveryLeaseRow,
   ReminderOccurrenceRow,
+  OperationReceiptRow,
+  OperationReceiptAuthorityRow,
 } from "./interface.js";
 import { reminderOccurrenceId } from "./interface.js";
+import { parseOperationIdentity } from "../utils/ids.js";
+import {
+  OPERATION_RECEIPT_MAX_ROWS,
+  OPERATION_RECEIPT_MAX_TOTAL_BYTES,
+  operationReceiptStorageBytes,
+} from "./operation-receipt-retention.js";
 
 export interface TaskTagMigrationRow {
   taskId: string;
@@ -47,6 +55,8 @@ export interface StorageMigrationSnapshot {
   aiMemories: AiMemoryRow[];
   reminderOccurrences: ReminderOccurrenceRow[];
   reminderDeliveryLease: ReminderDeliveryLeaseRow | null;
+  operationReceipts: OperationReceiptRow[];
+  operationReceiptAuthority: OperationReceiptAuthorityRow;
   /** Markdown can contain a chat file with no messages; SQLite has no session table. */
   emptyChatSessions: string[];
 }
@@ -69,7 +79,9 @@ export type MigrationCategory =
   | "dailyStats"
   | "aiMemories"
   | "reminderOccurrences"
-  | "reminderDeliveryLeases";
+  | "reminderDeliveryLeases"
+  | "operationReceipts"
+  | "operationReceiptAuthorities";
 
 export type MigrationInventory = Record<MigrationCategory, number>;
 
@@ -113,6 +125,8 @@ function cloneSnapshot(snapshot: StorageMigrationSnapshot): StorageMigrationSnap
     reminderDeliveryLease: snapshot.reminderDeliveryLease
       ? { ...snapshot.reminderDeliveryLease }
       : null,
+    operationReceipts: snapshot.operationReceipts.map((row) => ({ ...row })),
+    operationReceiptAuthority: { ...snapshot.operationReceiptAuthority },
     emptyChatSessions: [...snapshot.emptyChatSessions],
   };
 }
@@ -427,6 +441,75 @@ export function assertMigrationIntegrity(snapshot: StorageMigrationSnapshot): vo
     snapshot.reminderOccurrences.map((row) => row.id),
   );
   assertUnique(
+    "operation receipt",
+    snapshot.operationReceipts.map((row) => `${row.operation}\0${row.identity}`),
+  );
+  if (snapshot.operationReceipts.length > OPERATION_RECEIPT_MAX_ROWS) {
+    throw new Error("Migration source exceeds bounded operation receipt rows");
+  }
+  if (
+    snapshot.operationReceipts.reduce(
+      (total, receipt) => total + operationReceiptStorageBytes(receipt),
+      0,
+    ) > OPERATION_RECEIPT_MAX_TOTAL_BYTES
+  ) {
+    throw new Error("Migration source exceeds bounded operation receipt bytes");
+  }
+  if (snapshot.operationReceiptAuthority.scope !== "task-mutations") {
+    throw new Error("Migration source has invalid operation receipt authority scope");
+  }
+  if (
+    !Number.isSafeInteger(snapshot.operationReceiptAuthority.prunedThroughIssuedAt) ||
+    snapshot.operationReceiptAuthority.prunedThroughIssuedAt < 0
+  ) {
+    throw new Error("Migration source has invalid operation receipt pruning cutoff");
+  }
+  for (const receipt of snapshot.operationReceipts) {
+    const parsedIdentity = parseOperationIdentity(receipt.identity);
+    if (
+      receipt.identityVersion !== 1 ||
+      !Number.isSafeInteger(receipt.issuedAt) ||
+      parsedIdentity?.issuedAt !== receipt.issuedAt
+    ) {
+      throw new Error(
+        `Migration source has invalid operation receipt identity: ${receipt.identity}`,
+      );
+    }
+    if (receipt.issuedAt <= snapshot.operationReceiptAuthority.prunedThroughIssuedAt) {
+      throw new Error(`Migration source has pruned operation receipt: ${receipt.identity}`);
+    }
+    if (!/^[a-f\d]{64}$/.test(receipt.fingerprint)) {
+      throw new Error(
+        `Migration source has invalid operation receipt fingerprint: ${receipt.identity}`,
+      );
+    }
+    const hasExactResult = receipt.state === "committed" || receipt.state === "persistence-pending";
+    if (hasExactResult !== (receipt.resultJson !== null)) {
+      throw new Error(`Migration source has inconsistent operation receipt: ${receipt.identity}`);
+    }
+    if (receipt.resultJson !== null) {
+      try {
+        JSON.parse(receipt.resultJson);
+      } catch (error) {
+        throw new Error(
+          `Migration source has invalid operation receipt JSON: ${receipt.identity}`,
+          {
+            cause: error,
+          },
+        );
+      }
+      if (new TextEncoder().encode(receipt.resultJson).byteLength !== receipt.resultBytes) {
+        throw new Error(
+          `Migration source has invalid operation receipt bytes: ${receipt.identity}`,
+        );
+      }
+    } else if (receipt.resultBytes !== 0) {
+      throw new Error(
+        `Migration source has invalid pending operation receipt bytes: ${receipt.identity}`,
+      );
+    }
+  }
+  assertUnique(
     "task reminder occurrence",
     snapshot.reminderOccurrences.map((row) => `${row.taskId}\0${row.scheduledAt}`),
   );
@@ -548,6 +631,8 @@ export function migrationInventory(snapshot: StorageMigrationSnapshot): Migratio
     aiMemories: snapshot.aiMemories.length,
     reminderOccurrences: snapshot.reminderOccurrences.length,
     reminderDeliveryLeases: snapshot.reminderDeliveryLease ? 1 : 0,
+    operationReceipts: snapshot.operationReceipts.length,
+    operationReceiptAuthorities: 1,
   };
 }
 
@@ -580,6 +665,11 @@ function canonicalMigrationPayload(
     reminderDeliveryLease: snapshot.reminderDeliveryLease
       ? { ...snapshot.reminderDeliveryLease }
       : null,
+    operationReceipts: sortBy(
+      snapshot.operationReceipts,
+      (row) => `${row.operation}\0${row.identity}`,
+    ),
+    operationReceiptAuthority: { ...snapshot.operationReceiptAuthority },
   };
 }
 

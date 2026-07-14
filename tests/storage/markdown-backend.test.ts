@@ -1980,6 +1980,30 @@ describe("MarkdownBackend", () => {
       );
     });
 
+    it("rejects persisted duplicate operation receipt identities on re-initialization", () => {
+      const resultJson = JSON.stringify({ version: 1, hasValue: false });
+      backend.insertOperationReceipt({
+        operation: "tasks.update",
+        identity: "junban-1.1.123456789012345678901",
+        identityVersion: 1,
+        issuedAt: 1,
+        fingerprint: "a".repeat(64),
+        state: "committed",
+        resultJson,
+        resultBytes: new TextEncoder().encode(resultJson).byteLength,
+        createdAt: now,
+        updatedAt: now,
+      });
+      const receiptPath = path.join(tmpDir, "_operation_receipts.json");
+      const document = JSON.parse(fs.readFileSync(receiptPath, "utf-8"));
+      document.receipts.push({ ...document.receipts[0] });
+      fs.writeFileSync(receiptPath, JSON.stringify(document), "utf-8");
+
+      expect(() => new MarkdownBackend(tmpDir).initialize()).toThrow(
+        /Operation receipt .* is duplicated/,
+      );
+    });
+
     it("rejects persisted duplicate metadata rows on re-initialization", () => {
       fs.writeFileSync(
         path.join(tmpDir, "_tags.yaml"),

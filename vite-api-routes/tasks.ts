@@ -26,7 +26,10 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
       mutationGateway = createApplicationMutationReplayGateway();
       gateways.set(services, mutationGateway);
     }
-    return createApplicationOperations(services, { mutationGateway });
+    return createApplicationOperations(services, {
+      mutationGateway,
+      surfaceCommittedPersistencePending: true,
+    });
   };
   const taskOperationResponse = <T>(
     res: ServerResponse,
@@ -95,11 +98,16 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
       );
       return;
     }
+    if (url.pathname === "/api/tasks/update/undo" && req.method === "POST") {
+      await taskOperationResponse(res, async (operations) =>
+        operations.tasks.undoUpdate(await body(), mutation()),
+      );
+      return;
+    }
     if (url.pathname === "/api/tasks/bulk/delete" && req.method === "POST") {
-      await taskOperationResponse(res, async (operations) => {
-        await operations.tasks.bulkDelete(await body(), mutation());
-        return { ok: true };
-      });
+      await taskOperationResponse(res, async (operations) =>
+        operations.tasks.bulkDelete(await body(), mutation()),
+      );
       return;
     }
     if (url.pathname === "/api/tasks/bulk/update" && req.method === "POST") {
@@ -211,10 +219,8 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
         return;
       }
       if (req.method === "DELETE") {
-        await taskOperationResponse(
-          res,
-          (operations) => operations.tasks.delete(operationIdFromUrl(req.url!), mutation()),
-          204,
+        await taskOperationResponse(res, (operations) =>
+          operations.tasks.delete(operationIdFromUrl(req.url!), mutation()),
         );
         return;
       }

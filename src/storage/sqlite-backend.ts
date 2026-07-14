@@ -1,6 +1,7 @@
 import { and, desc, eq, gt, inArray, lte, ne, sql } from "drizzle-orm";
 import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core";
 import * as schema from "../db/schema.js";
+import { StorageError } from "../core/errors.js";
 import { createQueries } from "../db/queries.js";
 import type {
   IStorage,
@@ -28,6 +29,8 @@ import type {
   ReminderOccurrenceMutationResult,
   ReminderOccurrenceRow,
   ReminderReconcileResult,
+  OperationReceiptRow,
+  OperationReceiptAuthorityRow,
 } from "./interface.js";
 import {
   REMINDER_DELIVERY_CHANNEL_MAX_LENGTH,
@@ -67,6 +70,19 @@ interface StorageQueries {
   deleteManyTasks(ids: string[]): MutationResult;
   updateManyTasks(ids: string[], data: Partial<TaskRow>): MutationResult;
   listTasksDueForReminder(beforeTime: string): TaskRow[];
+
+  // ── Durable Application Mutation Receipts ──
+  listOperationReceipts(): OperationReceiptRow[];
+  getOperationReceipt(operation: string, identity: string): OperationReceiptRow | undefined;
+  insertOperationReceipt(receipt: OperationReceiptRow): MutationResult;
+  updateOperationReceipt(
+    operation: string,
+    identity: string,
+    data: Partial<OperationReceiptRow>,
+  ): MutationResult;
+  deleteOperationReceipt(operation: string, identity: string): MutationResult;
+  getOperationReceiptAuthority(): OperationReceiptAuthorityRow | undefined;
+  setOperationReceiptAuthority(authority: OperationReceiptAuthorityRow): void;
 
   // ── Task-Tag Relations ──
   getTaskTags(taskId: string): TaskTagJoin[];
@@ -258,6 +274,73 @@ export class SQLiteBackend implements IStorage {
 
   listTasksDueForReminder(beforeTime: string): TaskRow[] {
     return this.q.listTasksDueForReminder(beforeTime);
+  }
+
+  // ── Durable Application Mutation Receipts ──
+
+  listOperationReceipts(): OperationReceiptRow[] {
+    return this.q.listOperationReceipts();
+  }
+
+  getOperationReceipt(operation: string, identity: string): OperationReceiptRow | undefined {
+    return this.q.getOperationReceipt(operation, identity);
+  }
+
+  insertOperationReceipt(receipt: OperationReceiptRow): MutationResult {
+    return this.q.insertOperationReceipt(receipt);
+  }
+
+  updateOperationReceipt(
+    operation: string,
+    identity: string,
+    data: Partial<OperationReceiptRow>,
+  ): MutationResult {
+    return this.q.updateOperationReceipt(operation, identity, data);
+  }
+
+  deleteOperationReceipt(operation: string, identity: string): MutationResult {
+    return this.q.deleteOperationReceipt(operation, identity);
+  }
+
+  deleteOperationReceipts(
+    identities: Array<{ operation: string; identity: string }>,
+  ): MutationResult {
+    let changes = 0;
+    for (const identity of identities) {
+      changes += this.mutationChanges(
+        this.q.deleteOperationReceipt(identity.operation, identity.identity),
+      );
+    }
+    return { changes };
+  }
+
+  getOperationReceiptAuthority(): OperationReceiptAuthorityRow {
+    return (
+      this.q.getOperationReceiptAuthority() ?? {
+        scope: "task-mutations",
+        prunedThroughIssuedAt: 0,
+        updatedAt: new Date(0).toISOString(),
+      }
+    );
+  }
+
+  setOperationReceiptAuthority(authority: OperationReceiptAuthorityRow): void {
+    const current = this.getOperationReceiptAuthority();
+    if (
+      authority.scope !== "task-mutations" ||
+      !Number.isSafeInteger(authority.prunedThroughIssuedAt) ||
+      authority.prunedThroughIssuedAt < current.prunedThroughIssuedAt
+    ) {
+      throw new StorageError("Operation receipt authority is invalid or moved backwards");
+    }
+    if (
+      this.listOperationReceipts().some(
+        (receipt) => receipt.issuedAt <= authority.prunedThroughIssuedAt,
+      )
+    ) {
+      throw new StorageError("Operation receipt authority would invalidate a retained receipt");
+    }
+    this.q.setOperationReceiptAuthority(authority);
   }
 
   // ── Durable Reminder Delivery ──

@@ -172,20 +172,69 @@ describe.each(backends)("%s composite write guarantees", (kind) => {
       updatedAt: "2026-07-13T00:00:00.000Z",
     });
 
-    await taskService.complete(parent.id);
+    const receipt = await taskService.complete(parent.id);
     const childNextId = getNextOccurrenceId(pendingChild.id);
     expect(await taskService.get(childNextId)).not.toBeNull();
-
-    await taskService.undoCompletion(
-      [parent.id, pendingChild.id],
-      [{ id: childNextId, sourceId: pendingChild.id }],
+    expect(receipt.completionDelta.changedTasks.map((entry) => entry.id)).toEqual(
+      expect.arrayContaining([parent.id, pendingChild.id]),
     );
+
+    await taskService.undoCompletion(receipt.completionDelta);
 
     expect(await taskService.get(parent.id)).toMatchObject({ status: "pending" });
     expect(await taskService.get(pendingChild.id)).toMatchObject({ status: "pending" });
     expect(await taskService.get(completedChild.id)).toMatchObject({ status: "completed" });
     expect(await taskService.get(parentNextId)).not.toBeNull();
     expect(await taskService.get(childNextId)).toBeNull();
+  });
+
+  it("restores only the exact update-owned state and makes undo idempotent", async () => {
+    const { taskService } = createHarness(kind);
+    const original = await taskService.create({
+      title: "Original",
+      priority: 3,
+      tags: ["before"],
+    });
+    const updated = await taskService.update(original.id, {
+      title: "Updated",
+      priority: 1,
+      tags: ["after"],
+    });
+
+    await taskService.undoUpdate(updated.updateDelta);
+    expect(await taskService.get(original.id)).toMatchObject({
+      title: "Original",
+      priority: 3,
+      tags: [expect.objectContaining({ name: "before" })],
+    });
+    await taskService.undoUpdate(updated.updateDelta);
+    expect(await taskService.get(original.id)).toMatchObject({ title: "Original", priority: 3 });
+  });
+
+  it("does not claim undo ownership for a no-op bulk update", async () => {
+    const { taskService } = createHarness(kind);
+    const existing = await taskService.create({ title: "Unchanged" });
+
+    const [receipt] = await taskService.updateMany([existing.id], {});
+
+    expect(receipt.updateDelta.changedTasks).toEqual([]);
+  });
+
+  it("rejects update undo after a concurrent edit without partially restoring the batch", async () => {
+    const { taskService } = createHarness(kind);
+    const first = await taskService.create({ title: "First", priority: 3 });
+    const second = await taskService.create({ title: "Second", priority: 3 });
+    const receipts = await taskService.updateMany([first.id, second.id], { priority: 1 });
+    await taskService.update(second.id, { title: "Concurrent edit" });
+
+    await expect(taskService.undoUpdate(receipts[0].updateDelta)).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    expect(await taskService.get(first.id)).toMatchObject({ priority: 1 });
+    expect(await taskService.get(second.id)).toMatchObject({
+      title: "Concurrent edit",
+      priority: 1,
+    });
   });
 
   it("completes a batch with recurrences and cascades in one committed transaction", async () => {

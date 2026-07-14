@@ -1,11 +1,47 @@
 import { describe, expect, it, vi } from "vitest";
 import { PostCommitDurabilityError } from "../../../src/core/errors.js";
+import { generateOperationIdentity } from "../../../src/utils/ids.js";
 import {
   createDirectApplicationOperations,
   executeDirectMutation,
   executeDirectOperationMutation,
   type DirectDurabilityFailureDetail,
 } from "../../../src/ui/api/direct-services.js";
+
+function receiptStorage() {
+  const receipts = new Map<string, any>();
+  let authority = {
+    scope: "task-mutations" as const,
+    prunedThroughIssuedAt: 0,
+    updatedAt: new Date(0).toISOString(),
+  };
+  const key = (operation: string, identity: string) => `${operation}\0${identity}`;
+  return {
+    runInTransaction: <T>(execute: () => T) => execute(),
+    listOperationReceipts: () => [...receipts.values()],
+    getOperationReceipt: (operation: string, identity: string) =>
+      receipts.get(key(operation, identity)),
+    insertOperationReceipt: (receipt: any) => {
+      receipts.set(key(receipt.operation, receipt.identity), receipt);
+      return { changes: 1 };
+    },
+    updateOperationReceipt: (operation: string, identity: string, changes: any) => {
+      receipts.set(key(operation, identity), {
+        ...receipts.get(key(operation, identity)),
+        ...changes,
+      });
+      return { changes: 1 };
+    },
+    deleteOperationReceipt: (operation: string, identity: string) => {
+      const changed = receipts.delete(key(operation, identity));
+      return { changes: changed ? 1 : 0 };
+    },
+    getOperationReceiptAuthority: () => authority,
+    setOperationReceiptAuthority: (next: typeof authority) => {
+      authority = next;
+    },
+  };
+}
 
 function deferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -23,9 +59,10 @@ describe("direct application mutation fingerprints", () => {
     const flush = vi.fn().mockResolvedValue(undefined);
     const operations = createDirectApplicationOperations({
       taskService: { create },
+      storage: receiptStorage(),
       flush,
     } as never);
-    const mutation = { idempotencyKey: "same-create" };
+    const mutation = { idempotencyKey: generateOperationIdentity() };
 
     const first = operations.tasks.create({ title: "Original" }, mutation);
     await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
@@ -46,9 +83,10 @@ describe("direct application mutation fingerprints", () => {
     const flush = vi.fn().mockResolvedValue(undefined);
     const operations = createDirectApplicationOperations({
       taskService: { update },
+      storage: receiptStorage(),
       flush,
     } as never);
-    const mutation = { idempotencyKey: "same-update" };
+    const mutation = { idempotencyKey: generateOperationIdentity() };
 
     await expect(
       operations.tasks.update("task-1", { title: "First update" }, mutation),
@@ -61,15 +99,17 @@ describe("direct application mutation fingerprints", () => {
   });
 
   it("conflicts a delete target mismatch before replay", async () => {
-    const remove = vi.fn().mockResolvedValue(undefined);
+    const receipt = { tasks: [], relations: [] };
+    const remove = vi.fn().mockResolvedValue(receipt);
     const flush = vi.fn().mockResolvedValue(undefined);
     const operations = createDirectApplicationOperations({
       taskService: { delete: remove },
+      storage: receiptStorage(),
       flush,
     } as never);
-    const mutation = { idempotencyKey: "same-delete" };
+    const mutation = { idempotencyKey: generateOperationIdentity() };
 
-    await expect(operations.tasks.delete("task-1", mutation)).resolves.toBeUndefined();
+    await expect(operations.tasks.delete("task-1", mutation)).resolves.toBe(receipt);
     await expect(operations.tasks.delete("task-2", mutation)).rejects.toMatchObject({
       code: "CONFLICT",
     });
@@ -118,10 +158,11 @@ describe("direct mutation durability feedback", () => {
     const create = vi.fn(async () => ({ id: "task-1", title: "Retained" }));
     const services = {
       taskService: { create },
+      storage: receiptStorage(),
       flush,
     };
     const operations = createDirectApplicationOperations(services as never);
-    const mutation = { idempotencyKey: "public-create-1" };
+    const mutation = { idempotencyKey: generateOperationIdentity() };
     const operation = () => operations.tasks.create({ title: "Retained" }, mutation);
     let detail: DirectDurabilityFailureDetail | undefined;
     const listener = (event: Event) => {

@@ -13,7 +13,7 @@ import {
   type ApplicationOperations,
 } from "../../application/operations.js";
 import { recordDiagnostic } from "../../utils/diagnostics.js";
-import { generateId } from "../../utils/ids.js";
+import { generateOperationIdentity } from "../../utils/ids.js";
 
 export type WebServices = WebAppServices;
 
@@ -241,6 +241,26 @@ export function createDirectMutationGateway(
           value = await request.execute();
         } catch (error) {
           reservedRecordSlots -= 1;
+          if (
+            error instanceof PostCommitDurabilityError ||
+            (error !== null &&
+              typeof error === "object" &&
+              "committed" in error &&
+              (error as { committed?: unknown }).committed === true &&
+              "committedValue" in error)
+          ) {
+            return {
+              state: "committed-persistence-pending",
+              identity: request.identity,
+              value: (error as { committedValue?: unknown }).committedValue as T,
+              persistenceError: error,
+              retryPersistence:
+                "retryDurability" in error &&
+                typeof (error as { retryDurability?: unknown }).retryDurability === "function"
+                  ? (error as { retryDurability: () => Promise<void> }).retryDurability
+                  : undefined,
+            };
+          }
           return { state: "pre-commit-failure", identity: request.identity, error };
         }
 
@@ -327,7 +347,7 @@ export function executeDirectOperationMutation<T>(
     mutation.idempotencyKey,
   )?.idempotencyKey;
   const retainedMutation: ApplicationMutationOptions = {
-    idempotencyKey: callerIdentity ?? generateId(),
+    idempotencyKey: callerIdentity ?? generateOperationIdentity(),
     // The closure retains generated keys only while handling a pending
     // persistence acknowledgement. A successful caller cannot replay them.
     identityRetainedAfterCompletion: callerIdentity

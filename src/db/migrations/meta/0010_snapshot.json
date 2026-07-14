@@ -652,17 +652,9 @@
         "idx_task_relations_related_task_id": {
           "name": "idx_task_relations_related_task_id",
           "columns": [
-            {
-              "expression": "related_task_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
+            "related_task_id"
           ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
+          "isUnique": false
         }
       },
       "foreignKeys": {
@@ -727,17 +719,9 @@
         "idx_task_tags_tag_id": {
           "name": "idx_task_tags_tag_id",
           "columns": [
-            {
-              "expression": "tag_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
+            "tag_id"
           ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
+          "isUnique": false
         }
       },
       "foreignKeys": {
@@ -866,17 +850,9 @@
         "idx_task_templates_project_id": {
           "name": "idx_task_templates_project_id",
           "columns": [
-            {
-              "expression": "project_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
+            "project_id"
           ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
+          "isUnique": false
         }
       },
       "foreignKeys": {

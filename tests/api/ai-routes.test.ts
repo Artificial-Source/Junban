@@ -182,6 +182,7 @@ describe("aiRoutes chat validation", () => {
     await expect(response.json()).resolves.toEqual({
       error: "Invalid JSON in request body",
       code: "INVALID_JSON",
+      committed: false,
     });
   });
 
@@ -201,6 +202,8 @@ describe("aiRoutes chat validation", () => {
     await expect(malformed.json()).resolves.toEqual({
       error: "Invalid URL encoding",
       code: "INVALID_URL_ENCODING",
+      committed: false,
+      retryable: false,
     });
   });
 });

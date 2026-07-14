@@ -17,6 +17,8 @@ import type {
   AiMemoryRow,
   ReminderDeliveryLeaseRow,
   ReminderOccurrenceRow,
+  OperationReceiptRow,
+  OperationReceiptAuthorityRow,
   MutationResult,
 } from "../interface.js";
 
@@ -37,6 +39,8 @@ export type {
   AiMemoryRow,
   ReminderDeliveryLeaseRow,
   ReminderOccurrenceRow,
+  OperationReceiptRow,
+  OperationReceiptAuthorityRow,
   MutationResult,
 };
 
@@ -99,6 +103,11 @@ export interface MarkdownIndexes {
   transaction?: MarkdownTransaction;
   generationCache: MarkdownGenerationCache;
   taskIndex: Map<string, TaskEntry>;
+  /** O(1) uniqueness/read indexes for task-level durable identities. */
+  recurrenceSourceIndex: Map<string, string>;
+  taskCreationIdentityIndex: Map<string, string>;
+  operationReceiptIndex: Map<string, OperationReceiptRow>;
+  operationReceiptAuthority: OperationReceiptAuthorityRow;
   projectIndex: Map<string, ProjectEntry>;
   tagIndex: Map<string, TagRow>;
   taskTagIndex: Map<string, Set<string>>; // taskId -> Set<tagId>

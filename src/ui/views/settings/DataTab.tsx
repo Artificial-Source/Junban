@@ -15,7 +15,7 @@ import { exportJSON, exportCSV, exportMarkdown, type ExportData } from "../../..
 import { parseImport, type ImportPreview } from "../../../core/import.js";
 import { SegmentedControl } from "./components.js";
 import type { Project, Task } from "../../../core/types.js";
-import { generateId } from "../../../utils/ids.js";
+import { generateOperationIdentity } from "../../../utils/ids.js";
 
 type ServerMode = "local" | "remote";
 type StatusMessage = { type: "success" | "error"; text: string } | null;
@@ -511,7 +511,7 @@ function DataSection() {
     if (!importMutationRef.current || importMutationRef.current.fingerprint !== fingerprint) {
       importMutationRef.current = {
         fingerprint,
-        mutation: { idempotencyKey: generateId() },
+        mutation: { idempotencyKey: generateOperationIdentity() },
       };
     }
     try {

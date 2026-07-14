@@ -1,6 +1,8 @@
 import { Readable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { registerTaskRoutes } from "../../vite-api-routes/tasks.js";
+import { generateOperationIdentity } from "../../src/utils/ids.js";
+import { createReceiptStorage } from "../helpers/receipt-storage.js";
 
 type Handler = (
   req: Record<string, unknown>,
@@ -75,11 +77,15 @@ function createHarness(services: unknown) {
 describe("vite task routes", () => {
   it("replays same-key task mutations, including a lost response", async () => {
     const task = { id: "task-1", title: "One", status: "pending" };
-    const services = { taskService: { create: vi.fn().mockResolvedValue(task) } };
+    const services = {
+      taskService: { create: vi.fn().mockResolvedValue(task) },
+      storage: createReceiptStorage(),
+    };
     const request = createHarness(services);
 
-    const first = await request("POST", "/api/tasks", { title: "One" }, false, "create-1");
-    const replay = await request("POST", "/api/tasks", { title: "One" }, false, "create-1");
+    const identity = generateOperationIdentity();
+    const first = await request("POST", "/api/tasks", { title: "One" }, false, identity);
+    const replay = await request("POST", "/api/tasks", { title: "One" }, false, identity);
 
     expect(first).toMatchObject({ status: 201, json: task });
     expect(replay).toMatchObject({ status: 201, json: task });
@@ -92,13 +98,15 @@ describe("vite task routes", () => {
       taskService: {
         create: vi.fn(() => new Promise((resolve) => (resolveCreate = resolve))),
       },
+      storage: createReceiptStorage(),
     };
     const request = createHarness(services);
-    const first = request("POST", "/api/tasks", { title: "One" }, false, "create-2");
-    const duplicate = request("POST", "/api/tasks", { title: "One" }, false, "create-2");
+    const identity = generateOperationIdentity();
+    const first = request("POST", "/api/tasks", { title: "One" }, false, identity);
+    const duplicate = request("POST", "/api/tasks", { title: "One" }, false, identity);
     await vi.waitFor(() => expect(services.taskService.create).toHaveBeenCalledOnce());
 
-    const conflict = await request("POST", "/api/tasks", { title: "Changed" }, false, "create-2");
+    const conflict = await request("POST", "/api/tasks", { title: "Changed" }, false, identity);
     resolveCreate({ id: "task-1", title: "One", status: "pending" });
 
     expect((await first).status).toBe(201);

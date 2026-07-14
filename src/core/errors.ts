@@ -147,6 +147,8 @@ export class PostCommitDurabilityError extends Error {
     cause: unknown,
     /** Retries only the retained durability boundary, never the storage mutation. */
     readonly retryDurability?: () => Promise<void>,
+    /** Exact committed application value/delta retained for direct callers. */
+    readonly committedValue?: unknown,
   ) {
     const detail = cause instanceof Error ? cause.message : String(cause);
     super(
@@ -154,6 +156,14 @@ export class PostCommitDurabilityError extends Error {
     );
     this.name = "PostCommitDurabilityError";
     this.cause = cause;
+    // Committed results may contain task content. Keep them available to the
+    // caller without allowing generic diagnostic serialization to expose them.
+    Object.defineProperty(this, "committedValue", {
+      value: committedValue,
+      writable: false,
+      configurable: false,
+      enumerable: false,
+    });
   }
 }
 

@@ -222,6 +222,23 @@ function createCompleteMarkdownVault(vault: string): MarkdownBackend {
     createdAt: now,
     updatedAt: now,
   });
+  const receiptResult = JSON.stringify({
+    version: 1,
+    hasValue: true,
+    value: { imported: 0, errors: [] },
+  });
+  source.insertOperationReceipt({
+    operation: "tasks.import",
+    identity: "junban-1.1.123456789012345678901",
+    identityVersion: 1,
+    issuedAt: 1,
+    fingerprint: "a".repeat(64),
+    state: "committed",
+    resultJson: receiptResult,
+    resultBytes: Buffer.byteLength(receiptResult),
+    createdAt: now,
+    updatedAt: now,
+  });
 
   // Empty sessions have no public domain row and no SQLite table; retain one
   // physical characterization fixture so the report states this exact omission.
@@ -305,6 +322,8 @@ describe("dedicated Markdown-to-SQLite migration", () => {
       aiMemories: 1,
       reminderOccurrences: 0,
       reminderDeliveryLeases: 0,
+      operationReceipts: 1,
+      operationReceiptAuthorities: 1,
     });
     expect(report.synthesized).toEqual({
       chatMessageIds: 1,
@@ -325,6 +344,8 @@ describe("dedicated Markdown-to-SQLite migration", () => {
     expect(storage.listTaskRelations()).toEqual(source.listTaskRelations());
     expect(storage.listDailyStats("0000", "9999")).toEqual(source.listDailyStats("0000", "9999"));
     expect(storage.listAiMemories()).toEqual(source.listAiMemories());
+    expect(storage.listOperationReceipts()).toEqual(source.listOperationReceipts());
+    expect(storage.getOperationReceiptAuthority()).toEqual(source.getOperationReceiptAuthority());
     expect(storage.getPluginPermissions("pomodoro")).toEqual(
       source.getPluginPermissions("pomodoro"),
     );
@@ -364,7 +385,7 @@ describe("dedicated Markdown-to-SQLite migration", () => {
     }
     expect(fs.existsSync(`${destination}-wal`)).toBe(false);
     expect(fs.existsSync(`${destination}-shm`)).toBe(false);
-  });
+  }, 20_000);
 
   it("preserves exact chat order and Markdown latest-session ties with mixed existing IDs", () => {
     const root = temporaryDirectory("junban-storage-migrate-chat-order-");
@@ -803,6 +824,8 @@ describe("dedicated Markdown-to-SQLite migration", () => {
         aiMemories: 1,
         reminderOccurrences: 0,
         reminderDeliveryLeases: 0,
+        operationReceipts: 1,
+        operationReceiptAuthorities: 1,
       },
       inventoryMatch: true,
       checksumMatch: true,

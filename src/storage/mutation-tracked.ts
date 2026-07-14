@@ -58,6 +58,15 @@ export const STORAGE_METHOD_CLASSIFICATIONS: StorageMethodClassifications = {
   updateManyTasks: { kind: "write", dirty: "changes" },
   listTasksDueForReminder: { kind: "read" },
 
+  listOperationReceipts: { kind: "read" },
+  getOperationReceipt: { kind: "read" },
+  insertOperationReceipt: { kind: "write", dirty: "changes" },
+  updateOperationReceipt: { kind: "write", dirty: "changes" },
+  deleteOperationReceipt: { kind: "write", dirty: "changes" },
+  deleteOperationReceipts: { kind: "write", dirty: "changes" },
+  getOperationReceiptAuthority: { kind: "read" },
+  setOperationReceiptAuthority: { kind: "write", dirty: "success" },
+
   acquireReminderDeliveryLease: { kind: "write", dirty: "changes" },
   renewReminderDeliveryLease: { kind: "write", dirty: "changes" },
   releaseReminderDeliveryLease: { kind: "write", dirty: "changes" },

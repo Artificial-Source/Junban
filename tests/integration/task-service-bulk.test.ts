@@ -57,8 +57,8 @@ describe("TaskService bulk operations (integration)", () => {
 
       const deleted = await taskService.deleteMany([t1.id, t2.id]);
 
-      expect(deleted).toHaveLength(2);
-      expect(deleted.map((t) => t.id).sort()).toEqual([t1.id, t2.id].sort());
+      expect(deleted.tasks).toHaveLength(2);
+      expect(deleted.tasks.map((t) => t.id).sort()).toEqual([t1.id, t2.id].sort());
 
       const remaining = await taskService.list();
       expect(remaining).toHaveLength(1);

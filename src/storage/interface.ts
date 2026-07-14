@@ -196,6 +196,33 @@ export interface MutationResult {
   changes: number;
 }
 
+export type OperationReceiptState = "pending" | "retryable" | "persistence-pending" | "committed";
+
+/**
+ * Durable authority for one retained application mutation identity.
+ * Result JSON is an internal exact replay envelope and must never be emitted by
+ * diagnostics or logs.
+ */
+export interface OperationReceiptRow {
+  operation: string;
+  identity: string;
+  identityVersion: number;
+  issuedAt: number;
+  fingerprint: string;
+  state: OperationReceiptState;
+  resultJson: string | null;
+  resultBytes: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Unknown structured identities at or before this time were pruned and fail closed. */
+export interface OperationReceiptAuthorityRow {
+  scope: "task-mutations";
+  prunedThroughIssuedAt: number;
+  updatedAt: string;
+}
+
 export interface ReminderLeaseMutationResult extends MutationResult {
   lease: ReminderDeliveryLeaseRow | null;
 }
@@ -275,6 +302,22 @@ export interface IStorage {
   deleteManyTasks(ids: string[]): MutationResult;
   updateManyTasks(ids: string[], data: Partial<TaskRow>): MutationResult;
   listTasksDueForReminder(beforeTime: string): TaskRow[];
+
+  // ── Durable Application Mutation Receipts ──
+  listOperationReceipts(): OperationReceiptRow[];
+  getOperationReceipt(operation: string, identity: string): OperationReceiptRow | undefined;
+  insertOperationReceipt(receipt: OperationReceiptRow): MutationResult;
+  updateOperationReceipt(
+    operation: string,
+    identity: string,
+    data: Partial<OperationReceiptRow>,
+  ): MutationResult;
+  deleteOperationReceipt(operation: string, identity: string): MutationResult;
+  deleteOperationReceipts(
+    identities: Array<{ operation: string; identity: string }>,
+  ): MutationResult;
+  getOperationReceiptAuthority(): OperationReceiptAuthorityRow;
+  setOperationReceiptAuthority(authority: OperationReceiptAuthorityRow): void;
 
   // ── Durable Reminder Delivery ──
   acquireReminderDeliveryLease(

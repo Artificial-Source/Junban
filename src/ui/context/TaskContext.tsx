@@ -9,6 +9,13 @@ import React, {
 } from "react";
 import type { ApplicationMutationOptions } from "../../application/operations.js";
 import type { Task, CreateTaskInput, UpdateTaskInput } from "../../core/types.js";
+import type {
+  TaskCompletionDelta,
+  TaskCompletionReceipt,
+  TaskDeleteReceipt,
+  TaskUpdateDelta,
+  TaskUpdateReceipt,
+} from "../../core/tasks.js";
 import {
   completeManyTasks as completeManyTasksApi,
   completeTask as completeTaskApi,
@@ -21,6 +28,7 @@ import {
   reorderTasks as reorderTasksApi,
   restoreTask as restoreTaskApi,
   undoTaskCompletion as undoTaskCompletionApi,
+  undoTaskUpdate as undoTaskUpdateApi,
   updateManyTasks as updateManyTasksApi,
   updateTask as updateTaskApi,
 } from "../api/tasks.js";
@@ -143,15 +151,15 @@ export interface TaskContextValue {
     id: string,
     input: UpdateTaskInput,
     mutation?: ApplicationMutationOptions,
-  ) => Promise<TaskMutationOutcome<Task>>;
+  ) => Promise<TaskMutationOutcome<TaskUpdateReceipt>>;
   completeTask: (
     id: string,
     mutation?: ApplicationMutationOptions,
-  ) => Promise<TaskMutationOutcome<Task>>;
+  ) => Promise<TaskMutationOutcome<TaskCompletionReceipt>>;
   deleteTask: (
     id: string,
     mutation?: ApplicationMutationOptions,
-  ) => Promise<TaskMutationOutcome<void>>;
+  ) => Promise<TaskMutationOutcome<TaskDeleteReceipt>>;
   restoreTask: (
     task: Task,
     mutation?: ApplicationMutationOptions,
@@ -159,21 +167,24 @@ export interface TaskContextValue {
   completeManyTasks: (
     ids: string[],
     mutation?: ApplicationMutationOptions,
-  ) => Promise<TaskMutationOutcome<Task[]>>;
+  ) => Promise<TaskMutationOutcome<TaskCompletionReceipt[]>>;
   undoTaskCompletion: (
-    changedTaskIds: string[],
-    createdOccurrences: Array<{ id: string; sourceId: string }>,
+    delta: TaskCompletionDelta,
+    mutation?: ApplicationMutationOptions,
+  ) => Promise<TaskMutationOutcome<Task[]>>;
+  undoTaskUpdate: (
+    delta: TaskUpdateDelta,
     mutation?: ApplicationMutationOptions,
   ) => Promise<TaskMutationOutcome<Task[]>>;
   deleteManyTasks: (
     ids: string[],
     mutation?: ApplicationMutationOptions,
-  ) => Promise<TaskMutationOutcome<void>>;
+  ) => Promise<TaskMutationOutcome<TaskDeleteReceipt>>;
   updateManyTasks: (
     ids: string[],
     changes: UpdateTaskInput,
     mutation?: ApplicationMutationOptions,
-  ) => Promise<TaskMutationOutcome<Task[]>>;
+  ) => Promise<TaskMutationOutcome<TaskUpdateReceipt[]>>;
   indentTask: (
     id: string,
     mutation?: ApplicationMutationOptions,
@@ -294,7 +305,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       id: string,
       input: UpdateTaskInput,
       mutation?: ApplicationMutationOptions,
-    ): Promise<TaskMutationOutcome<Task>> => {
+    ): Promise<TaskMutationOutcome<TaskUpdateReceipt>> => {
       try {
         const task = mutation
           ? await updateTaskApi(id, input, mutation)
@@ -302,7 +313,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         applyMutationAction({ type: "TASK_UPDATED", task });
         return durablyAcknowledgedTaskMutation("tasks.update", task);
       } catch (err) {
-        const outcome = reportTaskMutationError<Task>("tasks.update", err);
+        const outcome = reportTaskMutationError<TaskUpdateReceipt>("tasks.update", err);
         if (outcome.state === "committed-persistence-pending") {
           await reconcilePendingMutation();
         }
@@ -313,7 +324,10 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
   );
 
   const completeTask = useCallback(
-    async (id: string, mutation?: ApplicationMutationOptions): Promise<TaskMutationOutcome<Task>> =>
+    async (
+      id: string,
+      mutation?: ApplicationMutationOptions,
+    ): Promise<TaskMutationOutcome<TaskCompletionReceipt>> =>
       measureAsync("junban:task-complete", async () => {
         try {
           const task = mutation ? await completeTaskApi(id, mutation) : await completeTaskApi(id);
@@ -323,7 +337,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
           await refreshTasks();
           return durablyAcknowledgedTaskMutation("tasks.complete", task);
         } catch (err) {
-          const outcome = reportTaskMutationError<Task>("tasks.complete", err);
+          const outcome = reportTaskMutationError<TaskCompletionReceipt>("tasks.complete", err);
           if (outcome.state === "committed-persistence-pending") {
             await reconcilePendingMutation();
           }
@@ -337,13 +351,13 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
     async (
       id: string,
       mutation?: ApplicationMutationOptions,
-    ): Promise<TaskMutationOutcome<void>> => {
+    ): Promise<TaskMutationOutcome<TaskDeleteReceipt>> => {
       try {
         const value = mutation ? await deleteTaskApi(id, mutation) : await deleteTaskApi(id);
-        applyMutationAction({ type: "TASK_REMOVED", id });
+        applyMutationAction({ type: "TASKS_REMOVED", ids: value.tasks.map((task) => task.id) });
         return durablyAcknowledgedTaskMutation("tasks.delete", value);
       } catch (err) {
-        const outcome = reportTaskMutationError<void>("tasks.delete", err);
+        const outcome = reportTaskMutationError<TaskDeleteReceipt>("tasks.delete", err);
         if (outcome.state === "committed-persistence-pending") {
           await reconcilePendingMutation();
         }
@@ -379,7 +393,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
     async (
       ids: string[],
       mutation?: ApplicationMutationOptions,
-    ): Promise<TaskMutationOutcome<Task[]>> => {
+    ): Promise<TaskMutationOutcome<TaskCompletionReceipt[]>> => {
       try {
         const tasks = mutation
           ? await completeManyTasksApi(ids, mutation)
@@ -388,7 +402,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         await refreshTasks();
         return durablyAcknowledgedTaskMutation("tasks.bulkComplete", tasks);
       } catch (err) {
-        const outcome = reportTaskMutationError<Task[]>("tasks.bulkComplete", err);
+        const outcome = reportTaskMutationError<TaskCompletionReceipt[]>("tasks.bulkComplete", err);
         if (outcome.state === "committed-persistence-pending") {
           await reconcilePendingMutation();
         }
@@ -400,14 +414,13 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
 
   const undoTaskCompletion = useCallback(
     async (
-      changedTaskIds: string[],
-      createdOccurrences: Array<{ id: string; sourceId: string }>,
+      delta: TaskCompletionDelta,
       mutation?: ApplicationMutationOptions,
     ): Promise<TaskMutationOutcome<Task[]>> => {
       try {
         const tasks = mutation
-          ? await undoTaskCompletionApi(changedTaskIds, createdOccurrences, mutation)
-          : await undoTaskCompletionApi(changedTaskIds, createdOccurrences);
+          ? await undoTaskCompletionApi(delta, mutation)
+          : await undoTaskCompletionApi(delta);
         applyMutationAction({ type: "TASKS_UPDATED", tasks });
         await refreshTasks();
         return durablyAcknowledgedTaskMutation("tasks.undoCompletion", tasks);
@@ -422,19 +435,42 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
     [applyMutationAction, reconcilePendingMutation, refreshTasks],
   );
 
+  const undoTaskUpdate = useCallback(
+    async (
+      delta: TaskUpdateDelta,
+      mutation?: ApplicationMutationOptions,
+    ): Promise<TaskMutationOutcome<Task[]>> => {
+      try {
+        const tasks = mutation
+          ? await undoTaskUpdateApi(delta, mutation)
+          : await undoTaskUpdateApi(delta);
+        applyMutationAction({ type: "TASKS_UPDATED", tasks });
+        await refreshTasks();
+        return durablyAcknowledgedTaskMutation("tasks.undoUpdate", tasks);
+      } catch (err) {
+        const outcome = reportTaskMutationError<Task[]>("tasks.undoUpdate", err);
+        if (outcome.state === "committed-persistence-pending") {
+          await reconcilePendingMutation();
+        }
+        return outcome;
+      }
+    },
+    [applyMutationAction, reconcilePendingMutation, refreshTasks],
+  );
+
   const deleteManyTasks = useCallback(
     async (
       ids: string[],
       mutation?: ApplicationMutationOptions,
-    ): Promise<TaskMutationOutcome<void>> => {
+    ): Promise<TaskMutationOutcome<TaskDeleteReceipt>> => {
       try {
         const value = mutation
           ? await deleteManyTasksApi(ids, mutation)
           : await deleteManyTasksApi(ids);
-        applyMutationAction({ type: "TASKS_REMOVED", ids });
+        applyMutationAction({ type: "TASKS_REMOVED", ids: value.tasks.map((task) => task.id) });
         return durablyAcknowledgedTaskMutation("tasks.bulkDelete", value);
       } catch (err) {
-        const outcome = reportTaskMutationError<void>("tasks.bulkDelete", err);
+        const outcome = reportTaskMutationError<TaskDeleteReceipt>("tasks.bulkDelete", err);
         if (outcome.state === "committed-persistence-pending") {
           await reconcilePendingMutation();
         }
@@ -449,7 +485,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       ids: string[],
       changes: UpdateTaskInput,
       mutation?: ApplicationMutationOptions,
-    ): Promise<TaskMutationOutcome<Task[]>> => {
+    ): Promise<TaskMutationOutcome<TaskUpdateReceipt[]>> => {
       try {
         const tasks = mutation
           ? await updateManyTasksApi(ids, changes, mutation)
@@ -457,7 +493,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         applyMutationAction({ type: "TASKS_UPDATED", tasks });
         return durablyAcknowledgedTaskMutation("tasks.bulkUpdate", tasks);
       } catch (err) {
-        const outcome = reportTaskMutationError<Task[]>("tasks.bulkUpdate", err);
+        const outcome = reportTaskMutationError<TaskUpdateReceipt[]>("tasks.bulkUpdate", err);
         if (outcome.state === "committed-persistence-pending") {
           await reconcilePendingMutation();
         }
@@ -538,6 +574,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       restoreTask,
       completeManyTasks,
       undoTaskCompletion,
+      undoTaskUpdate,
       deleteManyTasks,
       updateManyTasks,
       indentTask,
@@ -554,6 +591,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       restoreTask,
       completeManyTasks,
       undoTaskCompletion,
+      undoTaskUpdate,
       deleteManyTasks,
       updateManyTasks,
       indentTask,

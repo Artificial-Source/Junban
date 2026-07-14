@@ -260,6 +260,12 @@ const LEGACY_MIGRATION_INVENTORY_KEYS = [
   "aiMemories",
 ] as const;
 
+const PRE_RECEIPT_MIGRATION_INVENTORY_KEYS = [
+  ...LEGACY_MIGRATION_INVENTORY_KEYS,
+  "reminderOccurrences",
+  "reminderDeliveryLeases",
+] as const;
+
 const MIGRATION_INVENTORY_KEYS: Array<keyof MigrationInventory> = [
   "tasks",
   "projects",
@@ -279,6 +285,8 @@ const MIGRATION_INVENTORY_KEYS: Array<keyof MigrationInventory> = [
   "aiMemories",
   "reminderOccurrences",
   "reminderDeliveryLeases",
+  "operationReceipts",
+  "operationReceiptAuthorities",
 ];
 
 function isStoredInventory(value: unknown): value is MigrationInventory {
@@ -286,11 +294,16 @@ function isStoredInventory(value: unknown): value is MigrationInventory {
   const inventory = value as Record<string, unknown>;
   const keys = Object.keys(inventory).sort().join("\0");
   const currentKeys = [...MIGRATION_INVENTORY_KEYS].sort().join("\0");
+  const preReceiptKeys = [...PRE_RECEIPT_MIGRATION_INVENTORY_KEYS].sort().join("\0");
   const legacyKeys = [...LEGACY_MIGRATION_INVENTORY_KEYS].sort().join("\0");
   const recognizedKeys =
-    keys === currentKeys ? MIGRATION_INVENTORY_KEYS : LEGACY_MIGRATION_INVENTORY_KEYS;
+    keys === currentKeys
+      ? MIGRATION_INVENTORY_KEYS
+      : keys === preReceiptKeys
+        ? PRE_RECEIPT_MIGRATION_INVENTORY_KEYS
+        : LEGACY_MIGRATION_INVENTORY_KEYS;
   return (
-    (keys === currentKeys || keys === legacyKeys) &&
+    (keys === currentKeys || keys === preReceiptKeys || keys === legacyKeys) &&
     recognizedKeys.every(
       (key) => Number.isSafeInteger(inventory[key]) && (inventory[key] as number) >= 0,
     )
@@ -590,6 +603,11 @@ function copySnapshotTransactionally(
     if (snapshot.reminderDeliveryLease) {
       tx.insert(schema.reminderDeliveryLease).values(snapshot.reminderDeliveryLease).run();
     }
+    insertRows(
+      snapshot.operationReceipts,
+      (row) => void tx.insert(schema.operationReceipts).values(row).run(),
+    );
+    tx.insert(schema.operationReceiptAuthority).values(snapshot.operationReceiptAuthority).run();
   });
 }
 
@@ -643,6 +661,12 @@ function readSqliteMigrationSnapshot(db: MigrationDatabase): StorageMigrationSna
     aiMemories: db.select().from(schema.aiMemories).all(),
     reminderOccurrences: db.select().from(schema.reminderOccurrences).all(),
     reminderDeliveryLease: db.select().from(schema.reminderDeliveryLease).all()[0] ?? null,
+    operationReceipts: db.select().from(schema.operationReceipts).all(),
+    operationReceiptAuthority: db.select().from(schema.operationReceiptAuthority).all()[0] ?? {
+      scope: "task-mutations",
+      prunedThroughIssuedAt: 0,
+      updatedAt: new Date(0).toISOString(),
+    },
     emptyChatSessions: [],
   };
 }

@@ -17,7 +17,7 @@ import {
   useQuickCaptureReceiver,
   type QuickCaptureCreateTask,
 } from "../hooks/useQuickCaptureReceiver.js";
-import { generateId } from "../../utils/ids.js";
+import { generateOperationIdentity } from "../../utils/ids.js";
 
 interface UseAppHandlersParams {
   currentView: View;
@@ -135,7 +135,7 @@ export function useAppHandlers({
       let retained = duplicateMutationsRef.current.get(taskId);
       if (!retained) {
         retained = {
-          mutation: { idempotencyKey: generateId() },
+          mutation: { idempotencyKey: generateOperationIdentity() },
           input: {
             title: `${task.title} (copy)`,
             description: task.description,
@@ -179,12 +179,11 @@ export function useAppHandlers({
       const fingerprint = JSON.stringify([extractedTasks, projectId]);
       let batch = extractedBatchRef.current;
       if (!batch || batch.fingerprint !== fingerprint) {
-        const batchIdentity = generateId();
         batch = {
           fingerprint,
           nextIndex: 0,
-          mutations: extractedTasks.map((_, index) => ({
-            idempotencyKey: `${batchIdentity}:${index}`,
+          mutations: extractedTasks.map(() => ({
+            idempotencyKey: generateOperationIdentity(),
           })),
         };
         extractedBatchRef.current = batch;
@@ -207,8 +206,8 @@ export function useAppHandlers({
         if (!isTaskMutationApplied(outcome)) {
           // A definitive pre-commit failure may use a fresh per-item identity;
           // prior committed item identities and progress remain unchanged.
-          if (outcome.committed === false) {
-            batch.mutations[index] = { idempotencyKey: `${generateId()}:${index}` };
+          if (outcome.committed === false && !outcome.retryable) {
+            batch.mutations[index] = { idempotencyKey: generateOperationIdentity() };
           }
           throw Object.assign(new Error(outcome.message), outcome);
         }

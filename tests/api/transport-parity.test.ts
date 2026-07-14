@@ -27,6 +27,8 @@ import {
 } from "../../src/ui/api/direct-services.js";
 import { registerRoutes } from "../../vite-api-routes/index.js";
 import { DEFAULT_JSON_BODY_LIMIT_BYTES } from "../../vite-api-routes/types.js";
+import { generateOperationIdentity } from "../../src/utils/ids.js";
+import { createReceiptStorage } from "../helpers/receipt-storage.js";
 
 interface ContractResponse {
   status: number;
@@ -119,6 +121,7 @@ function createServices() {
     aiMemoryService: {},
     aiProviderRegistry: { getAll: vi.fn(() => []) },
     storage: {
+      ...createReceiptStorage(),
       runInTransaction: <T>(operation: () => T) => operation(),
       listProjects: vi.fn(() => []),
       listTags: vi.fn(() => []),
@@ -399,15 +402,16 @@ describe("application transport parity", () => {
   });
 
   it("replays identical reminder claims by idempotency key in every transport", async () => {
+    const identity = generateOperationIdentity();
     const request: ContractRequest = {
       method: "POST",
       path: "/api/reminders/claim",
       body: { ownerId: "delivery-owner", limit: 10 },
-      idempotencyKey: "claim-request-1",
+      idempotencyKey: identity,
       direct: (operations) =>
         operations.reminders.claimDue(
           { ownerId: "delivery-owner", limit: 10 },
-          { idempotencyKey: "claim-request-1" },
+          { idempotencyKey: identity },
         ),
     };
 
@@ -428,26 +432,21 @@ describe("application transport parity", () => {
   });
 
   it("replays same-key task creates and conflicts changed payloads in every transport", async () => {
+    const identity = generateOperationIdentity();
     const original: ContractRequest = {
       method: "POST",
       path: "/api/tasks",
       body: { title: "Parity task" },
-      idempotencyKey: "task-create-replay-1",
+      idempotencyKey: identity,
       successStatus: 201,
       direct: (operations) =>
-        operations.tasks.create(
-          { title: "Parity task" },
-          { idempotencyKey: "task-create-replay-1" },
-        ),
+        operations.tasks.create({ title: "Parity task" }, { idempotencyKey: identity }),
     };
     const changed: ContractRequest = {
       ...original,
       body: { title: "Changed task" },
       direct: (operations) =>
-        operations.tasks.create(
-          { title: "Changed task" },
-          { idempotencyKey: "task-create-replay-1" },
-        ),
+        operations.tasks.create({ title: "Changed task" }, { idempotencyKey: identity }),
     };
 
     const honoServices = createServices();
@@ -585,7 +584,7 @@ describe("application transport parity", () => {
     expect(responses[1]).toEqual(responses[0]);
     expect(responses[0]).toEqual({
       status: 400,
-      body: { error: "Invalid JSON in request body", code: "INVALID_JSON" },
+      body: { error: "Invalid JSON in request body", code: "INVALID_JSON", committed: false },
     });
   });
 
@@ -596,7 +595,7 @@ describe("application transport parity", () => {
       rawBody: "{",
       expected: {
         status: 400,
-        body: { error: "Invalid JSON in request body", code: "INVALID_JSON" },
+        body: { error: "Invalid JSON in request body", code: "INVALID_JSON", committed: false },
       },
     },
     {
@@ -620,7 +619,12 @@ describe("application transport parity", () => {
       path: "/api/ai/sessions/session%ZZ/switch",
       expected: {
         status: 400,
-        body: { error: "Invalid URL encoding", code: "INVALID_URL_ENCODING" },
+        body: {
+          error: "Invalid URL encoding",
+          code: "INVALID_URL_ENCODING",
+          committed: false,
+          retryable: false,
+        },
       },
     },
   ])("keeps Hono/Vite AI route errors in parity for $path", async (route) => {
@@ -683,7 +687,7 @@ describe("application transport parity", () => {
     expect(oversized[1]).toEqual(oversized[0]);
     expect(oversized[0]).toEqual({
       status: 413,
-      body: { error: "Request body too large", code: "PAYLOAD_TOO_LARGE" },
+      body: { error: "Request body too large", code: "PAYLOAD_TOO_LARGE", committed: false },
     });
   });
 
@@ -722,6 +726,7 @@ describe("application transport parity", () => {
   });
 
   it("binds import idempotency keys and replays them in direct, Hono, and Vite transports", async () => {
+    const identity = generateOperationIdentity();
     const imported = {
       title: "Imported once",
       description: null,
@@ -737,9 +742,9 @@ describe("application transport parity", () => {
       method: "POST",
       path: "/api/tasks/import",
       body: { tasks: [imported] },
-      idempotencyKey: "import-action-1",
+      idempotencyKey: identity,
       direct: (operations) =>
-        operations.tasks.import({ tasks: [imported] }, { idempotencyKey: "import-action-1" }),
+        operations.tasks.import({ tasks: [imported] }, { idempotencyKey: identity }),
     };
     const honoServices = createServices();
     const viteServices = createServices();
@@ -764,7 +769,7 @@ describe("application transport parity", () => {
       ...request,
       body: { tasks: [changed] },
       direct: (operations) =>
-        operations.tasks.import({ tasks: [changed] }, { idempotencyKey: "import-action-1" }),
+        operations.tasks.import({ tasks: [changed] }, { idempotencyKey: identity }),
     };
     const conflicts = await Promise.all([
       honoRequest(changedRequest),
@@ -779,21 +784,22 @@ describe("application transport parity", () => {
     for (const services of [honoServices, viteServices, directServices]) {
       expect(services.storage.importedTasks).toHaveLength(1);
       expect(services.storage.importedTasks[0]?.creationIdentity).toBe(
-        "tasks.import\u0000import-action-1\u00000",
+        `tasks.import\u0000${identity}\u00000`,
       );
     }
   });
 
   it("preserves task post-commit durability metadata across all transports", async () => {
+    const identity = generateOperationIdentity();
     const { response } = await expectParity(
       {
         method: "POST",
         path: "/api/tasks",
         body: { title: "Parity task" },
-        idempotencyKey: "pending-create-1",
+        idempotencyKey: identity,
         successStatus: 201,
         direct: (operations) =>
-          operations.tasks.create({ title: "Parity task" }, { idempotencyKey: "pending-create-1" }),
+          operations.tasks.create({ title: "Parity task" }, { idempotencyKey: identity }),
       },
       (services) => {
         services.taskService.create.mockRejectedValue(
@@ -821,6 +827,7 @@ describe("application transport parity", () => {
   });
 
   it("surfaces retained direct results while persistence is pending", async () => {
+    const identity = generateOperationIdentity();
     const services = createServices();
     services.flush.mockRejectedValue(new Error("disk unavailable"));
     const response = await directRequest(services, {
@@ -829,10 +836,7 @@ describe("application transport parity", () => {
       body: { title: "Parity task" },
       successStatus: 201,
       direct: (operations) =>
-        operations.tasks.create(
-          { title: "Parity task" },
-          { idempotencyKey: "create-task-request-1" },
-        ),
+        operations.tasks.create({ title: "Parity task" }, { idempotencyKey: identity }),
     });
 
     expect(services.taskService.create).toHaveBeenCalledOnce();
@@ -882,7 +886,7 @@ describe("application transport parity", () => {
       .mockRejectedValueOnce(new Error("disk unavailable"))
       .mockResolvedValueOnce(undefined);
     const operations = createDirectApplicationOperations(services as never);
-    const mutation = { idempotencyKey: "create-task-request-2" };
+    const mutation = { idempotencyKey: generateOperationIdentity() };
 
     await expect(operations.tasks.create({ title: "Parity task" }, mutation)).rejects.toMatchObject(
       { committed: true, retryable: true },

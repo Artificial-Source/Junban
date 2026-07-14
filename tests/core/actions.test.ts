@@ -1,442 +1,308 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  createCompleteAction,
-  createDeleteAction,
-  createUpdateAction,
   createBulkCompleteAction,
   createBulkDeleteAction,
   createBulkUpdateAction,
+  createCompleteAction,
+  createDeleteAction,
+  createUpdateAction,
 } from "../../src/core/actions.js";
-import { makeTask } from "../ui/helpers/mock-api.js";
-import { getNextOccurrenceId } from "../../src/utils/ids.js";
+import type {
+  TaskCompletionDelta,
+  TaskCompletionReceipt,
+  TaskDeleteReceipt,
+  TaskUpdateDelta,
+  TaskUpdateReceipt,
+} from "../../src/core/tasks.js";
+import type { Task } from "../../src/core/types.js";
+import { parseOperationIdentity } from "../../src/utils/ids.js";
 
-function createMockActionAPI() {
+function task(id: string, overrides: Partial<Task> = {}): Task {
   return {
-    completeTask: vi.fn().mockResolvedValue(undefined),
-    deleteTask: vi.fn().mockResolvedValue(undefined),
-    updateTask: vi.fn().mockResolvedValue(undefined),
-    createTask: vi.fn().mockResolvedValue(undefined),
+    id,
+    title: id,
+    description: null,
+    status: "pending",
+    priority: null,
+    dueDate: null,
+    dueTime: false,
+    completedAt: null,
+    projectId: null,
+    recurrence: null,
+    recurrenceSourceId: null,
+    parentId: null,
+    remindAt: null,
+    estimatedMinutes: null,
+    actualMinutes: null,
+    deadline: null,
+    isSomeday: false,
+    sectionId: null,
+    dreadLevel: null,
+    tags: [],
+    sortOrder: 0,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+const completed = (value: Task): Task => ({
+  ...value,
+  status: "completed",
+  completedAt: "2026-01-02T00:00:00.000Z",
+  updatedAt: "2026-01-02T00:00:00.000Z",
+});
+
+function completionDelta(values: Task[]): TaskCompletionDelta {
+  return {
+    changedTasks: values.map((value) => ({
+      id: value.id,
+      before: {
+        status: value.status,
+        completedAt: value.completedAt,
+        updatedAt: value.updatedAt,
+      },
+      after: {
+        status: completed(value).status,
+        completedAt: completed(value).completedAt,
+        updatedAt: completed(value).updatedAt,
+      },
+    })),
+    createdOccurrences: [],
+  };
+}
+
+function completionReceipt(value: Task, delta: TaskCompletionDelta): TaskCompletionReceipt {
+  return { ...completed(value), completionDelta: delta };
+}
+
+function updateDelta(before: Task, after: Task): TaskUpdateDelta {
+  return { changedTasks: [{ id: before.id, before, after }] };
+}
+
+function updateReceipt(before: Task, after: Task): TaskUpdateReceipt {
+  return { ...after, updateDelta: updateDelta(before, after) };
+}
+
+function api() {
+  return {
+    completeTask: vi.fn(),
+    deleteTask: vi.fn(),
+    updateTask: vi.fn(),
     restoreTask: vi.fn().mockResolvedValue(undefined),
-    listTasks: vi.fn().mockResolvedValue([]),
-    undoTaskCompletion: vi.fn().mockResolvedValue([]),
-    listTaskRelations: vi.fn().mockResolvedValue([]),
     addTaskRelation: vi.fn().mockResolvedValue(undefined),
-    completeManyTasks: vi.fn().mockResolvedValue(undefined),
-    deleteManyTasks: vi.fn().mockResolvedValue(undefined),
-    updateManyTasks: vi.fn().mockResolvedValue([]),
+    completeManyTasks: vi.fn(),
+    undoTaskCompletion: vi.fn().mockResolvedValue(undefined),
+    undoTaskUpdate: vi.fn().mockResolvedValue(undefined),
+    deleteManyTasks: vi.fn(),
+    updateManyTasks: vi.fn(),
     refreshTasks: vi.fn().mockResolvedValue(undefined),
   };
 }
 
-describe("createCompleteAction", () => {
-  let api: ReturnType<typeof createMockActionAPI>;
+describe("receipt-owned task actions", () => {
+  beforeEach(() => vi.restoreAllMocks());
 
-  beforeEach(() => {
-    api = createMockActionAPI();
-  });
-
-  it("execute calls completeTask", async () => {
-    const task = makeTask({ id: "t1", title: "Buy milk" }) as any;
-    const action = createCompleteAction(api, task);
-    await action.execute();
-    expect(api.completeTask).toHaveBeenCalledWith(
-      "t1",
-      expect.objectContaining({ idempotencyKey: expect.any(String) }),
-    );
-  });
-
-  it("undo restores pending status, clears completedAt, and refreshes", async () => {
-    const task = makeTask({ id: "t1" }) as any;
-    const action = createCompleteAction(api, task);
-    await action.undo();
-    expect(api.undoTaskCompletion).toHaveBeenCalledWith(
-      ["t1"],
-      [],
-      expect.objectContaining({ idempotencyKey: expect.any(String) }),
-    );
-    expect(api.refreshTasks).toHaveBeenCalled();
-  });
-
-  it("has a descriptive description", () => {
-    const task = makeTask({ title: "Buy milk" }) as any;
-    const action = createCompleteAction(api, task);
-    expect(action.description).toBe('Complete "Buy milk"');
-  });
-});
-
-describe("createDeleteAction", () => {
-  let api: ReturnType<typeof createMockActionAPI>;
-
-  beforeEach(() => {
-    api = createMockActionAPI();
-  });
-
-  it("execute calls deleteTask", async () => {
-    const task = makeTask({ id: "t2" }) as any;
-    const action = createDeleteAction(api, task);
-    await action.execute();
-    expect(api.deleteTask).toHaveBeenCalledWith(
-      "t2",
-      expect.objectContaining({ idempotencyKey: expect.any(String) }),
-    );
-  });
-
-  it("undo restores the original task snapshot", async () => {
-    const task = makeTask({
-      id: "t2",
-      title: "Deleted task",
-      priority: 2,
-      dueDate: "2026-03-01T00:00:00.000Z",
-      parentId: "parent1",
-      remindAt: "2026-03-01T09:00:00.000Z",
-      estimatedMinutes: 30,
-      actualMinutes: 15,
-      deadline: "2026-03-05T00:00:00.000Z",
-      isSomeday: true,
-      sectionId: "sec1",
-      tags: [{ id: "tag1", name: "work", color: "#f00" }],
-    }) as any;
-    const action = createDeleteAction(api, task);
-    await action.undo();
-    expect(api.restoreTask).toHaveBeenCalledWith(
-      task,
-      expect.objectContaining({ idempotencyKey: expect.any(String) }),
-    );
-    expect(api.refreshTasks).toHaveBeenCalled();
-  });
-
-  it("captures and restores descendants removed by a parent cascade", async () => {
-    const parent = makeTask({ id: "parent" }) as any;
-    const child = makeTask({ id: "child", parentId: "parent" }) as any;
-    api.listTasks.mockResolvedValue([parent, child]);
-    const action = createDeleteAction(api, parent);
+  it("uses the exact completion transaction delta, including generated occurrences", async () => {
+    const root = task("root");
+    const child = task("child", { parentId: root.id });
+    const delta = completionDelta([root, child]);
+    delta.createdOccurrences.push({ id: "next-child", sourceId: child.id });
+    const service = api();
+    service.completeTask.mockResolvedValue(completionReceipt(root, delta));
+    const action = createCompleteAction(service, root);
 
     await action.execute();
     await action.undo();
 
-    expect(api.restoreTask).toHaveBeenNthCalledWith(1, parent, expect.any(Object));
-    expect(api.restoreTask).toHaveBeenNthCalledWith(2, child, expect.any(Object));
+    expect(service.undoTaskCompletion).toHaveBeenCalledWith(
+      delta,
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
+    expect(
+      parseOperationIdentity(service.undoTaskCompletion.mock.calls[0][1].idempotencyKey),
+    ).not.toBeNull();
   });
 
-  it("captures and restores relations for the deleted task", async () => {
-    const task = makeTask({ id: "t2", title: "Deleted task" }) as any;
-    api.listTaskRelations.mockResolvedValue([
-      { taskId: "t2", relatedTaskId: "t3", type: "blocks" },
-      { taskId: "t4", relatedTaskId: "t2", type: "blocks" },
-      { taskId: "t5", relatedTaskId: "t6", type: "blocks" },
+  it("deduplicates overlapping bulk roots by trusting one shared receipt", async () => {
+    const root = task("root");
+    const child = task("child", { parentId: root.id });
+    const delta = completionDelta([root, child]);
+    const service = api();
+    service.completeManyTasks.mockResolvedValue([
+      completionReceipt(root, delta),
+      completionReceipt(child, delta),
     ]);
-    const action = createDeleteAction(api, task);
+    const action = createBulkCompleteAction(service, [root, child]);
 
     await action.execute();
     await action.undo();
 
-    expect(api.listTaskRelations).toHaveBeenCalled();
-    expect(api.addTaskRelation).toHaveBeenCalledTimes(2);
-    expect(api.addTaskRelation).toHaveBeenCalledWith(
-      "t2",
-      "t3",
-      "blocks",
-      expect.objectContaining({ idempotencyKey: expect.any(String) }),
-    );
-    expect(api.addTaskRelation).toHaveBeenCalledWith(
-      "t4",
-      "t2",
-      "blocks",
-      expect.objectContaining({ idempotencyKey: expect.any(String) }),
-    );
-  });
-});
-
-describe("createUpdateAction", () => {
-  let api: ReturnType<typeof createMockActionAPI>;
-
-  beforeEach(() => {
-    api = createMockActionAPI();
+    expect(service.undoTaskCompletion).toHaveBeenCalledOnce();
+    expect(service.undoTaskCompletion.mock.calls[0][0]).toEqual(delta);
   });
 
-  it("execute applies new fields", async () => {
-    const action = createUpdateAction(api, "t3", { priority: 1 }, { priority: 3 });
-    await action.execute();
-    expect(api.updateTask).toHaveBeenCalledWith(
-      "t3",
-      { priority: 3 },
-      expect.objectContaining({ idempotencyKey: expect.any(String) }),
-    );
-  });
-
-  it("undo restores old fields", async () => {
-    const action = createUpdateAction(api, "t3", { priority: 1 }, { priority: 3 });
-    await action.undo();
-    expect(api.updateTask).toHaveBeenCalledWith(
-      "t3",
-      { priority: 1 },
-      expect.objectContaining({ idempotencyKey: expect.any(String) }),
-    );
-  });
-});
-
-describe("createBulkCompleteAction", () => {
-  let api: ReturnType<typeof createMockActionAPI>;
-
-  beforeEach(() => {
-    api = createMockActionAPI();
-  });
-
-  it("execute calls completeManyTasks with all ids", async () => {
-    const tasks = [makeTask({ id: "t1" }), makeTask({ id: "t2" })] as any[];
-    const action = createBulkCompleteAction(api, tasks);
-    await action.execute();
-    expect(api.completeManyTasks).toHaveBeenCalledWith(
-      ["t1", "t2"],
-      expect.objectContaining({ idempotencyKey: expect.any(String) }),
-    );
-  });
-
-  it("undo restores each task to pending and clears completedAt", async () => {
-    const tasks = [makeTask({ id: "t1" }), makeTask({ id: "t2" })] as any[];
-    const action = createBulkCompleteAction(api, tasks);
-    await action.undo();
-    expect(api.undoTaskCompletion).toHaveBeenCalledWith(
-      ["t1", "t2"],
-      [],
-      expect.objectContaining({ idempotencyKey: expect.any(String) }),
-    );
-    expect(api.refreshTasks).toHaveBeenCalled();
-  });
-});
-
-describe("createBulkDeleteAction", () => {
-  let api: ReturnType<typeof createMockActionAPI>;
-
-  beforeEach(() => {
-    api = createMockActionAPI();
-  });
-
-  it("execute calls deleteManyTasks", async () => {
-    const tasks = [makeTask({ id: "t1" }), makeTask({ id: "t2" })] as any[];
-    const action = createBulkDeleteAction(api, tasks);
-    await action.execute();
-    expect(api.deleteManyTasks).toHaveBeenCalledWith(
-      ["t1", "t2"],
-      expect.objectContaining({ idempotencyKey: expect.any(String) }),
-    );
-  });
-
-  it("undo restores all tasks", async () => {
-    const tasks = [
-      makeTask({ id: "t1", title: "Task A" }),
-      makeTask({ id: "t2", title: "Task B" }),
-    ] as any[];
-    const action = createBulkDeleteAction(api, tasks);
-    await action.undo();
-    expect(api.restoreTask).toHaveBeenCalledTimes(2);
-    expect(api.restoreTask).toHaveBeenNthCalledWith(
-      1,
-      tasks[0],
-      expect.objectContaining({ idempotencyKey: expect.any(String) }),
-    );
-    expect(api.restoreTask).toHaveBeenNthCalledWith(
-      2,
-      tasks[1],
-      expect.objectContaining({ idempotencyKey: expect.any(String) }),
-    );
-    expect(api.refreshTasks).toHaveBeenCalled();
-  });
-
-  it("restores relations touching deleted tasks", async () => {
-    const tasks = [makeTask({ id: "t1" }), makeTask({ id: "t2" })] as any[];
-    api.listTaskRelations.mockResolvedValue([
-      { taskId: "t1", relatedTaskId: "t3", type: "blocks" },
-      { taskId: "t4", relatedTaskId: "t2", type: "blocks" },
-      { taskId: "t5", relatedTaskId: "t6", type: "blocks" },
-    ]);
-    const action = createBulkDeleteAction(api, tasks);
+  it("restores only tasks and relations owned by the delete receipt", async () => {
+    const root = task("root");
+    const child = task("child", { parentId: root.id });
+    const receipt: TaskDeleteReceipt = {
+      tasks: [root, child],
+      relations: [{ taskId: child.id, relatedTaskId: "outside", type: "blocks" }],
+    };
+    const service = api();
+    service.deleteTask.mockResolvedValue(receipt);
+    const action = createDeleteAction(service, root);
 
     await action.execute();
     await action.undo();
 
-    expect(api.addTaskRelation).toHaveBeenCalledTimes(2);
-    expect(api.addTaskRelation).toHaveBeenCalledWith(
-      "t1",
-      "t3",
-      "blocks",
-      expect.objectContaining({ idempotencyKey: expect.any(String) }),
-    );
-    expect(api.addTaskRelation).toHaveBeenCalledWith(
-      "t4",
-      "t2",
+    expect(service.restoreTask.mock.calls.map((call) => call[0].id)).toEqual(["root", "child"]);
+    expect(service.addTaskRelation).toHaveBeenCalledWith(
+      "child",
+      "outside",
       "blocks",
       expect.objectContaining({ idempotencyKey: expect.any(String) }),
     );
   });
-});
 
-describe("createBulkUpdateAction", () => {
-  let api: ReturnType<typeof createMockActionAPI>;
-
-  beforeEach(() => {
-    api = createMockActionAPI();
-  });
-
-  it("execute calls updateManyTasks", async () => {
-    const tasks = [makeTask({ id: "t1" }), makeTask({ id: "t2" })] as any[];
-    const action = createBulkUpdateAction(api, tasks, { priority: 1 });
-    await action.execute();
-    expect(api.updateManyTasks).toHaveBeenCalledWith(
-      ["t1", "t2"],
-      { priority: 1 },
-      expect.objectContaining({ idempotencyKey: expect.any(String) }),
-    );
-  });
-
-  it("undo restores each task's original fields", async () => {
-    const tasks = [
-      makeTask({ id: "t1", priority: 2, title: "A" }),
-      makeTask({ id: "t2", priority: 3, title: "B" }),
-    ] as any[];
-    const action = createBulkUpdateAction(api, tasks, { priority: 1 });
-    await action.undo();
-    expect(api.updateTask).toHaveBeenCalledWith(
-      "t1",
-      expect.objectContaining({ priority: 2, title: "A" }),
-      expect.objectContaining({ idempotencyKey: expect.any(String) }),
-    );
-    expect(api.updateTask).toHaveBeenCalledWith(
-      "t2",
-      expect.objectContaining({ priority: 3, title: "B" }),
-      expect.objectContaining({ idempotencyKey: expect.any(String) }),
-    );
-    expect(api.refreshTasks).toHaveBeenCalled();
-  });
-});
-
-describe("retryable action correctness", () => {
-  it("completion undo restores only pending descendants changed by this execution", async () => {
-    const api = createMockActionAPI();
-    const root = makeTask({
-      id: "root",
-      status: "pending",
-      recurrence: "FREQ=DAILY",
-      dueDate: "2026-07-14",
-    }) as any;
-    const pendingChild = makeTask({
-      id: "pending-child",
-      parentId: "root",
-      status: "pending",
-      recurrence: "FREQ=DAILY",
-      dueDate: "2026-07-14",
-    }) as any;
-    const completedChild = makeTask({
-      id: "completed-child",
-      parentId: "root",
-      status: "completed",
-    }) as any;
-    const existingOccurrence = makeTask({
-      id: "existing-next",
-      recurrenceSourceId: "root",
-      dueDate: "2026-07-15",
-    }) as any;
-    api.listTasks.mockResolvedValue([root, pendingChild, completedChild, existingOccurrence]);
-
-    const action = createCompleteAction(api, root);
-    await action.execute();
-    await action.undo();
-
-    expect(api.undoTaskCompletion).toHaveBeenCalledWith(
-      ["root", "pending-child"],
-      [{ sourceId: "pending-child", id: getNextOccurrenceId("pending-child") }],
-      expect.objectContaining({ idempotencyKey: expect.any(String) }),
-    );
-  });
-
-  it("deduplicates overlapping roots in bulk completion undo", async () => {
-    const api = createMockActionAPI();
-    const root = makeTask({ id: "root" }) as any;
-    const child = makeTask({ id: "child", parentId: "root" }) as any;
-    api.listTasks.mockResolvedValue([root, child]);
-
-    const action = createBulkCompleteAction(api, [root, child]);
-    await action.execute();
-    await action.undo();
-
-    expect(api.undoTaskCompletion).toHaveBeenCalledWith(["root", "child"], [], expect.any(Object));
-  });
-
-  it("retains a mutation identity across an uncertain retry", async () => {
-    const api = createMockActionAPI();
-    api.updateTask
-      .mockRejectedValueOnce(new Error("connection lost"))
-      .mockResolvedValueOnce(undefined);
-    const action = createUpdateAction(api, "task", { priority: 1 }, { priority: 2 });
-
-    await expect(action.execute()).rejects.toThrow("connection lost");
-    await action.execute();
-
-    expect(api.updateTask.mock.calls[0][2].idempotencyKey).toBe(
-      api.updateTask.mock.calls[1][2].idempotencyKey,
-    );
-  });
-
-  it("resumes bulk delete undo at the first unfinished task", async () => {
-    const api = createMockActionAPI();
-    const first = makeTask({ id: "first" }) as any;
-    const second = makeTask({ id: "second" }) as any;
-    api.restoreTask
+  it("resumes partial task restoration without repeating successful leaves", async () => {
+    const first = task("first");
+    const second = task("second");
+    const service = api();
+    service.deleteManyTasks.mockResolvedValue({ tasks: [first, second], relations: [] });
+    service.restoreTask
       .mockResolvedValueOnce(undefined)
       .mockRejectedValueOnce(new Error("lost response"))
       .mockResolvedValueOnce(undefined);
-    const action = createBulkDeleteAction(api, [first, second]);
+    const action = createBulkDeleteAction(service, [first, second]);
 
+    await action.execute();
     await expect(action.undo()).rejects.toThrow("lost response");
     await action.undo();
 
-    expect(api.restoreTask.mock.calls.filter(([task]) => task.id === "first")).toHaveLength(1);
-    const secondCalls = api.restoreTask.mock.calls.filter(([task]) => task.id === "second");
-    expect(secondCalls).toHaveLength(2);
-    expect(secondCalls[0][1].idempotencyKey).toBe(secondCalls[1][1].idempotencyKey);
+    expect(service.restoreTask.mock.calls.map((call) => call[0].id)).toEqual([
+      "first",
+      "second",
+      "second",
+    ]);
+    expect(service.restoreTask.mock.calls[1][1].idempotencyKey).toBe(
+      service.restoreTask.mock.calls[2][1].idempotencyKey,
+    );
   });
 
-  it("resumes relation restore at the first unfinished relation", async () => {
-    const api = createMockActionAPI();
-    const task = makeTask({ id: "deleted" }) as any;
-    api.listTaskRelations.mockResolvedValue([
-      { taskId: "deleted", relatedTaskId: "one", type: "blocks" },
-      { taskId: "two", relatedTaskId: "deleted", type: "blocks" },
-    ]);
-    api.addTaskRelation
+  it("resumes partial relation restoration with stable leaf identities", async () => {
+    const deleted = task("deleted");
+    const receipt: TaskDeleteReceipt = {
+      tasks: [deleted],
+      relations: [
+        { taskId: deleted.id, relatedTaskId: "one", type: "blocks" },
+        { taskId: "two", relatedTaskId: deleted.id, type: "blocks" },
+      ],
+    };
+    const service = api();
+    service.deleteTask.mockResolvedValue(receipt);
+    service.addTaskRelation
       .mockResolvedValueOnce(undefined)
       .mockRejectedValueOnce(new Error("lost relation response"))
       .mockResolvedValueOnce(undefined);
-    const action = createDeleteAction(api, task);
-    await action.execute();
+    const action = createDeleteAction(service, deleted);
 
+    await action.execute();
     await expect(action.undo()).rejects.toThrow("lost relation response");
     await action.undo();
 
-    expect(api.addTaskRelation.mock.calls.filter(([taskId]) => taskId === "deleted")).toHaveLength(
-      1,
+    expect(service.restoreTask).toHaveBeenCalledOnce();
+    expect(service.addTaskRelation.mock.calls.map((call) => [call[0], call[1]])).toEqual([
+      ["deleted", "one"],
+      ["two", "deleted"],
+      ["two", "deleted"],
+    ]);
+    expect(service.addTaskRelation.mock.calls[1][3].idempotencyKey).toBe(
+      service.addTaskRelation.mock.calls[2][3].idempotencyKey,
     );
-    const retried = api.addTaskRelation.mock.calls.filter(([taskId]) => taskId === "two");
-    expect(retried).toHaveLength(2);
-    expect(retried[0][3].idempotencyKey).toBe(retried[1][3].idempotencyKey);
   });
 
-  it("resumes bulk update undo without repeating successful leaves", async () => {
-    const api = createMockActionAPI();
-    const first = makeTask({ id: "first", priority: 1 }) as any;
-    const second = makeTask({ id: "second", priority: 2 }) as any;
-    api.updateTask
-      .mockResolvedValueOnce(undefined)
-      .mockRejectedValueOnce(new Error("lost response"))
-      .mockResolvedValueOnce(undefined);
-    const action = createBulkUpdateAction(api, [first, second], { priority: 4 });
+  it("treats a concurrent no-op delete receipt as owning nothing", async () => {
+    const value = task("already-deleted");
+    const service = api();
+    service.deleteTask.mockResolvedValue({ tasks: [], relations: [] });
+    const action = createDeleteAction(service, value);
 
-    await expect(action.undo()).rejects.toThrow("lost response");
+    await action.execute();
     await action.undo();
 
-    expect(api.updateTask.mock.calls.filter(([id]) => id === "first")).toHaveLength(1);
-    const secondCalls = api.updateTask.mock.calls.filter(([id]) => id === "second");
-    expect(secondCalls).toHaveLength(2);
-    expect(secondCalls[0][2].idempotencyKey).toBe(secondCalls[1][2].idempotencyKey);
+    expect(service.restoreTask).not.toHaveBeenCalled();
+    expect(service.addTaskRelation).not.toHaveBeenCalled();
+  });
+
+  it("does not manufacture ownership from constructor snapshots or reads", async () => {
+    const value = task("task");
+    const service = api();
+    const completion = createCompleteAction(service, value);
+    const deletion = createDeleteAction(service, value);
+    const update = createUpdateAction(service, value.id, { priority: null }, { priority: 1 });
+
+    await expect(completion.undo()).rejects.toThrow("no committed transaction receipt");
+    await expect(deletion.undo()).rejects.toThrow("no committed transaction receipt");
+    await expect(update.undo()).rejects.toThrow("no committed transaction receipt");
+    expect(service.restoreTask).not.toHaveBeenCalled();
+  });
+
+  it("uses the exact single-update receipt for undo", async () => {
+    const before = task("task");
+    const after = { ...before, priority: 1, updatedAt: "2026-01-03T00:00:00.000Z" };
+    const delta = updateDelta(before, after);
+    const service = api();
+    service.updateTask.mockResolvedValue(updateReceipt(before, after));
+    const action = createUpdateAction(service, before.id, { priority: null }, { priority: 1 });
+
+    await action.execute();
+    await action.undo();
+
+    expect(service.undoTaskUpdate.mock.calls[0][0]).toEqual(delta);
+  });
+
+  it("uses the shared bulk-update receipt rather than stale per-task reads", async () => {
+    const first = task("first");
+    const second = task("second");
+    const firstAfter = { ...first, projectId: "p1", updatedAt: "2026-01-03T00:00:00.000Z" };
+    const secondAfter = { ...second, projectId: "p1", updatedAt: "2026-01-03T00:00:00.000Z" };
+    const delta: TaskUpdateDelta = {
+      changedTasks: [
+        { id: first.id, before: first, after: firstAfter },
+        { id: second.id, before: second, after: secondAfter },
+      ],
+    };
+    const service = api();
+    service.updateManyTasks.mockResolvedValue([
+      { ...firstAfter, updateDelta: delta },
+      { ...secondAfter, updateDelta: delta },
+    ]);
+    const action = createBulkUpdateAction(service, [first, second], { projectId: "p1" });
+
+    await action.execute();
+    await action.undo();
+
+    expect(service.undoTaskUpdate).toHaveBeenCalledWith(
+      delta,
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
+  });
+
+  it("retains a generated structured identity across uncertain retries", async () => {
+    const before = task("task");
+    const after = { ...before, priority: 1 };
+    const service = api();
+    service.updateTask
+      .mockRejectedValueOnce(new Error("lost response"))
+      .mockResolvedValueOnce(updateReceipt(before, after));
+    const action = createUpdateAction(service, before.id, {}, { priority: 1 });
+
+    await expect(action.execute()).rejects.toThrow("lost response");
+    await action.execute();
+
+    const firstIdentity = service.updateTask.mock.calls[0][2].idempotencyKey;
+    expect(service.updateTask.mock.calls[1][2].idempotencyKey).toBe(firstIdentity);
+    expect(parseOperationIdentity(firstIdentity)).not.toBeNull();
   });
 });

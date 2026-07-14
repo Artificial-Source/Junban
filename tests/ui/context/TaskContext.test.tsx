@@ -89,7 +89,32 @@ function TestConsumer() {
 describe("TaskContext", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    taskApiMocks.listTasks.mockResolvedValue([]);
+    taskApiMocks.listTasks.mockReset().mockResolvedValue([]);
+    taskApiMocks.createTask.mockReset().mockResolvedValue({
+      id: "task-1",
+      title: "New task",
+      status: "pending",
+      priority: "none",
+      createdAt: "2026-01-01",
+      updatedAt: "2026-01-01",
+    });
+    taskApiMocks.updateTask.mockReset().mockResolvedValue({
+      id: "task-1",
+      title: "Updated task",
+      status: "pending",
+      priority: "high",
+      createdAt: "2026-01-01",
+      updatedAt: "2026-01-01",
+    });
+    taskApiMocks.completeTask.mockReset().mockResolvedValue({
+      id: "task-1",
+      title: "Done task",
+      status: "completed",
+      priority: "none",
+      createdAt: "2026-01-01",
+      updatedAt: "2026-01-01",
+    });
+    taskApiMocks.deleteTask.mockReset().mockResolvedValue(undefined);
   });
 
   it("throws when used outside provider", () => {
@@ -214,6 +239,31 @@ describe("TaskContext", () => {
     expect(screen.getByTestId("outcome").textContent).toContain("Create failed");
   });
 
+  it("preserves explicit pre-commit and retryable metadata", async () => {
+    taskApiMocks.createTask.mockRejectedValue(
+      Object.assign(new Error("transient rejection"), {
+        code: "IDEMPOTENCY_CAPACITY_EXCEEDED",
+        committed: false,
+        retryable: true,
+      }),
+    );
+
+    render(
+      <TaskProvider>
+        <TestConsumer />
+      </TaskProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId("has-loaded")).toHaveTextContent("true"));
+    await act(async () => screen.getByTestId("create").click());
+
+    expect(JSON.parse(screen.getByTestId("outcome").textContent!)).toMatchObject({
+      state: "failed",
+      committed: false,
+      retryable: true,
+      code: "IDEMPOTENCY_CAPACITY_EXCEEDED",
+    });
+  });
+
   it("returns committed-persistence-pending metadata and reconciles without reissuing", async () => {
     const pendingError = Object.assign(new Error("disk unavailable"), {
       code: "POST_COMMIT_DURABILITY_FAILED",
@@ -313,6 +363,9 @@ describe("TaskContext", () => {
     await waitFor(() => {
       expect(screen.getByTestId("loading").textContent).toBe("false");
     });
+    taskApiMocks.listTasks.mockResolvedValue([
+      { ...existingTask, title: "Done task", status: "completed" },
+    ]);
 
     await act(async () => {
       screen.getByTestId("complete").click();
@@ -448,6 +501,82 @@ describe("TaskContext", () => {
     expect(screen.getByTestId("task-count")).toHaveTextContent("1");
     expect(screen.getByTestId("load-error")).toHaveTextContent("null");
     expect(screen.getByTestId("refresh-error")).toHaveTextContent("refresh offline");
+  });
+
+  it("applies only the latest overlapping refresh response", async () => {
+    taskApiMocks.listTasks.mockResolvedValueOnce([]);
+    render(
+      <TaskProvider>
+        <TestConsumer />
+      </TaskProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId("has-loaded")).toHaveTextContent("true"));
+
+    let resolveOlder!: (tasks: unknown[]) => void;
+    let resolveNewer!: (tasks: unknown[]) => void;
+    taskApiMocks.listTasks
+      .mockImplementationOnce(() => new Promise((resolve) => (resolveOlder = resolve)))
+      .mockImplementationOnce(() => new Promise((resolve) => (resolveNewer = resolve)));
+
+    act(() => {
+      screen.getByTestId("refresh").click();
+      screen.getByTestId("refresh").click();
+    });
+    await act(async () => {
+      resolveNewer([{ id: "new", title: "Newest", status: "pending" }]);
+    });
+    await act(async () => {
+      resolveOlder([{ id: "old", title: "Stale", status: "pending" }]);
+    });
+
+    expect(JSON.parse(screen.getByTestId("tasks").textContent!)).toEqual([
+      expect.objectContaining({ id: "new" }),
+    ]);
+  });
+
+  it("does not let a refresh started before a mutation overwrite the new state", async () => {
+    const existing = { id: "task-1", title: "Before", status: "pending", priority: "none" };
+    taskApiMocks.listTasks.mockResolvedValueOnce([existing]);
+    render(
+      <TaskProvider>
+        <TestConsumer />
+      </TaskProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId("has-loaded")).toHaveTextContent("true"));
+
+    let resolveStale!: (tasks: unknown[]) => void;
+    taskApiMocks.listTasks.mockImplementationOnce(
+      () => new Promise((resolve) => (resolveStale = resolve)),
+    );
+    act(() => screen.getByTestId("refresh").click());
+    await act(async () => screen.getByTestId("update").click());
+    await act(async () => resolveStale([existing]));
+
+    expect(JSON.parse(screen.getByTestId("tasks").textContent!)[0].title).toBe("Updated task");
+    expect(screen.getByTestId("refresh-error")).toHaveTextContent("null");
+  });
+
+  it("does not let a refresh started before a mutation report a stale failure", async () => {
+    const existing = { id: "task-1", title: "Before", status: "pending", priority: "none" };
+    taskApiMocks.listTasks.mockResolvedValueOnce([existing]);
+    render(
+      <TaskProvider>
+        <TestConsumer />
+      </TaskProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId("has-loaded")).toHaveTextContent("true"));
+
+    let rejectStale!: (error: Error) => void;
+    taskApiMocks.listTasks.mockImplementationOnce(
+      () => new Promise((_resolve, reject) => (rejectStale = reject)),
+    );
+    act(() => screen.getByTestId("refresh").click());
+    await act(async () => screen.getByTestId("update").click());
+    await act(async () => rejectStale(new Error("stale refresh failed")));
+
+    expect(JSON.parse(screen.getByTestId("tasks").textContent!)[0].title).toBe("Updated task");
+    expect(screen.getByTestId("refresh-error")).toHaveTextContent("null");
+    expect(screen.getByTestId("loading")).toHaveTextContent("false");
   });
 
   it("refreshTasks reloads tasks from api", async () => {

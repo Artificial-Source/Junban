@@ -56,18 +56,36 @@ export type OperationErrorCode =
   | "INVALID_JSON"
   | "INVALID_URL_ENCODING"
   | "PAYLOAD_TOO_LARGE"
+  | "IDEMPOTENCY_OUTCOME_EXPIRED"
+  | "IDEMPOTENCY_CAPACITY_EXCEEDED"
   | "INTERNAL_ERROR";
+
+export interface ApplicationOperationErrorMetadata {
+  /** False only when the application boundary knows that no commit occurred. */
+  committed?: false;
+  /** Whether repeating the same logical request may make progress. */
+  retryable?: boolean;
+}
 
 /** A transport-neutral application failure. HTTP mapping belongs to adapters. */
 export class ApplicationOperationError extends Error {
   readonly code: OperationErrorCode;
   readonly details?: unknown;
+  readonly committed?: false;
+  readonly retryable?: boolean;
 
-  constructor(code: OperationErrorCode, message: string, details?: unknown) {
+  constructor(
+    code: OperationErrorCode,
+    message: string,
+    details?: unknown,
+    metadata: ApplicationOperationErrorMetadata = {},
+  ) {
     super(message);
     this.name = "ApplicationOperationError";
     this.code = code;
     this.details = details;
+    this.committed = metadata.committed;
+    this.retryable = metadata.retryable;
   }
 }
 
@@ -101,9 +119,12 @@ function isPostCommitDurabilityError(
   );
 }
 
-function hasOperationErrorCode(
-  error: unknown,
-): error is Error & { code: OperationErrorCode; details?: unknown } {
+function hasOperationErrorCode(error: unknown): error is Error & {
+  code: OperationErrorCode;
+  details?: unknown;
+  committed?: unknown;
+  retryable?: unknown;
+} {
   if (!(error instanceof Error) || !("code" in error)) return false;
   return [
     "NOT_FOUND",
@@ -113,21 +134,39 @@ function hasOperationErrorCode(
     "INVALID_JSON",
     "INVALID_URL_ENCODING",
     "PAYLOAD_TOO_LARGE",
+    "IDEMPOTENCY_OUTCOME_EXPIRED",
+    "IDEMPOTENCY_CAPACITY_EXCEEDED",
     "INTERNAL_ERROR",
   ].includes((error as { code?: string }).code ?? "");
 }
 
-export function normalizeOperationError(error: unknown): ApplicationOperationError {
-  if (error instanceof ApplicationOperationError) return error;
+export function normalizeOperationError(
+  error: unknown,
+  metadata: ApplicationOperationErrorMetadata = {},
+): ApplicationOperationError {
+  if (error instanceof ApplicationOperationError) {
+    if (metadata.committed === undefined && metadata.retryable === undefined) return error;
+    return new ApplicationOperationError(error.code, error.message, error.details, {
+      committed: metadata.committed ?? error.committed,
+      retryable: metadata.retryable ?? error.retryable,
+    });
+  }
 
   // The structural code check keeps typed errors stable across Vite SSR module instances.
   if (hasOperationErrorCode(error)) {
-    return new ApplicationOperationError(error.code, error.message, error.details);
+    return new ApplicationOperationError(error.code, error.message, error.details, {
+      committed: metadata.committed ?? (error.committed === false ? (false as const) : undefined),
+      retryable:
+        metadata.retryable ?? (typeof error.retryable === "boolean" ? error.retryable : undefined),
+    });
   }
 
   // A raw SyntaxError may come from corrupt persisted JSON or application code.
   // Only InvalidJsonBodyError above is allowed to identify malformed request JSON.
-  return new ApplicationOperationError("INTERNAL_ERROR", "Internal server error");
+  return new ApplicationOperationError("INTERNAL_ERROR", "Internal server error", undefined, {
+    committed: metadata.committed,
+    retryable: metadata.retryable,
+  });
 }
 
 function validationError(details: unknown): ApplicationOperationError {
@@ -159,6 +198,10 @@ const BulkTaskUpdateInput = z.object({
   ids: BulkTaskIdsInput.shape.ids,
   changes: UpdateTaskInput,
 });
+const UndoTaskCompletionInput = z.object({
+  changedTaskIds: BulkTaskIdsInput.shape.ids,
+  createdOccurrences: z.array(z.object({ id: NonEmptyId, sourceId: NonEmptyId })).max(10_000),
+});
 const DateOnly = z.string().refine((value) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(`${value}T00:00:00.000Z`);
@@ -174,9 +217,13 @@ const DailyStatsInput = z
 const APPLICATION_MUTATION_REPLAY_CACHE_LIMIT = 512;
 
 /**
- * Bounded process-local replay for authenticated HTTP mutations. Exact retries
- * join/replay one committed result; changed payload reuse conflicts before work.
- * Direct sql.js uses its stronger persistence-aware gateway instead.
+ * Bounded process-local replay for authenticated HTTP mutations.
+ *
+ * The newest `cacheLimit` completed outcomes replay exactly. The next
+ * `cacheLimit` retired identities are retained as fail-closed tombstones, so an
+ * outcome displaced by capacity is never silently executed again. Admission is
+ * also bounded while commands are in flight. Direct sql.js uses its stronger
+ * persistence-aware gateway instead.
  */
 export function createApplicationMutationReplayGateway(
   cacheLimit = APPLICATION_MUTATION_REPLAY_CACHE_LIMIT,
@@ -185,7 +232,9 @@ export function createApplicationMutationReplayGateway(
     throw new RangeError("Application mutation replay cache limit must be a positive integer");
   }
   type ReplayRecord = { fingerprint: string; value: unknown };
+  type RetiredRecord = { fingerprint: string };
   const completed = new Map<string, ReplayRecord>();
+  const retired = new Map<string, RetiredRecord>();
   const inFlight = new Map<
     string,
     { fingerprint: string; outcome: Promise<ApplicationMutationOutcome<unknown>> }
@@ -196,13 +245,38 @@ export function createApplicationMutationReplayGateway(
     state: "pre-commit-failure",
     identity: request.identity,
     error: new ConflictError("Application mutation identity was reused with a different payload"),
+    retryable: false,
+  });
+  const expired = <T>(request: ApplicationMutationRequest<T>): ApplicationMutationOutcome<T> => ({
+    state: "pre-commit-failure",
+    identity: request.identity,
+    error: new ApplicationOperationError(
+      "IDEMPOTENCY_OUTCOME_EXPIRED",
+      "The retained idempotency outcome is no longer available; use a new key for a new action",
+    ),
+    retryable: false,
+  });
+  const capacity = <T>(request: ApplicationMutationRequest<T>): ApplicationMutationOutcome<T> => ({
+    state: "pre-commit-failure",
+    identity: request.identity,
+    error: new ApplicationOperationError(
+      "IDEMPOTENCY_CAPACITY_EXCEEDED",
+      "The idempotency replay gateway is at capacity; retry this same request shortly",
+    ),
+    retryable: true,
   });
   const touch = (key: string, record: ReplayRecord): void => {
     completed.delete(key);
     completed.set(key, record);
   };
-  const trim = (): void => {
-    while (completed.size > cacheLimit) completed.delete(completed.keys().next().value!);
+  const retireOldest = (): void => {
+    while (completed.size > cacheLimit) {
+      const key = completed.keys().next().value!;
+      const record = completed.get(key)!;
+      completed.delete(key);
+      retired.set(key, { fingerprint: record.fingerprint });
+    }
+    while (retired.size > cacheLimit) retired.delete(retired.keys().next().value!);
   };
 
   return {
@@ -224,17 +298,23 @@ export function createApplicationMutationReplayGateway(
         touch(key, prior);
         return { state: "committed", identity: request.identity, value: prior.value as T };
       }
+      const retiredRecord = retired.get(key);
+      if (retiredRecord) {
+        if (retiredRecord.fingerprint !== request.fingerprint) return conflict(request);
+        return expired(request);
+      }
       const pending = inFlight.get(key);
       if (pending) {
         if (pending.fingerprint !== request.fingerprint) return conflict(request);
         return pending.outcome as Promise<ApplicationMutationOutcome<T>>;
       }
+      if (inFlight.size >= cacheLimit) return capacity(request);
 
       const outcome = Promise.resolve().then(async (): Promise<ApplicationMutationOutcome<T>> => {
         try {
           const value = await request.execute();
           completed.set(key, { fingerprint: request.fingerprint, value });
-          trim();
+          retireOldest();
           return { state: "committed", identity: request.identity, value };
         } catch (error) {
           return { state: "pre-commit-failure", identity: request.identity, error };
@@ -366,6 +446,8 @@ export interface ApplicationOperationServices {
 export interface ApplicationMutationOptions {
   /** Reuse this key only when retrying the same logical mutation. */
   idempotencyKey?: string;
+  /** Internal adapters set false when no caller can retry after a successful response. */
+  identityRetainedAfterCompletion?: boolean;
 }
 
 const APPLICATION_MUTATION_IDENTITY_MAX_LENGTH = 200;
@@ -417,6 +499,7 @@ export type ApplicationMutationOutcome<T> =
       state: "pre-commit-failure";
       identity: string;
       error: unknown;
+      retryable?: boolean;
     };
 
 /**
@@ -451,6 +534,7 @@ export interface ApplicationOperations {
     dueReminders(): Promise<Task[]>;
     restore(input: unknown, mutation?: ApplicationMutationOptions): Promise<Task>;
     bulkComplete(input: unknown, mutation?: ApplicationMutationOptions): Promise<Task[]>;
+    undoCompletion(input: unknown, mutation?: ApplicationMutationOptions): Promise<Task[]>;
     bulkDelete(input: unknown, mutation?: ApplicationMutationOptions): Promise<void>;
     bulkUpdate(input: unknown, mutation?: ApplicationMutationOptions): Promise<Task[]>;
     reorder(input: unknown, mutation?: ApplicationMutationOptions): Promise<void>;
@@ -569,27 +653,52 @@ export function createApplicationOperations(
     }
   };
 
+  interface MutationExecutionContext {
+    /** Namespaced durable identity, present only for a caller-retained key. */
+    durableIdentity?: string;
+    fingerprint: string;
+  }
+
   const mutate = async <T>(
     operationName: string,
     payload: unknown,
     mutation: ApplicationMutationOptions | undefined,
-    operation: () => Promise<T>,
+    operation: (context: MutationExecutionContext) => Promise<T>,
   ): Promise<T> => {
     const retainedIdentity = applicationMutationOptionsFromIdempotencyKey(
       mutation?.idempotencyKey,
     )?.idempotencyKey;
+    const fingerprint = await applicationMutationFingerprint(payload);
     const request: ApplicationMutationRequest<T> = {
       identity: retainedIdentity || generateId(),
       operation: operationName,
-      fingerprint: await applicationMutationFingerprint(payload),
-      execute: operation,
-      identityRetained: Boolean(retainedIdentity),
+      fingerprint,
+      execute: () =>
+        operation({
+          ...(retainedIdentity
+            ? { durableIdentity: `${operationName}\u0000${retainedIdentity}` }
+            : {}),
+          fingerprint,
+        }),
+      identityRetained:
+        Boolean(retainedIdentity) && mutation?.identityRetainedAfterCompletion !== false,
     };
 
     try {
       const outcome = await mutationGateway.execute(request);
       observeMutation(outcome);
-      if (outcome.state === "pre-commit-failure") throw outcome.error;
+      if (outcome.state === "pre-commit-failure") {
+        if (
+          outcome.error instanceof PostCommitDurabilityError ||
+          isPostCommitDurabilityError(outcome.error)
+        ) {
+          throw outcome.error;
+        }
+        throw normalizeOperationError(outcome.error, {
+          committed: false,
+          retryable: outcome.retryable,
+        });
+      }
       if (
         outcome.state === "committed-persistence-pending" &&
         retainedIdentity &&
@@ -625,8 +734,13 @@ export function createApplicationOperations(
           return services.taskService.list(filter);
         }),
       create: (input, mutation) =>
-        mutate("tasks.create", input, mutation, () =>
-          services.taskService.create(parseInput(CreateTaskInput, input)),
+        mutate("tasks.create", input, mutation, (context) =>
+          services.taskService.create(
+            parseInput(CreateTaskInput, input),
+            context.durableIdentity
+              ? { identity: context.durableIdentity, fingerprint: context.fingerprint }
+              : undefined,
+          ),
         ),
       get: (taskId) =>
         execute(async () => {
@@ -662,17 +776,18 @@ export function createApplicationOperations(
       tree: () => execute(() => services.taskService.listTree()),
       dueReminders: () => execute(() => services.taskService.getDueReminders()),
       restore: (input, mutation) =>
-        mutate("tasks.restore", input, mutation, async () => {
-          const task = parseInput(RestoreTaskInput, input);
-          if (await services.taskService.get(task.id)) {
-            throw new ConflictError(`Task already exists: ${task.id}`);
-          }
-          return services.taskService.restoreTask(task);
-        }),
+        mutate("tasks.restore", input, mutation, () =>
+          services.taskService.restoreTask(parseInput(RestoreTaskInput, input)),
+        ),
       bulkComplete: (input, mutation) =>
         mutate("tasks.bulkComplete", input, mutation, () => {
           const { ids } = parseInput(BulkTaskIdsInput, input, "Invalid task IDs");
           return services.taskService.completeMany(ids);
+        }),
+      undoCompletion: (input, mutation) =>
+        mutate("tasks.undoCompletion", input, mutation, () => {
+          const { changedTaskIds, createdOccurrences } = parseInput(UndoTaskCompletionInput, input);
+          return services.taskService.undoCompletion(changedTaskIds, createdOccurrences);
         }),
       bulkDelete: (input, mutation) =>
         mutate("tasks.bulkDelete", input, mutation, async () => {
@@ -690,7 +805,7 @@ export function createApplicationOperations(
           await services.taskService.reorder(orderedIds);
         }),
       import: (input, mutation) =>
-        mutate("tasks.import", input, mutation, () => {
+        mutate("tasks.import", input, mutation, (context) => {
           if (
             typeof input !== "object" ||
             input === null ||
@@ -703,6 +818,9 @@ export function createApplicationOperations(
           return importTasksWithRollback(
             { storage: services.storage, eventBus: services.eventBus },
             tasks,
+            context.durableIdentity
+              ? { identity: context.durableIdentity, fingerprint: context.fingerprint }
+              : undefined,
           );
         }),
       listRelations: () => execute(() => services.taskService.listAllRelations()),

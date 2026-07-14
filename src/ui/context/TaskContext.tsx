@@ -15,8 +15,12 @@ import {
   createTask as createTaskApi,
   deleteManyTasks as deleteManyTasksApi,
   deleteTask as deleteTaskApi,
+  indentTask as indentTaskApi,
   listTasks,
+  outdentTask as outdentTaskApi,
+  reorderTasks as reorderTasksApi,
   restoreTask as restoreTaskApi,
+  undoTaskCompletion as undoTaskCompletionApi,
   updateManyTasks as updateManyTasksApi,
   updateTask as updateTaskApi,
 } from "../api/tasks.js";
@@ -63,6 +67,7 @@ type TaskAction =
   | { type: "LOAD_START" }
   | { type: "LOAD_SUCCESS"; tasks: Task[] }
   | { type: "LOAD_ERROR"; error: string }
+  | { type: "LOAD_DISCARDED" }
   | { type: "TASK_ADDED"; task: Task }
   | { type: "TASK_UPDATED"; task: Task }
   | { type: "TASK_REMOVED"; id: string }
@@ -89,6 +94,8 @@ function taskReducer(state: TaskState, action: TaskAction): TaskState {
       return state.hasLoaded
         ? { ...state, loading: false, refreshError: action.error }
         : { ...state, loading: false, loadError: action.error };
+    case "LOAD_DISCARDED":
+      return { ...state, loading: false };
     case "TASK_ADDED": {
       const existingIndex = state.tasks.findIndex((task) => task.id === action.task.id);
       if (existingIndex < 0) return { ...state, tasks: [...state.tasks, action.task] };
@@ -132,16 +139,53 @@ export interface TaskContextValue {
     input: CreateTaskInput,
     mutation?: ApplicationMutationOptions,
   ) => Promise<TaskMutationOutcome<Task>>;
-  updateTask: (id: string, input: UpdateTaskInput) => Promise<TaskMutationOutcome<Task>>;
-  completeTask: (id: string) => Promise<TaskMutationOutcome<Task>>;
-  deleteTask: (id: string) => Promise<TaskMutationOutcome<void>>;
-  restoreTask: (task: Task) => Promise<TaskMutationOutcome<Task>>;
-  completeManyTasks: (ids: string[]) => Promise<TaskMutationOutcome<Task[]>>;
-  deleteManyTasks: (ids: string[]) => Promise<TaskMutationOutcome<void>>;
+  updateTask: (
+    id: string,
+    input: UpdateTaskInput,
+    mutation?: ApplicationMutationOptions,
+  ) => Promise<TaskMutationOutcome<Task>>;
+  completeTask: (
+    id: string,
+    mutation?: ApplicationMutationOptions,
+  ) => Promise<TaskMutationOutcome<Task>>;
+  deleteTask: (
+    id: string,
+    mutation?: ApplicationMutationOptions,
+  ) => Promise<TaskMutationOutcome<void>>;
+  restoreTask: (
+    task: Task,
+    mutation?: ApplicationMutationOptions,
+  ) => Promise<TaskMutationOutcome<Task>>;
+  completeManyTasks: (
+    ids: string[],
+    mutation?: ApplicationMutationOptions,
+  ) => Promise<TaskMutationOutcome<Task[]>>;
+  undoTaskCompletion: (
+    changedTaskIds: string[],
+    createdOccurrences: Array<{ id: string; sourceId: string }>,
+    mutation?: ApplicationMutationOptions,
+  ) => Promise<TaskMutationOutcome<Task[]>>;
+  deleteManyTasks: (
+    ids: string[],
+    mutation?: ApplicationMutationOptions,
+  ) => Promise<TaskMutationOutcome<void>>;
   updateManyTasks: (
     ids: string[],
     changes: UpdateTaskInput,
+    mutation?: ApplicationMutationOptions,
   ) => Promise<TaskMutationOutcome<Task[]>>;
+  indentTask: (
+    id: string,
+    mutation?: ApplicationMutationOptions,
+  ) => Promise<TaskMutationOutcome<Task>>;
+  outdentTask: (
+    id: string,
+    mutation?: ApplicationMutationOptions,
+  ) => Promise<TaskMutationOutcome<Task>>;
+  reorderTasks: (
+    orderedIds: string[],
+    mutation?: ApplicationMutationOptions,
+  ) => Promise<TaskMutationOutcome<void>>;
   refreshTasks: () => Promise<TaskRefreshOutcome>;
 }
 
@@ -170,25 +214,48 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
   });
   const initialLoadMeasuredRef = useRef(false);
   const hasLoadedRef = useRef(false);
+  const latestReadRequestRef = useRef(0);
+  const appliedMutationEpochRef = useRef(0);
+
+  const applyMutationAction = useCallback((action: TaskAction): void => {
+    appliedMutationEpochRef.current += 1;
+    dispatch(action);
+  }, []);
 
   const refreshTasks = useCallback(async (): Promise<TaskRefreshOutcome> => {
+    const request = ++latestReadRequestRef.current;
+    const mutationEpoch = appliedMutationEpochRef.current;
     const wasInitialLoad = !hasLoadedRef.current;
     return measureAsync("junban:tasks-refresh", async () => {
       dispatch({ type: "LOAD_START" });
       try {
         const tasks = await listTasks();
-        hasLoadedRef.current = true;
-        dispatch({ type: "LOAD_SUCCESS", tasks });
+        // An older read, or a read that began before a mutation was applied,
+        // cannot replace the newer task snapshot.
+        if (request === latestReadRequestRef.current) {
+          if (mutationEpoch === appliedMutationEpochRef.current) {
+            hasLoadedRef.current = true;
+            dispatch({ type: "LOAD_SUCCESS", tasks });
 
-        if (!initialLoadMeasuredRef.current) {
-          initialLoadMeasuredRef.current = true;
-          markPerf("junban:startup-ready");
-          endNamedPerfSpan("junban:startup", { taskCount: tasks.length });
+            if (!initialLoadMeasuredRef.current) {
+              initialLoadMeasuredRef.current = true;
+              markPerf("junban:startup-ready");
+              endNamedPerfSpan("junban:startup", { taskCount: tasks.length });
+            }
+          } else {
+            dispatch({ type: "LOAD_DISCARDED" });
+          }
         }
         return { state: "loaded", tasks };
       } catch (err) {
         const error = reportTaskReadError(err);
-        dispatch({ type: "LOAD_ERROR", error });
+        if (request === latestReadRequestRef.current) {
+          dispatch(
+            mutationEpoch === appliedMutationEpochRef.current
+              ? { type: "LOAD_ERROR", error }
+              : { type: "LOAD_DISCARDED" },
+          );
+        }
         return { state: "failed", error, initial: wasInitialLoad };
       }
     });
@@ -196,6 +263,8 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
 
   /** Reconcile a known commit by reading state; never repeat the domain mutation. */
   const reconcilePendingMutation = useCallback(async () => {
+    // Fence reads that began before the gateway reported the known commit.
+    appliedMutationEpochRef.current += 1;
     await refreshTasks();
   }, [refreshTasks]);
 
@@ -207,7 +276,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       measureAsync("junban:task-create", async () => {
         try {
           const task = mutation ? await createTaskApi(input, mutation) : await createTaskApi(input);
-          dispatch({ type: "TASK_ADDED", task });
+          applyMutationAction({ type: "TASK_ADDED", task });
           return durablyAcknowledgedTaskMutation("tasks.create", task);
         } catch (err) {
           const outcome = reportTaskMutationError<Task>("tasks.create", err);
@@ -217,14 +286,20 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
           return outcome;
         }
       }),
-    [reconcilePendingMutation],
+    [applyMutationAction, reconcilePendingMutation],
   );
 
   const updateTask = useCallback(
-    async (id: string, input: UpdateTaskInput): Promise<TaskMutationOutcome<Task>> => {
+    async (
+      id: string,
+      input: UpdateTaskInput,
+      mutation?: ApplicationMutationOptions,
+    ): Promise<TaskMutationOutcome<Task>> => {
       try {
-        const task = await updateTaskApi(id, input);
-        dispatch({ type: "TASK_UPDATED", task });
+        const task = mutation
+          ? await updateTaskApi(id, input, mutation)
+          : await updateTaskApi(id, input);
+        applyMutationAction({ type: "TASK_UPDATED", task });
         return durablyAcknowledgedTaskMutation("tasks.update", task);
       } catch (err) {
         const outcome = reportTaskMutationError<Task>("tasks.update", err);
@@ -234,17 +309,18 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         return outcome;
       }
     },
-    [reconcilePendingMutation],
+    [applyMutationAction, reconcilePendingMutation],
   );
 
   const completeTask = useCallback(
-    async (id: string): Promise<TaskMutationOutcome<Task>> =>
+    async (id: string, mutation?: ApplicationMutationOptions): Promise<TaskMutationOutcome<Task>> =>
       measureAsync("junban:task-complete", async () => {
         try {
-          const task = await completeTaskApi(id);
+          const task = mutation ? await completeTaskApi(id, mutation) : await completeTaskApi(id);
           // Keep the exact committed value even when recurrence reconciliation later fails.
-          dispatch({ type: "TASK_UPDATED", task });
-          if (task.recurrence) await refreshTasks();
+          applyMutationAction({ type: "TASK_UPDATED", task });
+          // Completion may cascade to descendants and create recurrence rows.
+          await refreshTasks();
           return durablyAcknowledgedTaskMutation("tasks.complete", task);
         } catch (err) {
           const outcome = reportTaskMutationError<Task>("tasks.complete", err);
@@ -254,14 +330,17 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
           return outcome;
         }
       }),
-    [reconcilePendingMutation, refreshTasks],
+    [applyMutationAction, reconcilePendingMutation, refreshTasks],
   );
 
   const deleteTask = useCallback(
-    async (id: string): Promise<TaskMutationOutcome<void>> => {
+    async (
+      id: string,
+      mutation?: ApplicationMutationOptions,
+    ): Promise<TaskMutationOutcome<void>> => {
       try {
-        const value = await deleteTaskApi(id);
-        dispatch({ type: "TASK_REMOVED", id });
+        const value = mutation ? await deleteTaskApi(id, mutation) : await deleteTaskApi(id);
+        applyMutationAction({ type: "TASK_REMOVED", id });
         return durablyAcknowledgedTaskMutation("tasks.delete", value);
       } catch (err) {
         const outcome = reportTaskMutationError<void>("tasks.delete", err);
@@ -271,14 +350,19 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         return outcome;
       }
     },
-    [reconcilePendingMutation],
+    [applyMutationAction, reconcilePendingMutation],
   );
 
   const restoreTask = useCallback(
-    async (task: Task): Promise<TaskMutationOutcome<Task>> => {
+    async (
+      task: Task,
+      mutation?: ApplicationMutationOptions,
+    ): Promise<TaskMutationOutcome<Task>> => {
       try {
-        const restored = await restoreTaskApi(task);
-        dispatch({ type: "TASK_ADDED", task: restored });
+        const restored = mutation
+          ? await restoreTaskApi(task, mutation)
+          : await restoreTaskApi(task);
+        applyMutationAction({ type: "TASK_ADDED", task: restored });
         return durablyAcknowledgedTaskMutation("tasks.restore", restored);
       } catch (err) {
         const outcome = reportTaskMutationError<Task>("tasks.restore", err);
@@ -288,15 +372,20 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         return outcome;
       }
     },
-    [reconcilePendingMutation],
+    [applyMutationAction, reconcilePendingMutation],
   );
 
   const completeManyTasks = useCallback(
-    async (ids: string[]): Promise<TaskMutationOutcome<Task[]>> => {
+    async (
+      ids: string[],
+      mutation?: ApplicationMutationOptions,
+    ): Promise<TaskMutationOutcome<Task[]>> => {
       try {
-        const tasks = await completeManyTasksApi(ids);
-        dispatch({ type: "TASKS_UPDATED", tasks });
-        if (tasks.some((task) => task.recurrence)) await refreshTasks();
+        const tasks = mutation
+          ? await completeManyTasksApi(ids, mutation)
+          : await completeManyTasksApi(ids);
+        applyMutationAction({ type: "TASKS_UPDATED", tasks });
+        await refreshTasks();
         return durablyAcknowledgedTaskMutation("tasks.bulkComplete", tasks);
       } catch (err) {
         const outcome = reportTaskMutationError<Task[]>("tasks.bulkComplete", err);
@@ -306,14 +395,43 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         return outcome;
       }
     },
-    [reconcilePendingMutation, refreshTasks],
+    [applyMutationAction, reconcilePendingMutation, refreshTasks],
+  );
+
+  const undoTaskCompletion = useCallback(
+    async (
+      changedTaskIds: string[],
+      createdOccurrences: Array<{ id: string; sourceId: string }>,
+      mutation?: ApplicationMutationOptions,
+    ): Promise<TaskMutationOutcome<Task[]>> => {
+      try {
+        const tasks = mutation
+          ? await undoTaskCompletionApi(changedTaskIds, createdOccurrences, mutation)
+          : await undoTaskCompletionApi(changedTaskIds, createdOccurrences);
+        applyMutationAction({ type: "TASKS_UPDATED", tasks });
+        await refreshTasks();
+        return durablyAcknowledgedTaskMutation("tasks.undoCompletion", tasks);
+      } catch (err) {
+        const outcome = reportTaskMutationError<Task[]>("tasks.undoCompletion", err);
+        if (outcome.state === "committed-persistence-pending") {
+          await reconcilePendingMutation();
+        }
+        return outcome;
+      }
+    },
+    [applyMutationAction, reconcilePendingMutation, refreshTasks],
   );
 
   const deleteManyTasks = useCallback(
-    async (ids: string[]): Promise<TaskMutationOutcome<void>> => {
+    async (
+      ids: string[],
+      mutation?: ApplicationMutationOptions,
+    ): Promise<TaskMutationOutcome<void>> => {
       try {
-        const value = await deleteManyTasksApi(ids);
-        dispatch({ type: "TASKS_REMOVED", ids });
+        const value = mutation
+          ? await deleteManyTasksApi(ids, mutation)
+          : await deleteManyTasksApi(ids);
+        applyMutationAction({ type: "TASKS_REMOVED", ids });
         return durablyAcknowledgedTaskMutation("tasks.bulkDelete", value);
       } catch (err) {
         const outcome = reportTaskMutationError<void>("tasks.bulkDelete", err);
@@ -323,14 +441,20 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         return outcome;
       }
     },
-    [reconcilePendingMutation],
+    [applyMutationAction, reconcilePendingMutation],
   );
 
   const updateManyTasks = useCallback(
-    async (ids: string[], changes: UpdateTaskInput): Promise<TaskMutationOutcome<Task[]>> => {
+    async (
+      ids: string[],
+      changes: UpdateTaskInput,
+      mutation?: ApplicationMutationOptions,
+    ): Promise<TaskMutationOutcome<Task[]>> => {
       try {
-        const tasks = await updateManyTasksApi(ids, changes);
-        dispatch({ type: "TASKS_UPDATED", tasks });
+        const tasks = mutation
+          ? await updateManyTasksApi(ids, changes, mutation)
+          : await updateManyTasksApi(ids, changes);
+        applyMutationAction({ type: "TASKS_UPDATED", tasks });
         return durablyAcknowledgedTaskMutation("tasks.bulkUpdate", tasks);
       } catch (err) {
         const outcome = reportTaskMutationError<Task[]>("tasks.bulkUpdate", err);
@@ -340,7 +464,64 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         return outcome;
       }
     },
-    [reconcilePendingMutation],
+    [applyMutationAction, reconcilePendingMutation],
+  );
+
+  const indentTask = useCallback(
+    async (
+      id: string,
+      mutation?: ApplicationMutationOptions,
+    ): Promise<TaskMutationOutcome<Task>> => {
+      try {
+        const task = mutation ? await indentTaskApi(id, mutation) : await indentTaskApi(id);
+        applyMutationAction({ type: "TASK_UPDATED", task });
+        return durablyAcknowledgedTaskMutation("tasks.indent", task);
+      } catch (err) {
+        const outcome = reportTaskMutationError<Task>("tasks.indent", err);
+        if (outcome.state === "committed-persistence-pending") await reconcilePendingMutation();
+        return outcome;
+      }
+    },
+    [applyMutationAction, reconcilePendingMutation],
+  );
+
+  const outdentTask = useCallback(
+    async (
+      id: string,
+      mutation?: ApplicationMutationOptions,
+    ): Promise<TaskMutationOutcome<Task>> => {
+      try {
+        const task = mutation ? await outdentTaskApi(id, mutation) : await outdentTaskApi(id);
+        applyMutationAction({ type: "TASK_UPDATED", task });
+        return durablyAcknowledgedTaskMutation("tasks.outdent", task);
+      } catch (err) {
+        const outcome = reportTaskMutationError<Task>("tasks.outdent", err);
+        if (outcome.state === "committed-persistence-pending") await reconcilePendingMutation();
+        return outcome;
+      }
+    },
+    [applyMutationAction, reconcilePendingMutation],
+  );
+
+  const reorderTasks = useCallback(
+    async (
+      orderedIds: string[],
+      mutation?: ApplicationMutationOptions,
+    ): Promise<TaskMutationOutcome<void>> => {
+      try {
+        const value = mutation
+          ? await reorderTasksApi(orderedIds, mutation)
+          : await reorderTasksApi(orderedIds);
+        appliedMutationEpochRef.current += 1;
+        await refreshTasks();
+        return durablyAcknowledgedTaskMutation("tasks.reorder", value);
+      } catch (err) {
+        const outcome = reportTaskMutationError<void>("tasks.reorder", err);
+        if (outcome.state === "committed-persistence-pending") await reconcilePendingMutation();
+        return outcome;
+      }
+    },
+    [reconcilePendingMutation, refreshTasks],
   );
 
   useEffect(() => {
@@ -356,8 +537,12 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       deleteTask,
       restoreTask,
       completeManyTasks,
+      undoTaskCompletion,
       deleteManyTasks,
       updateManyTasks,
+      indentTask,
+      outdentTask,
+      reorderTasks,
       refreshTasks,
     }),
     [
@@ -368,8 +553,12 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       deleteTask,
       restoreTask,
       completeManyTasks,
+      undoTaskCompletion,
       deleteManyTasks,
       updateManyTasks,
+      indentTask,
+      outdentTask,
+      reorderTasks,
       refreshTasks,
     ],
   );

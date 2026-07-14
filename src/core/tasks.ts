@@ -15,6 +15,16 @@ const logger = createLogger("tasks");
 
 type CompletionEvent = { type: "create" | "complete"; task: Task };
 
+export interface TaskCreationRetryIdentity {
+  identity: string;
+  fingerprint: string;
+}
+
+export interface UndoCompletionOccurrence {
+  id: string;
+  sourceId: string;
+}
+
 /**
  * Task service — handles task CRUD operations.
  * This is the core of the application. Both UI and CLI use this module.
@@ -34,19 +44,26 @@ export class TaskService {
       tagsByTaskId.get(taskId)!.push(join.tags);
     }
 
-    return rows.map((row) => ({
-      ...row,
-      dueTime: row.dueTime ?? false,
-      parentId: row.parentId ?? null,
-      remindAt: row.remindAt ?? null,
-      estimatedMinutes: row.estimatedMinutes ?? null,
-      actualMinutes: row.actualMinutes ?? null,
-      deadline: row.deadline ?? null,
-      isSomeday: row.isSomeday ?? false,
-      sectionId: row.sectionId ?? null,
-      dreadLevel: row.dreadLevel ?? null,
-      tags: tagsByTaskId.get(row.id) ?? [],
-    }));
+    return rows.map((storedRow) => {
+      const {
+        creationIdentity: _creationIdentity,
+        creationFingerprint: _creationFingerprint,
+        ...row
+      } = storedRow;
+      return {
+        ...row,
+        dueTime: row.dueTime ?? false,
+        parentId: row.parentId ?? null,
+        remindAt: row.remindAt ?? null,
+        estimatedMinutes: row.estimatedMinutes ?? null,
+        actualMinutes: row.actualMinutes ?? null,
+        deadline: row.deadline ?? null,
+        isSomeday: row.isSomeday ?? false,
+        sectionId: row.sectionId ?? null,
+        dreadLevel: row.dreadLevel ?? null,
+        tags: tagsByTaskId.get(row.id) ?? [],
+      };
+    });
   }
 
   private normalizeUniqueTagNames(tagNames: string[] | undefined): string[] {
@@ -89,6 +106,7 @@ export class TaskService {
     input: CreateTaskInput,
     recurrenceSourceId: string | null = null,
     id = generateId(),
+    creationRetry?: TaskCreationRetryIdentity,
   ): Task {
     const now = new Date().toISOString();
     const tags = this.resolveTagsForMutation(input.tags);
@@ -104,6 +122,8 @@ export class TaskService {
       projectId: input.projectId ?? null,
       recurrence: input.recurrence ?? null,
       recurrenceSourceId,
+      creationIdentity: creationRetry?.identity ?? null,
+      creationFingerprint: creationRetry?.fingerprint ?? null,
       parentId: input.parentId ?? null,
       remindAt: input.remindAt ? normalizeReminderTimestamp(input.remindAt) : null,
       estimatedMinutes: input.estimatedMinutes ?? null,
@@ -120,13 +140,33 @@ export class TaskService {
     this.queries.insertTask(row);
     for (const tag of tags) this.queries.insertTaskTag(id, tag.id);
     if (row.remindAt) this.queries.reconcileReminderOccurrences(now);
-    return { ...row, tags };
+    const {
+      creationIdentity: _creationIdentity,
+      creationFingerprint: _creationFingerprint,
+      ...publicRow
+    } = row;
+    return { ...publicRow, tags };
   }
 
-  async create(input: CreateTaskInput): Promise<Task> {
-    const task = this.runTaskMutation(() => this.createTaskRecord(input));
-    logger.debug("Task created", { id: task.id, title: input.title });
-    this.eventBus?.emit("task:create", task);
+  async create(input: CreateTaskInput, creationRetry?: TaskCreationRetryIdentity): Promise<Task> {
+    let replayed = false;
+    const task = this.runTaskMutation(() => {
+      if (creationRetry) {
+        const existing = this.queries.getTaskByCreationIdentity(creationRetry.identity)[0];
+        if (existing) {
+          if (existing.creationFingerprint !== creationRetry.fingerprint) {
+            throw new ConflictError("Task creation identity was reused with a different payload");
+          }
+          replayed = true;
+          return this.hydrateTasks([existing], this.queries.getTaskTags(existing.id))[0]!;
+        }
+      }
+      return this.createTaskRecord(input, null, generateId(), creationRetry);
+    });
+    if (!replayed) {
+      logger.debug("Task created", { id: task.id, title: input.title });
+      this.eventBus?.emit("task:create", task);
+    }
     return task;
   }
 
@@ -159,23 +199,7 @@ export class TaskService {
     const rows = this.queries.getTask(id);
     if (rows.length === 0) return null;
 
-    const row = rows[0];
-    const tagRows = this.queries.getTaskTags(id);
-    const tags = tagRows.map((r) => r.tags);
-
-    return {
-      ...row,
-      dueTime: row.dueTime ?? false,
-      parentId: row.parentId ?? null,
-      remindAt: row.remindAt ?? null,
-      estimatedMinutes: row.estimatedMinutes ?? null,
-      actualMinutes: row.actualMinutes ?? null,
-      deadline: row.deadline ?? null,
-      isSomeday: row.isSomeday ?? false,
-      sectionId: row.sectionId ?? null,
-      dreadLevel: row.dreadLevel ?? null,
-      tags,
-    };
+    return this.hydrateTasks(rows, this.queries.getTaskTags(id))[0]!;
   }
 
   async update(id: string, input: UpdateTaskInput): Promise<Task> {
@@ -336,6 +360,62 @@ export class TaskService {
     return completed;
   }
 
+  /**
+   * Atomically undo one completion execution. Only tasks captured as pending
+   * before that execution are restored, and only its deterministic recurrence
+   * occurrences are removed.
+   */
+  async undoCompletion(
+    changedTaskIds: string[],
+    createdOccurrences: UndoCompletionOccurrence[],
+  ): Promise<Task[]> {
+    const changedIds = [...new Set(changedTaskIds)];
+    const occurrences = [
+      ...new Map(createdOccurrences.map((occurrence) => [occurrence.id, occurrence])).values(),
+    ];
+    const removed: Task[] = [];
+    const now = new Date().toISOString();
+
+    const restored = this.runTaskMutation(() => {
+      for (const id of changedIds) {
+        if (this.queries.getTask(id).length === 0) throw new NotFoundError("Task", id);
+      }
+
+      const changedIdSet = new Set(changedIds);
+      for (const occurrence of occurrences) {
+        if (!changedIdSet.has(occurrence.sourceId)) {
+          throw new ConflictError("Completion undo occurrence source was not changed");
+        }
+        if (getNextOccurrenceId(occurrence.sourceId) !== occurrence.id) {
+          throw new ConflictError("Completion undo occurrence identity is not deterministic");
+        }
+        const rows = this.queries.getTask(occurrence.id);
+        if (rows.length === 0) continue;
+        if (rows[0].recurrenceSourceId !== occurrence.sourceId) {
+          throw new ConflictError(`Completion undo cannot remove unrelated task: ${occurrence.id}`);
+        }
+        removed.push(this.hydrateTasks(rows, this.queries.getTaskTags(occurrence.id))[0]!);
+        this.queries.deleteTaskTags(occurrence.id);
+        this.queries.deleteTask(occurrence.id);
+      }
+
+      for (const id of changedIds) {
+        this.queries.updateTask(id, {
+          status: "pending",
+          completedAt: null,
+          updatedAt: now,
+        });
+      }
+      this.queries.reconcileReminderOccurrences(now);
+      const rows = changedIds.flatMap((id) => this.queries.getTask(id));
+      return this.hydrateTasks(rows, this.queries.getTaskTagsByTaskIds(changedIds));
+    });
+
+    for (const task of removed) this.eventBus?.emit("task:delete", task);
+    for (const task of restored) this.eventBus?.emit("task:uncomplete", task);
+    return restored;
+  }
+
   async uncomplete(id: string): Promise<Task> {
     const existing = await this.get(id);
     if (!existing) throw new NotFoundError("Task", id);
@@ -450,11 +530,56 @@ export class TaskService {
     return results;
   }
 
-  /** Restore a previously deleted task (for undo). */
+  private restoreSnapshotMatches(existing: Task, snapshot: Task): boolean {
+    const scalarFields: Array<Exclude<keyof Task, "tags" | "children">> = [
+      "id",
+      "title",
+      "description",
+      "status",
+      "priority",
+      "dueDate",
+      "dueTime",
+      "completedAt",
+      "projectId",
+      "recurrence",
+      "recurrenceSourceId",
+      "parentId",
+      "remindAt",
+      "estimatedMinutes",
+      "actualMinutes",
+      "deadline",
+      "isSomeday",
+      "sectionId",
+      "dreadLevel",
+      "sortOrder",
+      "createdAt",
+      "updatedAt",
+    ];
+    if (
+      scalarFields.some((field) => {
+        if (field === "recurrenceSourceId") {
+          return (existing[field] ?? null) !== (snapshot[field] ?? null);
+        }
+        return existing[field] !== snapshot[field];
+      })
+    )
+      return false;
+    const names = (value: Task) => value.tags.map((tag) => tag.name).sort();
+    return JSON.stringify(names(existing)) === JSON.stringify(names(snapshot));
+  }
+
+  /** Restore a previously deleted task (for undo). Exact retries are idempotent. */
   async restoreTask(task: Task): Promise<Task> {
+    let replayed = false;
     const restored = this.runTaskMutation(() => {
-      if (this.queries.getTask(task.id).length > 0) {
-        throw new ConflictError(`Task already exists: ${task.id}`);
+      const existingRows = this.queries.getTask(task.id);
+      if (existingRows.length > 0) {
+        const existing = this.hydrateTasks(existingRows, this.queries.getTaskTags(task.id))[0]!;
+        if (!this.restoreSnapshotMatches(existing, task)) {
+          throw new ConflictError(`Task already exists with different content: ${task.id}`);
+        }
+        replayed = true;
+        return existing;
       }
       this.queries.insertTaskWithId({
         id: task.id,
@@ -468,6 +593,8 @@ export class TaskService {
         projectId: task.projectId,
         recurrence: task.recurrence,
         recurrenceSourceId: task.recurrenceSourceId ?? null,
+        creationIdentity: null,
+        creationFingerprint: null,
         parentId: task.parentId,
         remindAt: task.remindAt ? normalizeReminderTimestamp(task.remindAt) : null,
         estimatedMinutes: task.estimatedMinutes,
@@ -491,7 +618,7 @@ export class TaskService {
       };
     });
 
-    this.eventBus?.emit("task:create", restored);
+    if (!replayed) this.eventBus?.emit("task:create", restored);
     return restored;
   }
 
@@ -598,9 +725,15 @@ export class TaskService {
     if (
       this.queries
         .listTaskRelations()
-        .some((relation) => relation.taskId === taskId && relation.relatedTaskId === relatedTaskId)
+        .some(
+          (relation) =>
+            relation.taskId === taskId &&
+            relation.relatedTaskId === relatedTaskId &&
+            relation.type === type,
+        )
     ) {
-      throw new ConflictError("Task relation already exists");
+      // The relation itself is the durable idempotency state for undo retries.
+      return;
     }
 
     this.queries.insertTaskRelation({ taskId, relatedTaskId, type });

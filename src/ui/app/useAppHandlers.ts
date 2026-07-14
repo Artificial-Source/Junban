@@ -1,14 +1,14 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useTaskContext } from "../context/TaskContext.js";
 import { createProject } from "../api/projects.js";
 import { createSection, deleteSection, updateSection } from "../api/sections.js";
 import { addTaskComment, deleteTaskComment, updateTaskComment } from "../api/comments.js";
 import type { View } from "../hooks/useRouting.js";
 import type { SoundEvent } from "../../utils/sounds.js";
-import type { Task, UpdateTaskInput } from "../../core/types.js";
+import type { ApplicationMutationOptions } from "../../application/operations.js";
+import type { CreateTaskInput, Task, UpdateTaskInput } from "../../core/types.js";
 import {
   isTaskMutationApplied,
-  requireTaskMutationApplied,
   taskMutationErrorOutcome,
   type TaskMutationOutcome,
 } from "../task-mutations.js";
@@ -17,6 +17,7 @@ import {
   useQuickCaptureReceiver,
   type QuickCaptureCreateTask,
 } from "../hooks/useQuickCaptureReceiver.js";
+import { generateId } from "../../utils/ids.js";
 
 interface UseAppHandlersParams {
   currentView: View;
@@ -66,6 +67,14 @@ export function useAppHandlers({
   tasks,
 }: UseAppHandlersParams) {
   const { createTask } = useTaskContext();
+  const duplicateMutationsRef = useRef(
+    new Map<string, { mutation: ApplicationMutationOptions; input: CreateTaskInput }>(),
+  );
+  const extractedBatchRef = useRef<{
+    fingerprint: string;
+    nextIndex: number;
+    mutations: ApplicationMutationOptions[];
+  } | null>(null);
   useQuickCaptureReceiver(handleCreateTask);
 
   // ── Project handlers ──
@@ -119,26 +128,39 @@ export function useAppHandlers({
 
   const handleDuplicateTask = useCallback(
     async (taskId: string) => {
-      const task = tasks.find((t) => t.id === taskId);
+      const task = tasks.find((candidate) => candidate.id === taskId);
       if (!task) {
         return taskMutationErrorOutcome<Task>("tasks.create", new Error("Task not found"));
       }
-      const outcome = await createTask({
-        title: `${task.title} (copy)`,
-        description: task.description,
-        priority: task.priority,
-        dueDate: task.dueDate,
-        dueTime: task.dueTime,
-        projectId: task.projectId,
-        recurrence: task.recurrence,
-        remindAt: task.remindAt,
-        tags: task.tags.map((t) => t.name),
-        estimatedMinutes: task.estimatedMinutes,
-        deadline: task.deadline,
-        isSomeday: task.isSomeday,
-        sectionId: task.sectionId,
-      });
-      if (isTaskMutationApplied(outcome)) playSound("create");
+      let retained = duplicateMutationsRef.current.get(taskId);
+      if (!retained) {
+        retained = {
+          mutation: { idempotencyKey: generateId() },
+          input: {
+            title: `${task.title} (copy)`,
+            description: task.description,
+            priority: task.priority,
+            dueDate: task.dueDate,
+            dueTime: task.dueTime,
+            projectId: task.projectId,
+            recurrence: task.recurrence,
+            remindAt: task.remindAt,
+            tags: task.tags.map((tag) => tag.name),
+            estimatedMinutes: task.estimatedMinutes,
+            deadline: task.deadline,
+            isSomeday: task.isSomeday,
+            sectionId: task.sectionId,
+          },
+        };
+        duplicateMutationsRef.current.set(taskId, retained);
+      }
+      const outcome = await createTask(retained.input, retained.mutation);
+      if (isTaskMutationApplied(outcome)) {
+        duplicateMutationsRef.current.delete(taskId);
+        playSound("create");
+      } else if (outcome.committed === false) {
+        duplicateMutationsRef.current.delete(taskId);
+      }
       return outcome;
     },
     [tasks, createTask, playSound],
@@ -154,19 +176,45 @@ export function useAppHandlers({
       }>,
       projectId: string | null,
     ) => {
-      for (const t of extractedTasks) {
-        requireTaskMutationApplied(
-          await createTask({
-            title: t.title,
-            priority: t.priority,
-            dueDate: t.dueDate,
+      const fingerprint = JSON.stringify([extractedTasks, projectId]);
+      let batch = extractedBatchRef.current;
+      if (!batch || batch.fingerprint !== fingerprint) {
+        const batchIdentity = generateId();
+        batch = {
+          fingerprint,
+          nextIndex: 0,
+          mutations: extractedTasks.map((_, index) => ({
+            idempotencyKey: `${batchIdentity}:${index}`,
+          })),
+        };
+        extractedBatchRef.current = batch;
+      }
+
+      for (let index = batch.nextIndex; index < extractedTasks.length; index += 1) {
+        const task = extractedTasks[index];
+        const outcome = await createTask(
+          {
+            title: task.title,
+            priority: task.priority,
+            dueDate: task.dueDate,
             dueTime: false,
-            description: t.description,
+            description: task.description,
             projectId,
             tags: [],
-          }),
+          },
+          batch.mutations[index],
         );
+        if (!isTaskMutationApplied(outcome)) {
+          // A definitive pre-commit failure may use a fresh per-item identity;
+          // prior committed item identities and progress remain unchanged.
+          if (outcome.committed === false) {
+            batch.mutations[index] = { idempotencyKey: `${generateId()}:${index}` };
+          }
+          throw Object.assign(new Error(outcome.message), outcome);
+        }
+        batch.nextIndex = index + 1;
       }
+      extractedBatchRef.current = null;
       playSound("create");
     },
     [createTask, playSound],

@@ -38,8 +38,14 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
   server.middlewares.use(async (req, res, next) => {
     const url = requestUrl(req);
     if (url.pathname !== "/api/tasks" && !url.pathname.startsWith("/api/tasks/")) return next();
-    const body = () => parseBody(req, { allowEmpty: false });
-    const mutation = () => mutationOptions(req);
+    let capturedMutation: ApplicationMutationOptions | undefined;
+    let mutationCaptured = false;
+    const body = () => {
+      capturedMutation = mutationOptions(req);
+      mutationCaptured = true;
+      return parseBody(req, { allowEmpty: false });
+    };
+    const mutation = () => (mutationCaptured ? capturedMutation : mutationOptions(req));
 
     if (url.pathname === "/api/tasks") {
       if (req.method === "GET") {
@@ -80,6 +86,12 @@ export const registerTaskRoutes: RouteRegistrar = (server, getServices) => {
     if (url.pathname === "/api/tasks/bulk/complete" && req.method === "POST") {
       await taskOperationResponse(res, async (operations) =>
         operations.tasks.bulkComplete(await body(), mutation()),
+      );
+      return;
+    }
+    if (url.pathname === "/api/tasks/completion/undo" && req.method === "POST") {
+      await taskOperationResponse(res, async (operations) =>
+        operations.tasks.undoCompletion(await body(), mutation()),
       );
       return;
     }

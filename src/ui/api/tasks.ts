@@ -156,6 +156,27 @@ export async function completeManyTasks(
   );
 }
 
+export async function undoTaskCompletion(
+  changedTaskIds: string[],
+  createdOccurrences: Array<{ id: string; sourceId: string }>,
+  mutation?: ApplicationMutationOptions,
+): Promise<Task[]> {
+  const input = { changedTaskIds, createdOccurrences };
+  if (useDirectServices()) {
+    return executeDirectOperationMutation(
+      (operations, retained) => operations.tasks.undoCompletion(input, retained),
+      mutation,
+    );
+  }
+  return handleResponse<Task[]>(
+    await apiFetch(`${BASE}/tasks/completion/undo`, {
+      method: "POST",
+      ...taskMutationHeaderInit(mutation, true),
+      body: JSON.stringify(input),
+    }),
+  );
+}
+
 export async function deleteManyTasks(
   ids: string[],
   mutation?: ApplicationMutationOptions,

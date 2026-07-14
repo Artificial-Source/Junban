@@ -72,6 +72,10 @@ vi.mock("../../../src/ui/context/TaskContext.js", () => ({
     completeTask: (...args: any[]) => mockCompleteTask(...args),
     deleteTask: (...args: any[]) => mockDeleteTask(...args),
     restoreTask: (...args: any[]) => mockRestoreTask(...args),
+    undoTaskCompletion: vi.fn().mockResolvedValue(acknowledged([])),
+    indentTask: (...args: any[]) => mockIndentTask(...args),
+    outdentTask: (...args: any[]) => mockOutdentTask(...args),
+    reorderTasks: (...args: any[]) => mockReorderTasks(...args),
     refreshTasks: (...args: any[]) => mockRefreshTasks(...args),
   }),
 }));
@@ -107,6 +111,9 @@ describe("useTaskHandlers", () => {
     mockCompleteTask.mockResolvedValue(acknowledged({ id: "completed" }));
     mockDeleteTask.mockResolvedValue(acknowledged());
     mockRestoreTask.mockResolvedValue(acknowledged({ id: "restored" }));
+    mockIndentTask.mockResolvedValue(acknowledged({ id: "indented" }));
+    mockOutdentTask.mockResolvedValue(acknowledged({ id: "outdented" }));
+    mockReorderTasks.mockResolvedValue(acknowledged());
     mockRefreshTasks.mockResolvedValue({ state: "loaded", tasks: [] });
   });
 
@@ -272,7 +279,10 @@ describe("useTaskHandlers", () => {
     });
 
     expect(mockPerform).toHaveBeenCalledTimes(1);
-    expect(mockCompleteTask).toHaveBeenCalledWith("t1");
+    expect(mockCompleteTask).toHaveBeenCalledWith(
+      "t1",
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
     expect(mockPlaySound).toHaveBeenCalledWith("complete");
   });
 
@@ -318,10 +328,11 @@ describe("useTaskHandlers", () => {
     });
 
     expect(mockPerform).toHaveBeenCalledTimes(1);
-    expect(mockUpdateTask).toHaveBeenCalledWith("t2", {
-      status: "pending",
-      completedAt: null,
-    });
+    expect(mockUpdateTask).toHaveBeenCalledWith(
+      "t2",
+      { status: "pending", completedAt: null },
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
     expect(mockPlaySound).not.toHaveBeenCalledWith("complete");
   });
 
@@ -364,6 +375,23 @@ describe("useTaskHandlers", () => {
     expect(mockPlaySound).not.toHaveBeenCalledWith("delete");
   });
 
+  it("retains an update identity across an uncertain handler retry", async () => {
+    mockUpdateTask
+      .mockResolvedValueOnce({ ...failed, committed: undefined, message: "outcome unknown" })
+      .mockResolvedValueOnce(acknowledged({ id: "t1", priority: 1 }));
+    const { result } = renderHook(() => useTaskHandlers(null));
+
+    await act(async () => {
+      await result.current.handleUpdateTask("t1", { priority: 1 });
+      await result.current.handleUpdateTask("t1", { priority: 1 });
+    });
+
+    expect(mockUpdateTask).toHaveBeenCalledTimes(2);
+    expect(mockUpdateTask.mock.calls[0][2].idempotencyKey).toBe(
+      mockUpdateTask.mock.calls[1][2].idempotencyKey,
+    );
+  });
+
   it("handleUpdateTask captures old fields and pushes update action via undo manager", async () => {
     const { result } = renderHook(() => useTaskHandlers(null));
 
@@ -372,13 +400,21 @@ describe("useTaskHandlers", () => {
     });
 
     expect(mockPerform).toHaveBeenCalledTimes(1);
-    expect(mockUpdateTask).toHaveBeenCalledWith("t1", { priority: 1 });
+    expect(mockUpdateTask).toHaveBeenCalledWith(
+      "t1",
+      { priority: 1 },
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
 
     // Verify the action can undo (old priority was 2)
     const action = mockPerform.mock.calls[0][0];
     mockUpdateTask.mockClear();
     await action.undo();
-    expect(mockUpdateTask).toHaveBeenCalledWith("t1", { priority: 2 });
+    expect(mockUpdateTask).toHaveBeenCalledWith(
+      "t1",
+      { priority: 2 },
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
   });
 
   it("handleUpdateTask snapshots tags as string array for undo", async () => {
@@ -392,7 +428,11 @@ describe("useTaskHandlers", () => {
     mockUpdateTask.mockClear();
     await action.undo();
     // t1 has tags: [{ name: "work" }], so old snapshot should be ["work"]
-    expect(mockUpdateTask).toHaveBeenCalledWith("t1", { tags: ["work"] });
+    expect(mockUpdateTask).toHaveBeenCalledWith(
+      "t1",
+      { tags: ["work"] },
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
   });
 
   it("handleUpdateDueDate sets due date via undo manager with old date snapshot", async () => {
@@ -403,19 +443,21 @@ describe("useTaskHandlers", () => {
     });
 
     expect(mockPerform).toHaveBeenCalledTimes(1);
-    expect(mockUpdateTask).toHaveBeenCalledWith("t1", {
-      dueDate: expect.any(String),
-      dueTime: false,
-    });
+    expect(mockUpdateTask).toHaveBeenCalledWith(
+      "t1",
+      { dueDate: expect.any(String), dueTime: false },
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
 
     // Verify undo restores old dueDate
     const action = mockPerform.mock.calls[0][0];
     mockUpdateTask.mockClear();
     await action.undo();
-    expect(mockUpdateTask).toHaveBeenCalledWith("t1", {
-      dueDate: "2026-03-01T00:00:00.000Z",
-      dueTime: false,
-    });
+    expect(mockUpdateTask).toHaveBeenCalledWith(
+      "t1",
+      { dueDate: "2026-03-01T00:00:00.000Z", dueTime: false },
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
   });
 
   it("handleUpdateDueDate clears due date when null", async () => {
@@ -425,10 +467,11 @@ describe("useTaskHandlers", () => {
       await result.current.handleUpdateDueDate("t1", null);
     });
 
-    expect(mockUpdateTask).toHaveBeenCalledWith("t1", {
-      dueDate: null,
-      dueTime: false,
-    });
+    expect(mockUpdateTask).toHaveBeenCalledWith(
+      "t1",
+      { dueDate: null, dueTime: false },
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
   });
 
   it("handleAddSubtask creates subtask with parentId", async () => {
@@ -444,6 +487,7 @@ describe("useTaskHandlers", () => {
         parentId: "t1",
         projectId: "proj-1",
       }),
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
     );
   });
 
@@ -454,7 +498,10 @@ describe("useTaskHandlers", () => {
       await result.current.handleIndent("t1");
     });
 
-    expect(mockIndentTask).toHaveBeenCalledWith("t1");
+    expect(mockIndentTask).toHaveBeenCalledWith(
+      "t1",
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
   });
 
   it("handleOutdent calls api.outdentTask", async () => {
@@ -464,14 +511,17 @@ describe("useTaskHandlers", () => {
       await result.current.handleOutdent("t1");
     });
 
-    expect(mockOutdentTask).toHaveBeenCalledWith("t1");
+    expect(mockOutdentTask).toHaveBeenCalledWith(
+      "t1",
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
   });
 
-  it("surfaces and reconciles direct indent, outdent, and reorder failures", async () => {
+  it("surfaces indent, outdent, and reorder outcomes from TaskContext", async () => {
     const { result } = renderHook(() => useTaskHandlers(null));
-    mockIndentTask.mockRejectedValueOnce(new Error("indent failed"));
-    mockOutdentTask.mockRejectedValueOnce(new Error("outdent failed"));
-    mockReorderTasks.mockRejectedValueOnce(new Error("reorder failed"));
+    mockIndentTask.mockResolvedValueOnce({ ...failed, message: "indent failed" });
+    mockOutdentTask.mockResolvedValueOnce({ ...failed, message: "outdent failed" });
+    mockReorderTasks.mockResolvedValueOnce({ ...failed, message: "reorder failed" });
 
     const indent = await result.current.handleIndent("t1");
     const outdent = await result.current.handleOutdent("t1");
@@ -480,7 +530,7 @@ describe("useTaskHandlers", () => {
     expect(indent).toMatchObject({ state: "failed", message: "indent failed" });
     expect(outdent).toMatchObject({ state: "failed", message: "outdent failed" });
     expect(reorder).toMatchObject({ state: "failed", message: "reorder failed" });
-    expect(mockRefreshTasks).toHaveBeenCalledTimes(3);
+    expect(mockRefreshTasks).not.toHaveBeenCalled();
   });
 
   it("handleReorder calls api.reorderTasks", async () => {
@@ -490,7 +540,10 @@ describe("useTaskHandlers", () => {
       await result.current.handleReorder(["t2", "t1"]);
     });
 
-    expect(mockReorderTasks).toHaveBeenCalledWith(["t2", "t1"]);
+    expect(mockReorderTasks).toHaveBeenCalledWith(
+      ["t2", "t1"],
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
   });
 
   it("handleSelectTask sets selectedTaskId", () => {

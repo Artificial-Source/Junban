@@ -3,12 +3,17 @@ import type { EventBus } from "./event-bus.js";
 import type { Task } from "./types.js";
 import type { IStorage, ProjectRow, TagRow, TaskRow } from "../storage/interface.js";
 import { isMarkdownCapacityStorage } from "../storage/markdown/capacity.js";
-import { MARKDOWN_VAULT_CAPACITY_ERROR_CODE } from "./errors.js";
+import { ConflictError, MARKDOWN_VAULT_CAPACITY_ERROR_CODE } from "./errors.js";
 import { generateId } from "../utils/ids.js";
 
 export interface ImportExecutionServices {
   storage: IStorage;
   eventBus?: EventBus;
+}
+
+export interface ImportRetryIdentity {
+  identity: string;
+  fingerprint: string;
 }
 
 function messageForError(err: unknown): string {
@@ -19,13 +24,26 @@ function normalizeTagName(name: string): string {
   return name.toLowerCase().trim();
 }
 
-function isMarkdownCapacityError(error: unknown): boolean {
+function importedPublicTask(row: TaskRow, tags: TagRow[]): Task {
+  const {
+    creationIdentity: _creationIdentity,
+    creationFingerprint: _creationFingerprint,
+    ...publicRow
+  } = row;
+  return { ...publicRow, tags };
+}
+
+function hasErrorCode(error: unknown, code: string): boolean {
   return (
     typeof error === "object" &&
     error !== null &&
     "code" in error &&
-    (error as { code?: unknown }).code === MARKDOWN_VAULT_CAPACITY_ERROR_CODE
+    (error as { code?: unknown }).code === code
   );
+}
+
+function isMarkdownCapacityError(error: unknown): boolean {
+  return hasErrorCode(error, MARKDOWN_VAULT_CAPACITY_ERROR_CODE);
 }
 
 /** Conservative recognized-file growth for one all-new task import. */
@@ -66,6 +84,7 @@ function projectedImportFileGrowth(storage: IStorage, importedTasks: ImportedTas
 export async function importTasksWithRollback(
   services: ImportExecutionServices,
   importedTasks: ImportedTask[],
+  retryIdentity?: ImportRetryIdentity,
 ): Promise<ImportResult> {
   const parsedImportedTasks = ImportedTaskInput.array().safeParse(importedTasks);
   if (!parsedImportedTasks.success) {
@@ -78,8 +97,31 @@ export async function importTasksWithRollback(
   }
 
   const events: Array<{ type: "create" | "complete"; task: Task }> = [];
+  let replayed = false;
   try {
     services.storage.runInTransaction(() => {
+      if (retryIdentity && parsedImportedTasks.data.length > 0) {
+        const existing = parsedImportedTasks.data.map(
+          (_, index) =>
+            services.storage.getTaskByCreationIdentity(
+              `${retryIdentity.identity}\u0000${index}`,
+            )[0],
+        );
+        const existingCount = existing.filter(Boolean).length;
+        if (existingCount > 0) {
+          if (
+            existingCount !== existing.length ||
+            existing.some((task) => task?.creationFingerprint !== retryIdentity.fingerprint)
+          ) {
+            throw new ConflictError(
+              "Import identity was reused with a different or incomplete payload",
+            );
+          }
+          replayed = true;
+          return;
+        }
+      }
+
       if (isMarkdownCapacityStorage(services.storage)) {
         services.storage.preflightRecognizedFileCapacity(
           projectedImportFileGrowth(services.storage, parsedImportedTasks.data),
@@ -89,7 +131,7 @@ export async function importTasksWithRollback(
       const projectIdByName = new Map<string, string>();
       const tagByName = new Map<string, TagRow>();
 
-      for (const imported of parsedImportedTasks.data) {
+      for (const [importIndex, imported] of parsedImportedTasks.data.entries()) {
         let projectId: string | null = null;
         if (imported.projectName) {
           projectId = projectIdByName.get(imported.projectName) ?? null;
@@ -146,6 +188,8 @@ export async function importTasksWithRollback(
           projectId,
           recurrence: imported.recurrence,
           recurrenceSourceId: null,
+          creationIdentity: retryIdentity ? `${retryIdentity.identity}\u0000${importIndex}` : null,
+          creationFingerprint: retryIdentity?.fingerprint ?? null,
           parentId: null,
           remindAt: null,
           estimatedMinutes: null,
@@ -161,7 +205,7 @@ export async function importTasksWithRollback(
         services.storage.insertTask(row);
         for (const tag of tags) services.storage.insertTaskTag(row.id, tag.id);
 
-        events.push({ type: "create", task: { ...row, tags } });
+        events.push({ type: "create", task: importedPublicTask(row, tags) });
         if (imported.status === "completed") {
           const completedAt = new Date().toISOString();
           services.storage.updateTask(row.id, {
@@ -171,7 +215,12 @@ export async function importTasksWithRollback(
           });
           events.push({
             type: "complete",
-            task: { ...row, status: "completed", completedAt, updatedAt: completedAt, tags },
+            task: {
+              ...importedPublicTask(row, tags),
+              status: "completed",
+              completedAt,
+              updatedAt: completedAt,
+            },
           });
         }
       }
@@ -179,15 +228,20 @@ export async function importTasksWithRollback(
   } catch (err) {
     // Stable structural recognition survives Vite SSR/separate module instances.
     // The API adapter then maps this code through the canonical 409 envelope.
-    if (isMarkdownCapacityError(err)) throw err;
+    if (isMarkdownCapacityError(err) || hasErrorCode(err, "CONFLICT")) throw err;
     return {
       imported: 0,
       errors: [`Import aborted and rolled back: ${messageForError(err)}`],
     };
   }
 
-  for (const event of events) {
-    services.eventBus?.emit(event.type === "create" ? "task:create" : "task:complete", event.task);
+  if (!replayed) {
+    for (const event of events) {
+      services.eventBus?.emit(
+        event.type === "create" ? "task:create" : "task:complete",
+        event.task,
+      );
+    }
   }
   return { imported: parsedImportedTasks.data.length, errors: [] };
 }

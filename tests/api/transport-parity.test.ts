@@ -45,6 +45,7 @@ interface ContractRequest {
 
 function createServices() {
   const task = { id: "task-1", title: "Parity task", status: "pending" };
+  const importedTasks: Array<Record<string, unknown>> = [];
   return {
     taskService: {
       list: vi.fn().mockResolvedValue([task]),
@@ -117,8 +118,23 @@ function createServices() {
     chatSessionService: {},
     aiMemoryService: {},
     aiProviderRegistry: { getAll: vi.fn(() => []) },
-    storage: {},
-    eventBus: {},
+    storage: {
+      runInTransaction: <T>(operation: () => T) => operation(),
+      listProjects: vi.fn(() => []),
+      listTags: vi.fn(() => []),
+      getProjectByName: vi.fn(() => []),
+      getTagByName: vi.fn(() => []),
+      getTaskByCreationIdentity: vi.fn((identity: string) =>
+        importedTasks.filter((candidate) => candidate.creationIdentity === identity),
+      ),
+      insertProject: vi.fn(),
+      insertTag: vi.fn(),
+      insertTask: vi.fn((row: Record<string, unknown>) => importedTasks.push(row)),
+      insertTaskTag: vi.fn(),
+      updateTask: vi.fn(),
+      importedTasks,
+    },
+    eventBus: { emit: vi.fn() },
     flush: vi.fn().mockResolvedValue(undefined),
   };
 }
@@ -705,6 +721,69 @@ describe("application transport parity", () => {
     });
   });
 
+  it("binds import idempotency keys and replays them in direct, Hono, and Vite transports", async () => {
+    const imported = {
+      title: "Imported once",
+      description: null,
+      status: "pending",
+      priority: null,
+      dueDate: null,
+      dueTime: false,
+      projectName: null,
+      tagNames: [],
+      recurrence: null,
+    };
+    const request: ContractRequest = {
+      method: "POST",
+      path: "/api/tasks/import",
+      body: { tasks: [imported] },
+      idempotencyKey: "import-action-1",
+      direct: (operations) =>
+        operations.tasks.import({ tasks: [imported] }, { idempotencyKey: "import-action-1" }),
+    };
+    const honoServices = createServices();
+    const viteServices = createServices();
+    const directServices = createServices();
+    const honoRequest = createHonoRequest(honoServices);
+    const viteRequest = createViteRequest(viteServices);
+
+    const responses = await Promise.all([
+      honoRequest(request),
+      honoRequest(request),
+      viteRequest(request),
+      viteRequest(request),
+      directRequest(directServices, request),
+      directRequest(directServices, request),
+    ]);
+
+    for (const response of responses) {
+      expect(response).toEqual({ status: 200, body: { imported: 1, errors: [] } });
+    }
+    const changed = { ...imported, title: "Changed import" };
+    const changedRequest: ContractRequest = {
+      ...request,
+      body: { tasks: [changed] },
+      direct: (operations) =>
+        operations.tasks.import({ tasks: [changed] }, { idempotencyKey: "import-action-1" }),
+    };
+    const conflicts = await Promise.all([
+      honoRequest(changedRequest),
+      viteRequest(changedRequest),
+      directRequest(directServices, changedRequest),
+    ]);
+    expect(conflicts).toEqual([
+      expect.objectContaining({ status: 409, body: expect.objectContaining({ code: "CONFLICT" }) }),
+      expect.objectContaining({ status: 409, body: expect.objectContaining({ code: "CONFLICT" }) }),
+      expect.objectContaining({ status: 409, body: expect.objectContaining({ code: "CONFLICT" }) }),
+    ]);
+    for (const services of [honoServices, viteServices, directServices]) {
+      expect(services.storage.importedTasks).toHaveLength(1);
+      expect(services.storage.importedTasks[0]?.creationIdentity).toBe(
+        "tasks.import\u0000import-action-1\u00000",
+      );
+    }
+  });
+
   it("preserves task post-commit durability metadata across all transports", async () => {
     const { response } = await expectParity(
       {
@@ -839,6 +918,7 @@ describe("application transport parity", () => {
       body: {
         error: "Cannot create relation: would create a cycle",
         code: "CONFLICT",
+        committed: false,
       },
     });
     expect(directServices.flush).not.toHaveBeenCalled();

@@ -116,7 +116,10 @@ describe("useBulkActions", () => {
     expect(mockPerform).toHaveBeenCalledTimes(1);
     const action = mockPerform.mock.calls[0][0];
     expect(action.description).toBe("Complete 2 tasks");
-    expect(mockTaskContext.completeManyTasks).toHaveBeenCalledWith(["t1", "t2"]);
+    expect(mockTaskContext.completeManyTasks).toHaveBeenCalledWith(
+      ["t1", "t2"],
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
     expect(mockPlaySound).toHaveBeenCalledWith("complete");
     expect(clearSelection).toHaveBeenCalled();
   });
@@ -136,6 +139,23 @@ describe("useBulkActions", () => {
     expect(outcome).toMatchObject({ state: "failed", message: "bulk mutation failed" });
     expect(clearSelection).not.toHaveBeenCalled();
     expect(mockPlaySound).not.toHaveBeenCalled();
+  });
+
+  it("retains a bulk completion identity across an uncertain retry", async () => {
+    mockTaskContext.completeManyTasks
+      .mockResolvedValueOnce({ ...failed, committed: undefined, message: "unknown" })
+      .mockResolvedValueOnce(acknowledged([]));
+    const selected = new Set(["t1", "t2"]);
+    const { result } = renderHook(() => useBulkActions(selected, clearSelection));
+
+    await act(async () => {
+      await result.current.handleBulkComplete();
+      await result.current.handleBulkComplete();
+    });
+
+    const calls = mockTaskContext.completeManyTasks.mock.calls;
+    expect(calls).toHaveLength(2);
+    expect(calls[0][1].idempotencyKey).toBe(calls[1][1].idempotencyKey);
   });
 
   it("accepts a known committed-pending bulk completion without reissuing it", async () => {
@@ -169,7 +189,10 @@ describe("useBulkActions", () => {
     expect(mockPerform).toHaveBeenCalledTimes(1);
     const action = mockPerform.mock.calls[0][0];
     expect(action.description).toBe("Delete 1 tasks");
-    expect(mockTaskContext.deleteManyTasks).toHaveBeenCalledWith(["t1"]);
+    expect(mockTaskContext.deleteManyTasks).toHaveBeenCalledWith(
+      ["t1"],
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
     expect(mockPlaySound).toHaveBeenCalledWith("delete");
     expect(clearSelection).toHaveBeenCalled();
   });
@@ -185,9 +208,11 @@ describe("useBulkActions", () => {
     expect(mockPerform).toHaveBeenCalledTimes(1);
     const action = mockPerform.mock.calls[0][0];
     expect(action.description).toBe("Update 2 tasks");
-    expect(mockTaskContext.updateManyTasks).toHaveBeenCalledWith(["t1", "t2"], {
-      projectId: "p2",
-    });
+    expect(mockTaskContext.updateManyTasks).toHaveBeenCalledWith(
+      ["t1", "t2"],
+      { projectId: "p2" },
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
     expect(clearSelection).toHaveBeenCalled();
   });
 
@@ -199,9 +224,11 @@ describe("useBulkActions", () => {
       await result.current.handleBulkMoveToProject(null);
     });
 
-    expect(mockTaskContext.updateManyTasks).toHaveBeenCalledWith(["t1"], {
-      projectId: null,
-    });
+    expect(mockTaskContext.updateManyTasks).toHaveBeenCalledWith(
+      ["t1"],
+      { projectId: null },
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
   });
 
   it("handleBulkMoveToProject undo restores original projectId", async () => {
@@ -219,6 +246,7 @@ describe("useBulkActions", () => {
     expect(mockTaskContext.updateTask).toHaveBeenCalledWith(
       "t1",
       expect.objectContaining({ projectId: "p1" }),
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
     );
   });
 
@@ -231,13 +259,17 @@ describe("useBulkActions", () => {
     });
 
     // t1 has ["work"], so should get ["work", "urgent"]
-    expect(mockTaskContext.updateTask).toHaveBeenCalledWith("t1", {
-      tags: ["work", "urgent"],
-    });
+    expect(mockTaskContext.updateTask).toHaveBeenCalledWith(
+      "t1",
+      { tags: ["work", "urgent"] },
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
     // t2 has ["home"], so should get ["home", "urgent"]
-    expect(mockTaskContext.updateTask).toHaveBeenCalledWith("t2", {
-      tags: ["home", "urgent"],
-    });
+    expect(mockTaskContext.updateTask).toHaveBeenCalledWith(
+      "t2",
+      { tags: ["home", "urgent"] },
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
     expect(clearSelection).toHaveBeenCalled();
   });
 

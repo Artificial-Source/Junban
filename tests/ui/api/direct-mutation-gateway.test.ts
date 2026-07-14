@@ -142,14 +142,15 @@ describe("direct mutation gateway retention", () => {
     });
     await expect(gateway.execute(mutationRequest("blocked", blocked))).resolves.toMatchObject({
       state: "pre-commit-failure",
-      error: expect.objectContaining({ message: "disk unavailable" }),
+      error: expect.objectContaining({ code: "IDEMPOTENCY_CAPACITY_EXCEEDED" }),
+      retryable: true,
     });
     expect(blocked).not.toHaveBeenCalled();
 
     persistenceAvailable = true;
     await expect(gateway.execute(mutationRequest("blocked", blocked))).resolves.toMatchObject({
       state: "pre-commit-failure",
-      error: expect.objectContaining({ message: expect.stringContaining("retry cache is busy") }),
+      error: expect.objectContaining({ code: "IDEMPOTENCY_CAPACITY_EXCEEDED" }),
     });
     expect(blocked).not.toHaveBeenCalled();
 
@@ -304,14 +305,12 @@ describe("direct mutation gateway retention", () => {
       expect(duplicate).not.toHaveBeenCalled();
     }
 
-    const evictedProbe = vi.fn(async () => {
-      throw new Error("b was evicted");
-    });
+    const evictedProbe = vi.fn(async () => "must not execute");
     await expect(gateway.execute(mutationRequest("b", evictedProbe))).resolves.toMatchObject({
       state: "pre-commit-failure",
-      error: expect.objectContaining({ message: "b was evicted" }),
+      error: expect.objectContaining({ code: "IDEMPOTENCY_OUTCOME_EXPIRED" }),
     });
-    expect(evictedProbe).toHaveBeenCalledOnce();
+    expect(evictedProbe).not.toHaveBeenCalled();
     for (const operation of original.values()) expect(operation).toHaveBeenCalledOnce();
   });
 
@@ -338,7 +337,7 @@ describe("direct mutation gateway retention", () => {
     const betaOperation = vi.fn(async () => "beta");
     await expect(gateway.execute(mutationRequest("beta", betaOperation))).resolves.toMatchObject({
       state: "pre-commit-failure",
-      error: expect.objectContaining({ message: expect.stringContaining("retry cache is busy") }),
+      error: expect.objectContaining({ code: "IDEMPOTENCY_CAPACITY_EXCEEDED" }),
     });
     expect(betaOperation).not.toHaveBeenCalled();
 

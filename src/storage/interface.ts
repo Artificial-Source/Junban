@@ -13,6 +13,10 @@ export interface TaskRow {
   recurrence: string | null;
   /** ID of the occurrence whose completion generated this task. */
   recurrenceSourceId: string | null;
+  /** Internal durable retry binding for a task-creating application mutation. */
+  creationIdentity?: string | null;
+  /** Canonical request fingerprint bound to creationIdentity. */
+  creationFingerprint?: string | null;
   parentId: string | null;
   remindAt: string | null;
   estimatedMinutes: number | null;
@@ -263,6 +267,7 @@ export interface IStorage {
   listTasksByParent(parentId: string): TaskRow[];
   getTask(id: string): TaskRow[];
   getTaskByRecurrenceSourceId(sourceId: string): TaskRow[];
+  getTaskByCreationIdentity(identity: string): TaskRow[];
   insertTask(task: TaskRow): MutationResult;
   insertTaskWithId(task: TaskRow): MutationResult;
   updateTask(id: string, data: Partial<TaskRow>): MutationResult;

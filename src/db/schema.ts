@@ -26,6 +26,8 @@ export const tasks = sqliteTable(
     projectId: text("project_id").references(() => projects.id, { onDelete: "set null" }),
     recurrence: text("recurrence"),
     recurrenceSourceId: text("recurrence_source_id"),
+    creationIdentity: text("creation_identity"),
+    creationFingerprint: text("creation_fingerprint"),
     // Self-referential FK requires a broad column type due Drizzle circular inference.
     parentId: text("parent_id").references((): AnySQLiteColumn => tasks.id, {
       onDelete: "cascade",
@@ -51,6 +53,9 @@ export const tasks = sqliteTable(
     uniqueIndex("idx_tasks_recurrence_source_id")
       .on(table.recurrenceSourceId)
       .where(sql`${table.recurrenceSourceId} IS NOT NULL`),
+    uniqueIndex("idx_tasks_creation_identity")
+      .on(table.creationIdentity)
+      .where(sql`${table.creationIdentity} IS NOT NULL`),
   ],
 );
 

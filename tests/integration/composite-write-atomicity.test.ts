@@ -14,6 +14,7 @@ import { importTasksWithRollback } from "../../src/core/import-execution.js";
 import { SQLiteBackend } from "../../src/storage/sqlite-backend.js";
 import { MarkdownBackend } from "../../src/storage/markdown-backend.js";
 import type { IStorage } from "../../src/storage/interface.js";
+import { getNextOccurrenceId } from "../../src/utils/ids.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const migrationsFolder = path.resolve(__dirname, "../../src/db/migrations");
@@ -55,6 +56,138 @@ function createHarness(kind: "sqlite" | "markdown"): {
 const backends = ["sqlite", "markdown"] as const;
 
 describe.each(backends)("%s composite write guarantees", (kind) => {
+  it("replays task creation from durable identity across service recreation", async () => {
+    const { storage, taskService, basePath } = createHarness(kind);
+    const input = { title: "Durable create", priority: 2 };
+    const identity = {
+      identity: "tasks.create\u0000create-action-1",
+      fingerprint: "create-fingerprint-1",
+    };
+
+    const first = await taskService.create(input, identity);
+    let recreatedStorage = storage;
+    if (kind === "markdown") {
+      const recreatedBackend = new MarkdownBackend(basePath!);
+      recreatedBackend.initialize();
+      recreatedStorage = recreatedBackend;
+    }
+    const recreated = new TaskService(
+      recreatedStorage,
+      new TagService(recreatedStorage),
+      new EventBus(),
+    );
+    const replay = await recreated.create(input, identity);
+
+    expect(replay.id).toBe(first.id);
+    expect(await recreated.list()).toHaveLength(1);
+    await expect(
+      recreated.create(
+        { ...input, title: "Changed create" },
+        { ...identity, fingerprint: "changed-fingerprint" },
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+
+  it("replays imports from durable identity across execution recreation", async () => {
+    const { storage, basePath } = createHarness(kind);
+    const imported = [
+      {
+        title: "Durable imported task",
+        description: null,
+        status: "pending" as const,
+        priority: null,
+        dueDate: null,
+        dueTime: false,
+        projectName: "Shared",
+        tagNames: [],
+        recurrence: null,
+      },
+    ];
+    const options = {
+      identity: "tasks.import\u0000import-action-1",
+      fingerprint: "import-fingerprint-1",
+    };
+
+    const first = await importTasksWithRollback({ storage }, imported, options);
+    let recreatedStorage = storage;
+    if (kind === "markdown") {
+      const recreatedBackend = new MarkdownBackend(basePath!);
+      recreatedBackend.initialize();
+      recreatedStorage = recreatedBackend;
+    }
+    const recreated = new TaskService(
+      recreatedStorage,
+      new TagService(recreatedStorage),
+      new EventBus(),
+    );
+    const replay = await importTasksWithRollback({ storage: recreatedStorage }, imported, options);
+
+    expect(replay).toEqual(first);
+    expect(await recreated.list()).toHaveLength(1);
+    await expect(
+      importTasksWithRollback(
+        { storage: recreatedStorage },
+        [{ ...imported[0], title: "Changed payload" }],
+        {
+          ...options,
+          fingerprint: "changed-fingerprint",
+        },
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+
+  it("undoes only completion-owned tree changes and recurrence occurrences", async () => {
+    const { storage, taskService } = createHarness(kind);
+    const parent = await taskService.create({
+      title: "Recurring parent",
+      recurrence: "daily",
+      dueDate: "2026-07-14",
+    });
+    const pendingChild = await taskService.create({
+      title: "Recurring child",
+      parentId: parent.id,
+      recurrence: "daily",
+      dueDate: "2026-07-14",
+    });
+    const completedChild = await taskService.create({
+      title: "Already complete",
+      parentId: parent.id,
+    });
+    await taskService.update(completedChild.id, {
+      status: "completed",
+      completedAt: "2026-07-13T00:00:00.000Z",
+    });
+    const parentNextId = getNextOccurrenceId(parent.id);
+    storage.insertTask({
+      ...storage.getTask(parent.id)[0],
+      id: parentNextId,
+      title: "Pre-existing parent occurrence",
+      status: "pending",
+      completedAt: null,
+      recurrenceSourceId: parent.id,
+      creationIdentity: null,
+      creationFingerprint: null,
+      parentId: null,
+      createdAt: "2026-07-13T00:00:00.000Z",
+      updatedAt: "2026-07-13T00:00:00.000Z",
+    });
+
+    await taskService.complete(parent.id);
+    const childNextId = getNextOccurrenceId(pendingChild.id);
+    expect(await taskService.get(childNextId)).not.toBeNull();
+
+    await taskService.undoCompletion(
+      [parent.id, pendingChild.id],
+      [{ id: childNextId, sourceId: pendingChild.id }],
+    );
+
+    expect(await taskService.get(parent.id)).toMatchObject({ status: "pending" });
+    expect(await taskService.get(pendingChild.id)).toMatchObject({ status: "pending" });
+    expect(await taskService.get(completedChild.id)).toMatchObject({ status: "completed" });
+    expect(await taskService.get(parentNextId)).not.toBeNull();
+    expect(await taskService.get(childNextId)).toBeNull();
+  });
+
   it("completes a batch with recurrences and cascades in one committed transaction", async () => {
     const { storage, taskService, eventBus } = createHarness(kind);
     const recurringParent = await taskService.create({

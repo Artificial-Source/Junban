@@ -15,6 +15,7 @@ vi.mock("../../../src/ui/context/builtin-views.js", () => ({
 
 import { PluginView, PluginErrorBoundary } from "../../../src/ui/views/PluginView.js";
 import type { ViewInfo } from "../../../src/ui/api/plugins.js";
+import type { BuiltinPluginComponent } from "../../../src/ui/context/builtin-views.js";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -84,6 +85,76 @@ describe("PluginView", () => {
     expect(screen.getByText("current content")).toBeInTheDocument();
     expect(screen.queryByText("stale content")).not.toBeInTheDocument();
     vi.useRealTimers();
+  });
+
+  it("keeps the newest A view across A to B to A stale success and rejection", async () => {
+    const olderA = deferred<string>();
+    const staleB = deferred<string>();
+    const currentA = deferred<string>();
+    pluginViewMocks.getPluginViewContent
+      .mockImplementationOnce(() => olderA.promise)
+      .mockImplementationOnce(() => staleB.promise)
+      .mockImplementationOnce(() => currentA.promise);
+
+    const view = render(<PluginView viewId="view-a" />);
+    await waitFor(() => expect(pluginViewMocks.getPluginViewContent).toHaveBeenCalledTimes(1));
+    view.rerender(<PluginView viewId="view-b" />);
+    await waitFor(() => expect(pluginViewMocks.getPluginViewContent).toHaveBeenCalledTimes(2));
+    view.rerender(<PluginView viewId="view-a" />);
+    await waitFor(() => expect(pluginViewMocks.getPluginViewContent).toHaveBeenCalledTimes(3));
+
+    await act(async () => currentA.resolve("current A content"));
+    expect(screen.getByText("current A content")).toBeInTheDocument();
+
+    await act(async () => olderA.reject(new Error("stale A failure")));
+    await act(async () => staleB.resolve("stale B content"));
+    expect(screen.getByText("current A content")).toBeInTheDocument();
+    expect(screen.queryByText("stale B content")).not.toBeInTheDocument();
+    expect(screen.queryByText("stale A failure")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("cancels stale lazy-component retry loops across A to B to A", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const olderA = deferred<null>();
+    const staleB = deferred<BuiltinPluginComponent>();
+    const currentA = deferred<BuiltinPluginComponent>();
+    pluginViewMocks.resolveBuiltinComponent
+      .mockImplementationOnce(() => olderA.promise)
+      .mockImplementationOnce(() => staleB.promise)
+      .mockImplementationOnce(() => currentA.promise);
+    const viewA: ViewInfo = {
+      id: "react-a",
+      name: "React A",
+      icon: "component",
+      slot: "tools",
+      contentType: "react",
+      pluginId: "plugin-a",
+    };
+    const viewB: ViewInfo = {
+      ...viewA,
+      id: "react-b",
+      name: "React B",
+      pluginId: "plugin-b",
+    };
+
+    const view = render(<PluginView viewId="react-a" viewInfo={viewA} />);
+    await waitFor(() => expect(pluginViewMocks.resolveBuiltinComponent).toHaveBeenCalledTimes(1));
+    view.rerender(<PluginView viewId="react-b" viewInfo={viewB} />);
+    await waitFor(() => expect(pluginViewMocks.resolveBuiltinComponent).toHaveBeenCalledTimes(2));
+    view.rerender(<PluginView viewId="react-a" viewInfo={viewA} />);
+    await waitFor(() => expect(pluginViewMocks.resolveBuiltinComponent).toHaveBeenCalledTimes(3));
+
+    await act(async () => currentA.resolve(() => <div>Current A component</div>));
+    expect(screen.getByText("Current A component")).toBeInTheDocument();
+    await act(async () => olderA.reject(new Error("stale component failure")));
+    await act(async () => staleB.resolve(() => <div>Stale B component</div>));
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+
+    expect(screen.getByText("Current A component")).toBeInTheDocument();
+    expect(screen.queryByText("Stale B component")).not.toBeInTheDocument();
+    expect(screen.queryByText("stale component failure")).not.toBeInTheDocument();
+    expect(pluginViewMocks.resolveBuiltinComponent).toHaveBeenCalledTimes(3);
   });
 
   it("turns invalid structured content into an error instead of an endless loader", async () => {

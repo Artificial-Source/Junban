@@ -267,7 +267,10 @@ export function useAppState(routing: {
       const value = await getAppSetting("onboarding_completed");
       if (sequence !== onboardingMarkerRequestSequence.current) return;
       setOnboardingMarkerLoadState({ status: "ready", error: null });
-      if (!value) setOnboardingOpen(true);
+      // Only an acknowledged persisted "true" marker closes setup. Every
+      // successful read decides both directions; failures leave the prior
+      // decision untouched and surface retry instead of silently skipping it.
+      setOnboardingOpen(value !== "true");
     } catch (error) {
       if (sequence !== onboardingMarkerRequestSequence.current) return;
       const message = dataLoadError(error);

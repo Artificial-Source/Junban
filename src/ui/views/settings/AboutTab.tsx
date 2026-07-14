@@ -4,6 +4,7 @@ import { isTauri } from "../../../utils/tauri.js";
 import { APP_VERSION } from "../../../config/defaults.js";
 import { api } from "../../api/index.js";
 import { recordError } from "../../errors/error-log.js";
+import { sanitizeUrlsInTextForLogging } from "../../../utils/url-sanitizer.js";
 import { ErrorLogPanel } from "./ErrorLogPanel.js";
 import { useUpdater } from "../../context/UpdaterContext.js";
 
@@ -183,6 +184,74 @@ function detectOS(): string {
   return "Unknown";
 }
 
+type SystemInfoReadStatus = "unknown" | "loading" | "ready" | "error";
+
+interface SystemInfoReadState<T> {
+  status: SystemInfoReadStatus;
+  hasData: boolean;
+  value: T | null;
+  error: string | null;
+}
+
+function initialSystemInfoReadState<T>(): SystemInfoReadState<T> {
+  return { status: "unknown", hasData: false, value: null, error: null };
+}
+
+function systemInfoError(error: unknown): string {
+  return sanitizeUrlsInTextForLogging(
+    error instanceof Error ? error.message : "System information is temporarily unavailable",
+  );
+}
+
+function SystemInfoRow<T>({
+  label,
+  retryLabel,
+  state,
+  onRetry,
+  formatValue,
+}: {
+  label: string;
+  retryLabel: string;
+  state: SystemInfoReadState<T>;
+  onRetry: () => void;
+  formatValue: (value: T) => string;
+}) {
+  const displayedValue = state.hasData
+    ? formatValue(state.value as T)
+    : state.status === "loading"
+      ? "Loading…"
+      : "Unknown";
+
+  return (
+    <>
+      <span className="text-on-surface-muted">{label}</span>
+      <span className="text-on-surface-secondary">
+        {displayedValue}
+        {state.hasData && state.status === "loading" ? " (refreshing…)" : ""}
+      </span>
+      {state.status === "error" && (
+        <div
+          className="col-span-2 mb-1 rounded-lg border border-error/30 bg-error/5 p-2"
+          role="alert"
+        >
+          <p className="text-xs text-error">
+            {label} could not be{" "}
+            {state.hasData ? "refreshed. Showing the last known value." : "loaded."}
+            {state.error ? ` ${state.error}` : ""}
+          </p>
+          <button
+            type="button"
+            className="mt-1.5 rounded border border-border px-2 py-1 text-xs font-medium text-on-surface-secondary hover:bg-surface-secondary"
+            onClick={onRetry}
+          >
+            Retry {retryLabel}
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
 export function AboutTab() {
   const {
     status: updateStatus,
@@ -195,83 +264,101 @@ export function AboutTab() {
   } = useUpdater();
   const isTauriApp = isTauri();
 
-  const [systemInfo, setSystemInfo] = useState<{
-    storage: string | null;
-    tasks: number | null;
-    plugins: number | null;
-    os: string;
-    runtime: string;
-  }>(() => ({
-    storage: null,
-    tasks: null,
-    plugins: null,
+  const [platformInfo] = useState(() => ({
     os: detectOS(),
     runtime: isTauri() ? "Tauri (Desktop)" : "Browser",
   }));
-  const [systemInfoState, setSystemInfoState] = useState<{
-    status: "loading" | "ready" | "error";
-    failedResources: string[];
-  }>({ status: "loading", failedResources: [] });
-  const systemInfoSequenceRef = useRef(0);
+  const [storageInfo, setStorageInfo] = useState<SystemInfoReadState<string>>(() =>
+    initialSystemInfoReadState(),
+  );
+  const [taskCount, setTaskCount] = useState<SystemInfoReadState<number>>(() =>
+    initialSystemInfoReadState(),
+  );
+  const [pluginCount, setPluginCount] = useState<SystemInfoReadState<number>>(() =>
+    initialSystemInfoReadState(),
+  );
+  const systemInfoSequencesRef = useRef({ storage: 0, tasks: 0, plugins: 0 });
   const mountedRef = useRef(false);
 
-  const loadSystemInfo = useCallback(async () => {
-    const sequence = ++systemInfoSequenceRef.current;
-    setSystemInfoState((current) => ({ ...current, status: "loading", failedResources: [] }));
-    const results = await Promise.allSettled([
-      api.getStorageInfo(),
-      api.exportAllData().then((data) => data.tasks.length),
-      api.listPlugins().then((plugins) => plugins.length),
-    ]);
-    if (!mountedRef.current || sequence !== systemInfoSequenceRef.current) return;
-
-    const labels = ["storage", "tasks", "plugins"] as const;
-    const failedResources: string[] = [];
-    results.forEach((result, index) => {
-      if (result.status === "rejected") {
-        const resource = labels[index];
-        failedResources.push(resource);
-        recordError(`about.system-info.${resource}`, result.reason);
+  const loadStorageInfo = useCallback(async () => {
+    const sequence = ++systemInfoSequencesRef.current.storage;
+    setStorageInfo((current) => ({ ...current, status: "loading", error: null }));
+    try {
+      const result = await api.getStorageInfo();
+      if (result.mode !== "sqlite" && result.mode !== "markdown") {
+        throw new Error("Storage mode is unknown");
       }
-    });
-    if (
-      results[0].status === "fulfilled" &&
-      results[0].value.mode !== "sqlite" &&
-      results[0].value.mode !== "markdown"
-    ) {
-      failedResources.push("storage");
-      recordError("about.system-info.storage", new Error("Storage mode is unknown"));
+      if (!mountedRef.current || sequence !== systemInfoSequencesRef.current.storage) return;
+      setStorageInfo({
+        status: "ready",
+        hasData: true,
+        value: result.mode === "markdown" ? "Markdown" : "SQLite",
+        error: null,
+      });
+    } catch (error) {
+      if (!mountedRef.current || sequence !== systemInfoSequencesRef.current.storage) return;
+      recordError("about.system-info.storage", error);
+      setStorageInfo((current) => ({
+        ...current,
+        status: "error",
+        error: systemInfoError(error),
+      }));
     }
-
-    setSystemInfo((current) => ({
-      ...current,
-      storage:
-        results[0].status === "fulfilled"
-          ? results[0].value.mode === "markdown"
-            ? "Markdown"
-            : results[0].value.mode === "sqlite"
-              ? "SQLite"
-              : "Unknown"
-          : current.storage,
-      tasks: results[1].status === "fulfilled" ? results[1].value : current.tasks,
-      plugins: results[2].status === "fulfilled" ? results[2].value : current.plugins,
-    }));
-    setSystemInfoState({
-      status: failedResources.length > 0 ? "error" : "ready",
-      failedResources,
-    });
   }, []);
 
+  const loadTaskCount = useCallback(async () => {
+    const sequence = ++systemInfoSequencesRef.current.tasks;
+    setTaskCount((current) => ({ ...current, status: "loading", error: null }));
+    try {
+      const value = (await api.exportAllData()).tasks.length;
+      if (!mountedRef.current || sequence !== systemInfoSequencesRef.current.tasks) return;
+      setTaskCount({ status: "ready", hasData: true, value, error: null });
+    } catch (error) {
+      if (!mountedRef.current || sequence !== systemInfoSequencesRef.current.tasks) return;
+      recordError("about.system-info.tasks", error);
+      setTaskCount((current) => ({
+        ...current,
+        status: "error",
+        error: systemInfoError(error),
+      }));
+    }
+  }, []);
+
+  const loadPluginCount = useCallback(async () => {
+    const sequence = ++systemInfoSequencesRef.current.plugins;
+    setPluginCount((current) => ({ ...current, status: "loading", error: null }));
+    try {
+      const value = (await api.listPlugins()).length;
+      if (!mountedRef.current || sequence !== systemInfoSequencesRef.current.plugins) return;
+      setPluginCount({ status: "ready", hasData: true, value, error: null });
+    } catch (error) {
+      if (!mountedRef.current || sequence !== systemInfoSequencesRef.current.plugins) return;
+      recordError("about.system-info.plugins", error);
+      setPluginCount((current) => ({
+        ...current,
+        status: "error",
+        error: systemInfoError(error),
+      }));
+    }
+  }, []);
+
+  const loadSystemInfo = useCallback(async () => {
+    await Promise.all([loadStorageInfo(), loadTaskCount(), loadPluginCount()]);
+  }, [loadPluginCount, loadStorageInfo, loadTaskCount]);
+
   useEffect(() => {
+    const sequences = systemInfoSequencesRef.current;
     mountedRef.current = true;
     void loadSystemInfo();
     return () => {
       mountedRef.current = false;
-      systemInfoSequenceRef.current += 1;
+      sequences.storage += 1;
+      sequences.tasks += 1;
+      sequences.plugins += 1;
     };
   }, [loadSystemInfo]);
 
-  const desktopOS = systemInfo?.os ?? detectOS();
+  const desktopOS = platformInfo.os;
   const isLinuxDesktop = desktopOS === "Linux";
   const isMacDesktop = desktopOS === "macOS";
 
@@ -405,40 +492,43 @@ export function AboutTab() {
 
       {/* System Info */}
       <div>
-        <h3 className="text-sm font-semibold text-on-surface mb-2">System Info</h3>
+        <div className="mb-2 flex items-center justify-between gap-3 max-w-sm">
+          <h3 className="text-sm font-semibold text-on-surface">System Info</h3>
+          <button
+            type="button"
+            className="rounded border border-border px-2 py-1 text-xs font-medium text-on-surface-secondary hover:bg-surface-secondary"
+            onClick={() => void loadSystemInfo()}
+          >
+            Refresh system info
+          </button>
+        </div>
         <div className="grid grid-cols-2 gap-x-8 gap-y-1.5 max-w-sm text-xs">
           <span className="text-on-surface-muted">Platform</span>
-          <span className="text-on-surface-secondary">{systemInfo.os}</span>
+          <span className="text-on-surface-secondary">{platformInfo.os}</span>
           <span className="text-on-surface-muted">Runtime</span>
-          <span className="text-on-surface-secondary">{systemInfo.runtime}</span>
-          <span className="text-on-surface-muted">Storage</span>
-          <span className="text-on-surface-secondary">
-            {systemInfo.storage ?? (systemInfoState.status === "loading" ? "Loading…" : "Unknown")}
-          </span>
-          <span className="text-on-surface-muted">Tasks</span>
-          <span className="text-on-surface-secondary">
-            {systemInfo.tasks ?? (systemInfoState.status === "loading" ? "Loading…" : "Unknown")}
-          </span>
-          <span className="text-on-surface-muted">Plugins</span>
-          <span className="text-on-surface-secondary">
-            {systemInfo.plugins ?? (systemInfoState.status === "loading" ? "Loading…" : "Unknown")}
-          </span>
+          <span className="text-on-surface-secondary">{platformInfo.runtime}</span>
+          <SystemInfoRow
+            label="Storage"
+            retryLabel="storage info"
+            state={storageInfo}
+            onRetry={() => void loadStorageInfo()}
+            formatValue={(value) => value}
+          />
+          <SystemInfoRow
+            label="Tasks"
+            retryLabel="task count"
+            state={taskCount}
+            onRetry={() => void loadTaskCount()}
+            formatValue={String}
+          />
+          <SystemInfoRow
+            label="Plugins"
+            retryLabel="plugin count"
+            state={pluginCount}
+            onRetry={() => void loadPluginCount()}
+            formatValue={String}
+          />
         </div>
-        {systemInfoState.status === "error" && (
-          <div className="mt-3 rounded-lg border border-error/30 bg-error/5 p-3" role="alert">
-            <p className="text-sm text-error">
-              System info could not be fully loaded: {systemInfoState.failedResources.join(", ")}.
-              Unknown values are not treated as zero or SQLite.
-            </p>
-            <button
-              type="button"
-              className="mt-2 rounded border border-border px-2.5 py-1 text-xs font-medium text-on-surface-secondary hover:bg-surface-secondary"
-              onClick={() => void loadSystemInfo()}
-            >
-              Retry system info
-            </button>
-          </div>
-        )}
       </div>
 
       <ErrorLogPanel />

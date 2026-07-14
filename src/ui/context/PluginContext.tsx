@@ -83,6 +83,7 @@ export function PluginProvider({ children }: { children: React.ReactNode }) {
   );
   const mountedRef = useRef(false);
   const reconciliationEpochRef = useRef(0);
+  const reconciliationTailRef = useRef<Promise<void>>(Promise.resolve());
   const requestSequences = useRef<Record<PluginResourceKey, number>>({
     plugins: 0,
     commands: 0,
@@ -165,40 +166,53 @@ export function PluginProvider({ children }: { children: React.ReactNode }) {
     [refreshResource],
   );
 
-  const refreshAllPluginData = useCallback(
-    () =>
-      Promise.all([
-        refreshPlugins(),
-        refreshViews(),
-        refreshPanels(),
-        refreshStatusBar(),
-        refreshCommands(),
-      ]),
-    [refreshPlugins, refreshViews, refreshPanels, refreshStatusBar, refreshCommands],
-  );
+  const refreshAllPluginData = useCallback(async () => {
+    // Wait for every resource request to settle before a queued reconciliation
+    // starts. Promise.all would release the queue on the first rejection while
+    // sibling requests from the older snapshot were still in flight.
+    const results = await Promise.allSettled([
+      refreshPlugins(),
+      refreshViews(),
+      refreshPanels(),
+      refreshStatusBar(),
+      refreshCommands(),
+    ]);
+    const failure = results.find(
+      (result): result is PromiseRejectedResult => result.status === "rejected",
+    );
+    if (failure) throw failure.reason;
+  }, [refreshPlugins, refreshViews, refreshPanels, refreshStatusBar, refreshCommands]);
 
   const reconcileAppliedMutation = useCallback(
-    async (message: string) => {
+    (message: string): Promise<void> => {
       const epoch = ++reconciliationEpochRef.current;
       setReconciliationState({ message, error: null });
-      try {
-        await refreshAllPluginData();
-        if (mountedRef.current && reconciliationEpochRef.current === epoch) {
-          setReconciliationState(null);
+
+      const operation = reconciliationTailRef.current.then(async () => {
+        try {
+          await refreshAllPluginData();
+          if (mountedRef.current && reconciliationEpochRef.current === epoch) {
+            setReconciliationState(null);
+          }
+        } catch (error) {
+          if (!mountedRef.current || reconciliationEpochRef.current !== epoch) return;
+          const safeError = sanitizeUrlsInTextForLogging(
+            error instanceof Error ? error.message : "Plugin data could not be refreshed",
+          );
+          setReconciliationState({ message, error: safeError });
+          recordDiagnostic(
+            "plugins",
+            "A plugin mutation applied but UI reconciliation remains pending",
+            { error: safeError },
+            "warn",
+          );
         }
-      } catch (error) {
-        const safeError = sanitizeUrlsInTextForLogging(
-          error instanceof Error ? error.message : "Plugin data could not be refreshed",
-        );
-        if (!mountedRef.current || reconciliationEpochRef.current !== epoch) return;
-        setReconciliationState({ message, error: safeError });
-        recordDiagnostic(
-          "plugins",
-          "A plugin mutation applied but UI reconciliation remains pending",
-          { error: safeError },
-          "warn",
-        );
-      }
+      });
+
+      // Every operation handles its own refresh failure, so the tail remains a
+      // fulfilled serialization point for later mutation snapshots.
+      reconciliationTailRef.current = operation;
+      return operation;
     },
     [refreshAllPluginData],
   );
@@ -252,6 +266,7 @@ export function PluginProvider({ children }: { children: React.ReactNode }) {
 
     return () => {
       mountedRef.current = false;
+      reconciliationEpochRef.current += 1;
       if (idleHandle !== null && typeof window !== "undefined" && "cancelIdleCallback" in window) {
         window.cancelIdleCallback(idleHandle);
       }

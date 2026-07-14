@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { X, Check, SkipForward, ChevronLeft } from "lucide-react";
 import type { Task } from "../../core/types.js";
+import { findTopmostFocusTrap } from "../context/RecoveryNoticeContext.js";
 import { useFocusTrap } from "../hooks/useFocusTrap.js";
 import { isTaskMutationApplied, type TaskMutationOutcome } from "../task-mutations.js";
 import { TaskMutationFeedback, taskMutationThrownMessage } from "./TaskMutationFeedback.js";
@@ -12,24 +13,28 @@ const PRIORITY_DECORATION_CLASSES: Record<number, string> = {
   4: "bg-priority-4",
 };
 
-const INTERACTIVE_OR_EDITABLE_SELECTOR = [
-  "button",
-  "a[href]",
+const EDITABLE_SELECTOR = [
   "input",
   "select",
   "textarea",
+  '[contenteditable]:not([contenteditable="false"])',
+  '[role="textbox"]',
+  '[role="searchbox"]',
+  '[role="combobox"]',
+  '[role="spinbutton"]',
+].join(",");
+
+const SPACE_NATIVE_OWNERSHIP_SELECTOR = [
+  "button",
+  "a[href]",
   "audio[controls]",
   "video[controls]",
-  '[contenteditable]:not([contenteditable="false"])',
   '[tabindex]:not([tabindex="-1"])',
   '[role="button"]',
   '[role="link"]',
   '[role="checkbox"]',
   '[role="radio"]',
   '[role="switch"]',
-  '[role="textbox"]',
-  '[role="searchbox"]',
-  '[role="combobox"]',
   '[role="gridcell"]',
   '[role="listbox"]',
   '[role="menu"]',
@@ -37,7 +42,6 @@ const INTERACTIVE_OR_EDITABLE_SELECTOR = [
   '[role="radiogroup"]',
   '[role="scrollbar"]',
   '[role="slider"]',
-  '[role="spinbutton"]',
   '[role="menuitem"]',
   '[role="menuitemcheckbox"]',
   '[role="menuitemradio"]',
@@ -46,10 +50,11 @@ const INTERACTIVE_OR_EDITABLE_SELECTOR = [
   '[role="tree"]',
   '[role="treegrid"]',
   '[role="treeitem"]',
+  EDITABLE_SELECTOR,
 ].join(",");
 
-function shouldIgnoreDocumentShortcut(event: KeyboardEvent): boolean {
-  if (
+function hasIgnoredShortcutState(event: KeyboardEvent): boolean {
+  return (
     event.defaultPrevented ||
     event.repeat ||
     event.isComposing ||
@@ -57,14 +62,11 @@ function shouldIgnoreDocumentShortcut(event: KeyboardEvent): boolean {
     event.metaKey ||
     event.altKey ||
     event.shiftKey
-  ) {
-    return true;
-  }
-
-  return (
-    event.target instanceof Element &&
-    event.target.closest(INTERACTIVE_OR_EDITABLE_SELECTOR) !== null
   );
+}
+
+function eventOriginMatches(event: KeyboardEvent, selector: string): boolean {
+  return event.target instanceof Element && event.target.closest(selector) !== null;
 }
 
 interface FocusModeProps {
@@ -147,24 +149,39 @@ export function FocusMode({ tasks, onComplete, onClose, onPendingChange }: Focus
   // Keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Native/editable controls, including controls portaled into this focus trap,
-      // retain ownership of Space and every other focused key interaction.
-      if (shouldIgnoreDocumentShortcut(e)) return;
+      if (
+        findTopmostFocusTrap() !== dialogRef.current ||
+        hasIgnoredShortcutState(e) ||
+        eventOriginMatches(e, EDITABLE_SELECTOR)
+      ) {
+        return;
+      }
 
       switch (e.key) {
         case " ":
+          // Space is the only shortcut that conflicts with native button/widget
+          // activation. Interactive controls retain it, including portaled notices.
+          if (eventOriginMatches(e, SPACE_NATIVE_OWNERSHIP_SELECTOR)) return;
           e.preventDefault();
           if (!pendingRef.current) void completeAndAdvance();
           break;
         case "n":
-        case "ArrowRight":
-        case "ArrowDown":
           e.preventDefault();
           if (!pendingRef.current) goNext();
           break;
         case "p":
+          e.preventDefault();
+          if (!pendingRef.current) goPrev();
+          break;
+        case "ArrowRight":
+        case "ArrowDown":
+          if (eventOriginMatches(e, SPACE_NATIVE_OWNERSHIP_SELECTOR)) return;
+          e.preventDefault();
+          if (!pendingRef.current) goNext();
+          break;
         case "ArrowLeft":
         case "ArrowUp":
+          if (eventOriginMatches(e, SPACE_NATIVE_OWNERSHIP_SELECTOR)) return;
           e.preventDefault();
           if (!pendingRef.current) goPrev();
           break;

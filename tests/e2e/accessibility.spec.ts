@@ -968,6 +968,8 @@ test.describe("critical workflow accessibility", () => {
     await deleteFilter.focus();
     await deleteFilter.press("Space");
     await expect(deleteFilter).toHaveCount(0);
+    await expect(openFilter).toBeFocused();
+    await expect(main.getByRole("status")).toHaveText('Deleted filter "Delete with keyboard".');
     await expect(page).toHaveURL(/#\/filters-labels$/);
 
     await openFilter.focus();

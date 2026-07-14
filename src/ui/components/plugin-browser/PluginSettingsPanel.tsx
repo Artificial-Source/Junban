@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useId, useRef } from "react";
+import { useState, useEffect, useCallback, useId, useLayoutEffect, useRef } from "react";
 import { api, type SettingDefinitionInfo } from "../../api/index.js";
 import { sanitizeUrlsInTextForLogging } from "../../../utils/url-sanitizer.js";
 
@@ -25,6 +25,7 @@ export function PluginSettings({
   const [writeStates, setWriteStates] = useState<Record<string, PluginSettingWriteState>>({});
   const mountedRef = useRef(false);
   const currentPluginIdRef = useRef<string | null>(null);
+  const pluginVisitSequenceRef = useRef(0);
   const loadSequenceRef = useRef(0);
   const writeSequenceRef = useRef(0);
   const latestKeyWriteRef = useRef<Record<string, number>>({});
@@ -54,25 +55,37 @@ export function PluginSettings({
     };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     currentPluginIdRef.current = pluginId;
-    return () => {
-      if (currentPluginIdRef.current === pluginId) currentPluginIdRef.current = null;
-    };
+    pluginVisitSequenceRef.current += 1;
   }, [pluginId]);
 
   const loadSettings = useCallback(async () => {
     const loadSequence = ++loadSequenceRef.current;
+    const pluginVisitSequence = pluginVisitSequenceRef.current;
+    const requestedPluginId = pluginId;
     setLoadState({ status: "loading", error: null });
     try {
-      const data = await api.getPluginSettings(pluginId);
-      if (!mountedRef.current || loadSequence !== loadSequenceRef.current) return;
+      const data = await api.getPluginSettings(requestedPluginId);
+      if (
+        !mountedRef.current ||
+        loadSequence !== loadSequenceRef.current ||
+        currentPluginIdRef.current !== requestedPluginId ||
+        pluginVisitSequenceRef.current !== pluginVisitSequence
+      )
+        return;
       setValues(data);
       setWriteStates({});
       writeStatesRef.current = {};
       setLoadState({ status: "ready", error: null });
     } catch (error) {
-      if (!mountedRef.current || loadSequence !== loadSequenceRef.current) return;
+      if (
+        !mountedRef.current ||
+        loadSequence !== loadSequenceRef.current ||
+        currentPluginIdRef.current !== requestedPluginId ||
+        pluginVisitSequenceRef.current !== pluginVisitSequence
+      )
+        return;
       const message = sanitizeUrlsInTextForLogging(
         error instanceof Error ? error.message : "Plugin settings are temporarily unavailable",
       );
@@ -90,13 +103,14 @@ export function PluginSettings({
   const writeSetting = useCallback(
     (key: string, value: unknown) => {
       const writeSequence = ++writeSequenceRef.current;
-      latestKeyWriteRef.current[key] = writeSequence;
+      const pluginVisitSequence = pluginVisitSequenceRef.current;
+      const queueKey = `${pluginId}:${key}`;
+      latestKeyWriteRef.current[queueKey] = writeSequence;
       updateWriteStates((current) => ({
         ...current,
         [key]: { status: "pending", value },
       }));
 
-      const queueKey = `${pluginId}:${key}`;
       const prior = writeTailsRef.current.get(queueKey);
       const persisted = prior
         ? prior.then(() => api.updatePluginSetting(pluginId, key, value))
@@ -114,7 +128,8 @@ export function PluginSettings({
           if (
             !mountedRef.current ||
             currentPluginIdRef.current !== pluginId ||
-            latestKeyWriteRef.current[key] !== writeSequence
+            pluginVisitSequenceRef.current !== pluginVisitSequence ||
+            latestKeyWriteRef.current[queueKey] !== writeSequence
           )
             return;
           updateWriteStates((current) => {
@@ -127,7 +142,8 @@ export function PluginSettings({
           if (
             !mountedRef.current ||
             currentPluginIdRef.current !== pluginId ||
-            latestKeyWriteRef.current[key] !== writeSequence
+            pluginVisitSequenceRef.current !== pluginVisitSequence ||
+            latestKeyWriteRef.current[queueKey] !== writeSequence
           )
             return;
           const message = sanitizeUrlsInTextForLogging(

@@ -13,6 +13,7 @@ import { recordDiagnostic } from "../../utils/diagnostics.js";
 import { createLogger } from "../../utils/logger.js";
 import { sanitizeUrlsInTextForLogging } from "../../utils/url-sanitizer.js";
 import { normalizeReminderOffset, type ReminderOffsetSetting } from "../utils/local-wall-time.js";
+import { RecoveryNoticePortal } from "./RecoveryNoticeContext.js";
 
 const log = createLogger("settings");
 
@@ -494,28 +495,32 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   return (
     <SettingsContext.Provider value={contextValue}>
       {hydrationStatus === "error" && (
-        <div
-          role="alert"
-          className="fixed inset-x-4 top-4 z-[100] mx-auto flex max-w-3xl items-start justify-between gap-4 rounded-xl border border-amber-400/60 bg-amber-950 px-4 py-3 text-sm text-amber-50 shadow-xl"
-        >
-          <span>
-            Junban could not load persisted settings. Defaults are shown, but reminder delivery is
-            paused to avoid using the wrong channels.
-            {hydrationError ? ` ${hydrationError}` : ""}
-          </span>
-          <button
-            type="button"
-            className="shrink-0 rounded bg-white/10 px-2 py-1 font-medium hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2"
-            onClick={() => void loadSettings().catch(() => undefined)}
+        <RecoveryNoticePortal>
+          <div
+            role="alert"
+            className="pointer-events-auto flex items-start justify-between gap-4 rounded-xl border border-amber-400/60 bg-amber-950 px-4 py-3 text-sm text-amber-50 shadow-xl"
           >
-            Retry settings
-          </button>
-        </div>
+            <span>
+              Junban could not load persisted settings. Defaults are shown, but reminder delivery is
+              paused to avoid using the wrong channels.
+              {hydrationError ? ` ${hydrationError}` : ""}
+            </span>
+            <button
+              type="button"
+              className="shrink-0 rounded bg-white/10 px-2 py-1 font-medium hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2"
+              onClick={() => void loadSettings().catch(() => undefined)}
+            >
+              Retry settings
+            </button>
+          </div>
+        </RecoveryNoticePortal>
       )}
       {Object.keys(settingWriteStates).length > 0 && (
-        <div className="fixed bottom-4 right-4 z-[100] w-[min(24rem,calc(100vw-2rem))] space-y-2">
-          {(Object.entries(settingWriteStates) as [keyof GeneralSettings, SettingWriteState][]).map(
-            ([key, state]) => (
+        <RecoveryNoticePortal>
+          <div className="pointer-events-auto space-y-2">
+            {(
+              Object.entries(settingWriteStates) as [keyof GeneralSettings, SettingWriteState][]
+            ).map(([key, state]) => (
               <div
                 key={key}
                 role={state.status === "error" ? "alert" : "status"}
@@ -542,9 +547,9 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
                   )}
                 </div>
               </div>
-            ),
-          )}
-        </div>
+            ))}
+          </div>
+        </RecoveryNoticePortal>
       )}
       {children}
     </SettingsContext.Provider>

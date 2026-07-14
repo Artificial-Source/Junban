@@ -36,6 +36,12 @@ export interface PluginResourceState {
 
 export type PluginResourceStates = Record<PluginResourceKey, PluginResourceState>;
 
+export interface PluginReconciliationState {
+  message: string;
+  /** Null while the read-only reconciliation refresh is active. */
+  error: string | null;
+}
+
 interface PluginContextValue {
   plugins: PluginInfo[];
   commands: PluginCommandInfo[];
@@ -43,11 +49,14 @@ interface PluginContextValue {
   panels: PanelInfo[];
   views: ViewInfo[];
   resourceStates: PluginResourceStates;
+  reconciliationState: PluginReconciliationState | null;
   refreshPlugins: () => Promise<void>;
   refreshCommands: () => Promise<void>;
   refreshStatusBar: () => Promise<void>;
   refreshPanels: () => Promise<void>;
   refreshViews: () => Promise<void>;
+  reconcileAppliedMutation: (message: string) => Promise<void>;
+  retryPluginReconciliation: () => Promise<void>;
   executeCommand: (id: string) => Promise<void>;
 }
 
@@ -69,6 +78,9 @@ export function PluginProvider({ children }: { children: React.ReactNode }) {
   const [views, setViews] = useState<ViewInfo[]>([]);
   const [resourceStates, setResourceStates] =
     useState<PluginResourceStates>(INITIAL_RESOURCE_STATES);
+  const [reconciliationState, setReconciliationState] = useState<PluginReconciliationState | null>(
+    null,
+  );
   const mountedRef = useRef(false);
   const requestSequences = useRef<Record<PluginResourceKey, number>>({
     plugins: 0,
@@ -151,6 +163,45 @@ export function PluginProvider({ children }: { children: React.ReactNode }) {
     () => refreshResource("views", getPluginViews, setViews),
     [refreshResource],
   );
+
+  const refreshAllPluginData = useCallback(
+    () =>
+      Promise.all([
+        refreshPlugins(),
+        refreshViews(),
+        refreshPanels(),
+        refreshStatusBar(),
+        refreshCommands(),
+      ]),
+    [refreshPlugins, refreshViews, refreshPanels, refreshStatusBar, refreshCommands],
+  );
+
+  const reconcileAppliedMutation = useCallback(
+    async (message: string) => {
+      setReconciliationState({ message, error: null });
+      try {
+        await refreshAllPluginData();
+        setReconciliationState(null);
+      } catch (error) {
+        const safeError = sanitizeUrlsInTextForLogging(
+          error instanceof Error ? error.message : "Plugin data could not be refreshed",
+        );
+        setReconciliationState({ message, error: safeError });
+        recordDiagnostic(
+          "plugins",
+          "A plugin mutation applied but UI reconciliation remains pending",
+          { error: safeError },
+          "warn",
+        );
+      }
+    },
+    [refreshAllPluginData],
+  );
+
+  const retryPluginReconciliation = useCallback(async () => {
+    const message = reconciliationState?.message ?? "Plugin change applied";
+    await reconcileAppliedMutation(message);
+  }, [reconcileAppliedMutation, reconciliationState?.message]);
 
   const executeCommand = useCallback(
     async (id: string) => {
@@ -237,11 +288,14 @@ export function PluginProvider({ children }: { children: React.ReactNode }) {
       panels,
       views,
       resourceStates,
+      reconciliationState,
       refreshPlugins,
       refreshCommands,
       refreshStatusBar,
       refreshPanels,
       refreshViews,
+      reconcileAppliedMutation,
+      retryPluginReconciliation,
       executeCommand,
     }),
     [
@@ -251,11 +305,14 @@ export function PluginProvider({ children }: { children: React.ReactNode }) {
       panels,
       views,
       resourceStates,
+      reconciliationState,
       refreshPlugins,
       refreshCommands,
       refreshStatusBar,
       refreshPanels,
       refreshViews,
+      reconcileAppliedMutation,
+      retryPluginReconciliation,
       executeCommand,
     ],
   );

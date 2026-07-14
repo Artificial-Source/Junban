@@ -27,25 +27,63 @@ vi.mock("lucide-react", () => ({
 
 const mockGetPluginStore = vi.fn();
 const mockInstallPlugin = vi.fn();
+const mockUninstallPlugin = vi.fn();
 const mockTogglePlugin = vi.fn();
+const mockRefreshPlugins = vi.fn();
+const mockRefreshViews = vi.fn();
+const mockRefreshPanels = vi.fn();
+const mockRefreshStatusBar = vi.fn();
+const mockRefreshCommands = vi.fn();
 
 vi.mock("../../../src/ui/api/index.js", () => ({
   api: {
     getPluginStore: (...args: any[]) => mockGetPluginStore(...args),
     installPlugin: (...args: any[]) => mockInstallPlugin(...args),
-    uninstallPlugin: vi.fn().mockResolvedValue(undefined),
+    uninstallPlugin: (...args: any[]) => mockUninstallPlugin(...args),
     togglePlugin: (...args: any[]) => mockTogglePlugin(...args),
     getPluginSettings: vi.fn().mockResolvedValue({}),
     updatePluginSetting: vi.fn().mockResolvedValue(undefined),
   },
 }));
 
-vi.mock("../../../src/ui/context/PluginContext.js", () => ({
-  usePluginContext: () => ({
-    plugins: [],
-    refreshPlugins: vi.fn().mockResolvedValue(undefined),
-  }),
-}));
+vi.mock("../../../src/ui/context/PluginContext.js", async () => {
+  const React = await import("react");
+  return {
+    usePluginContext: () => {
+      const [reconciliationState, setReconciliationState] = React.useState<{
+        message: string;
+        error: string | null;
+      } | null>(null);
+      const refreshAll = () =>
+        Promise.all([
+          mockRefreshPlugins(),
+          mockRefreshViews(),
+          mockRefreshPanels(),
+          mockRefreshStatusBar(),
+          mockRefreshCommands(),
+        ]);
+      const reconcileAppliedMutation = async (message: string) => {
+        setReconciliationState({ message, error: null });
+        try {
+          await refreshAll();
+          setReconciliationState(null);
+        } catch (error) {
+          setReconciliationState({
+            message,
+            error: error instanceof Error ? error.message : "refresh failed",
+          });
+        }
+      };
+      return {
+        plugins: [],
+        reconciliationState,
+        reconcileAppliedMutation,
+        retryPluginReconciliation: () =>
+          reconcileAppliedMutation(reconciliationState?.message ?? "Plugin change applied"),
+      };
+    },
+  };
+});
 
 vi.mock("../../../src/ui/hooks/useFocusTrap.js", () => ({
   useFocusTrap: vi.fn(),
@@ -66,6 +104,14 @@ import { PluginBrowser } from "../../../src/ui/components/PluginBrowser.js";
 describe("PluginBrowser", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockInstallPlugin.mockResolvedValue(undefined);
+    mockUninstallPlugin.mockResolvedValue(undefined);
+    mockTogglePlugin.mockResolvedValue(undefined);
+    mockRefreshPlugins.mockResolvedValue(undefined);
+    mockRefreshViews.mockResolvedValue(undefined);
+    mockRefreshPanels.mockResolvedValue(undefined);
+    mockRefreshStatusBar.mockResolvedValue(undefined);
+    mockRefreshCommands.mockResolvedValue(undefined);
     mockGetPluginStore.mockResolvedValue({
       plugins: [
         {
@@ -164,6 +210,23 @@ describe("PluginBrowser", () => {
         "a".repeat(64),
       );
     });
+  });
+
+  it("does not repeat an applied install when reconciliation refresh fails", async () => {
+    mockRefreshViews.mockRejectedValueOnce(new Error("views refresh failed"));
+    render(<PluginBrowser open={true} onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByText("Test Plugin"));
+    fireEvent.click(await screen.findByRole("button", { name: "Install" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Test Plugin installation applied; refresh pending");
+    expect(alert).toHaveTextContent("views refresh failed");
+    expect(screen.getByRole("button", { name: "Install" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry refresh" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(mockInstallPlugin).toHaveBeenCalledTimes(1);
+    expect(mockRefreshPlugins).toHaveBeenCalledTimes(2);
   });
 
   it("renders filter tabs", async () => {

@@ -10,6 +10,7 @@ import { useAppCommands } from "./hooks/useAppCommands.js";
 import { BlockedTaskIdsContext } from "./context/BlockedTaskIdsContext.js";
 import type { AppState } from "./context/AppStateContext.js";
 import { useGeneralSettings, type GeneralSettings } from "./context/SettingsContext.js";
+import { RecoveryNoticePortal } from "./context/RecoveryNoticeContext.js";
 import type { SettingsTab } from "./views/Settings.js";
 import { shortcutManager } from "./shortcutManagerInstance.js";
 import { AppProviders } from "./app/AppProviders.js";
@@ -69,6 +70,8 @@ function AppContent() {
     availableTags,
     tagLoadState,
     savedFilters,
+    savedFiltersLoadState,
+    retrySavedFilters,
     sections,
     sectionLoadState,
     taskComments,
@@ -104,6 +107,8 @@ function AppContent() {
     setExtractTasksOpen,
     onboardingOpen,
     setOnboardingOpen,
+    onboardingMarkerLoadState,
+    retryOnboardingMarker,
     undo,
     redo,
     toast,
@@ -380,6 +385,48 @@ function AppContent() {
 
   return (
     <BlockedTaskIdsContext.Provider value={blockedTaskIds}>
+      {onboardingMarkerLoadState.status === "error" && (
+        <RecoveryNoticePortal>
+          <div
+            role="alert"
+            className="pointer-events-auto flex items-start justify-between gap-4 rounded-xl border border-amber-400/60 bg-amber-950 px-4 py-3 text-sm text-amber-50 shadow-xl"
+          >
+            <span>
+              Junban could not determine whether setup is complete.
+              {onboardingMarkerLoadState.error ? ` ${onboardingMarkerLoadState.error}` : ""}
+            </span>
+            <button
+              type="button"
+              className="shrink-0 rounded bg-white/10 px-2 py-1 font-medium hover:bg-white/20"
+              onClick={() => void retryOnboardingMarker()}
+            >
+              Retry setup status
+            </button>
+          </div>
+        </RecoveryNoticePortal>
+      )}
+      {savedFiltersLoadState.status === "error" && (
+        <RecoveryNoticePortal>
+          <div
+            role="alert"
+            className="pointer-events-auto flex items-start justify-between gap-4 rounded-xl border border-amber-400/60 bg-amber-950 px-4 py-3 text-sm text-amber-50 shadow-xl"
+          >
+            <span>
+              {savedFiltersLoadState.hasData
+                ? "Saved filters could not be refreshed. The last known filters are shown."
+                : "Saved filters could not be loaded."}
+              {savedFiltersLoadState.error ? ` ${savedFiltersLoadState.error}` : ""}
+            </span>
+            <button
+              type="button"
+              className="shrink-0 rounded bg-white/10 px-2 py-1 font-medium hover:bg-white/20"
+              onClick={() => void retrySavedFilters()}
+            >
+              Retry saved filters
+            </button>
+          </div>
+        </RecoveryNoticePortal>
+      )}
       <AppLayout
         currentView={currentView}
         selectedProjectId={selectedProjectId}

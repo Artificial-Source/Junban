@@ -15,6 +15,7 @@ export function PluginDetail({
   onUninstall,
   onToggle,
   error,
+  controlsDisabled = false,
 }: {
   plugin: BrowserPlugin;
   installing: boolean;
@@ -24,6 +25,7 @@ export function PluginDetail({
   onUninstall: () => void;
   onToggle: () => void;
   error: string | null;
+  controlsDisabled?: boolean;
 }) {
   const [from, to] = getGradient(plugin.id);
 
@@ -99,7 +101,7 @@ export function PluginDetail({
               {/* Toggle enable/disable */}
               <button
                 onClick={onToggle}
-                disabled={activating}
+                disabled={activating || controlsDisabled}
                 className={`text-sm px-4 py-1.5 rounded-md flex items-center gap-1.5 transition-colors ${
                   plugin.enabled
                     ? "border border-border text-on-surface-secondary hover:bg-surface-secondary"
@@ -119,7 +121,7 @@ export function PluginDetail({
               {!plugin.builtin && (
                 <button
                   onClick={onUninstall}
-                  disabled={uninstalling}
+                  disabled={uninstalling || controlsDisabled}
                   className="text-sm px-4 py-1.5 rounded-md border border-error/30 text-error hover:bg-error/10 disabled:opacity-50 flex items-center gap-1.5 transition-colors"
                 >
                   {uninstalling ? (
@@ -134,7 +136,7 @@ export function PluginDetail({
           ) : (
             <button
               onClick={onInstall}
-              disabled={installing || !plugin.downloadUrl || !plugin.sha256}
+              disabled={installing || controlsDisabled || !plugin.downloadUrl || !plugin.sha256}
               className="text-sm px-4 py-1.5 rounded-md bg-accent text-white hover:bg-accent-hover disabled:opacity-50 flex items-center gap-1.5 transition-colors"
             >
               {installing ? (
@@ -207,7 +209,11 @@ export function PluginDetail({
             <h3 className="text-xs font-semibold text-on-surface-secondary uppercase tracking-wider mb-2">
               Settings
             </h3>
-            <PluginSettings pluginId={plugin.id} definitions={plugin.settings} />
+            <PluginSettings
+              pluginId={plugin.id}
+              definitions={plugin.settings}
+              disabled={controlsDisabled}
+            />
           </section>
         )}
       </div>

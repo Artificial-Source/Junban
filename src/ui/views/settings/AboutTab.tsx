@@ -1,29 +1,14 @@
-import { useState, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ExternalLink, Bug, MessageSquarePlus } from "lucide-react";
 import { isTauri } from "../../../utils/tauri.js";
 import { APP_VERSION } from "../../../config/defaults.js";
 import { api } from "../../api/index.js";
-import { getErrorMessage, recordError } from "../../errors/error-log.js";
+import { recordError } from "../../errors/error-log.js";
 import { ErrorLogPanel } from "./ErrorLogPanel.js";
-import { useApplicationLifecycle } from "../../context/ApplicationLifecycleContext.js";
-import { sanitizeUrlsInTextForLogging } from "../../../utils/url-sanitizer.js";
+import { useUpdater } from "../../context/UpdaterContext.js";
 
 const RELEASES_URL = "https://github.com/Artificial-Source/Junban/releases/latest";
 const CHANGELOG_URL = "https://github.com/Artificial-Source/Junban/blob/developer/CHANGELOG.md";
-
-interface PendingUpdate {
-  version: string;
-  body?: string | null;
-  downloadAndInstall(onEvent?: (event: UpdateDownloadEvent) => void): Promise<void>;
-}
-
-interface UpdateDownloadEvent {
-  event: "Started" | "Progress" | "Finished";
-  data?: {
-    contentLength?: number | null;
-    chunkLength?: number;
-  };
-}
 
 interface Credit {
   name: string;
@@ -199,157 +184,92 @@ function detectOS(): string {
 }
 
 export function AboutTab() {
-  const { restart } = useApplicationLifecycle();
-  const [updateStatus, setUpdateStatus] = useState<
-    | "idle"
-    | "checking"
-    | "available"
-    | "installing"
-    | "restarting"
-    | "installed-awaiting-restart"
-    | "up-to-date"
-    | "error"
-  >("idle");
-  const [pendingUpdate, setPendingUpdate] = useState<PendingUpdate | null>(null);
-  const [updateError, setUpdateError] = useState<string | null>(null);
-  const [updateProgress, setUpdateProgress] = useState<string | null>(null);
-  const updateOperationRef = useRef<"checking" | "installing" | "restarting" | null>(null);
+  const {
+    status: updateStatus,
+    update: pendingUpdate,
+    error: updateError,
+    progress: updateProgress,
+    checkForUpdate,
+    installAndRestart,
+    restartInstalledUpdate,
+  } = useUpdater();
   const isTauriApp = isTauri();
 
-  // System info state
   const [systemInfo, setSystemInfo] = useState<{
-    storage: string;
-    tasks: number;
-    plugins: number;
+    storage: string | null;
+    tasks: number | null;
+    plugins: number | null;
     os: string;
     runtime: string;
-  } | null>(null);
+  }>(() => ({
+    storage: null,
+    tasks: null,
+    plugins: null,
+    os: detectOS(),
+    runtime: isTauri() ? "Tauri (Desktop)" : "Browser",
+  }));
+  const [systemInfoState, setSystemInfoState] = useState<{
+    status: "loading" | "ready" | "error";
+    failedResources: string[];
+  }>({ status: "loading", failedResources: [] });
+  const systemInfoSequenceRef = useRef(0);
+  const mountedRef = useRef(false);
 
-  useEffect(() => {
-    const os = detectOS();
-    const runtime = isTauri() ? "Tauri (Desktop)" : "Browser";
+  const loadSystemInfo = useCallback(async () => {
+    const sequence = ++systemInfoSequenceRef.current;
+    setSystemInfoState((current) => ({ ...current, status: "loading", failedResources: [] }));
+    const results = await Promise.allSettled([
+      api.getStorageInfo(),
+      api.exportAllData().then((data) => data.tasks.length),
+      api.listPlugins().then((plugins) => plugins.length),
+    ]);
+    if (!mountedRef.current || sequence !== systemInfoSequenceRef.current) return;
 
-    Promise.all([
-      api.getStorageInfo().catch(() => ({ mode: "unknown" })),
-      api
-        .exportAllData()
-        .then((d) => d.tasks.length)
-        .catch(() => 0),
-      api
-        .listPlugins()
-        .then((p) => p.length)
-        .catch(() => 0),
-    ]).then(([storageInfo, taskCount, pluginCount]) => {
-      setSystemInfo({
-        storage: (storageInfo as { mode: string }).mode === "markdown" ? "Markdown" : "SQLite",
-        tasks: taskCount,
-        plugins: pluginCount,
-        os,
-        runtime,
-      });
+    const labels = ["storage", "tasks", "plugins"] as const;
+    const failedResources: string[] = [];
+    results.forEach((result, index) => {
+      if (result.status === "rejected") {
+        const resource = labels[index];
+        failedResources.push(resource);
+        recordError(`about.system-info.${resource}`, result.reason);
+      }
+    });
+    if (
+      results[0].status === "fulfilled" &&
+      results[0].value.mode !== "sqlite" &&
+      results[0].value.mode !== "markdown"
+    ) {
+      failedResources.push("storage");
+      recordError("about.system-info.storage", new Error("Storage mode is unknown"));
+    }
+
+    setSystemInfo((current) => ({
+      ...current,
+      storage:
+        results[0].status === "fulfilled"
+          ? results[0].value.mode === "markdown"
+            ? "Markdown"
+            : results[0].value.mode === "sqlite"
+              ? "SQLite"
+              : "Unknown"
+          : current.storage,
+      tasks: results[1].status === "fulfilled" ? results[1].value : current.tasks,
+      plugins: results[2].status === "fulfilled" ? results[2].value : current.plugins,
+    }));
+    setSystemInfoState({
+      status: failedResources.length > 0 ? "error" : "ready",
+      failedResources,
     });
   }, []);
 
-  const safeUpdateError = (error: unknown) => sanitizeUrlsInTextForLogging(getErrorMessage(error));
-
-  const handleCheckUpdate = async () => {
-    if (updateOperationRef.current || updateStatus === "installed-awaiting-restart") return;
-    updateOperationRef.current = "checking";
-    setUpdateStatus("checking");
-    setPendingUpdate(null);
-    setUpdateError(null);
-    setUpdateProgress(null);
-    try {
-      const { check } = await import("@tauri-apps/plugin-updater");
-      const update = await check();
-      if (update) {
-        setUpdateStatus("available");
-        setPendingUpdate(update as PendingUpdate);
-      } else {
-        setUpdateStatus("up-to-date");
-      }
-    } catch (err) {
-      recordError("updater.check", err);
-      setUpdateError(`Update check failed: ${safeUpdateError(err)}`);
-      setUpdateStatus("error");
-    } finally {
-      if (updateOperationRef.current === "checking") updateOperationRef.current = null;
-    }
-  };
-
-  const handleRestartInstalledUpdate = async () => {
-    if (!pendingUpdate || updateOperationRef.current) return;
-    updateOperationRef.current = "restarting";
-    setUpdateStatus("restarting");
-    setUpdateError(null);
-    setUpdateProgress("Update installed. Restarting Junban...");
-    try {
-      await restart();
-    } catch (err) {
-      recordError("updater.relaunch", err, { targetVersion: pendingUpdate.version });
-      setUpdateError(`Update installed, but restart failed: ${safeUpdateError(err)}`);
-      setUpdateProgress(null);
-      setUpdateStatus("installed-awaiting-restart");
-    } finally {
-      if (updateOperationRef.current === "restarting") updateOperationRef.current = null;
-    }
-  };
-
-  const handleInstallUpdate = async () => {
-    if (!pendingUpdate || updateOperationRef.current || updateStatus !== "available") return;
-    updateOperationRef.current = "installing";
-    setUpdateStatus("installing");
-    setUpdateError(null);
-    setUpdateProgress("Preparing update...");
-    let downloadedBytes = 0;
-    let totalBytes: number | null = null;
-
-    try {
-      await pendingUpdate.downloadAndInstall((event) => {
-        if (event.event === "Started") {
-          totalBytes = event.data?.contentLength ?? null;
-          setUpdateProgress("Downloading update...");
-        } else if (event.event === "Progress") {
-          downloadedBytes += event.data?.chunkLength ?? 0;
-          if (totalBytes && totalBytes > 0) {
-            const percent = Math.min(100, Math.round((downloadedBytes / totalBytes) * 100));
-            setUpdateProgress(`Downloading update... ${percent}%`);
-          } else {
-            setUpdateProgress("Downloading update...");
-          }
-        } else if (event.event === "Finished") {
-          setUpdateProgress("Installing update...");
-        }
-      });
-    } catch (err) {
-      recordError("updater.install", err, {
-        targetVersion: pendingUpdate.version,
-        downloadedBytes,
-        totalBytes,
-      });
-      setUpdateError(`Update install failed: ${safeUpdateError(err)}`);
-      setUpdateProgress(null);
-      setUpdateStatus("available");
-      updateOperationRef.current = null;
-      return;
-    }
-
-    // Keep the operation lock across installation and the first restart. A
-    // successful install is never offered to the installer a second time.
-    updateOperationRef.current = "restarting";
-    setUpdateStatus("restarting");
-    setUpdateProgress("Update installed. Restarting Junban...");
-    try {
-      await restart();
-    } catch (err) {
-      recordError("updater.relaunch", err, { targetVersion: pendingUpdate.version });
-      setUpdateError(`Update installed, but restart failed: ${safeUpdateError(err)}`);
-      setUpdateProgress(null);
-      setUpdateStatus("installed-awaiting-restart");
-    } finally {
-      if (updateOperationRef.current === "restarting") updateOperationRef.current = null;
-    }
-  };
+  useEffect(() => {
+    mountedRef.current = true;
+    void loadSystemInfo();
+    return () => {
+      mountedRef.current = false;
+      systemInfoSequenceRef.current += 1;
+    };
+  }, [loadSystemInfo]);
 
   const desktopOS = systemInfo?.os ?? detectOS();
   const isLinuxDesktop = desktopOS === "Linux";
@@ -378,9 +298,10 @@ export function AboutTab() {
         {isTauriApp && (
           <div className="mt-3">
             <button
-              onClick={() => void handleCheckUpdate()}
+              onClick={() => void checkForUpdate()}
               disabled={
                 updateStatus === "checking" ||
+                updateStatus === "available" ||
                 updateStatus === "installing" ||
                 updateStatus === "restarting" ||
                 updateStatus === "installed-awaiting-restart"
@@ -393,7 +314,7 @@ export function AboutTab() {
               <div className="mt-2">
                 <p className="text-sm text-success">Update available: v{pendingUpdate.version}</p>
                 <button
-                  onClick={() => void handleInstallUpdate()}
+                  onClick={() => void installAndRestart()}
                   disabled={updateStatus === "installing"}
                   className="mt-1 px-3 py-1.5 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover disabled:opacity-60"
                 >
@@ -426,7 +347,7 @@ export function AboutTab() {
                 </p>
                 <button
                   type="button"
-                  onClick={() => void handleRestartInstalledUpdate()}
+                  onClick={() => void restartInstalledUpdate()}
                   className="mt-2 px-3 py-1.5 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover"
                 >
                   Restart now
@@ -483,23 +404,42 @@ export function AboutTab() {
       </div>
 
       {/* System Info */}
-      {systemInfo && (
-        <div>
-          <h3 className="text-sm font-semibold text-on-surface mb-2">System Info</h3>
-          <div className="grid grid-cols-2 gap-x-8 gap-y-1.5 max-w-sm text-xs">
-            <span className="text-on-surface-muted">Platform</span>
-            <span className="text-on-surface-secondary">{systemInfo.os}</span>
-            <span className="text-on-surface-muted">Runtime</span>
-            <span className="text-on-surface-secondary">{systemInfo.runtime}</span>
-            <span className="text-on-surface-muted">Storage</span>
-            <span className="text-on-surface-secondary">{systemInfo.storage}</span>
-            <span className="text-on-surface-muted">Tasks</span>
-            <span className="text-on-surface-secondary">{systemInfo.tasks}</span>
-            <span className="text-on-surface-muted">Plugins</span>
-            <span className="text-on-surface-secondary">{systemInfo.plugins}</span>
-          </div>
+      <div>
+        <h3 className="text-sm font-semibold text-on-surface mb-2">System Info</h3>
+        <div className="grid grid-cols-2 gap-x-8 gap-y-1.5 max-w-sm text-xs">
+          <span className="text-on-surface-muted">Platform</span>
+          <span className="text-on-surface-secondary">{systemInfo.os}</span>
+          <span className="text-on-surface-muted">Runtime</span>
+          <span className="text-on-surface-secondary">{systemInfo.runtime}</span>
+          <span className="text-on-surface-muted">Storage</span>
+          <span className="text-on-surface-secondary">
+            {systemInfo.storage ?? (systemInfoState.status === "loading" ? "Loading…" : "Unknown")}
+          </span>
+          <span className="text-on-surface-muted">Tasks</span>
+          <span className="text-on-surface-secondary">
+            {systemInfo.tasks ?? (systemInfoState.status === "loading" ? "Loading…" : "Unknown")}
+          </span>
+          <span className="text-on-surface-muted">Plugins</span>
+          <span className="text-on-surface-secondary">
+            {systemInfo.plugins ?? (systemInfoState.status === "loading" ? "Loading…" : "Unknown")}
+          </span>
         </div>
-      )}
+        {systemInfoState.status === "error" && (
+          <div className="mt-3 rounded-lg border border-error/30 bg-error/5 p-3" role="alert">
+            <p className="text-sm text-error">
+              System info could not be fully loaded: {systemInfoState.failedResources.join(", ")}.
+              Unknown values are not treated as zero or SQLite.
+            </p>
+            <button
+              type="button"
+              className="mt-2 rounded border border-border px-2.5 py-1 text-xs font-medium text-on-surface-secondary hover:bg-surface-secondary"
+              onClick={() => void loadSystemInfo()}
+            >
+              Retry system info
+            </button>
+          </div>
+        )}
+      </div>
 
       <ErrorLogPanel />
 

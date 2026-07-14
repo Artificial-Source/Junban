@@ -19,6 +19,8 @@ export interface SettingsCardProps {
   onRevoke?: () => void;
   /** When true, community plugin interactive elements are disabled */
   isRestricted?: boolean;
+  /** Disable mutations while the rendered plugin snapshot awaits reconciliation. */
+  mutationDisabled?: boolean;
 }
 
 export function SettingsPluginCard({
@@ -30,6 +32,7 @@ export function SettingsPluginCard({
   onRequestApproval,
   onRevoke,
   isRestricted,
+  mutationDisabled = false,
 }: SettingsCardProps) {
   const detailsId = useId();
   const toggleId = useId();
@@ -76,14 +79,14 @@ export function SettingsPluginCard({
               htmlFor={toggleId}
               className={`relative ml-2 inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-within:ring-2 focus-within:ring-accent focus-within:ring-offset-2 ${
                 plugin.enabled ? "bg-accent" : "bg-surface-tertiary"
-              } ${toggling ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}
+              } ${toggling || mutationDisabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}
             >
               <span className="sr-only">{plugin.name}</span>
               <input
                 id={toggleId}
                 type="checkbox"
                 checked={plugin.enabled}
-                disabled={toggling}
+                disabled={toggling || mutationDisabled}
                 onChange={onToggle}
                 className="peer sr-only"
               />
@@ -157,7 +160,8 @@ export function SettingsPluginCard({
                   e.stopPropagation();
                   onRequestApproval();
                 }}
-                className="mt-2 px-3 py-1 text-xs bg-accent text-white rounded hover:bg-accent-hover"
+                disabled={mutationDisabled}
+                className="mt-2 px-3 py-1 text-xs bg-accent text-white rounded hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Approve Permissions
               </button>
@@ -170,7 +174,7 @@ export function SettingsPluginCard({
                   e.stopPropagation();
                   onRevoke();
                 }}
-                disabled={isRestricted}
+                disabled={isRestricted || mutationDisabled}
                 className="mt-2 px-3 py-1 text-xs text-error border border-error/30 rounded hover:bg-error/10 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Revoke Permissions
@@ -184,7 +188,7 @@ export function SettingsPluginCard({
                 <PluginSettings
                   pluginId={plugin.id}
                   definitions={plugin.settings}
-                  disabled={isRestricted}
+                  disabled={isRestricted || mutationDisabled}
                 />
               </div>
             ) : plugin.settings.length === 0 ? (

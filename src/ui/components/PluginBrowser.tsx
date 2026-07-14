@@ -28,7 +28,12 @@ export function PluginBrowser({ open, onClose }: PluginBrowserProps) {
   const searchRef = useRef<HTMLInputElement>(null);
   const isMobile = useIsMobile();
 
-  const { plugins: installedPlugins, refreshPlugins } = usePluginContext();
+  const {
+    plugins: installedPlugins,
+    reconciliationState,
+    reconcileAppliedMutation,
+    retryPluginReconciliation,
+  } = usePluginContext();
   const [storePlugins, setStorePlugins] = useState<StorePluginInfo[]>([]);
   const [storeError, setStoreError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -137,76 +142,114 @@ export function PluginBrowser({ open, onClose }: PluginBrowserProps) {
 
   const handleInstall = useCallback(
     async (plugin: BrowserPlugin) => {
+      if (reconciliationState) return;
       if (!plugin.downloadUrl || !plugin.sha256) {
         setError(`No verified package is available for ${plugin.name}`);
         return;
       }
       setError(null);
-      setInstalling((prev) => new Set(prev).add(plugin.id));
+      setInstalling((previous) => new Set(previous).add(plugin.id));
+      let applied = false;
       try {
         await api.installPlugin(plugin.id, plugin.downloadUrl, plugin.sha256);
-        await refreshPlugins();
-      } catch (err) {
-        setError(
-          `Failed to install ${plugin.name}: ${err instanceof Error ? err.message : "unknown error"}`,
+        applied = true;
+      } catch (mutationError) {
+        const message = sanitizeUrlsInTextForLogging(
+          mutationError instanceof Error ? mutationError.message : "unknown error",
         );
+        setError(`Failed to install ${plugin.name}: ${message}`);
       } finally {
-        setInstalling((prev) => {
-          const n = new Set(prev);
-          n.delete(plugin.id);
-          return n;
+        setInstalling((previous) => {
+          const next = new Set(previous);
+          next.delete(plugin.id);
+          return next;
         });
       }
+      if (applied) await reconcileAppliedMutation(`${plugin.name} installation applied`);
     },
-    [refreshPlugins],
+    [reconciliationState, reconcileAppliedMutation],
   );
 
   const handleUninstall = useCallback(
     async (pluginId: string) => {
+      if (reconciliationState) return;
       setError(null);
-      setUninstalling((prev) => new Set(prev).add(pluginId));
+      setUninstalling((previous) => new Set(previous).add(pluginId));
+      let applied = false;
       try {
         await api.uninstallPlugin(pluginId);
-        await refreshPlugins();
-      } catch (err) {
-        setError(`Failed to uninstall: ${err instanceof Error ? err.message : "unknown error"}`);
+        applied = true;
+      } catch (mutationError) {
+        const message = sanitizeUrlsInTextForLogging(
+          mutationError instanceof Error ? mutationError.message : "unknown error",
+        );
+        setError(`Failed to uninstall: ${message}`);
       } finally {
-        setUninstalling((prev) => {
-          const n = new Set(prev);
-          n.delete(pluginId);
-          return n;
+        setUninstalling((previous) => {
+          const next = new Set(previous);
+          next.delete(pluginId);
+          return next;
         });
       }
+      if (applied) await reconcileAppliedMutation("Plugin uninstall applied");
     },
-    [refreshPlugins],
+    [reconciliationState, reconcileAppliedMutation],
   );
 
   const handleToggle = useCallback(
     async (pluginId: string) => {
+      if (reconciliationState) return;
       setError(null);
-      setActivating((prev) => new Set(prev).add(pluginId));
+      setActivating((previous) => new Set(previous).add(pluginId));
+      let applied = false;
       try {
         await api.togglePlugin(pluginId);
-        await refreshPlugins();
-      } catch (err) {
-        setError(`Failed to toggle: ${err instanceof Error ? err.message : "unknown error"}`);
+        applied = true;
+      } catch (mutationError) {
+        const message = sanitizeUrlsInTextForLogging(
+          mutationError instanceof Error ? mutationError.message : "unknown error",
+        );
+        setError(`Failed to toggle: ${message}`);
       } finally {
-        setActivating((prev) => {
-          const n = new Set(prev);
-          n.delete(pluginId);
-          return n;
+        setActivating((previous) => {
+          const next = new Set(previous);
+          next.delete(pluginId);
+          return next;
         });
       }
+      if (applied) await reconcileAppliedMutation("Plugin state change applied");
     },
-    [refreshPlugins],
+    [reconciliationState, reconcileAppliedMutation],
   );
 
   if (!open) return null;
 
+  const reconciliationNotice = reconciliationState?.error && (
+    <div className="mx-4 mt-3 rounded-lg border border-error/30 bg-error/5 p-3" role="alert">
+      <p className="text-sm text-error">
+        {reconciliationState.message}; refresh pending. Showing the last known plugin data.{" "}
+        {reconciliationState.error}
+      </p>
+      <button
+        type="button"
+        className="mt-2 rounded border border-current px-2.5 py-1 text-xs font-medium text-error hover:bg-error/10"
+        onClick={() => void retryPluginReconciliation()}
+      >
+        Retry refresh
+      </button>
+    </div>
+  );
+
   // ── Mobile detail view ───────────────────────────
   if (isMobile && selectedPlugin) {
     return (
-      <div className="fixed inset-0 z-[60] bg-surface flex flex-col">
+      <div
+        ref={containerRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="plugin-browser-mobile-title"
+        className="fixed inset-0 z-[60] bg-surface flex flex-col"
+      >
         {/* Mobile header */}
         <div className="flex items-center gap-3 px-4 py-3 border-b border-border shrink-0">
           <button
@@ -215,11 +258,15 @@ export function PluginBrowser({ open, onClose }: PluginBrowserProps) {
           >
             <ArrowLeft size={20} />
           </button>
-          <h2 className="text-base font-semibold text-on-surface truncate">
+          <h2
+            id="plugin-browser-mobile-title"
+            className="text-base font-semibold text-on-surface truncate"
+          >
             {selectedPlugin.name}
           </h2>
         </div>
 
+        {reconciliationNotice}
         <div className="flex-1 overflow-y-auto">
           <PluginDetail
             plugin={selectedPlugin}
@@ -230,6 +277,7 @@ export function PluginBrowser({ open, onClose }: PluginBrowserProps) {
             onUninstall={() => handleUninstall(selectedPlugin.id)}
             onToggle={() => handleToggle(selectedPlugin.id)}
             error={error}
+            controlsDisabled={reconciliationState !== null}
           />
         </div>
       </div>
@@ -248,20 +296,29 @@ export function PluginBrowser({ open, onClose }: PluginBrowserProps) {
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-sm">
       <div
         ref={containerRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="plugin-browser-title"
         className={`bg-surface border border-border rounded-xl shadow-2xl flex flex-col overflow-hidden ${
           isMobile ? "w-full h-full rounded-none" : "max-w-5xl w-full h-[90vh]"
         }`}
       >
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-border shrink-0">
-          <h1 className="text-lg font-bold text-on-surface">Community Plugins</h1>
+          <h1 id="plugin-browser-title" className="text-lg font-bold text-on-surface">
+            Community Plugins
+          </h1>
           <button
+            type="button"
+            aria-label="Close community plugins"
             onClick={onClose}
             className="p-1.5 rounded-md text-on-surface-muted hover:text-on-surface hover:bg-surface-secondary transition-colors"
           >
             <X size={18} />
           </button>
         </div>
+
+        {reconciliationNotice}
 
         {/* Body */}
         <div className="flex flex-1 min-h-0">
@@ -349,6 +406,7 @@ export function PluginBrowser({ open, onClose }: PluginBrowserProps) {
                   onUninstall={() => handleUninstall(selectedPlugin.id)}
                   onToggle={() => handleToggle(selectedPlugin.id)}
                   error={error}
+                  controlsDisabled={reconciliationState !== null}
                 />
               ) : (
                 <div className="flex items-center justify-center h-full text-on-surface-muted text-sm">

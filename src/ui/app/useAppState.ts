@@ -26,6 +26,7 @@ import type {
   TaskActivity,
 } from "../../core/types.js";
 import type { View } from "../hooks/useRouting.js";
+import { parseSavedFilters, SAVED_FILTERS_KEY, type SavedFilter } from "../saved-filters.js";
 
 const SIDEBAR_COLLAPSED_STORAGE_KEY = "junban.ui.sidebar.collapsed";
 
@@ -90,9 +91,18 @@ export function useAppState(routing: {
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [extractTasksOpen, setExtractTasksOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
-  const [savedFilters, setSavedFilters] = useState<
-    Array<{ id: string; name: string; query: string; color?: string }>
-  >([]);
+  const [onboardingMarkerLoadState, setOnboardingMarkerLoadState] = useState<{
+    status: "loading" | "ready" | "error";
+    error: string | null;
+  }>({ status: "loading", error: null });
+  const onboardingMarkerRequestSequence = useRef(0);
+  const [savedFilters, setSavedFilters] = useState<SavedFilter[]>([]);
+  const [savedFiltersLoadState, setSavedFiltersLoadState] = useState<DataLoadState>({
+    status: "loading",
+    hasData: false,
+    error: null,
+  });
+  const savedFiltersRequestSequence = useRef(0);
   const [sections, setSections] = useState<Section[]>([]);
   const [sectionLoadState, setSectionLoadState] = useState<ScopedDataLoadState>({
     status: "ready",
@@ -250,15 +260,29 @@ export function useAppState(routing: {
   useEffect(() => {
     window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, sidebarCollapsed ? "1" : "0");
   }, [sidebarCollapsed]);
-  useEffect(() => {
-    const run = () => {
-      getAppSetting("onboarding_completed")
-        .then((val) => {
-          if (!val) setOnboardingOpen(true);
-        })
-        .catch(() => {});
-    };
+  const loadOnboardingMarker = useCallback(async () => {
+    const sequence = ++onboardingMarkerRequestSequence.current;
+    setOnboardingMarkerLoadState({ status: "loading", error: null });
+    try {
+      const value = await getAppSetting("onboarding_completed");
+      if (sequence !== onboardingMarkerRequestSequence.current) return;
+      setOnboardingMarkerLoadState({ status: "ready", error: null });
+      if (!value) setOnboardingOpen(true);
+    } catch (error) {
+      if (sequence !== onboardingMarkerRequestSequence.current) return;
+      const message = dataLoadError(error);
+      setOnboardingMarkerLoadState({ status: "error", error: message });
+      recordDiagnostic(
+        "onboarding",
+        "Onboarding completion status could not be loaded",
+        { error: message },
+        "warn",
+      );
+    }
+  }, []);
 
+  useEffect(() => {
+    const run = () => void loadOnboardingMarker();
     let idleHandle: number | null = null;
     let timeoutHandle: ReturnType<typeof globalThis.setTimeout> | null = null;
 
@@ -269,28 +293,46 @@ export function useAppState(routing: {
     }
 
     return () => {
+      onboardingMarkerRequestSequence.current += 1;
       if (idleHandle !== null && typeof window !== "undefined" && "cancelIdleCallback" in window) {
         window.cancelIdleCallback(idleHandle);
       }
-      if (timeoutHandle !== null) {
-        globalThis.clearTimeout(timeoutHandle);
-      }
+      if (timeoutHandle !== null) globalThis.clearTimeout(timeoutHandle);
     };
-  }, []);
+  }, [loadOnboardingMarker]);
 
   const fetchSavedFilters = useCallback(async () => {
+    const sequence = ++savedFiltersRequestSequence.current;
+    setSavedFiltersLoadState((current) => ({
+      status: "loading",
+      hasData: current.hasData,
+      error: null,
+    }));
     try {
-      const val = await getAppSetting("saved_filters");
-      if (val) setSavedFilters(JSON.parse(val));
-    } catch {
-      /* non-critical */
+      const value = await getAppSetting(SAVED_FILTERS_KEY);
+      const parsed = parseSavedFilters(value);
+      if (sequence !== savedFiltersRequestSequence.current) return;
+      setSavedFilters(parsed);
+      setSavedFiltersLoadState({ status: "ready", hasData: true, error: null });
+    } catch (error) {
+      if (sequence !== savedFiltersRequestSequence.current) return;
+      const message = dataLoadError(error);
+      setSavedFiltersLoadState((current) => ({
+        status: "error",
+        hasData: current.hasData,
+        error: message,
+      }));
+      recordDiagnostic(
+        "ui-data",
+        "Saved filters could not be refreshed; last-known data was retained",
+        { error: message },
+        "warn",
+      );
     }
   }, []);
-  useEffect(() => {
-    const run = () => {
-      void fetchSavedFilters();
-    };
 
+  useEffect(() => {
+    const run = () => void fetchSavedFilters();
     let idleHandle: number | null = null;
     let timeoutHandle: ReturnType<typeof globalThis.setTimeout> | null = null;
 
@@ -301,12 +343,11 @@ export function useAppState(routing: {
     }
 
     return () => {
+      savedFiltersRequestSequence.current += 1;
       if (idleHandle !== null && typeof window !== "undefined" && "cancelIdleCallback" in window) {
         window.cancelIdleCallback(idleHandle);
       }
-      if (timeoutHandle !== null) {
-        globalThis.clearTimeout(timeoutHandle);
-      }
+      if (timeoutHandle !== null) globalThis.clearTimeout(timeoutHandle);
     };
   }, [fetchSavedFilters]);
   useEffect(() => {
@@ -569,6 +610,8 @@ export function useAppState(routing: {
     availableTags,
     tagLoadState,
     savedFilters,
+    savedFiltersLoadState,
+    retrySavedFilters: fetchSavedFilters,
     sections,
     sectionLoadState,
     taskComments,
@@ -610,6 +653,8 @@ export function useAppState(routing: {
     setExtractTasksOpen,
     onboardingOpen,
     setOnboardingOpen,
+    onboardingMarkerLoadState,
+    retryOnboardingMarker: loadOnboardingMarker,
 
     // Context values
     undo,

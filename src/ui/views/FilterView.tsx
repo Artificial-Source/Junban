@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Filter } from "lucide-react";
 import { TaskList } from "../components/TaskList.js";
 import { parseQuery } from "../../core/query-parser.js";
@@ -6,13 +6,8 @@ import { filterTasks } from "../../core/filters.js";
 import { api } from "../api/index.js";
 import type { Task } from "../../core/types.js";
 import type { TaskMutationOutcome } from "../task-mutations.js";
-
-interface SavedFilter {
-  id: string;
-  name: string;
-  query: string;
-  color?: string;
-}
+import { sanitizeUrlsInTextForLogging } from "../../utils/url-sanitizer.js";
+import { parseSavedFilters, SAVED_FILTERS_KEY, type SavedFilter } from "../saved-filters.js";
 
 interface FilterViewProps {
   filterId: string;
@@ -35,8 +30,6 @@ interface FilterViewProps {
   ) => void;
 }
 
-const SAVED_FILTERS_KEY = "saved_filters";
-
 export function FilterView({
   filterId,
   tasks,
@@ -51,28 +44,45 @@ export function FilterView({
   onContextMenu,
 }: FilterViewProps) {
   const [savedFilter, setSavedFilter] = useState<SavedFilter | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loadState, setLoadState] = useState<{
+    status: "loading" | "ready" | "error";
+    error: string | null;
+  }>({ status: "loading", error: null });
+  const mountedRef = useRef(false);
+  const loadSequenceRef = useRef(0);
 
   useEffect(() => {
-    setLoading(true);
-    api
-      .getAppSetting(SAVED_FILTERS_KEY)
-      .then((val) => {
-        if (val) {
-          try {
-            const filters: SavedFilter[] = JSON.parse(val);
-            const found = filters.find((f) => f.id === filterId);
-            setSavedFilter(found ?? null);
-          } catch {
-            setSavedFilter(null);
-          }
-        } else {
-          setSavedFilter(null);
-        }
-      })
-      .catch(() => setSavedFilter(null))
-      .finally(() => setLoading(false));
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      loadSequenceRef.current += 1;
+    };
+  }, []);
+
+  const loadSavedFilter = useCallback(async () => {
+    const sequence = ++loadSequenceRef.current;
+    setLoadState({ status: "loading", error: null });
+    try {
+      const value = await api.getAppSetting(SAVED_FILTERS_KEY);
+      const found = parseSavedFilters(value).find((filter) => filter.id === filterId) ?? null;
+      if (!mountedRef.current || sequence !== loadSequenceRef.current) return;
+      setSavedFilter(found);
+      setLoadState({ status: "ready", error: null });
+    } catch (error) {
+      if (!mountedRef.current || sequence !== loadSequenceRef.current) return;
+      setLoadState({
+        status: "error",
+        error: sanitizeUrlsInTextForLogging(
+          error instanceof Error ? error.message : "Saved filters are temporarily unavailable",
+        ),
+      });
+    }
   }, [filterId]);
+
+  useEffect(() => {
+    setSavedFilter(null);
+    void loadSavedFilter();
+  }, [loadSavedFilter]);
 
   const filteredTasks = useMemo(() => {
     if (!savedFilter) return [];
@@ -80,8 +90,30 @@ export function FilterView({
     return filterTasks(tasks, parsed.filter);
   }, [tasks, savedFilter]);
 
-  if (loading) {
-    return <p className="text-on-surface-muted text-sm p-4">Loading filter...</p>;
+  if (loadState.status === "loading") {
+    return (
+      <p className="text-on-surface-muted text-sm p-4" role="status">
+        Loading filter...
+      </p>
+    );
+  }
+
+  if (loadState.status === "error") {
+    return (
+      <div className="m-4 rounded-lg border border-error/30 bg-error/5 p-3" role="alert">
+        <p className="text-sm text-error">
+          Saved filter could not be loaded.
+          {loadState.error ? ` ${loadState.error}` : ""}
+        </p>
+        <button
+          type="button"
+          className="mt-2 rounded border border-border px-3 py-1.5 text-sm font-medium text-on-surface-secondary hover:bg-surface-secondary"
+          onClick={() => void loadSavedFilter()}
+        >
+          Retry filter
+        </button>
+      </div>
+    );
   }
 
   if (!savedFilter) {

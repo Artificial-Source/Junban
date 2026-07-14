@@ -9,16 +9,22 @@
 The providers are nested in `App.tsx` in this order (outermost first):
 
 ```
-ApplicationLifecycleProvider
-  SettingsProvider
-    TaskProvider
-      PluginProvider
-        UndoProvider
-          AppStateProvider
-            <AppContent />
+RecoveryNoticeProvider
+  ApplicationLifecycleProvider
+    UpdaterProvider
+      SettingsProvider
+        TaskProvider
+          PluginProvider
+            UndoProvider
+              AppStateProvider
+                <AppContent />
 ```
 
-`ApplicationLifecycleProvider` ensures the renderer-shell native bridge is installed in every Tauri transport, then eagerly starts the packaged direct runtime when applicable. The bridge is also installed from `main.tsx` before React so direct-runtime bootstrap failure cannot strand a tray/OS request. The provider exposes `flush`, `quit`, and `restart`, and renders a `role="alert"` when preparation or persistence fails. A packaged settings/comment mutation that committed in memory but failed its AppData flush supplies a **Retry save** action; the action retries the service's retained durability state, not the storage mutation, and the alert clears only after that retry succeeds. Other lifecycle alerts remain dismissible. The provider does not dispose on React unmount, so Strict Mode's development remount cannot tear down the application runtime.
+`RecoveryNoticeProvider` owns one DOM host for actionable recovery notices. It moves that same host into the topmost active `aria-modal` dialog (including nested dialogs) so the active focus trap contains every Retry/Dismiss action, then moves it back under `body` when no modal is active. Moving one host preserves live announcements without duplicating alerts.
+
+`ApplicationLifecycleProvider` ensures the renderer-shell native bridge is installed in every Tauri transport, then eagerly starts the packaged direct runtime when applicable. The bridge is also installed from `main.tsx` before React so direct-runtime bootstrap failure cannot strand a tray/OS request. The provider exposes `flush`, `quit`, and `restart`, and renders a `role="alert"` through the recovery host when preparation or persistence fails. A packaged settings/comment mutation that committed in memory but failed its AppData flush supplies a **Retry save** action; the action retries the service's retained durability state, not the storage mutation, and the alert clears only after that retry succeeds. Other lifecycle alerts remain dismissible. The provider does not dispose on React unmount, so Strict Mode's development remount cannot tear down the application runtime.
+
+`UpdaterProvider` owns the Tauri check/install/restart operation and serialized operation lock for the app lifetime. `AboutTab` only renders this state. Tab changes, Settings close, and About unmount therefore cannot lose installation progress or `installed-awaiting-restart`; after installation applies, only restart can be retried and the installer cannot run again.
 
 `AIProvider` and `VoiceProvider` are now feature-scoped instead of app-global. They mount only around AI/voice entry points like `AIChat`, `AITab`, and `VoiceTab`, which keeps those chunks off the default startup path while preserving the same feature APIs.
 
@@ -116,11 +122,13 @@ This nesting order still matters because inner providers can depend on outer one
   - `refreshStatusBar: () => Promise<void>` -- re-fetch status bar items
   - `refreshPanels: () => Promise<void>` -- re-fetch panels
   - `refreshViews: () => Promise<void>` -- re-fetch views
+  - `reconciliationState` -- app-lifetime applied-mutation/read-refresh state
+  - `reconcileAppliedMutation(message)` / `retryPluginReconciliation()` -- refresh all plugin resources without repeating an already-applied mutation
   - `executeCommand: (id: string) => Promise<void>` -- execute a command by ID (also refreshes status bar and panels)
 - **Polling:** Status bar items and panels are polled every 30 seconds via `setInterval` to pick up dynamic updates from running plugins.
 - **Key Dependencies:** `api` (listPlugins, listPluginCommands, getStatusBarItems, getPluginPanels, getPluginViews, executePluginCommand)
 - **Used By:** `Sidebar.tsx` (panels, views), `App.tsx` (commands, status bar), `PluginsTab.tsx`, `PluginStoreView.tsx`
-- **Notes:** Plugin and plugin-view hydration still run eagerly on mount so plugin-provided start views and sidebar entries are available immediately. Plugin commands, status bar items, and panels are deferred through a shared idle-or-timeout startup scheduler to reduce startup contention while preserving the same eventual data flow. Every resource keeps last-known data on refresh failure and records a privacy-safe diagnostic; initial failure remains distinguishable from a successful empty response. Refresh promises reject so command/mutation callers can surface post-mutation refresh failure. Per-resource request sequences and the mounted guard fence stale StrictMode responses. The `executeCommand` function automatically refreshes status bar and panels after execution completes.
+- **Notes:** Plugin and plugin-view hydration still run eagerly on mount so plugin-provided start views and sidebar entries are available immediately. Plugin commands, status bar items, and panels are deferred through a shared idle-or-timeout startup scheduler to reduce startup contention while preserving the same eventual data flow. Every resource keeps last-known data on refresh failure and records a privacy-safe diagnostic; initial failure remains distinguishable from a successful empty response. Refresh promises reject so command/mutation callers can surface post-mutation refresh failure. Approve/revoke/install/uninstall and enable-state callers report mutation success separately, then enter app-lifetime reconciliation. A failed reconciliation retains every last-known list, disables stale mutation controls, and exposes read-only **Retry refresh**; it never repeats or reverses the mutation. Per-resource request sequences and the mounted guard fence stale StrictMode responses. The `executeCommand` function automatically refreshes status bar and panels after execution completes.
 
 ---
 
@@ -234,7 +242,7 @@ This nesting order still matters because inner providers can depend on outer one
   - `reduce_animations` -> toggles `reduce-motion` class on `<html>`
 - **Key Dependencies:** `api` (getAppSetting, setAppSetting)
 - **Used By:** `GeneralTab.tsx`, `AppearanceTab.tsx`, `DatePicker.tsx`, `useSoundEffect.ts`, `Today.tsx`, `Project.tsx`, and any component that reads user preferences
-- **Notes:** The provider loads settings via one batch fetch on mount, but no longer hides the whole app while waiting. Visual defaults come from `DEFAULT_SETTINGS` plus early theme/bootstrap work in `main.tsx`, then persisted settings replace them as soon as the fetch resolves. UI readiness and persisted authority are deliberately separate: a failed load renders defaults, records a diagnostic, exposes an accessible **Retry settings** alert, and leaves `authoritativeSettings` null so reminder claims remain paused. A successful refresh supplies authority and activates the worker. Every refresh waits for already-requested local writes; if another write starts during the read, that response is discarded and fetched again. Hydration sequences are fenced so an older response cannot overwrite or authorize work behind a newer refresh. Local writes are serialized in invocation order and return discriminated outcomes. Optimistic values receive visible per-key saving/failure state and exact-value retry; a rejected value never enters `authoritativeSettings`, so reminder delivery cannot use it. A delayed older response also cannot clear the pending/error state for a newer same-key value. Packaged direct persistence still rejects a post-commit flush failure and `ApplicationLifecycleProvider` shows the retained safe retry action. All setting values are stored as strings in the backend. Typed enums, booleans, notification offsets, accent color, and sound volume are validated while loading; malformed persisted values retain defaults instead of silently enabling a channel or exposing an invalid option. The `darkenColor` helper converts hex to HSL, reduces lightness, and converts back. The context default is render-safe but non-authoritative.
+- **Notes:** The provider loads settings via one batch fetch on mount, but no longer hides the whole app while waiting. Visual defaults come from `DEFAULT_SETTINGS` plus early theme/bootstrap work in `main.tsx`, then persisted settings replace them as soon as the fetch resolves. UI readiness and persisted authority are deliberately separate: a failed load renders defaults, records a diagnostic, exposes an accessible **Retry settings** alert, and leaves `authoritativeSettings` null so reminder claims remain paused. A successful refresh supplies authority and activates the worker. Every refresh waits for already-requested local writes; if another write starts during the read, that response is discarded and fetched again. Hydration sequences are fenced so an older response cannot overwrite or authorize work behind a newer refresh. Local writes are serialized in invocation order and return discriminated outcomes. Optimistic values receive visible per-key saving/failure state and exact-value retry; a rejected value never enters `authoritativeSettings`, so reminder delivery cannot use it. Hydration and write notices render through the shared recovery host, so their actions remain inside the topmost modal focus scope. A delayed older response also cannot clear the pending/error state for a newer same-key value. Packaged direct persistence still rejects a post-commit flush failure and `ApplicationLifecycleProvider` shows the retained safe retry action. All setting values are stored as strings in the backend. Typed enums, booleans, notification offsets, accent color, and sound volume are validated while loading; malformed persisted values retain defaults instead of silently enabling a channel or exposing an invalid option. The `darkenColor` helper converts hex to HSL, reduces lightness, and converts back. The context default is render-safe but non-authoritative.
 
 ---
 
@@ -261,7 +269,7 @@ This nesting order still matters because inner providers can depend on outer one
   - `tasks: Task[]` -- all tasks
 - **Key Dependencies:** Types from `core/types.js`, `hooks/useRouting.js`, `api/index.js`, `SettingsContext.js`
 - **Used By:** Any deeply nested component that needs read-only access to app state without prop drilling
-- **Notes:** This is a pure pass-through context -- it does not manage any state itself. The `AppStateProvider` receives its `value` prop from `App.tsx`, which computes it from the various other contexts and local state. Advanced views like calendar, stats, and matrix now enter through `plugin-view` routing plus `pluginViews`, rather than dedicated core route state. Throws if used outside the provider.
+- **Notes:** This is a pure pass-through context -- it does not manage any state itself. The `AppStateProvider` receives its `value` prop from `App.tsx`, which computes it from the various other contexts and local state. `useAppState` also keeps onboarding-marker and saved-filter reads explicit: a failed onboarding read does not silently skip setup, and a failed saved-filter read does not authorize a genuine empty sidebar. App-level recovery notices expose read-only retry and retain last-known filters. Advanced views like calendar, stats, and matrix now enter through `plugin-view` routing plus `pluginViews`, rather than dedicated core route state. Throws if used outside the provider.
 
 ---
 

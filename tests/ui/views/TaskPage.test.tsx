@@ -65,6 +65,12 @@ vi.mock("../../../src/ui/components/ConfirmDialog.js", () => ({
 import { TaskPage } from "../../../src/ui/views/TaskPage.js";
 import type { Task } from "../../../src/core/types.js";
 
+function dispatchBeforeUnload(): Event {
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  return event;
+}
+
 function deferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
   let reject!: (reason?: unknown) => void;
@@ -316,9 +322,11 @@ describe("TaskPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save sub-task" }));
     fireEvent.popState(window);
     expect(screen.getByRole("alert")).toHaveTextContent("Save in progress");
+    expect(dispatchBeforeUnload()).toHaveProperty("defaultPrevented", true);
 
     save.resolve(appliedTask());
     await waitFor(() => expect(screen.queryByText(/Save in progress/)).not.toBeInTheDocument());
+    expect(dispatchBeforeUnload()).toHaveProperty("defaultPrevented", false);
   });
 
   it("retains a rejected description and offers explicit retry and cancel without trapping navigation", async () => {

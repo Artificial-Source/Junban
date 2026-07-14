@@ -27,6 +27,15 @@
 
 ---
 
+## useBeforeUnloadGuard.ts
+
+- **Path:** `src/ui/hooks/useBeforeUnloadGuard.ts`
+- **Purpose:** Installs the browser-native leave prompt while an owning task workflow has an unresolved mutation.
+- **Key Exports:** `useBeforeUnloadGuard`
+- **Notes:** The hook calls `preventDefault()` and sets the legacy `returnValue` signal on `beforeunload`; browsers own the prompt wording. It removes the listener as soon as the pending flag settles and is used by both Task Page and Task Details, not as a replacement for their in-app routing/dismissal guards.
+
+---
+
 ## useTaskHandlers.ts
 
 - **Path:** `src/ui/hooks/useTaskHandlers.ts` (125 lines)
@@ -166,7 +175,7 @@
 - **Paths:** `src/ui/hooks/useGlobalShortcut.ts`, `src/ui/hooks/useQuickCaptureWindow.ts`, `src/ui/hooks/useQuickCaptureReceiver.ts`
 - **Purpose:** Desktop-only helpers for registering system-wide shortcuts, showing the quick-capture window, and receiving its versioned task requests in the main webview.
 - **Key Exports:** `useGlobalShortcut`, `useQuickCaptureWindow`, `useQuickCaptureReceiver`
-- **Notes:** These hooks no-op outside Tauri. `useQuickCaptureWindow` creates the `quick-capture` webview lazily on first use, with enough height for accessible recovery feedback, then centers, shows, and focuses it on later shortcut triggers. `useQuickCaptureReceiver` strictly validates bounded request payloads, converts wire dates only after validation, calls the typed create handler with the request ID as `idempotencyKey`, awaits its durable/pending/failed outcome, and emits only a correlated targeted acknowledgement back to `quick-capture`. An explicit pending-save check traverses this same receiver with the exact original ID and payload, so the application mutation layer can retry persistence/replay a retained durable value without another domain create; duplicate in-flight checks join. Changed-payload reuse conflicts, and terminal unknown/unverifiable outcomes are never promoted to retryable unless their typed mutation outcome explicitly guarantees replay safety. A malformed request never reaches domain mutation; safe rejection text and acknowledgements never contain task content or internal errors. Async listener registration is fenced so a registration resolving after cleanup immediately unlistens, including StrictMode setup/cleanup cycles.
+- **Notes:** These hooks no-op outside Tauri. `useQuickCaptureWindow` creates the `quick-capture` webview lazily on first use, with enough height for accessible recovery feedback, then centers, shows, and focuses it on later shortcut triggers. Native close hides rather than destroys that webview, preserving unresolved renderer state. `useQuickCaptureReceiver` strictly validates bounded request payloads, converts wire dates only after validation, calls the typed create handler with the request ID as `idempotencyKey`, awaits its durable/pending/failed outcome, and emits only a correlated targeted acknowledgement back to `quick-capture`. An explicit pending-save check traverses this same receiver with the exact original ID and payload, so the application mutation layer can retry persistence/replay a retained durable value without another domain create; duplicate in-flight checks join. Changed-payload reuse conflicts, and terminal unknown/unverifiable outcomes are never promoted to retryable unless their typed mutation outcome explicitly guarantees replay safety. A malformed request never reaches domain mutation; safe rejection text and acknowledgements never contain task content or internal errors. Async listener registration is fenced so a registration resolving after cleanup immediately unlistens, including StrictMode setup/cleanup cycles.
 
 ---
 

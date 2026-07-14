@@ -27,6 +27,28 @@ describe("Tauri hardening configuration", () => {
     expect(allowedPaths.join("\n")).not.toMatch(/\$DOCUMENT|\$DOWNLOAD/);
   });
 
+  it("isolates quick capture to event and self-hide capabilities", () => {
+    const mainCapability = readJson<{ windows: string[]; permissions: Array<string | object> }>(
+      "src-tauri/capabilities/default.json",
+    );
+    const captureCapability = readJson<{
+      windows: string[];
+      permissions: Array<string | object>;
+    }>("src-tauri/capabilities/quick-capture.json");
+    const rustEntry = fs.readFileSync(path.join(process.cwd(), "src-tauri/src/lib.rs"), "utf-8");
+    const rendererEntry = fs.readFileSync(path.join(process.cwd(), "src/ui/main.tsx"), "utf-8");
+
+    expect(mainCapability.windows).toEqual(["main"]);
+    expect(captureCapability.windows).toEqual(["quick-capture"]);
+    expect(captureCapability.permissions).toEqual(["core:window:allow-hide", "core:event:default"]);
+    expect(rustEntry).toContain('const QUICK_CAPTURE_WINDOW_LABEL: &str = "quick-capture"');
+    expect(rustEntry).toContain("hides_instead_of_closing(&label)");
+    expect(rustEntry).toContain("api.prevent_close()");
+    expect(rendererEntry).toContain(
+      "if (isMainApplicationRenderer()) installNativeLifecycleEarly()",
+    );
+  });
+
   it("grants fixed native database durability commands only to the main window", () => {
     const nativeCapability = readJson<{
       windows: string[];

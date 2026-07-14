@@ -493,6 +493,7 @@ export function AppLayout({
               onAddComment={handleAddComment}
               onUpdateComment={handleUpdateComment}
               onDeleteComment={handleDeleteComment}
+              registerNavigationBlocker={registerNavigationBlocker}
             />
           </Suspense>
         </ErrorBoundary>

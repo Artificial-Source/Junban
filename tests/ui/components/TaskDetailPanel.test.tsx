@@ -31,7 +31,7 @@ vi.mock("../../../src/ui/components/chat/MarkdownMessage.js", () => ({
 
 vi.mock("../../../src/ui/context/SettingsContext.js", () => ({
   useGeneralSettings: () => ({
-    settings: { confirm_delete: "false" },
+    settings: { confirm_delete: "false", start_view: "inbox" },
     loaded: true,
     updateSetting: vi.fn(),
   }),
@@ -61,6 +61,7 @@ vi.mock("../../../src/ui/components/ConfirmDialog.js", () => ({
 }));
 
 import { TaskDetailPanel } from "../../../src/ui/components/TaskDetailPanel.js";
+import { useRouting } from "../../../src/ui/hooks/useRouting.js";
 import * as taskApi from "../../../src/ui/api/tasks.js";
 import type { Task } from "../../../src/core/types.js";
 
@@ -72,6 +73,12 @@ function deferred<T>() {
     reject = rejectPromise;
   });
   return { promise, resolve, reject };
+}
+
+function dispatchBeforeUnload(): Event {
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  return event;
 }
 
 function makeTask(overrides: Partial<Task> = {}): Task {
@@ -420,6 +427,7 @@ describe("TaskDetailPanel", () => {
     const title = screen.getByLabelText("Task title");
     fireEvent.change(title, { target: { value: "Pending title" } });
     fireEvent.blur(title);
+    expect(dispatchBeforeUnload()).toHaveProperty("defaultPrevented", true);
     fireEvent.click(screen.getByLabelText("Close task details"));
     fireEvent.click(screen.getByRole("dialog", { name: "Task details" }));
     fireEvent.keyDown(document, { key: "Escape" });
@@ -448,6 +456,59 @@ describe("TaskDetailPanel", () => {
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByText("Late title failure")).toBeInTheDocument();
     await waitFor(() => expect(title).toHaveFocus());
+    expect(dispatchBeforeUnload()).toHaveProperty("defaultPrevented", false);
+  });
+
+  it("blocks a real browser back popstate until the modal's deferred failure is visible", async () => {
+    window.history.replaceState(null, "", "#/inbox");
+    const save = deferred<ReturnType<typeof appliedTask>>();
+    const onUpdate = vi.fn().mockReturnValue(save.promise);
+
+    function RoutedDetail() {
+      const routing = useRouting();
+      return (
+        <>
+          <output data-testid="current-route">{routing.currentView}</output>
+          <button type="button" onClick={() => routing.handleNavigate("today")}>
+            Open today
+          </button>
+          <TaskDetailPanel
+            {...defaultProps}
+            onUpdate={onUpdate}
+            registerNavigationBlocker={routing.registerNavigationBlocker}
+          />
+        </>
+      );
+    }
+
+    render(<RoutedDetail />);
+    fireEvent.click(screen.getByRole("button", { name: "Open today" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/today"));
+
+    const title = screen.getByLabelText("Task title");
+    fireEvent.change(title, { target: { value: "Pending popstate title" } });
+    fireEvent.blur(title);
+    window.history.back();
+
+    await waitFor(() => expect(screen.getByText(/Save in progress/)).toBeInTheDocument());
+    await waitFor(() => expect(window.location.hash).toBe("#/today"));
+    expect(screen.getByTestId("current-route")).toHaveTextContent("today");
+    expect(screen.getByRole("dialog", { name: "Task details" })).toBeInTheDocument();
+    expect(title).toHaveValue("Pending popstate title");
+
+    await act(async () =>
+      save.resolve({
+        state: "failed",
+        operation: "tasks.update",
+        committed: false,
+        message: "Deferred popstate failure",
+        retryable: true,
+      } as never),
+    );
+
+    expect(screen.getByRole("dialog", { name: "Task details" })).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Deferred popstate failure");
+    expect(title).toHaveValue("Pending popstate title");
   });
 
   it("shows task-scoped relation load failure and retries without a false empty state", async () => {

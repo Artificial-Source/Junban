@@ -3,6 +3,7 @@ import { ArrowLeft, Inbox, Pencil } from "lucide-react";
 import type { Task, UpdateTaskInput } from "../../core/types.js";
 import type { DataLoadState } from "../context/AppStateContext.js";
 import type { RegisterNavigationBlocker } from "../hooks/useRouting.js";
+import { useBeforeUnloadGuard } from "../hooks/useBeforeUnloadGuard.js";
 import * as taskApi from "../api/tasks.js";
 import { TaskMetadataSidebar } from "../components/TaskMetadataSidebar.js";
 import { SubtaskSection } from "../components/SubtaskSection.js";
@@ -389,6 +390,7 @@ export function TaskPage({
   };
 
   const mutationPending = ownedMutationPending || relationMutationPending;
+  useBeforeUnloadGuard(mutationPending);
 
   // Breadcrumb label
   const projectName = task.projectId

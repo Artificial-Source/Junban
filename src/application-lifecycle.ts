@@ -123,9 +123,22 @@ async function createDefaultNativeBridge(): Promise<
           });
         },
       );
-      // Re-emit a native request that arrived during renderer bootstrap.
-      await invoke("renderer_ready_for_shutdown");
-      return unlisten;
+      try {
+        // Re-emit a native request that arrived during renderer bootstrap.
+        await invoke("renderer_ready_for_shutdown");
+        return unlisten;
+      } catch (error) {
+        // A failed readiness command must not strand a listener owned by a
+        // start attempt that callers correctly observe as rejected.
+        try {
+          unlisten();
+        } catch (unlistenError) {
+          logger.error("Failed to clean up native shutdown listener after readiness failure", {
+            error: String(unlistenError),
+          });
+        }
+        throw error;
+      }
     },
     completeNativeShutdown: (action) => invoke("complete_shutdown", { action }),
     cancelNativeShutdown: () => invoke("cancel_shutdown"),
@@ -274,7 +287,7 @@ export function createApplicationLifecycle(
     if (started) return started;
     if (stopped) return Promise.reject(new Error("Cannot start a disposed application runtime"));
 
-    started = (async () => {
+    const attempt = (async () => {
       if (typeof window !== "undefined" && typeof document !== "undefined") {
         const bestEffortFlush = (): void => {
           void flush().catch((error: unknown) => {
@@ -309,7 +322,17 @@ export function createApplicationLifecycle(
         });
       }
     })();
-    return started;
+    started = attempt;
+    void attempt.catch(() => {
+      if (started !== attempt) return;
+      unlistenBrowser?.();
+      unlistenBrowser = undefined;
+      unlistenNative?.();
+      unlistenNative = undefined;
+      nativeBridge = null;
+      started = null;
+    });
+    return attempt;
   };
 
   let unlistenBrowser: Unlisten | undefined;

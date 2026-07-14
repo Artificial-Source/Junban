@@ -294,6 +294,13 @@ export function getSection(idx: MarkdownIndexes, id: string): SectionRow | undef
   return idx.sectionIndex.get(id);
 }
 
+export function getSectionsByIds(idx: MarkdownIndexes, ids: string[]): SectionRow[] {
+  return [...new Set(ids)].flatMap((id) => {
+    const section = idx.sectionIndex.get(id);
+    return section ? [{ ...section }] : [];
+  });
+}
+
 export function insertSection(idx: MarkdownIndexes, section: SectionRow): MutationResult {
   if (idx.sectionIndex.has(section.id)) {
     throw new StorageError(`Section "${section.id}" already exists`);
@@ -358,6 +365,13 @@ export function getTaskComment(idx: MarkdownIndexes, id: string): TaskCommentRow
   return comment ? { ...comment } : undefined;
 }
 
+export function getTaskCommentsByIds(idx: MarkdownIndexes, ids: string[]): TaskCommentRow[] {
+  return [...new Set(ids)].flatMap((id) => {
+    const comment = idx.taskCommentIdentityIndex.get(id);
+    return comment ? [{ ...comment }] : [];
+  });
+}
+
 export function insertTaskComment(idx: MarkdownIndexes, comment: TaskCommentRow): MutationResult {
   if (!idx.taskIndex.has(comment.taskId)) {
     throw new StorageError(`task not found for comment metadata: ${comment.taskId}`);
@@ -374,6 +388,15 @@ export function insertTaskComment(idx: MarkdownIndexes, comment: TaskCommentRow)
   idx.taskCommentIdentityIndex.set(comment.id, comment);
   persistTaskMetaForMutation(idx, comment.taskId);
   return OK;
+}
+
+export function insertManyTaskComments(
+  idx: MarkdownIndexes,
+  comments: TaskCommentRow[],
+): MutationResult {
+  let changes = 0;
+  for (const comment of comments) changes += insertTaskComment(idx, comment).changes;
+  return { changes };
 }
 
 export function updateTaskComment(
@@ -452,6 +475,13 @@ export function getTaskActivity(idx: MarkdownIndexes, id: string): TaskActivityR
   return activity ? { ...activity } : undefined;
 }
 
+export function getTaskActivityByIds(idx: MarkdownIndexes, ids: string[]): TaskActivityRow[] {
+  return [...new Set(ids)].flatMap((id) => {
+    const activity = idx.taskActivityIdentityIndex.get(id);
+    return activity ? [{ ...activity }] : [];
+  });
+}
+
 export function insertTaskActivity(
   idx: MarkdownIndexes,
   activity: TaskActivityRow,
@@ -471,6 +501,15 @@ export function insertTaskActivity(
   idx.taskActivityIdentityIndex.set(activity.id, activity);
   persistTaskMetaForMutation(idx, activity.taskId);
   return OK;
+}
+
+export function insertManyTaskActivity(
+  idx: MarkdownIndexes,
+  activity: TaskActivityRow[],
+): MutationResult {
+  let changes = 0;
+  for (const row of activity) changes += insertTaskActivity(idx, row).changes;
+  return { changes };
 }
 
 export function deleteTaskActivity(idx: MarkdownIndexes, id: string): MutationResult {
@@ -558,6 +597,15 @@ export function insertTaskRelation(
   idx.taskRelationList.push({ ...relation });
   persistTaskRelationsForMutation(idx);
   return OK;
+}
+
+export function insertManyTaskRelations(
+  idx: MarkdownIndexes,
+  relations: TaskRelationRow[],
+): MutationResult {
+  let changes = 0;
+  for (const relation of relations) changes += insertTaskRelation(idx, relation).changes;
+  return { changes };
 }
 
 export function deleteTaskRelation(

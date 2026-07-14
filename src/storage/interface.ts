@@ -302,9 +302,12 @@ export interface IStorage {
   getTaskByCreationIdentity(identity: string): TaskRow[];
   insertTask(task: TaskRow): MutationResult;
   insertTaskWithId(task: TaskRow): MutationResult;
+  insertManyTasksWithIds(tasks: TaskRow[]): MutationResult;
   updateTask(id: string, data: Partial<TaskRow>): MutationResult;
   deleteTask(id: string): MutationResult;
   deleteManyTasks(ids: string[]): MutationResult;
+  /** Delete an exact child-before-parent row set without recapturing its hierarchy. */
+  deleteTaskRows(ids: string[]): MutationResult;
   updateManyTasks(ids: string[], data: Partial<TaskRow>): MutationResult;
   listTasksDueForReminder(beforeTime: string): TaskRow[];
 
@@ -338,7 +341,9 @@ export interface IStorage {
   releaseReminderDeliveryLease(ownerId: string): MutationResult;
   reconcileReminderOccurrences(now: string): ReminderReconcileResult;
   getReminderOccurrence(id: string): ReminderOccurrenceRow | undefined;
+  getReminderOccurrencesByIds(ids: string[]): ReminderOccurrenceRow[];
   insertReminderOccurrence(row: ReminderOccurrenceRow): void;
+  upsertReminderOccurrences(rows: ReminderOccurrenceRow[]): MutationResult;
   deleteReminderOccurrence(id: string): MutationResult;
   claimDueReminderOccurrences(
     ownerId: string,
@@ -368,6 +373,7 @@ export interface IStorage {
   getTaskTagsByTaskIds(taskIds: string[]): TaskTagJoin[];
   listAllTaskTags(): TaskTagJoin[];
   insertTaskTag(taskId: string, tagId: string): MutationResult;
+  insertManyTaskTags(taskTags: Array<{ taskId: string; tagId: string }>): MutationResult;
   deleteTaskTags(taskId: string): MutationResult;
   deleteManyTaskTags(taskIds: string[]): MutationResult;
 
@@ -419,6 +425,7 @@ export interface IStorage {
   // ── Sections ──
   listSections(projectId: string): SectionRow[];
   getSection(id: string): SectionRow | undefined;
+  getSectionsByIds(ids: string[]): SectionRow[];
   insertSection(section: SectionRow): MutationResult;
   updateSection(id: string, data: Partial<SectionRow>): MutationResult;
   deleteSection(id: string): MutationResult;
@@ -427,7 +434,9 @@ export interface IStorage {
   listTaskComments(taskId: string): TaskCommentRow[];
   listTaskCommentsByTaskIds(taskIds: string[]): TaskCommentRow[];
   getTaskComment(id: string): TaskCommentRow | undefined;
+  getTaskCommentsByIds(ids: string[]): TaskCommentRow[];
   insertTaskComment(comment: TaskCommentRow): MutationResult;
+  insertManyTaskComments(comments: TaskCommentRow[]): MutationResult;
   updateTaskComment(id: string, data: Partial<TaskCommentRow>): MutationResult;
   deleteTaskComment(id: string): MutationResult;
 
@@ -435,7 +444,9 @@ export interface IStorage {
   listTaskActivity(taskId: string): TaskActivityRow[];
   listTaskActivityByTaskIds(taskIds: string[]): TaskActivityRow[];
   getTaskActivity(id: string): TaskActivityRow | undefined;
+  getTaskActivityByIds(ids: string[]): TaskActivityRow[];
   insertTaskActivity(activity: TaskActivityRow): MutationResult;
+  insertManyTaskActivity(activity: TaskActivityRow[]): MutationResult;
   deleteTaskActivity(id: string): MutationResult;
 
   // ── Task Relations ──
@@ -443,6 +454,7 @@ export interface IStorage {
   getTaskRelations(taskId: string): TaskRelationRow[];
   getTaskRelationsByTaskIds(taskIds: string[]): TaskRelationRow[];
   insertTaskRelation(relation: TaskRelationRow): MutationResult;
+  insertManyTaskRelations(relations: TaskRelationRow[]): MutationResult;
   deleteTaskRelation(taskId: string, relatedTaskId: string): MutationResult;
   deleteAllTaskRelations(taskId: string): MutationResult;
 

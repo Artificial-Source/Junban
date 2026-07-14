@@ -11,6 +11,7 @@ import {
   isNull,
   min,
   count,
+  sql,
   type SQL,
 } from "drizzle-orm";
 import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core";
@@ -30,6 +31,16 @@ function uniqueIdBatches(ids: readonly string[]): string[][] {
   const batches: string[][] = [];
   for (let offset = 0; offset < unique.length; offset += SQLITE_SAFE_ID_BATCH_SIZE) {
     batches.push(unique.slice(offset, offset + SQLITE_SAFE_ID_BATCH_SIZE));
+  }
+  return batches;
+}
+
+/** Keep multi-row writes below SQLite's legacy 999-host-parameter boundary. */
+function valueBatches<T>(rows: readonly T[], columnCount: number): T[][] {
+  const batchSize = Math.min(SQLITE_SAFE_ID_BATCH_SIZE, Math.floor(999 / columnCount));
+  const batches: T[][] = [];
+  for (let offset = 0; offset < rows.length; offset += batchSize) {
+    batches.push(rows.slice(offset, offset + batchSize));
   }
   return batches;
 }
@@ -146,6 +157,14 @@ export function createQueries(
 
     insertTaskWithId: (task: typeof schema.tasks.$inferInsert) =>
       runMutation(() => db.insert(schema.tasks).values(task).run()),
+
+    insertManyTasksWithIds: (tasks: (typeof schema.tasks.$inferInsert)[]) => {
+      let changes = 0;
+      for (const batch of valueBatches(tasks, 25)) {
+        changes += runMutation(() => db.insert(schema.tasks).values(batch).run()).changes;
+      }
+      return { changes };
+    },
 
     listTasksDueForReminder: (beforeTime: string) =>
       db
@@ -274,6 +293,14 @@ export function createQueries(
 
     insertTaskTag: (taskId: string, tagId: string) =>
       runMutation(() => db.insert(schema.taskTags).values({ taskId, tagId }).run()),
+
+    insertManyTaskTags: (taskTags: (typeof schema.taskTags.$inferInsert)[]) => {
+      let changes = 0;
+      for (const batch of valueBatches(taskTags, 2)) {
+        changes += runMutation(() => db.insert(schema.taskTags).values(batch).run()).changes;
+      }
+      return { changes };
+    },
 
     deleteTaskTags: (taskId: string) =>
       runMutation(() => db.delete(schema.taskTags).where(eq(schema.taskTags.taskId, taskId)).run()),
@@ -458,6 +485,11 @@ export function createQueries(
     getSection: (id: string) =>
       db.select().from(schema.sections).where(eq(schema.sections.id, id)).get(),
 
+    getSectionsByIds: (ids: string[]) =>
+      uniqueIdBatches(ids).flatMap((batch) =>
+        db.select().from(schema.sections).where(inArray(schema.sections.id, batch)).all(),
+      ),
+
     insertSection: (section: typeof schema.sections.$inferInsert) =>
       runMutation(() => db.insert(schema.sections).values(section).run()),
 
@@ -495,8 +527,23 @@ export function createQueries(
     getTaskComment: (id: string) =>
       db.select().from(schema.taskComments).where(eq(schema.taskComments.id, id)).get(),
 
+    getTaskCommentsByIds: (ids: string[]) =>
+      uniqueIdBatches(ids)
+        .flatMap((batch) =>
+          db.select().from(schema.taskComments).where(inArray(schema.taskComments.id, batch)).all(),
+        )
+        .sort((left, right) => left.id.localeCompare(right.id)),
+
     insertTaskComment: (comment: typeof schema.taskComments.$inferInsert) =>
       runMutation(() => db.insert(schema.taskComments).values(comment).run()),
+
+    insertManyTaskComments: (comments: (typeof schema.taskComments.$inferInsert)[]) => {
+      let changes = 0;
+      for (const batch of valueBatches(comments, 5)) {
+        changes += runMutation(() => db.insert(schema.taskComments).values(batch).run()).changes;
+      }
+      return { changes };
+    },
 
     updateTaskComment: (id: string, data: Partial<typeof schema.taskComments.$inferInsert>) =>
       runMutation(() =>
@@ -532,8 +579,23 @@ export function createQueries(
     getTaskActivity: (id: string) =>
       db.select().from(schema.taskActivity).where(eq(schema.taskActivity.id, id)).get(),
 
+    getTaskActivityByIds: (ids: string[]) =>
+      uniqueIdBatches(ids)
+        .flatMap((batch) =>
+          db.select().from(schema.taskActivity).where(inArray(schema.taskActivity.id, batch)).all(),
+        )
+        .sort((left, right) => left.id.localeCompare(right.id)),
+
     insertTaskActivity: (activity: typeof schema.taskActivity.$inferInsert) =>
       runMutation(() => db.insert(schema.taskActivity).values(activity).run()),
+
+    insertManyTaskActivity: (activity: (typeof schema.taskActivity.$inferInsert)[]) => {
+      let changes = 0;
+      for (const batch of valueBatches(activity, 7)) {
+        changes += runMutation(() => db.insert(schema.taskActivity).values(batch).run()).changes;
+      }
+      return { changes };
+    },
 
     deleteTaskActivity: (id: string) =>
       runMutation(() => db.delete(schema.taskActivity).where(eq(schema.taskActivity.id, id)).run()),
@@ -611,6 +673,14 @@ export function createQueries(
     insertTaskRelation: (relation: typeof schema.taskRelations.$inferInsert) =>
       runMutation(() => db.insert(schema.taskRelations).values(relation).run()),
 
+    insertManyTaskRelations: (relations: (typeof schema.taskRelations.$inferInsert)[]) => {
+      let changes = 0;
+      for (const batch of valueBatches(relations, 3)) {
+        changes += runMutation(() => db.insert(schema.taskRelations).values(batch).run()).changes;
+      }
+      return { changes };
+    },
+
     deleteTaskRelation: (taskId: string, relatedTaskId: string) =>
       runMutation(() =>
         db
@@ -636,6 +706,48 @@ export function createQueries(
           )
           .run(),
       ),
+
+    // ── Reminder Occurrence Batch Persistence ──────
+    getReminderOccurrencesByIds: (ids: string[]) =>
+      uniqueIdBatches(ids)
+        .flatMap((batch) =>
+          db
+            .select()
+            .from(schema.reminderOccurrences)
+            .where(inArray(schema.reminderOccurrences.id, batch))
+            .all(),
+        )
+        .sort((left, right) => left.id.localeCompare(right.id)),
+
+    upsertReminderOccurrences: (rows: (typeof schema.reminderOccurrences.$inferInsert)[]) => {
+      let changes = 0;
+      for (const batch of valueBatches(rows, 13)) {
+        changes += runMutation(() =>
+          db
+            .insert(schema.reminderOccurrences)
+            .values(batch)
+            .onConflictDoUpdate({
+              target: schema.reminderOccurrences.id,
+              set: {
+                taskId: sql`excluded.task_id`,
+                scheduledAt: sql`excluded.scheduled_at`,
+                status: sql`excluded.status`,
+                claimOwner: sql`excluded.claim_owner`,
+                claimExpiresAt: sql`excluded.claim_expires_at`,
+                attempts: sql`excluded.attempts`,
+                nextAttemptAt: sql`excluded.next_attempt_at`,
+                deliveredAt: sql`excluded.delivered_at`,
+                deliveredChannel: sql`excluded.delivered_channel`,
+                lastError: sql`excluded.last_error`,
+                createdAt: sql`excluded.created_at`,
+                updatedAt: sql`excluded.updated_at`,
+              },
+            })
+            .run(),
+        ).changes;
+      }
+      return { changes };
+    },
 
     // ── AI Memories ────────────────────────────────
     listAiMemories: () => db.select().from(schema.aiMemories).all(),

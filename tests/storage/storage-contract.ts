@@ -176,6 +176,89 @@ export function defineStorageContract(
       expect(storage.getTask("task-1")).toEqual([]);
     });
 
+    it("batches exact task ownership reads, writes, and child-first deletion", () => {
+      storage.insertProject(project());
+      storage.insertSection(section());
+      storage.insertTag(tag());
+      const parent = task({ id: "batch-parent", title: "Batch parent" });
+      const child = task({
+        id: "batch-child",
+        title: "Batch child",
+        parentId: parent.id,
+        projectId: "project-1",
+        sectionId: "section-1",
+      });
+      expect(storage.insertManyTasksWithIds([parent, child]).changes).toBe(2);
+      expect(
+        storage.insertManyTaskTags([
+          { taskId: parent.id, tagId: "tag-1" },
+          { taskId: child.id, tagId: "tag-1" },
+        ]).changes,
+      ).toBe(2);
+      const comments = [parent, child].map((row) => ({
+        id: `comment-${row.id}`,
+        taskId: row.id,
+        content: row.title,
+        createdAt: NOW,
+        updatedAt: NOW,
+      }));
+      const activity = [parent, child].map((row) => ({
+        id: `activity-${row.id}`,
+        taskId: row.id,
+        action: "created",
+        field: null,
+        oldValue: null,
+        newValue: null,
+        createdAt: NOW,
+      }));
+      expect(storage.insertManyTaskComments(comments).changes).toBe(2);
+      expect(storage.insertManyTaskActivity(activity).changes).toBe(2);
+      expect(
+        storage.insertManyTaskRelations([
+          { taskId: parent.id, relatedTaskId: child.id, type: "blocks" },
+        ]).changes,
+      ).toBe(1);
+      const reminder = {
+        id: reminderOccurrenceId(child.id, NOW),
+        taskId: child.id,
+        scheduledAt: NOW,
+        status: "pending" as const,
+        claimOwner: null,
+        claimExpiresAt: null,
+        attempts: 0,
+        nextAttemptAt: NOW,
+        deliveredAt: null,
+        deliveredChannel: null,
+        lastError: null,
+        createdAt: NOW,
+        updatedAt: NOW,
+      };
+      expect(storage.upsertReminderOccurrences([reminder]).changes).toBe(1);
+
+      expect(storage.getSectionsByIds(["section-1", "missing", "section-1"])).toEqual([section()]);
+      expect(storage.getTaskCommentsByIds([comments[1].id, "missing"])).toEqual([comments[1]]);
+      expect(storage.getTaskActivityByIds([activity[0].id, "missing"])).toEqual([activity[0]]);
+      expect(storage.getReminderOccurrencesByIds([reminder.id, "missing"])).toEqual([reminder]);
+      expect(
+        storage
+          .listTaskCommentsByTaskIds([parent.id, child.id])
+          .sort((left, right) => left.id.localeCompare(right.id)),
+      ).toEqual([...comments].sort((left, right) => left.id.localeCompare(right.id)));
+      expect(
+        storage
+          .listTaskActivityByTaskIds([parent.id, child.id])
+          .sort((left, right) => left.id.localeCompare(right.id)),
+      ).toEqual([...activity].sort((left, right) => left.id.localeCompare(right.id)));
+      expect(storage.getTaskRelationsByTaskIds([parent.id, child.id])).toEqual([
+        { taskId: parent.id, relatedTaskId: child.id, type: "blocks" },
+      ]);
+
+      expect(storage.deleteTaskRows([child.id, parent.id]).changes).toBeGreaterThan(0);
+      expect(storage.getTask(parent.id)).toEqual([]);
+      expect(storage.getTask(child.id)).toEqual([]);
+      expect(storage.getReminderOccurrencesByIds([reminder.id])).toEqual([reminder]);
+    });
+
     it("keeps same-slug projects and same-title/suffix tasks distinct", () => {
       storage.insertProject(project({ id: "project-cafe", name: "Café" }));
       storage.insertProject(project({ id: "project-cafe-plain", name: "Cafe" }));

@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { useTaskContext } from "../../context/TaskContext.js";
 import { api } from "../../api/index.js";
@@ -15,6 +15,7 @@ import { exportJSON, exportCSV, exportMarkdown, type ExportData } from "../../..
 import { parseImport, type ImportPreview } from "../../../core/import.js";
 import { SegmentedControl } from "./components.js";
 import type { Project, Task } from "../../../core/types.js";
+import { generateId } from "../../../utils/ids.js";
 
 type ServerMode = "local" | "remote";
 type StatusMessage = { type: "success" | "error"; text: string } | null;
@@ -400,6 +401,10 @@ function DataSection() {
   );
   const [importError, setImportError] = useState<string | null>(null);
   const { refreshTasks } = useTaskContext();
+  const importMutationRef = useRef<{
+    fingerprint: string;
+    mutation: { idempotencyKey: string };
+  } | null>(null);
 
   // Export filter state
   const [showFilters, setShowFilters] = useState(false);
@@ -488,6 +493,7 @@ function DataSection() {
       }
 
       setImportPreview(preview);
+      importMutationRef.current = null;
       setImportState("previewing");
     } catch {
       setImportError("Failed to read file");
@@ -501,12 +507,28 @@ function DataSection() {
     if (!importPreview) return;
 
     setImportState("importing");
+    const fingerprint = JSON.stringify(importPreview.tasks);
+    if (!importMutationRef.current || importMutationRef.current.fingerprint !== fingerprint) {
+      importMutationRef.current = {
+        fingerprint,
+        mutation: { idempotencyKey: generateId() },
+      };
+    }
     try {
-      const result = await api.importTasks(importPreview.tasks);
+      const result = await api.importTasks(importPreview.tasks, importMutationRef.current.mutation);
+      importMutationRef.current = null;
       setImportResult(result);
       setImportState("done");
-      refreshTasks();
-    } catch {
+      await refreshTasks();
+    } catch (error) {
+      if (
+        typeof error === "object" &&
+        error !== null &&
+        "committed" in error &&
+        (error as { committed?: unknown }).committed === false
+      ) {
+        importMutationRef.current = null;
+      }
       setImportError("Failed to import tasks");
       setImportState("idle");
     }
@@ -517,6 +539,7 @@ function DataSection() {
     setImportPreview(null);
     setImportResult(null);
     setImportError(null);
+    importMutationRef.current = null;
   };
 
   return (

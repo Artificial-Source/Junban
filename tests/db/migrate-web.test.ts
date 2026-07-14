@@ -120,6 +120,9 @@ describe("runWebMigrations", () => {
       expect(columnExists(sqlite, "tasks", "actual_minutes")).toBe(true);
       expect(columnExists(sqlite, "tasks", "dread_level")).toBe(true);
       expect(columnExists(sqlite, "tasks", "recurrence_source_id")).toBe(true);
+      expect(columnExists(sqlite, "tasks", "creation_identity")).toBe(true);
+      expect(columnExists(sqlite, "tasks", "creation_fingerprint")).toBe(true);
+      expect(indexExists(sqlite, "idx_tasks_creation_identity")).toBe(true);
       expect(indexExists(sqlite, "idx_tasks_project_id")).toBe(true);
       expect(indexExists(sqlite, "idx_tasks_recurrence_source_id")).toBe(true);
       expect(indexExists(sqlite, "idx_chat_messages_session_id")).toBe(true);

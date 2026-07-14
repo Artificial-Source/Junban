@@ -18,6 +18,7 @@ const READ_METHODS = [
   "getSection",
   "getTagByName",
   "getTask",
+  "getTaskByCreationIdentity",
   "getTaskByRecurrenceSourceId",
   "getTaskRelations",
   "getTaskTags",

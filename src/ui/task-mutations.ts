@@ -7,6 +7,7 @@ export type TaskMutationOperation =
   | "tasks.delete"
   | "tasks.restore"
   | "tasks.bulkComplete"
+  | "tasks.undoCompletion"
   | "tasks.bulkDelete"
   | "tasks.bulkUpdate"
   | "tasks.indent"

@@ -3,6 +3,7 @@ import type { ApplicationShutdownAction } from "../../application-lifecycle.js";
 import { ConflictError, PostCommitDurabilityError } from "../../core/errors.js";
 import {
   applicationMutationOptionsFromIdempotencyKey,
+  ApplicationOperationError,
   createApplicationOperations,
   normalizeOperationError,
   type ApplicationMutationGateway,
@@ -26,6 +27,8 @@ interface DirectMutationRecord {
   persisted: boolean;
   /** A failed caller still needs one durable replay of its retained value. */
   replayRequired: boolean;
+  /** Whether a successful caller can later present this identity again. */
+  identityRetained: boolean;
 }
 
 export interface DirectDurabilityFailureDetail {
@@ -60,6 +63,7 @@ export function createDirectMutationGateway(
   }
 
   const records = new Map<string, DirectMutationRecord>();
+  const retired = new Map<string, { fingerprint: string }>();
   const inFlight = new Map<
     string,
     { fingerprint: string; execution: Promise<ApplicationMutationOutcome<unknown>> }
@@ -78,12 +82,29 @@ export function createDirectMutationGateway(
     state: "pre-commit-failure",
     identity: request.identity,
     error: new ConflictError("Application mutation identity was reused with a different payload"),
+    retryable: false,
+  });
+
+  const expiredOutcome = <T>(
+    request: ApplicationMutationRequest<T>,
+  ): ApplicationMutationOutcome<T> => ({
+    state: "pre-commit-failure",
+    identity: request.identity,
+    error: new ApplicationOperationError(
+      "IDEMPOTENCY_OUTCOME_EXPIRED",
+      "The retained idempotency outcome is no longer available; use a new key for a new action",
+    ),
+    retryable: false,
   });
 
   const evictOldestAcknowledged = (): boolean => {
     for (const [key, record] of records) {
       if (!record.persisted || record.replayRequired || inFlight.has(key)) continue;
       records.delete(key);
+      if (record.identityRetained) {
+        retired.set(key, { fingerprint: record.fingerprint });
+        while (retired.size > cacheLimit) retired.delete(retired.keys().next().value!);
+      }
       return true;
     }
     return false;
@@ -169,6 +190,11 @@ export function createDirectMutationGateway(
       if (retained && retained.fingerprint !== request.fingerprint) {
         return payloadConflict(request);
       }
+      const retiredRecord = retired.get(key);
+      if (retiredRecord) {
+        if (retiredRecord.fingerprint !== request.fingerprint) return payloadConflict(request);
+        return expiredOutcome(request);
+      }
       const pending = inFlight.get(key);
       if (pending) {
         if (pending.fingerprint !== request.fingerprint) return payloadConflict(request);
@@ -193,16 +219,19 @@ export function createDirectMutationGateway(
           try {
             await flush();
             acknowledgeThrough(flushRevision);
-          } catch (error) {
-            return { state: "pre-commit-failure", identity: request.identity, error };
+          } catch {
+            // Admission still reports the canonical bounded-retention error;
+            // the mutation has not started and no outcome was displaced.
           }
           if (!reserveRecordSlot()) {
             return {
               state: "pre-commit-failure",
               identity: request.identity,
-              error: new Error(
-                "Direct mutation retry cache is busy; retry after active mutations complete",
+              error: new ApplicationOperationError(
+                "IDEMPOTENCY_CAPACITY_EXCEEDED",
+                "The direct idempotency gateway is at capacity; retry this same request shortly",
               ),
+              retryable: true,
             };
           }
         }
@@ -224,6 +253,7 @@ export function createDirectMutationGateway(
           revision: ++currentRevision,
           persisted: false,
           replayRequired: false,
+          identityRetained: request.identityRetained !== false,
         };
         records.set(key, record);
         trim();
@@ -293,10 +323,16 @@ export function executeDirectOperationMutation<T>(
   ) => Promise<T>,
   mutation: ApplicationMutationOptions = {},
 ): Promise<T> {
-  const retainedMutation = {
-    idempotencyKey:
-      applicationMutationOptionsFromIdempotencyKey(mutation.idempotencyKey)?.idempotencyKey ??
-      generateId(),
+  const callerIdentity = applicationMutationOptionsFromIdempotencyKey(
+    mutation.idempotencyKey,
+  )?.idempotencyKey;
+  const retainedMutation: ApplicationMutationOptions = {
+    idempotencyKey: callerIdentity ?? generateId(),
+    // The closure retains generated keys only while handling a pending
+    // persistence acknowledgement. A successful caller cannot replay them.
+    identityRetainedAfterCompletion: callerIdentity
+      ? mutation.identityRetainedAfterCompletion
+      : false,
   };
   return executeDirectMutation(async () => operation(await getOperations(), retainedMutation));
 }

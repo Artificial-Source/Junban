@@ -12,6 +12,8 @@ export const OPERATION_ERROR_HTTP_STATUS = {
   CONFLICT: 409,
   MARKDOWN_VAULT_CAPACITY_EXCEEDED: 409,
   PAYLOAD_TOO_LARGE: 413,
+  IDEMPOTENCY_OUTCOME_EXPIRED: 409,
+  IDEMPOTENCY_CAPACITY_EXCEEDED: 503,
   INTERNAL_ERROR: 500,
 } as const satisfies Record<OperationErrorCode, number>;
 
@@ -21,6 +23,8 @@ export interface OperationErrorEnvelope {
   error: string;
   code: OperationErrorCode;
   details?: unknown;
+  committed?: false;
+  retryable?: boolean;
 }
 
 /** Map a transport-neutral operation failure onto the canonical HTTP contract. */
@@ -55,6 +59,8 @@ export function operationErrorEnvelope(error: unknown): {
       error: normalized.message,
       code: normalized.code,
       ...(normalized.details === undefined ? {} : { details: normalized.details }),
+      ...(normalized.committed === undefined ? {} : { committed: normalized.committed }),
+      ...(normalized.retryable === undefined ? {} : { retryable: normalized.retryable }),
     },
   };
 }

@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { useTaskContext } from "../context/TaskContext.js";
 import { useUndoContext } from "../context/UndoContext.js";
 import { useSoundEffect } from "./useSoundEffect.js";
@@ -8,6 +8,9 @@ import {
   createBulkUpdateAction,
 } from "../../core/actions.js";
 import { addTaskRelation, listTaskRelations } from "../api/tasks.js";
+import type { ApplicationMutationOptions } from "../../application/operations.js";
+import type { UndoableAction } from "../../core/undo.js";
+import { generateId } from "../../utils/ids.js";
 import type { Task, CreateTaskInput, UpdateTaskInput } from "../../core/types.js";
 import {
   durablyAcknowledgedTaskMutation,
@@ -19,20 +22,30 @@ import {
   type TaskMutationOutcome,
 } from "../task-mutations.js";
 
+interface RetainedBulkAction<T> {
+  action: UndoableAction;
+  outcome?: TaskMutationOutcome<T>;
+}
+
+interface RetainedTagBatch {
+  updates: Array<{ taskId: string; tags: string[] }>;
+  nextIndex: number;
+  mutation?: ApplicationMutationOptions;
+}
+
 async function performBulkOutcomeAction<T>(
   operation: TaskMutationOperation,
-  perform: (capture: (outcome: TaskMutationOutcome<T>) => void) => Promise<void>,
+  undoManager: { perform(action: UndoableAction): Promise<void> },
+  record: RetainedBulkAction<T>,
 ): Promise<TaskMutationOutcome<T>> {
-  let captured: TaskMutationOutcome<T> | undefined;
+  record.outcome = undefined;
   try {
-    await perform((outcome) => {
-      captured = outcome;
-    });
+    await undoManager.perform(record.action);
   } catch (error) {
-    return captured ?? taskMutationErrorOutcome<T>(operation, error);
+    return record.outcome ?? taskMutationErrorOutcome<T>(operation, error);
   }
   return (
-    captured ??
+    record.outcome ??
     taskMutationErrorOutcome<T>(operation, new Error("The bulk mutation returned no outcome"))
   );
 }
@@ -41,6 +54,7 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
   const {
     state,
     completeManyTasks,
+    undoTaskCompletion,
     deleteManyTasks,
     updateManyTasks,
     updateTask,
@@ -52,36 +66,61 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
   } = useTaskContext();
   const { undoManager } = useUndoContext();
   const playSound = useSoundEffect();
+  const retainedActionsRef = useRef(new Map<string, RetainedBulkAction<unknown>>());
+  const retainedTagBatchesRef = useRef(new Map<string, RetainedTagBatch>());
 
   // Command bridge rejects only non-applied outcomes. A known commit pending
   // persistence remains undoable, but is never represented as a durable save.
   const actionApi = useMemo(
     () => ({
-      completeTask: async (id: string) => {
-        requireTaskMutationApplied(await completeTask(id));
+      completeTask: async (id: string, mutation?: ApplicationMutationOptions) => {
+        requireTaskMutationApplied(await completeTask(id, mutation));
       },
-      deleteTask: async (id: string) => {
-        requireTaskMutationApplied(await deleteTask(id));
+      deleteTask: async (id: string, mutation?: ApplicationMutationOptions) => {
+        requireTaskMutationApplied(await deleteTask(id, mutation));
       },
-      updateTask: async (id: string, input: UpdateTaskInput) => {
-        requireTaskMutationApplied(await updateTask(id, input));
+      updateTask: async (
+        id: string,
+        input: UpdateTaskInput,
+        mutation?: ApplicationMutationOptions,
+      ) => {
+        requireTaskMutationApplied(await updateTask(id, input, mutation));
       },
-      createTask: async (input: CreateTaskInput) => {
-        requireTaskMutationApplied(await createTask(input));
+      createTask: async (input: CreateTaskInput, mutation?: ApplicationMutationOptions) => {
+        requireTaskMutationApplied(await createTask(input, mutation));
       },
-      restoreTask: async (task: Task) => {
-        requireTaskMutationApplied(await restoreTask(task));
+      restoreTask: async (task: Task, mutation?: ApplicationMutationOptions) => {
+        requireTaskMutationApplied(await restoreTask(task, mutation));
       },
+      listTasks: async () => state.tasks,
       listTaskRelations,
-      addTaskRelation,
-      completeManyTasks: async (ids: string[]) => {
-        requireTaskMutationApplied(await completeManyTasks(ids));
+      addTaskRelation: (
+        taskId: string,
+        relatedTaskId: string,
+        type: "blocks" = "blocks",
+        mutation?: ApplicationMutationOptions,
+      ) => addTaskRelation(taskId, relatedTaskId, type, mutation),
+      completeManyTasks: async (ids: string[], mutation?: ApplicationMutationOptions) => {
+        requireTaskMutationApplied(await completeManyTasks(ids, mutation));
       },
-      deleteManyTasks: async (ids: string[]) => {
-        requireTaskMutationApplied(await deleteManyTasks(ids));
+      undoTaskCompletion: async (
+        changedTaskIds: string[],
+        createdOccurrences: Array<{ id: string; sourceId: string }>,
+        mutation?: ApplicationMutationOptions,
+      ) => {
+        requireTaskMutationApplied(
+          await undoTaskCompletion(changedTaskIds, createdOccurrences, mutation),
+        );
       },
-      updateManyTasks: async (ids: string[], changes: UpdateTaskInput) => {
-        requireTaskMutationApplied(await updateManyTasks(ids, changes));
+      deleteManyTasks: async (ids: string[], mutation?: ApplicationMutationOptions) => {
+        requireTaskMutationApplied(await deleteManyTasks(ids, mutation));
+      },
+      updateManyTasks: async (
+        ids: string[],
+        changes: UpdateTaskInput,
+        mutation?: ApplicationMutationOptions,
+      ) => {
+        requireTaskMutationApplied(await updateManyTasks(ids, changes, mutation));
       },
       refreshTasks: async () => {
         await refreshTasks();
@@ -94,29 +133,44 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
       createTask,
       restoreTask,
       completeManyTasks,
+      undoTaskCompletion,
       deleteManyTasks,
       updateManyTasks,
       refreshTasks,
+      state.tasks,
     ],
   );
 
   const handleBulkComplete = async (): Promise<TaskMutationOutcome<Task[]>> => {
     const ids = Array.from(multiSelectedIds);
     const tasks = ids.map((id) => state.tasks.find((t) => t.id === id)).filter(Boolean) as Task[];
-    const outcome =
-      tasks.length > 0
-        ? await performBulkOutcomeAction<Task[]>("tasks.bulkComplete", async (capture) => {
-            const scopedActionApi = {
-              ...actionApi,
-              completeManyTasks: async (taskIds: string[]) => {
-                const result = await completeManyTasks(taskIds);
-                capture(result);
-                requireTaskMutationApplied(result);
-              },
-            };
-            await undoManager.perform(createBulkCompleteAction(scopedActionApi, tasks));
-          })
-        : await completeManyTasks(ids);
+    let outcome: TaskMutationOutcome<Task[]>;
+    if (tasks.length > 0) {
+      const fingerprint = JSON.stringify(["bulk-complete", ids]);
+      let record = retainedActionsRef.current.get(fingerprint) as
+        | RetainedBulkAction<Task[]>
+        | undefined;
+      if (!record) {
+        const next = {} as RetainedBulkAction<Task[]>;
+        const scopedActionApi = {
+          ...actionApi,
+          completeManyTasks: async (taskIds: string[], mutation?: ApplicationMutationOptions) => {
+            const result = await completeManyTasks(taskIds, mutation);
+            next.outcome = result;
+            requireTaskMutationApplied(result);
+          },
+        };
+        next.action = createBulkCompleteAction(scopedActionApi, tasks);
+        record = next;
+        retainedActionsRef.current.set(fingerprint, record);
+      }
+      outcome = await performBulkOutcomeAction("tasks.bulkComplete", undoManager, record);
+      if (isTaskMutationApplied(outcome) || outcome.committed === false) {
+        retainedActionsRef.current.delete(fingerprint);
+      }
+    } else {
+      outcome = await completeManyTasks(ids);
+    }
 
     if (isTaskMutationApplied(outcome)) {
       playSound("complete");
@@ -128,20 +182,33 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
   const handleBulkDelete = async (): Promise<TaskMutationOutcome<void>> => {
     const ids = Array.from(multiSelectedIds);
     const tasks = ids.map((id) => state.tasks.find((t) => t.id === id)).filter(Boolean) as Task[];
-    const outcome =
-      tasks.length > 0
-        ? await performBulkOutcomeAction<void>("tasks.bulkDelete", async (capture) => {
-            const scopedActionApi = {
-              ...actionApi,
-              deleteManyTasks: async (taskIds: string[]) => {
-                const result = await deleteManyTasks(taskIds);
-                capture(result);
-                requireTaskMutationApplied(result);
-              },
-            };
-            await undoManager.perform(createBulkDeleteAction(scopedActionApi, tasks));
-          })
-        : await deleteManyTasks(ids);
+    let outcome: TaskMutationOutcome<void>;
+    if (tasks.length > 0) {
+      const fingerprint = JSON.stringify(["bulk-delete", ids]);
+      let record = retainedActionsRef.current.get(fingerprint) as
+        | RetainedBulkAction<void>
+        | undefined;
+      if (!record) {
+        const next = {} as RetainedBulkAction<void>;
+        const scopedActionApi = {
+          ...actionApi,
+          deleteManyTasks: async (taskIds: string[], mutation?: ApplicationMutationOptions) => {
+            const result = await deleteManyTasks(taskIds, mutation);
+            next.outcome = result;
+            requireTaskMutationApplied(result);
+          },
+        };
+        next.action = createBulkDeleteAction(scopedActionApi, tasks);
+        record = next;
+        retainedActionsRef.current.set(fingerprint, record);
+      }
+      outcome = await performBulkOutcomeAction("tasks.bulkDelete", undoManager, record);
+      if (isTaskMutationApplied(outcome) || outcome.committed === false) {
+        retainedActionsRef.current.delete(fingerprint);
+      }
+    } else {
+      outcome = await deleteManyTasks(ids);
+    }
 
     if (isTaskMutationApplied(outcome)) {
       playSound("delete");
@@ -155,47 +222,84 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
   ): Promise<TaskMutationOutcome<Task[]>> => {
     const ids = Array.from(multiSelectedIds);
     const tasks = ids.map((id) => state.tasks.find((t) => t.id === id)).filter(Boolean) as Task[];
-    const outcome =
-      tasks.length > 0
-        ? await performBulkOutcomeAction<Task[]>("tasks.bulkUpdate", async (capture) => {
-            const scopedActionApi = {
-              ...actionApi,
-              updateManyTasks: async (taskIds: string[], changes: UpdateTaskInput) => {
-                const result = await updateManyTasks(taskIds, changes);
-                capture(result);
-                requireTaskMutationApplied(result);
-              },
-            };
-            await undoManager.perform(
-              createBulkUpdateAction(scopedActionApi, tasks, { projectId }),
-            );
-          })
-        : await updateManyTasks(ids, { projectId });
+    let outcome: TaskMutationOutcome<Task[]>;
+    if (tasks.length > 0) {
+      const fingerprint = JSON.stringify(["bulk-update", ids, { projectId }]);
+      let record = retainedActionsRef.current.get(fingerprint) as
+        | RetainedBulkAction<Task[]>
+        | undefined;
+      if (!record) {
+        const next = {} as RetainedBulkAction<Task[]>;
+        const scopedActionApi = {
+          ...actionApi,
+          updateManyTasks: async (
+            taskIds: string[],
+            changes: UpdateTaskInput,
+            mutation?: ApplicationMutationOptions,
+          ) => {
+            const result = await updateManyTasks(taskIds, changes, mutation);
+            next.outcome = result;
+            requireTaskMutationApplied(result);
+          },
+        };
+        next.action = createBulkUpdateAction(scopedActionApi, tasks, { projectId });
+        record = next;
+        retainedActionsRef.current.set(fingerprint, record);
+      }
+      outcome = await performBulkOutcomeAction("tasks.bulkUpdate", undoManager, record);
+      if (isTaskMutationApplied(outcome) || outcome.committed === false) {
+        retainedActionsRef.current.delete(fingerprint);
+      }
+    } else {
+      outcome = await updateManyTasks(ids, { projectId });
+    }
 
     if (isTaskMutationApplied(outcome)) clearSelection();
     return outcome;
   };
 
   const handleBulkAddTag = async (tag: string): Promise<TaskMutationOutcome<Task[]>> => {
-    // Per-task loop with different tag sets — too complex for a single undo action.
+    const normalized = tag.trim();
+    if (!normalized) {
+      return durablyAcknowledgedTaskMutation("tasks.bulkUpdate", []);
+    }
     const ids = Array.from(multiSelectedIds);
-    const updated: Task[] = [];
-    let pendingOutcome: PendingTaskMutation | null = null;
-    for (const id of ids) {
-      const task = state.tasks.find((candidate) => candidate.id === id);
-      if (!task) continue;
-      const existingTags = task.tags.map((taskTag) => taskTag.name);
-      if (existingTags.includes(tag)) {
-        updated.push(task);
-        continue;
-      }
-
-      const outcome = await updateTask(id, { tags: [...existingTags, tag] });
-      if (!isTaskMutationApplied(outcome)) return outcome;
-      if (outcome.state === "committed-persistence-pending") pendingOutcome = outcome;
-      else updated.push(outcome.value);
+    const fingerprint = JSON.stringify(["bulk-add-tag", ids, normalized.toLowerCase()]);
+    let batch = retainedTagBatchesRef.current.get(fingerprint);
+    if (!batch) {
+      batch = {
+        updates: ids.flatMap((id) => {
+          const task = state.tasks.find((candidate) => candidate.id === id);
+          if (!task) return [];
+          const existingTags = task.tags.map((taskTag) => taskTag.name);
+          return existingTags.some(
+            (existingTag) => existingTag.toLowerCase() === normalized.toLowerCase(),
+          )
+            ? []
+            : [{ taskId: task.id, tags: [...existingTags, normalized] }];
+        }),
+        nextIndex: 0,
+      };
+      retainedTagBatchesRef.current.set(fingerprint, batch);
     }
 
+    const updated: Task[] = [];
+    let pendingOutcome: PendingTaskMutation | null = null;
+    while (batch.nextIndex < batch.updates.length) {
+      const update = batch.updates[batch.nextIndex];
+      batch.mutation ??= { idempotencyKey: generateId() };
+      const outcome = await updateTask(update.taskId, { tags: update.tags }, batch.mutation);
+      if (!isTaskMutationApplied(outcome)) {
+        if (outcome.committed === false) batch.mutation = undefined;
+        return outcome;
+      }
+      if (outcome.state === "committed-persistence-pending") pendingOutcome = outcome;
+      else updated.push(outcome.value);
+      batch.nextIndex += 1;
+      batch.mutation = undefined;
+    }
+
+    retainedTagBatchesRef.current.delete(fingerprint);
     const outcome: TaskMutationOutcome<Task[]> =
       pendingOutcome ?? durablyAcknowledgedTaskMutation("tasks.bulkUpdate", updated);
     clearSelection();

@@ -482,12 +482,15 @@ describe("TaskService", () => {
       await expect(taskService.addRelation(taskA.id, "nonexistent")).rejects.toThrow(NotFoundError);
     });
 
-    it("throws ConflictError for a duplicate relation", async () => {
+    it("treats an already-present identical relation as an idempotent success", async () => {
       const taskA = await taskService.create({ title: "A" });
       const taskB = await taskService.create({ title: "B" });
 
       await taskService.addRelation(taskA.id, taskB.id);
-      await expect(taskService.addRelation(taskA.id, taskB.id)).rejects.toThrow(ConflictError);
+      await expect(taskService.addRelation(taskA.id, taskB.id)).resolves.toBeUndefined();
+      await expect(taskService.getRelations(taskA.id)).resolves.toMatchObject({
+        blocks: [taskB.id],
+      });
     });
 
     it("throws ConflictError on cycle detection", async () => {

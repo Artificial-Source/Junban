@@ -89,6 +89,9 @@ export function createQueries(
     getTaskByRecurrenceSourceId: (sourceId: string) =>
       db.select().from(schema.tasks).where(eq(schema.tasks.recurrenceSourceId, sourceId)).all(),
 
+    getTaskByCreationIdentity: (identity: string) =>
+      db.select().from(schema.tasks).where(eq(schema.tasks.creationIdentity, identity)).all(),
+
     insertTask: (task: typeof schema.tasks.$inferInsert) =>
       runMutation(() => db.insert(schema.tasks).values(task).run()),
 

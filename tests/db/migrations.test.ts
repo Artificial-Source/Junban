@@ -66,13 +66,13 @@ function copyMigrationsThrough0009(): string {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-migrations-"));
   fs.mkdirSync(path.join(tempDir, "meta"), { recursive: true });
   for (const entry of fs.readdirSync(migrationsFolder)) {
-    if (/^001[0-3]_/.test(entry)) continue;
+    if (/^001[0-4]_/.test(entry)) continue;
     const source = path.join(migrationsFolder, entry);
     const dest = path.join(tempDir, entry);
     if (fs.statSync(source).isFile()) fs.copyFileSync(source, dest);
   }
   for (const entry of fs.readdirSync(path.join(migrationsFolder, "meta"))) {
-    if (/^001[0-3]_/.test(entry)) continue;
+    if (/^001[0-4]_/.test(entry)) continue;
     if (entry === "_journal.json") {
       const journal = JSON.parse(
         fs.readFileSync(path.join(migrationsFolder, "meta", entry), "utf-8"),
@@ -82,7 +82,8 @@ function copyMigrationsThrough0009(): string {
           migration.tag !== "0010_equal_the_call" &&
           migration.tag !== "0011_recurring_occurrence_identity" &&
           migration.tag !== "0012_durable_reminder_delivery" &&
-          migration.tag !== "0013_reminder_retention_indexes",
+          migration.tag !== "0013_reminder_retention_indexes" &&
+          migration.tag !== "0014_task_creation_identity",
       );
       fs.writeFileSync(path.join(tempDir, "meta", entry), JSON.stringify(journal, null, 2));
       continue;
@@ -123,6 +124,10 @@ describe("SQLite migrations", () => {
       expect(
         sqlite.prepare("SELECT recurrence_source_id FROM tasks LIMIT 1").columns()[0]?.name,
       ).toBe("recurrence_source_id");
+      expect(sqlite.prepare("SELECT creation_identity FROM tasks LIMIT 1").columns()[0]?.name).toBe(
+        "creation_identity",
+      );
+      expect(indexExists(sqlite, "idx_tasks_creation_identity")).toBe(true);
     } finally {
       sqlite.close();
     }

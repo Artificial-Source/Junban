@@ -49,6 +49,7 @@ export const STORAGE_METHOD_CLASSIFICATIONS: StorageMethodClassifications = {
   listTasksByParent: { kind: "read" },
   getTask: { kind: "read" },
   getTaskByRecurrenceSourceId: { kind: "read" },
+  getTaskByCreationIdentity: { kind: "read" },
   insertTask: { kind: "write", dirty: "changes" },
   insertTaskWithId: { kind: "write", dirty: "changes" },
   updateTask: { kind: "write", dirty: "changes" },

@@ -1,6 +1,7 @@
 import { Readable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerMiscRoutes } from "../../vite-api-routes/misc.js";
+import { registerTaskRoutes } from "../../vite-api-routes/tasks.js";
 import { clearDiagnosticsForTests, recordDiagnostic } from "../../src/utils/diagnostics.js";
 import { createTestServices } from "../integration/helpers.js";
 
@@ -45,6 +46,7 @@ function createHarness(services: unknown) {
   } as never;
 
   registerMiscRoutes(server, async () => services);
+  registerTaskRoutes(server, async () => services as never);
 
   return async function request(
     method: string,

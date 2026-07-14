@@ -71,7 +71,7 @@ vi.mock("sql.js/dist/sql-wasm.wasm?url", () => ({
 
 import * as clientWeb from "../../../src/db/client-web.js";
 import { getAppSetting, setAppSetting } from "../../../src/ui/api/settings.js";
-import { createTask, listTasks } from "../../../src/ui/api/tasks.js";
+import { createTask, importTasks, listTasks } from "../../../src/ui/api/tasks.js";
 import {
   approvePluginPermissions,
   getPluginSettings,
@@ -203,6 +203,47 @@ describe("packaged Tauri direct-service persistence", () => {
     });
     await services.flush();
     expect((await listTasks()).some((candidate) => candidate.id === task.id)).toBe(true);
+  });
+
+  it("replays task creation and imports after packaged runtime recreation", async () => {
+    const firstServices = await getServices();
+    const created = await createTask(
+      { title: "Runtime-safe create", priority: 2, dueTime: false },
+      { idempotencyKey: "runtime-create-1" },
+    );
+    const imported = {
+      title: "Runtime-safe import",
+      description: null,
+      status: "pending" as const,
+      priority: null,
+      dueDate: null,
+      dueTime: false,
+      projectName: null,
+      tagNames: [],
+      recurrence: null,
+    };
+    await importTasks([imported], { idempotencyKey: "runtime-import-1" });
+    await firstServices.flush();
+
+    await disposeServices();
+    const recreatedServices = await getServices();
+    const replayedCreate = await createTask(
+      { title: "Runtime-safe create", priority: 2, dueTime: false },
+      { idempotencyKey: "runtime-create-1" },
+    );
+    const replayedImport = await importTasks([imported], {
+      idempotencyKey: "runtime-import-1",
+    });
+
+    expect(replayedCreate.id).toBe(created.id);
+    expect(replayedImport).toEqual({ imported: 1, errors: [] });
+    expect((await listTasks()).filter((task) => task.title === "Runtime-safe create")).toHaveLength(
+      1,
+    );
+    expect((await listTasks()).filter((task) => task.title === "Runtime-safe import")).toHaveLength(
+      1,
+    );
+    await recreatedServices.flush();
   });
 
   it("restores representative state after acknowledged quit and runtime recreation", async () => {

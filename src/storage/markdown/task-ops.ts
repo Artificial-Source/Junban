@@ -124,6 +124,13 @@ export function getTaskByRecurrenceSourceId(idx: MarkdownIndexes, sourceId: stri
   return [];
 }
 
+export function getTaskByCreationIdentity(idx: MarkdownIndexes, identity: string): TaskRow[] {
+  for (const entry of idx.taskIndex.values()) {
+    if (entry.row.creationIdentity === identity) return [hydrateTask(entry)];
+  }
+  return [];
+}
+
 export function insertTask(idx: MarkdownIndexes, task: TaskRow): MutationResult {
   if (idx.taskIndex.has(task.id)) {
     throw new StorageError(`Task "${task.id}" already exists`);
@@ -135,6 +142,9 @@ export function insertTask(idx: MarkdownIndexes, task: TaskRow): MutationResult 
     throw new StorageError(
       `Recurring occurrence for task "${task.recurrenceSourceId}" already exists`,
     );
+  }
+  if (task.creationIdentity && getTaskByCreationIdentity(idx, task.creationIdentity).length > 0) {
+    throw new StorageError(`Task creation identity "${task.creationIdentity}" already exists`);
   }
 
   validateTaskReferences(idx, task);
@@ -176,6 +186,12 @@ export function updateTask(
       throw new StorageError(
         `Recurring occurrence for task "${newRow.recurrenceSourceId}" already exists`,
       );
+    }
+  }
+  if (newRow.creationIdentity) {
+    const existing = getTaskByCreationIdentity(idx, newRow.creationIdentity)[0];
+    if (existing && existing.id !== id) {
+      throw new StorageError(`Task creation identity "${newRow.creationIdentity}" already exists`);
     }
   }
   validateTaskReferences(idx, newRow);

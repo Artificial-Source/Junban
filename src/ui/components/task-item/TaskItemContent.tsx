@@ -3,7 +3,6 @@ import { Calendar, Clock, Repeat, Bell } from "lucide-react";
 import type { Task } from "../../../core/types.js";
 import { FrogIcon, getDreadLevelColor } from "../DreadLevelSelector.js";
 import { formatRecurrenceLabel } from "../RecurrencePicker.js";
-import { hexToRgba } from "../../../utils/color.js";
 import { useGeneralSettings } from "../../context/SettingsContext.js";
 
 interface TaskItemContentProps {
@@ -93,15 +92,15 @@ export const TaskItemContent = React.memo(function TaskItemContent({
           {task.tags.map((tag) => (
             <span
               key={tag.id}
-              className={`font-mono text-xs px-1.5 py-0 rounded-md ${
-                tag.color ? "" : "bg-surface-tertiary text-on-surface-secondary"
-              }`}
-              style={
-                tag.color
-                  ? { backgroundColor: hexToRgba(tag.color, 0.15), color: tag.color }
-                  : undefined
-              }
+              className="inline-flex items-center gap-1 rounded-md border border-accent-action bg-surface-tertiary px-1.5 py-0 font-mono text-xs text-on-surface-secondary"
             >
+              {tag.color && (
+                <span
+                  aria-hidden="true"
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: tag.color }}
+                />
+              )}
               {tag.name}
             </span>
           ))}

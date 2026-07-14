@@ -402,8 +402,20 @@ describe("TaskDetailPanel", () => {
   it("blocks close paths until a pending title save exposes its later failure", async () => {
     const save = deferred<ReturnType<typeof appliedTask>>();
     const onClose = vi.fn();
+    const onNavigateNext = vi.fn();
+    const onNavigatePrev = vi.fn();
     const onUpdate = vi.fn().mockReturnValue(save.promise);
-    render(<TaskDetailPanel {...defaultProps} onUpdate={onUpdate} onClose={onClose} />);
+    render(
+      <TaskDetailPanel
+        {...defaultProps}
+        onUpdate={onUpdate}
+        onClose={onClose}
+        onNavigateNext={onNavigateNext}
+        onNavigatePrev={onNavigatePrev}
+        hasNext
+        hasPrev
+      />,
+    );
 
     const title = screen.getByLabelText("Task title");
     fireEvent.change(title, { target: { value: "Pending title" } });
@@ -411,8 +423,12 @@ describe("TaskDetailPanel", () => {
     fireEvent.click(screen.getByLabelText("Close task details"));
     fireEvent.click(screen.getByRole("dialog", { name: "Task details" }));
     fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.keyDown(document, { key: "j" });
+    fireEvent.keyDown(document, { key: "k" });
 
     expect(onClose).not.toHaveBeenCalled();
+    expect(onNavigateNext).not.toHaveBeenCalled();
+    expect(onNavigatePrev).not.toHaveBeenCalled();
     expect(screen.getByText(/Save in progress/)).toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "Task details" })).toHaveAttribute(
       "aria-busy",

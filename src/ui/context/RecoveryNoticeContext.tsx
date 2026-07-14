@@ -3,37 +3,43 @@ import { createPortal } from "react-dom";
 
 const RecoveryNoticeHostContext = createContext<HTMLElement | null>(null);
 
-function isActiveModal(element: HTMLElement): boolean {
+function isActiveTrap(element: HTMLElement): boolean {
   if (element.hidden || element.getAttribute("aria-hidden") === "true") return false;
   return !element.parentElement?.closest('[hidden], [aria-hidden="true"]');
 }
 
-function numericZIndex(element: HTMLElement): number {
-  const value = Number.parseInt(window.getComputedStyle(element).zIndex, 10);
-  return Number.isFinite(value) ? value : 0;
+function effectiveZIndex(element: HTMLElement): number {
+  let current: HTMLElement | null = element;
+  let value = 0;
+  while (current) {
+    const candidate = Number.parseInt(window.getComputedStyle(current).zIndex, 10);
+    if (Number.isFinite(candidate)) value = Math.max(value, candidate);
+    current = current.parentElement;
+  }
+  return value;
 }
 
 /**
- * Returns the active modal that owns keyboard focus. Descendants beat their
- * ancestors; unrelated modal siblings use z-index and then DOM order.
+ * Returns the exact active keyboard scope. Descendants beat their ancestors;
+ * unrelated traps use their effective stacking level and then DOM order.
  */
-function findTopmostModal(): HTMLElement | null {
-  const dialogs = Array.from(
-    document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]'),
-  ).filter(isActiveModal);
+function findTopmostFocusTrap(): HTMLElement | null {
+  const traps = Array.from(
+    document.querySelectorAll<HTMLElement>('[data-focus-trap-active="true"]'),
+  ).filter(isActiveTrap);
 
-  return dialogs.reduce<HTMLElement | null>((topmost, candidate) => {
+  return traps.reduce<HTMLElement | null>((topmost, candidate) => {
     if (!topmost) return candidate;
     if (topmost.contains(candidate)) return candidate;
     if (candidate.contains(topmost)) return topmost;
-    return numericZIndex(candidate) >= numericZIndex(topmost) ? candidate : topmost;
+    return effectiveZIndex(candidate) >= effectiveZIndex(topmost) ? candidate : topmost;
   }, null);
 }
 
 /**
  * Owns one process-wide recovery notice host and moves that same node into the
- * topmost active modal. This keeps actionable alerts in the active focus trap
- * without duplicating them; with no modal, the host is global under <body>.
+ * topmost active focus trap. This keeps actionable alerts in the exact keyboard
+ * scope without duplicating them; with no trap, the host is global under <body>.
  */
 export function RecoveryNoticeProvider({ children }: { children: ReactNode }) {
   const [host] = useState<HTMLElement | null>(() => {
@@ -49,7 +55,7 @@ export function RecoveryNoticeProvider({ children }: { children: ReactNode }) {
     if (!host || !document.body) return;
 
     const placeHost = () => {
-      const owner = findTopmostModal() ?? document.body;
+      const owner = findTopmostFocusTrap() ?? document.body;
       if (host.parentElement !== owner) owner.append(host);
     };
 
@@ -59,7 +65,7 @@ export function RecoveryNoticeProvider({ children }: { children: ReactNode }) {
       subtree: true,
       childList: true,
       attributes: true,
-      attributeFilter: ["aria-hidden", "aria-modal", "hidden", "role", "style", "class"],
+      attributeFilter: ["aria-hidden", "data-focus-trap-active", "hidden", "style", "class"],
     });
 
     return () => {

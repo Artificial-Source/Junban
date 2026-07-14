@@ -13,6 +13,16 @@ const pluginApiMocks = vi.hoisted(() => ({
 vi.mock("../../../src/ui/api/plugins.js", () => pluginApiMocks);
 import { PluginProvider, usePluginContext } from "../../../src/ui/context/PluginContext.js";
 
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
+
 function TestConsumer() {
   const {
     plugins,
@@ -401,6 +411,31 @@ describe("PluginContext", () => {
     act(() => screen.getByTestId("retry-reconciliation").click());
     await waitFor(() => expect(screen.getByTestId("reconciliation")).toHaveTextContent("none"));
     expect(pluginApiMocks.listPlugins).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not let an older reconciliation failure overwrite a newer success", async () => {
+    render(
+      <PluginProvider>
+        <TestConsumer />
+      </PluginProvider>,
+    );
+    act(() => vi.advanceTimersByTime(300));
+    await waitFor(() => expect(screen.getByTestId("plugin-status")).toHaveTextContent("ready"));
+
+    const olderPlugins = deferred<never[]>();
+    pluginApiMocks.listPlugins
+      .mockImplementationOnce(() => olderPlugins.promise)
+      .mockResolvedValueOnce([]);
+
+    act(() => screen.getByTestId("reconcile").click());
+    await waitFor(() =>
+      expect(screen.getByTestId("reconciliation")).toHaveTextContent("Install applied:refreshing"),
+    );
+    act(() => screen.getByTestId("reconcile").click());
+    await waitFor(() => expect(screen.getByTestId("reconciliation")).toHaveTextContent("none"));
+
+    await act(async () => olderPlugins.reject(new Error("stale reconciliation failed")));
+    expect(screen.getByTestId("reconciliation")).toHaveTextContent("none");
   });
 
   it("retains last-known plugin data when a refresh fails and recovers on retry", async () => {

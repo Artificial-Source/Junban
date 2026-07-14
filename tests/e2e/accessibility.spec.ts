@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { DEFAULT_PROJECT_COLORS } from "../../src/config/defaults.js";
 import { ACCENT_COLORS } from "../../src/ui/components/onboarding/constants.js";
 import { expectNoUnexpectedAxeViolations } from "./accessibility.js";
@@ -37,6 +37,21 @@ function contrastRatio(foreground: Rgb, background: Rgb): number {
 
 const SELECTABLE_ACCENTS = Array.from(new Set([...DEFAULT_PROJECT_COLORS, ...ACCENT_COLORS]));
 
+async function waitForOpaqueTaskAncestors(page: Page, title: string): Promise<void> {
+  await page.waitForFunction((taskTitle) => {
+    const taskControl = Array.from(document.querySelectorAll<HTMLElement>("[aria-label]")).find(
+      (element) => element.getAttribute("aria-label") === `Task: ${taskTitle}`,
+    );
+    let current: HTMLElement | null = taskControl ?? null;
+    while (current) {
+      if (Number.parseFloat(getComputedStyle(current).opacity) < 1) return false;
+      if (current.id === "main-content") return true;
+      current = current.parentElement;
+    }
+    return false;
+  }, title);
+}
+
 test.describe("critical workflow accessibility", () => {
   test.beforeEach(async ({ page }) => {
     await setupPage(page);
@@ -52,6 +67,7 @@ test.describe("critical workflow accessibility", () => {
       exact: true,
     });
     await expect(taskOpen).toBeVisible();
+    await waitForOpaqueTaskAncestors(page, "Accessibility gate task");
 
     const taskList = page.getByRole("list", { name: "Tasks" });
     await expect(taskList).toHaveCount(1);
@@ -145,11 +161,31 @@ test.describe("critical workflow accessibility", () => {
       data: { projectId: project.id, name: "Doing" },
     });
     const section = await sectionResponse.json();
-    await createTaskViaApi(page, "Board keyboard task", { projectId: project.id });
-    await createTaskViaApi(page, "Matrix keyboard task", { priority: 3 });
-    const parent = await createTaskViaApi(page, "Sub-task parent");
-    const child = await createTaskViaApi(page, "Keyboard child");
-    const sibling = await createTaskViaApi(page, "Keyboard sibling");
+    const tagResponse = await page.request.post("/api/tags", {
+      data: { name: "bright-tag", color: "#ffff00" },
+    });
+    expect(tagResponse.ok()).toBe(true);
+    await createTaskViaApi(page, "Board keyboard task", {
+      projectId: project.id,
+      priority: 2,
+      tags: ["bright-tag"],
+    });
+    await createTaskViaApi(page, "Matrix keyboard task", {
+      priority: 2,
+      tags: ["bright-tag"],
+    });
+    const parent = await createTaskViaApi(page, "Sub-task parent", {
+      priority: 2,
+      tags: ["bright-tag"],
+    });
+    const child = await createTaskViaApi(page, "Keyboard child", {
+      priority: 2,
+      tags: ["bright-tag"],
+    });
+    const sibling = await createTaskViaApi(page, "Keyboard sibling", {
+      priority: 2,
+      tags: ["bright-tag"],
+    });
     await updateTaskViaApi(page, child.id, { parentId: parent.id });
     await updateTaskViaApi(page, sibling.id, { parentId: parent.id });
     await activateBuiltinPlugin(page, "matrix");
@@ -217,18 +253,24 @@ test.describe("critical workflow accessibility", () => {
     await expect(matrixMove).toHaveAttribute("aria-pressed", "true");
     await page.waitForTimeout(50);
     await page.keyboard.press("ArrowLeft");
-    await expect(page.getByRole("status").filter({ hasText: "q3" })).toContainText(
+    await expect(page.getByRole("status").filter({ hasText: "q1" })).toContainText(
       "was moved over droppable area",
     );
     await matrixMove.press("Space");
     await expect(matrixMove).not.toHaveAttribute("aria-pressed");
     await expect(
-      page.getByRole("region", { name: /Delegate/ }).getByRole("button", {
+      page.getByRole("region", { name: /Do First/ }).getByRole("button", {
         name: "Open task: Matrix keyboard task",
       }),
     ).toBeVisible();
 
     await navigateTo(page, "Inbox");
+    await waitForOpaqueTaskAncestors(page, "Sub-task parent");
+    await expectNoUnexpectedAxeViolations(page, testInfo, {
+      name: "seeded-tagged-p2-task-list",
+      include: "#main-content",
+      knownFindings: [],
+    });
     await openTaskDetail(page, "Sub-task parent");
     const details = page.getByRole("dialog", { name: "Task details" });
     const subtaskMove = details.getByRole("button", { name: "Reorder sub-task Keyboard child" });
@@ -331,6 +373,19 @@ test.describe("critical workflow accessibility", () => {
   });
 
   test("runtime theme and selectable accent matrix meets contrast thresholds", async ({ page }) => {
+    const tagResponse = await page.request.post("/api/tags", {
+      data: { name: "contrast-matrix-tag", color: "#ffff00" },
+    });
+    expect(tagResponse.ok()).toBe(true);
+    await createTaskViaApi(page, "Contrast matrix task", {
+      priority: 2,
+      tags: ["contrast-matrix-tag"],
+    });
+    await page.reload();
+    await expect(
+      page.getByRole("button", { name: "Task: Contrast matrix task", exact: true }),
+    ).toBeVisible();
+
     const matrix = await page.evaluate(
       ({ accents }) => {
         const canvas = document.createElement("canvas");
@@ -344,15 +399,35 @@ test.describe("critical workflow accessibility", () => {
         probe.style.pointerEvents = "none";
         document.body.appendChild(probe);
 
-        const colorForToken = (token: string): [number, number, number] => {
-          probe.style.color = `var(${token})`;
-          const resolved = getComputedStyle(probe).color;
+        const resolveColor = (resolved: string): [number, number, number] => {
           context.clearRect(0, 0, 1, 1);
           context.fillStyle = resolved;
           context.fillRect(0, 0, 1, 1);
           const [red, green, blue] = context.getImageData(0, 0, 1, 1).data;
           return [red, green, blue];
         };
+        const colorForToken = (token: string): [number, number, number] => {
+          probe.style.color = `var(${token})`;
+          const resolved = getComputedStyle(probe).color;
+          return resolveColor(resolved);
+        };
+
+        const taskOpen = document.querySelector<HTMLElement>(
+          '[aria-label="Task: Contrast matrix task"]',
+        );
+        const completion = document.querySelector<HTMLElement>(
+          '[aria-label^="Complete task: Contrast matrix task"]',
+        );
+        const tag = Array.from(taskOpen?.querySelectorAll<HTMLElement>("span") ?? []).find(
+          (element) => element.textContent?.trim() === "contrast-matrix-tag",
+        );
+        const tagDecoration = tag?.querySelector<HTMLElement>('span[aria-hidden="true"]');
+        const priorityDecoration = completion?.querySelector<HTMLElement>(
+          'span[aria-hidden="true"]',
+        );
+        if (!taskOpen || !completion || !tag || !tagDecoration || !priorityDecoration) {
+          throw new Error("Seeded tagged P2 task probes were not rendered");
+        }
 
         const rows: Array<{
           theme: string;
@@ -362,6 +437,12 @@ test.describe("critical workflow accessibility", () => {
           foreground: [number, number, number];
           onAction: [number, number, number];
           surfaces: Array<[number, number, number]>;
+          tagDecoration: [number, number, number];
+          tagForeground: [number, number, number];
+          tagBackground: [number, number, number];
+          tagBoundary: [number, number, number];
+          completionBoundary: [number, number, number];
+          priorityDecoration: [number, number, number];
         }> = [];
         const root = document.documentElement;
 
@@ -384,6 +465,14 @@ test.describe("critical workflow accessibility", () => {
                 colorForToken("--color-surface-secondary"),
                 colorForToken("--color-surface-tertiary"),
               ],
+              tagDecoration: resolveColor(getComputedStyle(tagDecoration).backgroundColor),
+              tagForeground: resolveColor(getComputedStyle(tag).color),
+              tagBackground: resolveColor(getComputedStyle(tag).backgroundColor),
+              tagBoundary: resolveColor(getComputedStyle(tag).borderTopColor),
+              completionBoundary: resolveColor(getComputedStyle(completion).borderTopColor),
+              priorityDecoration: resolveColor(
+                getComputedStyle(priorityDecoration).backgroundColor,
+              ),
             });
           }
         }
@@ -413,6 +502,20 @@ test.describe("critical workflow accessibility", () => {
         contrastRatio(row.onAction, row.action),
         `${row.theme}/${row.accent}: on-action text contrast`,
       ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(row.tagForeground, row.tagBackground),
+        `${row.theme}/${row.accent}: tag text contrast`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(row.tagBoundary, row.tagBackground),
+        `${row.theme}/${row.accent}: tag boundary contrast`,
+      ).toBeGreaterThanOrEqual(3);
+      expect(
+        contrastRatio(row.completionBoundary, row.surfaces[0]),
+        `${row.theme}/${row.accent}: P2 completion boundary contrast`,
+      ).toBeGreaterThanOrEqual(3);
+      expect(row.tagDecoration).toEqual(hexToRgb("#ffff00"));
+      expect(row.priorityDecoration).not.toEqual(row.completionBoundary);
     }
   });
 

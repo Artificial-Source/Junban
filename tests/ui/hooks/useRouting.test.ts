@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { renderHook, act } from "@testing-library/react";
+import { renderHook, act, waitFor } from "@testing-library/react";
 
 // Mock SettingsContext before importing the hook
 vi.mock("../../../src/ui/context/SettingsContext.js", () => ({
@@ -89,6 +89,62 @@ describe("useRouting", () => {
     });
     expect(result.current.currentView).toBe("plugin-view");
     expect(result.current.selectedPluginViewId).toBe("calendar:calendar");
+  });
+
+  it("blocks programmatic navigation while a route mutation is pending", () => {
+    const { result } = renderHook(() => useRouting());
+    const blocker = vi.fn(() => true);
+    let unregister = () => undefined;
+    act(() => {
+      result.current.handleNavigate("task", "task-42");
+      unregister = result.current.registerNavigationBlocker(blocker);
+      result.current.handleNavigate("today");
+    });
+
+    expect(result.current.currentView).toBe("task");
+    expect(result.current.selectedRouteTaskId).toBe("task-42");
+    expect(blocker).toHaveBeenCalledTimes(1);
+
+    act(() => unregister());
+    act(() => result.current.handleNavigate("today"));
+    expect(result.current.currentView).toBe("today");
+  });
+
+  it("restores the accepted task hash when popstate is blocked", () => {
+    window.location.hash = "#/task/task-42";
+    const { result } = renderHook(() => useRouting());
+    const blocker = vi.fn(() => true);
+    act(() => {
+      result.current.registerNavigationBlocker(blocker);
+      window.history.pushState(null, "", "#/inbox");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+
+    expect(result.current.currentView).toBe("task");
+    expect(result.current.selectedRouteTaskId).toBe("task-42");
+    expect(window.location.hash).toBe("#/task/task-42");
+    expect(blocker).toHaveBeenCalled();
+  });
+
+  it("restores indexed browser history without adding a duplicate trap entry", async () => {
+    window.history.replaceState(null, "", "#/inbox");
+    const { result } = renderHook(() => useRouting());
+    act(() => result.current.handleNavigate("task", "task-42"));
+    await waitFor(() => expect(window.location.hash).toBe("#/task/task-42"));
+
+    let blocked = true;
+    const blocker = vi.fn(() => blocked);
+    act(() => result.current.registerNavigationBlocker(blocker));
+    act(() => window.history.back());
+    await waitFor(() => expect(blocker).toHaveBeenCalled());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(window.location.hash).toBe("#/task/task-42");
+    expect(result.current.currentView).toBe("task");
+
+    blocked = false;
+    act(() => window.history.back());
+    await waitFor(() => expect(result.current.currentView).toBe("inbox"));
+    expect(window.location.hash).toBe("#/inbox");
   });
 
   it("openSettingsTab updates settingsTab", () => {

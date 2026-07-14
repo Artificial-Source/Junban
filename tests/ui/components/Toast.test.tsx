@@ -90,6 +90,7 @@ describe("Toast", () => {
       expect(screen.getByRole("alert")).toHaveTextContent("Redo persistence failed"),
     );
 
+    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
     expect(screen.getByRole("alert")).toBeInTheDocument();
     expect(action).not.toBeDisabled();
     expect(action).toHaveFocus();

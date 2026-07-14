@@ -59,13 +59,6 @@ export function SubtaskBlock({
     }
   };
 
-  const priorityColorClass = task.priority
-    ? `border-priority-${task.priority}`
-    : "border-on-surface-muted";
-  const priorityHoverClass = task.priority
-    ? `hover:bg-priority-${task.priority}/15`
-    : "hover:bg-on-surface-muted/15";
-
   return (
     <div
       ref={innerRef}
@@ -103,10 +96,17 @@ export function SubtaskBlock({
         className={`flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full border-2 transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60 ${
           task.status === "completed"
             ? "bg-success border-success"
-            : `${priorityColorClass} ${priorityHoverClass}`
+            : "border-accent-action hover:bg-accent/10"
         }`}
       >
         {task.status === "completed" && <Check size={10} className="text-white" />}
+        {task.status === "pending" && task.priority && (
+          <span
+            aria-hidden="true"
+            className="h-1.5 w-1.5 rounded-full"
+            style={{ backgroundColor: `var(--color-priority-${task.priority})` }}
+          />
+        )}
       </button>
 
       {/* Title editor or a semantic edit-title control. */}

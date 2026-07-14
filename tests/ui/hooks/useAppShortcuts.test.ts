@@ -107,6 +107,25 @@ describe("useAppShortcuts", () => {
     }
   });
 
+  it("does not dispatch global shortcuts while a modal owns the keyboard", () => {
+    renderHook(() =>
+      useAppShortcuts(
+        setCommandPaletteOpen,
+        undo,
+        redo,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        true,
+        false,
+      ),
+    );
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "q", bubbles: true }));
+    expect(mockHandleKeyDown).not.toHaveBeenCalled();
+  });
+
   it("adds keydown event listener on mount", () => {
     const addSpy = vi.spyOn(document, "addEventListener");
     renderHook(() => useAppShortcuts(setCommandPaletteOpen, undo, redo));

@@ -50,6 +50,7 @@ function renderView(state: AppState) {
         handleUpdateDueDate={noop}
         handleContextMenu={noop}
         handleNavigate={noop}
+        registerNavigationBlocker={() => noop}
         handleCreateSection={noop}
         handleUpdateSection={noop}
         handleDeleteSection={noop}

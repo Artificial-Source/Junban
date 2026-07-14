@@ -53,6 +53,7 @@ export function AIChatPanel({
     setFocusedTaskId,
   } = useAIContext();
 
+  const reducedMotion = useReducedMotion();
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const chatInputRef = useRef<ChatInputRef>(null);
   const [restored, setRestored] = useState(false);
@@ -76,8 +77,8 @@ export function AIChatPanel({
 
   // Auto-scroll to bottom on new messages
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
+    messagesEndRef.current?.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth" });
+  }, [messages, reducedMotion]);
 
   // Focus input after streaming ends
   useEffect(() => {
@@ -107,7 +108,6 @@ export function AIChatPanel({
     [sendMessage],
   );
 
-  const reducedMotion = useReducedMotion();
   const isNewMessage = messages.length > lastKnownMessageCount;
 
   // ── Not Configured State ──

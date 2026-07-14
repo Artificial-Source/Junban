@@ -136,7 +136,7 @@ function DraggableTaskCard({
         aria-busy={completionPending || undefined}
         aria-describedby={completionError ? completionErrorId : undefined}
         aria-label={`Complete task: ${task.title}`}
-        className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full border-2 border-on-surface-muted transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
+        className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full border-2 border-accent-action transition-colors hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
       />
       <button
         type="button"
@@ -147,7 +147,7 @@ function DraggableTaskCard({
         {task.title}
       </button>
       {task.priority && task.priority <= 2 && (
-        <span className="flex-shrink-0 rounded bg-error/10 px-1 text-[10px] text-error">
+        <span className="flex-shrink-0 rounded border border-accent-action bg-surface-tertiary px-1 text-[10px] font-semibold text-on-surface-secondary">
           P{task.priority}
         </span>
       )}

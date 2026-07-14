@@ -31,6 +31,25 @@ interface RouteState {
   focusModeOpen: boolean;
 }
 
+export type NavigationBlocker = () => boolean;
+export type RegisterNavigationBlocker = (blocker: NavigationBlocker) => () => void;
+
+const ROUTE_HISTORY_INDEX = "__junbanRouteIndex";
+
+function routeHistoryIndex(): number | null {
+  const state = window.history.state as Record<string, unknown> | null;
+  const index = state?.[ROUTE_HISTORY_INDEX];
+  return typeof index === "number" && Number.isFinite(index) ? index : null;
+}
+
+function routeHistoryState(index: number): Record<string, unknown> {
+  const state = window.history.state;
+  return {
+    ...(state && typeof state === "object" ? state : {}),
+    [ROUTE_HISTORY_INDEX]: index,
+  };
+}
+
 const DEFAULT_ROUTE_STATE: RouteState = {
   view: "inbox",
   projectId: null,
@@ -218,6 +237,19 @@ export function useRouting() {
   const [focusModeOpen, setFocusModeOpen] = useState(false);
   const [routeReady, setRouteReady] = useState(false);
   const navigationKeyRef = useRef<string | null>(null);
+  const acceptedHashRef = useRef("");
+  const acceptedHistoryIndexRef = useRef<number | null>(null);
+  const restoringHistoryRef = useRef(false);
+  const navigationBlockerRef = useRef<NavigationBlocker | null>(null);
+
+  const registerNavigationBlocker = useCallback<RegisterNavigationBlocker>((blocker) => {
+    navigationBlockerRef.current = blocker;
+    return () => {
+      if (navigationBlockerRef.current === blocker) navigationBlockerRef.current = null;
+    };
+  }, []);
+
+  const navigationIsBlocked = useCallback(() => navigationBlockerRef.current?.() === true, []);
 
   const applyRouteState = useCallback((route: RouteState) => {
     setCurrentView(route.view);
@@ -230,9 +262,45 @@ export function useRouting() {
 
   // Sync from hash on mount and popstate/hashchange
   useEffect(() => {
-    const syncRouteFromLocation = () => {
+    const syncRouteFromLocation = (event?: Event) => {
+      if (navigationIsBlocked()) {
+        if (restoringHistoryRef.current && event?.type === "hashchange") return;
+
+        const acceptedHash = acceptedHashRef.current;
+        const acceptedIndex = acceptedHistoryIndexRef.current;
+        const targetIndex = routeHistoryIndex();
+        if (
+          event?.type === "popstate" &&
+          acceptedIndex !== null &&
+          targetIndex !== null &&
+          acceptedIndex !== targetIndex
+        ) {
+          restoringHistoryRef.current = true;
+          window.history.go(acceptedIndex - targetIndex);
+          return;
+        }
+
+        restoringHistoryRef.current = false;
+        if (acceptedHash && window.location.hash !== acceptedHash) {
+          window.history.replaceState(
+            routeHistoryState(acceptedIndex ?? targetIndex ?? 0),
+            "",
+            acceptedHash,
+          );
+        }
+        return;
+      }
+
+      restoringHistoryRef.current = false;
       const route = parseRouteStateFromHash(window.location.hash, startView);
       applyRouteState(route);
+      let historyIndex = routeHistoryIndex();
+      if (historyIndex === null) {
+        historyIndex = (acceptedHistoryIndexRef.current ?? -1) + 1;
+        window.history.replaceState(routeHistoryState(historyIndex), "", window.location.href);
+      }
+      acceptedHashRef.current = window.location.hash;
+      acceptedHistoryIndexRef.current = historyIndex;
       navigationKeyRef.current = `${route.view}:${route.projectId ?? ""}:${route.taskId ?? ""}:${route.pluginViewId ?? ""}:${route.filterId ?? ""}`;
     };
 
@@ -245,7 +313,7 @@ export function useRouting() {
       window.removeEventListener("popstate", syncRouteFromLocation);
       window.removeEventListener("hashchange", syncRouteFromLocation);
     };
-  }, [applyRouteState, startView]);
+  }, [applyRouteState, navigationIsBlocked, startView]);
 
   // Push/replace hash when route state changes
   useEffect(() => {
@@ -263,16 +331,26 @@ export function useRouting() {
     const nextHash = buildHashFromRoute(route);
     const navigationKey = `${currentView}:${selectedProjectId ?? ""}:${selectedRouteTaskId ?? ""}:${selectedPluginViewId ?? ""}:${selectedFilterId ?? ""}`;
 
+    const currentHistoryIndex = routeHistoryIndex() ?? acceptedHistoryIndexRef.current ?? 0;
     if (window.location.hash === nextHash) {
+      if (routeHistoryIndex() === null) {
+        window.history.replaceState(routeHistoryState(currentHistoryIndex), "", nextHash);
+      }
+      acceptedHashRef.current = nextHash;
+      acceptedHistoryIndexRef.current = currentHistoryIndex;
       navigationKeyRef.current = navigationKey;
       return;
     }
 
-    if (navigationKeyRef.current === navigationKey) {
-      window.history.replaceState(null, "", nextHash);
+    const replacingCurrentEntry = navigationKeyRef.current === navigationKey;
+    const nextHistoryIndex = replacingCurrentEntry ? currentHistoryIndex : currentHistoryIndex + 1;
+    if (replacingCurrentEntry) {
+      window.history.replaceState(routeHistoryState(nextHistoryIndex), "", nextHash);
     } else {
-      window.history.pushState(null, "", nextHash);
+      window.history.pushState(routeHistoryState(nextHistoryIndex), "", nextHash);
     }
+    acceptedHashRef.current = nextHash;
+    acceptedHistoryIndexRef.current = nextHistoryIndex;
     navigationKeyRef.current = navigationKey;
   }, [
     routeReady,
@@ -286,6 +364,7 @@ export function useRouting() {
 
   const handleNavigate = useCallback(
     (view: string, id?: string) => {
+      if (navigationIsBlocked()) return;
       beginNamedPerfSpan("junban:route-change");
       const legacyRoute = toLegacyPluginRoute(view);
       const nextRoute: RouteState = {
@@ -299,7 +378,7 @@ export function useRouting() {
 
       applyRouteState(nextRoute);
     },
-    [applyRouteState, focusModeOpen],
+    [applyRouteState, focusModeOpen, navigationIsBlocked],
   );
 
   const openSettingsTab = useCallback((tab: SettingsTab) => {
@@ -318,6 +397,7 @@ export function useRouting() {
     focusModeOpen,
     setFocusModeOpen,
     handleNavigate,
+    registerNavigationBlocker,
     openSettingsTab,
   };
 }

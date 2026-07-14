@@ -14,7 +14,6 @@ import {
 import { Calendar, GripVertical } from "lucide-react";
 import type { Task, Project, Section } from "../../core/types.js";
 import { getPriority } from "../../core/priorities.js";
-import { hexToRgba } from "../../utils/color.js";
 import { isTaskMutationApplied, type TaskMutationOutcome } from "../task-mutations.js";
 import {
   TaskMutationFeedback,
@@ -70,9 +69,6 @@ function DraggableCard({
   const priorityBorder = task.priority ? (PRIORITY_BORDER_COLORS[task.priority] ?? "") : "";
   const isOverdue =
     task.dueDate && task.status === "pending" && new Date(task.dueDate) < new Date();
-  const priorityCircleColor = task.priority
-    ? `border-priority-${task.priority}`
-    : "border-on-surface-muted";
   const completionErrorId = `board-completion-error-${task.id}`;
 
   return (
@@ -112,9 +108,17 @@ function DraggableCard({
               : `Complete task: ${task.title}${priority ? ` (${priority.label})` : ""}`
           }
           className={`mt-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full border-2 transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-action focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60 ${
-            task.status === "completed" ? "bg-success border-success" : priorityCircleColor
+            task.status === "completed" ? "bg-success border-success" : "border-accent-action"
           }`}
-        />
+        >
+          {task.status === "pending" && task.priority && (
+            <span
+              aria-hidden="true"
+              className="h-1.5 w-1.5 rounded-full"
+              style={{ backgroundColor: `var(--color-priority-${task.priority})` }}
+            />
+          )}
+        </button>
 
         {/* Dedicated semantic open-details target. */}
         <button
@@ -135,15 +139,15 @@ function DraggableCard({
           {task.tags.map((tag) => (
             <span
               key={tag.id}
-              className={`rounded-md px-1.5 py-0 font-mono text-xs ${
-                tag.color ? "" : "bg-surface-tertiary text-on-surface-secondary"
-              }`}
-              style={
-                tag.color
-                  ? { backgroundColor: hexToRgba(tag.color, 0.15), color: tag.color }
-                  : undefined
-              }
+              className="inline-flex items-center gap-1 rounded-md border border-accent-action bg-surface-tertiary px-1.5 py-0 font-mono text-xs text-on-surface-secondary"
             >
+              {tag.color && (
+                <span
+                  aria-hidden="true"
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: tag.color }}
+                />
+              )}
               {tag.name}
             </span>
           ))}

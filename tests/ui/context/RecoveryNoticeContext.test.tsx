@@ -30,6 +30,7 @@ vi.mock("../../../src/ui/native-lifecycle.js", () => ({
 import { ApplicationLifecycleProvider } from "../../../src/ui/context/ApplicationLifecycleContext.js";
 import { RecoveryNoticeProvider } from "../../../src/ui/context/RecoveryNoticeContext.js";
 import { SettingsProvider, useGeneralSettings } from "../../../src/ui/context/SettingsContext.js";
+import { ConfirmDialog } from "../../../src/ui/components/ConfirmDialog.js";
 import { useFocusTrap } from "../../../src/ui/hooks/useFocusTrap.js";
 
 function SettingsFailureControl() {
@@ -63,17 +64,42 @@ function FocusedModal({ nested = false }: { nested?: boolean }) {
   useFocusTrap(childRef, childOpen);
 
   return (
-    <div ref={parentRef} role="dialog" aria-modal="true" aria-label="Other modal">
-      <button type="button" data-autofocus onClick={() => setChildOpen(true)}>
-        Open nested modal
-      </button>
-      {nested && childOpen && (
-        <div ref={childRef} role="dialog" aria-modal="true" aria-label="Nested modal">
-          <button type="button" data-autofocus onClick={() => setChildOpen(false)}>
-            Close nested modal
-          </button>
-        </div>
-      )}
+    <div role="dialog" aria-modal="true" aria-label="Task details">
+      <div ref={parentRef} data-testid="task-detail-trap">
+        <button type="button" data-autofocus onClick={() => setChildOpen(true)}>
+          Open nested modal
+        </button>
+        {nested && childOpen && (
+          <div role="dialog" aria-modal="true" aria-label="Nested modal">
+            <div ref={childRef} data-testid="nested-trap">
+              <button type="button" data-autofocus onClick={() => setChildOpen(false)}>
+                Close nested modal
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ConfirmDialogHarness() {
+  const parentRef = useRef<HTMLDivElement>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  useFocusTrap(parentRef, true);
+  return (
+    <div role="dialog" aria-modal="true" aria-label="Parent modal">
+      <div ref={parentRef} data-testid="parent-trap">
+        <button type="button" data-autofocus onClick={() => setConfirmOpen(true)}>
+          Open confirm
+        </button>
+        <ConfirmDialog
+          open={confirmOpen}
+          message="Confirm the action"
+          onConfirm={() => setConfirmOpen(false)}
+          onCancel={() => setConfirmOpen(false)}
+        />
+      </div>
     </div>
   );
 }
@@ -129,8 +155,11 @@ describe("recovery notice focus ownership", () => {
     );
     dispatchDurabilityFailure();
 
-    const dialog = screen.getByRole("dialog", { name: "Other modal" });
-    await waitFor(() => expect(dialog).toContainElement(screen.getByRole("alert")));
+    const trap = screen.getByTestId("task-detail-trap");
+    await waitFor(() => expect(trap).toContainElement(screen.getByRole("alert")));
+    expect(screen.getByRole("alert").parentElement).toBe(
+      trap.querySelector("[data-recovery-notice-host]"),
+    );
     screen.getByRole("button", { name: "Open nested modal" }).focus();
     await user.tab();
     expect(screen.getByRole("button", { name: "Retry save" })).toHaveFocus();
@@ -149,18 +178,56 @@ describe("recovery notice focus ownership", () => {
     );
     dispatchDurabilityFailure();
 
-    const parent = screen.getByRole("dialog", { name: "Other modal" });
+    const parent = screen.getByRole("dialog", { name: "Task details" });
     const originalAlert = screen.getByRole("alert");
     await waitFor(() => expect(parent).toContainElement(originalAlert));
     const opener = screen.getByRole("button", { name: "Open nested modal" });
     await user.click(opener);
 
-    const nested = screen.getByRole("dialog", { name: "Nested modal" });
-    await waitFor(() => expect(nested).toContainElement(originalAlert));
+    screen.getByRole("dialog", { name: "Nested modal" });
+    const nestedTrap = screen.getByTestId("nested-trap");
+    await waitFor(() => expect(nestedTrap).toContainElement(originalAlert));
     expect(screen.getAllByRole("alert")).toHaveLength(1);
     await user.click(screen.getByRole("button", { name: "Close nested modal" }));
 
     await waitFor(() => expect(parent).toContainElement(originalAlert));
+    expect(opener).toHaveFocus();
+  });
+
+  it("moves Retry and Dismiss into an actual nested ConfirmDialog trap", async () => {
+    const user = userEvent.setup();
+    render(
+      <RecoveryNoticeProvider>
+        <ApplicationLifecycleProvider>
+          <ConfirmDialogHarness />
+        </ApplicationLifecycleProvider>
+      </RecoveryNoticeProvider>,
+    );
+    dispatchDurabilityFailure();
+
+    const parentTrap = screen.getByTestId("parent-trap");
+    const alert = screen.getByRole("alert");
+    await waitFor(() => expect(parentTrap).toContainElement(alert));
+    const opener = screen.getByRole("button", { name: "Open confirm" });
+    await user.click(opener);
+
+    const confirm = screen.getByRole("dialog", { name: "Are you sure?" });
+    const confirmTrap = confirm.querySelector<HTMLElement>('[data-focus-trap-active="true"]');
+    expect(confirmTrap).not.toBeNull();
+    await waitFor(() => expect(confirmTrap).toContainElement(alert));
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Delete" })).toHaveFocus());
+
+    screen.getByRole("button", { name: "Cancel" }).focus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Delete" })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Retry save" })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Dismiss" })).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(parentTrap).toContainElement(alert));
     expect(opener).toHaveFocus();
   });
 

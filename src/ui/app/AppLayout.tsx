@@ -17,7 +17,7 @@ import type {
   TaskActivity,
   UpdateTaskInput,
 } from "../../core/types.js";
-import type { View } from "../hooks/useRouting.js";
+import type { RegisterNavigationBlocker, View } from "../hooks/useRouting.js";
 import type { ViewInfo, PanelInfo } from "../api/plugins.js";
 import type { ParsedTaskInput } from "./ViewRenderer.js";
 import type { ApplicationMutationOptions } from "../../application/operations.js";
@@ -96,6 +96,7 @@ interface AppLayoutProps {
 
   // Handlers
   handleNavigate: (view: View | string, id?: string) => void;
+  registerNavigationBlocker: RegisterNavigationBlocker;
   handleOpenSettings: () => void;
   handleAddTask: () => void;
   handleOpenVoice: () => void;
@@ -185,6 +186,7 @@ export function AppLayout({
   commentsActivityLoadState,
   onRetryCommentsActivity,
   handleNavigate,
+  registerNavigationBlocker,
   handleOpenSettings,
   handleAddTask,
   handleOpenVoice,
@@ -373,6 +375,7 @@ export function AppLayout({
                       handleUpdateDueDate={handleUpdateDueDate}
                       handleContextMenu={handleContextMenu}
                       handleNavigate={handleNavigate}
+                      registerNavigationBlocker={registerNavigationBlocker}
                       handleCreateSection={handleCreateSection}
                       handleUpdateSection={handleUpdateSection}
                       handleDeleteSection={handleDeleteSection}

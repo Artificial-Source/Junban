@@ -54,6 +54,7 @@ function AppContent() {
     focusModeOpen,
     setFocusModeOpen,
     handleNavigate,
+    registerNavigationBlocker,
     openSettingsTab,
   } = routing;
 
@@ -228,7 +229,7 @@ function AppContent() {
     onSelect: handleSelectTask,
     onOpen: handleSelectTask,
     onClose: handleCloseDetail,
-    enabled: !commandPaletteOpen,
+    enabled: !commandPaletteOpen && selectedTask === null,
   });
 
   // ── Reminders ──
@@ -275,6 +276,7 @@ function AppContent() {
     setQuickAddOpen,
     handleNavigate,
     featureSettings.feature_chords !== "false",
+    selectedTask === null,
   );
   const [settingsReturnFocusTarget, setSettingsReturnFocusTarget] = useState<HTMLElement | null>(
     null,
@@ -473,6 +475,7 @@ function AppContent() {
           if (selectedTask) void fetchCommentsAndActivity(selectedTask.id);
         }}
         handleNavigate={handleNavigate}
+        registerNavigationBlocker={registerNavigationBlocker}
         handleOpenSettings={handleOpenSettings}
         handleAddTask={handlers.handleAddTask}
         handleOpenVoice={handlers.handleOpenVoice}

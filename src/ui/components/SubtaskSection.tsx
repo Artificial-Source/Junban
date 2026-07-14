@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useMemo } from "react";
+import { useState, useRef, useCallback, useId, useMemo } from "react";
 import { Plus, ChevronDown } from "lucide-react";
 import {
   DndContext,
@@ -55,6 +55,7 @@ export function SubtaskSection({
   onFocusedIdxChange,
 }: SubtaskSectionProps) {
   const [subtasksExpanded, setSubtasksExpanded] = useState(true);
+  const contentId = useId();
   const [addingSubtask, setAddingSubtask] = useState(false);
   const [subtaskTitle, setSubtaskTitle] = useState("");
   const subtaskInputRef = useRef<HTMLInputElement>(null);
@@ -208,7 +209,10 @@ export function SubtaskSection({
       {/* Section header */}
       <div className="flex items-center justify-between px-2">
         <button
+          type="button"
           onClick={() => setSubtasksExpanded((prev) => !prev)}
+          aria-expanded={subtasksExpanded}
+          aria-controls={contentId}
           className="flex items-center gap-2 text-xs font-medium text-on-surface-muted uppercase tracking-wider hover:text-on-surface transition-colors"
         >
           <ChevronDown
@@ -247,8 +251,11 @@ export function SubtaskSection({
         </div>
       )}
 
-      {/* Collapsible content */}
+      {/* `hidden` keeps aria-controls resolvable while removing every child
+          control from both the tab order and accessibility tree. */}
       <div
+        id={contentId}
+        hidden={!subtasksExpanded}
         className="grid transition-[grid-template-rows] duration-200 ease-in-out"
         style={{ gridTemplateRows: subtasksExpanded ? "1fr" : "0fr" }}
       >
@@ -317,7 +324,7 @@ export function SubtaskSection({
                   className="flex-1 text-sm bg-transparent border-none outline-none text-on-surface placeholder-on-surface-muted"
                 />
               </div>
-            ) : !subtasksExpanded ? null : (
+            ) : (
               <button
                 onClick={() => {
                   setAddingSubtask(true);

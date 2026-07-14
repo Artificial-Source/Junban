@@ -79,7 +79,17 @@ vi.mock("../../../src/ui/api/settings.js", () => ({
 vi.mock("../../../src/utils/tauri.js", () => ({ isTauri: () => false }));
 
 import { useAppState } from "../../../src/ui/app/useAppState.js";
-import { publishSavedFiltersChanged } from "../../../src/ui/saved-filters.js";
+import { coordinateSavedFiltersWrite } from "../../../src/ui/saved-filters.js";
+
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((nextResolve, nextReject) => {
+    resolve = nextResolve;
+    reject = nextReject;
+  });
+  return { promise, resolve, reject };
+}
 
 function RecoveryHarness() {
   const state = useAppState({
@@ -184,8 +194,16 @@ describe("useAppState auxiliary read recovery", () => {
     render(<RecoveryHarness />);
     await act(async () => vi.advanceTimersByTimeAsync(250));
 
-    act(() => {
-      publishSavedFiltersChanged([{ id: "committed", name: "Committed filter", query: "p1" }]);
+    await act(async () => {
+      await coordinateSavedFiltersWrite(
+        [{ id: "committed", name: "Committed filter", query: "p1" }],
+        async () => {
+          throw Object.assign(new Error("save pending"), {
+            code: "POST_COMMIT_DURABILITY_FAILED",
+            committed: true,
+          });
+        },
+      );
     });
     expect(screen.getByTestId("filters-status")).toHaveTextContent("ready");
     expect(screen.getByTestId("filters-has-data")).toHaveTextContent("true");
@@ -196,6 +214,36 @@ describe("useAppState auxiliary read recovery", () => {
     });
     expect(screen.getByTestId("filters")).toHaveTextContent("Committed filter");
     expect(screen.getByTestId("filters")).not.toHaveTextContent("Stale filter");
+  });
+
+  it("retains the acknowledged filters when a newer write fails and an older write settles", async () => {
+    appStateMocks.savedFiltersSetting.mockResolvedValueOnce(
+      JSON.stringify([{ id: "known", name: "Known filter", query: "p1" }]),
+    );
+    render(<RecoveryHarness />);
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    await waitFor(() => expect(screen.getByTestId("filters")).toHaveTextContent("Known filter"));
+
+    const older = deferred<void>();
+    const newer = deferred<void>();
+    const olderWrite = coordinateSavedFiltersWrite(
+      [{ id: "older", name: "Older write", query: "p2" }],
+      () => older.promise,
+    );
+    const newerWrite = coordinateSavedFiltersWrite(
+      [{ id: "newer", name: "Newer write", query: "p3" }],
+      () => newer.promise,
+    );
+
+    await act(async () => newer.reject(new Error("newest failed")));
+    await expect(newerWrite).resolves.toMatchObject({ state: "failed" });
+    await act(async () => older.resolve());
+    await expect(olderWrite).resolves.toMatchObject({ state: "persisted", published: false });
+
+    expect(screen.getByTestId("filters-status")).toHaveTextContent("ready");
+    expect(screen.getByTestId("filters")).toHaveTextContent("Known filter");
+    expect(screen.getByTestId("filters")).not.toHaveTextContent("Older write");
+    expect(screen.getByTestId("filters")).not.toHaveTextContent("Newer write");
   });
 
   it("retains last-known saved filters when a later read fails", async () => {

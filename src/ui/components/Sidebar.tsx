@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback, type MouseEvent as ReactMouseEvent } from "react";
+import { useState, useMemo, useCallback, useId, type MouseEvent as ReactMouseEvent } from "react";
 import type { DragEndEvent } from "@dnd-kit/core";
 import { Inbox } from "lucide-react";
 import type { Project } from "../../core/types.js";
@@ -66,6 +66,7 @@ export function Sidebar({
   selectedFilterId,
 }: SidebarProps) {
   const { settings, updateSetting } = useGeneralSettings();
+  const disclosureIdPrefix = `${useId()}-sidebar-section`;
   const [projectsExpanded, setProjectsExpanded] = useState(true);
   const [favoritesExpanded, setFavoritesExpanded] = useState(true);
   const [toolsExpanded, setToolsExpanded] = useState(true);
@@ -259,6 +260,7 @@ export function Sidebar({
       >
         <div className="flex-1 shrink-0 scrollbar-hide space-y-0.5">
           <ViewNavigation
+            disclosureIdPrefix={disclosureIdPrefix}
             collapsed={collapsed}
             currentView={currentView}
             selectedProjectId={selectedProjectId}

@@ -110,6 +110,61 @@ describe("useRouting", () => {
     expect(result.current.currentView).toBe("today");
   });
 
+  it("keeps overlapping blocker registrations independent through out-of-order cleanup", () => {
+    const { result } = renderHook(() => useRouting());
+    const first = vi.fn(() => false);
+    const second = vi.fn(() => true);
+    let unregisterFirst = () => undefined;
+    let unregisterSecond = () => undefined;
+
+    act(() => {
+      unregisterFirst = result.current.registerNavigationBlocker(first);
+      unregisterSecond = result.current.registerNavigationBlocker(second);
+      result.current.handleNavigate("today");
+    });
+
+    expect(result.current.currentView).toBe("inbox");
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      unregisterFirst();
+      unregisterFirst();
+      result.current.handleNavigate("upcoming");
+    });
+    expect(result.current.currentView).toBe("inbox");
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(2);
+
+    act(() => {
+      unregisterSecond();
+      result.current.handleNavigate("today");
+    });
+    expect(result.current.currentView).toBe("today");
+  });
+
+  it("unregisters only one of two registrations for the same blocker callback", () => {
+    const { result } = renderHook(() => useRouting());
+    const blocker = vi.fn(() => true);
+    let unregisterFirst = () => undefined;
+    let unregisterSecond = () => undefined;
+
+    act(() => {
+      unregisterFirst = result.current.registerNavigationBlocker(blocker);
+      unregisterSecond = result.current.registerNavigationBlocker(blocker);
+      unregisterFirst();
+      result.current.handleNavigate("today");
+    });
+    expect(result.current.currentView).toBe("inbox");
+    expect(blocker).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      unregisterSecond();
+      result.current.handleNavigate("today");
+    });
+    expect(result.current.currentView).toBe("today");
+  });
+
   it("restores the accepted task hash when popstate is blocked", () => {
     window.location.hash = "#/task/task-42";
     const { result } = renderHook(() => useRouting());

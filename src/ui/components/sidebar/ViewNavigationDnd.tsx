@@ -12,6 +12,7 @@ import { renderSection } from "./NavSection.js";
 import type { ViewNavigationProps } from "./ViewNavigation.js";
 
 export function ViewNavigationDnd({
+  disclosureIdPrefix,
   collapsed,
   currentView,
   selectedProjectId,
@@ -49,6 +50,7 @@ export function ViewNavigationDnd({
   );
 
   const sectionProps = {
+    disclosureIdPrefix,
     collapsed,
     currentView,
     selectedProjectId,

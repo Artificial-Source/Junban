@@ -85,6 +85,10 @@ describe("theme contrast tokens", () => {
     expect(css).toContain("--color-on-accent-action: HighlightText");
     expect(css).toContain("--color-accent-foreground: LinkText");
     expect(css).toContain("--color-focus: Highlight");
+    expect(css).toContain(":focus-visible");
+    expect(css).toContain("outline: 2px solid Highlight !important");
+    expect(css).toContain("border: 1px solid CanvasText");
+    expect(css).toContain("background-image: none");
   });
 
   it("routes all content-bearing accent utilities through semantic roles", () => {
@@ -108,8 +112,18 @@ describe("theme contrast tokens", () => {
     const semanticFiles = sourceFiles.filter((file) =>
       /(?:accent-action|accent-foreground|ring-focus)/.test(fs.readFileSync(file, "utf-8")),
     );
+    const stateIndicatorCss = fs.readFileSync(
+      path.join(process.cwd(), "src/ui/index.css"),
+      "utf-8",
+    );
+    const rawAccentStateIndicators = Array.from(
+      stateIndicatorCss.matchAll(/var\(--color-accent(?=\s*[,)]|\))/g),
+      (match) => match[0],
+    );
 
     expect(violations).toEqual([]);
+    expect(rawAccentStateIndicators).toEqual([]);
+    expect(stateIndicatorCss).toContain("var(--color-accent-action)");
     expect(semanticFiles.length).toBeGreaterThanOrEqual(35);
   });
 

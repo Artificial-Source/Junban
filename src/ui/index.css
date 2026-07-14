@@ -42,6 +42,11 @@
     --color-accent-foreground-hover: LinkText;
     --color-focus: Highlight;
   }
+
+  :focus-visible {
+    outline: 2px solid Highlight !important;
+    outline-offset: 2px !important;
+  }
 }
 
 @layer base {
@@ -235,7 +240,7 @@
   }
   50% {
     transform: scale(1.02);
-    background: color-mix(in srgb, var(--color-accent, #6366f1) 6%, transparent);
+    background: color-mix(in srgb, var(--color-accent-action) 6%, transparent);
   }
   100% {
     opacity: 1;
@@ -380,12 +385,22 @@
   --confetti-drift: 0.65;
 }
 .typing-shimmer {
-  background: linear-gradient(
+  background-color: var(--color-accent-action);
+  background-image: linear-gradient(
     90deg,
-    var(--color-accent, #6366f1) 0%,
-    color-mix(in srgb, var(--color-accent, #6366f1) 40%, transparent) 50%,
-    var(--color-accent, #6366f1) 100%
+    var(--color-accent-action) 0%,
+    var(--color-accent-action-hover) 50%,
+    var(--color-accent-action) 100%
   );
   background-size: 200% 100%;
   animation: typing-shimmer 1.5s ease-in-out infinite;
+}
+
+@media (forced-colors: active) {
+  .typing-shimmer {
+    border: 1px solid CanvasText;
+    background: Highlight;
+    background-image: none;
+    animation: none;
+  }
 }

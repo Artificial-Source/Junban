@@ -209,7 +209,7 @@ Extension cards and `plugin-browser/PluginSettingsPanel.tsx` use the same contra
   - `selectedFilterId?: string | null`
 - **Key Dependencies:** `lucide-react`, `core/types.js`, `api/index.js` (PanelInfo, ViewInfo), `ProjectIcon.tsx`, `PluginIcon.tsx`
 - **Used By:** `App.tsx`
-- **Notes:** The core sidebar stays intentionally lean by default: built-in nav items cover Inbox, Today, Upcoming, and Filters & Labels. Advanced built-in experiences appear only when their built-in plugin is enabled. Plugin views are grouped by navigation, tools, and workspace slots. Sortable item/section containers are presentation-only and never receive drag attributes or a tab stop; lazy DnD attaches pointer and keyboard activation to named 24px `Reorder …` buttons through `setActivatorNodeRef`. Every section toggle exposes `aria-expanded` and a stable `aria-controls` region; project-parent toggles have project-specific expand/collapse names and control stable child-list regions. Collapsed content is removed from the DOM, and therefore from AT/tab traversal. New project remains a named 24px button. The expanded sidebar itself scrolls when height is constrained, keeping Workspace and Settings reachable. Collapsed mode shows icons with keyboard/hover tooltips. Badge counts and project progress remain available.
+- **Notes:** The core sidebar stays intentionally lean by default: built-in nav items cover Inbox, Today, Upcoming, and Filters & Labels. Advanced built-in experiences appear only when their built-in plugin is enabled. Plugin views are grouped by navigation, tools, and workspace slots. Sortable item/section containers are presentation-only and never receive drag attributes or a tab stop; lazy DnD attaches pointer and keyboard activation to named 24px `Reorder …` buttons through `setActivatorNodeRef`. Every section toggle exposes `aria-expanded` and a stable `aria-controls` region. A `useId`-derived prefix namespaces favorite-view, favorite-project, project, saved-filter, tool, and nested project-child regions to the owning Sidebar instance, so concurrently mounted desktop and mobile sidebars never duplicate IDs and each control resolves inside its own navigation landmark. Project-parent toggles have project-specific expand/collapse names and control stable child-list regions. Collapsed content is removed from the DOM, and therefore from AT/tab traversal. New project remains a named 24px button. The expanded sidebar itself scrolls when height is constrained, keeping Workspace and Settings reachable. Collapsed mode shows icons with keyboard/hover tooltips. Badge counts and project progress remain available.
 
 ---
 
@@ -463,14 +463,14 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
 
 #### TypingIndicator.tsx
 
-- **Path:** `src/ui/components/chat/TypingIndicator.tsx` (27 lines)
-- **Purpose:** Animated typing/thinking indicator shown while the AI is generating a response. Displays a pulsing Bot avatar with a shimmer bar.
+- **Path:** `src/ui/components/chat/TypingIndicator.tsx`
+- **Purpose:** Polite bounded typing/thinking status shown while the AI is generating a response. It announces a short static message while displaying a pulsing Bot avatar with a shimmer bar.
 - **Key Exports:** `TypingIndicator` (wrapped in `React.memo`)
 - **Props:**
   - `mode?: "panel" | "view"` -- controls avatar size (24/28px)
 - **Key Dependencies:** `lucide-react` (Bot)
 - **Used By:** `AIChatPanel.tsx`
-- **Notes:** Avatar uses `animate-pulse`. Content area shows a `typing-shimmer` CSS animation on a 20px-wide bar. Minimal component with no interactivity.
+- **Notes:** The container is an atomic `role="status"` polite live region. Avatar and shimmer visuals are `aria-hidden`; the shimmer uses semantic action tokens instead of the arbitrary raw accent. Forced-colors mode replaces its gradient and infinite animation with a visible `Highlight` fill and `CanvasText` border.
 
 ---
 

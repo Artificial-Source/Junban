@@ -8,6 +8,7 @@ import { renderSection } from "./NavSection.js";
 import { CollapsedNav } from "./CollapsedNav.js";
 
 interface ViewNavigationProps {
+  disclosureIdPrefix: string;
   collapsed: boolean;
   currentView: string;
   selectedProjectId: string | null;
@@ -60,6 +61,7 @@ interface ViewNavigationProps {
 
 function ExpandedNavigation(props: ViewNavigationProps) {
   const {
+    disclosureIdPrefix,
     collapsed,
     currentView,
     selectedProjectId,
@@ -92,6 +94,7 @@ function ExpandedNavigation(props: ViewNavigationProps) {
   } = props;
 
   const sectionProps = {
+    disclosureIdPrefix,
     collapsed,
     currentView,
     selectedProjectId,

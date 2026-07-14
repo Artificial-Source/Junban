@@ -1,8 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
-vi.mock("../../../src/ui/components/Sidebar.js", () => ({
-  Sidebar: () => <nav aria-label="Sidebar" />,
+vi.mock("../../../src/ui/context/SettingsContext.js", () => ({
+  useGeneralSettings: () => ({
+    settings: {
+      feature_filters_labels: "true",
+      sidebar_favorite_views: "today",
+      sidebar_section_order: "",
+      sidebar_nav_order: "",
+    },
+    updateSetting: vi.fn(),
+  }),
 }));
 
 vi.mock("../../../src/ui/app/ViewRenderer.js", () => ({
@@ -158,6 +166,71 @@ describe("AppLayout accessibility semantics", () => {
 
     expect(document.activeElement).toBe(main);
     opener.remove();
+  });
+
+  it("keeps desktop and mounted mobile sidebar disclosures scoped to their own DOM", async () => {
+    const parentProject = {
+      id: "project-parent",
+      name: "Work",
+      color: "#3b82f6",
+      icon: null,
+      parentId: null,
+      isFavorite: true,
+      viewStyle: "list",
+      sortOrder: 0,
+      archived: false,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    const childProject = {
+      ...parentProject,
+      id: "project-child",
+      name: "Launch",
+      parentId: parentProject.id,
+      isFavorite: false,
+    };
+
+    render(
+      <AppLayout
+        {...makeProps({
+          isMobile: true,
+          drawerOpen: true,
+          projects: [parentProject, childProject],
+          savedFilters: [{ id: "custom", name: "Custom", query: "tag:custom" }],
+          pluginViews: [
+            {
+              id: "community",
+              name: "Community",
+              icon: "puzzle",
+              slot: "navigation",
+              contentType: "react",
+              pluginId: "community",
+            },
+          ],
+        })}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(screen.getAllByRole("complementary", { name: "Main navigation" })).toHaveLength(2),
+    );
+    const sidebars = screen.getAllByRole("complementary", { name: "Main navigation" });
+    const allIds = new Set<string>();
+
+    for (const sidebar of sidebars) {
+      for (const name of ["Favorite Views", "Favorites", "My Projects", "My Views", "Tools"]) {
+        const controlsId = within(sidebar)
+          .getByRole("button", { name })
+          .getAttribute("aria-controls");
+        expect(controlsId).toBeTruthy();
+        expect(
+          Array.from(sidebar.querySelectorAll<HTMLElement>("[id]")).some(
+            (region) => region.id === controlsId,
+          ),
+        ).toBe(true);
+        expect(allIds.has(controlsId!)).toBe(false);
+        allIds.add(controlsId!);
+      }
+    }
   });
 
   it("moves focus when a full task route changes to another task", () => {

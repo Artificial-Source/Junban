@@ -240,16 +240,23 @@ export function useRouting() {
   const acceptedHashRef = useRef("");
   const acceptedHistoryIndexRef = useRef<number | null>(null);
   const restoringHistoryRef = useRef(false);
-  const navigationBlockerRef = useRef<NavigationBlocker | null>(null);
+  const navigationBlockersRef = useRef(new Set<{ blocker: NavigationBlocker }>());
 
   const registerNavigationBlocker = useCallback<RegisterNavigationBlocker>((blocker) => {
-    navigationBlockerRef.current = blocker;
+    const registration = { blocker };
+    navigationBlockersRef.current.add(registration);
     return () => {
-      if (navigationBlockerRef.current === blocker) navigationBlockerRef.current = null;
+      navigationBlockersRef.current.delete(registration);
     };
   }, []);
 
-  const navigationIsBlocked = useCallback(() => navigationBlockerRef.current?.() === true, []);
+  const navigationIsBlocked = useCallback(() => {
+    let blocked = false;
+    for (const { blocker } of navigationBlockersRef.current) {
+      if (blocker()) blocked = true;
+    }
+    return blocked;
+  }, []);
 
   const applyRouteState = useCallback((route: RouteState) => {
     setCurrentView(route.view);

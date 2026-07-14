@@ -39,12 +39,51 @@ async function flushMicrotasks(): Promise<void> {
 describe("renderer native lifecycle shell", () => {
   beforeEach(() => {
     vi.resetModules();
+    window.history.replaceState(null, "", "/");
     state.direct = false;
     state.handler = null;
     state.getServices.mockReset();
     state.listen.mockClear();
     state.invoke.mockReset();
     state.invoke.mockResolvedValue(undefined);
+  });
+
+  it("does not install or handle shutdown events in the quick-capture renderer", async () => {
+    window.history.replaceState(null, "", "/quick-capture");
+    const { installNativeLifecycle, isMainApplicationRenderer, requestNativeApplicationShutdown } =
+      await import("../../src/ui/native-lifecycle.js");
+
+    expect(isMainApplicationRenderer()).toBe(false);
+    await installNativeLifecycle();
+    await expect(requestNativeApplicationShutdown("quit")).rejects.toThrow("main renderer");
+
+    expect(state.listen).not.toHaveBeenCalled();
+    expect(state.invoke).not.toHaveBeenCalled();
+    expect(state.handler).toBeNull();
+  });
+
+  it("unlistens when native readiness acknowledgement fails", async () => {
+    const unlisten = vi.fn(() => {
+      state.handler = null;
+    });
+    state.listen.mockImplementationOnce(
+      async (_event: string, handler: (event: { payload: unknown }) => void) => {
+        state.handler = handler;
+        return unlisten;
+      },
+    );
+    state.invoke.mockRejectedValueOnce(new Error("readiness unavailable"));
+    const { installNativeLifecycle } = await import("../../src/ui/native-lifecycle.js");
+
+    await expect(installNativeLifecycle()).rejects.toThrow("readiness unavailable");
+
+    expect(unlisten).toHaveBeenCalledTimes(1);
+    expect(state.handler).toBeNull();
+
+    state.invoke.mockResolvedValue(undefined);
+    await installNativeLifecycle();
+    expect(state.listen).toHaveBeenCalledTimes(2);
+    expect(state.invoke).toHaveBeenLastCalledWith("renderer_ready_for_shutdown");
   });
 
   it("handles the typed native object payload and waits for fetch-mode teardown", async () => {

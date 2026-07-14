@@ -69,6 +69,12 @@ async function cancelRendererShutdownPreparation(action: ApplicationShutdownActi
   if (preparedDirectRuntime === runtime) preparedDirectRuntime = null;
 }
 
+export function isMainApplicationRenderer(
+  pathname = typeof window === "undefined" ? "/" : window.location.pathname,
+): boolean {
+  return pathname !== "/quick-capture";
+}
+
 function getShellLifecycle(): ApplicationLifecycleOwner {
   shellLifecycle ??= createApplicationLifecycle({
     write: async () => undefined,
@@ -79,9 +85,9 @@ function getShellLifecycle(): ApplicationLifecycleOwner {
   return shellLifecycle;
 }
 
-/** Install the native listener independently of direct/fetch runtime bootstrap. */
+/** Install the native listener only in the main application renderer. */
 export function installNativeLifecycle(): Promise<void> {
-  if (!isTauri()) return Promise.resolve();
+  if (!isTauri() || !isMainApplicationRenderer()) return Promise.resolve();
   return getShellLifecycle().start();
 }
 
@@ -89,7 +95,9 @@ export function installNativeLifecycle(): Promise<void> {
 export async function requestNativeApplicationShutdown(
   action: ApplicationShutdownAction,
 ): Promise<void> {
-  if (!isTauri()) throw new Error("Native application shutdown is unavailable");
+  if (!isTauri() || !isMainApplicationRenderer()) {
+    throw new Error("Native application shutdown is available only in the main renderer");
+  }
   const lifecycle = getShellLifecycle();
   await lifecycle.start();
   await lifecycle.requestShutdown(action);

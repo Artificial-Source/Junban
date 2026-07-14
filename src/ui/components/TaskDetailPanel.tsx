@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Task, UpdateTaskInput, TaskComment, TaskActivity } from "../../core/types.js";
 import type { DataLoadState, ScopedDataLoadState } from "../context/AppStateContext.js";
+import type { RegisterNavigationBlocker } from "../hooks/useRouting.js";
+import { useBeforeUnloadGuard } from "../hooks/useBeforeUnloadGuard.js";
 import * as taskApi from "../api/tasks.js";
 import { SubtaskSection } from "./SubtaskSection.js";
 import { TaskMetadataSidebar } from "./TaskMetadataSidebar.js";
@@ -46,6 +48,7 @@ interface TaskDetailPanelProps {
   onAddComment?: (taskId: string, content: string) => Promise<void>;
   onUpdateComment?: (commentId: string, content: string) => Promise<void>;
   onDeleteComment?: (commentId: string) => Promise<void>;
+  registerNavigationBlocker?: RegisterNavigationBlocker;
 }
 
 export function TaskDetailPanel({
@@ -76,6 +79,7 @@ export function TaskDetailPanel({
   onAddComment,
   onUpdateComment,
   onDeleteComment,
+  registerNavigationBlocker,
 }: TaskDetailPanelProps) {
   const { settings } = useGeneralSettings();
   const [title, setTitle] = useState(task.title);
@@ -256,6 +260,19 @@ export function TaskDetailPanel({
   }, []);
 
   const mutationPending = trackedMutationPending || relationMutationPending;
+  useBeforeUnloadGuard(mutationPending);
+
+  const routeNavigationIsBlocked = useCallback(() => {
+    if (pendingMutationCountRef.current === 0 && !relationMutationPendingRef.current) return false;
+    setDismissFeedback("Save in progress. Wait for it to finish before leaving this task.");
+    return true;
+  }, []);
+
+  useEffect(() => {
+    if (!registerNavigationBlocker) return;
+    return registerNavigationBlocker(routeNavigationIsBlocked);
+  }, [registerNavigationBlocker, routeNavigationIsBlocked]);
+
   const requestClose = useCallback(() => {
     if (pendingMutationCountRef.current > 0 || relationMutationPendingRef.current) {
       setDismissFeedback("Save in progress. Wait for it to finish before closing task details.");

@@ -14,6 +14,7 @@ vi.mock("../../../src/ui/api/index.js", () => ({
 }));
 
 import { PluginSettings } from "../../../src/ui/components/plugin-browser/PluginSettingsPanel.js";
+import { resetPluginSettingsPanelStateForTests } from "../../../src/ui/components/plugin-browser/plugin-settings-state.js";
 
 const definitions = [
   {
@@ -36,6 +37,7 @@ function deferred<T>() {
 
 describe("PluginSettingsPanel", () => {
   beforeEach(() => {
+    resetPluginSettingsPanelStateForTests();
     vi.clearAllMocks();
     pluginSettingsMocks.getPluginSettings.mockResolvedValue({ greeting: "hello" });
     pluginSettingsMocks.updatePluginSetting.mockResolvedValue(undefined);
@@ -81,145 +83,154 @@ describe("PluginSettingsPanel", () => {
     expect(input).toHaveValue("my unsaved draft");
   });
 
-  it("fences stale setting loads across plugin A to B to A navigation", async () => {
-    const olderA = deferred<Record<string, unknown>>();
-    const staleB = deferred<Record<string, unknown>>();
-    const currentA = deferred<Record<string, unknown>>();
+  it("joins the same plugin load across A to B to A without accepting B settlement", async () => {
+    const pendingA = deferred<Record<string, unknown>>();
+    const pendingB = deferred<Record<string, unknown>>();
     pluginSettingsMocks.getPluginSettings
-      .mockImplementationOnce(() => olderA.promise)
-      .mockImplementationOnce(() => staleB.promise)
-      .mockImplementationOnce(() => currentA.promise);
+      .mockImplementationOnce(() => pendingA.promise)
+      .mockImplementationOnce(() => pendingB.promise);
 
     const view = render(<PluginSettings pluginId="plugin-a" definitions={definitions} />);
     await waitFor(() => expect(pluginSettingsMocks.getPluginSettings).toHaveBeenCalledTimes(1));
     view.rerender(<PluginSettings pluginId="plugin-b" definitions={definitions} />);
     await waitFor(() => expect(pluginSettingsMocks.getPluginSettings).toHaveBeenCalledTimes(2));
     view.rerender(<PluginSettings pluginId="plugin-a" definitions={definitions} />);
-    await waitFor(() => expect(pluginSettingsMocks.getPluginSettings).toHaveBeenCalledTimes(3));
 
-    await act(async () => currentA.resolve({ greeting: "current A" }));
+    expect(pluginSettingsMocks.getPluginSettings).toHaveBeenCalledTimes(2);
+    await act(async () => pendingA.resolve({ greeting: "current A" }));
     expect(screen.getByRole("textbox", { name: "Greeting" })).toHaveValue("current A");
-    await act(async () => olderA.resolve({ greeting: "stale A" }));
-    await act(async () => staleB.reject(new Error("stale B failure")));
 
+    await act(async () => pendingB.reject(new Error("B load failure")));
     expect(screen.getByRole("textbox", { name: "Greeting" })).toHaveValue("current A");
-    expect(screen.queryByText("stale A")).not.toBeInTheDocument();
-    expect(screen.queryByText("stale B failure")).not.toBeInTheDocument();
+    expect(screen.queryByText("B load failure")).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("namespaces write settlement across plugin A to B to A navigation", async () => {
-    const oldAWrite = deferred<void>();
-    const currentAWrite = deferred<void>();
+  it("preserves and keeps pending the original A draft across A to B to A navigation", async () => {
+    const pendingAWrite = deferred<void>();
     pluginSettingsMocks.getPluginSettings
       .mockResolvedValueOnce({ greeting: "A initial" })
-      .mockResolvedValueOnce({ greeting: "B value" })
-      .mockResolvedValueOnce({ greeting: "A reloaded" });
-    pluginSettingsMocks.updatePluginSetting
-      .mockImplementationOnce(() => oldAWrite.promise)
-      .mockImplementationOnce(() => currentAWrite.promise);
+      .mockResolvedValueOnce({ greeting: "B value" });
+    pluginSettingsMocks.updatePluginSetting.mockImplementationOnce(() => pendingAWrite.promise);
 
     const view = render(<PluginSettings pluginId="plugin-a" definitions={definitions} />);
     const input = await screen.findByRole("textbox", { name: "Greeting" });
-    await waitFor(() => expect(input).toHaveValue("A initial"));
-    fireEvent.change(input, { target: { value: "old A draft" } });
-
-    view.rerender(<PluginSettings pluginId="plugin-b" definitions={definitions} />);
-    await waitFor(() =>
-      expect(screen.getByRole("textbox", { name: "Greeting" })).toHaveValue("B value"),
-    );
-
-    view.rerender(<PluginSettings pluginId="plugin-a" definitions={definitions} />);
-    await waitFor(() =>
-      expect(screen.getByRole("textbox", { name: "Greeting" })).toHaveValue("A reloaded"),
-    );
-    fireEvent.change(screen.getByRole("textbox", { name: "Greeting" }), {
-      target: { value: "current A draft" },
-    });
-    expect(pluginSettingsMocks.updatePluginSetting).toHaveBeenCalledTimes(1);
-
-    await act(async () => oldAWrite.resolve());
-    await waitFor(() => expect(pluginSettingsMocks.updatePluginSetting).toHaveBeenCalledTimes(2));
-    expect(screen.getByRole("textbox", { name: "Greeting" })).toHaveValue("current A draft");
-    expect(screen.getByText("Saving Greeting...")).toBeInTheDocument();
-
-    await act(async () => currentAWrite.resolve());
-    await waitFor(() => expect(screen.queryByText("Saving Greeting...")).not.toBeInTheDocument());
-    expect(screen.getByRole("textbox", { name: "Greeting" })).toHaveValue("current A draft");
-  });
-
-  it("ignores a rejected old A write while the current A write remains queued", async () => {
-    const oldAWrite = deferred<void>();
-    const currentAWrite = deferred<void>();
-    pluginSettingsMocks.getPluginSettings
-      .mockResolvedValueOnce({ greeting: "A initial" })
-      .mockResolvedValueOnce({ greeting: "B value" })
-      .mockResolvedValueOnce({ greeting: "A reloaded" });
-    pluginSettingsMocks.updatePluginSetting
-      .mockImplementationOnce(() => oldAWrite.promise)
-      .mockImplementationOnce(() => currentAWrite.promise);
-
-    const view = render(<PluginSettings pluginId="plugin-a" definitions={definitions} />);
-    const input = await screen.findByRole("textbox", { name: "Greeting" });
-    fireEvent.change(input, { target: { value: "old A draft" } });
-    view.rerender(<PluginSettings pluginId="plugin-b" definitions={definitions} />);
-    await waitFor(() =>
-      expect(screen.getByRole("textbox", { name: "Greeting" })).toHaveValue("B value"),
-    );
-    view.rerender(<PluginSettings pluginId="plugin-a" definitions={definitions} />);
-    await waitFor(() =>
-      expect(screen.getByRole("textbox", { name: "Greeting" })).toHaveValue("A reloaded"),
-    );
-    fireEvent.change(screen.getByRole("textbox", { name: "Greeting" }), {
-      target: { value: "current A draft" },
-    });
-
-    await act(async () => oldAWrite.reject(new Error("old A failed")));
-    await waitFor(() => expect(pluginSettingsMocks.updatePluginSetting).toHaveBeenCalledTimes(2));
-    expect(screen.queryByText("old A failed")).not.toBeInTheDocument();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.getByText("Saving Greeting...")).toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "Greeting" })).toHaveValue("current A draft");
-
-    await act(async () => currentAWrite.resolve());
-    await waitFor(() => expect(screen.queryByText("Saving Greeting...")).not.toBeInTheDocument());
-    expect(screen.getByRole("textbox", { name: "Greeting" })).toHaveValue("current A draft");
-  });
-
-  it("serializes rapid writes per key and never presents an older response as the saved draft", async () => {
-    const firstWrite = deferred<void>();
-    const secondWrite = deferred<void>();
-    pluginSettingsMocks.updatePluginSetting
-      .mockImplementationOnce(() => firstWrite.promise)
-      .mockImplementationOnce(() => secondWrite.promise);
-    render(<PluginSettings pluginId="example" definitions={definitions} />);
-    const input = await screen.findByRole("textbox", { name: "Greeting" });
-
-    fireEvent.change(input, { target: { value: "first" } });
-    fireEvent.change(input, { target: { value: "latest" } });
-
-    expect(input).toHaveValue("latest");
+    fireEvent.change(input, { target: { value: "A pending draft" } });
     await waitFor(() => expect(pluginSettingsMocks.updatePluginSetting).toHaveBeenCalledTimes(1));
-    expect(pluginSettingsMocks.updatePluginSetting).toHaveBeenNthCalledWith(
-      1,
-      "example",
-      "greeting",
-      "first",
-    );
+    expect(input).toBeDisabled();
 
-    await act(async () => firstWrite.resolve());
-    await waitFor(() => expect(pluginSettingsMocks.updatePluginSetting).toHaveBeenCalledTimes(2));
-    expect(pluginSettingsMocks.updatePluginSetting).toHaveBeenNthCalledWith(
-      2,
-      "example",
-      "greeting",
-      "latest",
+    view.rerender(<PluginSettings pluginId="plugin-b" definitions={definitions} />);
+    await waitFor(() =>
+      expect(screen.getByRole("textbox", { name: "Greeting" })).toHaveValue("B value"),
     );
-    expect(input).toHaveValue("latest");
+    view.rerender(<PluginSettings pluginId="plugin-a" definitions={definitions} />);
+
+    const restoredA = screen.getByRole("textbox", { name: "Greeting" });
+    expect(restoredA).toHaveValue("A pending draft");
+    expect(restoredA).toBeDisabled();
+    expect(screen.getByText("Saving Greeting...")).toBeInTheDocument();
+    expect(pluginSettingsMocks.getPluginSettings).toHaveBeenCalledTimes(2);
+
+    await act(async () => pendingAWrite.resolve());
+    await waitFor(() => expect(restoredA).toBeEnabled());
+    expect(restoredA).toHaveValue("A pending draft");
+    expect(screen.queryByText("Saving Greeting...")).not.toBeInTheDocument();
+  });
+
+  it("retains an original A rejection and ignores a settling B write after returning to A", async () => {
+    const pendingAWrite = deferred<void>();
+    const pendingBWrite = deferred<void>();
+    pluginSettingsMocks.getPluginSettings
+      .mockResolvedValueOnce({ greeting: "A initial" })
+      .mockResolvedValueOnce({ greeting: "B initial" });
+    pluginSettingsMocks.updatePluginSetting
+      .mockImplementationOnce(() => pendingAWrite.promise)
+      .mockImplementationOnce(() => pendingBWrite.promise);
+
+    const view = render(<PluginSettings pluginId="plugin-a" definitions={definitions} />);
+    fireEvent.change(await screen.findByRole("textbox", { name: "Greeting" }), {
+      target: { value: "A rejected draft" },
+    });
+    await waitFor(() => expect(pluginSettingsMocks.updatePluginSetting).toHaveBeenCalledTimes(1));
+
+    view.rerender(<PluginSettings pluginId="plugin-b" definitions={definitions} />);
+    const inputB = await screen.findByRole("textbox", { name: "Greeting" });
+    fireEvent.change(inputB, { target: { value: "B pending draft" } });
+    await waitFor(() => expect(pluginSettingsMocks.updatePluginSetting).toHaveBeenCalledTimes(2));
+
+    view.rerender(<PluginSettings pluginId="plugin-a" definitions={definitions} />);
+    const inputA = screen.getByRole("textbox", { name: "Greeting" });
+    expect(inputA).toHaveValue("A rejected draft");
+    expect(inputA).toBeDisabled();
+
+    await act(async () => pendingBWrite.reject(new Error("B write failed")));
+    expect(screen.queryByText("B write failed")).not.toBeInTheDocument();
+    expect(inputA).toBeDisabled();
     expect(screen.getByText("Saving Greeting...")).toBeInTheDocument();
 
-    await act(async () => secondWrite.resolve());
-    await waitFor(() => expect(screen.queryByText("Saving Greeting...")).toBeNull());
-    expect(input).toHaveValue("latest");
+    await act(async () => pendingAWrite.reject(new Error("A write failed")));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("A write failed");
+    expect(inputA).toHaveValue("A rejected draft");
+    expect(inputA).toBeEnabled();
+  });
+
+  it("keeps write settlement and control state namespaced per setting key", async () => {
+    const greetingWrite = deferred<void>();
+    const salutationWrite = deferred<void>();
+    const twoDefinitions = [
+      ...definitions,
+      { id: "salutation", name: "Salutation", type: "text" as const, default: "hi" },
+    ];
+    pluginSettingsMocks.getPluginSettings.mockResolvedValueOnce({
+      greeting: "hello",
+      salutation: "hi",
+    });
+    pluginSettingsMocks.updatePluginSetting
+      .mockImplementationOnce(() => greetingWrite.promise)
+      .mockImplementationOnce(() => salutationWrite.promise);
+
+    render(<PluginSettings pluginId="two-keys" definitions={twoDefinitions} />);
+    const greeting = await screen.findByRole("textbox", { name: "Greeting" });
+    const salutation = screen.getByRole("textbox", { name: "Salutation" });
+    fireEvent.change(greeting, { target: { value: "pending greeting" } });
+    fireEvent.change(salutation, { target: { value: "pending salutation" } });
+    await waitFor(() => expect(pluginSettingsMocks.updatePluginSetting).toHaveBeenCalledTimes(2));
+
+    expect(greeting).toBeDisabled();
+    expect(salutation).toBeDisabled();
+    await act(async () => greetingWrite.resolve());
+    await waitFor(() => expect(greeting).toBeEnabled());
+    expect(salutation).toBeDisabled();
+    expect(greeting).toHaveValue("pending greeting");
+
+    await act(async () => salutationWrite.reject(new Error("salutation failed")));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Salutation is not saved");
+    expect(screen.getByRole("alert")).toHaveTextContent("salutation failed");
+    expect(salutation).toBeEnabled();
+    expect(salutation).toHaveValue("pending salutation");
+    expect(greeting).toBeEnabled();
+  });
+
+  it("keeps a pending write and its controls joined across unmount and remount", async () => {
+    const pendingWrite = deferred<void>();
+    pluginSettingsMocks.updatePluginSetting.mockImplementationOnce(() => pendingWrite.promise);
+
+    const first = render(<PluginSettings pluginId="remount-plugin" definitions={definitions} />);
+    const firstInput = await screen.findByRole("textbox", { name: "Greeting" });
+    fireEvent.change(firstInput, { target: { value: "surviving draft" } });
+    await waitFor(() => expect(pluginSettingsMocks.updatePluginSetting).toHaveBeenCalledTimes(1));
+    first.unmount();
+
+    render(<PluginSettings pluginId="remount-plugin" definitions={definitions} />);
+    const restored = screen.getByRole("textbox", { name: "Greeting" });
+    expect(restored).toHaveValue("surviving draft");
+    expect(restored).toBeDisabled();
+    expect(screen.getByText("Saving Greeting...")).toBeInTheDocument();
+    expect(pluginSettingsMocks.getPluginSettings).toHaveBeenCalledTimes(1);
+
+    await act(async () => pendingWrite.resolve());
+    await waitFor(() => expect(restored).toBeEnabled());
+    expect(restored).toHaveValue("surviving draft");
   });
 });

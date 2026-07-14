@@ -207,6 +207,10 @@ describe("QuickCapture sender", () => {
     await act(async () => Promise.resolve());
     expect(mocks.emitTo).toHaveBeenCalledTimes(1);
 
+    fireEvent.blur(window);
+    fireEvent.focus(window);
+    expect(mocks.unlisteners[0]).not.toHaveBeenCalled();
+
     act(() => {
       vi.advanceTimersByTime(QUICK_CAPTURE_ACK_TIMEOUT_MS);
     });
@@ -259,13 +263,31 @@ describe("QuickCapture sender", () => {
     expect(mocks.listen).toHaveBeenCalledTimes(1);
   });
 
-  it("does not blur-hide while unresolved or after an error", async () => {
+  it("preserves an unresolved draft, identity, and ACK listener across hide-like blur/show", async () => {
+    render(<QuickCapture />);
+    const input = await submitDraft();
+    const request = currentRequest();
+    const listener = mocks.listeners[0];
+
+    fireEvent.blur(window);
+    fireEvent.focus(window);
+
+    expect(mocks.hide).not.toHaveBeenCalled();
+    expect(input).toHaveValue("Buy milk");
+    expect(currentRequest()).toEqual(request);
+    expect(mocks.listeners[0]).toBe(listener);
+    expect(mocks.unlisteners[0]).not.toHaveBeenCalled();
+
+    acknowledge(0, { requestId: request.requestId, state: "durably-acknowledged" });
+    expect(input).toHaveValue("");
+    await waitFor(() => expect(mocks.hide).toHaveBeenCalledTimes(1));
+  });
+
+  it("does not blur-hide after an error", async () => {
     render(<QuickCapture />);
     await submitDraft();
     const request = currentRequest();
 
-    fireEvent.blur(window);
-    expect(mocks.hide).not.toHaveBeenCalled();
     acknowledge(0, {
       requestId: request.requestId,
       state: "failed",

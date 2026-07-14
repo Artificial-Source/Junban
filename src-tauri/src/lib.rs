@@ -15,6 +15,7 @@ use tauri::{Emitter, Manager};
 use tauri_plugin_notification::{NotificationExt, PermissionState};
 
 const MAIN_WINDOW_LABEL: &str = "main";
+const QUICK_CAPTURE_WINDOW_LABEL: &str = "quick-capture";
 const TRAY_ID: &str = "junban";
 const TRAY_SHOW_ID: &str = "tray-show";
 const TRAY_HIDE_ID: &str = "tray-hide";
@@ -312,10 +313,18 @@ fn show_main_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     }
 }
 
-fn hide_main_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
-    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+fn hide_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>, label: &str) {
+    if let Some(window) = app.get_webview_window(label) {
         let _ = window.hide();
     }
+}
+
+fn hide_main_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    hide_window(app, MAIN_WINDOW_LABEL);
+}
+
+fn hides_instead_of_closing(label: &str) -> bool {
+    label == MAIN_WINDOW_LABEL || label == QUICK_CAPTURE_WINDOW_LABEL
 }
 
 fn request_shutdown<R: tauri::Runtime>(app: &tauri::AppHandle<R>, action: ShutdownAction) {
@@ -492,11 +501,12 @@ pub fn run() {
                 label,
                 event: tauri::WindowEvent::CloseRequested { api, .. },
                 ..
-            } if label == MAIN_WINDOW_LABEL => {
-                // Closing the main window is explicitly close-to-tray, not a
-                // process teardown and therefore not a durability boundary.
+            } if hides_instead_of_closing(&label) => {
+                // Main closes to tray. Quick Capture must also remain alive so
+                // its draft, request identity, ACK listener, and timeout survive
+                // Alt+F4/Cmd+W/window-X while the process is running.
                 api.prevent_close();
-                hide_main_window(app);
+                hide_window(app, &label);
             }
             tauri::RunEvent::ExitRequested { api, code, .. } => {
                 let state = app.state::<Mutex<ShutdownHandshake>>();
@@ -533,10 +543,17 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        native_notification_body, validate_native_reminder_payload, NativeReminderPayload,
-        ReminderHeartbeatState, ShutdownAction, ShutdownRequestPayload,
+        hides_instead_of_closing, native_notification_body, validate_native_reminder_payload,
+        NativeReminderPayload, ReminderHeartbeatState, ShutdownAction, ShutdownRequestPayload,
         REMINDER_OCCURRENCE_ID_MAX_CHARS, REMINDER_TASK_ID_MAX_CHARS, REMINDER_TITLE_MAX_CHARS,
     };
+
+    #[test]
+    fn main_and_quick_capture_hide_instead_of_destroying_on_window_close() {
+        assert!(hides_instead_of_closing("main"));
+        assert!(hides_instead_of_closing("quick-capture"));
+        assert!(!hides_instead_of_closing("untrusted-window"));
+    }
 
     #[test]
     fn shutdown_request_payload_serializes_as_typed_object() {

@@ -5,20 +5,21 @@ import "./index.css";
 import "./themes/manager.js"; // Initialize theme before render
 import { beginNamedPerfSpan, markPerf } from "../utils/perf.js";
 import { installGlobalErrorHandlers } from "./errors/error-log.js";
-import { installNativeLifecycleEarly } from "./native-lifecycle.js";
+import { installNativeLifecycleEarly, isMainApplicationRenderer } from "./native-lifecycle.js";
 
 const QuickCapture = lazy(() =>
   import("./views/QuickCapture.js").then((module) => ({ default: module.QuickCapture })),
 );
 
-/** Render the quick-capture view when the URL path matches /quick-capture */
-const isQuickCapture = window.location.pathname === "/quick-capture";
+/** Render the isolated quick-capture view for its dedicated renderer path. */
+const isQuickCapture = !isMainApplicationRenderer();
 
 beginNamedPerfSpan("junban:startup");
 markPerf("junban:main-entry");
 installGlobalErrorHandlers();
-// Register tray/OS shutdown handling before React or the direct runtime can fail.
-installNativeLifecycleEarly();
+// Only the main renderer owns tray/OS shutdown and runtime bootstrap. The
+// Quick Capture renderer must remain an isolated, stateful event client.
+if (isMainApplicationRenderer()) installNativeLifecycleEarly();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

@@ -106,6 +106,62 @@ describe("persisted durable receipt authority", () => {
     expect(retry).toHaveBeenCalledOnce();
   }, 15_000);
 
+  it("finalizes and recreates escape-heavy multi-receipt results within physical admission", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "junban-durable-escaped-results-"));
+    roots.push(root);
+    const first = createBackend(root);
+    const smallIdentity = generateOperationIdentity();
+    const largeIdentity = generateOperationIdentity();
+    const smallPayload = '"'.repeat(2 * 1024 * 1024);
+    const largePayload = '"'.repeat(Math.floor((OPERATION_RECEIPT_MAX_RESULT_BYTES - 128) / 2));
+
+    const small = await executeWithDurableReceipt(
+      first,
+      "tasks.update",
+      smallIdentity,
+      fingerprint,
+      async () => ({ payload: smallPayload }),
+    );
+    expect(small.payload).toHaveLength(smallPayload.length);
+
+    const large = await executeWithDurableReceipt(
+      first,
+      "tasks.update",
+      largeIdentity,
+      fingerprint,
+      async () => ({ payload: largePayload }),
+    );
+    expect(large.payload).toHaveLength(largePayload.length);
+    expect(first.getOperationReceipt("tasks.update", largeIdentity)?.resultBytes).toBeGreaterThan(
+      OPERATION_RECEIPT_MAX_RESULT_BYTES - 256,
+    );
+    expect(fs.statSync(path.join(root, "_operation_receipts.json")).size).toBeGreaterThan(
+      64 * 1024 * 1024,
+    );
+
+    const recreated = createBackend(root);
+    const smallReplay = vi.fn();
+    const largeReplay = vi.fn();
+    const replayedSmall = await executeWithDurableReceipt(
+      recreated,
+      "tasks.update",
+      smallIdentity,
+      fingerprint,
+      smallReplay,
+    );
+    const replayedLarge = await executeWithDurableReceipt(
+      recreated,
+      "tasks.update",
+      largeIdentity,
+      fingerprint,
+      largeReplay,
+    );
+    expect(replayedSmall.payload).toBe(smallPayload);
+    expect(replayedLarge.payload).toBe(largePayload);
+    expect(smallReplay).not.toHaveBeenCalled();
+    expect(largeReplay).not.toHaveBeenCalled();
+  }, 60_000);
+
   it("replays an active sparse claim that finalizes behind the persisted cutoff", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "junban-durable-sparse-finalize-"));
     roots.push(root);

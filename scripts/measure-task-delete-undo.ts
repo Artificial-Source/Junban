@@ -5,6 +5,7 @@ import { performance } from "node:perf_hooks";
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
+import { createApplicationOperations } from "../src/application/operations.js";
 import { TaskService } from "../src/core/tasks.js";
 import { TagService } from "../src/core/tags.js";
 import { collectTaskHierarchyClosure } from "../src/utils/task-hierarchy.js";
@@ -14,6 +15,7 @@ import { serializeTaskFile, taskFilename } from "../src/storage/markdown-utils.j
 import { SQLiteBackend } from "../src/storage/sqlite-backend.js";
 import * as schema from "../src/db/schema.js";
 import type { TaskRow } from "../src/storage/interface.js";
+import { generateOperationIdentity } from "../src/utils/ids.js";
 import { setDefaultLogLevel } from "../src/utils/logger.js";
 
 setDefaultLogLevel("error");
@@ -146,6 +148,7 @@ if (selectedBackends.has("markdown")) {
       }
 
       const tasks = new TaskService(storage, new TagService(storage));
+      const operations = createApplicationOperations({ taskService: tasks, storage } as never);
       transactionMetrics.length = 0;
       const deleted = await elapsed(() => tasks.delete(rootId));
       const receipt = deleted.value;
@@ -160,19 +163,42 @@ if (selectedBackends.has("markdown")) {
         throw new Error(`${shape} deletion left task rows or files behind`);
       }
 
+      const undoIdentity = generateOperationIdentity();
       transactionMetrics.length = 0;
-      const undone = await elapsed(() => tasks.undoDelete(receipt.deleteDelta));
+      const undone = await elapsed(() =>
+        operations.tasks.undoDelete(
+          { delta: receipt.deleteDelta },
+          { idempotencyKey: undoIdentity },
+        ),
+      );
       const restored = undone.value;
-      const undoMetrics = transactionMetrics.at(-1);
+      const undoMetrics = transactionMetrics.reduce<TransactionMetrics | undefined>(
+        (largest, metrics) => (!largest || metrics.entries > largest.entries ? metrics : largest),
+        undefined,
+      );
       if (!undoMetrics || restored.length !== TASKS || storage.listTasks().length !== TASKS) {
-        throw new Error(`${shape} undo did not restore the exact 15k closure`);
+        throw new Error(
+          `${shape} application-validated undo did not restore the exact 15k closure`,
+        );
       }
 
       transactionMetrics.length = 0;
-      const replayed = await elapsed(() => tasks.undoDelete(receipt.deleteDelta));
-      const replayMetrics = transactionMetrics.at(-1);
-      if (!replayMetrics || storage.listTasks().length !== TASKS) {
-        throw new Error(`${shape} idempotent undo replay diverged`);
+      const replayed = await elapsed(() =>
+        operations.tasks.undoDelete(
+          { delta: receipt.deleteDelta },
+          { idempotencyKey: undoIdentity },
+        ),
+      );
+      const replayJournalEntries = transactionMetrics.reduce(
+        (total, metrics) => total + metrics.entries,
+        0,
+      );
+      if (
+        replayed.value.length !== TASKS ||
+        storage.listTasks().length !== TASKS ||
+        replayJournalEntries >= TASKS
+      ) {
+        throw new Error(`${shape} durable application undo replay diverged or redispatched`);
       }
 
       assertBudget(`${shape} delete`, deleted.durationMs, DELETE_BUDGET_MS);
@@ -197,8 +223,10 @@ if (selectedBackends.has("markdown")) {
         deleteJournalPayloadBytes: deleteMetrics.payloadBytes,
         undoJournalEntries: undoMetrics.entries,
         undoJournalPayloadBytes: undoMetrics.payloadBytes,
-        replayJournalEntries: replayMetrics.entries,
+        replayJournalEntries,
         receiptBytes: Buffer.byteLength(JSON.stringify(receipt), "utf8"),
+        durableUndoResultBytes:
+          storage.getOperationReceipt("tasks.undoDelete", undoIdentity)?.resultBytes ?? 0,
       });
     } finally {
       if (priorState === undefined) delete process.env.XDG_STATE_HOME;
@@ -238,18 +266,32 @@ if (selectedBackends.has("sqlite")) {
       }
 
       const tasks = new TaskService(storage, new TagService(storage));
+      const operations = createApplicationOperations({ taskService: tasks, storage } as never);
       const deleted = await elapsed(() => tasks.delete(rootId));
       const receipt = deleted.value;
       if (receipt.deleteDelta.taskRows.length !== TASKS || storage.listTasks().length !== 0) {
         throw new Error(`${shape} SQLite deletion did not remove the exact closure`);
       }
-      const undone = await elapsed(() => tasks.undoDelete(receipt.deleteDelta));
+      const undoIdentity = generateOperationIdentity();
+      const undone = await elapsed(() =>
+        operations.tasks.undoDelete(
+          { delta: receipt.deleteDelta },
+          { idempotencyKey: undoIdentity },
+        ),
+      );
       if (undone.value.length !== TASKS || storage.listTasks().length !== TASKS) {
-        throw new Error(`${shape} SQLite undo did not restore the exact closure`);
+        throw new Error(
+          `${shape} SQLite application-validated undo did not restore the exact closure`,
+        );
       }
-      const replayed = await elapsed(() => tasks.undoDelete(receipt.deleteDelta));
-      if (storage.listTasks().length !== TASKS) {
-        throw new Error(`${shape} SQLite idempotent undo replay diverged`);
+      const replayed = await elapsed(() =>
+        operations.tasks.undoDelete(
+          { delta: receipt.deleteDelta },
+          { idempotencyKey: undoIdentity },
+        ),
+      );
+      if (replayed.value.length !== TASKS || storage.listTasks().length !== TASKS) {
+        throw new Error(`${shape} SQLite durable undo replay diverged`);
       }
 
       assertBudget(`${shape} SQLite delete`, deleted.durationMs, DELETE_BUDGET_MS);
@@ -270,6 +312,8 @@ if (selectedBackends.has("sqlite")) {
         undoMs: Number(undone.durationMs.toFixed(1)),
         idempotentUndoReplayMs: Number(replayed.durationMs.toFixed(1)),
         receiptBytes: Buffer.byteLength(JSON.stringify(receipt), "utf8"),
+        durableUndoResultBytes:
+          storage.getOperationReceipt("tasks.undoDelete", undoIdentity)?.resultBytes ?? 0,
       });
     } finally {
       sqlite.close();
@@ -283,7 +327,7 @@ console.log(
       measuredAt: new Date().toISOString(),
       platform: `${process.platform}-${process.arch}`,
       node: process.version,
-      operation: `delete and exactly undo one ${TASKS}-task wide/deep hierarchy on the selected backends, then replay the same undo idempotently`,
+      operation: `delete one ${TASKS}-task wide/deep hierarchy, parse and durably undo it through ApplicationOperations, then replay without redispatch`,
       budgets: {
         comparisonWorkUnits: COMPARISON_WORK_BUDGET,
         deleteMs: DELETE_BUDGET_MS,

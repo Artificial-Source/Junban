@@ -111,7 +111,7 @@ pnpm measure:markdown-transactions
 
 The script creates 100/500/1,000/5,000/15,000-task vaults plus unrelated attachments and `.git` objects, the full 2,000-row retained terminal reminder history, and the dedicated owner-lease file. It initializes the recognized-file generation cache, measures targeted and full-list reads, performs three one-task updates, and performs three owner-lease renewals at 30-second intervals at each size. The 15,000-task stress case intentionally has two existing reminder files above the ordinary total recognized-file creator ceiling; both measured operations replace existing paths and remain supported. It exits nonzero if a renewal changes history bytes, journals more than four entries or more than lease-sized payload, either median task/renewal latency exceeds 1,000 ms, a warmed operation parses or hashes more than one changed file, targeted reads exceed 250 µs, full-list reads exceed 100 ms, task latency growth exceeds `2 × sqrt(task-count growth)`, or touched journal state grows with vault size.
 
-The ceiling is total user-recognized Junban files, so project, chat, task-metadata, plugin, reminder, and other domain aggregates consume capacity alongside task files. The one bounded `_operation_receipts.json` authority path is reserved/exempt from that user ceiling so dispatch can authorize a cleanup deletion at capacity; it remains in physical refresh/checksum work and is independently byte/row/disk bounded. The user ceiling is intentionally below the observed 20,000-task locked mutation (~783 ms); 50,000 tasks measured ~1.95 seconds and failed the 1,000 ms budget. SQLite and the dedicated migration reader are uncapped. See [Storage](../backend/STORAGE.md#supported-markdown-vault-size-and-verified-sqlite-migration) for migration and recovery steps.
+The ceiling is total user-recognized Junban files, so project, chat, task-metadata, plugin, reminder, and other domain aggregates consume capacity alongside task files. The one bounded `_operation_receipts.json` authority path is reserved/exempt from that user ceiling so dispatch can authorize a cleanup deletion at capacity; it remains in physical refresh/checksum work and is independently capped at 512 rows, 64 MiB of logical results/reservations, and 130 MiB on disk after nested JSON escaping. The user ceiling is intentionally below the observed 20,000-task locked mutation (~783 ms); 50,000 tasks measured ~1.95 seconds and failed the 1,000 ms budget. SQLite and the dedicated migration reader are uncapped. See [Storage](../backend/STORAGE.md#supported-markdown-vault-size-and-verified-sqlite-migration) for migration and recovery steps.
 
 Linux x64 / Node v22.22.2 evidence from 2026-07-14:
 
@@ -133,21 +133,21 @@ Run the destructive scale boundary after changing task hierarchy traversal, dele
 pnpm measure:task-delete-undo
 ```
 
-The disposable benchmark creates separate realistic 15,000-task wide and deep inbox hierarchies in Markdown and SQLite. It deletes one root, validates the exact parent-before-child receipt, restores all tasks, and replays the same undo idempotently. It counts hierarchy comparison work and fails at 100 million, which catches recursive/full-map-per-child regressions independently of wall-clock noise. It also fails above 600 seconds for delete or undo and above 60 seconds for the idempotent replay. These high wall budgets are intentional: private Markdown deletion journals the original bytes of all 15,000 files, and restore journals both 15,000 absent final paths and their 15,000 atomic temporary publications. Set `JUNBAN_BENCH_BACKENDS=markdown` or `sqlite` to measure only one backend.
+The disposable benchmark creates separate realistic 15,000-task wide and deep inbox hierarchies in Markdown and SQLite. It deletes one root, validates the exact parent-before-child receipt, then sends that full delta through `ApplicationOperations` parsing/validation with a durable idempotency identity, restores all tasks, and replays the persisted undo result without redispatch. It counts hierarchy comparison work and fails at 100 million, which catches recursive/full-map-per-child regressions independently of wall-clock noise. It also fails above 600 seconds for delete or undo and above 60 seconds for the durable replay. These high wall budgets are intentional: private Markdown deletion journals the original bytes of all 15,000 files, and restore journals both 15,000 absent final paths and their 15,000 atomic temporary publications. Set `JUNBAN_BENCH_BACKENDS=markdown` or `sqlite` to measure only one backend.
 
 Linux x64 / Node v22.22.2 evidence from 2026-07-14:
 
-| Shape | Comparison work |  Delete |    Undo | Replay | Delete / undo journal entries |      Receipt |
-| :---- | --------------: | ------: | ------: | -----: | ----------------------------: | -----------: |
-| Wide  |          89,999 | 141.8 s | 244.7 s |  4.7 s |               15,001 / 30,001 | 16,919,694 B |
-| Deep  |          89,999 |  98.9 s | 216.9 s |  3.8 s |               15,001 / 30,001 | 16,919,694 B |
+| Shape | Comparison work |  Delete |    Undo | Replay | Delete / undo journal entries | Delete receipt / durable undo result |
+| :---- | --------------: | ------: | ------: | -----: | ----------------------------: | -----------------------------------: |
+| Wide  |          89,999 |  93.3 s | 197.3 s |  0.8 s |               15,001 / 30,001 |             16,919,694 / 8,152,320 B |
+| Deep  |          89,999 | 234.6 s | 221.8 s |  0.9 s |               15,001 / 30,001 |             16,919,694 / 8,152,320 B |
 
-| SQLite shape | Comparison work | Delete |   Undo | Replay |      Receipt |
-| :----------- | --------------: | -----: | -----: | -----: | -----------: |
-| Wide         |          89,999 |  2.2 s | 11.2 s | 10.0 s | 16,919,694 B |
-| Deep         |          89,999 |  3.1 s | 12.4 s | 10.6 s | 16,919,694 B |
+| SQLite shape | Comparison work | Delete |   Undo | Replay | Delete receipt / durable undo result |
+| :----------- | --------------: | -----: | -----: | -----: | -----------------------------------: |
+| Wide         |          89,999 |  2.1 s | 11.5 s |  0.2 s |             16,919,694 / 8,152,320 B |
+| Deep         |          89,999 |  3.1 s | 11.5 s |  0.1 s |             16,919,694 / 8,152,320 B |
 
-Every shape/backend completed with no stack overflow or SQLite trigger-depth failure, restored exact task state, and left a repeated undo unchanged. The 600-second budget is more than 2× the slowest observed filesystem-heavy sample; the 60-second replay budget preserves broad cross-machine headroom. This is a safety and atomic-recovery benchmark, not a claim that deleting 15,000 Markdown files is an interactive operation.
+Every shape/backend completed with no stack overflow or SQLite trigger-depth failure, restored exact task state, persisted the durable undo result, and replayed it with no domain redispatch (zero Markdown replay journal entries). The 600-second budget is more than 2× the slowest observed filesystem-heavy sample; the 60-second replay budget preserves broad cross-machine headroom. This is a safety and atomic-recovery benchmark, not a claim that deleting 15,000 Markdown files is an interactive operation.
 
 ## Current Low-Risk Optimizations
 

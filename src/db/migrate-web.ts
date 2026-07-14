@@ -16,6 +16,7 @@ import m0014 from "./migrations/0014_task_creation_identity.sql?raw";
 import m0015 from "./migrations/0015_operation_receipts.sql?raw";
 import m0016 from "./migrations/0016_receipt_reservations.sql?raw";
 import m0017 from "./migrations/0017_retryable_receipt_reservations.sql?raw";
+import m0018 from "./migrations/0018_receipt_physical_accounting.sql?raw";
 import type { Database } from "sql.js";
 import { assertSqliteForeignKeys, assertSqliteHealth } from "./sqlite-health.js";
 
@@ -167,6 +168,13 @@ const migrations: Migration[] = [
     id: "0017_retryable_receipt_reservations",
     sql: m0017,
     isApplied: (sqlite) => operationReceiptsUseIdleRetryableReservations(sqlite),
+  },
+  {
+    id: "0018_receipt_physical_accounting",
+    sql: m0018,
+    // This is a bounded data correction with no schema marker. An unrecorded
+    // legacy web database must run it exactly once under the migration journal.
+    isApplied: () => false,
   },
 ];
 

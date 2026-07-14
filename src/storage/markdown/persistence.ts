@@ -18,11 +18,14 @@ import {
 } from "../interface.js";
 import {
   MARKDOWN_OPERATION_RECEIPT_AGGREGATE_MAX_BYTES,
+  OPERATION_RECEIPT_MAX_PHYSICAL_TOTAL_BYTES,
   OPERATION_RECEIPT_MAX_RESULT_BYTES,
   OPERATION_RECEIPT_MAX_ROWS,
   OPERATION_RECEIPT_MAX_TOTAL_BYTES,
   OPERATION_RECEIPT_MAX_UNRESOLVED_AGE_MS,
   OPERATION_RECEIPT_MAX_UNRESOLVED_ROWS,
+  operationReceiptCollectionStorageBytes,
+  operationReceiptLogicalStorageBytes,
   operationReceiptStorageBytes,
 } from "../operation-receipt-retention.js";
 import {
@@ -56,6 +59,8 @@ import type {
   MarkdownIndexes,
   MarkdownRefreshMetrics,
 } from "./types.js";
+
+const NO_FOLLOW = fs.constants.O_NOFOLLOW ?? 0;
 
 const CanonicalReminderTimestamp = z.string().refine((value) => {
   try {
@@ -289,11 +294,17 @@ function loadCachedParsed<T>(
   filePath: string,
   kind: string,
   parse: (content: string) => T,
+  maximumBytes?: number,
 ): T {
   const resolvedPath = path.resolve(filePath);
   const stats = fs.lstatSync(resolvedPath);
   if (stats.isSymbolicLink() || !stats.isFile()) {
     throw new StorageError(`recognized Markdown path is not a regular file: ${resolvedPath}`);
+  }
+  if (maximumBytes !== undefined && stats.size > maximumBytes) {
+    throw new StorageError(
+      `recognized Markdown file ${resolvedPath} exceeds ${maximumBytes} bytes`,
+    );
   }
 
   const prior = idx.generationCache.previousFiles?.get(resolvedPath);
@@ -306,18 +317,71 @@ function loadCachedParsed<T>(
     return prior.parsed as T;
   }
 
-  const content = fs.readFileSync(resolvedPath, "utf-8");
-  const after = fs.lstatSync(resolvedPath);
-  if (
-    after.isSymbolicLink() ||
-    !after.isFile() ||
-    after.dev !== stats.dev ||
-    after.ino !== stats.ino ||
-    after.size !== stats.size ||
-    after.mtimeMs !== stats.mtimeMs ||
-    after.ctimeMs !== stats.ctimeMs
-  ) {
-    throw new StorageError(`recognized Markdown file changed while reading: ${resolvedPath}`);
+  let content: string;
+  let after: fs.Stats;
+  if (maximumBytes === undefined) {
+    content = fs.readFileSync(resolvedPath, "utf-8");
+    after = fs.lstatSync(resolvedPath);
+    if (
+      after.isSymbolicLink() ||
+      !after.isFile() ||
+      after.dev !== stats.dev ||
+      after.ino !== stats.ino ||
+      after.size !== stats.size ||
+      after.mtimeMs !== stats.mtimeMs ||
+      after.ctimeMs !== stats.ctimeMs
+    ) {
+      throw new StorageError(`recognized Markdown file changed while reading: ${resolvedPath}`);
+    }
+  } else {
+    let descriptor: number | undefined;
+    let opened: fs.Stats;
+    let descriptorAfter: fs.Stats;
+    try {
+      descriptor = fs.openSync(resolvedPath, fs.constants.O_RDONLY | NO_FOLLOW);
+      opened = fs.fstatSync(descriptor);
+      if (
+        !opened.isFile() ||
+        opened.dev !== stats.dev ||
+        opened.ino !== stats.ino ||
+        opened.size !== stats.size ||
+        opened.mtimeMs !== stats.mtimeMs ||
+        opened.ctimeMs !== stats.ctimeMs
+      ) {
+        throw new StorageError(`recognized Markdown file changed while opening: ${resolvedPath}`);
+      }
+      if (opened.size > maximumBytes) {
+        throw new StorageError(
+          `recognized Markdown file ${resolvedPath} exceeds ${maximumBytes} bytes`,
+        );
+      }
+      content = fs.readFileSync(descriptor, "utf-8");
+      descriptorAfter = fs.fstatSync(descriptor);
+    } finally {
+      if (descriptor !== undefined) fs.closeSync(descriptor);
+    }
+    after = fs.lstatSync(resolvedPath);
+    if (
+      after.isSymbolicLink() ||
+      !after.isFile() ||
+      descriptorAfter.dev !== opened.dev ||
+      descriptorAfter.ino !== opened.ino ||
+      descriptorAfter.size !== opened.size ||
+      descriptorAfter.mtimeMs !== opened.mtimeMs ||
+      descriptorAfter.ctimeMs !== opened.ctimeMs ||
+      after.dev !== descriptorAfter.dev ||
+      after.ino !== descriptorAfter.ino ||
+      after.size !== descriptorAfter.size ||
+      after.mtimeMs !== descriptorAfter.mtimeMs ||
+      after.ctimeMs !== descriptorAfter.ctimeMs
+    ) {
+      throw new StorageError(`recognized Markdown file changed while reading: ${resolvedPath}`);
+    }
+    if (Buffer.byteLength(content, "utf8") > maximumBytes) {
+      throw new StorageError(
+        `recognized Markdown file ${resolvedPath} exceeds ${maximumBytes} bytes`,
+      );
+    }
   }
 
   const sha256 = createHash("sha256").update(content).digest("hex");
@@ -1402,33 +1466,32 @@ export function loadOperationReceipts(idx: MarkdownIndexes): void {
   );
   if (!fs.existsSync(filePath)) return;
 
-  const document = loadCachedParsed(idx, filePath, "operation-receipts", (content) => {
-    if (
-      new TextEncoder().encode(content).byteLength > MARKDOWN_OPERATION_RECEIPT_AGGREGATE_MAX_BYTES
-    ) {
-      throw new StorageError(
-        `Operation receipt aggregate ${filePath} exceeds ${MARKDOWN_OPERATION_RECEIPT_AGGREGATE_MAX_BYTES} bytes`,
-      );
-    }
-    let value: unknown;
-    try {
-      value = JSON.parse(content);
-    } catch (error) {
-      throw new StorageError(
-        `Operation receipt aggregate ${filePath} is invalid JSON`,
-        error instanceof Error ? error : undefined,
-      );
-    }
-    const parsed = LoadedOperationReceiptsAggregateDocument.safeParse(value);
-    if (!parsed.success) {
-      throw new StorageError(
-        `Operation receipt aggregate ${filePath} failed validation: ${parsed.error.issues
-          .map((issue) => issue.message)
-          .join("; ")}`,
-      );
-    }
-    return parsed.data;
-  });
+  const document = loadCachedParsed(
+    idx,
+    filePath,
+    "operation-receipts",
+    (content) => {
+      let value: unknown;
+      try {
+        value = JSON.parse(content);
+      } catch (error) {
+        throw new StorageError(
+          `Operation receipt aggregate ${filePath} is invalid JSON`,
+          error instanceof Error ? error : undefined,
+        );
+      }
+      const parsed = LoadedOperationReceiptsAggregateDocument.safeParse(value);
+      if (!parsed.success) {
+        throw new StorageError(
+          `Operation receipt aggregate ${filePath} failed validation: ${parsed.error.issues
+            .map((issue) => issue.message)
+            .join("; ")}`,
+        );
+      }
+      return parsed.data;
+    },
+    MARKDOWN_OPERATION_RECEIPT_AGGREGATE_MAX_BYTES,
+  );
 
   const receiptKey = (receipt: OperationReceiptRow): string =>
     `${receipt.operation}\u0000${receipt.identity}`;
@@ -1452,15 +1515,23 @@ export function loadOperationReceipts(idx: MarkdownIndexes): void {
   }
 
   const removed = new Set<string>();
-  let retainedBytes = normalized.reduce(
-    (total, receipt) => total + operationReceiptStorageBytes(receipt),
+  let retainedLogicalBytes = normalized.reduce(
+    (total, receipt) => total + operationReceiptLogicalStorageBytes(receipt),
     0,
   );
+  let retainedReceiptCount = normalized.length;
+  let retainedPhysicalBytes = operationReceiptCollectionStorageBytes(normalized);
+  const removeRetainedBytes = (receipt: OperationReceiptRow): void => {
+    retainedLogicalBytes -= operationReceiptLogicalStorageBytes(receipt);
+    retainedPhysicalBytes -=
+      operationReceiptStorageBytes(receipt) + (retainedReceiptCount > 1 ? 1 : 0);
+    retainedReceiptCount -= 1;
+  };
   if (document.version < 3) {
     // Legacy aggregates can contain more formerly-unreserved pending rows than
     // current replay authority can reserve. Normalize them deterministically:
-    // expire stale/excess unresolved rows, then prune oldest rows until byte
-    // authority fits. Advancing the cutoff makes every removal fail closed.
+    // expire stale/excess unresolved rows, then prune oldest rows until both
+    // logical and physical authority fit. Every removal advances fail-closed authority.
     const now = Date.now();
     const unresolved = normalized
       .filter((receipt) => ["pending", "retryable", "persistence-pending"].includes(receipt.state))
@@ -1478,14 +1549,14 @@ export function loadOperationReceipts(idx: MarkdownIndexes): void {
         now - updatedAt >= OPERATION_RECEIPT_MAX_UNRESOLVED_AGE_MS
       ) {
         removed.add(receiptKey(receipt));
-        retainedBytes -= operationReceiptStorageBytes(receipt);
+        removeRetainedBytes(receipt);
       }
     }
     const liveUnresolved = unresolved.filter((receipt) => !removed.has(receiptKey(receipt)));
     while (liveUnresolved.length > OPERATION_RECEIPT_MAX_UNRESOLVED_ROWS) {
       const receipt = liveUnresolved.shift()!;
       removed.add(receiptKey(receipt));
-      retainedBytes -= operationReceiptStorageBytes(receipt);
+      removeRetainedBytes(receipt);
     }
 
     const chronological = [...normalized].sort(
@@ -1495,11 +1566,16 @@ export function loadOperationReceipts(idx: MarkdownIndexes): void {
         left.identity.localeCompare(right.identity),
     );
     for (const receipt of chronological) {
-      if (retainedBytes <= OPERATION_RECEIPT_MAX_TOTAL_BYTES) break;
+      if (
+        retainedLogicalBytes <= OPERATION_RECEIPT_MAX_TOTAL_BYTES &&
+        retainedPhysicalBytes <= OPERATION_RECEIPT_MAX_PHYSICAL_TOTAL_BYTES
+      ) {
+        break;
+      }
       const key = receiptKey(receipt);
       if (removed.has(key)) continue;
       removed.add(key);
-      retainedBytes -= operationReceiptStorageBytes(receipt);
+      removeRetainedBytes(receipt);
     }
   } else {
     const unresolved = normalized
@@ -1514,9 +1590,12 @@ export function loadOperationReceipts(idx: MarkdownIndexes): void {
     while (unresolved.length > OPERATION_RECEIPT_MAX_UNRESOLVED_ROWS) {
       const receipt = unresolved.shift()!;
       removed.add(receiptKey(receipt));
-      retainedBytes -= operationReceiptStorageBytes(receipt);
+      removeRetainedBytes(receipt);
     }
-    if (retainedBytes > OPERATION_RECEIPT_MAX_TOTAL_BYTES) {
+    if (
+      retainedLogicalBytes > OPERATION_RECEIPT_MAX_TOTAL_BYTES ||
+      retainedPhysicalBytes > OPERATION_RECEIPT_MAX_PHYSICAL_TOTAL_BYTES
+    ) {
       throw new StorageError("Operation receipt aggregate exceeds bounded reserved capacity");
     }
   }

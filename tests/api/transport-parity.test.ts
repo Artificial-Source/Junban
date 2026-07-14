@@ -41,6 +41,8 @@ interface ContractRequest {
   path: string;
   body?: unknown;
   rawBody?: string;
+  /** Test-only raw transport chunks for Hono and Vite body-reader parity. */
+  bodyChunks?: Buffer[];
   idempotencyKey?: string;
   direct: (operations: ReturnType<typeof createDirectApplicationOperations>) => Promise<unknown>;
   successStatus?: number;
@@ -204,19 +206,34 @@ function createHonoRequest(services: Services) {
   app.all("/api/*", (c) => c.json(apiNotFound.body, apiNotFound.status));
 
   return async (request: ContractRequest): Promise<ContractResponse> => {
-    const { method, path, body, rawBody } = request;
-    const response = await app.request(`http://localhost${path}`, {
-      method,
-      headers: {
-        "Content-Type": "application/json",
-        ...(request.idempotencyKey ? { "Idempotency-Key": request.idempotencyKey } : {}),
-      },
-      ...(rawBody !== undefined
-        ? { body: rawBody }
-        : body === undefined
-          ? {}
-          : { body: JSON.stringify(body) }),
-    });
+    const { method, path, body, rawBody, bodyChunks } = request;
+    const headers = {
+      "Content-Type": "application/json",
+      ...(request.idempotencyKey ? { "Idempotency-Key": request.idempotencyKey } : {}),
+    };
+    const response = bodyChunks
+      ? await app.request(
+          new Request(`http://localhost${path}`, {
+            method,
+            headers,
+            body: new ReadableStream<Uint8Array>({
+              start(controller) {
+                for (const chunk of bodyChunks) controller.enqueue(chunk);
+                controller.close();
+              },
+            }),
+            duplex: "half",
+          } as RequestInit),
+        )
+      : await app.request(`http://localhost${path}`, {
+          method,
+          headers,
+          ...(rawBody !== undefined
+            ? { body: rawBody }
+            : body === undefined
+              ? {}
+              : { body: JSON.stringify(body) }),
+        });
     const text = await response.text();
     return { status: response.status, ...(text ? { body: JSON.parse(text) as unknown } : {}) };
   };
@@ -235,13 +252,14 @@ function createViteRequest(services: Services, getServices = async () => service
   registerRoutes(server, getServices);
 
   return async (request: ContractRequest): Promise<ContractResponse> => {
-    const { method, path, body, rawBody } = request;
+    const { method, path, body, rawBody, bodyChunks } = request;
     const req = Readable.from(
-      rawBody !== undefined
-        ? [Buffer.from(rawBody)]
-        : body === undefined
-          ? []
-          : [Buffer.from(JSON.stringify(body))],
+      bodyChunks ??
+        (rawBody !== undefined
+          ? [Buffer.from(rawBody)]
+          : body === undefined
+            ? []
+            : [Buffer.from(JSON.stringify(body))]),
     ) as Record<string, unknown>;
     req.method = method;
     req.url = path;
@@ -654,6 +672,42 @@ describe("application transport parity", () => {
       status: 500,
       body: { error: "Internal server error", code: "INTERNAL_ERROR" },
     });
+  });
+
+  it("preserves split multibyte task JSON and its idempotency fingerprint in Hono/Vite", async () => {
+    const identity = generateOperationIdentity();
+    const rawBody = JSON.stringify({ title: "割り当て ✅" });
+    const bytes = Buffer.from(rawBody);
+    const split = bytes.indexOf(Buffer.from("割")) + 1;
+    const request: ContractRequest = {
+      method: "POST",
+      path: "/api/tasks",
+      rawBody,
+      bodyChunks: [bytes.subarray(0, split), bytes.subarray(split)],
+      idempotencyKey: identity,
+      direct: (operations) => operations.tasks.create({ title: "割り当て ✅" }),
+    };
+    const honoServices = createServices();
+    const viteServices = createServices();
+
+    const hono = await createHonoRequest(honoServices)(request);
+    const vite = await createViteRequest(viteServices)(request);
+    const viteReplay = await createViteRequest(viteServices)(request);
+
+    expect(vite).toEqual(hono);
+    expect(viteReplay).toEqual(vite);
+    expect(honoServices.taskService.create).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "割り当て ✅" }),
+      expect.anything(),
+    );
+    expect(viteServices.taskService.create).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "割り当て ✅" }),
+      expect.anything(),
+    );
+    expect(viteServices.taskService.create).toHaveBeenCalledOnce();
+    expect(viteServices.taskService.create.mock.calls[0][1].fingerprint).toBe(
+      honoServices.taskService.create.mock.calls[0][1].fingerprint,
+    );
   });
 
   it("maps only explicit malformed request-body parsing to INVALID_JSON", async () => {

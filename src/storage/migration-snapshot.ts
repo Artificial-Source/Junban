@@ -21,10 +21,12 @@ import type {
 import { reminderOccurrenceId } from "./interface.js";
 import { parseOperationIdentity } from "../utils/ids.js";
 import {
+  OPERATION_RECEIPT_MAX_PHYSICAL_TOTAL_BYTES,
   OPERATION_RECEIPT_MAX_RESULT_BYTES,
   OPERATION_RECEIPT_MAX_ROWS,
   OPERATION_RECEIPT_MAX_TOTAL_BYTES,
-  operationReceiptStorageBytes,
+  operationReceiptCollectionStorageBytes,
+  operationReceiptLogicalStorageBytes,
 } from "./operation-receipt-retention.js";
 
 export interface TaskTagMigrationRow {
@@ -450,9 +452,11 @@ export function assertMigrationIntegrity(snapshot: StorageMigrationSnapshot): vo
   }
   if (
     snapshot.operationReceipts.reduce(
-      (total, receipt) => total + operationReceiptStorageBytes(receipt),
+      (total, receipt) => total + operationReceiptLogicalStorageBytes(receipt),
       0,
-    ) > OPERATION_RECEIPT_MAX_TOTAL_BYTES
+    ) > OPERATION_RECEIPT_MAX_TOTAL_BYTES ||
+    operationReceiptCollectionStorageBytes(snapshot.operationReceipts) >
+      OPERATION_RECEIPT_MAX_PHYSICAL_TOTAL_BYTES
   ) {
     throw new Error("Migration source exceeds bounded operation receipt bytes");
   }

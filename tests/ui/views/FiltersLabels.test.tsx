@@ -1,5 +1,6 @@
+import { useEffect, useState } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("lucide-react", () => ({
@@ -24,8 +25,41 @@ vi.mock("../../../src/ui/api/index.js", () => ({
   },
 }));
 
+import { PostCommitDurabilityError } from "../../../src/core/errors.js";
+import { ApiError } from "../../../src/ui/api/helpers.js";
+import { SAVED_FILTERS_CHANGED_EVENT, type SavedFilter } from "../../../src/ui/saved-filters.js";
 import { FiltersLabels } from "../../../src/ui/views/FiltersLabels.js";
 import type { Task } from "../../../src/core/types.js";
+
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((nextResolve, nextReject) => {
+    resolve = nextResolve;
+    reject = nextReject;
+  });
+  return { promise, resolve, reject };
+}
+
+function SavedFiltersSidebarProbe({ initial }: { initial: SavedFilter[] }) {
+  const [filters, setFilters] = useState(initial);
+
+  useEffect(() => {
+    const handleChanged = (event: WindowEventMap[typeof SAVED_FILTERS_CHANGED_EVENT]) => {
+      setFilters(event.detail.filters);
+    };
+    window.addEventListener(SAVED_FILTERS_CHANGED_EVENT, handleChanged);
+    return () => window.removeEventListener(SAVED_FILTERS_CHANGED_EVENT, handleChanged);
+  }, []);
+
+  return (
+    <aside aria-label="Saved filter sidebar">
+      {filters.map((filter) => (
+        <span key={filter.id}>{filter.name}</span>
+      ))}
+    </aside>
+  );
+}
 
 function makeTask(overrides: Partial<Task> = {}): Task {
   return {
@@ -328,6 +362,182 @@ describe("FiltersLabels", () => {
     );
     expect(screen.getByRole("status")).toHaveTextContent('Deleted filter "Keep me".');
     expect(mockSetAppSetting).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    {
+      transport: "direct",
+      error: () =>
+        new PostCommitDurabilityError(new Error("disk full"), vi.fn().mockResolvedValue(undefined)),
+      guidance: "Use Retry save in the persistence alert",
+    },
+    {
+      transport: "remote",
+      error: () =>
+        new ApiError(
+          "server save pending",
+          503,
+          undefined,
+          new Headers(),
+          "POST_COMMIT_DURABILITY_FAILED",
+          true,
+          true,
+        ),
+      guidance: "Check server storage before refreshing",
+    },
+  ])(
+    "treats a $transport post-commit delete error as applied without a domain retry",
+    async ({ error, guidance }) => {
+      const user = userEvent.setup();
+      const filters = [
+        { id: "filter-1", name: "Delete me", query: "p1" },
+        { id: "filter-2", name: "Next filter", query: "p2" },
+      ];
+      mockGetAppSetting.mockResolvedValue(JSON.stringify(filters));
+      mockSetAppSetting.mockRejectedValueOnce(error());
+
+      render(
+        <>
+          <SavedFiltersSidebarProbe initial={filters} />
+          <FiltersLabels tasks={[]} onNavigateToFilter={onNavigateToFilter} />
+        </>,
+      );
+
+      const deleteFilter = await screen.findByRole("button", {
+        name: 'Delete filter "Delete me"',
+      });
+      deleteFilter.focus();
+      await user.keyboard(" ");
+
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("button", { name: 'Open filter "Delete me" (p1)' }),
+        ).not.toBeInTheDocument(),
+      );
+      expect(
+        within(screen.getByRole("complementary", { name: "Saved filter sidebar" })).queryByText(
+          "Delete me",
+        ),
+      ).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: 'Open filter "Next filter" (p2)' })).toHaveFocus();
+      expect(screen.getByRole("status")).toHaveTextContent(
+        'Deleted filter "Delete me". The deletion was applied, but saving to disk is still pending.',
+      );
+      expect(screen.getByRole("status")).toHaveTextContent(guidance);
+      expect(
+        screen.queryByRole("button", { name: 'Retry deleting filter "Delete me"' }),
+      ).not.toBeInTheDocument();
+      expect(mockSetAppSetting).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("moves focus to Add filter after a post-commit deletion removes the final filter", async () => {
+    const user = userEvent.setup();
+    const filters = [{ id: "filter-1", name: "Only filter", query: "p1" }];
+    mockGetAppSetting.mockResolvedValue(JSON.stringify(filters));
+    mockSetAppSetting.mockRejectedValueOnce(
+      Object.assign(new Error("durability pending"), {
+        code: "POST_COMMIT_DURABILITY_FAILED",
+        committed: true,
+        retryable: true,
+      }),
+    );
+
+    render(
+      <>
+        <SavedFiltersSidebarProbe initial={filters} />
+        <FiltersLabels tasks={[]} onNavigateToFilter={onNavigateToFilter} />
+      </>,
+    );
+    await user.click(await screen.findByRole("button", { name: 'Delete filter "Only filter"' }));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add filter" })).toHaveFocus());
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "The deletion was applied, but saving to disk is still pending",
+    );
+    expect(
+      within(screen.getByRole("complementary", { name: "Saved filter sidebar" })).queryByText(
+        "Only filter",
+      ),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Retry deleting/ })).not.toBeInTheDocument();
+  });
+
+  it("prevents an unmounted older delete from overwriting a newer remounted add", async () => {
+    const user = userEvent.setup();
+    const initialFilters = [{ id: "filter-a", name: "Filter A", query: "p1" }];
+    const deleteA = deferred<void>();
+    const addB = deferred<void>();
+    mockGetAppSetting.mockResolvedValue(JSON.stringify(initialFilters));
+    mockSetAppSetting
+      .mockImplementationOnce(() => deleteA.promise)
+      .mockImplementationOnce(() => addB.promise);
+
+    const { rerender } = render(
+      <>
+        <SavedFiltersSidebarProbe initial={initialFilters} />
+        <FiltersLabels key="first" tasks={[]} onNavigateToFilter={onNavigateToFilter} />
+      </>,
+    );
+    await user.click(await screen.findByRole("button", { name: 'Delete filter "Filter A"' }));
+
+    rerender(
+      <>
+        <SavedFiltersSidebarProbe initial={initialFilters} />
+        <FiltersLabels key="second" tasks={[]} onNavigateToFilter={onNavigateToFilter} />
+      </>,
+    );
+    await user.click(await screen.findByRole("button", { name: "Add filter" }));
+    await user.type(screen.getByRole("textbox", { name: "Filter name" }), "Filter B");
+    await user.type(screen.getByRole("textbox", { name: "Filter query" }), "p2");
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    expect(mockSetAppSetting).toHaveBeenCalledTimes(2);
+
+    await act(async () => addB.resolve());
+    const sidebar = screen.getByRole("complementary", { name: "Saved filter sidebar" });
+    await waitFor(() => expect(within(sidebar).getByText("Filter B")).toBeInTheDocument());
+
+    await act(async () => deleteA.resolve());
+    expect(within(sidebar).getByText("Filter B")).toBeInTheDocument();
+    expect(within(sidebar).getByText("Filter A")).toBeInTheDocument();
+  });
+
+  it("keeps the acknowledged sidebar snapshot when the newest remounted write fails", async () => {
+    const user = userEvent.setup();
+    const initialFilters = [{ id: "filter-a", name: "Filter A", query: "p1" }];
+    const deleteA = deferred<void>();
+    const addB = deferred<void>();
+    mockGetAppSetting.mockResolvedValue(JSON.stringify(initialFilters));
+    mockSetAppSetting
+      .mockImplementationOnce(() => deleteA.promise)
+      .mockImplementationOnce(() => addB.promise);
+
+    const { rerender } = render(
+      <>
+        <SavedFiltersSidebarProbe initial={initialFilters} />
+        <FiltersLabels key="first" tasks={[]} onNavigateToFilter={onNavigateToFilter} />
+      </>,
+    );
+    await user.click(await screen.findByRole("button", { name: 'Delete filter "Filter A"' }));
+
+    rerender(
+      <>
+        <SavedFiltersSidebarProbe initial={initialFilters} />
+        <FiltersLabels key="second" tasks={[]} onNavigateToFilter={onNavigateToFilter} />
+      </>,
+    );
+    await user.click(await screen.findByRole("button", { name: "Add filter" }));
+    await user.type(screen.getByRole("textbox", { name: "Filter name" }), "Filter B");
+    await user.type(screen.getByRole("textbox", { name: "Filter query" }), "p2");
+    await user.click(screen.getByRole("button", { name: "Add" }));
+
+    await act(async () => addB.reject(new Error("newest save failed")));
+    expect(await screen.findByRole("alert")).toHaveTextContent("newest save failed");
+
+    await act(async () => deleteA.resolve());
+    const sidebar = screen.getByRole("complementary", { name: "Saved filter sidebar" });
+    expect(within(sidebar).getByText("Filter A")).toBeInTheDocument();
+    expect(within(sidebar).queryByText("Filter B")).not.toBeInTheDocument();
   });
 
   it("labels every input revealed by the filter and label disclosures", async () => {

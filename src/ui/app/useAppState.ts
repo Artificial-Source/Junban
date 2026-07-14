@@ -27,9 +27,11 @@ import type {
 } from "../../core/types.js";
 import type { View } from "../hooks/useRouting.js";
 import {
+  getSavedFiltersWriteGeneration,
   parseSavedFilters,
   SAVED_FILTERS_CHANGED_EVENT,
   SAVED_FILTERS_KEY,
+  SAVED_FILTERS_WRITE_STATE_EVENT,
   type SavedFilter,
 } from "../saved-filters.js";
 
@@ -110,6 +112,7 @@ export function useAppState(routing: {
   });
   const [savedFiltersRetryPending, setSavedFiltersRetryPending] = useState(false);
   const savedFiltersRequestSequence = useRef(0);
+  const savedFiltersHasDataRef = useRef(false);
   const [sections, setSections] = useState<Section[]>([]);
   const [sectionLoadState, setSectionLoadState] = useState<ScopedDataLoadState>({
     status: "ready",
@@ -318,6 +321,7 @@ export function useAppState(routing: {
 
   const fetchSavedFilters = useCallback(async (recoveryRetry = false) => {
     const sequence = ++savedFiltersRequestSequence.current;
+    const writeGeneration = getSavedFiltersWriteGeneration();
     if (recoveryRetry) setSavedFiltersRetryPending(true);
     else {
       setSavedFiltersLoadState((current) => ({
@@ -329,12 +333,21 @@ export function useAppState(routing: {
     try {
       const value = await getAppSetting(SAVED_FILTERS_KEY);
       const parsed = parseSavedFilters(value);
-      if (sequence !== savedFiltersRequestSequence.current) return false;
+      if (
+        sequence !== savedFiltersRequestSequence.current ||
+        writeGeneration !== getSavedFiltersWriteGeneration()
+      )
+        return false;
+      savedFiltersHasDataRef.current = true;
       setSavedFilters(parsed);
       setSavedFiltersLoadState({ status: "ready", hasData: true, error: null });
       return true;
     } catch (error) {
-      if (sequence !== savedFiltersRequestSequence.current) return false;
+      if (
+        sequence !== savedFiltersRequestSequence.current ||
+        writeGeneration !== getSavedFiltersWriteGeneration()
+      )
+        return false;
       const message = dataLoadError(error);
       setSavedFiltersLoadState((current) => ({
         status: "error",
@@ -357,16 +370,40 @@ export function useAppState(routing: {
     const handleSavedFiltersChanged = (
       event: WindowEventMap[typeof SAVED_FILTERS_CHANGED_EVENT],
     ) => {
-      // A committed write is newer authority than any read already in flight.
+      // An applied generation is newer authority than any read already in flight.
       savedFiltersRequestSequence.current += 1;
+      savedFiltersHasDataRef.current = true;
       setSavedFilters(event.detail.filters.map((filter) => ({ ...filter })));
       setSavedFiltersLoadState({ status: "ready", hasData: true, error: null });
       setSavedFiltersRetryPending(false);
     };
+    const handleSavedFiltersWriteState = (
+      event: WindowEventMap[typeof SAVED_FILTERS_WRITE_STATE_EVENT],
+    ) => {
+      // Write starts fence reads even when the mutation later fails. Otherwise
+      // an older read can publish between out-of-order app-wide writes.
+      savedFiltersRequestSequence.current += 1;
+      if (
+        event.detail.state !== "failed" ||
+        event.detail.generation !== getSavedFiltersWriteGeneration()
+      )
+        return;
+
+      setSavedFiltersRetryPending(false);
+      if (savedFiltersHasDataRef.current) {
+        setSavedFiltersLoadState({ status: "ready", hasData: true, error: null });
+      } else {
+        void fetchSavedFilters();
+      }
+    };
 
     window.addEventListener(SAVED_FILTERS_CHANGED_EVENT, handleSavedFiltersChanged);
-    return () => window.removeEventListener(SAVED_FILTERS_CHANGED_EVENT, handleSavedFiltersChanged);
-  }, []);
+    window.addEventListener(SAVED_FILTERS_WRITE_STATE_EVENT, handleSavedFiltersWriteState);
+    return () => {
+      window.removeEventListener(SAVED_FILTERS_CHANGED_EVENT, handleSavedFiltersChanged);
+      window.removeEventListener(SAVED_FILTERS_WRITE_STATE_EVENT, handleSavedFiltersWriteState);
+    };
+  }, [fetchSavedFilters]);
 
   useEffect(() => {
     const run = () => void fetchSavedFilters();

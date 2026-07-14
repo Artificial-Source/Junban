@@ -5,10 +5,14 @@ import type { Task } from "../../core/types.js";
 import { createLogger } from "../../utils/logger.js";
 import { sanitizeUrlsInTextForLogging } from "../../utils/url-sanitizer.js";
 import {
+  coordinateSavedFiltersWrite,
+  getSavedFiltersWriteGeneration,
   parseSavedFilters,
-  publishSavedFiltersChanged,
+  SAVED_FILTERS_CHANGED_EVENT,
   SAVED_FILTERS_KEY,
+  SAVED_FILTERS_WRITE_STATE_EVENT,
   type SavedFilter,
+  type SavedFiltersWriteResult,
 } from "../saved-filters.js";
 
 const log = createLogger("filters");
@@ -36,6 +40,19 @@ type FilterFocusRequest =
   | { kind: "delete"; filterId: string }
   | { kind: "add" };
 
+interface FilterMutationStatus {
+  message: string;
+  persistencePending: boolean;
+}
+
+function pendingPersistenceGuidance(
+  outcome: Extract<SavedFiltersWriteResult, { state: "committed-persistence-pending" }>,
+): string {
+  return outcome.recovery === "application-lifecycle"
+    ? "Use Retry save in the persistence alert; do not repeat the filter change."
+    : "Check server storage before refreshing; do not repeat the filter change.";
+}
+
 export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps) {
   const generatedId = useId();
   const filtersRegionId = `${generatedId}-filters`;
@@ -59,7 +76,9 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
   }>({ status: "loading", hasData: false, error: null });
   const [filterWriteFailure, setFilterWriteFailure] = useState<FilterWriteFailure | null>(null);
   const [filterWritePending, setFilterWritePending] = useState(false);
-  const [filterDeletionStatus, setFilterDeletionStatus] = useState("");
+  const [filterMutationStatus, setFilterMutationStatus] = useState<FilterMutationStatus | null>(
+    null,
+  );
   const [filterFocusRequest, setFilterFocusRequest] = useState<FilterFocusRequest | null>(null);
   const [tagLoadState, setTagLoadState] = useState<{
     status: "loading" | "ready" | "error";
@@ -68,7 +87,7 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
   }>({ status: "loading", hasData: false, error: null });
   const mountedRef = useRef(false);
   const filterLoadSequenceRef = useRef(0);
-  const filterWriteSequenceRef = useRef(0);
+  const filterHasDataRef = useRef(false);
   const filterWritePendingRef = useRef(false);
   const tagLoadSequenceRef = useRef(0);
   const filterDestinationRefs = useRef(new Map<string, HTMLButtonElement>());
@@ -80,7 +99,6 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
     return () => {
       mountedRef.current = false;
       filterLoadSequenceRef.current += 1;
-      filterWriteSequenceRef.current += 1;
       filterWritePendingRef.current = false;
       tagLoadSequenceRef.current += 1;
     };
@@ -103,6 +121,7 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
 
   const loadSavedFilters = useCallback(async () => {
     const sequence = ++filterLoadSequenceRef.current;
+    const writeGeneration = getSavedFiltersWriteGeneration();
     setFilterLoadState((current) => ({
       status: "loading",
       hasData: current.hasData,
@@ -111,11 +130,22 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
     try {
       const value = await api.getAppSetting(SAVED_FILTERS_KEY);
       const parsed = parseSavedFilters(value);
-      if (!mountedRef.current || sequence !== filterLoadSequenceRef.current) return;
+      if (
+        !mountedRef.current ||
+        sequence !== filterLoadSequenceRef.current ||
+        writeGeneration !== getSavedFiltersWriteGeneration()
+      )
+        return;
+      filterHasDataRef.current = true;
       setSavedFilters(parsed);
       setFilterLoadState({ status: "ready", hasData: true, error: null });
     } catch (error) {
-      if (!mountedRef.current || sequence !== filterLoadSequenceRef.current) return;
+      if (
+        !mountedRef.current ||
+        sequence !== filterLoadSequenceRef.current ||
+        writeGeneration !== getSavedFiltersWriteGeneration()
+      )
+        return;
       const message = sanitizeUrlsInTextForLogging(
         error instanceof Error ? error.message : "Saved filters are temporarily unavailable",
       );
@@ -130,6 +160,39 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
 
   useEffect(() => {
     void loadSavedFilters();
+  }, [loadSavedFilters]);
+
+  useEffect(() => {
+    const handleSavedFiltersChanged = (
+      event: WindowEventMap[typeof SAVED_FILTERS_CHANGED_EVENT],
+    ) => {
+      filterLoadSequenceRef.current += 1;
+      filterHasDataRef.current = true;
+      setSavedFilters(event.detail.filters.map((filter) => ({ ...filter })));
+      setFilterLoadState({ status: "ready", hasData: true, error: null });
+    };
+    const handleSavedFiltersWriteState = (
+      event: WindowEventMap[typeof SAVED_FILTERS_WRITE_STATE_EVENT],
+    ) => {
+      filterLoadSequenceRef.current += 1;
+      if (
+        event.detail.state !== "failed" ||
+        event.detail.generation !== getSavedFiltersWriteGeneration()
+      )
+        return;
+      if (filterHasDataRef.current) {
+        setFilterLoadState({ status: "ready", hasData: true, error: null });
+      } else {
+        void loadSavedFilters();
+      }
+    };
+
+    window.addEventListener(SAVED_FILTERS_CHANGED_EVENT, handleSavedFiltersChanged);
+    window.addEventListener(SAVED_FILTERS_WRITE_STATE_EVENT, handleSavedFiltersWriteState);
+    return () => {
+      window.removeEventListener(SAVED_FILTERS_CHANGED_EVENT, handleSavedFiltersChanged);
+      window.removeEventListener(SAVED_FILTERS_WRITE_STATE_EVENT, handleSavedFiltersWriteState);
+    };
   }, [loadSavedFilters]);
 
   const loadTags = useCallback(async () => {
@@ -166,32 +229,39 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
     };
   }, [loadTags]);
 
-  const persistFilters = useCallback((filters: SavedFilter[]) => {
+  const persistFilters = useCallback(async (filters: SavedFilter[]) => {
     if (filterWritePendingRef.current) return;
 
-    const sequence = ++filterWriteSequenceRef.current;
     filterWritePendingRef.current = true;
     setSavedFilters(filters);
     setFilterWritePending(true);
     setFilterWriteFailure(null);
-    void api.setAppSetting(SAVED_FILTERS_KEY, JSON.stringify(filters)).then(
-      () => {
-        publishSavedFiltersChanged(filters);
-        if (!mountedRef.current || sequence !== filterWriteSequenceRef.current) return;
-        filterWritePendingRef.current = false;
-        setFilterWritePending(false);
-      },
-      (error: unknown) => {
-        if (!mountedRef.current || sequence !== filterWriteSequenceRef.current) return;
-        const message = sanitizeUrlsInTextForLogging(
-          error instanceof Error ? error.message : "Saved filters could not be saved",
-        );
-        log.error("Failed to persist filters", { error: message });
-        filterWritePendingRef.current = false;
-        setFilterWritePending(false);
-        setFilterWriteFailure({ kind: "snapshot", filters, error: message });
-      },
+    setFilterMutationStatus(null);
+
+    const outcome = await coordinateSavedFiltersWrite(filters, (serializedFilters) =>
+      api.setAppSetting(SAVED_FILTERS_KEY, serializedFilters),
     );
+    if (!mountedRef.current) return;
+
+    filterWritePendingRef.current = false;
+    setFilterWritePending(false);
+    if (outcome.generation !== getSavedFiltersWriteGeneration()) return;
+
+    if (outcome.state === "failed") {
+      const message = sanitizeUrlsInTextForLogging(
+        outcome.error instanceof Error ? outcome.error.message : "Saved filters could not be saved",
+      );
+      log.error("Failed to persist filters", { error: message });
+      setFilterWriteFailure({ kind: "snapshot", filters: outcome.filters, error: message });
+      return;
+    }
+
+    if (outcome.state === "committed-persistence-pending") {
+      setFilterMutationStatus({
+        persistencePending: true,
+        message: `The filter change was applied, but saving to disk is still pending. ${pendingPersistenceGuidance(outcome)}`,
+      });
+    }
   }, []);
 
   const handleAddFilter = () => {
@@ -201,7 +271,7 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
       name: newFilterName.trim(),
       query: newFilterQuery.trim(),
     };
-    persistFilters([...savedFilters, filter]);
+    void persistFilters([...savedFilters, filter]);
     setNewFilterName("");
     setNewFilterQuery("");
     setShowAddFilter(false);
@@ -217,27 +287,25 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
       const deletedFilter = savedFilters[deletedIndex];
       const nextFilter = savedFilters[deletedIndex + 1] ?? savedFilters[deletedIndex - 1] ?? null;
       const nextFilters = savedFilters.filter((filter) => filter.id !== id);
-      const sequence = ++filterWriteSequenceRef.current;
       filterWritePendingRef.current = true;
       setFilterWritePending(true);
       setFilterWriteFailure(null);
-      setFilterDeletionStatus("");
+      setFilterMutationStatus(null);
 
-      try {
-        await api.setAppSetting(SAVED_FILTERS_KEY, JSON.stringify(nextFilters));
-        publishSavedFiltersChanged(nextFilters);
-        if (!mountedRef.current || sequence !== filterWriteSequenceRef.current) return;
+      const outcome = await coordinateSavedFiltersWrite(nextFilters, (serializedFilters) =>
+        api.setAppSetting(SAVED_FILTERS_KEY, serializedFilters),
+      );
+      if (!mountedRef.current) return;
 
-        setSavedFilters(nextFilters);
-        setFilterDeletionStatus(`Deleted filter "${boundedFilterName(deletedFilter.name)}".`);
-        setFilterFocusRequest(
-          nextFilter ? { kind: "destination", filterId: nextFilter.id } : { kind: "add" },
-        );
-      } catch (error) {
-        if (!mountedRef.current || sequence !== filterWriteSequenceRef.current) return;
+      filterWritePendingRef.current = false;
+      setFilterWritePending(false);
+      if (outcome.generation !== getSavedFiltersWriteGeneration()) return;
 
+      if (outcome.state === "failed") {
         const message = sanitizeUrlsInTextForLogging(
-          error instanceof Error ? error.message : "Saved filter could not be deleted",
+          outcome.error instanceof Error
+            ? outcome.error.message
+            : "Saved filter could not be deleted",
         );
         log.error("Failed to delete filter", { error: message });
         setFilterWriteFailure({
@@ -247,12 +315,22 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
           error: message,
         });
         setFilterFocusRequest({ kind: "delete", filterId: deletedFilter.id });
-      } finally {
-        if (mountedRef.current && sequence === filterWriteSequenceRef.current) {
-          filterWritePendingRef.current = false;
-          setFilterWritePending(false);
-        }
+        return;
       }
+
+      setSavedFilters(nextFilters);
+      const deletedMessage = `Deleted filter "${boundedFilterName(deletedFilter.name)}".`;
+      setFilterMutationStatus(
+        outcome.state === "committed-persistence-pending"
+          ? {
+              persistencePending: true,
+              message: `${deletedMessage} The deletion was applied, but saving to disk is still pending. ${pendingPersistenceGuidance(outcome)}`,
+            }
+          : { persistencePending: false, message: deletedMessage },
+      );
+      setFilterFocusRequest(
+        nextFilter ? { kind: "destination", filterId: nextFilter.id } : { kind: "add" },
+      );
     },
     [savedFilters],
   );
@@ -359,8 +437,17 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
                 )}
               </div>
             )}
-            <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-              {filterDeletionStatus}
+            <div
+              className={
+                filterMutationStatus?.persistencePending
+                  ? "mx-3 my-2 rounded border border-amber-400/40 bg-amber-950/30 p-2 text-sm text-amber-100"
+                  : "sr-only"
+              }
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+            >
+              {filterMutationStatus?.message ?? ""}
             </div>
             {filterLoadState.status === "ready" && savedFilters.length === 0 && !showAddFilter && (
               <p className="text-sm text-on-surface-muted py-2 px-3">

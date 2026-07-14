@@ -859,7 +859,7 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
                     onClick={() => openFilterEditor(filter)}
                     aria-label={`Edit filter "${filter.name}"`}
                     disabled={filterWritePending}
-                    className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded text-on-surface-muted opacity-0 transition-opacity hover:text-accent-foreground-hover group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:opacity-40"
+                    className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded text-on-surface-muted opacity-100 transition-opacity hover:text-accent-foreground-hover sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 sm:focus-visible:opacity-100 pointer-coarse:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <Pencil size={14} aria-hidden="true" />
                   </button>
@@ -872,7 +872,7 @@ export function FiltersLabels({ tasks, onNavigateToFilter }: FiltersLabelsProps)
                     onClick={() => void handleDeleteFilter(filter.id)}
                     aria-label={`Delete filter "${filter.name}"`}
                     disabled={filterWritePending}
-                    className="mr-2 flex h-7 w-7 flex-shrink-0 items-center justify-center rounded text-on-surface-muted opacity-0 transition-opacity hover:text-error group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:opacity-40"
+                    className="mr-2 flex h-7 w-7 flex-shrink-0 items-center justify-center rounded text-on-surface-muted opacity-100 transition-opacity hover:text-error sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 sm:focus-visible:opacity-100 pointer-coarse:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <X size={14} aria-hidden="true" />
                   </button>

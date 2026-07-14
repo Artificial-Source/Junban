@@ -309,11 +309,22 @@ describe("FiltersLabels", () => {
     const openFilter = await screen.findByRole("button", {
       name: 'Open filter "High priority" (p1)',
     });
+    const editFilter = screen.getByRole("button", {
+      name: 'Edit filter "High priority"',
+    });
     const deleteFilter = screen.getByRole("button", {
       name: 'Delete filter "High priority"',
     });
     expect(openFilter).not.toContainElement(deleteFilter);
-    expect(deleteFilter).toHaveClass("group-focus-within:opacity-100", "focus-visible:opacity-100");
+    for (const action of [editFilter, deleteFilter]) {
+      expect(action).toHaveClass(
+        "opacity-100",
+        "sm:opacity-0",
+        "sm:group-focus-within:opacity-100",
+        "sm:focus-visible:opacity-100",
+        "pointer-coarse:opacity-100",
+      );
+    }
 
     openFilter.focus();
     await user.keyboard("{Enter}");

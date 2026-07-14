@@ -227,11 +227,13 @@ export function FocusMode({ tasks, onComplete, onClose, onPendingChange }: Focus
         aria-modal="true"
         aria-label="Focus mode"
         aria-busy={pending || undefined}
-        className="fixed inset-0 z-50 bg-surface/95 backdrop-blur-sm flex items-center justify-center"
+        className="fixed inset-0 z-50 flex h-dvh max-h-dvh w-full max-w-[100vw] items-center justify-center overflow-x-hidden overflow-y-auto overscroll-contain bg-surface/95 px-3 py-4 backdrop-blur-sm"
       >
-        <div className="text-center">
-          <h2 className="text-2xl font-bold text-on-surface mb-2">All done!</h2>
-          <p className="text-on-surface-muted mb-6">No more pending tasks to focus on.</p>
+        <div className="my-auto min-w-0 max-w-full text-center">
+          <h2 className="mb-2 break-words text-2xl font-bold text-on-surface">All done!</h2>
+          <p className="mb-6 break-words text-on-surface-muted">
+            No more pending tasks to focus on.
+          </p>
           {pending && (
             <p
               id="focus-mode-empty-pending"
@@ -261,12 +263,12 @@ export function FocusMode({ tasks, onComplete, onClose, onPendingChange }: Focus
       role="dialog"
       aria-modal="true"
       aria-label="Focus mode"
-      className="fixed inset-0 z-50 bg-surface/95 backdrop-blur-sm flex flex-col"
+      className="fixed inset-0 z-50 flex h-dvh max-h-dvh w-full max-w-[100vw] flex-col overflow-x-hidden overflow-y-auto overscroll-contain bg-surface/95 backdrop-blur-sm"
       aria-busy={pending || undefined}
     >
       {/* Header */}
-      <div className="flex items-center justify-between px-6 py-4">
-        <div className="flex items-center gap-3">
+      <div className="flex shrink-0 flex-wrap items-start justify-between gap-2 px-3 py-2 sm:px-6 sm:py-4">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 sm:gap-3">
           <span className="text-sm font-medium text-on-surface-muted">Focus Mode</span>
           <span className="text-xs px-2 py-0.5 rounded-full bg-accent-action/10 text-accent-foreground font-medium">
             {progress}/{total}
@@ -278,14 +280,14 @@ export function FocusMode({ tasks, onComplete, onClose, onPendingChange }: Focus
           aria-label="Exit focus mode"
           disabled={pending}
           aria-describedby={pending ? "focus-mode-pending" : undefined}
-          className="p-2 text-on-surface-muted hover:text-on-surface hover:bg-surface-tertiary rounded-lg transition-colors disabled:cursor-wait disabled:opacity-60"
+          className="shrink-0 rounded-lg p-2 text-on-surface-muted transition-colors hover:bg-surface-tertiary hover:text-on-surface disabled:cursor-wait disabled:opacity-60"
         >
           <X size={20} />
         </button>
       </div>
 
       {/* Progress bar */}
-      <div className="h-1 bg-surface-tertiary">
+      <div className="h-1 shrink-0 bg-surface-tertiary">
         <div
           className="h-full bg-accent-action transition-all duration-300"
           style={{ width: `${(progress / total) * 100}%` }}
@@ -293,8 +295,8 @@ export function FocusMode({ tasks, onComplete, onClose, onPendingChange }: Focus
       </div>
 
       {/* Main content */}
-      <div className="flex-1 flex items-center justify-center px-6">
-        <div className="max-w-2xl w-full text-center">
+      <div className="flex min-w-0 flex-1 shrink-0 items-center justify-center px-3 py-4 sm:px-6 sm:py-6">
+        <div className="w-full min-w-0 max-w-2xl text-center">
           {/* Priority indicator */}
           {currentTask.priority && (
             <span
@@ -309,19 +311,19 @@ export function FocusMode({ tasks, onComplete, onClose, onPendingChange }: Focus
             </span>
           )}
 
-          <h1 className="text-4xl font-bold text-on-surface mb-4 leading-tight">
+          <h1 className="mb-3 break-words text-2xl font-bold leading-tight text-on-surface [overflow-wrap:anywhere] sm:mb-4 sm:text-4xl">
             {currentTask.title}
           </h1>
 
           {currentTask.description && (
-            <p className="text-lg text-on-surface-secondary mb-6 whitespace-pre-wrap">
+            <p className="mb-4 break-words whitespace-pre-wrap text-base text-on-surface-secondary [overflow-wrap:anywhere] sm:mb-6 sm:text-lg">
               {currentTask.description}
             </p>
           )}
 
           {/* Tags */}
           {currentTask.tags.length > 0 && (
-            <div className="flex gap-2 justify-center mb-6 flex-wrap">
+            <div className="mb-4 flex flex-wrap justify-center gap-2 sm:mb-6">
               {currentTask.tags.map((tag) => (
                 <span
                   key={tag.id}
@@ -348,43 +350,52 @@ export function FocusMode({ tasks, onComplete, onClose, onPendingChange }: Focus
 
           {/* Sub-tasks checklist */}
           {currentTask.children && currentTask.children.length > 0 && (
-            <div className="text-left max-w-md mx-auto mb-6 space-y-2">
+            <ul
+              aria-label="Sub-tasks"
+              className="mx-auto mb-4 max-w-md space-y-2 text-left sm:mb-6"
+            >
               {currentTask.children.map((child) => (
-                <div
+                <li
                   key={child.id}
-                  className="flex items-center gap-3 px-3 py-2 rounded-lg bg-surface-secondary"
+                  className="flex min-w-0 items-center gap-3 rounded-lg bg-surface-secondary px-3 py-2"
                 >
                   <span
-                    className={`w-4 h-4 rounded-full border-2 flex-shrink-0 ${
+                    aria-hidden="true"
+                    className={`h-4 w-4 flex-shrink-0 rounded-full border-2 ${
                       child.status === "completed"
-                        ? "bg-success border-success"
+                        ? "border-success bg-success"
                         : "border-on-surface-muted"
                     }`}
                   />
                   <span
-                    className={`text-sm ${
+                    className={`min-w-0 break-words text-sm [overflow-wrap:anywhere] ${
                       child.status === "completed"
                         ? "line-through text-on-surface-muted"
                         : "text-on-surface"
                     }`}
                   >
+                    <span className="sr-only">
+                      {child.status === "completed"
+                        ? "Completed sub-task:"
+                        : "Pending sub-task:"}{" "}
+                    </span>
                     {child.title}
                   </span>
-                </div>
+                </li>
               ))}
-            </div>
+            </ul>
           )}
         </div>
       </div>
 
       {/* Footer controls */}
-      <div className="px-6 py-6 flex items-center justify-center gap-4">
+      <div className="flex shrink-0 flex-col items-stretch justify-center gap-2 px-3 py-4 sm:flex-row sm:items-center sm:gap-4 sm:px-6 sm:py-6">
         <button
           onClick={goPrev}
           disabled={pending || currentIndex === 0}
           aria-label="Previous task"
           aria-describedby={pending ? "focus-mode-pending" : undefined}
-          className="flex items-center gap-1 px-4 py-2.5 rounded-lg text-sm font-medium bg-surface-tertiary text-on-surface-secondary hover:text-on-surface transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+          className="flex w-full items-center justify-center gap-1 rounded-lg bg-surface-tertiary px-4 py-2.5 text-sm font-medium text-on-surface-secondary transition-colors hover:text-on-surface disabled:cursor-not-allowed disabled:opacity-30 sm:w-auto"
         >
           <ChevronLeft size={16} /> Previous
         </button>
@@ -395,7 +406,7 @@ export function FocusMode({ tasks, onComplete, onClose, onPendingChange }: Focus
           disabled={pending}
           aria-busy={pending || undefined}
           aria-describedby={pending ? "focus-mode-pending" : undefined}
-          className="flex items-center gap-2 rounded-lg bg-accent-action px-8 py-3 text-base font-medium text-on-accent-action shadow-sm transition-colors hover:bg-accent-action-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:cursor-wait disabled:opacity-60"
+          className="flex w-full items-center justify-center gap-2 rounded-lg bg-accent-action px-4 py-3 text-base font-medium text-on-accent-action shadow-sm transition-colors hover:bg-accent-action-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:cursor-wait disabled:opacity-60 sm:w-auto sm:px-8"
         >
           <Check size={20} /> Complete
         </button>
@@ -405,7 +416,7 @@ export function FocusMode({ tasks, onComplete, onClose, onPendingChange }: Focus
           disabled={pending || currentIndex >= total - 1}
           aria-label="Skip to next task"
           aria-describedby={pending ? "focus-mode-pending" : undefined}
-          className="flex items-center gap-1 px-4 py-2.5 rounded-lg text-sm font-medium bg-surface-tertiary text-on-surface-secondary hover:text-on-surface transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+          className="flex w-full items-center justify-center gap-1 rounded-lg bg-surface-tertiary px-4 py-2.5 text-sm font-medium text-on-surface-secondary transition-colors hover:text-on-surface disabled:cursor-not-allowed disabled:opacity-30 sm:w-auto"
         >
           Skip <SkipForward size={16} />
         </button>
@@ -416,16 +427,19 @@ export function FocusMode({ tasks, onComplete, onClose, onPendingChange }: Focus
           id="focus-mode-pending"
           role="status"
           aria-live="polite"
-          className="px-6 pb-2 text-center text-sm font-medium text-on-surface-secondary"
+          className="shrink-0 px-3 pb-2 text-center text-sm font-medium text-on-surface-secondary sm:px-6"
         >
           Saving completion. Focus Mode controls are unavailable until saving finishes.
         </p>
       )}
-      <TaskMutationFeedback message={error} className="px-6 pb-2 text-center text-sm text-error" />
+      <TaskMutationFeedback
+        message={error}
+        className="shrink-0 px-3 pb-2 text-center text-sm text-error sm:px-6"
+      />
 
       {/* Keyboard hint */}
-      <div className="pb-4 text-center">
-        <p className="text-xs text-on-surface-muted">
+      <div className="shrink-0 px-3 pb-4 text-center">
+        <p className="break-words text-xs text-on-surface-muted">
           <kbd className="px-1.5 py-0.5 bg-surface-tertiary rounded text-xs">Space</kbd> Complete
           {" · "}
           <kbd className="px-1.5 py-0.5 bg-surface-tertiary rounded text-xs">N</kbd> Next

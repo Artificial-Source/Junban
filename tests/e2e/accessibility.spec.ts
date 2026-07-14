@@ -395,6 +395,108 @@ test.describe("critical workflow accessibility", () => {
     );
   });
 
+  test("Focus Mode reflows and keeps every action reachable at 320x240 and 200% zoom", async ({
+    page,
+  }, testInfo) => {
+    const parent = await createTaskViaApi(
+      page,
+      "Responsive focus task with a deliberately long title that must wrap without clipping controls",
+    );
+    await updateTaskViaApi(page, parent.id, {
+      description:
+        "A long Focus Mode description verifies that the viewport owns vertical scrolling instead of allowing content or actions to escape the visible surface.",
+    });
+    await createTaskViaApi(page, "Responsive focus second task");
+    await createTaskViaApi(page, "Responsive focus third task");
+    await page.reload();
+    await page.evaluate(() => {
+      window.location.hash = "#/inbox?focus=1";
+    });
+
+    const focusMode = page.getByRole("dialog", { name: "Focus mode" });
+    await expect(focusMode).toBeVisible();
+    await expect(
+      focusMode.getByText(
+        "Responsive focus task with a deliberately long title that must wrap without clipping controls",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    // Move to the middle task so Previous and Skip are both keyboard enabled.
+    await focusMode.getByRole("button", { name: "Skip to next task" }).click();
+    await expect(
+      focusMode.getByText("Responsive focus second task", { exact: true }),
+    ).toBeVisible();
+
+    const assertContainedActions = async (width: number, height: number) => {
+      await page.setViewportSize({ width, height });
+      const dialogBox = await focusMode.boundingBox();
+      expect(dialogBox).not.toBeNull();
+      expect(dialogBox!.x).toBeGreaterThanOrEqual(0);
+      expect(dialogBox!.y).toBeGreaterThanOrEqual(0);
+      expect(dialogBox!.x + dialogBox!.width).toBeLessThanOrEqual(width);
+      expect(dialogBox!.y + dialogBox!.height).toBeLessThanOrEqual(height);
+      expect(
+        await focusMode.evaluate(
+          (dialog) => dialog.scrollWidth <= dialog.clientWidth && dialog.scrollHeight > 0,
+        ),
+      ).toBe(true);
+
+      for (const action of [
+        focusMode.getByRole("button", { name: "Exit focus mode" }),
+        focusMode.getByRole("button", { name: "Previous task" }),
+        focusMode.getByRole("button", { name: "Complete" }),
+        focusMode.getByRole("button", { name: "Skip to next task" }),
+      ]) {
+        await action.scrollIntoViewIfNeeded();
+        await expect(action).toBeVisible();
+        const box = await action.boundingBox();
+        expect(box).not.toBeNull();
+        expect(box!.x).toBeGreaterThanOrEqual(0);
+        expect(box!.y).toBeGreaterThanOrEqual(0);
+        expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+        expect(box!.y + box!.height).toBeLessThanOrEqual(height);
+      }
+    };
+
+    await assertContainedActions(320, 240);
+    await assertContainedActions(160, 120);
+
+    const exit = focusMode.getByRole("button", { name: "Exit focus mode" });
+    await exit.focus();
+    for (const expectedName of [
+      "Previous task",
+      "Complete",
+      "Skip to next task",
+      "Exit focus mode",
+    ]) {
+      await page.keyboard.press("Tab");
+      await expect(focusMode.getByRole("button", { name: expectedName })).toBeFocused();
+    }
+
+    // Real click activation at the effective zoom viewport protects touch reachability.
+    const previous = focusMode.getByRole("button", { name: "Previous task" });
+    await previous.scrollIntoViewIfNeeded();
+    await previous.click();
+    await expect(
+      focusMode.getByText(
+        "Responsive focus task with a deliberately long title that must wrap without clipping controls",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    const skip = focusMode.getByRole("button", { name: "Skip to next task" });
+    await skip.scrollIntoViewIfNeeded();
+    await skip.click();
+    await expect(
+      focusMode.getByText("Responsive focus second task", { exact: true }),
+    ).toBeVisible();
+
+    await expectNoUnexpectedAxeViolations(page, testInfo, {
+      name: "focus-mode-zoom-reflow",
+      include: '[role="dialog"][aria-label="Focus mode"]',
+      knownFindings: [],
+    });
+  });
+
   test("TaskInput previews, Focus Mode, and actionable toasts pass axe and the theme matrix", async ({
     page,
   }, testInfo) => {
@@ -948,6 +1050,23 @@ test.describe("critical workflow accessibility", () => {
     expect(
       await openFilter.evaluate((navigation) => navigation.querySelector("button") === null),
     ).toBe(true);
+
+    await page.setViewportSize({ width: 320, height: 240 });
+    for (const action of [editFilter, deleteFilter]) {
+      await action.scrollIntoViewIfNeeded();
+      await expect(action).toBeVisible();
+      await expect(action).toHaveCSS("opacity", "1");
+      const box = await action.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(320);
+    }
+    await expectNoUnexpectedAxeViolations(page, testInfo, {
+      name: "filters-labels-mobile-actions",
+      include: "#main-content",
+      knownFindings: [],
+    });
+    await page.setViewportSize({ width: 1280, height: 720 });
 
     await editFilter.focus();
     await expect(editFilter).toBeFocused();

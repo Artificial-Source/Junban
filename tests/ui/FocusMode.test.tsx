@@ -478,6 +478,50 @@ describe("FocusMode", () => {
     expect(screen.getByText("#work")).toBeDefined();
   });
 
+  it("exposes completed and pending sub-task state as text to assistive technology", () => {
+    const tasks = [
+      makeTask({
+        children: [
+          makeTask({ id: "done", title: "Finished child", status: "completed" }),
+          makeTask({ id: "todo", title: "Waiting child", status: "pending" }),
+        ],
+      }),
+    ];
+    render(<FocusMode tasks={tasks} onComplete={vi.fn()} onClose={vi.fn()} />);
+
+    const list = screen.getByRole("list", { name: "Sub-tasks" });
+    expect(list).toBeInTheDocument();
+    expect(screen.getByText("Completed sub-task:")).toHaveClass("sr-only");
+    expect(screen.getByText("Pending sub-task:")).toHaveClass("sr-only");
+    expect(screen.getByText("Finished child").closest("li")).toHaveTextContent(
+      "Completed sub-task: Finished child",
+    );
+    expect(screen.getByText("Waiting child").closest("li")).toHaveTextContent(
+      "Pending sub-task: Waiting child",
+    );
+  });
+
+  it("uses a viewport-clamped scroll surface and stacks its actions on narrow layouts", () => {
+    render(<FocusMode tasks={[makeTask()]} onComplete={vi.fn()} onClose={vi.fn()} />);
+
+    expect(screen.getByRole("dialog", { name: "Focus mode" })).toHaveClass(
+      "h-dvh",
+      "max-h-dvh",
+      "max-w-[100vw]",
+      "overflow-y-auto",
+    );
+    const previous = screen.getByRole("button", { name: "Previous task" });
+    const footer = previous.parentElement;
+    expect(footer).toHaveClass("flex-col", "sm:flex-row");
+    for (const action of [
+      previous,
+      screen.getByRole("button", { name: "Complete" }),
+      screen.getByRole("button", { name: "Skip to next task" }),
+    ]) {
+      expect(action).toHaveClass("w-full", "sm:w-auto");
+    }
+  });
+
   it("shows keyboard hints", () => {
     const tasks = [makeTask()];
     render(<FocusMode tasks={tasks} onComplete={vi.fn()} onClose={vi.fn()} />);

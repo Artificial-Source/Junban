@@ -6,8 +6,24 @@ const appMocks = vi.hoisted(() => ({
   handleCloseDetail: vi.fn(),
   handleSelectTask: vi.fn(),
   handleUpdateTask: vi.fn(),
-  keyboardOptions: null as null | { enabled: boolean },
+  keyboardOptions: null as null | {
+    enabled: boolean;
+    onSelect: (id: string) => void;
+    onOpen: (id: string) => void;
+  },
   shortcutArgs: [] as unknown[],
+  reminderOptions: null as null | {
+    onToast: (task: { id: string; title: string }) => void;
+  },
+  showToast: vi.fn(),
+  navigationBlockers: new Set<() => boolean>(),
+  admittedNavigation: vi.fn(),
+  bulkMutationPending: false,
+  bulkActionRecovery: null as null | {
+    message: string;
+    actionLabel: string;
+  },
+  retryBulkAction: vi.fn(),
   onboardingMarkerLoadState: { status: "ready", error: null } as {
     status: "ready" | "error";
     error: string | null;
@@ -60,19 +76,31 @@ const task = {
 const nextTask = { ...task, id: "task-2", title: "Next task" } satisfies Task;
 
 vi.mock("../../src/ui/hooks/useRouting.js", () => ({
-  useRouting: () => ({
-    currentView: "inbox",
-    selectedProjectId: null,
-    selectedRouteTaskId: null,
-    selectedPluginViewId: null,
-    selectedFilterId: null,
-    settingsTab: "general",
-    focusModeOpen: false,
-    setFocusModeOpen: vi.fn(),
-    handleNavigate: vi.fn(),
-    registerNavigationBlocker: vi.fn(() => vi.fn()),
-    openSettingsTab: vi.fn(),
-  }),
+  useRouting: () => {
+    const navigationIsBlocked = () =>
+      Array.from(appMocks.navigationBlockers).some((blocker) => blocker());
+    return {
+      currentView: "inbox",
+      selectedProjectId: null,
+      selectedRouteTaskId: null,
+      selectedPluginViewId: null,
+      selectedFilterId: null,
+      settingsTab: "general",
+      focusModeOpen: false,
+      setFocusModeOpen: vi.fn(),
+      handleNavigate: (view: string, id?: string) => {
+        if (!navigationIsBlocked()) appMocks.admittedNavigation(view, id);
+      },
+      navigationIsBlocked,
+      registerNavigationBlocker: (blocker: () => boolean) => {
+        appMocks.navigationBlockers.add(blocker);
+        return () => {
+          appMocks.navigationBlockers.delete(blocker);
+        };
+      },
+      openSettingsTab: vi.fn(),
+    };
+  },
 }));
 
 vi.mock("../../src/ui/app/useAppState.js", () => ({
@@ -142,7 +170,7 @@ vi.mock("../../src/ui/app/useAppState.js", () => ({
     toast: null,
     dismissToast: vi.fn(),
     setToastActionPending: vi.fn(),
-    showToast: vi.fn(),
+    showToast: appMocks.showToast,
     pluginCommands: [],
     panels: [],
     pluginViews: [],
@@ -176,24 +204,37 @@ vi.mock("../../src/ui/hooks/useTaskHandlers.js", () => ({
   }),
 }));
 
-vi.mock("../../src/ui/app/useAppHandlers.js", () => ({
-  useAppHandlers: () => ({
-    handleDuplicateTask: vi.fn(),
-    handleCopyTaskLink: vi.fn(),
-    handleNavigate: vi.fn(),
-    handleAddTask: vi.fn(),
-    handleOpenVoice: vi.fn(),
-    handleCreateSection: vi.fn(),
-    handleUpdateSection: vi.fn(),
-    handleDeleteSection: vi.fn(),
-    handleMoveTask: vi.fn(),
-    handleAddComment: vi.fn(),
-    handleUpdateComment: vi.fn(),
-    handleDeleteComment: vi.fn(),
-    handleCreateProject: vi.fn(),
-    handleExtractedTasksCreate: vi.fn(),
-  }),
-}));
+vi.mock("../../src/ui/app/useAppHandlers.js", async () => {
+  const { useEffect } = await vi.importActual<typeof import("react")>("react");
+  return {
+    useAppHandlers: ({ handleSelectTask }: { handleSelectTask: (id: string) => void }) => {
+      useEffect(() => {
+        const listener = (event: Event) => {
+          const taskId = (event as CustomEvent<{ taskId?: string }>).detail?.taskId;
+          if (taskId) handleSelectTask(taskId);
+        };
+        window.addEventListener("junban:open-task-detail", listener);
+        return () => window.removeEventListener("junban:open-task-detail", listener);
+      }, [handleSelectTask]);
+      return {
+        handleDuplicateTask: vi.fn(),
+        handleCopyTaskLink: vi.fn(),
+        handleNavigate: vi.fn(),
+        handleAddTask: vi.fn(),
+        handleOpenVoice: vi.fn(),
+        handleCreateSection: vi.fn(),
+        handleUpdateSection: vi.fn(),
+        handleDeleteSection: vi.fn(),
+        handleMoveTask: vi.fn(),
+        handleAddComment: vi.fn(),
+        handleUpdateComment: vi.fn(),
+        handleDeleteComment: vi.fn(),
+        handleCreateProject: vi.fn(),
+        handleExtractedTasksCreate: vi.fn(),
+      };
+    },
+  };
+});
 
 vi.mock("../../src/ui/app/TaskContextMenu.js", () => ({
   useTaskContextMenu: () => ({
@@ -219,10 +260,18 @@ vi.mock("../../src/ui/hooks/useBulkActions.js", () => ({
     handleBulkDelete: vi.fn(),
     handleBulkMoveToProject: vi.fn(),
     handleBulkAddTag: vi.fn(),
+    bulkMutationPending: appMocks.bulkMutationPending,
+    bulkActionRecovery: appMocks.bulkActionRecovery,
+    retryBulkAction: appMocks.retryBulkAction,
+    isBulkMutationPending: () => appMocks.bulkMutationPending,
   }),
 }));
 vi.mock("../../src/ui/hooks/useKeyboardNavigation.js", () => ({
-  useKeyboardNavigation: (options: { enabled: boolean }) => {
+  useKeyboardNavigation: (options: {
+    enabled: boolean;
+    onSelect: (id: string) => void;
+    onOpen: (id: string) => void;
+  }) => {
     appMocks.keyboardOptions = options;
   },
 }));
@@ -231,7 +280,11 @@ vi.mock("../../src/ui/hooks/useAppShortcuts.js", () => ({
     appMocks.shortcutArgs = args;
   },
 }));
-vi.mock("../../src/ui/hooks/useReminders.js", () => ({ useReminders: vi.fn() }));
+vi.mock("../../src/ui/hooks/useReminders.js", () => ({
+  useReminders: (options: { onToast: (task: { id: string; title: string }) => void }) => {
+    appMocks.reminderOptions = options;
+  },
+}));
 vi.mock("../../src/ui/hooks/useAppCommands.js", () => ({ useAppCommands: () => [] }));
 
 vi.mock("../../src/ui/api/tasks.js", () => ({
@@ -254,6 +307,7 @@ vi.mock("../../src/ui/app/AppLayout.js", async () => {
           onSelect={props.handleSelectTask}
           onNavigatePrev={undefined}
           onNavigateNext={() => props.handleSelectTask(nextTask.id)}
+          registerNavigationBlocker={props.registerNavigationBlocker}
           hasNext
         />
       ) : null,
@@ -275,6 +329,19 @@ describe("App task-detail keyboard ownership", () => {
     vi.clearAllMocks();
     appMocks.keyboardOptions = null;
     appMocks.shortcutArgs = [];
+    appMocks.reminderOptions = null;
+    appMocks.showToast.mockReset();
+    appMocks.navigationBlockers.clear();
+    appMocks.admittedNavigation.mockReset();
+    appMocks.bulkMutationPending = false;
+    appMocks.bulkActionRecovery = null;
+    appMocks.retryBulkAction.mockReset().mockResolvedValue({
+      state: "durably-acknowledged",
+      operation: "tasks.bulkUpdate",
+      committed: true,
+      durablyAcknowledged: true,
+      value: [],
+    });
     appMocks.onboardingMarkerLoadState = { status: "ready", error: null };
     appMocks.onboardingMarkerRetryPending = false;
     appMocks.retryOnboardingMarker.mockReset().mockResolvedValue(true);
@@ -329,6 +396,17 @@ describe("App task-detail keyboard ownership", () => {
     fireEvent.keyDown(document, { key: "j" });
     fireEvent.keyDown(document, { key: "k" });
 
+    act(() => appMocks.reminderOptions?.onToast(nextTask));
+    const reminderAction = appMocks.showToast.mock.calls.at(-1)?.[1]?.onClick as () => void;
+    act(() => reminderAction());
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("junban:open-task-detail", { detail: { taskId: nextTask.id } }),
+      );
+      appMocks.keyboardOptions?.onSelect(nextTask.id);
+      appMocks.keyboardOptions?.onOpen(nextTask.id);
+    });
+
     expect(appMocks.handleCloseDetail).not.toHaveBeenCalled();
     expect(appMocks.handleSelectTask).not.toHaveBeenCalled();
     expect(screen.getByRole("dialog", { name: "Task details" })).toHaveAttribute(
@@ -347,7 +425,97 @@ describe("App task-detail keyboard ownership", () => {
     );
 
     expect(screen.getByRole("alert")).toHaveTextContent("Deferred app failure");
+    expect(title).toHaveValue("Pending app edit");
     await waitFor(() => expect(title).toHaveFocus());
     expect(appMocks.handleCloseDetail).not.toHaveBeenCalled();
+
+    act(() => reminderAction());
+    expect(appMocks.handleSelectTask).toHaveBeenCalledOnce();
+    expect(appMocks.handleSelectTask).toHaveBeenCalledWith(nextTask.id);
+  });
+
+  it("admits event and global keyboard selection only after a delayed save succeeds", async () => {
+    const save = deferred<{
+      state: "durably-acknowledged";
+      operation: "tasks.update";
+      committed: true;
+      durablyAcknowledged: true;
+      value: Task;
+    }>();
+    appMocks.handleUpdateTask.mockReturnValue(save.promise);
+    render(<App />);
+
+    const title = await screen.findByLabelText("Task title");
+    fireEvent.change(title, { target: { value: "Saved app edit" } });
+    fireEvent.blur(title);
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("junban:open-task-detail", { detail: { taskId: nextTask.id } }),
+      );
+      appMocks.keyboardOptions?.onSelect(nextTask.id);
+    });
+    expect(appMocks.handleSelectTask).not.toHaveBeenCalled();
+
+    await act(async () =>
+      save.resolve({
+        state: "durably-acknowledged",
+        operation: "tasks.update",
+        committed: true,
+        durablyAcknowledged: true,
+        value: { ...task, title: "Saved app edit" },
+      }),
+    );
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("junban:open-task-detail", { detail: { taskId: nextTask.id } }),
+      );
+    });
+    expect(appMocks.handleSelectTask).toHaveBeenCalledOnce();
+    expect(appMocks.handleSelectTask).toHaveBeenCalledWith(nextTask.id);
+  });
+
+  it("keeps bulk navigation, task selection, and unload blocked and surfaces remounted recovery", async () => {
+    appMocks.bulkMutationPending = true;
+    const view = render(<App />);
+    await screen.findByRole("dialog", { name: "Task details" });
+
+    const requestNavigation = appMocks.shortcutArgs[6] as (view: string) => void;
+    act(() => {
+      requestNavigation("today");
+      window.dispatchEvent(
+        new CustomEvent("junban:open-task-detail", { detail: { taskId: nextTask.id } }),
+      );
+    });
+    const pendingUnload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(pendingUnload);
+
+    expect(appMocks.admittedNavigation).not.toHaveBeenCalled();
+    expect(appMocks.handleSelectTask).not.toHaveBeenCalled();
+    expect(pendingUnload.defaultPrevented).toBe(true);
+
+    appMocks.bulkMutationPending = false;
+    appMocks.bulkActionRecovery = {
+      message: "Late bulk failure remains actionable",
+      actionLabel: "Retry complete",
+    };
+    view.rerender(<App />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Late bulk failure remains actionable");
+    fireEvent.click(screen.getByRole("button", { name: "Retry complete" }));
+    expect(appMocks.retryBulkAction).toHaveBeenCalledOnce();
+
+    act(() => {
+      requestNavigation("today");
+      window.dispatchEvent(
+        new CustomEvent("junban:open-task-detail", { detail: { taskId: nextTask.id } }),
+      );
+    });
+    const settledUnload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(settledUnload);
+
+    expect(appMocks.admittedNavigation).toHaveBeenCalledWith("today", undefined);
+    expect(appMocks.handleSelectTask).toHaveBeenCalledWith(nextTask.id);
+    expect(settledUnload.defaultPrevented).toBe(false);
   });
 });

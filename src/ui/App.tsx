@@ -4,6 +4,7 @@ import { useTaskHandlers } from "./hooks/useTaskHandlers.js";
 import { useMultiSelect } from "./hooks/useMultiSelect.js";
 import { useBulkActions } from "./hooks/useBulkActions.js";
 import { useKeyboardNavigation } from "./hooks/useKeyboardNavigation.js";
+import { useBeforeUnloadGuard } from "./hooks/useBeforeUnloadGuard.js";
 import { useReminders, type ReminderDeliverySettings } from "./hooks/useReminders.js";
 import { useAppShortcuts } from "./hooks/useAppShortcuts.js";
 import { useAppCommands } from "./hooks/useAppCommands.js";
@@ -25,6 +26,7 @@ import { AppModals } from "./app/AppModals.js";
 import { createReminderTaskAction } from "./app/reminder-navigation.js";
 import { beginNamedPerfSpan, endNamedPerfSpan, markPerf } from "../utils/perf.js";
 import { playSound as playSoundRaw } from "../utils/sounds.js";
+import { isTaskMutationApplied } from "./task-mutations.js";
 
 function reminderDeliverySettingsFrom(snapshot: GeneralSettings): ReminderDeliverySettings {
   const soundVolume = Number.parseInt(snapshot.sound_volume, 10);
@@ -57,6 +59,7 @@ function AppContent() {
     focusModeOpen,
     setFocusModeOpen,
     handleNavigate,
+    navigationIsBlocked,
     registerNavigationBlocker,
     openSettingsTab,
   } = routing;
@@ -157,7 +160,7 @@ function AppContent() {
     selectedTask,
     handleCreateTask,
     handleToggleTask,
-    handleSelectTask,
+    handleSelectTask: selectTask,
     handleCloseDetail,
     handleUpdateTask,
     handleDeleteTask,
@@ -167,6 +170,17 @@ function AppContent() {
     handleOutdent,
     handleReorder,
   } = taskHandlers;
+
+  // Every task-detail replacement, including reminders, custom events,
+  // search/context actions, and keyboard selection, enters through the same
+  // app-lifetime admission check used by route/browser navigation.
+  const handleSelectTask = useCallback(
+    (id: string) => {
+      if (id === selectedTaskId || navigationIsBlocked()) return;
+      selectTask(id);
+    },
+    [navigationIsBlocked, selectTask, selectedTaskId],
+  );
 
   // ── App handlers (projects, sections, comments, etc.) ──
   const handlers = useAppHandlers({
@@ -242,8 +256,25 @@ function AppContent() {
   useEffect(() => {
     clearSelection();
   }, [currentView, selectedProjectId, selectedPluginViewId, selectedFilterId, clearSelection]);
-  const { handleBulkComplete, handleBulkDelete, handleBulkMoveToProject, handleBulkAddTag } =
-    useBulkActions(multiSelectedIds, clearSelection);
+  const {
+    handleBulkComplete,
+    handleBulkDelete,
+    handleBulkMoveToProject,
+    handleBulkAddTag,
+    bulkMutationPending,
+    bulkActionRecovery,
+    retryBulkAction,
+    isBulkMutationPending,
+  } = useBulkActions(multiSelectedIds, clearSelection);
+
+  // Bulk ownership lives for the AppContent lifetime rather than the transient
+  // action bar. Route/history and every guarded task replacement consult the
+  // synchronous ref-backed blocker, while unload follows the rendered state.
+  useEffect(
+    () => registerNavigationBlocker(isBulkMutationPending),
+    [isBulkMutationPending, registerNavigationBlocker],
+  );
+  useBeforeUnloadGuard(bulkMutationPending);
 
   // ── Keyboard navigation ──
   useKeyboardNavigation({
@@ -410,6 +441,35 @@ function AppContent() {
 
   return (
     <BlockedTaskIdsContext.Provider value={blockedTaskIds}>
+      {multiSelectedIds.size === 0 && (bulkMutationPending || bulkActionRecovery) && (
+        <RecoveryNoticePortal>
+          <div
+            role={bulkMutationPending ? "status" : "alert"}
+            aria-busy={bulkMutationPending || undefined}
+            className="pointer-events-auto flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-400/60 bg-amber-950 px-4 py-3 text-sm text-amber-50 shadow-xl"
+          >
+            <span>
+              {bulkMutationPending
+                ? "Bulk task changes are still saving."
+                : bulkActionRecovery?.message}
+            </span>
+            {bulkActionRecovery && (
+              <button
+                type="button"
+                onClick={() => {
+                  void retryBulkAction().then((outcome) => {
+                    if (isTaskMutationApplied(outcome)) focusAfterRecoveryNoticeRemoval();
+                  });
+                }}
+                disabled={bulkMutationPending}
+                className="min-h-6 shrink-0 rounded bg-white/10 px-2 py-1 font-medium hover:bg-white/20 disabled:cursor-wait disabled:opacity-60"
+              >
+                {bulkActionRecovery.actionLabel}
+              </button>
+            )}
+          </div>
+        </RecoveryNoticePortal>
+      )}
       {onboardingMarkerLoadState.status === "error" && (
         <RecoveryNoticePortal>
           <div
@@ -506,6 +566,9 @@ function AppContent() {
         handleBulkDelete={handleBulkDelete}
         handleBulkMoveToProject={handleBulkMoveToProject}
         handleBulkAddTag={handleBulkAddTag}
+        bulkMutationPending={bulkMutationPending}
+        bulkActionRecovery={bulkActionRecovery}
+        onRetryBulkAction={retryBulkAction}
         clearSelection={clearSelection}
         selectedTask={selectedTask ?? null}
         selectedTaskIdx={selectedTaskIdx}

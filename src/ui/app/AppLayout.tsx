@@ -30,6 +30,7 @@ import type { RegisterNavigationBlocker, View } from "../hooks/useRouting.js";
 import type { ViewInfo, PanelInfo } from "../api/plugins.js";
 import type { ParsedTaskInput } from "./ViewRenderer.js";
 import type { ApplicationMutationOptions } from "../../application/operations.js";
+import type { BulkActionRecovery } from "../hooks/useBulkActions.js";
 import { isTaskMutationApplied, type TaskMutationOutcome } from "../task-mutations.js";
 import { focusAfterRecoveryNoticeRemoval } from "../context/RecoveryNoticeContext.js";
 import type { SettingsTab } from "../views/settings/types.js";
@@ -56,12 +57,16 @@ interface BulkFocusIntent {
 }
 
 function isSafeBulkFocusTarget(target: HTMLElement, main: HTMLElement): boolean {
-  return (
-    target.isConnected &&
-    main.contains(target) &&
-    !target.matches(":disabled") &&
-    !target.closest('[hidden], [aria-hidden="true"], [inert]')
-  );
+  if (
+    !target.isConnected ||
+    !main.contains(target) ||
+    target.matches(":disabled") ||
+    target.closest('[hidden], [aria-hidden="true"], [inert]')
+  ) {
+    return false;
+  }
+  const style = window.getComputedStyle(target);
+  return style.display !== "none" && style.visibility !== "hidden";
 }
 
 function focusBulkTarget(target: HTMLElement, main: HTMLElement): boolean {
@@ -112,6 +117,9 @@ interface AppLayoutProps {
   handleBulkDelete: () => Promise<TaskMutationOutcome<void>>;
   handleBulkMoveToProject: (projectId: string | null) => Promise<TaskMutationOutcome<Task[]>>;
   handleBulkAddTag: (tag: string) => Promise<TaskMutationOutcome<Task[]>>;
+  bulkMutationPending: boolean;
+  bulkActionRecovery: BulkActionRecovery | null;
+  onRetryBulkAction: () => Promise<TaskMutationOutcome<unknown>>;
   clearSelection: () => void;
 
   // Task detail
@@ -206,6 +214,9 @@ export function AppLayout({
   handleBulkDelete,
   handleBulkMoveToProject,
   handleBulkAddTag,
+  bulkMutationPending,
+  bulkActionRecovery,
+  onRetryBulkAction,
   clearSelection,
   selectedTask,
   selectedTaskIdx,
@@ -371,6 +382,18 @@ export function AppLayout({
                     trackBulkAction(() => handleBulkMoveToProject(projectId), false)
                   }
                   onAddTag={(tag) => trackBulkAction(() => handleBulkAddTag(tag), true)}
+                  pending={bulkMutationPending}
+                  recoveryMessage={bulkActionRecovery?.message ?? null}
+                  recoveryActionLabel={bulkActionRecovery?.actionLabel}
+                  onRetry={
+                    bulkActionRecovery
+                      ? () =>
+                          trackBulkAction(
+                            onRetryBulkAction,
+                            bulkActionRecovery.focusCanRemainOnSelectedTasks,
+                          )
+                      : undefined
+                  }
                   onClear={clearSelection}
                   projects={projects}
                 />

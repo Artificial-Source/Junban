@@ -408,6 +408,210 @@ test.describe("critical workflow accessibility", () => {
     await expect(trigger).toBeFocused();
   });
 
+  test("Onboarding is a contained, isolated focus scope at 320x240 and 200% zoom", async ({
+    page,
+  }, testInfo) => {
+    await setAppSettingViaApi(page, "onboarding_completed", "false");
+    await page.reload();
+
+    const dialog = page.getByRole("dialog", { name: "Set up Junban" });
+    const getStarted = dialog.getByRole("button", { name: "Get Started" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toHaveAttribute("aria-modal", "true");
+    await expect(getStarted).toBeFocused();
+    expect(
+      await dialog.evaluate((surface) => {
+        const backdrop = surface.parentElement;
+        const parent = backdrop?.parentElement;
+        if (!backdrop || !parent) return false;
+        return Array.from(parent.children)
+          .filter((element) => element !== backdrop)
+          .every(
+            (element) =>
+              element instanceof HTMLElement &&
+              element.inert &&
+              element.getAttribute("aria-hidden") === "true",
+          );
+      }),
+    ).toBe(true);
+
+    const assertContained = async (width: number, height: number) => {
+      await page.setViewportSize({ width, height });
+      const box = await dialog.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.y).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+      expect(box!.y + box!.height).toBeLessThanOrEqual(height);
+      expect(
+        await dialog.evaluate(
+          (surface) =>
+            surface.scrollWidth <= surface.clientWidth &&
+            surface.scrollHeight >= surface.clientHeight,
+        ),
+      ).toBe(true);
+
+      await getStarted.scrollIntoViewIfNeeded();
+      await expect(getStarted).toBeVisible();
+      const actionBox = await getStarted.boundingBox();
+      expect(actionBox).not.toBeNull();
+      expect(actionBox!.x).toBeGreaterThanOrEqual(0);
+      expect(actionBox!.y).toBeGreaterThanOrEqual(0);
+      expect(actionBox!.x + actionBox!.width).toBeLessThanOrEqual(width);
+      expect(actionBox!.y + actionBox!.height).toBeLessThanOrEqual(height);
+    };
+
+    await assertContained(320, 240);
+    await assertContained(160, 120);
+    await expectNoUnexpectedAxeViolations(page, testInfo, {
+      name: "onboarding-zoom-reflow",
+      include: '[role="dialog"][aria-labelledby="onboarding-dialog-title"]',
+      knownFindings: [],
+    });
+
+    await getStarted.click();
+    await expect(dialog.getByRole("heading", { name: "Pick your look" })).toBeFocused();
+  });
+
+  test("Task Details owns the dynamic viewport and keeps Close reachable at 200% zoom", async ({
+    page,
+  }, testInfo) => {
+    await createTaskViaApi(
+      page,
+      "Task detail reflow title that remains readable while secondary header actions collapse",
+    );
+    await page.reload();
+    await openTaskDetail(
+      page,
+      "Task detail reflow title that remains readable while secondary header actions collapse",
+    );
+
+    const dialog = page.getByRole("dialog", { name: "Task details" });
+    const surface = dialog.getByTestId("task-detail-surface");
+    const scrollRegion = dialog.getByTestId("task-detail-scroll-region");
+    const close = dialog.getByRole("button", { name: "Close task details" });
+    await dialog.evaluate(async (modal) => {
+      const surface = modal.querySelector('[data-testid="task-detail-surface"]');
+      await Promise.all(
+        [...modal.getAnimations(), ...(surface?.getAnimations() ?? [])].map(
+          (animation) => animation.finished,
+        ),
+      );
+    });
+
+    const assertContained = async (width: number, height: number) => {
+      await page.setViewportSize({ width, height });
+      const box = await surface.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.y).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+      expect(box!.y + box!.height).toBeLessThanOrEqual(height);
+      expect(Math.round(box!.width)).toBe(width);
+      expect(Math.round(box!.height)).toBe(height);
+      const scrollMetrics = await scrollRegion.evaluate((region) => ({
+        horizontalContained: region.scrollWidth <= region.clientWidth,
+        verticallyScrollable: region.scrollHeight > region.clientHeight,
+      }));
+      expect(scrollMetrics.horizontalContained).toBe(true);
+      expect(scrollMetrics.verticallyScrollable).toBe(true);
+
+      await close.scrollIntoViewIfNeeded();
+      await expect(close).toBeVisible();
+      const closeBox = await close.boundingBox();
+      expect(closeBox).not.toBeNull();
+      expect(closeBox!.x).toBeGreaterThanOrEqual(0);
+      expect(closeBox!.y).toBeGreaterThanOrEqual(0);
+      expect(closeBox!.x + closeBox!.width).toBeLessThanOrEqual(width);
+      expect(closeBox!.y + closeBox!.height).toBeLessThanOrEqual(height);
+    };
+
+    await assertContained(320, 240);
+    await assertContained(160, 120);
+    await expect(dialog.getByRole("button", { name: "Previous task" })).not.toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Next task" })).not.toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Open full page" })).not.toBeVisible();
+    const moreOptions = dialog.getByRole("button", { name: "More options" });
+    await moreOptions.focus();
+    await page.keyboard.press("Tab");
+    await expect(close).toBeFocused();
+    await expectNoUnexpectedAxeViolations(page, testInfo, {
+      name: "task-detail-zoom-reflow",
+      include: '[role="dialog"][aria-label="Task details"]',
+      knownFindings: [],
+    });
+
+    await close.click();
+    await expect(dialog).not.toBeVisible();
+  });
+
+  test("bulk controls stack without horizontal overflow at 320px and 200% zoom", async ({
+    page,
+  }, testInfo) => {
+    await createTaskViaApi(page, "Bulk reflow first");
+    await createTaskViaApi(page, "Bulk reflow second");
+    await page.reload();
+    await page
+      .getByRole("button", { name: "Task: Bulk reflow first", exact: true })
+      .click({ modifiers: ["Control"] });
+    await page
+      .getByRole("button", { name: "Task: Bulk reflow second", exact: true })
+      .click({ modifiers: ["Control"] });
+
+    const bulk = page.getByRole("region", { name: "Bulk task actions" });
+    await expect(bulk).toContainText("2 selected");
+    const controls = [
+      bulk.getByRole("button", { name: "Complete" }),
+      bulk.getByRole("button", { name: "Delete" }),
+      bulk.getByRole("button", { name: "Move" }),
+      bulk.getByRole("button", { name: "Tag" }),
+      bulk.getByRole("button", { name: "Clear selection" }),
+    ];
+
+    const assertContained = async (width: number, height: number) => {
+      await page.setViewportSize({ width, height });
+      expect(
+        await page.evaluate(
+          () =>
+            document.documentElement.scrollWidth <= document.documentElement.clientWidth &&
+            document.body.scrollWidth <= document.body.clientWidth,
+        ),
+      ).toBe(true);
+      expect(await bulk.evaluate((region) => region.scrollWidth <= region.clientWidth)).toBe(true);
+
+      for (const control of controls) {
+        await control.scrollIntoViewIfNeeded();
+        await expect(control).toBeVisible();
+        const box = await control.boundingBox();
+        expect(box).not.toBeNull();
+        expect(box!.x).toBeGreaterThanOrEqual(0);
+        expect(box!.y).toBeGreaterThanOrEqual(0);
+        expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+        expect(box!.y + box!.height).toBeLessThanOrEqual(height);
+      }
+    };
+
+    await assertContained(320, 240);
+    await assertContained(160, 120);
+    const clearBox = await controls[4].boundingBox();
+    expect(clearBox).not.toBeNull();
+    expect(clearBox!.width).toBeGreaterThanOrEqual(24);
+    expect(clearBox!.height).toBeGreaterThanOrEqual(24);
+
+    await controls[2].click();
+    const inboxDestination = bulk.getByRole("button", { name: "No Project (Inbox)" });
+    await inboxDestination.scrollIntoViewIfNeeded();
+    await expect(inboxDestination).toBeVisible();
+    expect(await bulk.evaluate((region) => region.scrollWidth <= region.clientWidth)).toBe(true);
+    await controls[2].click();
+
+    await expectNoUnexpectedAxeViolations(page, testInfo, {
+      name: "bulk-actions-zoom-reflow",
+      include: '[role="region"][aria-label="Bulk task actions"]',
+      knownFindings: [],
+    });
+  });
+
   test("mobile drawer keeps Settings reachable at 320x240 and 200% zoom", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 240 });
     await page.getByRole("button", { name: "Menu" }).click();

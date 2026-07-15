@@ -44,7 +44,7 @@ export function TaskMetadataSidebar({
     : "No date";
 
   return (
-    <aside className="scrollbar-panel w-full border-t border-border bg-surface-secondary/35 md:w-80 md:border-t-0 md:border-l md:bg-[linear-gradient(180deg,color-mix(in_oklab,var(--color-surface-secondary)_84%,transparent),transparent_22%)] overflow-auto p-4 md:p-5 flex-shrink-0">
+    <aside className="scrollbar-panel w-full flex-shrink-0 overflow-visible border-t border-border bg-surface-secondary/35 p-3 min-[240px]:p-4 md:w-80 md:overflow-auto md:border-t-0 md:border-l md:bg-[linear-gradient(180deg,color-mix(in_oklab,var(--color-surface-secondary)_84%,transparent),transparent_22%)] md:p-5">
       <div className="space-y-3">
         <div className="rounded-2xl border border-border/70 bg-surface/80 px-4 py-3 shadow-[0_10px_30px_-20px_rgba(0,0,0,0.45)] backdrop-blur-sm">
           <div className="flex items-start justify-between gap-3">

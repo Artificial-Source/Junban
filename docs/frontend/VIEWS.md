@@ -297,11 +297,11 @@ When changing settings UX, update this doc and `docs/frontend/CONTEXT.md` if the
 
 ## Mutation Outcome Ownership
 
-Task-creating views adapt `TaskInput`'s exact draft callback to `handleCreateTask(parsed, mutation)` without erasing the returned outcome. Planning/focus workflows await each mutation and do not advance or close after rejection. Bulk and context-menu leaves retain selection/menu/tag drafts on failure. Date/reminder/recurrence/tag/duration leaves own their pending and error state so route components do not guess whether a mutation applied. Global durability recovery remains owned by application lifecycle/task context.
+Task-creating views adapt `TaskInput`'s exact draft callback to `handleCreateTask(parsed, mutation)` without erasing the returned outcome. Planning/focus workflows await each mutation and do not advance or close after rejection. Bulk complete/delete/move/tag attempts are app-owned above the transient bar: navigation, unload, and selected-task replacement stay blocked until settlement; failure retains selection and an exact retry, while durable and committed-persistence-pending success apply and clear once. Context-menu leaves likewise retain menu/tag drafts on failure. Date/reminder/recurrence/tag/duration leaves own their pending and error state so route components do not guess whether a mutation applied. Global durability recovery remains owned by application lifecycle/task context.
 
 ## Routing And Composition Notes
 
-Routing is coordinated above the views, primarily through the app shell and routing hooks rather than each individual view owning its own router.
+Routing is coordinated above the views, primarily through the app shell and routing hooks rather than each individual view owning its own router. The same blocker set gates route/history transitions and every app-level selected-task replacement, including reminder **View**, custom open-task events, and global keyboard selection, so a view cannot unmount a pending Task Details workflow through an alternate entry point.
 
 In practice, views should assume they are being composed by:
 

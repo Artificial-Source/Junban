@@ -495,7 +495,8 @@ export function TaskDetailPanel({
     >
       <div
         ref={dialogRef}
-        className="bg-surface shadow-xl border border-border flex flex-col fixed bottom-0 left-0 right-0 h-[85vh] max-h-[calc(100vh-var(--height-bottom-nav))] rounded-t-xl md:relative md:inset-auto md:rounded-lg md:w-full md:max-w-4xl md:h-[85vh] md:max-h-[85vh] md:mx-4 animate-slide-up-fade md:animate-scale-fade-in"
+        data-testid="task-detail-surface"
+        className="fixed inset-0 flex h-[100dvh] max-h-[100dvh] w-full min-w-0 flex-col overflow-hidden border border-border bg-surface shadow-xl animate-slide-up-fade md:relative md:inset-auto md:mx-4 md:h-[85dvh] md:max-h-[85dvh] md:max-w-4xl md:rounded-lg md:animate-scale-fade-in"
         onClick={(event) => event.stopPropagation()}
       >
         <TaskDetailHeader
@@ -522,8 +523,11 @@ export function TaskDetailPanel({
           className="mx-3 mt-2 rounded-md border border-warning/40 bg-warning/10 p-2 text-xs text-on-surface md:mx-6"
         />
 
-        <div className="flex flex-col md:flex-row flex-1 overflow-hidden">
-          <div className="flex-1 overflow-auto p-3 md:p-6 space-y-4">
+        <div
+          data-testid="task-detail-scroll-region"
+          className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden md:flex-row md:overflow-hidden"
+        >
+          <div className="flex-none space-y-4 overflow-visible p-3 md:flex-1 md:overflow-auto md:p-6">
             <input
               ref={titleRef}
               type="text"

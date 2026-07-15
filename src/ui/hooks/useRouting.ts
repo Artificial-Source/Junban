@@ -404,6 +404,7 @@ export function useRouting() {
     focusModeOpen,
     setFocusModeOpen,
     handleNavigate,
+    navigationIsBlocked,
     registerNavigationBlocker,
     openSettingsTab,
   };

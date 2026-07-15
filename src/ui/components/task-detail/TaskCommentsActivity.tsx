@@ -53,7 +53,7 @@ export function TaskCommentsActivity({
   return (
     <div className="border-t border-border pt-4">
       {/* Tabs */}
-      <div className="flex gap-4 mb-3 border-b border-border">
+      <div className="mb-3 flex min-w-0 flex-wrap gap-x-4 gap-y-1 border-b border-border">
         <button
           className={`pb-2 text-sm font-medium flex items-center gap-1.5 transition-colors ${
             activeTab === "comments"
@@ -187,7 +187,7 @@ export function TaskCommentsActivity({
 
           {/* Add comment */}
           {showAddComment && (
-            <div className="flex gap-2 items-end">
+            <div className="flex min-w-0 flex-wrap items-end gap-2">
               <textarea
                 value={newComment}
                 onChange={(e) => setNewComment(e.target.value)}
@@ -198,7 +198,7 @@ export function TaskCommentsActivity({
                   }
                 }}
                 placeholder="Add a comment..."
-                className="flex-1 text-sm bg-transparent border border-border rounded-md px-3 py-2 text-on-surface placeholder-on-surface-muted/50 focus:outline-none focus:ring-1 focus:ring-focus resize-none min-h-[36px] max-h-[120px]"
+                className="min-h-[36px] min-w-0 flex-1 resize-none rounded-md border border-border bg-transparent px-3 py-2 text-sm text-on-surface placeholder-on-surface-muted/50 focus:outline-none focus:ring-1 focus:ring-focus max-h-[120px]"
                 rows={1}
               />
               <button

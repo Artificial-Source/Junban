@@ -57,6 +57,46 @@ describe("ApplicationLifecycleContext durability feedback", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("repairs scoped focus when focused A is synchronously replaced by B and recovered before commit", async () => {
+    const retryFirst = vi.fn().mockResolvedValue(undefined);
+    const retrySecond = vi.fn().mockResolvedValue(undefined);
+    render(
+      <ApplicationLifecycleProvider>
+        <button type="button">Application fallback</button>
+      </ApplicationLifecycleProvider>,
+    );
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("junban:lifecycle-error", {
+          detail: { message: "Failure A", retry: retryFirst },
+        }),
+      );
+    });
+    const firstRetry = screen.getByRole("button", { name: "Retry save" });
+    firstRetry.focus();
+    expect(firstRetry).toHaveFocus();
+
+    // B updates the exact logical generation, but React never commits its
+    // notice before recovery removes the still-rendered and focused A node.
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("junban:lifecycle-error", {
+          detail: { message: "Failure B", retry: retrySecond },
+        }),
+      );
+      window.dispatchEvent(new CustomEvent("junban:lifecycle-recovered"));
+    });
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Application fallback" })).toHaveFocus(),
+    );
+    expect(document.body).not.toHaveFocus();
+    expect(retryFirst).not.toHaveBeenCalled();
+    expect(retrySecond).not.toHaveBeenCalled();
+  });
+
   it.each(["resolve", "reject"] as const)(
     "carries focused A -> B -> C replacement to the exact newest retry when A %s settles",
     async (settlement) => {

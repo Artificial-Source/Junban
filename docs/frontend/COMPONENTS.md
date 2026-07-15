@@ -67,7 +67,7 @@
 
 ### TaskDetailPanel.tsx
 
-- **Path:** `src/ui/components/TaskDetailPanel.tsx` (672 lines)
+- **Path:** `src/ui/components/TaskDetailPanel.tsx`
 - **Purpose:** Modal dialog showing full task details in a two-column layout: content area (title, description with Markdown preview, subtasks) on the left and metadata sidebar on the right.
 - **Key Exports:** `TaskDetailPanel`
 - **Props:**
@@ -87,7 +87,7 @@
   - `onAddComment?, onUpdateComment?, onDeleteComment?` -- awaited comment mutation callbacks
 - **Key Dependencies:** `SubtaskSection.tsx`, `TaskMetadataSidebar.tsx`, `MarkdownMessage.tsx`, `TaskCommentsActivity.tsx`, `lucide-react`
 - **Used By:** `App.tsx` (rendered as overlay when a task is selected)
-- **Notes:** Title, description, subtask add/edit, hierarchy, reorder, metadata, relation, comment, and delete mutations are awaited within the modal. The panel resets workflow state only when `task.id` changes; same-task refreshes preserve dirty title/description/subtask/comment/relation drafts and local failures, while each clean idle committed field can synchronize independently. Relation reads are task-scoped loading/ready/error states: task changes immediately hide old-task data, same-task refresh failures retain last-known data, and Retry is local. Editors, order, confirmation context, and focus remain on rejected outcomes. All close/navigation paths are guarded while an owned mutation is unresolved, with accessible save-in-progress feedback, so a later failure cannot be unmounted. The modal registers the same `useRouting` blocker as the full Task Page, so real browser Back/`popstate` cannot clear selection or unmount a deferred failure; a conditional `beforeunload` listener also requests the browser-native prompt for reload/tab/window close and is removed after settlement. While open, Task Details owns Escape and j/k task switching; app-global list and shortcut listeners are disabled so they cannot bypass the guard. Applied persistence-pending transitions once as an applied change while global lifecycle recovery remains visible. Focus is trapped in the exact marked dialog surface while open, including nested portal-owned date pickers.
+- **Notes:** Title, description, subtask add/edit, hierarchy, reorder, metadata, relation, comment, and delete mutations are awaited within the modal. The panel resets workflow state only when `task.id` changes; same-task refreshes preserve dirty title/description/subtask/comment/relation drafts and local failures, while each clean idle committed field can synchronize independently. Relation reads are task-scoped loading/ready/error states: task changes immediately hide old-task data, same-task refresh failures retain last-known data, and Retry is local. Editors, order, confirmation context, and focus remain on rejected outcomes. All close/navigation paths are guarded while an owned mutation is unresolved, with accessible save-in-progress feedback, so a later failure cannot be unmounted. The modal registers the same `useRouting` blocker as the full Task Page; `App` also routes reminder actions, `junban:open-task-detail`, search/context actions, and global keyboard selection through that exact blocker before replacing the selected task. Real browser Back/`popstate` therefore cannot clear selection or unmount a deferred failure, and a conditional `beforeunload` listener requests the browser-native prompt for reload/tab/window close until settlement. While open, Task Details owns Escape and j/k task switching; app-global list and shortcut listeners are disabled so they cannot bypass the guard. Applied persistence-pending transitions once as an applied change while global lifecycle recovery remains visible. Focus is trapped in the exact marked dialog surface while open, including nested portal-owned date pickers. Below the desktop breakpoint the surface owns the full dynamic viewport; its header preserves Close and collapses secondary actions at the narrowest width, while one combined vertical scroll region makes content and metadata reachable without horizontal overflow at 320x240 and the 160x120 effective 200%-zoom viewport.
 
 ---
 
@@ -823,7 +823,7 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
   - `onRequestOpenSettings?: (tab: string) => void`
 - **Key Dependencies:** `SettingsContext`, plugin permission and app-setting APIs, onboarding step modules
 - **Used By:** `AppModals.tsx` after `App.tsx` checks `onboarding_completed`
-- **Notes:** The app opens or closes this wizard only after an acknowledged `onboarding_completed` read; only the persisted string `true` closes it, and read failure leaves setup undecided with an app-level Retry instead of silently skipping setup. Completion awaits every preset/accent write and every required built-in plugin approval, then persists `onboarding_completed` last. Any rejected operation keeps the wizard open with selections intact and an actionable **Retry setup** alert; `onComplete` is never called for partial setup. In-flight attempts are fenced across close/unmount and StrictMode cleanup.
+- **Notes:** The app opens or closes this wizard only after an acknowledged `onboarding_completed` read; only the persisted string `true` closes it, and read failure leaves setup undecided with an app-level Retry instead of silently skipping setup. It is one named `aria-modal` dialog with an exact focus trap/restoration target, body scroll lock, and sibling `inert`/`aria-hidden` isolation. Responsive padding, wrapping step cards, a dynamic-viewport clamp, and dialog-owned vertical scrolling keep **Get Started** and every later step reachable at 320x240 and the 160x120 effective 200%-zoom viewport. Completion awaits every preset/accent write and every required built-in plugin approval, then persists `onboarding_completed` last. Any rejected operation keeps the wizard open with selections intact and an actionable **Retry setup** alert; `onComplete` is never called for partial setup. In-flight attempts are fenced across close/unmount and StrictMode cleanup.
 
 ---
 
@@ -840,7 +840,7 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
 
 ### BulkActionBar.tsx
 
-- **Path:** `src/ui/components/BulkActionBar.tsx` (124 lines)
+- **Path:** `src/ui/components/BulkActionBar.tsx`
 - **Purpose:** Sticky action bar shown when multiple tasks are selected. Provides Complete, Delete, Move (to project), and Tag bulk operations.
 - **Key Exports:** `BulkActionBar`
 - **Props:**
@@ -854,7 +854,7 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
   - `allTags: { id, name, color }[]`
 - **Key Dependencies:** `lucide-react`, dropdown menus for project/tag selection
 - **Used By:** `App.tsx`
-- **Notes:** Shows selected count and complete/delete/move/tag actions. Awaited operations disable duplicate activation. Rejection retains selection and the open project menu or tag draft, then restores the exact initiating control only after it is enabled and the local alert is rendered; disconnected or hidden targets are ignored. Applied outcomes, including committed-persistence-pending, clear selection and unmount the bar exactly once; AppLayout then restores focus to a stable remaining task control or `#main-content` without repeating the domain action.
+- **Notes:** Shows selected count and complete/delete/move/tag actions. The app-lifetime bulk hook, not this transient bar, owns each exact unresolved attempt, pending state, error, and retry closure. During pending work the app blocks route/history navigation, unload, and selected-task replacement; selection and the bar remain mounted, or the shared recovery host exposes the same pending/error action if the bar is absent. Rejection retains selection and the open project menu or tag draft, then restores the exact initiating control only after it is enabled and the alert is rendered; disconnected, hidden, inert, and disabled targets are ignored. Applied outcomes, including committed-persistence-pending, clear selection and unmount the bar exactly once; AppLayout then restores focus to a stable remaining task control or `#main-content` without repeating the domain action. The named bar wraps its controls at 320px and uses compact, still-named icon actions at 160px; no action row or destination menu creates horizontal overflow, and Clear selection remains at least 24 by 24 CSS pixels.
 
 ---
 

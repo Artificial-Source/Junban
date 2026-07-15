@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { themeManager } from "../themes/manager.js";
 import { useGeneralSettings, type GeneralSettings } from "../context/SettingsContext.js";
 import { approvePluginPermissions } from "../api/plugins.js";
@@ -12,6 +12,7 @@ import { StepPreset } from "./onboarding/StepPreset.js";
 import { StepAI } from "./onboarding/StepAI.js";
 import { StepReady } from "./onboarding/StepReady.js";
 import type { OnboardingModalProps, ThemeId, Preset } from "./onboarding/types.js";
+import { useFocusTrap } from "../hooks/useFocusTrap.js";
 
 export function OnboardingModal({ open, onComplete, onRequestOpenSettings }: OnboardingModalProps) {
   const [step, setStep] = useState(0);
@@ -21,10 +22,17 @@ export function OnboardingModal({ open, onComplete, onRequestOpenSettings }: Onb
   const [wantsAI, setWantsAI] = useState(false);
   const [finishStatus, setFinishStatus] = useState<"idle" | "saving" | "error">("idle");
   const mountedRef = useRef(false);
-  const openRef = useRef(open);
+  const openRef = useRef(false);
+  const returnFocusTargetRef = useRef<HTMLElement | null>(null);
   const finishAttemptRef = useRef(0);
   const finishInFlightRef = useRef(false);
+  const backdropRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
 
+  if (open && !openRef.current) {
+    returnFocusTargetRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }
   openRef.current = open;
   const { updateSetting } = useGeneralSettings();
 
@@ -43,6 +51,61 @@ export function OnboardingModal({ open, onComplete, onRequestOpenSettings }: Onb
       setFinishStatus("idle");
     }
   }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const backdrop = backdropRef.current;
+    const parent = backdrop?.parentElement;
+    if (!backdrop || !parent) return;
+
+    const previousBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const backgroundElements = Array.from(parent.children).filter(
+      (element): element is HTMLElement => element instanceof HTMLElement && element !== backdrop,
+    );
+    const previousState = backgroundElements.map((element) => ({
+      element,
+      inert: element.inert === true,
+      ariaHidden: element.getAttribute("aria-hidden"),
+    }));
+
+    for (const { element } of previousState) {
+      element.inert = true;
+      element.setAttribute("aria-hidden", "true");
+    }
+
+    return () => {
+      document.body.style.overflow = previousBodyOverflow;
+      for (const { element, inert, ariaHidden } of previousState) {
+        element.inert = inert;
+        if (ariaHidden === null) element.removeAttribute("aria-hidden");
+        else element.setAttribute("aria-hidden", ariaHidden);
+      }
+
+      const returnTarget = returnFocusTargetRef.current;
+      if (
+        returnTarget?.isConnected &&
+        !returnTarget.matches(":disabled") &&
+        !returnTarget.closest('[hidden], [aria-hidden="true"], [inert]')
+      ) {
+        const style = window.getComputedStyle(returnTarget);
+        if (style.display !== "none" && style.visibility !== "hidden") {
+          returnTarget.focus({ preventScroll: true });
+        }
+      }
+    };
+  }, [open]);
+
+  // The explicit target survives cleanup ordering differences while the
+  // isolation effect makes the opener available before its final handoff.
+  useFocusTrap(dialogRef, open, returnFocusTargetRef.current);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    dialogRef.current
+      ?.querySelector<HTMLElement>("[data-onboarding-step-focus]")
+      ?.focus({ preventScroll: true });
+  }, [open, step]);
 
   const handleNext = useCallback(() => {
     if (step < TOTAL_STEPS - 1) {
@@ -145,14 +208,26 @@ export function OnboardingModal({ open, onComplete, onRequestOpenSettings }: Onb
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
-      <div className="w-full max-w-lg mx-4 bg-surface rounded-[20px] shadow-2xl border border-border animate-scale-fade-in px-9 py-8">
+    <div
+      ref={backdropRef}
+      className="fixed inset-0 z-50 flex h-[100dvh] min-h-0 items-center justify-center overflow-y-auto bg-black/40 p-2 backdrop-blur-sm min-[320px]:p-4"
+    >
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="onboarding-dialog-title"
+        className="my-auto max-h-[calc(100dvh-1rem)] w-full min-w-0 max-w-lg overflow-x-hidden overflow-y-auto overscroll-contain rounded-[20px] border border-border bg-surface px-3 py-3 shadow-2xl animate-scale-fade-in min-[240px]:px-5 min-[240px]:py-5 sm:px-9 sm:py-8"
+      >
+        <h1 id="onboarding-dialog-title" className="sr-only">
+          Set up Junban
+        </h1>
         {/* Progress dots */}
-        <div className="flex justify-center gap-2 mb-8">
+        <div className="mb-4 flex justify-center gap-2 sm:mb-8">
           {Array.from({ length: TOTAL_STEPS }, (_, i) => (
             <div
               key={i}
-              className={`h-1.5 rounded-full transition-all ${
+              className={`h-1.5 rounded-full transition-[width,background-color] ${
                 i === step ? "w-6 bg-accent-action" : "w-1.5 bg-surface-tertiary"
               }`}
             />
@@ -181,13 +256,14 @@ export function OnboardingModal({ open, onComplete, onRequestOpenSettings }: Onb
         )}
 
         {/* Actions — Step 0: centered button, Steps 1-2: Back/Next, Step 3: own buttons, Step 4: centered finish */}
-        <div className="flex justify-between items-center mt-8">
+        <div className="mt-4 flex min-w-0 items-center justify-between gap-2 sm:mt-8">
           {step === 0 && (
             <>
               <div />
               <button
                 onClick={handleNext}
-                className="px-8 py-2.5 text-sm font-semibold bg-accent-action text-on-accent-action rounded-xl hover:bg-accent-action-hover transition-colors"
+                data-autofocus
+                className="max-w-full px-4 py-2.5 text-sm font-semibold bg-accent-action text-on-accent-action rounded-xl hover:bg-accent-action-hover transition-colors min-[240px]:px-8"
               >
                 Get Started
               </button>
@@ -228,10 +304,10 @@ export function OnboardingModal({ open, onComplete, onRequestOpenSettings }: Onb
               <button
                 onClick={() => void handleFinish()}
                 disabled={finishStatus === "saving"}
-                className="px-8 py-2.5 text-[15px] font-semibold bg-accent-action text-on-accent-action rounded-xl hover:bg-accent-action-hover transition-colors disabled:opacity-60"
+                className="max-w-full px-4 py-2.5 text-[15px] font-semibold bg-accent-action text-on-accent-action rounded-xl hover:bg-accent-action-hover transition-colors disabled:opacity-60 min-[240px]:px-8"
               >
                 {finishStatus === "saving"
-                  ? "Saving setup..."
+                  ? "Saving setup…"
                   : finishStatus === "error"
                     ? "Retry setup"
                     : "Start using Junban"}

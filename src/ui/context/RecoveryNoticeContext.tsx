@@ -7,8 +7,9 @@ const FOCUSABLE_SELECTOR =
   'a[href]:not([tabindex="-1"]), button:not([disabled]):not([tabindex="-1"]), textarea:not([disabled]):not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), select:not([disabled]):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])';
 
 function isActiveTrap(element: HTMLElement): boolean {
-  if (element.hidden || element.getAttribute("aria-hidden") === "true") return false;
-  return !element.parentElement?.closest('[hidden], [aria-hidden="true"]');
+  if (element.closest('[hidden], [aria-hidden="true"], [inert]')) return false;
+  const style = window.getComputedStyle(element);
+  return style.display !== "none" && style.visibility !== "hidden";
 }
 
 function effectiveZIndex(element: HTMLElement): number {
@@ -42,7 +43,9 @@ export function findTopmostFocusTrap(): HTMLElement | null {
 function isStableFocusTarget(element: HTMLElement, scope?: HTMLElement): boolean {
   if (!element.isConnected || element === document.body) return false;
   if (scope && !scope.contains(element)) return false;
-  return !element.closest('[hidden], [aria-hidden="true"], [inert]');
+  if (element.closest('[hidden], [aria-hidden="true"], [inert]')) return false;
+  const style = window.getComputedStyle(element);
+  return style.display !== "none" && style.visibility !== "hidden";
 }
 
 function focusFirstStableTarget(candidates: HTMLElement[], scope?: HTMLElement): boolean {

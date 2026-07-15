@@ -18,6 +18,7 @@
   - `focusModeOpen: boolean`
   - `setFocusModeOpen: Dispatch<SetStateAction<boolean>>`
   - `handleNavigate: (view: string, id?: string) => void` -- change view
+  - `navigationIsBlocked: () => boolean` -- synchronously ask every registered admission guard; `App` uses this for selected-task replacement as well as routes
   - `registerNavigationBlocker: (blocker: () => boolean) => () => void` -- register one synchronous pending guard and receive its exact unregister callback
   - `openSettingsTab: (tab: SettingsTab) => void` -- open a specific settings tab
 - **View Type:** Union of view states including `inbox`, `today`, `upcoming`, `project` (with `projectId`), `task` (with `taskId`), `plugin-view` (with `viewId`), `filters-labels`, and `ai-chat`
@@ -32,7 +33,7 @@
 - **Path:** `src/ui/hooks/useBeforeUnloadGuard.ts`
 - **Purpose:** Installs the browser-native leave prompt while an owning task workflow has an unresolved mutation.
 - **Key Exports:** `useBeforeUnloadGuard`
-- **Notes:** The hook calls `preventDefault()` and sets the legacy `returnValue` signal on `beforeunload`; browsers own the prompt wording. It removes the listener as soon as the pending flag settles and is used by both Task Page and Task Details, not as a replacement for their in-app routing/dismissal guards.
+- **Notes:** The hook calls `preventDefault()` and sets the legacy `returnValue` signal on `beforeunload`; browsers own the prompt wording. It removes the listener as soon as the pending flag settles and is used by Task Page, Task Details, and the app-lifetime bulk coordinator, not as a replacement for their in-app routing/dismissal guards.
 
 ---
 
@@ -103,7 +104,7 @@
 
 ## useBulkActions.ts
 
-- **Path:** `src/ui/hooks/useBulkActions.ts` (52 lines)
+- **Path:** `src/ui/hooks/useBulkActions.ts`
 - **Purpose:** Bulk task operations on multi-selected tasks.
 - **Key Exports:** `useBulkActions`
 - **Params:**
@@ -114,9 +115,11 @@
   - `handleBulkDelete: () => Promise<TaskMutationOutcome<void>>`
   - `handleBulkMoveToProject: (projectId: string | null) => Promise<TaskMutationOutcome<Task[]>>`
   - `handleBulkAddTag: (tag: string) => Promise<TaskMutationOutcome<Task[]>>`
+  - `bulkMutationPending`, `isBulkMutationPending()` -- rendered and synchronous-ref forms of the app-lifetime admission lock
+  - `bulkActionRecovery`, `retryBulkAction()` -- exact retained failure/action identity used by the bar or shared recovery host after remount
 - **Key Dependencies:** `useTaskContext`, `useUndoContext`, `requireTaskMutationApplied`, and `useSoundEffect`
 - **Used By:** `App.tsx` (passed to `BulkActionBar`)
-- **Notes:** Operations return typed outcomes. Selection clearing and complete/delete sounds happen only after every required mutation is semantically applied; failed outcomes return to `BulkActionBar`, which retains selection, menu, tag draft, and focus. Known committed-persistence-pending actions count as applied and are never reissued. `handleBulkAddTag` appends per-task tags without replacing existing tags; a partial loop failure retains selection for recovery.
+- **Notes:** The hook owns complete/delete/move/tag attempts above the transient bar. Selection clearing and complete/delete sounds happen only after every required mutation is semantically applied; a failed outcome retains selection and the exact retry closure/idempotency identity across navigation or bar remount. Retry keeps its recovery control rendered and disabled until settlement. Known committed-persistence-pending actions count as applied and are never reissued; focus metadata lets AppLayout restore a surviving selected task only when that operation leaves it in the current view. `handleBulkAddTag` appends per-task tags without replacing existing tags; a partial loop failure resumes from its retained index.
 
 ---
 
@@ -290,9 +293,9 @@
   - `containerRef: RefObject<HTMLElement | null>` -- ref to the container element to trap focus within
   - `active: boolean` -- whether the trap is active
 - **Return Value:** None (side effect only)
-- **Key Dependencies:** `RecoveryNoticeContext.findTopmostFocusTrap`
+- **Key Dependencies:** `RecoveryNoticeContext.findTopmostFocusTrap`, `focusAfterRecoveryNoticeRemoval`
 - **Used By:** `MobileDrawer.tsx`, `CommandPalette.tsx`, `SearchModal.tsx`, `ConfirmDialog.tsx`, `AddProjectModal.tsx`, `TaskDetailPanel.tsx`, `TaskJar.tsx`, `FocusMode.tsx`, and plugin permission dialogs.
-- **Notes:** Each active trap marks its exact container with `data-focus-trap-active="true"`; recovery notices and keyboard handling use the same topmost resolver rather than guessing from an outer `role="dialog"`. The hook gives containers without an existing `tabindex` a temporary `tabindex="-1"` fallback and removes it on cleanup. It queries tabbable elements (`a[href]`, enabled form controls/buttons, and explicit `tabindex` targets) while excluding `tabindex="-1"` controls. Tab on the last element wraps to the first; Shift+Tab on the first wraps to the last. When no enabled child remains, both keys are prevented and focus stays on the exact topmost trap fallback instead of escaping to `body`, an underlying app control, or a parent modal. Restores the originally focused element when the trap deactivates.
+- **Notes:** Each active trap marks its exact container with `data-focus-trap-active="true"`; recovery notices and keyboard handling use the same topmost resolver rather than guessing from an outer `role="dialog"`. The hook gives containers without an existing `tabindex` a temporary `tabindex="-1"` fallback and removes it on cleanup. It queries tabbable elements (`a[href]`, enabled form controls/buttons, and explicit `tabindex` targets) while excluding `tabindex="-1"`, hidden, CSS-hidden, and inert controls. Tab on the last element wraps to the first; Shift+Tab on the first wraps to the last. When no enabled child remains, both keys are prevented and focus stays on the exact topmost trap fallback. Cleanup restores the original target only while it remains connected, rendered, enabled, and non-inert; otherwise shared scoped/global repair prevents focus from falling to `body`.
 
 ---
 

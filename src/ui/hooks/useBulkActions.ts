@@ -1,4 +1,4 @@
-import { useMemo, useRef } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useTaskContext } from "../context/TaskContext.js";
 import { useUndoContext } from "../context/UndoContext.js";
 import { useSoundEffect } from "./useSoundEffect.js";
@@ -30,6 +30,13 @@ interface RetainedTagBatch {
   updates: Array<{ taskId: string; tags: string[] }>;
   nextIndex: number;
   mutation?: ApplicationMutationOptions;
+}
+
+export interface BulkActionRecovery {
+  message: string;
+  actionLabel: string;
+  focusCanRemainOnSelectedTasks: boolean;
+  retry: () => Promise<TaskMutationOutcome<unknown>>;
 }
 
 function withoutMutationValue<T>(outcome: TaskMutationOutcome<T>): TaskMutationOutcome<void> {
@@ -77,6 +84,78 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
   const playSound = useSoundEffect();
   const retainedActionsRef = useRef(new Map<string, RetainedBulkAction<unknown>>());
   const retainedTagBatchesRef = useRef(new Map<string, RetainedTagBatch>());
+  const pendingRef = useRef(false);
+  const recoveryRef = useRef<BulkActionRecovery | null>(null);
+  const [bulkMutationPending, setBulkMutationPending] = useState(false);
+  const [bulkActionRecovery, setBulkActionRecovery] = useState<BulkActionRecovery | null>(null);
+
+  const ownBulkAction = useCallback(
+    async <T>(
+      operation: TaskMutationOperation,
+      actionLabel: string,
+      focusCanRemainOnSelectedTasks: boolean,
+      action: () => Promise<TaskMutationOutcome<T>>,
+    ): Promise<TaskMutationOutcome<T>> => {
+      const attempt = async (): Promise<TaskMutationOutcome<T>> => {
+        if (pendingRef.current) {
+          return taskMutationErrorOutcome<T>(
+            operation,
+            new Error("A bulk action is already saving"),
+          );
+        }
+
+        pendingRef.current = true;
+        const retryingRetainedAction = recoveryRef.current?.retry === attempt;
+        if (!retryingRetainedAction) {
+          recoveryRef.current = null;
+          setBulkActionRecovery(null);
+        }
+        setBulkMutationPending(true);
+        let outcome: TaskMutationOutcome<T>;
+        try {
+          try {
+            outcome = await action();
+          } catch (caught) {
+            outcome = taskMutationErrorOutcome<T>(operation, caught);
+          }
+
+          if (isTaskMutationApplied(outcome)) {
+            recoveryRef.current = null;
+            setBulkActionRecovery(null);
+          } else {
+            const nextRecovery: BulkActionRecovery = {
+              message: outcome.message,
+              actionLabel: `Retry ${actionLabel}`,
+              focusCanRemainOnSelectedTasks,
+              retry: attempt as () => Promise<TaskMutationOutcome<unknown>>,
+            };
+            recoveryRef.current = nextRecovery;
+            setBulkActionRecovery(nextRecovery);
+          }
+          return outcome;
+        } finally {
+          pendingRef.current = false;
+          setBulkMutationPending(false);
+        }
+      };
+
+      return attempt();
+    },
+    [],
+  );
+
+  const isBulkMutationPending = useCallback(() => pendingRef.current, []);
+  const retryBulkAction = useCallback((): Promise<TaskMutationOutcome<unknown>> => {
+    const retry = recoveryRef.current?.retry;
+    return retry
+      ? retry()
+      : Promise.resolve(
+          taskMutationErrorOutcome<unknown>(
+            "tasks.bulkUpdate",
+            new Error("No bulk action is available to retry"),
+          ),
+        );
+  }, []);
 
   // Command bridge rejects only non-applied outcomes. A known commit pending
   // persistence remains undoable, but is never represented as a durable save.
@@ -130,7 +209,7 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
     ],
   );
 
-  const handleBulkComplete = async (): Promise<TaskMutationOutcome<Task[]>> => {
+  const performBulkComplete = async (): Promise<TaskMutationOutcome<Task[]>> => {
     const ids = Array.from(multiSelectedIds);
     const tasks = ids.map((id) => state.tasks.find((t) => t.id === id)).filter(Boolean) as Task[];
     let outcome: TaskMutationOutcome<Task[]>;
@@ -168,7 +247,7 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
     return outcome;
   };
 
-  const handleBulkDelete = async (): Promise<TaskMutationOutcome<void>> => {
+  const performBulkDelete = async (): Promise<TaskMutationOutcome<void>> => {
     const ids = Array.from(multiSelectedIds);
     const tasks = ids.map((id) => state.tasks.find((t) => t.id === id)).filter(Boolean) as Task[];
     let outcome: TaskMutationOutcome<void>;
@@ -206,7 +285,7 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
     return outcome;
   };
 
-  const handleBulkMoveToProject = async (
+  const performBulkMoveToProject = async (
     projectId: string | null,
   ): Promise<TaskMutationOutcome<Task[]>> => {
     const ids = Array.from(multiSelectedIds);
@@ -247,7 +326,7 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
     return outcome;
   };
 
-  const handleBulkAddTag = async (tag: string): Promise<TaskMutationOutcome<Task[]>> => {
+  const performBulkAddTag = async (tag: string): Promise<TaskMutationOutcome<Task[]>> => {
     const normalized = tag.trim();
     if (!normalized) {
       return durablyAcknowledgedTaskMutation("tasks.bulkUpdate", []);
@@ -296,10 +375,23 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
     return outcome;
   };
 
+  const handleBulkComplete = () =>
+    ownBulkAction("tasks.bulkComplete", "complete", false, performBulkComplete);
+  const handleBulkDelete = () =>
+    ownBulkAction("tasks.bulkDelete", "delete", false, performBulkDelete);
+  const handleBulkMoveToProject = (projectId: string | null) =>
+    ownBulkAction("tasks.bulkUpdate", "move", false, () => performBulkMoveToProject(projectId));
+  const handleBulkAddTag = (tag: string) =>
+    ownBulkAction("tasks.bulkUpdate", "tag", true, () => performBulkAddTag(tag));
+
   return {
     handleBulkComplete,
     handleBulkDelete,
     handleBulkMoveToProject,
     handleBulkAddTag,
+    bulkMutationPending,
+    bulkActionRecovery,
+    retryBulkAction,
+    isBulkMutationPending,
   };
 }

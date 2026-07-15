@@ -266,7 +266,7 @@ The packaged-runtime characterization uses this sql.js/Drizzle database path. Vi
 
 **Path:** `src/db/queries.ts`
 **Lines:** 203
-**Purpose:** Query factory that creates all CRUD operations for every entity type. Returns a plain object of query functions built on top of Drizzle ORM. Covers tasks, task-tags, projects, tags, plugin settings, app settings, chat messages, plugin permissions, and task templates.
+**Purpose:** Query factory that creates all CRUD operations for every entity type. Returns a plain object of query functions built on top of Drizzle ORM. Covers tasks, task-tags, projects, tags, plugin settings, app settings, chat messages, plugin permissions, and task templates. Task-ID reads/writes are split below legacy SQLite host-parameter limits; deferred exact hierarchy parents use batched `CASE task_id WHEN ... THEN parent_id` updates (three parameters per row) so cyclic delete undo does not degrade to one statement per task on better-sqlite3 or sql.js.
 **Key Exports:**
 
 - `createQueries(db): Queries` -- creates the full query object
@@ -349,7 +349,7 @@ Tauri tray/OS quit and updater restart use a shell-owned joined preparation: syn
 
 **Path:** `src/storage/sqlite-backend.ts`
 **Lines:** 209
-**Purpose:** SQLite storage backend. Thin adapter that wraps `createQueries()` and satisfies the `IStorage` interface. Delegates all operations to the Drizzle-based query layer.
+**Purpose:** SQLite storage backend. Adapter that wraps `createQueries()` and satisfies the `IStorage` interface. Batch task insertion preserves ordinary parent-first rows directly, stages forward/self references as null when an exact restore has no valid insertion order, then applies the deferred parent IDs through bounded query-layer batches in the same transaction. This gives better-sqlite3 and sql.js identical cyclic-hierarchy restore behavior.
 **Key Exports:** `SQLiteBackend` -- class implementing `IStorage`
 **Key Dependencies:** `createQueries` from `src/db/queries.ts`, `IStorage` and row types from `src/storage/interface.ts`
 **Used By:** `src/bootstrap.ts`, `src/bootstrap-web.ts`

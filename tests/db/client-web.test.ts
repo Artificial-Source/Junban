@@ -10,6 +10,8 @@ import { EventBus } from "../../src/core/event-bus.js";
 import { TagService } from "../../src/core/tags.js";
 import { TaskService } from "../../src/core/tasks.js";
 import { SQLiteBackend } from "../../src/storage/sqlite-backend.js";
+import { createApplicationOperations } from "../../src/application/operations.js";
+import { generateOperationIdentity } from "../../src/utils/ids.js";
 
 let SQL: Awaited<ReturnType<typeof initSqlJs>>;
 
@@ -87,6 +89,104 @@ describe("sql.js mutation result normalization", () => {
       sqlite.close();
     }
   }, 60_000);
+
+  it("round-trips legacy persisted tags through sql.js update, recurrence, and delete receipts", async () => {
+    const sqlite = new SQL.Database();
+    try {
+      runWebMigrations(sqlite);
+      const db = drizzle(sqlite, { schema });
+      const storage = new SQLiteBackend(db, {
+        getRowsModified: () => sqlite.getRowsModified(),
+      });
+      const eventBus = new EventBus();
+      const tasks = new TaskService(storage, new TagService(storage), eventBus);
+      const source = await tasks.create({
+        title: "Legacy web tags",
+        recurrence: "daily",
+        dueDate: "2099-07-14T09:00:00.000Z",
+      });
+      const tags = Array.from({ length: 101 }, (_, index) => ({
+        id: `web-legacy-tag-${index}`,
+        name: index === 0 ? "w".repeat(101) : `web-legacy-${index}`,
+        color: "#6b7280",
+      }));
+      storage.runInTransaction(() => {
+        for (const tag of tags) storage.insertTag(tag);
+        storage.insertManyTaskTags(tags.map((tag) => ({ taskId: source.id, tagId: tag.id })));
+      });
+      const operations = createApplicationOperations({
+        taskService: tasks,
+        storage,
+        eventBus,
+      } as never);
+
+      const update = await operations.tasks.update(source.id, { title: "Updated web legacy" });
+      await operations.tasks.undoUpdate({ delta: update.updateDelta });
+      const completion = await operations.tasks.complete(source.id);
+      const occurrenceId = completion.completionDelta.createdOccurrences[0]!.id;
+      expect((await tasks.get(occurrenceId))!.tags).toHaveLength(101);
+      expect((await tasks.get(occurrenceId))!.tags.map((tag) => tag.id).sort()).toEqual(
+        tags.map((tag) => tag.id).sort(),
+      );
+      await operations.tasks.undoCompletion({ delta: completion.completionDelta });
+      const deletion = await operations.tasks.delete(source.id);
+      await operations.tasks.undoDelete({ delta: deletion.deleteDelta });
+
+      expect((await tasks.get(source.id))!.tags).toHaveLength(101);
+      expect((await tasks.get(source.id))!.tags[0]!.name.length).toBeGreaterThan(100);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("restores and replays cyclic hierarchy delete undo through sql.js", async () => {
+    const sqlite = new SQL.Database();
+    try {
+      runWebMigrations(sqlite);
+      const db = drizzle(sqlite, { schema });
+      const storage = new SQLiteBackend(db, {
+        getRowsModified: () => sqlite.getRowsModified(),
+      });
+      const eventBus = new EventBus();
+      const tasks = new TaskService(storage, new TagService(storage), eventBus);
+      const cycle = [];
+      for (let index = 0; index < 6; index += 1) {
+        cycle.push(await tasks.create({ title: `Web cycle ${index}` }));
+      }
+      for (let index = 0; index < cycle.length; index += 1) {
+        await tasks.update(cycle[index]!.id, {
+          parentId: cycle[(index + 1) % cycle.length]!.id,
+        });
+      }
+      const operations = createApplicationOperations({
+        taskService: tasks,
+        storage,
+        eventBus,
+      } as never);
+      const deletion = await operations.tasks.delete(cycle[0]!.id, {
+        idempotencyKey: generateOperationIdentity(),
+      });
+      const undoIdentity = generateOperationIdentity();
+      const restored = await operations.tasks.undoDelete(
+        { delta: deletion.deleteDelta },
+        { idempotencyKey: undoIdentity },
+      );
+      const replay = await operations.tasks.undoDelete(
+        { delta: deletion.deleteDelta },
+        { idempotencyKey: undoIdentity },
+      );
+
+      expect(replay).toEqual(restored);
+      expect(
+        storage
+          .listTasks()
+          .map((task) => task.parentId)
+          .filter(Boolean),
+      ).toHaveLength(6);
+    } finally {
+      sqlite.close();
+    }
+  });
 
   it("restores exact delete sidecars transactionally through sql.js", async () => {
     const sqlite = new SQL.Database();

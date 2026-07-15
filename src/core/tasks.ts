@@ -42,6 +42,7 @@ type BulkCompletionReceiptValidator = (
   receipts: TaskCompletionReceipt[],
   eventualUndoResult: Task[],
 ) => void;
+type CompletionUndoResultValidator = (result: Task[]) => void;
 
 export const TASK_CASCADE_RECEIPT_MAX_COUNT = 15_000;
 /** Maximum supported task-tag join count in one full-vault delete delta. */
@@ -200,7 +201,8 @@ const DeleteTaskRowSnapshotInput = RestoreTaskInput.omit({ tags: true }).extend(
 });
 const DeleteTagRowSnapshotInput = z.object({
   id: DeleteDeltaNonEmptyId,
-  name: z.string().min(1).max(TAG_NAME_MAX_LENGTH),
+  // Exact receipts must preserve tags persisted before current input limits.
+  name: z.string(),
   color: z.string(),
 });
 const DeleteTaskTagSnapshotInput = z.object({
@@ -447,6 +449,10 @@ export class TaskService {
       else grouped.set(record.taskId, [record]);
     }
     return grouped;
+  }
+
+  private reminderTransitionChanged(transition: TaskCompletionReminderDelta): boolean {
+    return !this.exactRecordMatches(transition.before, transition.after);
   }
 
   private captureReminderTransitions(
@@ -766,9 +772,14 @@ export class TaskService {
     id = generateId(),
     creationRetry?: TaskCreationRetryIdentity,
     reconcileReminders = true,
+    persistedTags?: readonly Tag[],
   ): Task {
     const now = new Date().toISOString();
-    const tags = this.resolveTagsForMutation(input.tags);
+    // Recurrence clones existing persisted identities. Routing those tags back
+    // through new-input normalization would reject or rename legacy labels.
+    const tags = persistedTags
+      ? persistedTags.map((tag) => ({ ...tag }))
+      : this.resolveTagsForMutation(input.tags);
     const row: TaskRow = {
       id,
       title: input.title,
@@ -875,7 +886,7 @@ export class TaskService {
         : {}),
     };
 
-    const { before, updated, receipt } = this.runTaskMutation(() => {
+    const { before, updated, receipt, changed } = this.runTaskMutation(() => {
       const rows = this.queries.getTask(id);
       if (rows.length === 0) throw new NotFoundError("Task", id);
       const before = this.hydrateTasks(rows, this.queries.getTaskTags(id))[0]!;
@@ -895,39 +906,45 @@ export class TaskService {
       }
       const updated = this.hydrateTasks(this.queries.getTask(id), this.queries.getTaskTags(id))[0]!;
       const reminderRowsAfter = this.queries.listReminderOccurrencesByTaskIds([id]);
+      const reminderTransitions = this.captureReminderTransitions(
+        reminderRowsBefore,
+        reminderRowsAfter,
+      );
+      const changed =
+        !this.restoreSnapshotMatches(before, updated) ||
+        reminderTransitions.some((transition) => this.reminderTransitionChanged(transition));
       const receipt: TaskUpdateReceipt = {
         ...updated,
         updateDelta: {
-          changedTasks: [{ id, before, after: updated }],
-          reminderOccurrences: this.captureReminderTransitions(
-            reminderRowsBefore,
-            reminderRowsAfter,
-          ),
+          changedTasks: changed ? [{ id, before, after: updated }] : [],
+          reminderOccurrences: changed ? reminderTransitions : [],
         },
       };
       validateReceipt?.(receipt);
-      return { before, updated, receipt };
+      return { before, updated, receipt, changed };
     });
-    logger.debug("Task updated", { id, fields: Object.keys(normalizedFields) });
-    this.eventBus?.emit("task:update", { task: updated, changes: normalizedFields });
+    if (changed) {
+      logger.debug("Task updated", { id, fields: Object.keys(normalizedFields) });
+      this.eventBus?.emit("task:update", { task: updated, changes: normalizedFields });
 
-    if ("projectId" in normalizedFields && before.projectId !== updated.projectId) {
-      this.eventBus?.emit("task:moved", {
-        task: updated,
-        fromProjectId: before.projectId,
-        toProjectId: updated.projectId,
-      });
-    }
+      if ("projectId" in normalizedFields && before.projectId !== updated.projectId) {
+        this.eventBus?.emit("task:moved", {
+          task: updated,
+          fromProjectId: before.projectId,
+          toProjectId: updated.projectId,
+        });
+      }
 
-    if (
-      "estimatedMinutes" in normalizedFields &&
-      before.estimatedMinutes !== updated.estimatedMinutes
-    ) {
-      this.eventBus?.emit("task:estimated", {
-        task: updated,
-        previousMinutes: before.estimatedMinutes,
-        newMinutes: updated.estimatedMinutes,
-      });
+      if (
+        "estimatedMinutes" in normalizedFields &&
+        before.estimatedMinutes !== updated.estimatedMinutes
+      ) {
+        this.eventBus?.emit("task:estimated", {
+          task: updated,
+          previousMinutes: before.estimatedMinutes,
+          newMinutes: updated.estimatedMinutes,
+        });
+      }
     }
 
     return receipt;
@@ -1106,12 +1123,13 @@ export class TaskService {
                 estimatedMinutes: existing.estimatedMinutes,
                 deadline: nextDeadline,
                 isSomeday: existing.isSomeday,
-                tags: existing.tags.map((tag) => tag.name),
+                tags: [],
               },
               existing.id,
               getNextOccurrenceId(existing.id),
               undefined,
               false,
+              existing.tags,
             );
             traversal.tasksById.set(next.id, next);
             traversal.generatedOccurrences.push({
@@ -1218,7 +1236,10 @@ export class TaskService {
    * before that execution are restored, and only its deterministic recurrence
    * occurrences are removed.
    */
-  async undoCompletion(delta: TaskCompletionDelta): Promise<Task[]> {
+  async undoCompletion(
+    delta: TaskCompletionDelta,
+    validateResult?: CompletionUndoResultValidator,
+  ): Promise<Task[]> {
     if (
       !Array.isArray(delta.changedTasks) ||
       !Array.isArray(delta.createdOccurrences) ||
@@ -1369,6 +1390,15 @@ export class TaskService {
         );
       }
 
+      // This transaction-local projection is authoritative for the exact value
+      // returned after undo. Validate it after every conflict check and before
+      // the first task/reminder delete or update closes preflight TOCTOU races.
+      const restoredResult = this.hydrateTasks(
+        changedTasks.map((entry) => ({ ...tasksById.get(entry.id)!, ...entry.before })),
+        [...changedTagsByTaskId.values()].flat(),
+      );
+      validateResult?.(restoredResult);
+
       if (existingOccurrenceIds.length > 0) {
         this.queries.deleteManyTaskTags(existingOccurrenceIds);
         this.queries.deleteManyTasks(existingOccurrenceIds);
@@ -1390,10 +1420,7 @@ export class TaskService {
       }
       this.queries.reconcileReminderOccurrences(reconciledAt);
       this.restoreReminderTransitions(allReminderTransitions);
-      return this.hydrateTasks(
-        changedTasks.map((entry) => tasksById.get(entry.id)!),
-        [...changedTagsByTaskId.values()].flat(),
-      );
+      return restoredResult;
     });
 
     for (const task of removed) this.eventBus?.emit("task:delete", task);
@@ -1803,7 +1830,7 @@ export class TaskService {
         : {}),
     };
 
-    const { results, receipts } = this.runTaskMutation(() => {
+    const { results, receipts, changedIds } = this.runTaskMutation(() => {
       const uniqueIds = [...new Set(ids)];
       if (uniqueIds.length > TASK_CASCADE_RECEIPT_MAX_COUNT) {
         throw updateCapacityError(uniqueIds.length);
@@ -1838,32 +1865,43 @@ export class TaskService {
       const rows = ids.flatMap((taskId) => this.queries.getTask(taskId));
       const results = this.hydrateTasks(rows, this.queries.getTaskTagsByTaskIds(uniqueIds));
       const afterById = new Map(results.map((task) => [task.id, task]));
+      const reminderRowsAfter = this.queries.listReminderOccurrencesByTaskIds(existingIds);
+      const reminderTransitions = this.captureReminderTransitions(
+        reminderRowsBefore,
+        reminderRowsAfter,
+      );
+      const changedIds = new Set(
+        uniqueIds.filter((taskId) => {
+          const before = beforeById.get(taskId);
+          const after = afterById.get(taskId);
+          if (before && after && !this.restoreSnapshotMatches(before, after)) return true;
+          return reminderTransitions.some((transition) => {
+            const ownerId = transition.after?.taskId ?? transition.before?.taskId;
+            return ownerId === taskId && this.reminderTransitionChanged(transition);
+          });
+        }),
+      );
       const changedTasks = uniqueIds.flatMap((taskId) => {
         const before = beforeById.get(taskId);
         const after = afterById.get(taskId);
-        return before && after && !this.restoreSnapshotMatches(before, after)
-          ? [{ id: taskId, before, after }]
-          : [];
+        return before && after && changedIds.has(taskId) ? [{ id: taskId, before, after }] : [];
       });
-      const changedIds = new Set(changedTasks.map((entry) => entry.id));
-      const reminderRowsAfter = this.queries.listReminderOccurrencesByTaskIds(existingIds);
       const delta: TaskUpdateDelta = {
         changedTasks,
-        reminderOccurrences: this.captureReminderTransitions(
-          reminderRowsBefore,
-          reminderRowsAfter,
-        ).filter((transition) => {
+        reminderOccurrences: reminderTransitions.filter((transition) => {
           const taskId = transition.after?.taskId ?? transition.before?.taskId;
           return taskId !== undefined && changedIds.has(taskId);
         }),
       };
       const receipts = results.map((task) => ({ ...task, updateDelta: delta }));
       validateReceipt?.(receipts);
-      return { results, receipts };
+      return { results, receipts, changedIds };
     });
 
     for (const updated of new Map(results.map((task) => [task.id, task])).values()) {
-      this.eventBus?.emit("task:update", { task: updated, changes: normalizedFields });
+      if (changedIds.has(updated.id)) {
+        this.eventBus?.emit("task:update", { task: updated, changes: normalizedFields });
+      }
     }
     return receipts;
   }
@@ -1915,11 +1953,16 @@ export class TaskService {
       }
 
       const currentById = new Map<string, boolean>();
+      const taskStateChangesById = new Map<string, boolean>();
       for (const entry of entries) {
+        const taskStateChanges = !this.restoreSnapshotMatches(entry.before, entry.after);
+        const reminderStateChanges = (transitionsByTaskId.get(entry.id) ?? []).some((transition) =>
+          this.reminderTransitionChanged(transition),
+        );
         if (
           entry.before.id !== entry.id ||
           entry.after.id !== entry.id ||
-          this.restoreSnapshotMatches(entry.before, entry.after)
+          (!taskStateChanges && !reminderStateChanges)
         ) {
           throw new ConflictError(`Update undo task transition is invalid: ${entry.id}`);
         }
@@ -1937,7 +1980,8 @@ export class TaskService {
             throw new ConflictError(`Task tag changed after update: ${tag.id}`);
           }
         }
-        currentById.set(entry.id, isAfter);
+        currentById.set(entry.id, taskStateChanges && isAfter);
+        taskStateChangesById.set(entry.id, taskStateChanges);
       }
 
       const reminderRowsByTaskId = this.groupByTaskId(
@@ -1949,12 +1993,12 @@ export class TaskService {
           transitionsByTaskId.get(entry.id) ?? [],
           reminderRowsByTaskId.get(entry.id) ?? [],
           true,
-          currentById.get(entry.id)!,
+          taskStateChangesById.get(entry.id) ? currentById.get(entry.id)! : false,
         );
       }
 
       for (const entry of entries) {
-        if (!currentById.get(entry.id)!) continue;
+        if (!taskStateChangesById.get(entry.id) || !currentById.get(entry.id)!) continue;
         const before = entry.before;
         this.queries.updateTask(entry.id, {
           title: before.title,

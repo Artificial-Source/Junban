@@ -32,6 +32,35 @@ import { generateOperationIdentity } from "../../src/utils/ids.js";
 import { createReceiptStorage } from "../helpers/receipt-storage.js";
 import { OPERATION_RECEIPT_MAX_RESULT_BYTES } from "../../src/storage/operation-receipt-retention.js";
 
+function maximalTransportTask() {
+  const timestamp = "2026-07-14T12:00:00.000Z";
+  return {
+    id: "legacy-transport-task",
+    title: "Legacy transport task",
+    description: null,
+    status: "pending" as const,
+    priority: null,
+    dueDate: null,
+    dueTime: false,
+    completedAt: null,
+    projectId: null,
+    recurrence: null,
+    recurrenceSourceId: null,
+    parentId: null,
+    remindAt: null,
+    estimatedMinutes: null,
+    actualMinutes: null,
+    deadline: null,
+    isSomeday: false,
+    sectionId: null,
+    dreadLevel: null,
+    tags: [],
+    sortOrder: 0,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  };
+}
+
 function oversizedCompletionUndoTasks() {
   const description = "d".repeat(10_000);
   return Array.from({ length: 4_000 }, (_, index) => ({
@@ -159,7 +188,11 @@ function createServices() {
         validate?.(bulkDeleteReceipt);
         return bulkDeleteReceipt;
       }),
-      undoCompletion: vi.fn().mockResolvedValue([task]),
+      undoCompletion: vi.fn(async (_delta, validateResult?: (tasks: unknown[]) => void) => {
+        const result = [task];
+        validateResult?.(result);
+        return result;
+      }),
       previewUndoUpdate: vi.fn(
         async (delta: { changedTasks: Array<{ id: string; before: unknown }> }) => [
           ...new Map(delta.changedTasks.map((entry) => [entry.id, entry.before])).values(),
@@ -1220,6 +1253,63 @@ describe("application transport parity", () => {
       });
     }
   }, 30_000);
+
+  it("returns an empty same-state update delta through every transport", async () => {
+    const identity = generateOperationIdentity();
+    const { response, directServices } = await expectParity({
+      method: "PATCH",
+      path: "/api/tasks/task-1",
+      body: { title: "Parity task" },
+      idempotencyKey: identity,
+      direct: (operations) =>
+        operations.tasks.update("task-1", { title: "Parity task" }, { idempotencyKey: identity }),
+    });
+
+    expect(response).toEqual({
+      status: 200,
+      body: {
+        id: "task-1",
+        title: "Parity task",
+        status: "pending",
+        updateDelta: { changedTasks: [], reminderOccurrences: [] },
+      },
+    });
+    expect(directServices.taskService.update).toHaveBeenCalledOnce();
+  });
+
+  it("accepts legacy persisted task tags in update undo through every transport", async () => {
+    const before = {
+      ...maximalTransportTask(),
+      tags: Array.from({ length: 101 }, (_, index) => ({
+        id: `legacy-${index}`,
+        name: index === 0 ? "x".repeat(101) : `legacy-${index}`,
+        color: "#6b7280",
+      })),
+    };
+    const after = { ...before, title: "Updated legacy task" };
+    const delta = {
+      changedTasks: [{ id: before.id, before, after }],
+      reminderOccurrences: [],
+    };
+    const identity = generateOperationIdentity();
+    const { response, directServices } = await expectParity(
+      {
+        method: "POST",
+        path: "/api/tasks/update/undo",
+        body: { delta },
+        idempotencyKey: identity,
+        direct: (operations) =>
+          operations.tasks.undoUpdate({ delta }, { idempotencyKey: identity }),
+      },
+      (services) => {
+        services.taskService.previewUndoUpdate.mockResolvedValue([before]);
+        services.taskService.undoUpdate.mockResolvedValue([before]);
+      },
+    );
+
+    expect(response).toEqual({ status: 200, body: [before] });
+    expect(directServices.taskService.undoUpdate).toHaveBeenCalledOnce();
+  });
 
   it("rejects a 15,001-task delete candidate before dispatch in every transport", async () => {
     const receipt = overLimitDeleteReceipt();

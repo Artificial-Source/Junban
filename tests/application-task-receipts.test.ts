@@ -116,7 +116,10 @@ function servicesWithTasks(tasks: Task[]) {
       validate?.(deleteReceipt);
       return deleteReceipt;
     }),
-    undoCompletion: vi.fn(async () => tasks),
+    undoCompletion: vi.fn(async (_delta, validateResult) => {
+      validateResult?.(tasks);
+      return tasks;
+    }),
     previewUndoUpdate: vi.fn(async (delta: TaskUpdateDelta) => [
       ...new Map(delta.changedTasks.map((entry) => [entry.id, entry.before])).values(),
     ]),
@@ -428,7 +431,10 @@ describe("compact bulk task receipt contract", () => {
       15_000,
     );
     await expect(operations.tasks.undoDelete({ delta: deleteDelta })).resolves.toHaveLength(15_000);
-    expect(runtime.taskService.undoCompletion).toHaveBeenCalledWith(completionDelta);
+    expect(runtime.taskService.undoCompletion).toHaveBeenCalledWith(
+      completionDelta,
+      expect.any(Function),
+    );
     expect(runtime.taskService.undoDelete).toHaveBeenCalledWith(deleteDelta);
   }, 30_000);
 
@@ -695,7 +701,7 @@ describe("compact bulk task receipt contract", () => {
     await expect(
       createApplicationOperations(runtime.services).tasks.undoCompletion({ delta }),
     ).resolves.toEqual([task]);
-    expect(runtime.taskService.undoCompletion).toHaveBeenCalledWith(delta);
+    expect(runtime.taskService.undoCompletion).toHaveBeenCalledWith(delta, expect.any(Function));
   });
 
   it("admits a sidecar-heavy delete undo when its exact replay result fits", async () => {

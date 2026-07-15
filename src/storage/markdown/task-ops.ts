@@ -186,8 +186,25 @@ export function insertTaskWithId(idx: MarkdownIndexes, task: TaskRow): MutationR
 }
 
 export function insertManyTasksWithIds(idx: MarkdownIndexes, tasks: TaskRow[]): MutationResult {
+  const positionById = new Map(tasks.map((task, index) => [task.id, index]));
+  const deferredParents: Array<{ id: string; parentId: string }> = [];
   let changes = 0;
-  for (const task of tasks) changes += insertTaskWithId(idx, task).changes;
+  for (let index = 0; index < tasks.length; index += 1) {
+    const task = tasks[index]!;
+    const parentPosition = task.parentId ? positionById.get(task.parentId) : undefined;
+    if (parentPosition !== undefined && parentPosition >= index) {
+      deferredParents.push({ id: task.id, parentId: task.parentId! });
+      changes += insertTaskWithId(idx, { ...task, parentId: null }).changes;
+    } else {
+      changes += insertTaskWithId(idx, task).changes;
+    }
+  }
+  // Exact delete undo may contain a legacy/update-created cycle, which has no
+  // parent-first order. Publish unresolved internal edges only after every row
+  // exists; the outer Markdown journal makes both phases one atomic commit.
+  for (const parent of deferredParents) {
+    updateTask(idx, parent.id, { parentId: parent.parentId });
+  }
   return { changes };
 }
 

@@ -521,14 +521,17 @@ async function runRecurringScenario(
   if (
     measured.metrics.listTasks !== 2 ||
     measured.metrics.listTasksByParent !== 0 ||
-    measured.metrics.reminderScans !== 2 ||
+    // One conservative application preflight plus transaction before/after.
+    measured.metrics.reminderScans !== 3 ||
     measured.metrics.relationScans !== 0 ||
     measured.metrics.commentBatchLookups !== 0 ||
     measured.metrics.activityBatchLookups !== 0 ||
     measured.metrics.recurrenceOwnerLookups !== RECURRING_TASKS ||
     measured.metrics.reconcileReminders !== 1
   ) {
-    throw new Error(`${backend} recurring completion exceeded constant global scan bounds`);
+    throw new Error(
+      `${backend} recurring completion exceeded constant global scan bounds: ${JSON.stringify(measured.metrics)}`,
+    );
   }
 
   const completionDispatchCounters = JSON.stringify(measured.metrics);
@@ -580,7 +583,8 @@ async function runRecurringScenario(
   if (
     measured.metrics.listTasks !== 4 ||
     measured.metrics.listTasksByParent !== 0 ||
-    measured.metrics.reminderScans !== 3 ||
+    // Completion's three scans plus one authoritative undo validation scan.
+    measured.metrics.reminderScans !== 4 ||
     measured.metrics.relationScans !== 1 ||
     measured.metrics.commentBatchLookups !== 1 ||
     measured.metrics.activityBatchLookups !== 1 ||

@@ -54,7 +54,7 @@ export function PriorityDreadSection({ task, onUpdate }: PriorityDreadSectionPro
         <label className="mb-2 block text-xs font-medium uppercase tracking-wider text-on-surface-muted">
           Priority
         </label>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {PRIORITIES.map((p) => (
             <button
               key={p.value}

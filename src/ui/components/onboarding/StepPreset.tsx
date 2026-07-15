@@ -10,10 +10,14 @@ export function StepPreset({
 }) {
   return (
     <div>
-      <h2 className="text-[22px] font-bold text-on-surface text-center font-[Plus_Jakarta_Sans,sans-serif]">
+      <h2
+        tabIndex={-1}
+        data-onboarding-step-focus
+        className="text-xl font-bold text-on-surface text-center font-[Plus_Jakarta_Sans,sans-serif] min-[240px]:text-[22px]"
+      >
         How much do you want to see?
       </h2>
-      <p className="text-sm text-on-surface-muted text-center mt-1 mb-6">
+      <p className="mb-3 mt-1 text-center text-sm text-on-surface-muted min-[240px]:mb-6">
         Start simple. You can always add more later in Settings.
       </p>
       <div className="space-y-3">
@@ -24,7 +28,8 @@ export function StepPreset({
             <button
               key={option.key}
               onClick={() => onPresetSelect(option.key)}
-              className={`w-full flex items-center gap-3.5 px-4 py-4 rounded-[14px] border-2 text-left transition-all hover:scale-[1.01] ${
+              aria-pressed={isSelected}
+              className={`flex w-full min-w-0 items-center gap-2 rounded-[14px] border-2 px-2 py-3 text-left transition-[border-color,transform] hover:scale-[1.01] min-[240px]:gap-3.5 min-[240px]:px-4 min-[240px]:py-4 ${
                 isSelected
                   ? "border-accent-action"
                   : "border-border hover:border-on-surface-muted/30"

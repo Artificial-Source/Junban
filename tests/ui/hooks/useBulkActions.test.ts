@@ -32,6 +32,14 @@ const failed = {
   retryable: false,
 };
 
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((resolvePromise) => {
+    resolve = resolvePromise;
+  });
+  return { promise, resolve };
+}
+
 // Undo manager mock — tracks perform calls and executes the action
 const mockPerform = vi.fn().mockImplementation(async (action: any) => {
   await action.execute();
@@ -158,6 +166,60 @@ describe("useBulkActions", () => {
     expect(clearSelection).toHaveBeenCalled();
   });
 
+  it.each(["complete", "delete", "move", "tag"] as const)(
+    "keeps app-owned pending state for delayed bulk %s until its exact settlement",
+    async (kind) => {
+      const operation = deferred<any>();
+      if (kind === "complete") mockTaskContext.completeManyTasks.mockReturnValue(operation.promise);
+      else if (kind === "delete")
+        mockTaskContext.deleteManyTasks.mockReturnValue(operation.promise);
+      else if (kind === "move") mockTaskContext.updateManyTasks.mockReturnValue(operation.promise);
+      else mockTaskContext.updateTask.mockReturnValue(operation.promise);
+
+      const { result } = renderHook(() => useBulkActions(new Set(["t1"]), clearSelection));
+      let pending!: Promise<unknown>;
+      act(() => {
+        pending =
+          kind === "complete"
+            ? result.current.handleBulkComplete()
+            : kind === "delete"
+              ? result.current.handleBulkDelete()
+              : kind === "move"
+                ? result.current.handleBulkMoveToProject("p2")
+                : result.current.handleBulkAddTag("urgent");
+      });
+
+      expect(result.current.bulkMutationPending).toBe(true);
+      expect(result.current.isBulkMutationPending()).toBe(true);
+      expect(clearSelection).not.toHaveBeenCalled();
+
+      await act(async () => {
+        operation.resolve(
+          kind === "complete"
+            ? acknowledged({
+                results: [],
+                completionDelta: {
+                  changedTasks: [],
+                  createdOccurrences: [],
+                  reminderOccurrences: [],
+                },
+              })
+            : kind === "delete"
+              ? acknowledged({ results: [], deleteDelta: mockDeleteDelta })
+              : kind === "move"
+                ? acknowledged({ results: [], updateDelta: mockBulkUpdateDelta })
+                : acknowledged({ id: "t1" }),
+        );
+        await pending;
+      });
+
+      expect(result.current.bulkMutationPending).toBe(false);
+      expect(result.current.isBulkMutationPending()).toBe(false);
+      expect(result.current.bulkActionRecovery).toBeNull();
+      expect(clearSelection).toHaveBeenCalledOnce();
+    },
+  );
+
   it("keeps selection and suppresses feedback when bulk completion fails", async () => {
     mockTaskContext.completeManyTasks.mockResolvedValueOnce({
       ...failed,
@@ -197,6 +259,72 @@ describe("useBulkActions", () => {
     expect(calls[0][1].idempotencyKey).toBe(calls[1][1].idempotencyKey);
   });
 
+  it("owns a delayed failure after the initiating consumer disappears and retries the exact action", async () => {
+    const firstAttempt = deferred<any>();
+    const retryAttempt = deferred<any>();
+    mockTaskContext.completeManyTasks
+      .mockReturnValueOnce(firstAttempt.promise)
+      .mockReturnValueOnce(retryAttempt.promise);
+    const selected = new Set(["t1"]);
+    const { result, rerender } = renderHook(() => useBulkActions(selected, clearSelection));
+
+    let pending!: Promise<unknown>;
+    act(() => {
+      pending = result.current.handleBulkComplete();
+    });
+    expect(result.current.bulkMutationPending).toBe(true);
+    expect(result.current.isBulkMutationPending()).toBe(true);
+
+    // The hook is the app-lifetime owner; a transient action-bar consumer can
+    // unmount/remount without changing the exact pending attempt.
+    rerender();
+    expect(result.current.bulkMutationPending).toBe(true);
+
+    await act(async () => {
+      firstAttempt.resolve({
+        ...failed,
+        operation: "tasks.bulkComplete",
+        message: "late bulk failure",
+      });
+      await pending;
+    });
+
+    expect(result.current.bulkMutationPending).toBe(false);
+    expect(result.current.bulkActionRecovery).toMatchObject({
+      message: "late bulk failure",
+      actionLabel: "Retry complete",
+      focusCanRemainOnSelectedTasks: false,
+    });
+    expect(clearSelection).not.toHaveBeenCalled();
+
+    let retrying!: Promise<void>;
+    act(() => {
+      retrying = result.current.retryBulkAction();
+    });
+    expect(result.current.bulkMutationPending).toBe(true);
+    expect(result.current.bulkActionRecovery).toMatchObject({
+      message: "late bulk failure",
+      actionLabel: "Retry complete",
+      focusCanRemainOnSelectedTasks: false,
+    });
+    await act(async () => {
+      retryAttempt.resolve(
+        acknowledged({
+          results: [],
+          completionDelta: { changedTasks: [], createdOccurrences: [], reminderOccurrences: [] },
+        }),
+      );
+      await retrying;
+    });
+
+    const calls = mockTaskContext.completeManyTasks.mock.calls;
+    expect(calls).toHaveLength(2);
+    expect(calls[0][1].idempotencyKey).toBe(calls[1][1].idempotencyKey);
+    expect(clearSelection).toHaveBeenCalledOnce();
+    expect(result.current.bulkActionRecovery).toBeNull();
+    expect(result.current.bulkMutationPending).toBe(false);
+  });
+
   it("accepts a known committed-pending bulk completion without reissuing it", async () => {
     mockTaskContext.completeManyTasks.mockResolvedValueOnce({
       state: "committed-persistence-pending",
@@ -219,6 +347,11 @@ describe("useBulkActions", () => {
     expect(mockTaskContext.completeManyTasks).toHaveBeenCalledTimes(1);
     expect(clearSelection).toHaveBeenCalledOnce();
     expect(mockPlaySound).toHaveBeenCalledWith("complete");
+    expect(result.current.bulkActionRecovery).toBeNull();
+
+    await act(async () => result.current.retryBulkAction());
+    expect(mockTaskContext.completeManyTasks).toHaveBeenCalledTimes(1);
+    expect(clearSelection).toHaveBeenCalledOnce();
   });
 
   it("handleBulkDelete pushes bulk delete action via undo manager", async () => {

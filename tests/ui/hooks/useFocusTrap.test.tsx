@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { describe, expect, it } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useFocusTrap } from "../../../src/ui/hooks/useFocusTrap.js";
 
@@ -104,6 +104,78 @@ describe("useFocusTrap", () => {
       </>,
     );
     expect(document.activeElement?.textContent).toBe("Opener");
+  });
+
+  it("skips an inert return target and repairs focus to a stable app fallback", async () => {
+    const { rerender } = render(
+      <>
+        <main id="main-content" tabIndex={-1}>
+          Application
+        </main>
+        <button>Opener</button>
+        <TrapHarness active={false} />
+      </>,
+    );
+    const opener = screen.getByRole("button", { name: "Opener" });
+    opener.focus();
+    rerender(
+      <>
+        <main id="main-content" tabIndex={-1}>
+          Application
+        </main>
+        <button>Opener</button>
+        <TrapHarness active />
+      </>,
+    );
+
+    opener.inert = true;
+    rerender(
+      <>
+        <main id="main-content" tabIndex={-1}>
+          Application
+        </main>
+        <button inert>Opener</button>
+        <TrapHarness active={false} />
+      </>,
+    );
+
+    await waitFor(() => expect(screen.getByRole("main")).toHaveFocus());
+    expect(opener).not.toHaveFocus();
+    expect(document.body).not.toHaveFocus();
+  });
+
+  it("repairs focus instead of targeting a disconnected modal opener", async () => {
+    const { rerender } = render(
+      <>
+        <main id="main-content" tabIndex={-1}>
+          Application
+        </main>
+        <button>Removed opener</button>
+        <TrapHarness active={false} />
+      </>,
+    );
+    screen.getByRole("button", { name: "Removed opener" }).focus();
+    rerender(
+      <>
+        <main id="main-content" tabIndex={-1}>
+          Application
+        </main>
+        <button>Removed opener</button>
+        <TrapHarness active />
+      </>,
+    );
+
+    rerender(
+      <>
+        <main id="main-content" tabIndex={-1}>
+          Application
+        </main>
+        <TrapHarness active={false} />
+      </>,
+    );
+
+    await waitFor(() => expect(screen.getByRole("main")).toHaveFocus());
+    expect(document.body).not.toHaveFocus();
   });
 
   it("excludes tabindex -1 controls from the tab cycle", () => {

@@ -74,12 +74,17 @@ export function ApplicationLifecycleProvider({ children }: { children: ReactNode
     if (!current || current.generation !== generation) return false;
 
     const notice = persistenceNoticeRef.current;
-    const focusedExactNotice =
-      notice?.dataset.lifecycleFailureGeneration === String(generation) &&
-      notice.contains(document.activeElement);
+    // React may still be rendering the previous generation when a synchronous
+    // replacement is acknowledged before commit. Focus ownership belongs to
+    // the rendered notice being removed, while state admission remains exact
+    // to the current logical generation.
+    const focusedRenderedNotice = notice?.contains(document.activeElement) ?? false;
     persistenceFailureRef.current = null;
     setPersistenceFailure((rendered) => (rendered?.generation === generation ? null : rendered));
-    if (focusedExactNotice) focusAfterRecoveryNoticeRemoval();
+    if (focusTransferGenerationRef.current === generation) {
+      focusTransferGenerationRef.current = null;
+    }
+    if (focusedRenderedNotice) focusAfterRecoveryNoticeRemoval();
     return true;
   }, []);
 

@@ -9,22 +9,26 @@ export function StepAI({
 }) {
   return (
     <div>
-      <h2 className="text-[22px] font-bold text-on-surface text-center font-[Plus_Jakarta_Sans,sans-serif]">
+      <h2
+        tabIndex={-1}
+        data-onboarding-step-focus
+        className="text-xl font-bold text-on-surface text-center font-[Plus_Jakarta_Sans,sans-serif] min-[240px]:text-[22px]"
+      >
         AI Assistant
       </h2>
-      <p className="text-sm text-on-surface-muted text-center mt-1 mb-6 leading-relaxed">
+      <p className="mb-3 mt-1 text-center text-sm leading-relaxed text-on-surface-muted min-[240px]:mb-6">
         Junban has a built-in AI that can help manage your tasks. Set this up now or later in
         Settings.
       </p>
 
       {/* Chat preview — bubble style matching design */}
-      <div className="rounded-[14px] bg-surface-secondary p-4 mb-6 space-y-2.5">
+      <div className="mb-3 min-w-0 space-y-2.5 rounded-[14px] bg-surface-secondary p-2 min-[240px]:mb-6 min-[240px]:p-4">
         {/* Bot message */}
         <div className="flex items-start gap-2">
           <div className="w-7 h-7 rounded-full bg-accent-action flex items-center justify-center flex-shrink-0">
             <Bot size={16} className="text-on-accent-action" />
           </div>
-          <div className="bg-surface rounded-tl-sm rounded-tr-xl rounded-br-xl rounded-bl-xl px-3.5 py-2.5 max-w-[280px]">
+          <div className="min-w-0 max-w-[280px] rounded-tl-sm rounded-tr-xl rounded-br-xl rounded-bl-xl bg-surface px-2 py-2.5 min-[240px]:px-3.5">
             <p className="text-[13px] text-on-surface leading-snug">
               Good morning! You have 3 tasks due today. Want me to help prioritize them?
             </p>

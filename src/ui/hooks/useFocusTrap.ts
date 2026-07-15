@@ -1,8 +1,25 @@
 import { useEffect, useRef } from "react";
-import { findTopmostFocusTrap } from "../context/RecoveryNoticeContext.js";
+import {
+  findTopmostFocusTrap,
+  focusAfterRecoveryNoticeRemoval,
+} from "../context/RecoveryNoticeContext.js";
 
 const FOCUSABLE_SELECTOR =
   'a[href]:not([tabindex="-1"]), button:not([disabled]):not([tabindex="-1"]), textarea:not([disabled]):not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), select:not([disabled]):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])';
+
+function isSafeFocusTarget(element: HTMLElement): boolean {
+  if (!element.isConnected || element.closest('[hidden], [aria-hidden="true"], [inert]')) {
+    return false;
+  }
+  const style = window.getComputedStyle(element);
+  return style.display !== "none" && style.visibility !== "hidden";
+}
+
+function focusableChildren(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    isSafeFocusTarget,
+  );
+}
 
 export function useFocusTrap(
   containerRef: React.RefObject<HTMLElement | null>,
@@ -33,15 +50,17 @@ export function useFocusTrap(
 
     const autofocusTarget = container.querySelector<HTMLElement>("[data-autofocus]");
     const initialFocusable =
-      (autofocusTarget?.matches(FOCUSABLE_SELECTOR) ? autofocusTarget : null) ??
-      container.querySelector<HTMLElement>(FOCUSABLE_SELECTOR) ??
+      (autofocusTarget?.matches(FOCUSABLE_SELECTOR) && isSafeFocusTarget(autofocusTarget)
+        ? autofocusTarget
+        : null) ??
+      focusableChildren(container)[0] ??
       container;
     initialFocusable.focus({ preventScroll: true });
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Tab" || findTopmostFocusTrap() !== container) return;
 
-      const focusable = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+      const focusable = focusableChildren(container);
       if (focusable.length === 0) {
         e.preventDefault();
         container.focus({ preventScroll: true });
@@ -79,10 +98,13 @@ export function useFocusTrap(
       document.removeEventListener("keydown", handleKeyDown);
       delete container.dataset.focusTrapActive;
       if (addedFallbackTabIndex) container.removeAttribute("tabindex");
-      // Restore focus only while the original target remains part of the document.
-      if (previousFocusRef.current?.isConnected) {
-        previousFocusRef.current.focus({ preventScroll: true });
-      }
+      const returnTarget = previousFocusRef.current;
+      const safeReturnTarget =
+        returnTarget !== null &&
+        !returnTarget.matches(":disabled") &&
+        isSafeFocusTarget(returnTarget);
+      if (safeReturnTarget) returnTarget.focus({ preventScroll: true });
+      else focusAfterRecoveryNoticeRemoval(returnTarget);
     };
   }, [active, containerRef, returnFocusRef, returnFocusTarget]);
 }

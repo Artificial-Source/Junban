@@ -112,57 +112,60 @@ export function TaskDetailHeader({
 
   return (
     <>
-      <div className="flex items-center justify-between px-3 py-3 md:px-6 border-b border-border flex-shrink-0">
+      <div className="flex flex-shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-2 py-2 min-[240px]:px-3 min-[240px]:py-3 md:px-6">
         {/* Left: Project / parent breadcrumb */}
         {task.parentId ? (
           <button
-            className="text-xs text-on-surface-muted hover:text-accent-foreground-hover flex items-center gap-1.5 transition-colors"
+            className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-on-surface-muted transition-colors hover:text-accent-foreground-hover"
             onClick={() => onSelect?.(task.parentId!)}
           >
             <ArrowLeft size={12} />
-            <span className="truncate max-w-[200px]">
+            <span className="min-w-0 max-w-[200px] truncate">
               {allTasks.find((t) => t.id === task.parentId)?.title ?? "Parent task"}
             </span>
           </button>
         ) : (
-          <span className="text-xs text-on-surface-muted flex items-center gap-1.5">
-            <Inbox size={12} />
-            {projectName}
+          <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-on-surface-muted">
+            <Inbox size={12} className="shrink-0" />
+            <span className="truncate">{projectName}</span>
           </span>
         )}
 
         {/* Right: prev/next, more, close */}
-        <div className="flex items-center gap-0.5">
+        <div className="ml-auto flex shrink-0 items-center gap-0.5">
           <button
             onClick={onNavigatePrev}
             disabled={!hasPrev}
-            className="p-1.5 rounded-md text-on-surface-muted hover:text-on-surface hover:bg-surface-tertiary transition-colors disabled:opacity-30 disabled:pointer-events-none"
+            aria-label="Previous task"
+            className="min-h-7 min-w-7 rounded-md p-1.5 text-on-surface-muted transition-colors hover:bg-surface-tertiary hover:text-on-surface disabled:pointer-events-none disabled:opacity-30 max-[239px]:hidden"
             title="Previous task"
           >
-            <ChevronUp size={16} />
+            <ChevronUp size={16} aria-hidden="true" />
           </button>
           <button
             onClick={onNavigateNext}
             disabled={!hasNext}
-            className="p-1.5 rounded-md text-on-surface-muted hover:text-on-surface hover:bg-surface-tertiary transition-colors disabled:opacity-30 disabled:pointer-events-none"
+            aria-label="Next task"
+            className="min-h-7 min-w-7 rounded-md p-1.5 text-on-surface-muted transition-colors hover:bg-surface-tertiary hover:text-on-surface disabled:pointer-events-none disabled:opacity-30 max-[239px]:hidden"
             title="Next task"
           >
-            <ChevronDown size={16} />
+            <ChevronDown size={16} aria-hidden="true" />
           </button>
 
           {/* More menu */}
           <div className="relative" ref={moreMenuRef}>
             <button
               onClick={() => setMoreMenuOpen((prev) => !prev)}
-              className={`p-1.5 rounded-md text-on-surface-muted hover:text-on-surface hover:bg-surface-tertiary transition-colors ${
+              aria-label="More options"
+              className={`min-h-7 min-w-7 rounded-md p-1.5 text-on-surface-muted transition-colors hover:bg-surface-tertiary hover:text-on-surface ${
                 moreMenuOpen ? "bg-surface-tertiary text-on-surface" : ""
               }`}
               title="More options"
             >
-              <MoreHorizontal size={16} />
+              <MoreHorizontal size={16} aria-hidden="true" />
             </button>
             {moreMenuOpen && (
-              <div className="absolute right-0 top-full mt-1 w-56 bg-surface rounded-lg shadow-xl border border-border z-50 py-1 text-sm animate-drop-fade-in">
+              <div className="absolute right-0 top-full z-50 mt-1 max-h-[calc(100dvh-3.5rem)] w-56 overflow-y-auto rounded-lg border border-border bg-surface py-1 text-sm shadow-xl animate-drop-fade-in max-[239px]:fixed max-[239px]:inset-x-2 max-[239px]:top-12 max-[239px]:mt-0 max-[239px]:w-auto">
                 <div className="px-3 py-2 text-xs text-on-surface-muted">
                   Added on {createdDateLabel} &middot; {createdTimeLabel}
                 </div>
@@ -239,19 +242,19 @@ export function TaskDetailHeader({
                 onClose();
               }}
               aria-label="Open full page"
-              className="text-on-surface-muted hover:text-on-surface transition-colors p-1.5 rounded-md hover:bg-surface-tertiary"
+              className="min-h-7 min-w-7 rounded-md p-1.5 text-on-surface-muted transition-colors hover:bg-surface-tertiary hover:text-on-surface max-[239px]:hidden"
               title="Open as full page"
             >
-              <Maximize2 size={16} />
+              <Maximize2 size={16} aria-hidden="true" />
             </button>
           )}
 
           <button
             onClick={onClose}
             aria-label="Close task details"
-            className="text-on-surface-muted hover:text-on-surface transition-colors p-2.5 md:p-1.5 rounded-md hover:bg-surface-tertiary ml-0.5"
+            className="ml-0.5 min-h-7 min-w-7 rounded-md p-2 text-on-surface-muted transition-colors hover:bg-surface-tertiary hover:text-on-surface min-[240px]:p-2.5 md:p-1.5"
           >
-            <X size={18} />
+            <X size={18} aria-hidden="true" />
           </button>
         </div>
       </div>

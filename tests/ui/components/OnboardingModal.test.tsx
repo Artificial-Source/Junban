@@ -81,6 +81,48 @@ describe("OnboardingModal", () => {
     expect(screen.getByText("Welcome to Junban")).toBeDefined();
   });
 
+  it("owns a named modal focus scope, isolates the background, and restores its opener", () => {
+    const onComplete = vi.fn();
+    const view = render(
+      <>
+        <button type="button">Open onboarding</button>
+        <OnboardingModal open={false} onComplete={onComplete} />
+      </>,
+    );
+    const opener = screen.getByRole("button", { name: "Open onboarding" });
+    opener.focus();
+
+    view.rerender(
+      <>
+        <button type="button">Open onboarding</button>
+        <OnboardingModal open={true} onComplete={onComplete} />
+      </>,
+    );
+
+    const dialog = screen.getByRole("dialog", { name: "Set up Junban" });
+    const getStarted = screen.getByRole("button", { name: "Get Started" });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(opener).toHaveAttribute("aria-hidden", "true");
+    expect(opener).toHaveProperty("inert", true);
+    expect(getStarted).toHaveFocus();
+
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(getStarted).toHaveFocus();
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    expect(getStarted).toHaveFocus();
+
+    view.rerender(
+      <>
+        <button type="button">Open onboarding</button>
+        <OnboardingModal open={false} onComplete={onComplete} />
+      </>,
+    );
+
+    expect(opener).not.toHaveAttribute("aria-hidden");
+    expect(opener).toHaveProperty("inert", false);
+    expect(opener).toHaveFocus();
+  });
+
   it("navigates to theme step on Get Started click", () => {
     render(<OnboardingModal open={true} onComplete={vi.fn()} />);
     fireEvent.click(screen.getByText("Get Started"));

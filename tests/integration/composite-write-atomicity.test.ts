@@ -27,6 +27,7 @@ const migrationsFolder = path.resolve(__dirname, "../../src/db/migrations");
 const cleanups: Array<() => void> = [];
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   for (const cleanup of cleanups.splice(0).reverse()) cleanup();
 });
@@ -541,6 +542,49 @@ describe.each(backends)("%s composite write guarantees", (kind) => {
       expect(storage.listReminderOccurrencesByTaskIds([task.id])).toHaveLength(1);
     }
   }, 30_000);
+
+  it("emits empty fixed-clock deltas and no events for single and bulk no-op updates", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-07-14T12:00:00.000Z"));
+    const { storage, taskService, eventBus } = createHarness(kind);
+    const remindAt = "2099-07-14T08:30:00.000Z";
+    const existing = await taskService.create({ title: "Unchanged", remindAt });
+    const updated = vi.fn();
+    eventBus.on("task:update", updated);
+
+    const single = await taskService.update(existing.id, {
+      title: existing.title,
+      remindAt,
+    });
+    const [bulk] = await taskService.updateMany([existing.id], { priority: existing.priority });
+
+    expect(single.updateDelta).toEqual({ changedTasks: [], reminderOccurrences: [] });
+    expect(bulk!.updateDelta).toEqual({ changedTasks: [], reminderOccurrences: [] });
+    await expect(taskService.undoUpdate(single.updateDelta)).resolves.toEqual([]);
+    await expect(taskService.undoUpdate(bulk!.updateDelta)).resolves.toEqual([]);
+    expect(updated).not.toHaveBeenCalled();
+
+    const occurrence = storage.listReminderOccurrencesByTaskIds([existing.id])[0]!;
+    storage.deleteReminderOccurrence(occurrence.id);
+    const reminderOnly = await taskService.update(existing.id, { remindAt });
+    expect(reminderOnly.updateDelta.changedTasks).toEqual([
+      {
+        id: existing.id,
+        before: expect.objectContaining({ id: existing.id, updatedAt: existing.updatedAt }),
+        after: expect.objectContaining({ id: existing.id, updatedAt: existing.updatedAt }),
+      },
+    ]);
+    expect(reminderOnly.updateDelta.changedTasks[0]!.before).toEqual(
+      reminderOnly.updateDelta.changedTasks[0]!.after,
+    );
+    expect(reminderOnly.updateDelta.reminderOccurrences).toEqual([
+      { before: null, after: expect.objectContaining({ id: occurrence.id }) },
+    ]);
+    await expect(taskService.undoUpdate(reminderOnly.updateDelta)).resolves.toEqual([
+      reminderOnly.updateDelta.changedTasks[0]!.before,
+    ]);
+    expect(storage.getReminderOccurrence(occurrence.id)).toBeUndefined();
+  });
 
   it("does not claim undo ownership for a no-op bulk update", async () => {
     const { taskService } = createHarness(kind);
@@ -1633,6 +1677,158 @@ describe.each(backends)("%s composite write guarantees", (kind) => {
     await taskService.undoDelete(receipt.deleteDelta);
     expect(storage.getTask(child.id)).toHaveLength(1);
     expect(storage.listTaskComments(root.id)).toEqual(receipt.deleteDelta.comments);
+  });
+
+  it("round-trips legacy persisted tag cardinality, names, and identities through every receipt", async () => {
+    const { storage, taskService, eventBus } = createHarness(kind);
+    const source = await taskService.create({
+      title: "Legacy tagged recurrence",
+      recurrence: "daily",
+      dueDate: "2099-07-14T09:00:00.000Z",
+    });
+    const tags = Array.from({ length: 101 }, (_, index) => ({
+      id: `legacy-tag-${String(index).padStart(3, "0")}`,
+      name: index === 0 ? "l".repeat(101) : `legacy-${String(index).padStart(3, "0")}`,
+      color: `#${String(index).padStart(6, "0")}`,
+    }));
+    storage.runInTransaction(() => {
+      for (const tag of tags) storage.insertTag(tag);
+      storage.insertManyTaskTags(tags.map((tag) => ({ taskId: source.id, tagId: tag.id })));
+    });
+    const expectedTags = [...tags].sort((left, right) => left.id.localeCompare(right.id));
+    const taskTags = async (id: string) =>
+      [...(await taskService.get(id))!.tags].sort((left, right) => left.id.localeCompare(right.id));
+    const operations = createApplicationOperations({ taskService, storage, eventBus } as never);
+
+    const update = await operations.tasks.update(
+      source.id,
+      { title: "Legacy tags updated" },
+      { idempotencyKey: generateOperationIdentity() },
+    );
+    expect(update.updateDelta.changedTasks[0]!.before.tags).toHaveLength(101);
+    await operations.tasks.undoUpdate(
+      { delta: update.updateDelta },
+      { idempotencyKey: generateOperationIdentity() },
+    );
+    expect(await taskTags(source.id)).toEqual(expectedTags);
+
+    const completion = await operations.tasks.complete(source.id, {
+      idempotencyKey: generateOperationIdentity(),
+    });
+    const occurrence = completion.completionDelta.createdOccurrences[0]!;
+    expect(occurrence.snapshot.tags).toHaveLength(101);
+    expect(await taskTags(occurrence.id)).toEqual(expectedTags);
+    await operations.tasks.undoCompletion(
+      { delta: completion.completionDelta },
+      { idempotencyKey: generateOperationIdentity() },
+    );
+    expect(await taskService.get(occurrence.id)).toBeNull();
+    expect(await taskTags(source.id)).toEqual(expectedTags);
+
+    const deletion = await operations.tasks.delete(source.id, {
+      idempotencyKey: generateOperationIdentity(),
+    });
+    expect(deletion.deleteDelta.tags).toHaveLength(101);
+    expect(deletion.deleteDelta.taskTags).toHaveLength(101);
+    const undoIdentity = generateOperationIdentity();
+    const restored = await operations.tasks.undoDelete(
+      { delta: deletion.deleteDelta },
+      { idempotencyKey: undoIdentity },
+    );
+    const replay = await operations.tasks.undoDelete(
+      { delta: deletion.deleteDelta },
+      { idempotencyKey: undoIdentity },
+    );
+    expect(replay).toEqual(restored);
+    expect(await taskTags(source.id)).toEqual(expectedTags);
+  }, 30_000);
+
+  it.each([2, 5])(
+    "round-trips and durably replays a %i-task cyclic hierarchy delete undo",
+    async (count) => {
+      const { storage, taskService, eventBus } = createHarness(kind);
+      const cycle = [];
+      for (let index = 0; index < count; index += 1) {
+        cycle.push(await taskService.create({ title: `Cycle ${count}-${index}` }));
+      }
+      for (let index = 0; index < cycle.length; index += 1) {
+        await taskService.update(cycle[index]!.id, {
+          parentId: cycle[(index + 1) % cycle.length]!.id,
+        });
+      }
+      const expectedParents = new Map(
+        cycle.map((task, index) => [task.id, cycle[(index + 1) % cycle.length]!.id]),
+      );
+      const operations = createApplicationOperations({ taskService, storage, eventBus } as never);
+      const deletion = await operations.tasks.delete(cycle[0]!.id, {
+        idempotencyKey: generateOperationIdentity(),
+      });
+      expect(deletion.deleteDelta.taskRows).toHaveLength(count);
+      expect(storage.listTasks()).toEqual([]);
+
+      const undoDispatch = vi.spyOn(taskService, "undoDelete");
+      const undoIdentity = generateOperationIdentity();
+      const restored = await operations.tasks.undoDelete(
+        { delta: deletion.deleteDelta },
+        { idempotencyKey: undoIdentity },
+      );
+      const replay = await operations.tasks.undoDelete(
+        { delta: deletion.deleteDelta },
+        { idempotencyKey: undoIdentity },
+      );
+
+      expect(replay).toEqual(restored);
+      expect(undoDispatch).toHaveBeenCalledOnce();
+      expect(new Map(storage.listTasks().map((task) => [task.id, task.parentId]))).toEqual(
+        expectedParents,
+      );
+    },
+  );
+
+  it("rejects a divergent cyclic delete restore without publishing missing cycle files", async () => {
+    const { storage, taskService, eventBus, basePath } = createHarness(kind);
+    const first = await taskService.create({ title: "Divergent cycle first" });
+    const second = await taskService.create({ title: "Divergent cycle second" });
+    const third = await taskService.create({ title: "Divergent cycle third" });
+    await taskService.update(first.id, { parentId: second.id });
+    await taskService.update(second.id, { parentId: third.id });
+    await taskService.update(third.id, { parentId: first.id });
+    const operations = createApplicationOperations({ taskService, storage, eventBus } as never);
+    const deletion = await operations.tasks.delete(first.id, {
+      idempotencyKey: generateOperationIdentity(),
+    });
+    storage.insertTaskWithId({
+      ...deletion.deleteDelta.taskRows[0]!,
+      title: "Diverged while deleted",
+      parentId: null,
+    });
+    const created = vi.fn();
+    eventBus.on("task:create", created);
+
+    await expect(
+      operations.tasks.undoDelete(
+        { delta: deletion.deleteDelta },
+        { idempotencyKey: generateOperationIdentity() },
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT", committed: false });
+
+    expect(storage.listTasks()).toEqual([
+      expect.objectContaining({
+        id: deletion.deleteDelta.taskRows[0]!.id,
+        title: "Diverged while deleted",
+        parentId: null,
+      }),
+    ]);
+    expect(created).not.toHaveBeenCalled();
+    expect(
+      storage.listOperationReceipts().filter((receipt) => receipt.operation === "tasks.undoDelete"),
+    ).toEqual([]);
+    if (basePath) {
+      const taskFiles = fs
+        .readdirSync(path.join(basePath, "inbox"))
+        .filter((entry) => entry.endsWith(".md"));
+      expect(taskFiles).toHaveLength(1);
+    }
   });
 
   it("round-trips a self-produced completion receipt with a legacy updatedAt string", async () => {

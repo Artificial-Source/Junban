@@ -145,6 +145,32 @@ export function createQueries(
       return { changes };
     },
 
+    updateTaskParents: (parents: Array<{ id: string; parentId: string | null }>) => {
+      let changes = 0;
+      // Each row contributes two CASE parameters and one WHERE parameter.
+      for (const batch of valueBatches(parents, 3)) {
+        const cases = sql.join(
+          batch.map((row) => sql`when ${row.id} then ${row.parentId}`),
+          sql.raw(" "),
+        );
+        changes += runMutation(() =>
+          db
+            .update(schema.tasks)
+            .set({
+              parentId: sql`case ${schema.tasks.id} ${cases} else ${schema.tasks.parentId} end`,
+            })
+            .where(
+              inArray(
+                schema.tasks.id,
+                batch.map((row) => row.id),
+              ),
+            )
+            .run(),
+        ).changes;
+      }
+      return { changes };
+    },
+
     deleteManyTaskTags: (taskIds: string[]) => {
       let changes = 0;
       for (const batch of uniqueIdBatches(taskIds)) {

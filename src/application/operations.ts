@@ -21,8 +21,9 @@ import {
   CreateSectionInput,
   CreateTagInput,
   CreateTaskInput,
-  TAG_NAME_MAX_LENGTH,
-  TASK_TAG_MAX_COUNT,
+  PERSISTED_RECEIPT_TASK_TAG_MAX_COUNT,
+  PersistedReceiptTagSnapshotInput,
+  PersistedReceiptTaskSnapshotInput,
   CreateTemplateInput,
   InstantiateTemplateInput,
   ReorderInput,
@@ -257,15 +258,13 @@ const TaskCompletionStateInput = z.object({
   // RestoreTaskInput intentionally accepts persisted legacy timestamp strings.
   updatedAt: z.string(),
 });
-const TaskRowSnapshotInput = RestoreTaskInput.omit({ tags: true }).extend({
+const TaskRowSnapshotInput = PersistedReceiptTaskSnapshotInput.omit({ tags: true }).extend({
   recurrenceSourceId: z.string().nullable(),
   creationIdentity: z.string().nullable().optional(),
   creationFingerprint: z.string().nullable().optional(),
 });
-const TagRowSnapshotInput = z.object({
+const TagRowSnapshotInput = PersistedReceiptTagSnapshotInput.extend({
   id: NonEmptyId,
-  name: z.string().min(1).max(TAG_NAME_MAX_LENGTH),
-  color: z.string(),
 });
 const TaskTagSnapshotInput = z.object({ taskId: NonEmptyId, tagId: NonEmptyId });
 const TaskCommentSnapshotInput = z.object({
@@ -310,8 +309,8 @@ const TaskCompletionReminderDeltaInput = z.object({
 });
 const TaskOwnedSnapshotInput = z.object({
   task: TaskRowSnapshotInput,
-  tags: z.array(TagRowSnapshotInput).max(TASK_TAG_MAX_COUNT),
-  taskTags: z.array(TaskTagSnapshotInput).max(TASK_TAG_MAX_COUNT),
+  tags: z.array(TagRowSnapshotInput).max(PERSISTED_RECEIPT_TASK_TAG_MAX_COUNT),
+  taskTags: z.array(TaskTagSnapshotInput).max(PERSISTED_RECEIPT_TASK_TAG_MAX_COUNT),
   comments: z.array(TaskCommentSnapshotInput).max(500_000),
   activity: z.array(TaskActivitySnapshotInput).max(500_000),
   relations: z.array(TaskRelationSnapshotInput).max(500_000),
@@ -343,8 +342,8 @@ const TaskUpdateDeltaInput = z.object({
     .array(
       z.object({
         id: NonEmptyId,
-        before: RestoreTaskInput,
-        after: RestoreTaskInput,
+        before: PersistedReceiptTaskSnapshotInput,
+        after: PersistedReceiptTaskSnapshotInput,
       }),
     )
     .max(TASK_CASCADE_RECEIPT_MAX_COUNT),
@@ -1518,7 +1517,10 @@ export function createApplicationOperations(
       undoCompletion: (input, mutation) =>
         mutate("tasks.undoCompletion", input, mutation, () => {
           const { delta } = parseInput(UndoTaskCompletionInput, input);
-          return services.taskService.undoCompletion(delta as TaskCompletionDelta);
+          return services.taskService.undoCompletion(
+            delta as TaskCompletionDelta,
+            assertDurableReceiptResultFits,
+          );
         }),
       undoUpdate: (input, mutation) =>
         mutate("tasks.undoUpdate", input, mutation, () => {

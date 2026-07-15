@@ -71,6 +71,7 @@ interface StorageQueries {
   deleteTask(id: string): MutationResult;
   deleteManyTasks(ids: string[]): MutationResult;
   updateManyTasks(ids: string[], data: Partial<TaskRow>): MutationResult;
+  updateTaskParents(parents: Array<{ id: string; parentId: string | null }>): MutationResult;
   listTasksDueForReminder(beforeTime: string): TaskRow[];
 
   // ── Durable Application Mutation Receipts ──
@@ -279,7 +280,19 @@ export class SQLiteBackend implements IStorage {
   }
 
   insertManyTasksWithIds(tasks: TaskRow[]): MutationResult {
-    const insert = (): MutationResult => this.q.insertManyTasksWithIds(tasks);
+    const insert = (): MutationResult => {
+      const positionById = new Map(tasks.map((task, index) => [task.id, index]));
+      const deferredParents: Array<{ id: string; parentId: string }> = [];
+      const staged = tasks.map((task, index) => {
+        const parentPosition = task.parentId ? positionById.get(task.parentId) : undefined;
+        if (parentPosition === undefined || parentPosition < index) return task;
+        deferredParents.push({ id: task.id, parentId: task.parentId! });
+        return { ...task, parentId: null };
+      });
+      const result = this.q.insertManyTasksWithIds(staged);
+      if (deferredParents.length > 0) this.q.updateTaskParents(deferredParents);
+      return result;
+    };
     return this.activeTransactionDb ? insert() : this.runInTransaction(insert);
   }
 

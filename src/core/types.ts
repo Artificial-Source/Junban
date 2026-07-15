@@ -130,6 +130,27 @@ export const RestoreTaskInput = z.object({
 });
 export type RestoreTaskInput = z.infer<typeof RestoreTaskInput>;
 
+/**
+ * Defensive cardinality for legacy-compatible task snapshots retained inside
+ * bounded mutation receipts. Exact request/result byte limits remain tighter.
+ */
+export const PERSISTED_RECEIPT_TASK_TAG_MAX_COUNT = 500_000;
+
+/** Persisted tags may predate current new-input name and per-task count limits. */
+export const PersistedReceiptTagSnapshotInput = z.object({
+  id: z.string(),
+  name: z.string(),
+  color: z.string(),
+});
+
+/**
+ * Receipt-only task schema. New create/update/restore inputs remain on the
+ * strict product tag limits above; exact receipts must preserve legacy rows.
+ */
+export const PersistedReceiptTaskSnapshotInput = RestoreTaskInput.omit({ tags: true }).extend({
+  tags: z.array(PersistedReceiptTagSnapshotInput).max(PERSISTED_RECEIPT_TASK_TAG_MAX_COUNT),
+});
+
 export interface Project {
   id: string;
   name: string;

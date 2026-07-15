@@ -167,6 +167,102 @@ describe("completion cascade receipt bounds", () => {
     expect(storage.listTasks().every((task) => task.status === "pending")).toBe(true);
   }, 60_000);
 
+  it("rejects a completion-undo result that grows past 32 MiB after preflight, then replays a normal undo", async () => {
+    const sqlite = new Database(":memory:");
+    sqlite.pragma("foreign_keys = ON");
+    cleanups.push(() => sqlite.close());
+    const db = drizzle(sqlite, { schema });
+    migrate(db, { migrationsFolder });
+    const storage = new SQLiteBackend(db);
+    const taskCount = 4_000;
+    const smallDescription = "s".repeat(1_200);
+    const largeDescription = "l".repeat(10_000);
+    const rows = Array.from({ length: taskCount }, (_, index) => ({
+      ...hierarchyTask(index),
+      description: smallDescription,
+    }));
+    storage.insertManyTasksWithIds(rows);
+
+    const eventBus = new EventBus();
+    const uncompleted = vi.fn();
+    const deleted = vi.fn();
+    eventBus.on("task:uncomplete", uncompleted);
+    eventBus.on("task:delete", deleted);
+    const taskService = new TaskService(storage, new TagService(storage), eventBus);
+    const completion = await taskService.complete(rows[0]!.id);
+    const operations = createApplicationOperations({ taskService, storage, eventBus } as never);
+    const smallBytes = new TextEncoder().encode(
+      JSON.stringify(await taskService.list()),
+    ).byteLength;
+    expect(smallBytes).toBeGreaterThan(5 * 1024 * 1024);
+    expect(smallBytes).toBeLessThan(8 * 1024 * 1024);
+
+    const originalUndo = taskService.undoCompletion.bind(taskService);
+    let growAfterPreflight = true;
+    const undoDispatch = vi
+      .spyOn(taskService, "undoCompletion")
+      .mockImplementation((delta, validateResult) => {
+        if (growAfterPreflight) {
+          growAfterPreflight = false;
+          storage.updateManyTasks(
+            rows.map((row) => row.id),
+            { description: largeDescription },
+          );
+        }
+        return originalUndo(delta, validateResult);
+      });
+    const taskUpdates = vi.spyOn(storage, "updateTask");
+    const taskDeletes = vi.spyOn(storage, "deleteManyTasks");
+    const reconcile = vi.spyOn(storage, "reconcileReminderOccurrences");
+    const rejectedIdentity = generateOperationIdentity();
+
+    await expect(
+      operations.tasks.undoCompletion(
+        { delta: completion.completionDelta },
+        { idempotencyKey: rejectedIdentity },
+      ),
+    ).rejects.toMatchObject({
+      code: "IDEMPOTENCY_CAPACITY_EXCEEDED",
+      committed: false,
+      retryable: false,
+    });
+
+    const largeBytes = new TextEncoder().encode(
+      JSON.stringify(await taskService.list()),
+    ).byteLength;
+    expect(largeBytes).toBeGreaterThan(32 * 1024 * 1024);
+    expect(storage.listTasks().every((task) => task.status === "completed")).toBe(true);
+    expect(storage.listOperationReceipts()).toEqual([]);
+    expect(taskUpdates).not.toHaveBeenCalled();
+    expect(taskDeletes).not.toHaveBeenCalled();
+    expect(reconcile).not.toHaveBeenCalled();
+    expect(uncompleted).not.toHaveBeenCalled();
+    expect(deleted).not.toHaveBeenCalled();
+
+    storage.updateManyTasks(
+      rows.map((row) => row.id),
+      { description: smallDescription },
+    );
+    const undoIdentity = generateOperationIdentity();
+    const restored = await operations.tasks.undoCompletion(
+      { delta: completion.completionDelta },
+      { idempotencyKey: undoIdentity },
+    );
+    const dispatchesAfterCommit = undoDispatch.mock.calls.length;
+    const replay = await operations.tasks.undoCompletion(
+      { delta: completion.completionDelta },
+      { idempotencyKey: undoIdentity },
+    );
+
+    expect(restored).toHaveLength(taskCount);
+    expect(replay).toEqual(restored);
+    expect(undoDispatch).toHaveBeenCalledTimes(dispatchesAfterCommit);
+    expect(storage.listTasks().every((task) => task.status === "pending")).toBe(true);
+    expect(storage.listOperationReceipts()).toEqual([
+      expect.objectContaining({ operation: "tasks.undoCompletion", state: "committed" }),
+    ]);
+  }, 60_000);
+
   it("rejects an existing over-limit Markdown hierarchy before dispatch and clears admission", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "junban-completion-bound-md-"));
     cleanups.push(() => fs.rmSync(root, { recursive: true, force: true }));

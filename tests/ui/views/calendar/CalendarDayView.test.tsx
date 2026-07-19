@@ -1,5 +1,6 @@
-import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 vi.mock("lucide-react", () => ({
   Circle: (props: any) => <svg data-testid="circle-icon" {...props} />,
@@ -47,22 +48,29 @@ function makeTask(overrides: Partial<Task> = {}): Task {
   };
 }
 
-describe("CalendarDayView", () => {
-  const defaultProps = {
+function makeProps(overrides: Record<string, unknown> = {}) {
+  return {
     selectedDate: new Date("2026-02-21"),
     tasks: [makeTask()],
     projects: [] as Project[],
     onSelectTask: vi.fn(),
-    onToggleTask: vi.fn(),
+    onToggleTask: vi.fn().mockResolvedValue({ state: "durably-acknowledged" }),
+    ...overrides,
   };
+}
+
+describe("CalendarDayView", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
 
   it("renders task for the selected day", () => {
-    render(<CalendarDayView {...defaultProps} />);
-    expect(screen.getByText("Test Task")).toBeDefined();
+    render(<CalendarDayView {...makeProps()} />);
+    expect(screen.getByRole("button", { name: "Open task: Test Task" })).toBeDefined();
   });
 
   it("shows all-day section for tasks without time", () => {
-    render(<CalendarDayView {...defaultProps} />);
+    render(<CalendarDayView {...makeProps()} />);
     expect(screen.getByText("All Day")).toBeDefined();
   });
 
@@ -73,25 +81,27 @@ describe("CalendarDayView", () => {
       dueDate: "2026-02-21T10:00:00.000Z",
       dueTime: true,
     });
-    render(<CalendarDayView {...defaultProps} tasks={[...defaultProps.tasks, timedTask]} />);
+    const props = makeProps({ tasks: [makeTask(), timedTask] });
+    render(<CalendarDayView {...props} />);
     expect(screen.getByText("Scheduled")).toBeDefined();
-    expect(screen.getByText("Timed Task")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Open task: Timed Task" })).toBeDefined();
   });
 
   it("shows empty state when no tasks for the day", () => {
-    render(<CalendarDayView {...defaultProps} tasks={[]} />);
+    render(<CalendarDayView {...makeProps({ tasks: [] })} />);
     expect(screen.getByText("No tasks for this day")).toBeDefined();
   });
 
-  it("calls onSelectTask when task is clicked", () => {
-    render(<CalendarDayView {...defaultProps} />);
-    fireEvent.click(screen.getByText("Test Task"));
-    expect(defaultProps.onSelectTask).toHaveBeenCalledWith("t1");
+  it("calls onSelectTask when open task button is clicked", () => {
+    const props = makeProps();
+    render(<CalendarDayView {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open task: Test Task" }));
+    expect(props.onSelectTask).toHaveBeenCalledWith("t1");
   });
 
   it("shows completed task with strikethrough styling", () => {
     const completed = makeTask({ status: "completed", title: "Done Task" });
-    render(<CalendarDayView {...defaultProps} tasks={[completed]} />);
+    render(<CalendarDayView {...makeProps({ tasks: [completed] })} />);
     const taskText = screen.getByText("Done Task");
     expect(taskText.className).toContain("line-through");
   });
@@ -111,13 +121,126 @@ describe("CalendarDayView", () => {
       updatedAt: "2026-01-01",
     };
     const taskWithProject = makeTask({ projectId: "p1" });
-    render(<CalendarDayView {...defaultProps} tasks={[taskWithProject]} projects={[project]} />);
+    render(
+      <CalendarDayView {...makeProps({ tasks: [taskWithProject], projects: [project] })} />,
+    );
     expect(screen.getByText("Frontend")).toBeDefined();
   });
 
   it("shows priority badge for prioritized tasks", () => {
     const prioritized = makeTask({ priority: 1, title: "Urgent Task" });
-    render(<CalendarDayView {...defaultProps} tasks={[prioritized]} />);
+    render(<CalendarDayView {...makeProps({ tasks: [prioritized] })} />);
     expect(screen.getByText("P1")).toBeDefined();
+  });
+
+  it("exposes sibling native buttons for open and completion", () => {
+    render(<CalendarDayView {...makeProps()} />);
+    const open = screen.getByRole("button", { name: "Open task: Test Task" });
+    const complete = screen.getByRole("button", { name: "Complete task: Test Task" });
+    expect(open).toBeDefined();
+    expect(complete).toBeDefined();
+    expect(open.closest("button")).toBe(open);
+    expect(complete.closest("button")).toBe(complete);
+  });
+
+  it("toggles a task via the completion button", () => {
+    const props = makeProps();
+    render(<CalendarDayView {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "Complete task: Test Task" }));
+    expect(props.onToggleTask).toHaveBeenCalledWith("t1");
+  });
+
+  it("activates the completion button with keyboard", async () => {
+    const user = userEvent.setup();
+    const props = makeProps();
+    render(<CalendarDayView {...props} />);
+    const complete = screen.getByRole("button", { name: "Complete task: Test Task" });
+    complete.focus();
+    await user.keyboard("{Enter}");
+    expect(props.onToggleTask).toHaveBeenCalledWith("t1");
+  });
+
+  it("marks the completion button busy and disabled while pending", async () => {
+    const props = makeProps({
+      onToggleTask: vi.fn(
+        () => new Promise((resolve) => setTimeout(resolve, 200)) as Promise<unknown>,
+      ),
+    });
+    render(<CalendarDayView {...props} />);
+    const complete = screen.getByRole("button", { name: "Complete task: Test Task" });
+    fireEvent.click(complete);
+    await waitFor(() => expect(complete).toHaveAttribute("aria-busy", "true"));
+    expect(complete).toBeDisabled();
+  });
+
+  it("hides decorative icons from assistive technology", () => {
+    render(<CalendarDayView {...makeProps()} />);
+    const icons = screen.getAllByTestId("circle-icon");
+    for (const icon of icons) {
+      expect(icon).toHaveAttribute("aria-hidden", "true");
+    }
+  });
+
+  it("shows mark incomplete name for completed tasks", () => {
+    const completed = makeTask({ status: "completed", title: "Done" });
+    render(<CalendarDayView {...makeProps({ tasks: [completed] })} />);
+    expect(
+      screen.getByRole("button", { name: "Mark task incomplete: Done" }),
+    ).toBeDefined();
+  });
+
+  it("shows task-scoped retryable error feedback after rejection", async () => {
+    const props = makeProps({
+      onToggleTask: vi.fn().mockResolvedValue({
+        state: "failed",
+        operation: "tasks.complete",
+        committed: false,
+        message: "Completion rejected",
+        retryable: true,
+      }),
+    });
+    render(<CalendarDayView {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "Complete task: Test Task" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Completion rejected");
+  });
+
+  it("treats committed-persistence-pending as applied", async () => {
+    const props = makeProps({
+      onToggleTask: vi.fn().mockResolvedValue({
+        state: "committed-persistence-pending",
+        operation: "tasks.complete",
+        committed: true,
+        durablyAcknowledged: false,
+        value: {},
+        message: "Persisting",
+        retryable: false,
+      }),
+    });
+    render(<CalendarDayView {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "Complete task: Test Task" }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("rejects delayed duplicate activation while a mutation is pending", async () => {
+    const props = makeProps({
+      onToggleTask: vi.fn(
+        () => new Promise((resolve) => setTimeout(resolve, 200)) as Promise<unknown>,
+      ),
+    });
+    render(<CalendarDayView {...props} />);
+    const complete = screen.getByRole("button", { name: "Complete task: Test Task" });
+    fireEvent.click(complete);
+    fireEvent.click(complete);
+    fireEvent.click(complete);
+    expect(props.onToggleTask).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not toggle when the open task button is activated", () => {
+    const props = makeProps();
+    render(<CalendarDayView {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open task: Test Task" }));
+    expect(props.onSelectTask).toHaveBeenCalledWith("t1");
+    expect(props.onToggleTask).not.toHaveBeenCalled();
   });
 });

@@ -1,5 +1,6 @@
-import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 vi.mock("lucide-react", () => ({
   Circle: (props: any) => <svg data-testid="circle-icon" {...props} />,
@@ -51,61 +52,176 @@ function makeTask(overrides: Partial<Task> = {}): Task {
   };
 }
 
-describe("CalendarWeekView", () => {
-  const defaultProps = {
+function makeProps(overrides: Record<string, unknown> = {}) {
+  return {
     selectedDate: new Date("2026-02-23"),
-    weekStartDay: 0, // Sunday
+    weekStartDay: 0,
     tasks: [makeTask()],
     projects: [] as Project[],
     onSelectTask: vi.fn(),
-    onToggleTask: vi.fn(),
+    onToggleTask: vi.fn().mockResolvedValue({ state: "durably-acknowledged" }),
     onDayClick: vi.fn(),
+    ...overrides,
   };
+}
+
+describe("CalendarWeekView", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
 
   it("renders 7 day headers", () => {
-    render(<CalendarWeekView {...defaultProps} />);
-    // Should have weekday abbreviations
+    render(<CalendarWeekView {...makeProps()} />);
     const buttons = screen.getAllByRole("button");
-    // Day headers are buttons, at least 7 for the days
     expect(buttons.length).toBeGreaterThanOrEqual(7);
   });
 
   it("renders tasks in the correct day column", () => {
-    render(<CalendarWeekView {...defaultProps} />);
-    expect(screen.getByText("Week Task")).toBeDefined();
+    render(<CalendarWeekView {...makeProps()} />);
+    expect(screen.getByRole("button", { name: "Open task: Week Task" })).toBeDefined();
   });
 
-  it("calls onSelectTask when task is clicked", () => {
-    render(<CalendarWeekView {...defaultProps} />);
-    fireEvent.click(screen.getByText("Week Task"));
-    expect(defaultProps.onSelectTask).toHaveBeenCalledWith("t1");
+  it("calls onSelectTask when open task button is clicked", () => {
+    const props = makeProps();
+    render(<CalendarWeekView {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open task: Week Task" }));
+    expect(props.onSelectTask).toHaveBeenCalledWith("t1");
   });
 
   it("calls onDayClick when day header is clicked", () => {
-    render(<CalendarWeekView {...defaultProps} />);
-    // Day headers contain the day number - click the first one
+    const props = makeProps();
+    render(<CalendarWeekView {...props} />);
     const dayHeaders = screen.getAllByRole("button").filter((b) => {
       const text = b.textContent || "";
-      // Day headers contain weekday abbreviation and day number
       return /^\w{3}\d+$/.test(text.replace(/\s/g, ""));
     });
     if (dayHeaders.length > 0) {
       fireEvent.click(dayHeaders[0]);
-      expect(defaultProps.onDayClick).toHaveBeenCalled();
+      expect(props.onDayClick).toHaveBeenCalled();
     }
   });
 
   it("shows completed tasks with reduced opacity", () => {
     const completed = makeTask({ status: "completed", title: "Done" });
-    render(<CalendarWeekView {...defaultProps} tasks={[completed]} />);
+    render(<CalendarWeekView {...makeProps({ tasks: [completed] })} />);
     const taskText = screen.getByText("Done");
     expect(taskText.className).toContain("line-through");
   });
 
   it("renders without crashing with no tasks", () => {
-    render(<CalendarWeekView {...defaultProps} tasks={[]} />);
-    // Should render the grid without tasks
+    render(<CalendarWeekView {...makeProps({ tasks: [] })} />);
     const grid = document.querySelector(".grid.grid-cols-7");
     expect(grid).toBeDefined();
+  });
+
+  it("exposes sibling native buttons for open and completion", () => {
+    render(<CalendarWeekView {...makeProps()} />);
+    const open = screen.getByRole("button", { name: "Open task: Week Task" });
+    const complete = screen.getByRole("button", { name: "Complete task: Week Task" });
+    expect(open).toBeDefined();
+    expect(complete).toBeDefined();
+    expect(open.closest("button")).toBe(open);
+    expect(complete.closest("button")).toBe(complete);
+  });
+
+  it("toggles a task via the completion button", () => {
+    const props = makeProps();
+    render(<CalendarWeekView {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "Complete task: Week Task" }));
+    expect(props.onToggleTask).toHaveBeenCalledWith("t1");
+  });
+
+  it("activates the completion button with keyboard", async () => {
+    const user = userEvent.setup();
+    const props = makeProps();
+    render(<CalendarWeekView {...props} />);
+    const complete = screen.getByRole("button", { name: "Complete task: Week Task" });
+    complete.focus();
+    await user.keyboard("{Enter}");
+    expect(props.onToggleTask).toHaveBeenCalledWith("t1");
+  });
+
+  it("marks the completion button busy and disabled while pending", async () => {
+    const props = makeProps({
+      onToggleTask: vi.fn(
+        () => new Promise((resolve) => setTimeout(resolve, 200)) as Promise<unknown>,
+      ),
+    });
+    render(<CalendarWeekView {...props} />);
+    const complete = screen.getByRole("button", { name: "Complete task: Week Task" });
+    fireEvent.click(complete);
+    await waitFor(() => expect(complete).toHaveAttribute("aria-busy", "true"));
+    expect(complete).toBeDisabled();
+  });
+
+  it("hides decorative icons from assistive technology", () => {
+    render(<CalendarWeekView {...makeProps()} />);
+    const icons = screen.getAllByTestId("circle-icon");
+    for (const icon of icons) {
+      expect(icon).toHaveAttribute("aria-hidden", "true");
+    }
+  });
+
+  it("shows mark incomplete name for completed tasks", () => {
+    const completed = makeTask({ status: "completed", title: "Done" });
+    render(<CalendarWeekView {...makeProps({ tasks: [completed] })} />);
+    expect(
+      screen.getByRole("button", { name: "Mark task incomplete: Done" }),
+    ).toBeDefined();
+  });
+
+  it("shows task-scoped retryable error feedback after rejection", async () => {
+    const props = makeProps({
+      onToggleTask: vi.fn().mockResolvedValue({
+        state: "failed",
+        operation: "tasks.complete",
+        committed: false,
+        message: "Completion rejected",
+        retryable: true,
+      }),
+    });
+    render(<CalendarWeekView {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "Complete task: Week Task" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Completion rejected");
+  });
+
+  it("treats committed-persistence-pending as applied", async () => {
+    const props = makeProps({
+      onToggleTask: vi.fn().mockResolvedValue({
+        state: "committed-persistence-pending",
+        operation: "tasks.complete",
+        committed: true,
+        durablyAcknowledged: false,
+        value: {},
+        message: "Persisting",
+        retryable: false,
+      }),
+    });
+    render(<CalendarWeekView {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "Complete task: Week Task" }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("rejects delayed duplicate activation while a mutation is pending", async () => {
+    const props = makeProps({
+      onToggleTask: vi.fn(
+        () => new Promise((resolve) => setTimeout(resolve, 200)) as Promise<unknown>,
+      ),
+    });
+    render(<CalendarWeekView {...props} />);
+    const complete = screen.getByRole("button", { name: "Complete task: Week Task" });
+    fireEvent.click(complete);
+    fireEvent.click(complete);
+    fireEvent.click(complete);
+    expect(props.onToggleTask).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not toggle when the open task button is activated", () => {
+    const props = makeProps();
+    render(<CalendarWeekView {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open task: Week Task" }));
+    expect(props.onSelectTask).toHaveBeenCalledWith("t1");
+    expect(props.onToggleTask).not.toHaveBeenCalled();
   });
 });

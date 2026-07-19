@@ -11,9 +11,8 @@ import {
   operationReceiptLogicalStorageBytes,
   operationReceiptStorageBytes,
 } from "../storage/operation-receipt-retention.js";
-import { parseOperationIdentity } from "../utils/ids.js";
+import { OPERATION_IDENTITY_MAX_FUTURE_SKEW_MS, parseOperationIdentity } from "../utils/ids.js";
 
-const MAX_IDENTITY_CLOCK_SKEW_MS = 5 * 60_000;
 const RESULT_ENVELOPE_VERSION = 1;
 
 class DurableReceiptBoundaryError extends Error {
@@ -230,7 +229,7 @@ function isStaleUnresolved(receipt: OperationReceiptRow, now: Date): boolean {
   const updatedAt = Date.parse(receipt.updatedAt);
   return (
     !Number.isFinite(updatedAt) ||
-    updatedAt > now.getTime() + MAX_IDENTITY_CLOCK_SKEW_MS ||
+    updatedAt > now.getTime() + OPERATION_IDENTITY_MAX_FUTURE_SKEW_MS ||
     now.getTime() - updatedAt >= OPERATION_RECEIPT_MAX_UNRESOLVED_AGE_MS
   );
 }
@@ -352,7 +351,7 @@ function applyCapacityPlan(
 
 function validateAdmissionMetadata(identity: string, fingerprint: string, now: Date) {
   const structured = parseOperationIdentity(identity);
-  if (!structured || structured.issuedAt > now.getTime() + MAX_IDENTITY_CLOCK_SKEW_MS) {
+  if (!structured || structured.issuedAt > now.getTime() + OPERATION_IDENTITY_MAX_FUTURE_SKEW_MS) {
     throw new DurableReceiptBoundaryError(
       "VALIDATION_ERROR",
       "Idempotency-Key must be a valid Junban versioned operation identity",

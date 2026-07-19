@@ -6,6 +6,7 @@ import type {
   ApplicationOperations,
 } from "../src/application/operations.js";
 import {
+  applicationMutationOptionsFromIdempotencyKey,
   createApplicationMutationReplayGateway,
   createApplicationOperations,
   operationIdFromUrl,
@@ -15,9 +16,7 @@ import { parseBody, requestUrl } from "./types.js";
 import { operationResponse } from "./operation-response.js";
 
 function mutationOptions(req: IncomingMessage): ApplicationMutationOptions | undefined {
-  const raw = req.headers["idempotency-key"];
-  const idempotencyKey = (Array.isArray(raw) ? raw[0] : raw)?.trim();
-  return idempotencyKey ? { idempotencyKey } : undefined;
+  return applicationMutationOptionsFromIdempotencyKey(req.headers["idempotency-key"]);
 }
 
 export const registerReminderRoutes: RouteRegistrar = (server, getServices) => {
@@ -38,51 +37,59 @@ export const registerReminderRoutes: RouteRegistrar = (server, getServices) => {
       return next();
     }
     if (req.method !== "POST") return next();
-    const body = () => parseBody(req, { allowEmpty: false });
-    const mutation = mutationOptions(req);
+    const bodyAndMutation = async () => {
+      const body = await parseBody(req, { allowEmpty: false });
+      return { body, mutation: mutationOptions(req) };
+    };
 
     if (url.pathname === "/api/reminders/owner/acquire") {
-      await operationResponse(res, async () =>
-        (await getOperations()).reminders.acquireOwner(await body(), mutation),
-      );
+      await operationResponse(res, async () => {
+        const { body, mutation } = await bodyAndMutation();
+        return (await getOperations()).reminders.acquireOwner(body, mutation);
+      });
       return;
     }
     if (url.pathname === "/api/reminders/owner/renew") {
-      await operationResponse(res, async () =>
-        (await getOperations()).reminders.renewOwner(await body(), mutation),
-      );
+      await operationResponse(res, async () => {
+        const { body, mutation } = await bodyAndMutation();
+        return (await getOperations()).reminders.renewOwner(body, mutation);
+      });
       return;
     }
     if (url.pathname === "/api/reminders/owner/release") {
-      await operationResponse(res, async () =>
-        (await getOperations()).reminders.releaseOwner(await body(), mutation),
-      );
+      await operationResponse(res, async () => {
+        const { body, mutation } = await bodyAndMutation();
+        return (await getOperations()).reminders.releaseOwner(body, mutation);
+      });
       return;
     }
     if (url.pathname === "/api/reminders/claim") {
-      await operationResponse(res, async () =>
-        (await getOperations()).reminders.claimDue(await body(), mutation),
-      );
+      await operationResponse(res, async () => {
+        const { body, mutation } = await bodyAndMutation();
+        return (await getOperations()).reminders.claimDue(body, mutation);
+      });
       return;
     }
     if (/^\/api\/reminders\/[^/]+\/delivered$/.test(url.pathname)) {
-      await operationResponse(res, async () =>
-        (await getOperations()).reminders.delivered(
+      await operationResponse(res, async () => {
+        const { body, mutation } = await bodyAndMutation();
+        return (await getOperations()).reminders.delivered(
           operationIdFromUrl(req.url!, 1),
-          await body(),
+          body,
           mutation,
-        ),
-      );
+        );
+      });
       return;
     }
     if (/^\/api\/reminders\/[^/]+\/failed$/.test(url.pathname)) {
-      await operationResponse(res, async () =>
-        (await getOperations()).reminders.failed(
+      await operationResponse(res, async () => {
+        const { body, mutation } = await bodyAndMutation();
+        return (await getOperations()).reminders.failed(
           operationIdFromUrl(req.url!, 1),
-          await body(),
+          body,
           mutation,
-        ),
-      );
+        );
+      });
       return;
     }
 

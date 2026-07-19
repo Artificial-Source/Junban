@@ -1,6 +1,7 @@
 import { Hono, type Context } from "hono";
 import type { AppServices } from "../bootstrap.js";
 import {
+  applicationMutationOptionsFromIdempotencyKey,
   createApplicationMutationReplayGateway,
   createApplicationOperations,
   operationIdFromUrl,
@@ -9,8 +10,7 @@ import {
 import { operationJsonBody, operationResponse } from "./operation-response.js";
 
 function mutationOptions(c: Context): ApplicationMutationOptions | undefined {
-  const idempotencyKey = c.req.header("Idempotency-Key")?.trim();
-  return idempotencyKey ? { idempotencyKey } : undefined;
+  return applicationMutationOptionsFromIdempotencyKey(c.req.header("Idempotency-Key"));
 }
 
 export function reminderRoutes(services: AppServices): Hono {

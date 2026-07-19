@@ -330,6 +330,7 @@ describe("useReminders durable owner worker", () => {
     renderWorker();
     await flush();
     expect(state.acquire).toHaveBeenCalledTimes(1);
+    const staleKey = state.acquire.mock.calls[0][1] as string;
 
     window.dispatchEvent(new Event("pageshow"));
     staleAcquire.resolve({
@@ -339,6 +340,7 @@ describe("useReminders durable owner worker", () => {
     await flush();
 
     expect(state.acquire).toHaveBeenCalledTimes(2);
+    expect(state.acquire.mock.calls[1][1]).not.toBe(staleKey);
     expect(state.claim).toHaveBeenCalledTimes(1);
     expect(state.acquire.mock.invocationCallOrder[1]).toBeLessThan(
       state.claim.mock.invocationCallOrder[0],
@@ -456,6 +458,7 @@ describe("useReminders durable owner worker", () => {
       await vi.advanceTimersByTimeAsync(REMINDER_OWNER_LEASE_RENEWAL_INTERVAL_MS);
     });
     expect(renewalResult?.acquired).toBe(true);
+    const staleRenewalKey = state.renew.mock.calls[0][1] as string;
 
     backendNow += REMINDER_OWNER_LEASE_DURATION_MS + 1;
     vi.setSystemTime(backendNow);
@@ -481,6 +484,12 @@ describe("useReminders durable owner worker", () => {
     await flush();
     expect(state.claim).toHaveBeenCalledTimes(claimsBeforeStaleResponse + 1);
     expect(onToast).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(REMINDER_OWNER_LEASE_RENEWAL_INTERVAL_MS);
+    });
+    expect(state.renew).toHaveBeenCalledTimes(2);
+    expect(state.renew.mock.calls[1][1]).not.toBe(staleRenewalKey);
   });
 
   it("does not revive an expired local generation from a legitimate renewal response", async () => {
@@ -947,6 +956,44 @@ describe("useReminders durable owner worker", () => {
     window.dispatchEvent(new Event("online"));
     await flush();
     expect(state.claim.mock.calls[2][1]).not.toBe(firstKey);
+  });
+
+  it("retains a malformed delivery success as ambiguous without repeating accepted channels", async () => {
+    state.claim.mockResolvedValueOnce([occurrence()]).mockResolvedValue([]);
+    state.delivered
+      .mockRejectedValueOnce(new Error("Reminder occurrence returned an invalid result"))
+      .mockResolvedValue(occurrence({ status: "delivered" }));
+    const { onToast, onSound } = renderWorker({ system: false, toast: true, sound: true });
+    await flush();
+    const acknowledgementKey = state.delivered.mock.calls[0][3] as string;
+
+    window.dispatchEvent(new Event("online"));
+    await flush();
+
+    expect(state.delivered).toHaveBeenCalledTimes(2);
+    expect(state.delivered.mock.calls[1][3]).toBe(acknowledgementKey);
+    expect(onToast).toHaveBeenCalledTimes(1);
+    expect(onSound).toHaveBeenCalledTimes(1);
+    expect(state.failed).not.toHaveBeenCalled();
+  });
+
+  it("retains a malformed failure success as ambiguous without re-running channels", async () => {
+    state.claim.mockResolvedValueOnce([occurrence()]).mockResolvedValue([]);
+    state.failed
+      .mockRejectedValueOnce(new Error("Reminder occurrence returned an invalid result"))
+      .mockResolvedValue(occurrence({ status: "pending" }));
+    const onToast = vi.fn().mockRejectedValue(new Error("toast unavailable"));
+    renderWorker({ system: false, toast: true, sound: false }, { onToast });
+    await flush();
+    const acknowledgementKey = state.failed.mock.calls[0][3] as string;
+
+    window.dispatchEvent(new Event("online"));
+    await flush();
+
+    expect(state.failed).toHaveBeenCalledTimes(2);
+    expect(state.failed.mock.calls[1][3]).toBe(acknowledgementKey);
+    expect(onToast).toHaveBeenCalledTimes(1);
+    expect(state.delivered).not.toHaveBeenCalled();
   });
 
   it("retains accepted delivery and retries only acknowledgement with one stable key", async () => {

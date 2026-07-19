@@ -1,4 +1,13 @@
-import type { ApplicationMutationOptions } from "../../application/operations.js";
+import {
+  applicationMutationOptionsFromIdempotencyKey,
+  type ApplicationMutationOptions,
+} from "../../application/operations.js";
+import {
+  parseReminderClaimOutcome,
+  parseReminderLeaseOutcome,
+  parseReminderOccurrenceOutcome,
+  parseReminderReleaseOutcome,
+} from "../../application/reminder-results.js";
 import type { ReminderDeliveryLeaseRow, ReminderOccurrenceRow } from "../../storage/interface.js";
 import { BASE, apiFetch, handleResponse, useDirectServices } from "./helpers.js";
 import { executeDirectOperationMutation } from "./direct-services.js";
@@ -13,19 +22,18 @@ export interface ReminderReleaseOutcome {
 }
 
 function mutation(idempotencyKey: string): ApplicationMutationOptions {
-  const normalized = idempotencyKey.trim();
-  if (!normalized) throw new TypeError("Reminder mutation idempotency key is required");
-  return { idempotencyKey: normalized };
+  return applicationMutationOptionsFromIdempotencyKey(idempotencyKey)!;
 }
 
 async function postReminder<T>(
   path: string,
   body: unknown,
   idempotencyKey: string,
+  parse: (value: unknown) => T,
   keepalive = false,
 ): Promise<T> {
   const retained = mutation(idempotencyKey);
-  return handleResponse<T>(
+  const value = await handleResponse<unknown>(
     await apiFetch(`${BASE}${path}`, {
       method: "POST",
       headers: {
@@ -36,6 +44,7 @@ async function postReminder<T>(
       keepalive,
     }),
   );
+  return parse(value);
 }
 
 export async function acquireReminderOwner(
@@ -43,15 +52,18 @@ export async function acquireReminderOwner(
   idempotencyKey: string,
 ): Promise<ReminderLeaseOutcome> {
   if (useDirectServices()) {
-    return executeDirectOperationMutation(
-      (operations, retained) => operations.reminders.acquireOwner({ ownerId }, retained),
-      mutation(idempotencyKey),
+    return parseReminderLeaseOutcome(
+      await executeDirectOperationMutation(
+        (operations, retained) => operations.reminders.acquireOwner({ ownerId }, retained),
+        mutation(idempotencyKey),
+      ),
     );
   }
-  return postReminder<ReminderLeaseOutcome>(
+  return postReminder(
     "/reminders/owner/acquire",
     { ownerId },
     idempotencyKey,
+    parseReminderLeaseOutcome,
   );
 }
 
@@ -60,12 +72,19 @@ export async function renewReminderOwner(
   idempotencyKey: string,
 ): Promise<ReminderLeaseOutcome> {
   if (useDirectServices()) {
-    return executeDirectOperationMutation(
-      (operations, retained) => operations.reminders.renewOwner({ ownerId }, retained),
-      mutation(idempotencyKey),
+    return parseReminderLeaseOutcome(
+      await executeDirectOperationMutation(
+        (operations, retained) => operations.reminders.renewOwner({ ownerId }, retained),
+        mutation(idempotencyKey),
+      ),
     );
   }
-  return postReminder<ReminderLeaseOutcome>("/reminders/owner/renew", { ownerId }, idempotencyKey);
+  return postReminder(
+    "/reminders/owner/renew",
+    { ownerId },
+    idempotencyKey,
+    parseReminderLeaseOutcome,
+  );
 }
 
 export async function releaseReminderOwner(
@@ -73,15 +92,18 @@ export async function releaseReminderOwner(
   idempotencyKey: string,
 ): Promise<ReminderReleaseOutcome> {
   if (useDirectServices()) {
-    return executeDirectOperationMutation(
-      (operations, retained) => operations.reminders.releaseOwner({ ownerId }, retained),
-      mutation(idempotencyKey),
+    return parseReminderReleaseOutcome(
+      await executeDirectOperationMutation(
+        (operations, retained) => operations.reminders.releaseOwner({ ownerId }, retained),
+        mutation(idempotencyKey),
+      ),
     );
   }
-  return postReminder<ReminderReleaseOutcome>(
+  return postReminder(
     "/reminders/owner/release",
     { ownerId },
     idempotencyKey,
+    parseReminderReleaseOutcome,
     true,
   );
 }
@@ -93,12 +115,14 @@ export async function claimDueReminders(
 ): Promise<ReminderOccurrenceRow[]> {
   const input = { ownerId, ...(limit === undefined ? {} : { limit }) };
   if (useDirectServices()) {
-    return executeDirectOperationMutation(
-      (operations, retained) => operations.reminders.claimDue(input, retained),
-      mutation(idempotencyKey),
+    return parseReminderClaimOutcome(
+      await executeDirectOperationMutation(
+        (operations, retained) => operations.reminders.claimDue(input, retained),
+        mutation(idempotencyKey),
+      ),
     );
   }
-  return postReminder<ReminderOccurrenceRow[]>("/reminders/claim", input, idempotencyKey);
+  return postReminder("/reminders/claim", input, idempotencyKey, parseReminderClaimOutcome);
 }
 
 export async function markReminderDelivered(
@@ -109,15 +133,18 @@ export async function markReminderDelivered(
 ): Promise<ReminderOccurrenceRow> {
   const input = { ownerId, channel };
   if (useDirectServices()) {
-    return executeDirectOperationMutation(
-      (operations, retained) => operations.reminders.delivered(occurrenceId, input, retained),
-      mutation(idempotencyKey),
+    return parseReminderOccurrenceOutcome(
+      await executeDirectOperationMutation(
+        (operations, retained) => operations.reminders.delivered(occurrenceId, input, retained),
+        mutation(idempotencyKey),
+      ),
     );
   }
-  return postReminder<ReminderOccurrenceRow>(
+  return postReminder(
     `/reminders/${encodeURIComponent(occurrenceId)}/delivered`,
     input,
     idempotencyKey,
+    parseReminderOccurrenceOutcome,
   );
 }
 
@@ -129,14 +156,17 @@ export async function markReminderFailed(
 ): Promise<ReminderOccurrenceRow> {
   const input = { ownerId, error };
   if (useDirectServices()) {
-    return executeDirectOperationMutation(
-      (operations, retained) => operations.reminders.failed(occurrenceId, input, retained),
-      mutation(idempotencyKey),
+    return parseReminderOccurrenceOutcome(
+      await executeDirectOperationMutation(
+        (operations, retained) => operations.reminders.failed(occurrenceId, input, retained),
+        mutation(idempotencyKey),
+      ),
     );
   }
-  return postReminder<ReminderOccurrenceRow>(
+  return postReminder(
     `/reminders/${encodeURIComponent(occurrenceId)}/failed`,
     input,
     idempotencyKey,
+    parseReminderOccurrenceOutcome,
   );
 }

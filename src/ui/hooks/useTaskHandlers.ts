@@ -44,6 +44,7 @@ interface RetainedCreateInput {
 interface RetainedActionRecord<T> {
   action: UndoableAction;
   outcome?: TaskMutationOutcome<T>;
+  performPromise?: Promise<TaskMutationOutcome<T>>;
 }
 
 interface RetainedSubtask {
@@ -52,7 +53,10 @@ interface RetainedSubtask {
 }
 
 interface RetainedCompletionAction extends RetainedActionRecord<Task> {
+  rootTaskId: string;
+  fingerprint: string;
   changedTaskIds: string[];
+  hasExactReceipt: boolean;
   undoOutcome?: TaskMutationOutcome<Task[]>;
 }
 
@@ -75,30 +79,47 @@ function settleRetainedMutation<T, TValue>(
   fingerprint: string,
   outcome: TaskMutationOutcome<T>,
 ): void {
-  if (isTaskMutationApplied(outcome) || outcome.committed === false) records.delete(fingerprint);
+  if (
+    isTaskMutationApplied(outcome) ||
+    (outcome.committed === false && outcome.retryable !== true)
+  ) {
+    records.delete(fingerprint);
+  }
 }
 
 function withoutMutationValue<T>(outcome: TaskMutationOutcome<T>): TaskMutationOutcome<void> {
   return outcome.state === "failed" ? outcome : { ...outcome, value: undefined };
 }
 
-async function performRetainedAction<T>(
+function performRetainedAction<T>(
   operation: TaskMutationOperation,
   undoManager: { perform(action: UndoableAction): Promise<void> },
   record: RetainedActionRecord<T>,
 ): Promise<TaskMutationOutcome<T>> {
-  record.outcome = undefined;
-  try {
-    await undoManager.perform(record.action);
-  } catch (error) {
-    if (record.outcome) return record.outcome;
-    recordError(operation, error);
-    return taskMutationErrorOutcome(operation, error);
-  }
-  return (
-    record.outcome ??
-    taskMutationErrorOutcome(operation, new Error("The task mutation returned no outcome"))
-  );
+  if (record.performPromise) return record.performPromise;
+
+  const pending = (async (): Promise<TaskMutationOutcome<T>> => {
+    record.outcome = undefined;
+    try {
+      await undoManager.perform(record.action);
+    } catch (error) {
+      if (record.outcome) return record.outcome;
+      recordError(operation, error);
+      return taskMutationErrorOutcome(operation, error);
+    }
+    return (
+      record.outcome ??
+      taskMutationErrorOutcome(operation, new Error("The task mutation returned no outcome"))
+    );
+  })();
+  record.performPromise = pending;
+  const clearPending = () => {
+    if (record.performPromise !== pending) return;
+    record.performPromise = undefined;
+    record.outcome = undefined;
+  };
+  void pending.then(clearPending, clearPending);
+  return pending;
 }
 
 function selectCompletionUndoOutcome(
@@ -166,6 +187,13 @@ export function useTaskHandlers(
       }
     }
     record.changedTaskIds = [];
+    record.hasExactReceipt = false;
+  };
+
+  const retainCompletionRoot = (record: RetainedCompletionAction): void => {
+    forgetCompletionAction(record);
+    record.changedTaskIds = [record.rootTaskId];
+    completionActionsByTaskIdRef.current.set(record.rootTaskId, record);
   };
 
   const retainCompletionAction = (
@@ -173,7 +201,10 @@ export function useTaskHandlers(
     delta: TaskCompletionDelta,
   ): void => {
     forgetCompletionAction(record);
-    record.changedTaskIds = delta.changedTasks.map((entry) => entry.id);
+    record.hasExactReceipt = true;
+    record.changedTaskIds = [
+      ...new Set([record.rootTaskId, ...delta.changedTasks.map((entry) => entry.id)]),
+    ];
     for (const taskId of record.changedTaskIds) {
       completionActionsByTaskIdRef.current.set(taskId, record);
     }
@@ -341,11 +372,38 @@ export function useTaskHandlers(
     if (task.status === "completed") {
       const retainedCompletion = completionActionsByTaskIdRef.current.get(id);
       if (retainedCompletion) {
+        if (!retainedCompletion.hasExactReceipt) {
+          const replayOutcome = await performRetainedAction(
+            "tasks.complete",
+            undoManager,
+            retainedCompletion,
+          );
+          settleRetainedMutation(
+            retainedActionsRef.current,
+            retainedCompletion.fingerprint,
+            replayOutcome,
+          );
+          if (!isTaskMutationApplied(replayOutcome)) {
+            if (replayOutcome.committed === false && replayOutcome.retryable !== true) {
+              forgetCompletionAction(retainedCompletion);
+            }
+            return replayOutcome;
+          }
+          if (!retainedCompletion.hasExactReceipt) {
+            forgetCompletionAction(retainedCompletion);
+            return taskMutationErrorOutcome<Task>(
+              "tasks.undoCompletion",
+              new Error("Completion replay returned no exact transaction receipt"),
+            );
+          }
+        }
+
         retainedCompletion.undoOutcome = undefined;
         try {
           const undone = await undoManager.undoAction(retainedCompletion.action);
           if (undone) {
             const outcome = retainedCompletion.undoOutcome;
+            retainedCompletion.undoOutcome = undefined;
             if (!outcome) {
               return taskMutationErrorOutcome<Task>(
                 "tasks.undoCompletion",
@@ -358,9 +416,9 @@ export function useTaskHandlers(
           // used outside the exact history entry that owns redo semantics.
           forgetCompletionAction(retainedCompletion);
         } catch (error) {
-          if (retainedCompletion.undoOutcome) {
-            return selectCompletionUndoOutcome(retainedCompletion.undoOutcome, id);
-          }
+          const outcome = retainedCompletion.undoOutcome;
+          retainedCompletion.undoOutcome = undefined;
+          if (outcome) return selectCompletionUndoOutcome(outcome, id);
           recordError("tasks.undoCompletion", error);
           return taskMutationErrorOutcome<Task>("tasks.undoCompletion", error);
         }
@@ -395,7 +453,12 @@ export function useTaskHandlers(
         );
         record = next;
       } else {
-        const next = { changedTaskIds: [] } as unknown as RetainedCompletionAction;
+        const next = {
+          rootTaskId: id,
+          fingerprint,
+          changedTaskIds: [],
+          hasExactReceipt: false,
+        } as unknown as RetainedCompletionAction;
         const scopedActionApi = {
           ...actionApi,
           completeTask: async (taskId: string, mutation?: ApplicationMutationOptions) => {
@@ -417,6 +480,13 @@ export function useTaskHandlers(
           },
         };
         next.action = createCompleteAction(scopedActionApi, task);
+        const discardAction = next.action.discard;
+        next.action.discard = () => {
+          forgetCompletionAction(next);
+          next.undoOutcome = undefined;
+          discardAction?.();
+        };
+        retainCompletionRoot(next);
         record = next;
       }
       retainedActionsRef.current.set(fingerprint, record);
@@ -424,6 +494,14 @@ export function useTaskHandlers(
 
     const outcome = await performRetainedAction(operation, undoManager, record);
     settleRetainedMutation(retainedActionsRef.current, fingerprint, outcome);
+    if (
+      task.status !== "completed" &&
+      !isTaskMutationApplied(outcome) &&
+      outcome.committed === false &&
+      outcome.retryable !== true
+    ) {
+      forgetCompletionAction(record as RetainedCompletionAction);
+    }
     if (task.status !== "completed" && isTaskMutationApplied(outcome)) playSound("complete");
     return outcome;
   };

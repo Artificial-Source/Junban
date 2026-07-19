@@ -35,6 +35,49 @@ describe("UndoManager", () => {
     expect(mgr.canRedo()).toBe(false);
   });
 
+  it("single-flights concurrent performs of the same action instance", async () => {
+    const mgr = new UndoManager();
+    const executeGate = createDeferred<void>();
+    const action: UndoableAction = {
+      description: "single flight",
+      execute: vi.fn(() => executeGate.promise),
+      undo: vi.fn().mockResolvedValue(undefined),
+    };
+
+    const first = mgr.perform(action);
+    const second = mgr.perform(action);
+
+    expect(second).toBe(first);
+    await vi.waitFor(() => expect(action.execute).toHaveBeenCalledTimes(1));
+    executeGate.resolve();
+    await Promise.all([first, second]);
+
+    expect(action.execute).toHaveBeenCalledTimes(1);
+    expect(await mgr.undo()).toBe(action);
+    expect(await mgr.undo()).toBeNull();
+  });
+
+  it("allows a failed single-flight action to be retried after it settles", async () => {
+    const mgr = new UndoManager();
+    const action: UndoableAction = {
+      description: "retry",
+      execute: vi
+        .fn<UndoableAction["execute"]>()
+        .mockRejectedValueOnce(new Error("outcome unknown"))
+        .mockResolvedValueOnce(undefined),
+      undo: vi.fn().mockResolvedValue(undefined),
+    };
+
+    const first = mgr.perform(action);
+    const joined = mgr.perform(action);
+    await expect(first).rejects.toThrow("outcome unknown");
+    await expect(joined).rejects.toThrow("outcome unknown");
+    await mgr.perform(action);
+
+    expect(action.execute).toHaveBeenCalledTimes(2);
+    expect(mgr.canUndo()).toBe(true);
+  });
+
   it("undoes and redoes an action", async () => {
     const mgr = new UndoManager();
     const log: string[] = [];
@@ -159,6 +202,58 @@ describe("UndoManager", () => {
       count++;
     }
     expect(count).toBe(50);
+  });
+
+  it("discards action-owned state on history eviction but not undo/redo movement", async () => {
+    const mgr = new UndoManager();
+    const retained: UndoableAction = {
+      ...createAction("retained", []),
+      discard: vi.fn(),
+    };
+
+    await mgr.perform(retained);
+    const undone = await mgr.undoWithToken();
+    expect(retained.discard).not.toHaveBeenCalled();
+    await mgr.redoWithToken(undone!.token);
+    expect(retained.discard).not.toHaveBeenCalled();
+
+    for (let index = 0; index < 50; index += 1) {
+      await mgr.perform(createAction(`new-${index}`, []));
+    }
+
+    expect(retained.discard).toHaveBeenCalledTimes(1);
+  });
+
+  it("discards invalidated redo actions when a new action is performed", async () => {
+    const mgr = new UndoManager();
+    const discarded: UndoableAction = {
+      ...createAction("discarded redo", []),
+      discard: vi.fn(),
+    };
+
+    await mgr.perform(discarded);
+    await mgr.undo();
+    await mgr.perform(createAction("new action", []));
+
+    expect(discarded.discard).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not discard an action while another history entry still retains it", async () => {
+    const mgr = new UndoManager();
+    const shared: UndoableAction = {
+      ...createAction("shared", []),
+      discard: vi.fn(),
+    };
+
+    await mgr.perform(shared);
+    await mgr.perform(shared);
+    for (let index = 0; index < 49; index += 1) {
+      await mgr.perform(createAction(`other-${index}`, []));
+    }
+    expect(shared.discard).not.toHaveBeenCalled();
+
+    await mgr.perform(createAction("evict-final-shared-entry", []));
+    expect(shared.discard).toHaveBeenCalledTimes(1);
   });
 
   it("notifies subscribers", async () => {

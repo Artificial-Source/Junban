@@ -126,6 +126,76 @@ test.describe("Daily Planning Modal", () => {
     await expect(dialog).not.toBeVisible();
   });
 
+  test("sidebar route clicks resolve to the backdrop and cannot dismiss a pending plan", async ({
+    page,
+  }) => {
+    const overdue = await createTaskViaApi(page, "Sidebar planning guard", {
+      dueDate: localDateKeyOffset(-1),
+    });
+    await page.reload();
+    await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
+    await navigateTo(page, "Today");
+
+    const opener = page.getByRole("button", { name: "Plan My Day" });
+    const inbox = page
+      .getByRole("navigation", { name: "Views" })
+      .getByRole("button", { name: /^Inbox(?:\s|$)/ })
+      .first();
+    const inboxBox = await inbox.boundingBox();
+    expect(inboxBox).not.toBeNull();
+    const sidebarPoint = {
+      x: inboxBox!.x + inboxBox!.width / 2,
+      y: inboxBox!.y + inboxBox!.height / 2,
+    };
+
+    await opener.click();
+    const dialog = page.getByRole("dialog", { name: "Review Overdue" });
+    await expect(dialog).toBeVisible();
+    await expect
+      .poll(() =>
+        page.evaluate(
+          ({ x, y }) => document.elementFromPoint(x, y)?.closest("[data-testid]")?.dataset.testid,
+          sidebarPoint,
+        ),
+      )
+      .toBe("daily-planning-backdrop");
+
+    await page.mouse.click(sidebarPoint.x, sidebarPoint.y);
+    await expect(dialog).not.toBeVisible();
+    await expect(opener).toBeFocused();
+    await expect(page).toHaveURL(/#\/today/);
+
+    let releaseRequest!: () => void;
+    const requestGate = new Promise<void>((resolve) => {
+      releaseRequest = resolve;
+    });
+    await page.route(`**/api/tasks/${overdue.id}`, async (route) => {
+      if (route.request().method() !== "PATCH") {
+        await route.continue();
+        return;
+      }
+      await requestGate;
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "Delayed planning failure", retryable: true }),
+      });
+    });
+
+    await opener.click();
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Reschedule to today" }).click();
+    await expect(dialog).toHaveAttribute("aria-busy", "true");
+    await page.mouse.click(sidebarPoint.x, sidebarPoint.y);
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("alert")).toContainText("Save in progress");
+    await expect(page).toHaveURL(/#\/today/);
+
+    releaseRequest();
+    await expect(dialog.getByRole("alert")).toContainText("Delayed planning failure");
+    await page.unroute(`**/api/tasks/${overdue.id}`);
+  });
+
   test("modal passes axe accessibility scan", async ({ page }, testInfo) => {
     await createTaskViaApi(page, "Overdue planning task", {
       dueDate: localDateKeyOffset(-1),

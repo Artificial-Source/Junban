@@ -131,6 +131,74 @@ test.describe("Daily Review Modal", () => {
     await expect(dialog).not.toBeVisible();
   });
 
+  test("sidebar settings clicks resolve to the backdrop and cannot dismiss a pending review", async ({
+    page,
+  }) => {
+    const task = await createTaskViaApi(page, "Sidebar review guard", { dueDate: localDateKey() });
+    await page.reload();
+    await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
+    await navigateTo(page, "Today");
+
+    const opener = page.getByRole("button", { name: "End of Day" });
+    const settings = page
+      .getByRole("complementary", { name: "Main navigation" })
+      .getByRole("button", { name: "Settings", exact: true });
+    const settingsBox = await settings.boundingBox();
+    expect(settingsBox).not.toBeNull();
+    const sidebarPoint = {
+      x: settingsBox!.x + settingsBox!.width / 2,
+      y: settingsBox!.y + settingsBox!.height / 2,
+    };
+
+    await opener.click();
+    const dialog = page.getByTestId("daily-review-backdrop").getByRole("dialog");
+    await expect(dialog).toHaveAccessibleName("Today's Wins");
+    await expect
+      .poll(() =>
+        page.evaluate(
+          ({ x, y }) => document.elementFromPoint(x, y)?.closest("[data-testid]")?.dataset.testid,
+          sidebarPoint,
+        ),
+      )
+      .toBe("daily-review-backdrop");
+
+    await page.mouse.click(sidebarPoint.x, sidebarPoint.y);
+    await expect(dialog).not.toBeVisible();
+    await expect(opener).toBeFocused();
+    await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
+
+    let releaseRequest!: () => void;
+    const requestGate = new Promise<void>((resolve) => {
+      releaseRequest = resolve;
+    });
+    await page.route(`**/api/tasks/${task.id}`, async (route) => {
+      if (route.request().method() !== "PATCH") {
+        await route.continue();
+        return;
+      }
+      await requestGate;
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "Delayed review failure", retryable: true }),
+      });
+    });
+
+    await opener.click();
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Next" }).click();
+    await dialog.getByRole("button", { name: "Move to Tomorrow" }).click();
+    await expect(dialog).toHaveAttribute("aria-busy", "true");
+    await page.mouse.click(sidebarPoint.x, sidebarPoint.y);
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("alert")).toContainText("Save in progress");
+    await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
+
+    releaseRequest();
+    await expect(dialog.getByRole("alert")).toContainText("Delayed review failure");
+    await page.unroute(`**/api/tasks/${task.id}`);
+  });
+
   test("modal passes axe accessibility scan", async ({ page }, testInfo) => {
     await navigateTo(page, "Today");
     await page.getByRole("button", { name: "End of Day" }).click();

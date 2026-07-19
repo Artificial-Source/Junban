@@ -57,6 +57,16 @@ describe("DailyReviewModal accessibility", () => {
     expect(dialog).toHaveAttribute("aria-labelledby", "daily-review-title");
   });
 
+  it("renders its backdrop in the root document body", () => {
+    render(
+      <div className="animate-fade-in">
+        <DailyReviewModal open onComplete={vi.fn()} tasks={[makeTask()]} onUpdateTask={vi.fn()} />
+      </div>,
+    );
+
+    expect(screen.getByTestId("daily-review-backdrop").parentElement).toBe(document.body);
+  });
+
   it("focuses the primary action and traps Tab inside the dialog", async () => {
     const user = userEvent.setup();
     render(

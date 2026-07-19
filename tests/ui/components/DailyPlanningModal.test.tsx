@@ -98,6 +98,22 @@ describe("DailyPlanningModal accessibility", () => {
     expect(dialog).toHaveAttribute("aria-labelledby", "daily-planning-title");
   });
 
+  it("renders its backdrop in the root document body", () => {
+    render(
+      <div className="animate-fade-in">
+        <DailyPlanningModal
+          open
+          onComplete={vi.fn()}
+          tasks={[todayTask()]}
+          projects={[]}
+          onUpdateTask={vi.fn()}
+        />
+      </div>,
+    );
+
+    expect(screen.getByTestId("daily-planning-backdrop").parentElement).toBe(document.body);
+  });
+
   it("focuses the primary action and traps Tab inside the dialog", async () => {
     const user = userEvent.setup();
     render(

@@ -1,4 +1,5 @@
 import { useState, useMemo, useCallback, useRef, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { AlertTriangle, ListChecks, Clock, Rocket } from "lucide-react";
 import { toDateKey } from "../../utils/format-date.js";
 import { useGeneralSettings } from "../context/SettingsContext.js";
@@ -401,10 +402,11 @@ export function DailyPlanningModal({
     }
   };
 
-  return (
+  // Escape ViewRenderer's animated stacking context while leaving z-50 nested modals topmost.
+  return createPortal(
     <div
       ref={overlayRef}
-      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto overscroll-contain bg-black/40 p-2 backdrop-blur-sm sm:p-4"
+      className="fixed inset-0 z-40 flex items-center justify-center overflow-y-auto overscroll-contain bg-black/40 p-2 backdrop-blur-sm sm:p-4"
       onClick={(event) => {
         if (event.target === overlayRef.current) requestDismiss();
       }}
@@ -492,6 +494,7 @@ export function DailyPlanningModal({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

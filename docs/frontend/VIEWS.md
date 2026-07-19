@@ -244,14 +244,17 @@ Calendar-specific files live in `src/ui/views/calendar/`.
 
 Current structure includes:
 
-- day view
-- week view
+- day view (`CalendarDayView.tsx`)
+- week view (`CalendarWeekView.tsx`)
 - month view
+- `CalendarTaskCard.tsx` -- shared noninteractive task card rendered by the day and week views
 - calendar navigation hook(s)
 
 The parent `Calendar.tsx` coordinates mode switching and top-level navigation; the subviews handle the actual calendar layouts.
 
 Month navigation clamps to the last valid day in the target month when moving from a longer month, so advancing from May 31 lands on June 30 instead of skipping July.
+
+Day and week views render `CalendarTaskCard` for each task. The card itself is noninteractive: it owns only visual state (priority border, completion opacity, project/tag metadata). Two sibling named controls carry every action -- an `Open task: {title}` button that opens task details and a `Complete task: {title}`/`Mark task incomplete: {title}` button that toggles completion. Completion is awaited through `useTaskCompletion`: the control is disabled and `aria-busy` while pending, repeat activation is suppressed, and a rejected outcome leaves a visible local alert with focused retry rather than becoming an unhandled promise. A committed-persistence-pending completion is already applied and is never domain-retried. The completion-error feedback element uses a `useId`-derived stable id so `aria-describedby` association remains valid across day/week rendering and React strict mode. The day variant shows time, project, priority tag, and tag metadata; the week variant shows a compact title and project dot. Raw priority and project colors appear only on `aria-hidden` decorative swatches; readable labels and completion boundaries use semantic theme tokens.
 
 ## Settings Surfaces
 

@@ -364,6 +364,10 @@ You can also scaffold the same structure with `pnpm plugin:create my-plugin`.
 
 See the canonical [Troubleshooting guide](TROUBLESHOOTING.md) for SQLite migration backup/restore, corruption/open diagnostics, packaged Tauri recovery, and Markdown recovery. Do not delete a database to address a startup error: preserve the file and diagnostics first.
 
+### Onboarding cannot finish
+
+If the first-run onboarding finish step fails because the server connection is not configured, the wizard offers **Open Server Connection settings**. This suspends onboarding without marking it complete and opens Settings > Data, where you can enter the server URL and token (see [Remote Server Mode](#6-remote-server-mode-for-trusted-devices)). Closing Settings restores the wizard so you can retry setup. The token is entered only in Settings > Data and is never embedded in client assets.
+
 ### Port already in use
 
 Edit `PORT` in `.env` or kill the process using port 5173:

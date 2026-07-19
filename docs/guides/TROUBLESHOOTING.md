@@ -12,6 +12,10 @@ A saved-filter warning saying the change was applied but saving is pending means
 
 Open **Settings > About > Error Logs** after reproducing the problem and copy the support output before clearing browser/app data or restarting services. UI recovery diagnostics identify the resource/stage and sanitized failure category; URL credentials, query values, and fragments are removed. They intentionally do not prove that a project/plugin/comment was deleted. For an updater message saying the update is installed and awaiting restart, use **Restart now**: do not rerun the installer or start another update check.
 
+## Onboarding server connection recovery
+
+If the first-run onboarding finish step fails because the server connection is not configured (for example, a browser/source run that has not yet entered the server URL and token), the wizard offers **Open Server Connection settings**. Activating it suspends onboarding without persisting the completion marker, so setup is not falsely marked done. The app performs an ordered handoff: it waits for the onboarding dialog's focus-isolation cleanup before opening Settings on the Data tab, so the two modal focus scopes never overlap. Enter the server URL and token under Settings > Data > Server Connection, save, and close Settings. The still-uncompleted wizard is then restored on the following frame so you can retry the finish step. The token is entered only in Settings > Data and is never embedded in client assets or exposed in diagnostics. If the connection still fails after saving, use the wizard's **Retry setup** alert.
+
 ## SQLite migration or startup failure
 
 Node SQLite startup validates `PRAGMA integrity_check` before migrations. Open, corruption, backup, migration, and post-migration health failures are recorded in `diagnostics.json` beside the configured database by default (or at `JUNBAN_DIAGNOSTICS_PATH`). The thrown error states that existing data was left in place and, when available, includes the exact retained backup and rollback command.

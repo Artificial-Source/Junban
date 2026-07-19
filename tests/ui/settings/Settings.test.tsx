@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -39,7 +39,31 @@ vi.mock("../../../src/ui/views/settings/KeyboardTab.js", () => ({
   KeyboardTab: () => <button type="button">Keyboard control</button>,
 }));
 vi.mock("../../../src/ui/views/settings/DataTab.js", () => ({
-  DataTab: () => <button type="button">Data control</button>,
+  DataTab: ({
+    initialFocus,
+    onInitialFocusApplied,
+  }: {
+    initialFocus?: "server-connection";
+    onInitialFocusApplied?: () => void;
+  }) => {
+    const remoteServerRef = useRef<HTMLInputElement>(null);
+
+    useEffect(() => {
+      if (initialFocus !== "server-connection" || !remoteServerRef.current) return;
+      const remoteServer = remoteServerRef.current;
+      queueMicrotask(() => {
+        remoteServer.focus();
+        onInitialFocusApplied?.();
+      });
+    }, [initialFocus, onInitialFocusApplied]);
+
+    return (
+      <>
+        <input ref={remoteServerRef} type="radio" aria-label="Remote server" />
+        <input aria-label="Access token" />
+      </>
+    );
+  },
 }));
 vi.mock("../../../src/ui/views/settings/AboutTab.js", () => ({
   AboutTab: () => <button type="button">About control</button>,
@@ -63,6 +87,37 @@ function SettingsHarness() {
         Open settings
       </button>
       {open && <Settings onClose={() => setOpen(false)} returnFocusTarget={returnFocusTarget} />}
+    </>
+  );
+}
+
+function SettingsFocusHarness() {
+  const [open, setOpen] = useState(false);
+  const [recovery, setRecovery] = useState(false);
+  const [returnFocusTarget, setReturnFocusTarget] = useState<HTMLElement | null>(null);
+
+  const openSettings = (event: MouseEvent<HTMLButtonElement>, withRecoveryFocus: boolean) => {
+    setReturnFocusTarget(event.currentTarget);
+    setRecovery(withRecoveryFocus);
+    setOpen(true);
+  };
+
+  return (
+    <>
+      <button type="button" onClick={(event) => openSettings(event, true)}>
+        Open recovery settings
+      </button>
+      <button type="button" onClick={(event) => openSettings(event, false)}>
+        Open normal settings
+      </button>
+      {open && (
+        <Settings
+          activeTab="data"
+          initialFocus={recovery ? "server-connection" : undefined}
+          onClose={() => setOpen(false)}
+          returnFocusTarget={returnFocusTarget}
+        />
+      )}
     </>
   );
 }
@@ -110,6 +165,32 @@ describe("Settings modal contract", () => {
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(trigger).toHaveFocus();
+  });
+
+  it("hands one-shot recovery focus to lazily rendered Data settings inside the modal", async () => {
+    render(<Settings activeTab="data" initialFocus="server-connection" onClose={vi.fn()} />);
+
+    const dialog = await screen.findByRole("dialog", { name: "Settings" });
+    const remoteServer = await screen.findByRole("radio", { name: "Remote server" });
+    await waitFor(() => expect(remoteServer).toHaveFocus());
+    expect(dialog).toContainElement(document.activeElement);
+
+    fireEvent.click(screen.getByRole("button", { name: "Essentials" }));
+    fireEvent.click(screen.getByRole("button", { name: "Data" }));
+    await waitFor(() => expect(remoteServer).not.toHaveFocus());
+  });
+
+  it("resets recovery focus after close so a later normal Data Settings session keeps Close focus", async () => {
+    const user = userEvent.setup();
+    render(<SettingsFocusHarness />);
+
+    await user.click(screen.getByRole("button", { name: "Open recovery settings" }));
+    await waitFor(() => expect(screen.getByRole("radio", { name: "Remote server" })).toHaveFocus());
+    await user.click(screen.getByRole("button", { name: "Close settings" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: "Open normal settings" }));
+    expect(await screen.findByRole("button", { name: "Close settings" })).toHaveFocus();
   });
 
   it("uses the same modal owner and initial-focus contract on mobile", async () => {

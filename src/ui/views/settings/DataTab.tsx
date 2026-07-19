@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { useTaskContext } from "../../context/TaskContext.js";
 import { api } from "../../api/index.js";
@@ -15,6 +15,7 @@ import { exportJSON, exportCSV, exportMarkdown, type ExportData } from "../../..
 import { parseImport, type ImportPreview } from "../../../core/import.js";
 import { SegmentedControl } from "./components.js";
 import type { Project, Task } from "../../../core/types.js";
+import type { SettingsInitialFocus } from "./types.js";
 import { generateOperationIdentity } from "../../../utils/ids.js";
 
 type ServerMode = "local" | "remote";
@@ -39,11 +40,19 @@ function isPlainHttpRemoteUrl(value: string): boolean {
   }
 }
 
-export function DataTab() {
+interface DataTabProps {
+  initialFocus?: SettingsInitialFocus;
+  onInitialFocusApplied?: () => void;
+}
+
+export function DataTab({ initialFocus, onInitialFocusApplied }: DataTabProps) {
   return (
     <>
       <StorageSection />
-      <RemoteServerSection />
+      <RemoteServerSection
+        initialFocus={initialFocus}
+        onInitialFocusApplied={onInitialFocusApplied}
+      />
       <DataSection />
     </>
   );
@@ -93,9 +102,23 @@ function StorageSection() {
   );
 }
 
-function RemoteServerSection() {
-  if (supportsRemoteApiConfiguration()) return <ConfigurableRemoteServerSection />;
-  if (supportsLocalDevApiCredentials()) return <LocalDevBackendSection />;
+function RemoteServerSection({ initialFocus, onInitialFocusApplied }: DataTabProps) {
+  if (supportsRemoteApiConfiguration()) {
+    return (
+      <ConfigurableRemoteServerSection
+        initialFocus={initialFocus}
+        onInitialFocusApplied={onInitialFocusApplied}
+      />
+    );
+  }
+  if (supportsLocalDevApiCredentials()) {
+    return (
+      <LocalDevBackendSection
+        initialFocus={initialFocus}
+        onInitialFocusApplied={onInitialFocusApplied}
+      />
+    );
+  }
 
   return (
     <section className="mb-8">
@@ -110,9 +133,31 @@ function RemoteServerSection() {
   );
 }
 
-function LocalDevBackendSection() {
+function LocalDevBackendSection({ initialFocus, onInitialFocusApplied }: DataTabProps) {
   const [accessToken, setAccessToken] = useState(getRemoteApiConfig().token);
   const [saveStatus, setSaveStatus] = useState<StatusMessage>(null);
+  const accessTokenRef = useRef<HTMLInputElement>(null);
+  const initialFocusAppliedRef = useRef(false);
+
+  useEffect(() => {
+    if (
+      initialFocus !== "server-connection" ||
+      initialFocusAppliedRef.current ||
+      !accessTokenRef.current
+    ) {
+      return;
+    }
+
+    const accessTokenInput = accessTokenRef.current;
+    // Settings' trap establishes its default focus in the same effect flush.
+    // Defer until that completes so recovery focus wins after lazy content renders.
+    queueMicrotask(() => {
+      if (initialFocusAppliedRef.current || !accessTokenInput.isConnected) return;
+      initialFocusAppliedRef.current = true;
+      accessTokenInput.focus({ preventScroll: true });
+      onInitialFocusApplied?.();
+    });
+  }, [initialFocus, onInitialFocusApplied]);
 
   const handleSave = () => {
     setRemoteApiConfig({ url: "", token: accessToken });
@@ -133,6 +178,7 @@ function LocalDevBackendSection() {
             Local development API token
           </span>
           <input
+            ref={accessTokenRef}
             type="password"
             value={accessToken}
             onChange={(event) => {
@@ -166,7 +212,7 @@ function LocalDevBackendSection() {
   );
 }
 
-function ConfigurableRemoteServerSection() {
+function ConfigurableRemoteServerSection({ initialFocus, onInitialFocusApplied }: DataTabProps) {
   const initialConfig = getEffectiveRemoteApiConfig();
   const environmentManaged = initialConfig.urlSource === "environment";
   const [mode, setMode] = useState<ServerMode>(
@@ -177,7 +223,34 @@ function ConfigurableRemoteServerSection() {
   const [testing, setTesting] = useState(false);
   const [connectionStatus, setConnectionStatus] = useState<StatusMessage>(null);
   const [saveStatus, setSaveStatus] = useState<StatusMessage>(null);
+  const remoteServerRef = useRef<HTMLInputElement>(null);
+  const accessTokenRef = useRef<HTMLInputElement>(null);
+  const initialFocusAppliedRef = useRef(false);
   const showPlainHttpWarning = mode === "remote" && isPlainHttpRemoteUrl(serverUrl);
+
+  const handleServerModeOptionRef = useCallback(
+    (value: ServerMode, element: HTMLInputElement | null) => {
+      if (value === "remote") remoteServerRef.current = element;
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (initialFocus !== "server-connection" || initialFocusAppliedRef.current) return;
+
+    const initialFocusTarget =
+      !environmentManaged && mode === "local" ? remoteServerRef.current : accessTokenRef.current;
+    if (!initialFocusTarget) return;
+
+    // Settings' trap establishes its default focus in the same effect flush.
+    // Defer until that completes so recovery focus wins after lazy content renders.
+    queueMicrotask(() => {
+      if (initialFocusAppliedRef.current || !initialFocusTarget.isConnected) return;
+      initialFocusAppliedRef.current = true;
+      initialFocusTarget.focus({ preventScroll: true });
+      onInitialFocusApplied?.();
+    });
+  }, [environmentManaged, initialFocus, mode, onInitialFocusApplied]);
 
   const handleModeChange = (nextMode: ServerMode) => {
     setMode(nextMode);
@@ -257,6 +330,7 @@ function ConfigurableRemoteServerSection() {
             ]}
             value={mode}
             onChange={handleModeChange}
+            optionRef={handleServerModeOptionRef}
           />
         )}
 
@@ -320,6 +394,7 @@ function ConfigurableRemoteServerSection() {
                 Access token
               </span>
               <input
+                ref={accessTokenRef}
                 type="password"
                 aria-label="Access token"
                 value={accessToken}

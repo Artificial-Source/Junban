@@ -17,7 +17,7 @@ import {
 import { useIsMobile } from "../hooks/useIsMobile.js";
 import { useFocusTrap } from "../hooks/useFocusTrap.js";
 import { ErrorBoundary } from "../components/ErrorBoundary.js";
-import type { SettingsTab } from "./settings/types.js";
+import type { SettingsInitialFocus, SettingsTab } from "./settings/types.js";
 import { endNamedPerfSpan, markPerf } from "../../utils/perf.js";
 
 const GeneralTab = lazy(() =>
@@ -51,10 +51,11 @@ const AboutTab = lazy(() =>
   import("./settings/AboutTab.js").then((module) => ({ default: module.AboutTab })),
 );
 
-export type { SettingsTab };
+export type { SettingsInitialFocus, SettingsTab };
 
 interface SettingsProps {
   activeTab?: SettingsTab;
+  initialFocus?: SettingsInitialFocus;
   onClose: () => void;
   returnFocusTarget?: HTMLElement | null;
 }
@@ -150,7 +151,11 @@ const MOBILE_SECTIONS: { label: string; tabs: SettingsTab[] }[] = [
   { label: "Info", tabs: ["about"] },
 ];
 
-function renderTabContent(tab: SettingsTab) {
+function renderTabContent(
+  tab: SettingsTab,
+  initialFocus: SettingsInitialFocus | undefined,
+  onInitialFocusApplied: () => void,
+) {
   const fallback = (
     <div className="flex min-h-[240px] items-center justify-center text-sm text-on-surface-muted">
       Loading settings...
@@ -185,13 +190,20 @@ function renderTabContent(tab: SettingsTab) {
     case "keyboard":
       return wrap(<KeyboardTab />);
     case "data":
-      return wrap(<DataTab />);
+      return wrap(
+        <DataTab initialFocus={initialFocus} onInitialFocusApplied={onInitialFocusApplied} />,
+      );
     case "about":
       return wrap(<AboutTab />);
   }
 }
 
-export function Settings({ activeTab: initialTab, onClose, returnFocusTarget }: SettingsProps) {
+export function Settings({
+  activeTab: initialTab,
+  initialFocus,
+  onClose,
+  returnFocusTarget,
+}: SettingsProps) {
   const isMobile = useIsMobile();
   const backdropRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -200,6 +212,10 @@ export function Settings({ activeTab: initialTab, onClose, returnFocusTarget }: 
   // Settings manages its own tab state. The initialTab prop is used only on mount
   // (or when changed from outside, e.g. command palette "Open AI settings").
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab ?? "general");
+  const [pendingInitialFocus, setPendingInitialFocus] = useState<SettingsInitialFocus | undefined>(
+    initialFocus,
+  );
+  const handleInitialFocusApplied = useCallback(() => setPendingInitialFocus(undefined), []);
   // null = show the mobile index page; a tab id = show that tab's content
   const [mobileSelectedTab, setMobileSelectedTab] = useState<SettingsTab | null>(
     isMobile && initialTab && initialTab !== "general" ? initialTab : null,
@@ -379,7 +395,11 @@ export function Settings({ activeTab: initialTab, onClose, returnFocusTarget }: 
                 </h2>
               </div>
               <div data-testid="settings-content" className="min-h-0 flex-1 overflow-y-auto p-4">
-                {renderTabContent(mobileSelectedTab)}
+                {renderTabContent(
+                  mobileSelectedTab,
+                  pendingInitialFocus,
+                  handleInitialFocusApplied,
+                )}
               </div>
             </>
           ) : (
@@ -494,7 +514,7 @@ export function Settings({ activeTab: initialTab, onClose, returnFocusTarget }: 
                 </button>
               </div>
               <div data-testid="settings-content" className="min-h-0 flex-1 overflow-y-auto p-6">
-                {renderTabContent(activeTab)}
+                {renderTabContent(activeTab, pendingInitialFocus, handleInitialFocusApplied)}
               </div>
             </div>
           </>

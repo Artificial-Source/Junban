@@ -15,12 +15,14 @@ export function SegmentedControl<T extends string>({
   value,
   onChange,
   disabled = false,
+  optionRef,
 }: {
   label: string;
   options: { value: T; label: string }[];
   value: T;
   onChange: (value: T) => void;
   disabled?: boolean;
+  optionRef?: (value: T, element: HTMLInputElement | null) => void;
 }) {
   const generatedName = useId();
   const row = useContext(SettingRowContext);
@@ -42,6 +44,7 @@ export function SegmentedControl<T extends string>({
               type="radio"
               name={generatedName}
               value={opt.value}
+              ref={(element) => optionRef?.(opt.value, element)}
               checked={value === opt.value}
               onChange={() => onChange(opt.value)}
               className="peer sr-only"

@@ -15,7 +15,7 @@ import {
   focusAfterRecoveryNoticeRemoval,
   RecoveryNoticePortal,
 } from "./context/RecoveryNoticeContext.js";
-import type { SettingsTab } from "./views/Settings.js";
+import type { SettingsInitialFocus, SettingsTab } from "./views/Settings.js";
 import { shortcutManager } from "./shortcutManagerInstance.js";
 import { AppProviders } from "./app/AppProviders.js";
 import { useTaskContextMenu } from "./app/TaskContextMenu.js";
@@ -335,6 +335,9 @@ function AppContent() {
   const [settingsReturnFocusTarget, setSettingsReturnFocusTarget] = useState<HTMLElement | null>(
     null,
   );
+  const [settingsInitialFocus, setSettingsInitialFocus] = useState<
+    SettingsInitialFocus | undefined
+  >(undefined);
   const [onboardingSuspendedForSettings, setOnboardingSuspendedForSettings] = useState(false);
   const onboardingSettingsHandoffPendingRef = useRef(false);
   const onboardingSettingsSuspendedRef = useRef(false);
@@ -345,12 +348,14 @@ function AppContent() {
     );
   }, []);
   const handleOpenSettings = useCallback(() => {
+    setSettingsInitialFocus(undefined);
     rememberSettingsTrigger();
     beginNamedPerfSpan("junban:settings-open");
     setSettingsOpen(true);
   }, [rememberSettingsTrigger, setSettingsOpen]);
   const handleOpenSettingsTab = useCallback(
     (tab: SettingsTab) => {
+      setSettingsInitialFocus(undefined);
       rememberSettingsTrigger();
       beginNamedPerfSpan("junban:settings-open");
       openSettingsTab(tab);
@@ -374,17 +379,20 @@ function AppContent() {
     // to it when it closes.
     setSettingsReturnFocusTarget(null);
     beginNamedPerfSpan("junban:settings-open");
+    setSettingsInitialFocus("server-connection");
     openSettingsTab("data");
     setSettingsOpen(true);
   }, [openSettingsTab, setSettingsOpen]);
   const handleCompleteOnboarding = useCallback(() => {
     onboardingSettingsHandoffPendingRef.current = false;
+    setSettingsInitialFocus(undefined);
     onboardingSettingsSuspendedRef.current = false;
     setOnboardingSuspendedForSettings(false);
     setOnboardingOpen(false);
   }, [setOnboardingOpen]);
   const handleCloseSettings = useCallback(() => {
     const returnFocusTarget = settingsReturnFocusTarget;
+    setSettingsInitialFocus(undefined);
     setSettingsOpen(false);
 
     if (onboardingSettingsSuspendedRef.current) {
@@ -668,6 +676,7 @@ function AppContent() {
         <AppModals
           settingsOpen={settingsOpen}
           settingsTab={settingsTab}
+          settingsInitialFocus={settingsInitialFocus}
           settingsReturnFocusTarget={settingsReturnFocusTarget}
           onCloseSettings={handleCloseSettings}
           focusModeOpen={focusModeOpen}

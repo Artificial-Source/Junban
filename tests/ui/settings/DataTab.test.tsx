@@ -99,6 +99,32 @@ describe("DataTab", () => {
     expect(screen.getByRole("combobox", { name: "Project" })).toBeDefined();
   });
 
+  it("focuses Remote server for one-shot onboarding recovery without changing local mode", async () => {
+    render(<DataTab initialFocus="server-connection" />);
+
+    const remoteServer = screen.getByRole("radio", { name: "Remote server" });
+    await waitFor(() => expect(remoteServer).toHaveFocus());
+    expect(screen.getByRole("radio", { name: "Local only" })).toBeChecked();
+    expect(remoteServer).not.toBeChecked();
+  });
+
+  it("focuses the already-visible access token for stored remote onboarding recovery", async () => {
+    localStorage.setItem("junban.remoteApiUrl", "https://remote.example.com/api");
+
+    render(<DataTab initialFocus="server-connection" />);
+
+    await waitFor(() => expect(screen.getByLabelText("Access token")).toHaveFocus());
+  });
+
+  it("focuses the fixed local development token for onboarding recovery", async () => {
+    tauriMock.isTauri = true;
+    vi.stubEnv("VITE_TAURI_DEV", "true");
+
+    render(<DataTab initialFocus="server-connection" />);
+
+    await waitFor(() => expect(screen.getByLabelText("Local development API token")).toHaveFocus());
+  });
+
   it("hides arbitrary Remote Server configuration in every desktop runtime", async () => {
     tauriMock.isTauri = true;
 
@@ -125,7 +151,7 @@ describe("DataTab", () => {
     vi.stubEnv("VITE_API_URL", "https://remote.example.com/");
     localStorage.setItem("junban.remoteApiUrl", "https://stale.example.com/api");
 
-    render(<DataTab />);
+    render(<DataTab initialFocus="server-connection" />);
 
     const serverUrl = screen.getByLabelText("Server URL (managed by VITE_API_URL)");
     expect(serverUrl).toHaveValue("https://remote.example.com/api");
@@ -133,6 +159,7 @@ describe("DataTab", () => {
     expect(screen.getByText("Environment-managed remote server")).toBeDefined();
     expect(screen.queryByText("Local only")).toBeNull();
     expect(screen.getByText(/remove VITE_API_URL.*\.env\.local.*restart Vite/i)).toBeDefined();
+    await waitFor(() => expect(screen.getByLabelText("Access token")).toHaveFocus());
     await screen.findByText("SQLite");
   });
 

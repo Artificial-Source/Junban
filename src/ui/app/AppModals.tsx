@@ -4,7 +4,7 @@ import { ContextMenu } from "../components/ContextMenu.js";
 import { DatePicker } from "../components/DatePicker.js";
 import { StatusBar } from "../components/StatusBar.js";
 import { ErrorBoundary } from "../components/ErrorBoundary.js";
-import type { SettingsTab } from "../views/settings/types.js";
+import type { SettingsInitialFocus, SettingsTab } from "../views/settings/types.js";
 import type { ContextMenuItem } from "../components/ContextMenu.js";
 import type { Task, Project as ProjectType, UpdateTaskInput } from "../../core/types.js";
 import type { ToastInfo } from "../context/UndoContext.js";
@@ -64,6 +64,7 @@ interface AppModalsProps {
   // Settings
   settingsOpen: boolean;
   settingsTab: SettingsTab | null | undefined;
+  settingsInitialFocus?: SettingsInitialFocus;
   settingsReturnFocusTarget: HTMLElement | null;
   onCloseSettings: () => void;
 
@@ -176,6 +177,7 @@ interface AppModalsProps {
 export function AppModals({
   settingsOpen,
   settingsTab,
+  settingsInitialFocus,
   settingsReturnFocusTarget,
   onCloseSettings,
   focusModeOpen,
@@ -230,6 +232,7 @@ export function AppModals({
           <Suspense fallback={modalFallback}>
             <Settings
               activeTab={settingsTab ?? undefined}
+              initialFocus={settingsInitialFocus}
               onClose={onCloseSettings}
               returnFocusTarget={settingsReturnFocusTarget}
             />

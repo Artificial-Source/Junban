@@ -258,4 +258,33 @@ describe("OnboardingModal", () => {
     await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
     expect(onboardingMocks.setAppSetting).toHaveBeenCalledTimes(2);
   });
+
+  it("offers a keyboard-reachable Server Connection settings recovery action after protected setup writes fail", async () => {
+    onboardingMocks.updateSetting.mockResolvedValue({
+      ok: false,
+      key: "accent_color",
+      value: "#3b82f6",
+      error: "401 Unauthorized",
+    });
+    const onRequestOpenServerConnectionSettings = vi.fn();
+    render(
+      <OnboardingModal
+        open={true}
+        onComplete={vi.fn()}
+        onRequestOpenServerConnectionSettings={onRequestOpenServerConnectionSettings}
+      />,
+    );
+    goToReadyStep();
+    fireEvent.click(screen.getByText("Start using Junban"));
+
+    const action = await screen.findByRole("button", {
+      name: "Open Server Connection settings",
+    });
+    action.focus();
+    expect(action).toHaveFocus();
+    fireEvent.click(action);
+
+    expect(onRequestOpenServerConnectionSettings).toHaveBeenCalledTimes(1);
+    expect(onboardingMocks.setAppSetting).not.toHaveBeenCalled();
+  });
 });

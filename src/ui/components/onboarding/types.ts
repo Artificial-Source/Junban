@@ -4,6 +4,8 @@ export interface OnboardingModalProps {
   open: boolean;
   onComplete: () => void;
   onRequestOpenSettings?: (tab: string) => void;
+  onRequestOpenServerConnectionSettings?: () => void;
+  onInertRemoved?: () => void;
 }
 
 export type ThemeId = "light" | "dark" | "nord";

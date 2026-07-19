@@ -165,9 +165,7 @@ describe("CalendarWeekView", () => {
   it("shows mark incomplete name for completed tasks", () => {
     const completed = makeTask({ status: "completed", title: "Done" });
     render(<CalendarWeekView {...makeProps({ tasks: [completed] })} />);
-    expect(
-      screen.getByRole("button", { name: "Mark task incomplete: Done" }),
-    ).toBeDefined();
+    expect(screen.getByRole("button", { name: "Mark task incomplete: Done" })).toBeDefined();
   });
 
   it("shows task-scoped retryable error feedback after rejection", async () => {

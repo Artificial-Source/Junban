@@ -153,9 +153,7 @@ describe("DailyPlanningModal accessibility", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Reschedule to today" }));
-    await waitFor(() =>
-      expect(screen.getByRole("dialog")).toHaveAttribute("aria-busy", "true"),
-    );
+    await waitFor(() => expect(screen.getByRole("dialog")).toHaveAttribute("aria-busy", "true"));
 
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onComplete).not.toHaveBeenCalled();

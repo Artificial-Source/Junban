@@ -119,9 +119,7 @@ export function CalendarTaskCard({
 
           {isDay ? (
             <div className="flex items-center gap-2 mt-1 flex-wrap">
-              {timeLabel && (
-                <span className="text-xs text-on-surface-muted">{timeLabel}</span>
-              )}
+              {timeLabel && <span className="text-xs text-on-surface-muted">{timeLabel}</span>}
               {project && (
                 <span className="flex items-center gap-1 text-xs text-on-surface-muted">
                   <span
@@ -155,9 +153,7 @@ export function CalendarTaskCard({
                   style={{ backgroundColor: project.color }}
                   aria-hidden="true"
                 />
-                <span className="text-[10px] text-on-surface-muted truncate">
-                  {project.name}
-                </span>
+                <span className="text-[10px] text-on-surface-muted truncate">{project.name}</span>
               </div>
             )
           )}

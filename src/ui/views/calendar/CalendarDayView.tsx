@@ -66,9 +66,7 @@ export function CalendarDayView({
   const renderTaskCard = (task: Task) => {
     const project = task.projectId ? (projectMap.get(task.projectId) ?? null) : null;
     const timeLabel =
-      task.dueTime && task.dueDate
-        ? formatTaskTime(task.dueDate, settings.time_format)
-        : null;
+      task.dueTime && task.dueDate ? formatTaskTime(task.dueDate, settings.time_format) : null;
 
     return (
       <CalendarTaskCard

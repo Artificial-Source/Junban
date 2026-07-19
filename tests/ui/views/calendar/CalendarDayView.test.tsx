@@ -121,9 +121,7 @@ describe("CalendarDayView", () => {
       updatedAt: "2026-01-01",
     };
     const taskWithProject = makeTask({ projectId: "p1" });
-    render(
-      <CalendarDayView {...makeProps({ tasks: [taskWithProject], projects: [project] })} />,
-    );
+    render(<CalendarDayView {...makeProps({ tasks: [taskWithProject], projects: [project] })} />);
     expect(screen.getByText("Frontend")).toBeDefined();
   });
 
@@ -184,9 +182,7 @@ describe("CalendarDayView", () => {
   it("shows mark incomplete name for completed tasks", () => {
     const completed = makeTask({ status: "completed", title: "Done" });
     render(<CalendarDayView {...makeProps({ tasks: [completed] })} />);
-    expect(
-      screen.getByRole("button", { name: "Mark task incomplete: Done" }),
-    ).toBeDefined();
+    expect(screen.getByRole("button", { name: "Mark task incomplete: Done" })).toBeDefined();
   });
 
   it("shows task-scoped retryable error feedback after rejection", async () => {

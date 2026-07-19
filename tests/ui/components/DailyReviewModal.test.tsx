@@ -40,12 +40,7 @@ function makeTask(overrides: Partial<Task> = {}): Task {
 describe("DailyReviewModal accessibility", () => {
   it("renders as a named aria-modal dialog", () => {
     render(
-      <DailyReviewModal
-        open
-        onComplete={vi.fn()}
-        tasks={[makeTask()]}
-        onUpdateTask={vi.fn()}
-      />,
+      <DailyReviewModal open onComplete={vi.fn()} tasks={[makeTask()]} onUpdateTask={vi.fn()} />,
     );
 
     const dialog = screen.getByRole("dialog", { name: "Today's Wins" });
@@ -58,12 +53,7 @@ describe("DailyReviewModal accessibility", () => {
     render(
       <>
         <button>Outside</button>
-        <DailyReviewModal
-          open
-          onComplete={vi.fn()}
-          tasks={[makeTask()]}
-          onUpdateTask={vi.fn()}
-        />
+        <DailyReviewModal open onComplete={vi.fn()} tasks={[makeTask()]} onUpdateTask={vi.fn()} />
       </>,
     );
 
@@ -81,12 +71,7 @@ describe("DailyReviewModal accessibility", () => {
   it("closes on Escape when no mutation is pending", () => {
     const onComplete = vi.fn();
     render(
-      <DailyReviewModal
-        open
-        onComplete={onComplete}
-        tasks={[makeTask()]}
-        onUpdateTask={vi.fn()}
-      />,
+      <DailyReviewModal open onComplete={onComplete} tasks={[makeTask()]} onUpdateTask={vi.fn()} />,
     );
 
     fireEvent.keyDown(document, { key: "Escape" });
@@ -109,9 +94,7 @@ describe("DailyReviewModal accessibility", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     fireEvent.click(screen.getByRole("button", { name: /Move to Tomorrow/i }));
-    await waitFor(() =>
-      expect(screen.getByRole("dialog")).toHaveAttribute("aria-busy", "true"),
-    );
+    await waitFor(() => expect(screen.getByRole("dialog")).toHaveAttribute("aria-busy", "true"));
 
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onComplete).not.toHaveBeenCalled();
@@ -136,12 +119,7 @@ describe("DailyReviewModal accessibility", () => {
     rerender(
       <>
         <button>Open</button>
-        <DailyReviewModal
-          open
-          onComplete={vi.fn()}
-          tasks={[makeTask()]}
-          onUpdateTask={vi.fn()}
-        />
+        <DailyReviewModal open onComplete={vi.fn()} tasks={[makeTask()]} onUpdateTask={vi.fn()} />
       </>,
     );
 
@@ -257,12 +235,7 @@ describe("DailyReviewModal accessibility", () => {
   it("closes on backdrop click when no mutation is pending", () => {
     const onComplete = vi.fn();
     render(
-      <DailyReviewModal
-        open
-        onComplete={onComplete}
-        tasks={[makeTask()]}
-        onUpdateTask={vi.fn()}
-      />,
+      <DailyReviewModal open onComplete={onComplete} tasks={[makeTask()]} onUpdateTask={vi.fn()} />,
     );
 
     fireEvent.click(screen.getByTestId("daily-review-backdrop"));

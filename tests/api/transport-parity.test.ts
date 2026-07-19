@@ -720,6 +720,52 @@ describe("application transport parity", () => {
     expect(directServices.taskService.create).toHaveBeenCalledTimes(2);
   });
 
+  it("dispatches canonical owner acquisition and rejects legacy keys before service dispatch", async () => {
+    const validServices: Services[] = [];
+    const identity = generateOperationIdentity();
+    const valid = await expectParity(
+      {
+        method: "POST",
+        path: "/api/reminders/owner/acquire",
+        body: { ownerId: "delivery-owner" },
+        idempotencyKey: identity,
+        direct: (operations) =>
+          operations.reminders.acquireOwner(
+            { ownerId: "delivery-owner" },
+            { idempotencyKey: identity },
+          ),
+      },
+      (services) => validServices.push(services),
+    );
+    expect(valid.response.status).toBe(200);
+    for (const services of validServices) {
+      expect(services.reminderDeliveryService.acquireOwner).toHaveBeenCalledOnce();
+    }
+
+    const invalidServices: Services[] = [];
+    const invalid = await expectParity(
+      {
+        method: "POST",
+        path: "/api/reminders/owner/acquire",
+        body: { ownerId: "delivery-owner" },
+        idempotencyKey: "legacy-invalid-key",
+        direct: (operations) =>
+          operations.reminders.acquireOwner(
+            { ownerId: "delivery-owner" },
+            { idempotencyKey: "legacy-invalid-key" },
+          ),
+      },
+      (services) => invalidServices.push(services),
+    );
+    expect(invalid.response).toMatchObject({
+      status: 400,
+      body: { code: "VALIDATION_ERROR", committed: false, retryable: false },
+    });
+    for (const services of invalidServices) {
+      expect(services.reminderDeliveryService.acquireOwner).not.toHaveBeenCalled();
+    }
+  });
+
   it("bounds reminder owner IDs before any transport reaches the service", async () => {
     const ownerId = "x".repeat(129);
     const { response, directServices } = await expectParity({

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { generateOperationIdentity } from "../../../src/utils/ids.js";
 
 vi.mock("../../../src/utils/tauri.js", () => ({ isTauri: () => false }));
 const mockFetch = vi.fn();
@@ -25,8 +26,9 @@ describe("reminder UI API fetch adapter", () => {
     [renewReminderOwner, "/api/reminders/owner/renew"],
     [releaseReminderOwner, "/api/reminders/owner/release"],
   ])("sends stable idempotency for owner operations %#", async (operation, path) => {
+    const identity = generateOperationIdentity();
     mockFetch.mockResolvedValueOnce(response({ acquired: true, lease: null }));
-    await operation("owner-a", "action-key");
+    await operation("owner-a", identity);
 
     expect(mockFetch).toHaveBeenCalledWith(
       path,
@@ -34,7 +36,7 @@ describe("reminder UI API fetch adapter", () => {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "Idempotency-Key": "action-key",
+          "Idempotency-Key": identity,
         },
         body: JSON.stringify({ ownerId: "owner-a" }),
       }),
@@ -43,7 +45,7 @@ describe("reminder UI API fetch adapter", () => {
 
   it("claims a bounded batch through the durable endpoint", async () => {
     mockFetch.mockResolvedValueOnce(response([]));
-    await claimDueReminders("owner-a", "claim-key", 20);
+    await claimDueReminders("owner-a", generateOperationIdentity(), 20);
     expect(mockFetch).toHaveBeenCalledWith(
       "/api/reminders/claim",
       expect.objectContaining({
@@ -54,8 +56,13 @@ describe("reminder UI API fetch adapter", () => {
 
   it("records delivery and failure without putting payload data in the URL", async () => {
     mockFetch.mockResolvedValue(response({ id: "occurrence/id" }));
-    await markReminderDelivered("occurrence/id", "owner-a", "toast", "delivered-key");
-    await markReminderFailed("occurrence/id", "owner-a", "channel failed", "failed-key");
+    await markReminderDelivered("occurrence/id", "owner-a", "toast", generateOperationIdentity());
+    await markReminderFailed(
+      "occurrence/id",
+      "owner-a",
+      "channel failed",
+      generateOperationIdentity(),
+    );
 
     expect(mockFetch).toHaveBeenNthCalledWith(
       1,

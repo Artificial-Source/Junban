@@ -10,6 +10,7 @@ import {
 import type { Task } from "../../../src/core/types.js";
 import { MarkdownBackend } from "../../../src/storage/markdown-backend.js";
 import type { ReminderOccurrenceRow } from "../../../src/storage/interface.js";
+import { parseOperationIdentity } from "../../../src/utils/ids.js";
 
 const state = vi.hoisted(() => ({
   tauri: false,
@@ -857,6 +858,82 @@ describe("useReminders durable owner worker", () => {
     expect(state.delivered).not.toHaveBeenCalled();
   });
 
+  it("uses canonical operation identities for every reminder mutation", async () => {
+    state.claim
+      .mockResolvedValueOnce([occurrence({ id: "delivered-occurrence" })])
+      .mockResolvedValueOnce([occurrence({ id: "failed-occurrence" })]);
+    const onToast = vi
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("toast unavailable"));
+    const { unmount } = renderWorker({ system: false, toast: true, sound: false }, { onToast });
+    await flush();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(REMINDER_OWNER_LEASE_RENEWAL_INTERVAL_MS);
+    });
+    await flush();
+    unmount();
+    await flush();
+
+    const identities = [
+      state.acquire.mock.calls[0][1],
+      state.renew.mock.calls[0][1],
+      state.release.mock.calls[0][1],
+      state.claim.mock.calls[0][1],
+      state.delivered.mock.calls[0][3],
+      state.failed.mock.calls[0][3],
+    ];
+    expect(identities).toHaveLength(6);
+    expect(
+      identities.every((identity) => parseOperationIdentity(identity as string) !== null),
+    ).toBe(true);
+  });
+
+  it("retries an ambiguous acquisition with the same key and rotates after a response", async () => {
+    state.acquire
+      .mockRejectedValueOnce(new Error("response lost"))
+      .mockImplementation(async (ownerId: string) => ({ acquired: true, lease: lease(ownerId) }));
+    state.renew.mockResolvedValueOnce({ acquired: false, lease: null });
+    renderWorker();
+    await flush();
+    const firstKey = state.acquire.mock.calls[0][1] as string;
+
+    window.dispatchEvent(new Event("online"));
+    await flush();
+    expect(state.acquire.mock.calls[1][1]).toBe(firstKey);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(REMINDER_OWNER_LEASE_RENEWAL_INTERVAL_MS);
+    });
+    window.dispatchEvent(new Event("online"));
+    await flush();
+    expect(state.acquire.mock.calls[2][1]).not.toBe(firstKey);
+  });
+
+  it("retries an ambiguous renewal with the same key and rotates after a response", async () => {
+    state.renew
+      .mockRejectedValueOnce(new Error("response lost"))
+      .mockImplementation(async (ownerId: string) => ({ acquired: true, lease: lease(ownerId) }));
+    renderWorker();
+    await flush();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(REMINDER_OWNER_LEASE_RENEWAL_INTERVAL_MS);
+    });
+    const firstKey = state.renew.mock.calls[0][1] as string;
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(REMINDER_OWNER_LEASE_RENEWAL_INTERVAL_MS);
+    });
+    expect(state.renew.mock.calls[1][1]).toBe(firstKey);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(REMINDER_OWNER_LEASE_RENEWAL_INTERVAL_MS);
+    });
+    expect(state.renew.mock.calls[2][1]).not.toBe(firstKey);
+  });
+
   it("retries an ambiguous claim with the same logical key and rotates only after a response", async () => {
     state.claim.mockRejectedValueOnce(new Error("response lost")).mockResolvedValue([]);
     renderWorker();
@@ -983,7 +1060,8 @@ describe("useReminders durable owner worker", () => {
     await expect(dispatchLifecycleJoin(RENDERER_SHUTDOWN_PREPARATION_EVENT)).rejects.toThrow(
       "storage unavailable",
     );
-    const releaseKey = state.release.mock.calls[0][1];
+    const releaseKey = state.release.mock.calls[0][1] as string;
+    expect(parseOperationIdentity(releaseKey)).not.toBeNull();
     const claimsBeforeCancellation = state.claim.mock.calls.length;
     await dispatchLifecycleJoin(RENDERER_SHUTDOWN_CANCELLATION_EVENT);
 

@@ -6,7 +6,7 @@ import {
   type ReminderOccurrenceRow,
 } from "../../storage/interface.js";
 import { recordDiagnostic } from "../../utils/diagnostics.js";
-import { generateId } from "../../utils/ids.js";
+import { generateId, generateOperationIdentity } from "../../utils/ids.js";
 import { isTauri } from "../../utils/tauri.js";
 import {
   acquireReminderOwner,
@@ -206,7 +206,8 @@ export function useReminders({
   // Retain logical identities and accepted outcomes across effect restarts
   // (for example, settings authority temporarily becoming unavailable). They
   // intentionally disappear only when this renderer process/hook is replaced.
-  const actionSequenceRef = useRef(0);
+  const pendingAcquireKeyRef = useRef<string | null>(null);
+  const pendingRenewalKeyRef = useRef<string | null>(null);
   const pendingClaimKeyRef = useRef<string | null>(null);
   const pendingReleaseKeyRef = useRef<string | null>(null);
   const releasePendingRef = useRef<Promise<
@@ -241,9 +242,6 @@ export function useReminders({
     let unlistenHeartbeat: (() => void) | null = null;
     const acceptedOccurrences = acceptedOccurrencesRef.current;
     const pendingFailureAcknowledgements = pendingFailureAcknowledgementsRef.current;
-
-    const actionKey = (action: string): string =>
-      `${ownerId}:${action}:${(actionSequenceRef.current += 1).toString(36)}`;
 
     const loseLease = (backendConfirmed = false): void => {
       if (backendConfirmed) mayOwnLease = false;
@@ -283,7 +281,7 @@ export function useReminders({
 
     const attemptPendingRelease = (): Promise<Awaited<ReturnType<typeof releaseReminderOwner>>> => {
       if (releasePendingRef.current) return releasePendingRef.current;
-      pendingReleaseKeyRef.current ??= actionKey("release");
+      pendingReleaseKeyRef.current ??= generateOperationIdentity();
       const releaseKey = pendingReleaseKeyRef.current;
       const release = releaseReminderOwner(ownerId, releaseKey).then((outcome) => {
         if (!outcome || typeof outcome.released !== "boolean") {
@@ -322,7 +320,7 @@ export function useReminders({
         pending = {
           occurrence,
           reason,
-          acknowledgementKey: actionKey("failed"),
+          acknowledgementKey: generateOperationIdentity(),
         };
         pendingFailureAcknowledgements.set(occurrence.id, pending);
       }
@@ -359,7 +357,7 @@ export function useReminders({
         accepted = {
           occurrenceId: occurrence.id,
           channels: [],
-          acknowledgementKey: actionKey("delivered"),
+          acknowledgementKey: generateOperationIdentity(),
         };
         acceptedOccurrences.set(occurrence.id, accepted);
       }
@@ -598,10 +596,14 @@ export function useReminders({
           await attemptPendingRelease();
         }
         if (!mounted || paused) return false;
-        const acquireKey = actionKey("acquire");
+        pendingAcquireKeyRef.current ??= generateOperationIdentity();
+        const acquireKey = pendingAcquireKeyRef.current;
         const requestSignalSequence = authoritySignalSequence;
         const requestStartedAt = captureReminderLeaseRequestStart();
         const result = await acquireReminderOwner(ownerId, acquireKey);
+        // The response settles this logical acquisition, even if a lifecycle
+        // signal makes it too stale to use for local authority.
+        if (pendingAcquireKeyRef.current === acquireKey) pendingAcquireKeyRef.current = null;
         if (!mounted) {
           if (result.acquired && result.lease?.ownerId === ownerId) bestEffortRelease();
           return false;
@@ -670,7 +672,7 @@ export function useReminders({
       if (!isActiveOwner(generation)) return;
 
       let occurrences: ReminderOccurrenceRow[];
-      pendingClaimKeyRef.current ??= actionKey("claim");
+      pendingClaimKeyRef.current ??= generateOperationIdentity();
       const claimKey = pendingClaimKeyRef.current;
       try {
         if (!isActiveOwner(generation)) return;
@@ -728,8 +730,13 @@ export function useReminders({
       const generation = leaseGeneration;
       try {
         if (!isActiveOwner(generation)) return;
+        pendingRenewalKeyRef.current ??= generateOperationIdentity();
+        const renewalKey = pendingRenewalKeyRef.current;
         const requestStartedAt = captureReminderLeaseRequestStart();
-        const result = await renewReminderOwner(ownerId, actionKey("renew"));
+        const result = await renewReminderOwner(ownerId, renewalKey);
+        // Rotate only after the backend response settles this renewal. A
+        // rejected request retains the exact key for the next lease tick.
+        if (pendingRenewalKeyRef.current === renewalKey) pendingRenewalKeyRef.current = null;
         if (!isSameOwnerGeneration(generation)) return;
         if (!result.acquired || result.lease?.ownerId !== ownerId) {
           loseLease(true);

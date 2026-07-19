@@ -86,7 +86,7 @@ export function CalendarDayView({
       {/* All-day tasks */}
       {allDayTasks.length > 0 && (
         <section>
-          <h3 className="text-xs uppercase tracking-wider font-medium text-on-surface-muted mb-2">
+          <h3 className="mb-2 text-xs font-medium uppercase tracking-wider text-on-surface">
             All Day
           </h3>
           <div className="space-y-1.5">{allDayTasks.map(renderTaskCard)}</div>
@@ -96,7 +96,7 @@ export function CalendarDayView({
       {/* Timed tasks */}
       {timedTasks.length > 0 && (
         <section>
-          <h3 className="text-xs uppercase tracking-wider font-medium text-on-surface-muted mb-2">
+          <h3 className="mb-2 text-xs font-medium uppercase tracking-wider text-on-surface">
             Scheduled
           </h3>
           <div className="space-y-1.5">{timedTasks.map(renderTaskCard)}</div>

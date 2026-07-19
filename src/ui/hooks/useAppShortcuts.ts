@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { shortcutManager } from "../shortcutManagerInstance.js";
 import { themeManager } from "../themes/manager.js";
 import { getAppSetting } from "../api/settings.js";
+import { findTopmostFocusTrap } from "../context/RecoveryNoticeContext.js";
 
 const CUSTOM_BINDINGS_LOAD_DELAY_MS = 1200;
 
@@ -123,7 +124,10 @@ export function useAppShortcuts(
 
     const timeoutHandle = globalThis.setTimeout(loadCustomBindings, CUSTOM_BINDINGS_LOAD_DELAY_MS);
 
-    const handleKeyDown = (e: KeyboardEvent) => shortcutManager.handleKeyDown(e);
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (findTopmostFocusTrap()) return;
+      shortcutManager.handleKeyDown(event);
+    };
     document.addEventListener("keydown", handleKeyDown);
     return () => {
       document.removeEventListener("keydown", handleKeyDown);

@@ -612,6 +612,324 @@ test.describe("critical workflow accessibility", () => {
     });
   });
 
+  test("Daily planning and review own nested Escape, both Tab directions, and zoom reflow", async ({
+    page,
+  }, testInfo) => {
+    await createTaskViaApi(
+      page,
+      "A deliberately long overdue planning title that must wrap without hiding workflow actions",
+      { dueDate: localDateKey(new Date("2025-06-17T10:30:00")) },
+    );
+    await createTaskViaApi(
+      page,
+      "A deliberately long review title that must wrap without creating horizontal overflow",
+      { dueDate: localDateKey() },
+    );
+    await page.reload();
+    await navigateTo(page, "Today");
+
+    const assertDialogReflow = async (
+      dialog: Locator,
+      action: Locator,
+      width: number,
+      height: number,
+    ) => {
+      await page.setViewportSize({ width, height });
+      const box = await dialog.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.y).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+      expect(box!.y + box!.height).toBeLessThanOrEqual(height);
+      expect(
+        await dialog.evaluate(
+          (surface) =>
+            surface.scrollWidth <= surface.clientWidth &&
+            surface.scrollHeight >= surface.clientHeight,
+        ),
+      ).toBe(true);
+      await action.scrollIntoViewIfNeeded();
+      await expect(action).toBeVisible();
+      const actionBox = await action.boundingBox();
+      expect(actionBox).not.toBeNull();
+      expect(actionBox!.x).toBeGreaterThanOrEqual(0);
+      expect(actionBox!.y).toBeGreaterThanOrEqual(0);
+      expect(actionBox!.x + actionBox!.width).toBeLessThanOrEqual(width);
+      expect(actionBox!.y + actionBox!.height).toBeLessThanOrEqual(height);
+    };
+
+    await page.getByRole("button", { name: "Plan My Day" }).click();
+    const planning = page.getByRole("dialog", { name: "Review Overdue" });
+    const planningNext = planning.getByRole("button", { name: "Next" });
+    const planningSkip = planning.getByRole("button", { name: "Skip" }).last();
+    await expect(planningNext).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(planningSkip).toBeFocused();
+    const firstPlanningAction = planning.getByRole("button", { name: "Reschedule to today" });
+    await firstPlanningAction.focus();
+    await page.keyboard.press("Shift+Tab");
+    await expect(planningNext).toBeFocused();
+
+    await page.keyboard.press("q");
+    await expect(page.getByRole("dialog", { name: "Quick Add" })).toHaveCount(0);
+    await page
+      .getByRole("complementary", { name: "Main navigation" })
+      .getByRole("button", { name: "Settings", exact: true })
+      .evaluate((button: HTMLButtonElement) => button.click());
+    const nestedSettings = page.getByRole("dialog", { name: "Settings" });
+    await expect(nestedSettings).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(nestedSettings).not.toBeVisible();
+    await expect(planning).toBeVisible();
+
+    await assertDialogReflow(planning, planningNext, 320, 240);
+    await assertDialogReflow(planning, planningNext, 160, 120);
+    await expectNoUnexpectedAxeViolations(page, testInfo, {
+      name: "daily-planning-zoom-reflow",
+      include: '[data-testid="daily-planning-backdrop"]',
+      knownFindings: [],
+    });
+
+    const planningBackdrop = page.getByTestId("daily-planning-backdrop");
+    const planningBackdropBox = await planningBackdrop.boundingBox();
+    expect(planningBackdropBox).not.toBeNull();
+    await planningBackdrop.click({
+      position: { x: planningBackdropBox!.width - 2, y: 2 },
+    });
+    await expect(planning).not.toBeVisible();
+
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.getByRole("button", { name: "End of Day" }).click();
+    const review = page.getByRole("dialog", { name: "Today's Wins" });
+    const reviewNext = review.getByRole("button", { name: "Next" });
+    const reviewSkip = review.getByRole("button", { name: "Skip" }).last();
+    await expect(reviewNext).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(reviewSkip).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(reviewNext).toBeFocused();
+
+    await assertDialogReflow(review, reviewNext, 320, 240);
+    await assertDialogReflow(review, reviewNext, 160, 120);
+    await expectNoUnexpectedAxeViolations(page, testInfo, {
+      name: "daily-review-zoom-reflow",
+      include: '[data-testid="daily-review-backdrop"]',
+      knownFindings: [],
+    });
+  });
+
+  test("pending daily mutations block dismissal, route unmount, and late rejection loss", async ({
+    page,
+  }) => {
+    const overdue = await createTaskViaApi(page, "Pending planning route guard", {
+      dueDate: localDateKey(new Date("2025-06-17T10:30:00")),
+    });
+    const reviewTask = await createTaskViaApi(page, "Pending review route guard", {
+      dueDate: localDateKey(),
+    });
+    await page.reload();
+    await navigateTo(page, "Today");
+
+    let releasePlanning!: () => void;
+    const planningGate = new Promise<void>((resolve) => {
+      releasePlanning = resolve;
+    });
+    let planningRequests = 0;
+    await page.route(`**/api/tasks/${overdue.id}`, async (route) => {
+      if (route.request().method() !== "PATCH") {
+        await route.continue();
+        return;
+      }
+      planningRequests += 1;
+      await planningGate;
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "Late planning rejection", retryable: true }),
+      });
+    });
+
+    await page.getByRole("button", { name: "Plan My Day" }).click();
+    const planning = page.getByRole("dialog", { name: "Review Overdue" });
+    const reschedule = planning.getByRole("button", { name: "Reschedule to today" });
+    await reschedule.click();
+    await expect(planning).toHaveAttribute("aria-busy", "true");
+
+    await page.keyboard.press("Escape");
+    await expect(planning.getByRole("alert")).toContainText("Save in progress");
+    const planningBackdrop = page.getByTestId("daily-planning-backdrop");
+    const backdropBox = await planningBackdrop.boundingBox();
+    expect(backdropBox).not.toBeNull();
+    await planningBackdrop.click({ position: { x: backdropBox!.width - 2, y: 2 } });
+    await expect(planning).toBeVisible();
+
+    await page
+      .getByRole("navigation", { name: "Views" })
+      .getByRole("button", { name: /^Inbox(?:\s|$)/ })
+      .first()
+      .evaluate((button: HTMLButtonElement) => button.click());
+    await expect(planning).toBeVisible();
+    await expect(page).toHaveURL(/#\/today/);
+    await page.evaluate(() => {
+      window.location.hash = "#/inbox";
+    });
+    await expect(page).toHaveURL(/#\/today/);
+    await expect(planning).toBeVisible();
+
+    releasePlanning();
+    await expect(planning.getByRole("alert")).toContainText("Late planning rejection");
+    await expect(reschedule).toBeFocused();
+    await expect(reschedule).toBeEnabled();
+    await reschedule.click();
+    await expect.poll(() => planningRequests).toBe(2);
+    await expect(planning.getByRole("alert")).toContainText("Late planning rejection");
+    await page.unroute(`**/api/tasks/${overdue.id}`);
+    await page.keyboard.press("Escape");
+    await expect(planning).not.toBeVisible();
+
+    let releaseReview!: () => void;
+    const reviewGate = new Promise<void>((resolve) => {
+      releaseReview = resolve;
+    });
+    let reviewRequests = 0;
+    await page.route(`**/api/tasks/${reviewTask.id}`, async (route) => {
+      if (route.request().method() !== "PATCH") {
+        await route.continue();
+        return;
+      }
+      reviewRequests += 1;
+      await reviewGate;
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "Late review rejection", retryable: true }),
+      });
+    });
+
+    await page.getByRole("button", { name: "End of Day" }).click();
+    const review = page.getByTestId("daily-review-backdrop").getByRole("dialog");
+    await review.getByRole("button", { name: "Next" }).click();
+    const move = review.getByRole("button", { name: "Move to Tomorrow" });
+    await move.click();
+    await expect(review).toHaveAttribute("aria-busy", "true");
+    await page.keyboard.press("Escape");
+    await expect(review.getByRole("alert")).toContainText("Save in progress");
+    await page.evaluate(() => {
+      window.location.hash = "#/inbox";
+    });
+    await expect(page).toHaveURL(/#\/today/);
+    await expect(review).toBeVisible();
+
+    releaseReview();
+    await expect(review.getByRole("alert")).toContainText("Late review rejection");
+    await expect(move).toBeFocused();
+    await expect(move).toBeEnabled();
+    await move.click();
+    await expect.poll(() => reviewRequests).toBe(2);
+    await expect(review.getByRole("alert")).toContainText("Late review rejection");
+  });
+
+  test("Calendar Day and Week use deterministic native semantics and retry rejected completion", async ({
+    page,
+  }, testInfo) => {
+    const unsafeSource = await createTaskViaApi(page, "Calendar unsafe identity task", {
+      dueDate: localDateKey(),
+    });
+    await createTaskViaApi(page, "Calendar semantic companion", { dueDate: localDateKey() });
+    await activateBuiltinPlugin(page, "calendar");
+
+    const unsafeId = "legacy id with spaces/and punctuation";
+    let completionRequests = 0;
+    await page.route("**/api/tasks**", async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (request.method() === "GET" && url.pathname === "/api/tasks") {
+        const response = await route.fetch();
+        const tasks = (await response.json()) as Array<Record<string, unknown>>;
+        await route.fulfill({
+          response,
+          json: tasks.map((task) =>
+            task.id === unsafeSource.id ? { ...task, id: unsafeId } : task,
+          ),
+        });
+        return;
+      }
+      if (request.method() === "POST" && url.pathname.endsWith("/complete")) {
+        completionRequests += 1;
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        await route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "Calendar completion rejected", retryable: true }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.reload();
+    await navigateTo(page, "Calendar");
+    const calendarView = page.getByRole("group", { name: "Calendar view" });
+    await calendarView.getByText("Week", { exact: true }).click();
+
+    const weekHeader = page.getByRole("button", { name: "View Wednesday, June 18, 2025" });
+    const weekRegion = page.getByRole("region", { name: "Wednesday, June 18, 2025" });
+    await expect(weekHeader).toBeVisible();
+    await expect(weekRegion).toContainText("Calendar unsafe identity task");
+    const weekOpen = weekRegion.getByRole("button", {
+      name: "Open task: Calendar unsafe identity task",
+    });
+    expect(await weekOpen.locator("div").count()).toBe(0);
+    const weekComplete = weekRegion.getByRole("button", {
+      name: "Complete task: Calendar unsafe identity task",
+    });
+    const targetBox = await weekComplete.boundingBox();
+    expect(targetBox).not.toBeNull();
+    expect(targetBox!.width).toBeGreaterThanOrEqual(24);
+    expect(targetBox!.height).toBeGreaterThanOrEqual(24);
+    await expectNoUnexpectedAxeViolations(page, testInfo, {
+      name: "calendar-week-semantics",
+      include: "#main-content",
+      knownFindings: [],
+    });
+
+    await weekComplete.click();
+    await expect(weekComplete).toHaveAttribute("aria-busy", "true");
+    const weekAlert = weekRegion.getByRole("alert");
+    await expect(weekAlert).toContainText("Calendar completion rejected");
+    await expect(weekComplete).toBeFocused();
+    await expect(weekComplete).toHaveAttribute(
+      "aria-describedby",
+      await weekAlert.getAttribute("id"),
+    );
+    expect(await weekAlert.getAttribute("id")).not.toContain(unsafeId);
+    await weekComplete.click();
+    await expect.poll(() => completionRequests).toBe(2);
+    await expect(weekAlert).toContainText("Calendar completion rejected");
+
+    await calendarView.getByText("Day", { exact: true }).click();
+    await page.locator("#main-content").evaluate(async (main) => {
+      await Promise.all(
+        main.getAnimations({ subtree: true }).map((animation) => animation.finished),
+      );
+    });
+    const dayOpen = page.getByRole("button", { name: "Open task: Calendar unsafe identity task" });
+    await expect(dayOpen).toBeVisible();
+    expect(await dayOpen.locator("div").count()).toBe(0);
+    const dayComplete = page.getByRole("button", {
+      name: "Complete task: Calendar unsafe identity task",
+    });
+    const dayTargetBox = await dayComplete.boundingBox();
+    expect(dayTargetBox).not.toBeNull();
+    expect(dayTargetBox!.width).toBeGreaterThanOrEqual(24);
+    expect(dayTargetBox!.height).toBeGreaterThanOrEqual(24);
+    await expectNoUnexpectedAxeViolations(page, testInfo, {
+      name: "calendar-day-semantics",
+      include: "#main-content",
+      knownFindings: [],
+    });
+  });
+
   test("mobile drawer keeps Settings reachable at 320x240 and 200% zoom", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 240 });
     await page.getByRole("button", { name: "Menu" }).click();

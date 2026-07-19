@@ -1,5 +1,6 @@
 import { useEffect, useCallback } from "react";
 import type { Task } from "../../core/types.js";
+import { findTopmostFocusTrap } from "../context/RecoveryNoticeContext.js";
 
 interface UseKeyboardNavigationOptions {
   tasks: Task[];
@@ -20,7 +21,7 @@ export function useKeyboardNavigation({
 }: UseKeyboardNavigationOptions) {
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
-      if (!enabled) return;
+      if (!enabled || findTopmostFocusTrap()) return;
 
       // Skip when focus is in form elements
       const tag = (e.target as HTMLElement).tagName;

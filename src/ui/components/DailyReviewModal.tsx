@@ -1,7 +1,10 @@
 import { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import { Trophy, ArrowRight, CalendarCheck, PartyPopper } from "lucide-react";
 import { toDateKey } from "../../utils/format-date.js";
+import { findTopmostFocusTrap } from "../context/RecoveryNoticeContext.js";
+import { useBeforeUnloadGuard } from "../hooks/useBeforeUnloadGuard.js";
 import { useFocusTrap } from "../hooks/useFocusTrap.js";
+import type { RegisterNavigationBlocker } from "../hooks/useRouting.js";
 import type { Task, UpdateTaskInput } from "../../core/types.js";
 import { isTaskMutationApplied, type TaskMutationOutcome } from "../task-mutations.js";
 import { TaskMutationFeedback, taskMutationThrownMessage } from "./TaskMutationFeedback.js";
@@ -11,7 +14,11 @@ interface DailyReviewModalProps {
   onComplete: () => void;
   tasks: Task[];
   onUpdateTask: (id: string, updates: UpdateTaskInput) => Promise<TaskMutationOutcome<Task>>;
+  registerNavigationBlocker?: RegisterNavigationBlocker;
 }
+
+const PENDING_DISMISS_MESSAGE =
+  "Save in progress. Wait for it to finish before closing the daily review.";
 
 const STEPS = [
   { icon: Trophy, title: "Today's Wins" },
@@ -28,35 +35,87 @@ function formatDuration(minutes: number): string {
   return `${h}h ${m}m`;
 }
 
-export function DailyReviewModal({ open, onComplete, tasks, onUpdateTask }: DailyReviewModalProps) {
+export function DailyReviewModal({
+  open,
+  onComplete,
+  tasks,
+  onUpdateTask,
+  registerNavigationBlocker,
+}: DailyReviewModalProps) {
   const [step, setStep] = useState(0);
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
-  const mountedRef = useRef(false);
+  const [retainedOpen, setRetainedOpen] = useState(open);
+  const openRef = useRef(open);
+  const closeRequestedRef = useRef(false);
+  const retryActionRef = useRef<HTMLButtonElement | null>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  openRef.current = open;
+  const visible = open || retainedOpen;
 
   useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
+    if (open) {
+      closeRequestedRef.current = false;
+      setRetainedOpen(true);
+      return;
+    }
+    if (pendingRef.current) {
+      closeRequestedRef.current = true;
+      setRetainedOpen(true);
+      setError(PENDING_DISMISS_MESSAGE);
+      return;
+    }
+    setRetainedOpen(false);
+  }, [open]);
+
+  useFocusTrap(dialogRef, visible);
+  useBeforeUnloadGuard(pending);
+
+  const focusRetryAction = useCallback(() => {
+    requestAnimationFrame(() => {
+      const dialog = dialogRef.current;
+      const action = retryActionRef.current;
+      if (dialog && findTopmostFocusTrap() === dialog && action?.isConnected) {
+        action.focus({ preventScroll: true });
+      }
+    });
   }, []);
 
-  useFocusTrap(dialogRef, open);
+  const requestDismiss = useCallback(() => {
+    const dialog = dialogRef.current;
+    if (!dialog || findTopmostFocusTrap() !== dialog) return;
+    if (pendingRef.current) {
+      setError(PENDING_DISMISS_MESSAGE);
+      return;
+    }
+    if (!openRef.current) setRetainedOpen(false);
+    onComplete();
+  }, [onComplete]);
+
+  const routeNavigationIsBlocked = useCallback(() => {
+    if (!pendingRef.current) return false;
+    setError(PENDING_DISMISS_MESSAGE);
+    return true;
+  }, []);
 
   useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !pendingRef.current) {
-        e.preventDefault();
-        onComplete();
-      }
+    if (!registerNavigationBlocker) return;
+    return registerNavigationBlocker(routeNavigationIsBlocked);
+  }, [registerNavigationBlocker, routeNavigationIsBlocked]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || findTopmostFocusTrap() !== dialogRef.current) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      requestDismiss();
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [open, onComplete]);
+  }, [requestDismiss, visible]);
 
   const today = toDateKey(new Date());
 
@@ -96,46 +155,47 @@ export function DailyReviewModal({ open, onComplete, tasks, onUpdateTask }: Dail
   const completionRate =
     todayTotal > 0 ? Math.round((completedToday.length / todayTotal) * 100) : 0;
 
-  const setPendingIfMounted = useCallback((value: boolean) => {
-    if (mountedRef.current) setPending(value);
-  }, []);
-
-  const setErrorIfMounted = useCallback((message: string | null) => {
-    if (mountedRef.current) setError(message);
-  }, []);
-
   const updateCarryOver = useCallback(
-    async (id: string, updates: UpdateTaskInput) => {
+    async (id: string, updates: UpdateTaskInput, action: HTMLButtonElement) => {
       if (pendingRef.current) return;
+      retryActionRef.current = action;
       pendingRef.current = true;
-      setPendingIfMounted(true);
-      setErrorIfMounted(null);
+      setPending(true);
+      setError(null);
+      let applied = false;
       try {
         const outcome = await onUpdateTask(id, updates);
-        if (!isTaskMutationApplied(outcome)) setErrorIfMounted(outcome.message);
+        if (!isTaskMutationApplied(outcome)) {
+          setError(outcome.message);
+          focusRetryAction();
+        } else {
+          applied = true;
+        }
       } catch (caught) {
-        setErrorIfMounted(
-          taskMutationThrownMessage(caught, "The carry-over task could not be updated."),
-        );
+        setError(taskMutationThrownMessage(caught, "The carry-over task could not be updated."));
+        focusRetryAction();
       } finally {
         pendingRef.current = false;
-        setPendingIfMounted(false);
+        setPending(false);
+        if (applied && !openRef.current && closeRequestedRef.current) setRetainedOpen(false);
       }
     },
-    [onUpdateTask, setPendingIfMounted, setErrorIfMounted],
+    [focusRetryAction, onUpdateTask],
   );
 
   const handleMoveToTomorrow = useCallback(
-    (id: string) => void updateCarryOver(id, { dueDate: tomorrow }),
+    (id: string, action: HTMLButtonElement) =>
+      void updateCarryOver(id, { dueDate: tomorrow }, action),
     [updateCarryOver, tomorrow],
   );
 
   const handleMoveToSomeday = useCallback(
-    (id: string) => void updateCarryOver(id, { isSomeday: true, dueDate: null }),
+    (id: string, action: HTMLButtonElement) =>
+      void updateCarryOver(id, { isSomeday: true, dueDate: null }, action),
     [updateCarryOver],
   );
 
-  if (!open) return null;
+  if (!visible) return null;
 
   const currentStep = STEPS[step];
   const Icon = currentStep.icon;
@@ -146,7 +206,7 @@ export function DailyReviewModal({ open, onComplete, tasks, onUpdateTask }: Dail
       case 0:
         return (
           <div className="space-y-3">
-            <div className="flex items-center justify-center gap-6 py-2">
+            <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 py-2">
               <div className="text-center">
                 <p className="text-3xl font-bold text-accent-foreground">{completedToday.length}</p>
                 <p className="text-xs text-on-surface-muted">completed</p>
@@ -159,14 +219,18 @@ export function DailyReviewModal({ open, onComplete, tasks, onUpdateTask }: Dail
               )}
             </div>
             {completedToday.length > 0 && (
-              <div className="space-y-1 max-h-48 overflow-auto">
+              <div className="max-h-[min(12rem,40dvh)] space-y-1 overflow-y-auto overscroll-contain">
                 {completedToday.map((task) => (
                   <div
                     key={task.id}
                     className="flex items-center gap-2 p-2 rounded-lg bg-surface-secondary"
                   >
-                    <span className="text-accent-foreground">✓</span>
-                    <span className="text-sm text-on-surface truncate">{task.title}</span>
+                    <span className="text-accent-foreground" aria-hidden="true">
+                      ✓
+                    </span>
+                    <span className="min-w-0 break-words text-sm text-on-surface [overflow-wrap:anywhere]">
+                      {task.title}
+                    </span>
                   </div>
                 ))}
               </div>
@@ -181,7 +245,7 @@ export function DailyReviewModal({ open, onComplete, tasks, onUpdateTask }: Dail
 
       case 1:
         return (
-          <div className="space-y-2 max-h-64 overflow-auto">
+          <div className="max-h-[min(16rem,40dvh)] space-y-2 overflow-y-auto overscroll-contain">
             {pendingToday.length === 0 ? (
               <p className="text-sm text-on-surface-muted text-center py-4">
                 All tasks completed! Nothing to carry over.
@@ -190,21 +254,25 @@ export function DailyReviewModal({ open, onComplete, tasks, onUpdateTask }: Dail
               pendingToday.map((task) => (
                 <div
                   key={task.id}
-                  className="flex items-center justify-between gap-2 p-2 rounded-lg bg-surface-secondary"
+                  className="flex flex-col items-stretch gap-2 rounded-lg bg-surface-secondary p-2 sm:flex-row sm:items-center sm:justify-between"
                 >
-                  <span className="text-sm text-on-surface flex-1 truncate">{task.title}</span>
-                  <div className="flex items-center gap-1.5 flex-shrink-0">
+                  <span className="min-w-0 flex-1 break-words text-sm text-on-surface [overflow-wrap:anywhere]">
+                    {task.title}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0 sm:justify-end">
                     <button
-                      onClick={() => handleMoveToTomorrow(task.id)}
+                      type="button"
+                      onClick={(event) => handleMoveToTomorrow(task.id, event.currentTarget)}
                       disabled={pending}
-                      className="px-2 py-1 text-xs font-medium rounded bg-accent-action/10 text-accent-foreground hover:bg-accent-action/20 transition-colors"
+                      className="min-h-6 break-words rounded bg-accent-action/10 px-2 py-1 text-xs font-medium text-accent-foreground transition-colors hover:bg-accent-action/20 [overflow-wrap:anywhere] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                     >
                       Move to Tomorrow
                     </button>
                     <button
-                      onClick={() => handleMoveToSomeday(task.id)}
+                      type="button"
+                      onClick={(event) => handleMoveToSomeday(task.id, event.currentTarget)}
                       disabled={pending}
-                      className="px-2 py-1 text-xs rounded text-on-surface-muted hover:bg-surface-tertiary transition-colors"
+                      className="min-h-6 rounded px-2 py-1 text-xs text-on-surface-muted transition-colors hover:bg-surface-tertiary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                     >
                       Someday
                     </button>
@@ -236,13 +304,15 @@ export function DailyReviewModal({ open, onComplete, tasks, onUpdateTask }: Dail
               {heavy ? "Heavy day ahead — consider trimming" : "Looks manageable"}
             </div>
             {tomorrowTasks.length > 0 && (
-              <div className="space-y-1 max-h-40 overflow-auto">
+              <div className="max-h-[min(10rem,40dvh)] space-y-1 overflow-y-auto overscroll-contain">
                 {tomorrowTasks.map((task) => (
                   <div
                     key={task.id}
                     className="flex items-center gap-2 p-2 rounded-lg bg-surface-secondary"
                   >
-                    <span className="text-sm text-on-surface truncate">{task.title}</span>
+                    <span className="break-words text-sm text-on-surface [overflow-wrap:anywhere]">
+                      {task.title}
+                    </span>
                   </div>
                 ))}
               </div>
@@ -253,7 +323,7 @@ export function DailyReviewModal({ open, onComplete, tasks, onUpdateTask }: Dail
 
       case 3:
         return (
-          <div className="text-center py-4">
+          <div className="break-words py-4 text-center [overflow-wrap:anywhere]">
             {completedToday.length > 0 && (
               <p className="text-lg font-semibold text-on-surface mb-2">Great work today!</p>
             )}
@@ -275,9 +345,9 @@ export function DailyReviewModal({ open, onComplete, tasks, onUpdateTask }: Dail
   return (
     <div
       ref={overlayRef}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm"
-      onClick={(e) => {
-        if (e.target === overlayRef.current && !pendingRef.current) onComplete();
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto overscroll-contain bg-black/40 p-2 backdrop-blur-sm sm:p-4"
+      onClick={(event) => {
+        if (event.target === overlayRef.current) requestDismiss();
       }}
       data-testid="daily-review-backdrop"
     >
@@ -287,29 +357,29 @@ export function DailyReviewModal({ open, onComplete, tasks, onUpdateTask }: Dail
         aria-modal="true"
         aria-labelledby="daily-review-title"
         aria-busy={pending || undefined}
-        className="w-full max-w-lg mx-4 bg-surface rounded-xl shadow-2xl border border-border animate-scale-fade-in p-6"
+        className="max-h-[calc(100dvh-1rem)] w-full max-w-lg overflow-y-auto overscroll-contain rounded-xl border border-border bg-surface p-3 shadow-2xl animate-scale-fade-in sm:p-6"
       >
         {/* Progress dots */}
-        <div className="flex justify-center gap-2 mb-6">
-          {STEPS.map((_, i) => (
-            <div
-              key={i}
-              className={`h-1.5 rounded-full transition-all ${
-                i === step ? "w-6 bg-accent-action" : "w-1.5 bg-surface-tertiary"
+        <div aria-hidden="true" className="mb-3 flex justify-center gap-2 sm:mb-6">
+          {STEPS.map((_, index) => (
+            <span
+              key={index}
+              className={`h-1.5 rounded-full transition-[width,background-color] ${
+                index === step ? "w-6 bg-accent-action" : "w-1.5 bg-surface-tertiary"
               }`}
             />
           ))}
         </div>
 
         {/* Icon + title */}
-        <div className="flex justify-center mb-3">
-          <div className="w-12 h-12 rounded-xl bg-accent-action/10 flex items-center justify-center">
-            <Icon size={24} className="text-accent-foreground" />
+        <div className="mb-3 flex justify-center">
+          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-accent-action/10">
+            <Icon aria-hidden="true" size={24} className="text-accent-foreground" />
           </div>
         </div>
         <h2
           id="daily-review-title"
-          className="text-lg font-semibold text-on-surface text-center mb-4"
+          className="mb-4 break-words text-center text-lg font-semibold text-on-surface text-balance [overflow-wrap:anywhere]"
         >
           {currentStep.title}
         </h2>
@@ -317,7 +387,10 @@ export function DailyReviewModal({ open, onComplete, tasks, onUpdateTask }: Dail
         {/* Step content */}
         {renderStepContent()}
 
-        <TaskMutationFeedback message={error} className="mt-4 text-sm text-error" />
+        <TaskMutationFeedback
+          message={error}
+          className="mt-4 break-words text-sm text-error [overflow-wrap:anywhere]"
+        />
 
         {pending && (
           <span role="status" aria-live="polite" className="sr-only">
@@ -326,29 +399,32 @@ export function DailyReviewModal({ open, onComplete, tasks, onUpdateTask }: Dail
         )}
 
         {/* Actions */}
-        <div className="flex justify-between mt-6">
+        <div className="mt-4 flex flex-wrap justify-between gap-2 sm:mt-6">
           {step > 0 ? (
             <button
-              onClick={() => setStep((s) => s - 1)}
+              type="button"
+              onClick={() => setStep((current) => current - 1)}
               disabled={pending}
-              className="px-4 py-2 text-sm text-on-surface-muted hover:text-on-surface transition-colors"
+              className="min-h-[44px] rounded px-4 py-2 text-sm text-on-surface-muted transition-colors hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
             >
               Back
             </button>
           ) : (
             <button
-              onClick={onComplete}
+              type="button"
+              onClick={requestDismiss}
               disabled={pending}
-              className="px-4 py-2 text-sm text-on-surface-muted hover:text-on-surface transition-colors"
+              className="min-h-[44px] rounded px-4 py-2 text-sm text-on-surface-muted transition-colors hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
             >
               Skip
             </button>
           )}
           <button
+            type="button"
             data-autofocus
-            onClick={isLast ? onComplete : () => setStep((s) => s + 1)}
+            onClick={isLast ? requestDismiss : () => setStep((current) => current + 1)}
             disabled={pending}
-            className="px-5 py-2 text-sm font-medium bg-accent-action text-on-accent-action rounded-lg hover:bg-accent-action-hover transition-colors"
+            className="min-h-[44px] rounded-lg bg-accent-action px-5 py-2 text-sm font-medium text-on-accent-action transition-colors hover:bg-accent-action-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
           >
             {isLast ? "End My Day" : "Next"}
           </button>

@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Task } from "../../../src/core/types.js";
+import type { TaskMutationOutcome } from "../../../src/ui/task-mutations.js";
 
 vi.mock("../../../src/utils/format-date.js", () => ({
   toDateKey: () => "2026-07-13",
@@ -12,6 +13,14 @@ vi.mock("../../../src/ui/context/SettingsContext.js", () => ({
 }));
 
 import { DailyPlanningModal } from "../../../src/ui/components/DailyPlanningModal.js";
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
 
 function todayTask(): Task {
   return {
@@ -113,6 +122,39 @@ describe("DailyPlanningModal accessibility", () => {
 
     await user.tab();
     expect(next).toHaveFocus();
+
+    await user.tab({ shift: true });
+    expect(skip).toHaveFocus();
+
+    await user.tab({ shift: true });
+    expect(next).toHaveFocus();
+  });
+
+  it("ignores Escape and backdrop events while a nested focus trap is topmost", () => {
+    const onComplete = vi.fn();
+    render(
+      <>
+        <DailyPlanningModal
+          open
+          onComplete={onComplete}
+          tasks={[todayTask()]}
+          projects={[]}
+          onUpdateTask={vi.fn()}
+        />
+        <div
+          role="dialog"
+          aria-label="Nested dialog"
+          data-focus-trap-active="true"
+          style={{ position: "fixed", zIndex: 60 }}
+        >
+          <button>Nested action</button>
+        </div>
+      </>,
+    );
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.click(screen.getByTestId("daily-planning-backdrop"));
+    expect(onComplete).not.toHaveBeenCalled();
   });
 
   it("closes on Escape when no mutation is pending", () => {
@@ -157,6 +199,71 @@ describe("DailyPlanningModal accessibility", () => {
 
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onComplete).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Save in progress. Wait for it to finish before closing the daily plan.",
+    );
+  });
+
+  it("blocks route and unload unmounts and retains a late rejected outcome for retry", async () => {
+    const pendingOutcome = deferred<TaskMutationOutcome<Task>>();
+    const onUpdateTask = vi
+      .fn()
+      .mockImplementationOnce(() => pendingOutcome.promise)
+      .mockResolvedValue({
+        state: "durably-acknowledged",
+        operation: "tasks.update",
+        committed: true,
+        value: todayTask(),
+      });
+    let navigationBlocker: (() => boolean) | undefined;
+    const registerNavigationBlocker = vi.fn((blocker: () => boolean) => {
+      navigationBlocker = blocker;
+      return () => undefined;
+    });
+    const props = {
+      onComplete: vi.fn(),
+      tasks: [
+        {
+          ...todayTask(),
+          dueDate: "2026-07-12T00:00:00.000Z",
+        },
+      ],
+      projects: [],
+      onUpdateTask,
+      registerNavigationBlocker,
+    };
+    const { rerender } = render(<DailyPlanningModal open {...props} />);
+
+    const reschedule = screen.getByRole("button", { name: "Reschedule to today" });
+    fireEvent.click(reschedule);
+    await waitFor(() => expect(screen.getByRole("dialog")).toHaveAttribute("aria-busy", "true"));
+
+    let navigationBlocked = false;
+    act(() => {
+      navigationBlocked = navigationBlocker?.() ?? false;
+    });
+    expect(navigationBlocked).toBe(true);
+    expect(screen.getByRole("alert")).toHaveTextContent("Save in progress");
+    const beforeUnload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(beforeUnload);
+    expect(beforeUnload.defaultPrevented).toBe(true);
+
+    rerender(<DailyPlanningModal open={false} {...props} />);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+    pendingOutcome.resolve({
+      state: "failed",
+      operation: "tasks.update",
+      committed: false,
+      message: "Late planning rejection",
+      retryable: true,
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Late planning rejection");
+    await waitFor(() => expect(reschedule).toHaveFocus());
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+    fireEvent.click(reschedule);
+    await waitFor(() => expect(onUpdateTask).toHaveBeenCalledTimes(2));
   });
 
   it("restores focus to the trigger when closed", () => {
@@ -338,5 +445,49 @@ describe("DailyPlanningModal accessibility", () => {
 
     fireEvent.click(screen.getByTestId("daily-planning-backdrop"));
     expect(onComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses a dynamic viewport scroll surface and wraps long content", () => {
+    render(
+      <DailyPlanningModal
+        open
+        onComplete={vi.fn()}
+        tasks={[
+          {
+            ...todayTask(),
+            dueDate: "2026-07-12T00:00:00.000Z",
+            title: "A planning task title that must wrap safely without pushing actions away",
+          },
+        ]}
+        projects={[]}
+        onUpdateTask={vi.fn()}
+      />,
+    );
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.className).toContain("max-h-[calc(100dvh-1rem)]");
+    expect(dialog.className).toContain("overflow-y-auto");
+    expect(dialog.className).toContain("overscroll-contain");
+    expect(screen.getByText(/A planning task title that must wrap safely/).className).toContain(
+      "break-words",
+    );
+  });
+
+  it("gives each estimate input a task-specific accessible name", () => {
+    render(
+      <DailyPlanningModal
+        open
+        onComplete={vi.fn()}
+        tasks={[todayTask()]}
+        projects={[]}
+        onUpdateTask={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(
+      screen.getByRole("spinbutton", { name: "Estimated minutes for Plan me" }),
+    ).toBeInTheDocument();
   });
 });

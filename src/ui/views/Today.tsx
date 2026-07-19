@@ -13,6 +13,7 @@ import { TodayHeader } from "./today/TodayHeader.js";
 import { TodayTaskList } from "./today/TodayTaskList.js";
 import { WorkloadCapacityBar } from "./today/WorkloadCapacityBar.js";
 import { useWeeklyReviewData } from "./today/useWeeklyReviewData.js";
+import type { RegisterNavigationBlocker } from "../hooks/useRouting.js";
 
 const EatTheFrog = lazy(() =>
   import("../components/EatTheFrog.js").then((module) => ({ default: module.EatTheFrog })),
@@ -58,6 +59,7 @@ interface TodayProps {
     returnFocusTarget: HTMLElement,
   ) => void;
   autoFocusTrigger?: number;
+  registerNavigationBlocker?: RegisterNavigationBlocker;
 }
 
 export function Today({
@@ -75,6 +77,7 @@ export function Today({
   onUpdateDueDate,
   onContextMenu,
   autoFocusTrigger,
+  registerNavigationBlocker,
 }: TodayProps) {
   const { settings } = useGeneralSettings();
   const [planningOpen, setPlanningOpen] = useState(false);
@@ -200,6 +203,7 @@ export function Today({
               tasks={tasks}
               projects={projects}
               onUpdateTask={onUpdateTask}
+              registerNavigationBlocker={registerNavigationBlocker}
             />
           </Suspense>
         </ErrorBoundary>
@@ -212,6 +216,7 @@ export function Today({
               onComplete={() => setReviewOpen(false)}
               tasks={tasks}
               onUpdateTask={onUpdateTask}
+              registerNavigationBlocker={registerNavigationBlocker}
             />
           </Suspense>
         </ErrorBoundary>

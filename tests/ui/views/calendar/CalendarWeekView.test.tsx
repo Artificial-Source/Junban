@@ -54,7 +54,7 @@ function makeTask(overrides: Partial<Task> = {}): Task {
 
 function makeProps(overrides: Record<string, unknown> = {}) {
   return {
-    selectedDate: new Date("2026-02-23"),
+    selectedDate: new Date("2026-02-23T12:00:00"),
     weekStartDay: 0,
     tasks: [makeTask()],
     projects: [] as Project[],
@@ -114,7 +114,7 @@ describe("CalendarWeekView", () => {
     expect(grid).toBeDefined();
   });
 
-  it("exposes sibling native buttons for open and completion", () => {
+  it("exposes sibling native buttons with phrasing-only descendants", () => {
     render(<CalendarWeekView {...makeProps()} />);
     const open = screen.getByRole("button", { name: "Open task: Week Task" });
     const complete = screen.getByRole("button", { name: "Complete task: Week Task" });
@@ -122,6 +122,18 @@ describe("CalendarWeekView", () => {
     expect(complete).toBeDefined();
     expect(open.closest("button")).toBe(open);
     expect(complete.closest("button")).toBe(complete);
+    expect(open.querySelector("div")).toBeNull();
+    expect(complete.className).toContain("min-h-6");
+    expect(complete.className).toContain("min-w-6");
+    expect(open.parentElement?.parentElement?.className).not.toContain("transition-all");
+  });
+
+  it("names each day header and associates its task region", () => {
+    render(<CalendarWeekView {...makeProps()} />);
+    const header = screen.getByRole("button", { name: "View Monday, February 23, 2026" });
+    const region = screen.getByRole("region", { name: "Monday, February 23, 2026" });
+    expect(header).toHaveAttribute("type", "button");
+    expect(region).toContainElement(screen.getByRole("button", { name: "Open task: Week Task" }));
   });
 
   it("toggles a task via the completion button", () => {
@@ -179,8 +191,10 @@ describe("CalendarWeekView", () => {
       }),
     });
     render(<CalendarWeekView {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "Complete task: Week Task" }));
+    const complete = screen.getByRole("button", { name: "Complete task: Week Task" });
+    fireEvent.click(complete);
     expect(await screen.findByRole("alert")).toHaveTextContent("Completion rejected");
+    await waitFor(() => expect(complete).toHaveFocus());
   });
 
   it("treats committed-persistence-pending as applied", async () => {

@@ -107,7 +107,7 @@ describe("useAppShortcuts", () => {
     }
   });
 
-  it("does not dispatch global shortcuts while a modal owns the keyboard", () => {
+  it("does not dispatch global shortcuts while the hook is disabled", () => {
     renderHook(() =>
       useAppShortcuts(
         setCommandPaletteOpen,
@@ -124,6 +124,20 @@ describe("useAppShortcuts", () => {
 
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "q", bubbles: true }));
     expect(mockHandleKeyDown).not.toHaveBeenCalled();
+  });
+
+  it("dynamically suppresses global shortcuts while any focus trap owns interaction", () => {
+    renderHook(() => useAppShortcuts(setCommandPaletteOpen, undo, redo));
+    const trap = document.createElement("div");
+    trap.dataset.focusTrapActive = "true";
+    document.body.append(trap);
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "q", bubbles: true }));
+    expect(mockHandleKeyDown).not.toHaveBeenCalled();
+
+    trap.remove();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "q", bubbles: true }));
+    expect(mockHandleKeyDown).toHaveBeenCalledTimes(1);
   });
 
   it("adds keydown event listener on mount", () => {

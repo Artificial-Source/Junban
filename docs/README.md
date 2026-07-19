@@ -49,6 +49,8 @@ Lightweight ADRs live in [`adr/README.md`](adr/README.md). Use them for durable 
 
 | If you change...                                | You must update...                                                              |
 | ----------------------------------------------- | ------------------------------------------------------------------------------- |
+| `src/ui/App.tsx`                                | `docs/frontend/COMPONENTS.md`, `docs/frontend/VIEWS.md`, `docs/guides/SECURITY.md` |
+| `src/ui/app/**`                                 | `docs/frontend/COMPONENTS.md`, `docs/frontend/VIEWS.md`, `docs/guides/SECURITY.md` |
 | `src/ui/components/**`                          | `docs/frontend/COMPONENTS.md`                                                   |
 | `src/ui/views/**`                               | `docs/frontend/VIEWS.md`                                                        |
 | `src/ui/context/**`                             | `docs/frontend/CONTEXT.md`                                                      |

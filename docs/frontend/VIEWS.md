@@ -105,6 +105,12 @@ Purpose:
 
 Related subviews and hooks live in `src/ui/views/calendar/`.
 
+Day and Week render a noninteractive `CalendarTaskCard` whose named sibling native buttons are **Open task: {title}** and **Complete task: {title}**/**Mark task incomplete: {title}**. The card uses valid phrasing content, with controls at least 24px and 32px for Day/mobile targets; explicit width, color, and opacity transitions honor reduced motion. Completion is a single-flight awaited mutation: the button is disabled and `aria-busy` while pending, applied-persistence-pending counts as applied, and rejection retains a local alert and focuses **Retry**. The `useId`-derived alert association remains stable across Day/Week rendering.
+
+### Daily Planning and Review dialogs
+
+Daily Planning and Daily Review are root-`body` portal dialogs above the Sidebar and below nested `z-50` modals. Each is a named `aria-modal` focus scope using `useFocusTrap`; only the topmost scope owns Escape, and a backdrop blocks pointer interaction with the full app shell. While a save is pending, backdrop/Escape dismissal, route/history navigation, and `beforeunload` are blocked. The unresolved dialog, draft, and any later error remain mounted, then focus the local **Retry** control. Short viewports and 200% zoom reflow into a scrollable dialog body without hiding actions. Playwright specs use real pointer hit-tests for both dialogs; the accessibility gate covers nested-modal ownership, pending-save recovery, and short-viewport/reflow behavior.
+
 ### Matrix
 
 `src/ui/views/Matrix.tsx`

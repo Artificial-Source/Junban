@@ -785,7 +785,12 @@ export function applicationMutationOptionsFromIdempotencyKey(
     const code = character.charCodeAt(0);
     return code <= 31 || code === 127;
   });
-  if (!value || value.length > APPLICATION_MUTATION_IDENTITY_MAX_LENGTH || hasControlCharacter) {
+  if (
+    !value ||
+    value.length > APPLICATION_MUTATION_IDENTITY_MAX_LENGTH ||
+    hasControlCharacter ||
+    value.includes(",")
+  ) {
     throw new ApplicationOperationError(
       "VALIDATION_ERROR",
       "Invalid Idempotency-Key header",
@@ -797,7 +802,7 @@ export function applicationMutationOptionsFromIdempotencyKey(
   if (!structured || structured.issuedAt > Date.now() + OPERATION_IDENTITY_MAX_FUTURE_SKEW_MS) {
     throw new ApplicationOperationError(
       "VALIDATION_ERROR",
-      "Invalid Idempotency-Key header",
+      "Idempotency-Key must be a valid Junban versioned operation identity",
       undefined,
       { committed: false, retryable: false },
     );

@@ -131,7 +131,7 @@ describe("CalendarDayView", () => {
     expect(screen.getByText("P1")).toBeDefined();
   });
 
-  it("exposes sibling native buttons for open and completion", () => {
+  it("exposes sibling native buttons with phrasing-only descendants", () => {
     render(<CalendarDayView {...makeProps()} />);
     const open = screen.getByRole("button", { name: "Open task: Test Task" });
     const complete = screen.getByRole("button", { name: "Complete task: Test Task" });
@@ -139,6 +139,10 @@ describe("CalendarDayView", () => {
     expect(complete).toBeDefined();
     expect(open.closest("button")).toBe(open);
     expect(complete.closest("button")).toBe(complete);
+    expect(open.querySelector("div")).toBeNull();
+    expect(complete.className).toContain("min-h-6");
+    expect(complete.className).toContain("min-w-6");
+    expect(open.parentElement?.parentElement?.className).not.toContain("transition-all");
   });
 
   it("toggles a task via the completion button", () => {
@@ -196,8 +200,10 @@ describe("CalendarDayView", () => {
       }),
     });
     render(<CalendarDayView {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "Complete task: Test Task" }));
+    const complete = screen.getByRole("button", { name: "Complete task: Test Task" });
+    fireEvent.click(complete);
     expect(await screen.findByRole("alert")).toHaveTextContent("Completion rejected");
+    await waitFor(() => expect(complete).toHaveFocus());
   });
 
   it("treats committed-persistence-pending as applied", async () => {

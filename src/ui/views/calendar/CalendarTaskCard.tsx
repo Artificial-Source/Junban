@@ -69,7 +69,7 @@ export function CalendarTaskCard({
     <div
       className={`group relative ${
         isDay ? "rounded-lg border-l-3" : "rounded-md border-l-2"
-      } ${priorityBorder} transition-all ${isCompleted ? "opacity-50" : "hover:shadow-sm"}`}
+      } ${priorityBorder} transition-[box-shadow,opacity] ${isCompleted ? "opacity-50" : "hover:shadow-sm"}`}
     >
       <div className="flex items-start">
         <button
@@ -80,8 +80,8 @@ export function CalendarTaskCard({
           aria-busy={completionPending || undefined}
           aria-describedby={completionError ? errorId : undefined}
           aria-label={completionLabel}
-          className={`shrink-0 flex items-center justify-center rounded text-on-surface-muted hover:text-accent-foreground-hover transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-wait disabled:opacity-60 ${
-            isDay ? "mt-0.5 p-1" : "mt-px p-1 md:p-0"
+          className={`flex min-h-6 min-w-6 shrink-0 items-center justify-center rounded text-on-surface-muted transition-colors hover:text-accent-foreground-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-wait disabled:opacity-60 ${
+            isDay ? "mt-0.5 min-h-8 min-w-8" : "mt-px"
           }`}
         >
           {isCompleted ? (
@@ -110,7 +110,7 @@ export function CalendarTaskCard({
           }`}
         >
           <span
-            className={`block line-clamp-2 ${
+            className={`block line-clamp-2 break-words [overflow-wrap:anywhere] ${
               isCompleted ? "line-through text-on-surface-muted" : "text-on-surface"
             }`}
           >
@@ -118,7 +118,7 @@ export function CalendarTaskCard({
           </span>
 
           {isDay ? (
-            <div className="flex items-center gap-2 mt-1 flex-wrap">
+            <span className="mt-1 flex flex-wrap items-center gap-2">
               {timeLabel && <span className="text-xs text-on-surface-muted">{timeLabel}</span>}
               {project && (
                 <span className="flex items-center gap-1 text-xs text-on-surface-muted">
@@ -144,17 +144,17 @@ export function CalendarTaskCard({
                   {task.tags.map((t) => `#${t.name}`).join(" ")}
                 </span>
               )}
-            </div>
+            </span>
           ) : (
             project && (
-              <div className="flex items-center gap-1 mt-0.5 ml-5 md:ml-4">
+              <span className="ml-5 mt-0.5 flex items-center gap-1 md:ml-4">
                 <span
                   className="inline-block w-1.5 h-1.5 rounded-full shrink-0"
                   style={{ backgroundColor: project.color }}
                   aria-hidden="true"
                 />
                 <span className="text-[10px] text-on-surface-muted truncate">{project.name}</span>
-              </div>
+              </span>
             )
           )}
         </button>

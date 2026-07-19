@@ -173,6 +173,30 @@ describe("useKeyboardNavigation", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("skips while a focus trap owns interaction", () => {
+    renderHook(() =>
+      useKeyboardNavigation({
+        tasks,
+        selectedTaskId: "t1",
+        onSelect,
+        onOpen,
+        onClose,
+        enabled: true,
+      }),
+    );
+
+    const trap = document.createElement("div");
+    trap.dataset.focusTrapActive = "true";
+    document.body.appendChild(trap);
+    fireKey("j");
+    fireKey("Enter");
+    fireKey("Escape");
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    trap.remove();
+  });
+
   it("skips when focus is in form elements", () => {
     renderHook(() =>
       useKeyboardNavigation({

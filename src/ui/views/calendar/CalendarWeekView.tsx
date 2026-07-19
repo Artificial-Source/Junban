@@ -5,6 +5,14 @@ import { CalendarTaskCard } from "./CalendarTaskCard.js";
 import type { Task, Project } from "../../../core/types.js";
 import type { TaskMutationOutcome } from "../../task-mutations.js";
 
+const SHORT_WEEKDAY_FORMATTER = new Intl.DateTimeFormat("en-US", { weekday: "short" });
+const FULL_DATE_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  weekday: "long",
+  month: "long",
+  day: "numeric",
+  year: "numeric",
+});
+
 interface CalendarWeekViewProps {
   selectedDate: Date;
   weekStartDay: number;
@@ -60,14 +68,17 @@ export function CalendarWeekView({
           {weekDays.map((day) => {
             const key = toDateKey(day);
             const isToday = key === today;
-            const weekday = day.toLocaleDateString("en-US", { weekday: "short" });
+            const weekday = SHORT_WEEKDAY_FORMATTER.format(day);
+            const fullDate = FULL_DATE_FORMATTER.format(day);
             const dayNum = day.getDate();
 
             return (
               <button
                 key={key}
+                type="button"
+                aria-label={`View ${fullDate}`}
                 onClick={() => onDayClick(day)}
-                className={`flex flex-col items-center py-3 md:py-2.5 min-h-[56px] md:min-h-0 transition-colors hover:bg-surface-secondary ${
+                className={`flex min-h-[56px] flex-col items-center py-3 transition-colors hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus md:min-h-0 md:py-2.5 ${
                   isToday ? "bg-accent-action/5" : ""
                 }`}
               >
@@ -96,11 +107,13 @@ export function CalendarWeekView({
             const key = toDateKey(day);
             const dayTasks = tasksByDay.get(key) ?? [];
             const isToday = key === today;
+            const fullDate = FULL_DATE_FORMATTER.format(day);
 
             return (
-              <div
+              <section
                 key={key}
-                className={`border-r border-border last:border-r-0 p-2 md:p-1.5 overflow-y-auto ${
+                aria-label={fullDate}
+                className={`overflow-y-auto border-r border-border p-2 last:border-r-0 md:p-1.5 ${
                   isToday ? "bg-accent-action/[0.03]" : ""
                 }`}
               >
@@ -116,7 +129,7 @@ export function CalendarWeekView({
                     />
                   ))}
                 </div>
-              </div>
+              </section>
             );
           })}
         </div>

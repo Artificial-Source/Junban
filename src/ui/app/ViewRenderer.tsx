@@ -191,6 +191,7 @@ export function ViewRenderer({
             onUpdateDueDate={handleUpdateDueDate}
             onContextMenu={handleContextMenu}
             autoFocusTrigger={addTaskTrigger}
+            registerNavigationBlocker={registerNavigationBlocker}
           />,
         );
       case "upcoming":

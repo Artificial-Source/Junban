@@ -1,0 +1,68 @@
+
+  VITE v6.4.3  ready in 383 ms
+
+  ➜  Local:   http://127.0.0.1:4175/
+[vite-plugin-static-copy] Collected 7 items.
+
+  VITE v6.4.3  ready in 360 ms
+
+  ➜  Local:   http://127.0.0.1:4175/
+[vite-plugin-static-copy] Collected 7 items.
+3:44:25 PM [vite] (ssr) warning:
+/home/xn3/Projects/Personal/ASF/Junban/src/plugins/loader.ts
+422|              loaded.manifest.main
+423|            );
+424|            return import(pathToFileURL(stagedEntry).href);
+   |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+425|          })() : await (async () => {
+426|            sandbox = createSandbox({
+The above dynamic import cannot be analyzed by Vite.
+See https://github.com/rollup/plugins/tree/master/packages/dynamic-import-vars#limitations for supported dynamic import formats. If this is intended to be left as-is, you can use the /* @vite-ignore */ comment inside the import() call to suppress this warning.
+
+  Plugin: vite:import-analysis
+  File: /home/xn3/Projects/Personal/ASF/Junban/src/plugins/loader.ts
+{"level":"info","time":"2026-07-19T21:44:25.845Z","module":"bootstrap","msg":"Initializing storage","mode":"sqlite"}
+{"level":"info","time":"2026-07-19T21:44:25.866Z","module":"migrate","msg":"Running database migrations"}
+{"level":"info","time":"2026-07-19T21:44:25.878Z","module":"migrate","msg":"Migrations applied successfully","backupPath":null}
+{"level":"info","time":"2026-07-19T21:44:25.880Z","module":"bootstrap","msg":"SQLite backend initialized","path":"/tmp/junban-dogfood-retest.Po0P9a/junban.db"}
+{"level":"info","time":"2026-07-19T21:44:25.880Z","module":"ai-provider","msg":"LLM provider registry initialized","providers":12}
+{"level":"info","time":"2026-07-19T21:44:25.882Z","module":"ai-tool-registry","msg":"Tool registry initialized","tools":38}
+{"level":"info","time":"2026-07-19T21:46:02.667Z","module":"plugin-loader","msg":"Scanning for built-in extensions in /home/xn3/Projects/Personal/ASF/Junban/src/plugins/builtin"}
+{"level":"info","time":"2026-07-19T21:46:02.668Z","module":"plugin-loader","msg":"Discovered built-in extension: Calendar v1.0.0"}
+{"level":"info","time":"2026-07-19T21:46:02.668Z","module":"plugin-loader","msg":"Discovered built-in extension: Cancelled v1.0.0"}
+{"level":"info","time":"2026-07-19T21:46:02.669Z","module":"plugin-loader","msg":"Discovered built-in extension: Completed v1.0.0"}
+{"level":"info","time":"2026-07-19T21:46:02.669Z","module":"plugin-loader","msg":"Discovered built-in extension: Quick Wins v1.0.0"}
+{"level":"info","time":"2026-07-19T21:46:02.669Z","module":"plugin-loader","msg":"Discovered built-in extension: Matrix v1.0.0"}
+{"level":"info","time":"2026-07-19T21:46:02.670Z","module":"plugin-loader","msg":"Discovered built-in extension: Pomodoro Timer v1.0.0"}
+{"level":"info","time":"2026-07-19T21:46:02.670Z","module":"plugin-loader","msg":"Discovered built-in extension: Someday / Maybe v1.0.0"}
+{"level":"info","time":"2026-07-19T21:46:02.670Z","module":"plugin-loader","msg":"Discovered built-in extension: Stats v1.0.0"}
+{"level":"info","time":"2026-07-19T21:46:02.670Z","module":"plugin-loader","msg":"Discovered built-in extension: Timeblocking v1.0.0"}
+{"level":"info","time":"2026-07-19T21:46:02.670Z","module":"plugin-loader","msg":"Discovered 9 built-in extension(s)"}
+{"level":"info","time":"2026-07-19T21:46:02.671Z","module":"plugin-loader","msg":"Scanning for plugins in /home/xn3/Projects/Personal/ASF/Junban/plugins"}
+{"level":"info","time":"2026-07-19T21:46:02.671Z","module":"plugin-loader","msg":"Discovered plugin: Example Plugin v2.0.0"}
+{"level":"info","time":"2026-07-19T21:46:02.671Z","module":"plugin-loader","msg":"Discovered 1 plugin(s)"}
+{"level":"info","time":"2026-07-19T21:46:02.672Z","module":"plugin-loader","msg":"Loading plugin: calendar"}
+{"level":"info","time":"2026-07-19T21:46:02.673Z","module":"plugin-loader","msg":"Built-in extension \"calendar\" not activated, skipping load"}
+{"level":"info","time":"2026-07-19T21:46:02.673Z","module":"plugin-loader","msg":"Loading plugin: cancelled"}
+{"level":"info","time":"2026-07-19T21:46:02.674Z","module":"plugin-loader","msg":"Built-in extension \"cancelled\" not activated, skipping load"}
+{"level":"info","time":"2026-07-19T21:46:02.674Z","module":"plugin-loader","msg":"Loading plugin: completed"}
+{"level":"info","time":"2026-07-19T21:46:02.674Z","module":"plugin-loader","msg":"Built-in extension \"completed\" not activated, skipping load"}
+{"level":"info","time":"2026-07-19T21:46:02.674Z","module":"plugin-loader","msg":"Loading plugin: dopamine-menu"}
+{"level":"info","time":"2026-07-19T21:46:02.674Z","module":"plugin-loader","msg":"Built-in extension \"dopamine-menu\" not activated, skipping load"}
+{"level":"info","time":"2026-07-19T21:46:02.674Z","module":"plugin-loader","msg":"Loading plugin: matrix"}
+{"level":"info","time":"2026-07-19T21:46:02.675Z","module":"plugin-loader","msg":"Built-in extension \"matrix\" not activated, skipping load"}
+{"level":"info","time":"2026-07-19T21:46:02.675Z","module":"plugin-loader","msg":"Loading plugin: pomodoro"}
+{"level":"info","time":"2026-07-19T21:46:02.675Z","module":"plugin-loader","msg":"Built-in extension \"pomodoro\" not activated, skipping load"}
+{"level":"info","time":"2026-07-19T21:46:02.675Z","module":"plugin-loader","msg":"Loading plugin: someday"}
+{"level":"info","time":"2026-07-19T21:46:02.675Z","module":"plugin-loader","msg":"Built-in extension \"someday\" not activated, skipping load"}
+{"level":"info","time":"2026-07-19T21:46:02.675Z","module":"plugin-loader","msg":"Loading plugin: stats"}
+{"level":"info","time":"2026-07-19T21:46:02.675Z","module":"plugin-loader","msg":"Built-in extension \"stats\" not activated, skipping load"}
+{"level":"info","time":"2026-07-19T21:46:02.675Z","module":"plugin-loader","msg":"Loading plugin: timeblocking"}
+{"level":"info","time":"2026-07-19T21:46:02.675Z","module":"plugin-loader","msg":"Built-in extension \"timeblocking\" not activated, skipping load"}
+{"level":"info","time":"2026-07-19T21:46:02.676Z","module":"plugin-loader","msg":"Loading plugin: example-plugin"}
+{"level":"info","time":"2026-07-19T21:46:02.676Z","module":"plugin-loader","msg":"Trusted community plugins disabled, skipping \"example-plugin\""}
+{"level":"info","time":"2026-07-19T21:51:21.562Z","module":"plugin-loader","msg":"Loading plugin: calendar"}
+{"level":"info","time":"2026-07-19T21:51:21.873Z","module":"plugin-loader","msg":"Loaded plugin: Calendar"}
+3:52:40 PM [vite] (client) page reload dogfood-output/20260719-152358-retest/report.md
+3:52:49 PM [vite] (client) page reload dogfood-output/20260719-122538/report.md
+3:53:21 PM [vite] (client) page reload goals/dogfood-remediation/execplan.md

@@ -1,3 +1,5 @@
+export type SettingsInitialFocus = "server-connection";
+
 export type SettingsTab =
   | "general"
   | "appearance"

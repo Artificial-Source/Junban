@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const appMocks = vi.hoisted(() => ({
   events: [] as string[],
+  dataTabInitialFocuses: [] as string[],
   setAppSetting: vi.fn(),
   updateSetting: vi.fn(),
   approvePluginPermissions: vi.fn(),
@@ -202,14 +203,40 @@ vi.mock("../../src/ui/app/AppLayout.js", () => ({
     </div>
   ),
 }));
-vi.mock("../../src/ui/views/settings/DataTab.js", () => ({
-  DataTab: () => (
-    <label>
-      Access token
-      <input aria-label="Access token" />
-    </label>
-  ),
-}));
+vi.mock("../../src/ui/views/settings/DataTab.js", async () => {
+  const React = await vi.importActual<typeof import("react")>("react");
+  return {
+    DataTab: ({
+      initialFocus,
+      onInitialFocusApplied,
+    }: {
+      initialFocus?: "server-connection";
+      onInitialFocusApplied?: () => void;
+    }) => {
+      const remoteServerRef = React.useRef<HTMLInputElement>(null);
+
+      React.useEffect(() => {
+        appMocks.dataTabInitialFocuses.push(initialFocus ?? "none");
+        if (initialFocus !== "server-connection" || !remoteServerRef.current) return;
+        const remoteServer = remoteServerRef.current;
+        queueMicrotask(() => {
+          remoteServer.focus();
+          onInitialFocusApplied?.();
+        });
+      }, [initialFocus, onInitialFocusApplied]);
+
+      return (
+        <>
+          <input ref={remoteServerRef} type="radio" aria-label="Remote server" />
+          <label>
+            Access token
+            <input aria-label="Access token" />
+          </label>
+        </>
+      );
+    },
+  };
+});
 vi.mock("../../src/ui/components/StatusBar.js", () => ({ StatusBar: () => null }));
 vi.mock("../../src/ui/hooks/useIsMobile.js", () => ({ useIsMobile: () => false }));
 vi.mock("../../src/ui/api/plugins.js", () => ({
@@ -227,6 +254,7 @@ describe("App onboarding Server Connection recovery", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     appMocks.events.length = 0;
+    appMocks.dataTabInitialFocuses.length = 0;
     appMocks.updateSetting.mockImplementation((key: string, value: string) =>
       Promise.resolve({ ok: false, key, value, error: "401 Unauthorized" }),
     );
@@ -234,7 +262,7 @@ describe("App onboarding Server Connection recovery", () => {
     appMocks.setAppSetting.mockRejectedValue(new Error("401 Unauthorized"));
   });
 
-  it("hands off after onboarding releases isolation, opens interactive Data token settings, and restores uncompleted onboarding", async () => {
+  it("hands off after onboarding releases isolation, focuses the one-shot server connection action, and restores uncompleted onboarding", async () => {
     render(<App />);
     const background = screen.getByRole("button", { name: "App background" });
     await waitFor(() => expect(background).toHaveProperty("inert", true));
@@ -254,6 +282,9 @@ describe("App onboarding Server Connection recovery", () => {
 
     const settings = await screen.findByRole("dialog", { name: "Settings" });
     const token = screen.getByRole("textbox", { name: "Access token" });
+    const remoteServer = screen.getByRole("radio", { name: "Remote server" });
+    await waitFor(() => expect(remoteServer).toHaveFocus());
+    expect(appMocks.dataTabInitialFocuses).toContain("server-connection");
     expect(screen.queryByRole("dialog", { name: "Set up Junban" })).toBeNull();
     expect(appMocks.events).toEqual(["settings tab:data"]);
     expect(background).toHaveProperty("inert", true);
@@ -273,5 +304,6 @@ describe("App onboarding Server Connection recovery", () => {
     expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
     expect(background).toHaveProperty("inert", true);
     expect(appMocks.setAppSetting).not.toHaveBeenCalled();
+    expect(appMocks.dataTabInitialFocuses).toEqual(["server-connection", "none"]);
   });
 });

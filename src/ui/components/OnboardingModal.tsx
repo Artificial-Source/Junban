@@ -14,7 +14,13 @@ import { StepReady } from "./onboarding/StepReady.js";
 import type { OnboardingModalProps, ThemeId, Preset } from "./onboarding/types.js";
 import { useFocusTrap } from "../hooks/useFocusTrap.js";
 
-export function OnboardingModal({ open, onComplete, onRequestOpenSettings }: OnboardingModalProps) {
+export function OnboardingModal({
+  open,
+  onComplete,
+  onRequestOpenSettings,
+  onRequestOpenServerConnectionSettings,
+  onInertRemoved,
+}: OnboardingModalProps) {
   const [step, setStep] = useState(0);
   const [selectedTheme, setSelectedTheme] = useState<ThemeId>("light");
   const [selectedAccent, setSelectedAccent] = useState("#3b82f6");
@@ -81,6 +87,7 @@ export function OnboardingModal({ open, onComplete, onRequestOpenSettings }: Onb
         if (ariaHidden === null) element.removeAttribute("aria-hidden");
         else element.setAttribute("aria-hidden", ariaHidden);
       }
+      onInertRemoved?.();
 
       const returnTarget = returnFocusTargetRef.current;
       if (
@@ -94,7 +101,7 @@ export function OnboardingModal({ open, onComplete, onRequestOpenSettings }: Onb
         }
       }
     };
-  }, [open]);
+  }, [onInertRemoved, open]);
 
   // The explicit target survives cleanup ordering differences while the
   // isolation effect makes the opener available before its final handoff.
@@ -250,9 +257,20 @@ export function OnboardingModal({ open, onComplete, onRequestOpenSettings }: Onb
         {step === 3 && <StepAI onSetWantsAI={setWantsAI} onNext={handleNext} />}
         {step === 4 && <StepReady />}
         {step === 4 && finishStatus === "error" && (
-          <p role="alert" className="mt-4 text-center text-sm text-error">
-            Some setup changes could not be saved. Check your connection, then retry setup.
-          </p>
+          <div className="mt-4 flex flex-col items-center gap-2 text-center">
+            <p role="alert" className="text-sm text-error">
+              Some setup changes could not be saved. Check your connection, then retry setup.
+            </p>
+            {onRequestOpenServerConnectionSettings && (
+              <button
+                type="button"
+                onClick={onRequestOpenServerConnectionSettings}
+                className="rounded-lg border border-border px-3 py-2 text-sm font-medium text-on-surface-secondary transition-colors hover:bg-surface-secondary hover:text-on-surface"
+              >
+                Open Server Connection settings
+              </button>
+            )}
+          </div>
         )}
 
         {/* Actions — Step 0: centered button, Steps 1-2: Back/Next, Step 3: own buttons, Step 4: centered finish */}

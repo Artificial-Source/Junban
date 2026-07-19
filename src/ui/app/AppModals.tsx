@@ -129,7 +129,10 @@ interface AppModalsProps {
 
   // Onboarding
   onboardingOpen: boolean;
+  onboardingSuspendedForSettings?: boolean;
   onCompleteOnboarding: () => void;
+  onRequestOpenServerConnectionSettings?: () => void;
+  onOnboardingInertRemoved?: () => void;
   handleOpenSettingsTab: (tab: SettingsTab) => void;
 
   // Toast
@@ -202,7 +205,10 @@ export function AppModals({
   onCloseExtractTasks,
   handleExtractedTasksCreate,
   onboardingOpen,
+  onboardingSuspendedForSettings,
   onCompleteOnboarding,
+  onRequestOpenServerConnectionSettings,
+  onOnboardingInertRemoved,
   handleOpenSettingsTab,
   toast,
   dismissToast,
@@ -325,13 +331,15 @@ export function AppModals({
           </Suspense>
         </ErrorBoundary>
       )}
-      {onboardingOpen && (
+      {(onboardingOpen || onboardingSuspendedForSettings) && (
         <ErrorBoundary fallback={modalFallback}>
           <Suspense fallback={modalFallback}>
             <OnboardingModal
               open={onboardingOpen}
               onComplete={onCompleteOnboarding}
               onRequestOpenSettings={(tab) => handleOpenSettingsTab(tab as SettingsTab)}
+              onRequestOpenServerConnectionSettings={onRequestOpenServerConnectionSettings}
+              onInertRemoved={onOnboardingInertRemoved}
             />
           </Suspense>
         </ErrorBoundary>

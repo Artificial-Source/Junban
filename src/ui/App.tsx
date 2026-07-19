@@ -335,6 +335,10 @@ function AppContent() {
   const [settingsReturnFocusTarget, setSettingsReturnFocusTarget] = useState<HTMLElement | null>(
     null,
   );
+  const [onboardingSuspendedForSettings, setOnboardingSuspendedForSettings] = useState(false);
+  const onboardingSettingsHandoffPendingRef = useRef(false);
+  const onboardingSettingsSuspendedRef = useRef(false);
+  const onboardingSettingsRestoreFrameRef = useRef<number | null>(null);
   const rememberSettingsTrigger = useCallback(() => {
     setSettingsReturnFocusTarget(
       document.activeElement instanceof HTMLElement ? document.activeElement : null,
@@ -354,9 +358,51 @@ function AppContent() {
     },
     [openSettingsTab, rememberSettingsTrigger, setSettingsOpen],
   );
+  const handleOpenOnboardingServerConnectionSettings = useCallback(() => {
+    // Do not write the completion marker: this is a recovery suspension, not
+    // successful onboarding. The modal reports its isolation cleanup before
+    // Settings is opened below.
+    onboardingSettingsHandoffPendingRef.current = true;
+    onboardingSettingsSuspendedRef.current = true;
+    setOnboardingSuspendedForSettings(true);
+    setOnboardingOpen(false);
+  }, [setOnboardingOpen]);
+  const handleOnboardingInertRemoved = useCallback(() => {
+    if (!onboardingSettingsHandoffPendingRef.current) return;
+    onboardingSettingsHandoffPendingRef.current = false;
+    // The source action is gone, so Settings must not attempt to restore focus
+    // to it when it closes.
+    setSettingsReturnFocusTarget(null);
+    beginNamedPerfSpan("junban:settings-open");
+    openSettingsTab("data");
+    setSettingsOpen(true);
+  }, [openSettingsTab, setSettingsOpen]);
+  const handleCompleteOnboarding = useCallback(() => {
+    onboardingSettingsHandoffPendingRef.current = false;
+    onboardingSettingsSuspendedRef.current = false;
+    setOnboardingSuspendedForSettings(false);
+    setOnboardingOpen(false);
+  }, [setOnboardingOpen]);
   const handleCloseSettings = useCallback(() => {
     const returnFocusTarget = settingsReturnFocusTarget;
     setSettingsOpen(false);
+
+    if (onboardingSettingsSuspendedRef.current) {
+      // Settings owns focus isolation until its unmount cleanup. Restore the
+      // still-uncompleted onboarding only on the following frame, after that
+      // scope has released the document.
+      if (onboardingSettingsRestoreFrameRef.current !== null) {
+        cancelAnimationFrame(onboardingSettingsRestoreFrameRef.current);
+      }
+      onboardingSettingsRestoreFrameRef.current = requestAnimationFrame(() => {
+        onboardingSettingsRestoreFrameRef.current = null;
+        if (!onboardingSettingsSuspendedRef.current) return;
+        onboardingSettingsSuspendedRef.current = false;
+        setOnboardingOpen(true);
+        setOnboardingSuspendedForSettings(false);
+      });
+      return;
+    }
 
     // The mobile Settings trigger lives in the navigation drawer. Reopen that
     // drawer before the final focus handoff so the exact trigger is available
@@ -367,7 +413,15 @@ function AppContent() {
         if (returnFocusTarget.isConnected) returnFocusTarget.focus({ preventScroll: true });
       });
     }
-  }, [isMobile, setDrawerOpen, setSettingsOpen, settingsReturnFocusTarget]);
+  }, [isMobile, setDrawerOpen, setOnboardingOpen, setSettingsOpen, settingsReturnFocusTarget]);
+  useEffect(
+    () => () => {
+      if (onboardingSettingsRestoreFrameRef.current !== null) {
+        cancelAnimationFrame(onboardingSettingsRestoreFrameRef.current);
+      }
+    },
+    [],
+  );
   const commands = useAppCommands(
     handleNavigate,
     handleOpenSettingsTab,
@@ -643,7 +697,10 @@ function AppContent() {
           onCloseExtractTasks={() => setExtractTasksOpen(false)}
           handleExtractedTasksCreate={handlers.handleExtractedTasksCreate}
           onboardingOpen={onboardingOpen}
-          onCompleteOnboarding={() => setOnboardingOpen(false)}
+          onboardingSuspendedForSettings={onboardingSuspendedForSettings}
+          onCompleteOnboarding={handleCompleteOnboarding}
+          onRequestOpenServerConnectionSettings={handleOpenOnboardingServerConnectionSettings}
+          onOnboardingInertRemoved={handleOnboardingInertRemoved}
           handleOpenSettingsTab={handleOpenSettingsTab}
           toast={toast}
           dismissToast={dismissToast}

@@ -532,8 +532,10 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
   - `onComplete: () => void`
   - `tasks: Task[]`
   - `projects: Project[]`
-- **Key Dependencies:** `lucide-react` (AlertTriangle, ListChecks, Clock, Rocket), `format-date.ts`, `SettingsContext`
+  - `onUpdateTask: (id: string, updates: UpdateTaskInput) => Promise<TaskMutationOutcome<Task>>`
+- **Key Dependencies:** `lucide-react` (AlertTriangle, ListChecks, Clock, Rocket), `format-date.ts`, `SettingsContext`, `useFocusTrap`
 - **Used By:** `App.tsx`
+- **Notes:** Renders as a named `role="dialog"`/`aria-modal="true"` focus scope with `useFocusTrap`, an `aria-labelledby` title, and `aria-busy` while a mutation is pending. Escape and backdrop dismissal are guarded while pending: they announce save-in-progress feedback instead of unmounting an unresolved mutation or its later failure. Async reschedule/finish settlements are mounted-guarded so a settlement after unmount cannot set state. A polite live status announces saving while pending, and the primary action carries `data-autofocus`. Rejected mutations retain the modal, selections, and focus with an accessible local alert rather than closing.
 
 ---
 
@@ -546,9 +548,10 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
   - `open: boolean`
   - `onComplete: () => void`
   - `tasks: Task[]`
-  - `onUpdateTask: (id: string, updates: Record<string, unknown>) => void`
-- **Key Dependencies:** `lucide-react` (Trophy, ArrowRight, CalendarCheck, PartyPopper), `format-date.ts`
+  - `onUpdateTask: (id: string, updates: UpdateTaskInput) => Promise<TaskMutationOutcome<Task>>`
+- **Key Dependencies:** `lucide-react` (Trophy, ArrowRight, CalendarCheck, PartyPopper), `format-date.ts`, `useFocusTrap`
 - **Used By:** `App.tsx`
+- **Notes:** Renders as a named `role="dialog"`/`aria-modal="true"` focus scope with `useFocusTrap`, an `aria-labelledby` title, and `aria-busy` while a mutation is pending. Escape and backdrop dismissal are guarded while pending: they announce save-in-progress feedback instead of unmounting an unresolved mutation or its later failure. Async carry-over settlements are mounted-guarded so a settlement after unmount cannot set state. A polite live status announces saving while pending, and the primary action carries `data-autofocus`. Rejected mutations retain the modal and focus with an accessible local alert rather than closing.
 
 ---
 
@@ -821,9 +824,11 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
   - `open: boolean`
   - `onComplete: () => void`
   - `onRequestOpenSettings?: (tab: string) => void`
+  - `onRequestOpenServerConnectionSettings?: () => void` -- opens Settings > Data so an operator can fix a server connection that blocked the finish step, without persisting onboarding completion
+  - `onInertRemoved?: () => void` -- signals that the modal's `inert`/`aria-hidden` isolation cleanup has run, so an ordered Settings handoff can proceed only after the onboarding scope has released the document
 - **Key Dependencies:** `SettingsContext`, plugin permission and app-setting APIs, onboarding step modules
 - **Used By:** `AppModals.tsx` after `App.tsx` checks `onboarding_completed`
-- **Notes:** The app opens or closes this wizard only after an acknowledged `onboarding_completed` read; only the persisted string `true` closes it, and read failure leaves setup undecided with an app-level Retry instead of silently skipping setup. It is one named `aria-modal` dialog with an exact focus trap/restoration target, body scroll lock, and sibling `inert`/`aria-hidden` isolation. Responsive padding, wrapping step cards, a dynamic-viewport clamp, and dialog-owned vertical scrolling keep **Get Started** and every later step reachable at 320x240 and the 160x120 effective 200%-zoom viewport. Completion awaits every preset/accent write and every required built-in plugin approval, then persists `onboarding_completed` last. Any rejected operation keeps the wizard open with selections intact and an actionable **Retry setup** alert; `onComplete` is never called for partial setup. In-flight attempts are fenced across close/unmount and StrictMode cleanup.
+- **Notes:** The app opens or closes this wizard only after an acknowledged `onboarding_completed` read; only the persisted string `true` closes it, and read failure leaves setup undecided with an app-level Retry instead of silently skipping setup. It is one named `aria-modal` dialog with an exact focus trap/restoration target, body scroll lock, and sibling `inert`/`aria-hidden` isolation. Responsive padding, wrapping step cards, a dynamic-viewport clamp, and dialog-owned vertical scrolling keep **Get Started** and every later step reachable at 320x240 and the 160x120 effective 200%-zoom viewport. Completion awaits every preset/accent write and every required built-in plugin approval, then persists `onboarding_completed` last. Any rejected operation keeps the wizard open with selections intact and an actionable **Retry setup** alert; `onComplete` is never called for partial setup. In-flight attempts are fenced across close/unmount and StrictMode cleanup. When the finish step fails, the wizard offers **Open Server Connection settings**; activating it suspends onboarding without writing the completion marker. `App` performs an ordered, non-inert handoff: it waits for the modal's `onInertRemoved` cleanup before opening Settings on the Data tab, so the two focus scopes never overlap. The still-uncompleted wizard is kept mounted (hidden) and restored on the following frame after Settings closes, so setup resumes exactly where it left off. Operator recovery does not expose or embed tokens; the Data tab's Server Connection controls remain the single place to enter or rotate a token.
 
 ---
 

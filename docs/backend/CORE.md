@@ -332,12 +332,11 @@ Section delete and reorder use storage transactions so a thrown write cannot lea
 ### `undo.ts`
 
 **Path:** `src/core/undo.ts`
-**Lines:** 67
 **Purpose:** Undo/redo manager implementing the command pattern. Each mutation is wrapped as an `UndoableAction` with execute and undo methods. Stack depth is capped at 50.
 **Key Exports:**
 
 - `UndoableAction` -- interface: `{ description: string; execute(): Promise<void>; undo(): Promise<void> }`
-- `UndoManager` -- class with serialized `perform`, token-aware `undoWithToken`/`redoWithToken`, convenience `undo`/`redo`, stack peeks/flags, and subscriptions. Undo/redo peek and await before moving an entry; rejection retains the exact source token and stack flags.
+- `UndoManager` -- class with serialized `perform`, token-aware `undoWithToken`/`redoWithToken`, convenience `undo`/`redo`, `undoAction(action)` for exact single-entry reversal, stack peeks/flags, and subscriptions. Undo/redo peek and await before moving an entry; rejection retains the exact source token and stack flags. `undoAction` finds one exact retained action by reference (using `findLastIndex`), undoes only that entry without disturbing unrelated newer entries, and moves it to redo only after its undo succeeds; it returns `null` when the action is no longer on the stack.
   **Key Dependencies:** None
   **Used By:**
 - `src/core/actions.ts` (creates undoable actions), UI components

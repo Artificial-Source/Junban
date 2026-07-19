@@ -165,6 +165,28 @@ describe("receipt-owned task actions", () => {
     ).not.toBeNull();
   });
 
+  it("retains the exact completion-undo identity across an uncertain retry", async () => {
+    const root = task("root");
+    const delta = completionDelta([root]);
+    const service = api();
+    service.completeTask.mockResolvedValue(completionReceipt(root, delta));
+    service.undoTaskCompletion
+      .mockRejectedValueOnce(new Error("lost undo response"))
+      .mockResolvedValueOnce(undefined);
+    const action = createCompleteAction(service, root);
+
+    await action.execute();
+    await expect(action.undo()).rejects.toThrow("lost undo response");
+    await action.undo();
+
+    expect(service.undoTaskCompletion).toHaveBeenCalledTimes(2);
+    expect(service.undoTaskCompletion.mock.calls[0][0]).toBe(delta);
+    expect(service.undoTaskCompletion.mock.calls[1][0]).toBe(delta);
+    expect(service.undoTaskCompletion.mock.calls[1][1].idempotencyKey).toBe(
+      service.undoTaskCompletion.mock.calls[0][1].idempotencyKey,
+    );
+  });
+
   it("deduplicates overlapping bulk roots by trusting one shared receipt", async () => {
     const root = task("root");
     const child = task("child", { parentId: root.id });

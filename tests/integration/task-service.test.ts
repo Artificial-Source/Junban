@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { createTestServices } from "./helpers.js";
-import type { TaskService } from "../../src/core/tasks.js";
-import type { TagService } from "../../src/core/tags.js";
+import { TaskService } from "../../src/core/tasks.js";
+import { TagService } from "../../src/core/tags.js";
 import type { ProjectService } from "../../src/core/projects.js";
 import type { IStorage } from "../../src/storage/interface.js";
 import { ConflictError, NotFoundError } from "../../src/core/errors.js";
@@ -243,6 +243,28 @@ describe("TaskService (integration)", () => {
 
       const nextDue = new Date(tasks[0].dueDate!);
       expect(nextDue.toISOString()).toBe("2025-06-16T10:00:00.000Z");
+    });
+
+    it("persists one pending source and no generated occurrence after exact immediate reversal", async () => {
+      const source = await taskService.create({
+        title: "Daily dogfood",
+        recurrence: "daily",
+        dueDate: "2025-06-15T10:00:00.000Z",
+      });
+
+      const completion = await taskService.complete(source.id);
+      expect(completion.completionDelta.createdOccurrences).toHaveLength(1);
+      await taskService.undoCompletion(completion.completionDelta);
+
+      const reloaded = new TaskService(storage, new TagService(storage));
+      const tasks = await reloaded.list();
+      expect(tasks).toEqual([
+        expect.objectContaining({
+          id: source.id,
+          status: "pending",
+          recurrenceSourceId: null,
+        }),
+      ]);
     });
 
     it("does not create next occurrence for non-recurring task", async () => {

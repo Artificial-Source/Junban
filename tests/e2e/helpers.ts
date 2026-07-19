@@ -171,6 +171,7 @@ export async function createTaskViaApi(
     estimatedMinutes?: number;
     deadline?: string;
     isSomeday?: boolean;
+    recurrence?: string;
     tags?: string[];
   },
 ) {

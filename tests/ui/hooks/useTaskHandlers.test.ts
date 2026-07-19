@@ -1,5 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, act } from "@testing-library/react";
+import { UndoManager, type UndoableAction } from "../../../src/core/undo.js";
+
+function createDeferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
 
 const mockCreateTask = vi.fn();
 const mockUpdateTask = vi.fn();
@@ -104,23 +115,10 @@ const failed = {
   retryable: false,
 };
 
-// Undo manager mock — preserves exact stack identity while exposing calls.
-const mockUndoStack: any[] = [];
-const mockRedoStack: any[] = [];
-const mockPerform = vi.fn().mockImplementation(async (action: any) => {
-  await action.execute();
-  mockUndoStack.push(action);
-  mockRedoStack.length = 0;
-});
-const mockUndoAction = vi.fn().mockImplementation(async (action: any) => {
-  const index = mockUndoStack.lastIndexOf(action);
-  if (index < 0) return null;
-  await action.undo();
-  mockUndoStack.splice(index, 1);
-  mockRedoStack.push(action);
-  return { token: index + 1, action };
-});
-const mockUndoManager = { perform: mockPerform, undoAction: mockUndoAction };
+// The hook tests exercise the real history lifecycle; spies only expose calls.
+let mockUndoManager: UndoManager;
+let mockPerform: ReturnType<typeof vi.spyOn>;
+let mockUndoAction: ReturnType<typeof vi.spyOn>;
 
 vi.mock("../../../src/ui/context/TaskContext.js", () => ({
   useTaskContext: () => ({
@@ -166,8 +164,26 @@ import { useTaskHandlers } from "../../../src/ui/hooks/useTaskHandlers.js";
 describe("useTaskHandlers", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockUndoStack.length = 0;
-    mockRedoStack.length = 0;
+    for (const mock of [
+      mockCreateTask,
+      mockUpdateTask,
+      mockCompleteTask,
+      mockDeleteTask,
+      mockRestoreTask,
+      mockUndoTaskCompletion,
+      mockUndoTaskUpdate,
+      mockUndoTaskDelete,
+      mockRefreshTasks,
+      mockPlaySound,
+      mockIndentTask,
+      mockOutdentTask,
+      mockReorderTasks,
+    ]) {
+      mock.mockReset();
+    }
+    mockUndoManager = new UndoManager();
+    mockPerform = vi.spyOn(mockUndoManager, "perform");
+    mockUndoAction = vi.spyOn(mockUndoManager, "undoAction");
     mockTasks = [pendingTask, externallyCompletedTask];
     mockCreateTask.mockResolvedValue(acknowledged({ id: "created" }));
     mockUpdateTask.mockResolvedValue(acknowledged({ id: "updated", updateDelta: mockUpdateDelta }));
@@ -391,6 +407,154 @@ describe("useTaskHandlers", () => {
     expect(mockPlaySound).toHaveBeenCalledWith("complete");
   });
 
+  it("single-flights concurrent completion calls without replacing the exact delta", async () => {
+    const delta = completionDelta([
+      {
+        id: "next-t1",
+        sourceId: "t1",
+        snapshot: { reminderOccurrences: [] },
+      },
+    ]);
+    const completion = createDeferred<ReturnType<typeof acknowledged>>();
+    mockCompleteTask.mockReturnValue(completion.promise);
+    const view = renderHook(() => useTaskHandlers(null));
+    let first!: Promise<unknown>;
+    let second!: Promise<unknown>;
+
+    await act(async () => {
+      first = view.result.current.handleToggleTask("t1");
+      second = view.result.current.handleToggleTask("t1");
+      await vi.waitFor(() => expect(mockCompleteTask).toHaveBeenCalledTimes(1));
+      completion.resolve(
+        acknowledged({ ...completedTask, recurrence: "daily", completionDelta: delta }),
+      );
+      await Promise.all([first, second]);
+    });
+
+    expect(mockPerform).toHaveBeenCalledTimes(1);
+    expect(mockCompleteTask).toHaveBeenCalledTimes(1);
+    mockTasks = [{ ...completedTask, recurrence: "daily" }, externallyCompletedTask];
+    view.rerender();
+    await act(async () => {
+      await view.result.current.handleToggleTask("t1");
+    });
+
+    expect(mockUndoTaskCompletion).toHaveBeenCalledWith(
+      delta,
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
+    expect(mockUpdateTask).not.toHaveBeenCalled();
+  });
+
+  it("retains completion identity across a retryable pre-commit rejection", async () => {
+    const delta = completionDelta();
+    mockCompleteTask
+      .mockResolvedValueOnce({
+        state: "failed",
+        operation: "tasks.complete",
+        committed: false,
+        code: "CAPACITY_EXCEEDED",
+        message: "try again",
+        retryable: true,
+      })
+      .mockResolvedValueOnce(acknowledged({ ...completedTask, completionDelta: delta }));
+    const view = renderHook(() => useTaskHandlers(null));
+
+    await act(async () => {
+      await view.result.current.handleToggleTask("t1");
+      await view.result.current.handleToggleTask("t1");
+    });
+
+    expect(mockCompleteTask).toHaveBeenCalledTimes(2);
+    expect(mockCompleteTask.mock.calls[1][1].idempotencyKey).toBe(
+      mockCompleteTask.mock.calls[0][1].idempotencyKey,
+    );
+    expect(mockUndoManager.canUndo()).toBe(true);
+  });
+
+  it("replays an ambiguous completion identity before exact reversal", async () => {
+    const delta = completionDelta([
+      {
+        id: "next-t1",
+        sourceId: "t1",
+        snapshot: { reminderOccurrences: [] },
+      },
+    ]);
+    mockCompleteTask
+      .mockResolvedValueOnce({
+        state: "failed",
+        operation: "tasks.complete",
+        committed: undefined,
+        message: "completion outcome unknown",
+        retryable: true,
+      })
+      .mockResolvedValueOnce(
+        acknowledged({ ...completedTask, recurrence: "daily", completionDelta: delta }),
+      );
+    const view = renderHook(() => useTaskHandlers(null));
+
+    await act(async () => {
+      await view.result.current.handleToggleTask("t1");
+    });
+    mockTasks = [{ ...completedTask, recurrence: "daily" }, externallyCompletedTask];
+    view.rerender();
+    await act(async () => {
+      await view.result.current.handleToggleTask("t1");
+    });
+
+    expect(mockCompleteTask).toHaveBeenCalledTimes(2);
+    expect(mockCompleteTask.mock.calls[1][1].idempotencyKey).toBe(
+      mockCompleteTask.mock.calls[0][1].idempotencyKey,
+    );
+    expect(mockUndoTaskCompletion).toHaveBeenCalledWith(
+      delta,
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
+    expect(mockUpdateTask).not.toHaveBeenCalled();
+    expect(mockUndoManager.peekRedo()?.action.description).toBe('Complete "Task 1"');
+  });
+
+  it("fails closed when ambiguous completion replay is terminally unavailable", async () => {
+    mockCompleteTask
+      .mockResolvedValueOnce({
+        state: "failed",
+        operation: "tasks.complete",
+        committed: undefined,
+        message: "completion outcome unknown",
+        retryable: true,
+      })
+      .mockResolvedValueOnce({
+        state: "failed",
+        operation: "tasks.complete",
+        committed: false,
+        code: "IDEMPOTENCY_OUTCOME_EXPIRED",
+        message: "completion receipt expired",
+        retryable: false,
+      });
+    const view = renderHook(() => useTaskHandlers(null));
+    let outcome: unknown;
+
+    await act(async () => {
+      await view.result.current.handleToggleTask("t1");
+    });
+    mockTasks = [{ ...completedTask, recurrence: "daily" }, externallyCompletedTask];
+    view.rerender();
+    await act(async () => {
+      outcome = await view.result.current.handleToggleTask("t1");
+    });
+
+    expect(outcome).toMatchObject({
+      state: "failed",
+      code: "IDEMPOTENCY_OUTCOME_EXPIRED",
+      committed: false,
+    });
+    expect(mockCompleteTask.mock.calls[1][1].idempotencyKey).toBe(
+      mockCompleteTask.mock.calls[0][1].idempotencyKey,
+    );
+    expect(mockUndoTaskCompletion).not.toHaveBeenCalled();
+    expect(mockUpdateTask).not.toHaveBeenCalled();
+  });
+
   it("uses the exact recurring completion receipt despite unrelated newer actions", async () => {
     const occurrence = {
       id: "next-t1",
@@ -438,9 +602,8 @@ describe("useTaskHandlers", () => {
       expect.objectContaining({ status: "pending" }),
       expect.anything(),
     );
-    expect(mockUndoStack).toHaveLength(1);
-    expect(mockUndoStack[0].description).toBe("Update task");
-    expect(mockRedoStack).toEqual([completionAction]);
+    expect(mockUndoManager.peekRedo()?.action).toBe(completionAction);
+    expect((await mockUndoManager.undo())?.description).toBe("Update task");
   });
 
   it("retains the exact undo identity across an uncertain immediate-reversal retry", async () => {
@@ -522,7 +685,8 @@ describe("useTaskHandlers", () => {
       expect.objectContaining({ idempotencyKey: expect.any(String) }),
     );
     expect(mockUpdateTask).not.toHaveBeenCalled();
-    expect(mockUndoStack[0]).toBe(mockPerform.mock.calls[0][0]);
+    expect(mockUndoManager.peekRedo()).toBeNull();
+    expect(mockUndoManager.canUndo()).toBe(true);
   });
 
   it("addresses a completion action by every cascaded task row it changed", async () => {
@@ -609,7 +773,7 @@ describe("useTaskHandlers", () => {
       committed: true,
       value: pendingTask,
     });
-    expect(mockRedoStack).toHaveLength(1);
+    expect(mockUndoManager.peekRedo()).not.toBeNull();
     expect(mockUpdateTask).not.toHaveBeenCalled();
   });
 
@@ -636,6 +800,47 @@ describe("useTaskHandlers", () => {
     expect(mockUpdateTask).not.toHaveBeenCalled();
   });
 
+  it("releases evicted completion authority with the real 50-entry history bound", async () => {
+    const delta = completionDelta([
+      {
+        id: "next-t1",
+        sourceId: "t1",
+        snapshot: { reminderOccurrences: [] },
+      },
+    ]);
+    mockCompleteTask.mockResolvedValueOnce(
+      acknowledged({ ...completedTask, recurrence: "daily", completionDelta: delta }),
+    );
+    const view = renderHook(() => useTaskHandlers(null));
+
+    await act(async () => {
+      await view.result.current.handleToggleTask("t1");
+      for (let index = 0; index < 50; index += 1) {
+        const unrelated: UndoableAction = {
+          description: `unrelated-${index}`,
+          execute: vi.fn().mockResolvedValue(undefined),
+          undo: vi.fn().mockResolvedValue(undefined),
+        };
+        await mockUndoManager.perform(unrelated);
+      }
+    });
+
+    mockTasks = [{ ...completedTask, recurrence: "daily" }, externallyCompletedTask];
+    view.rerender();
+    mockUndoAction.mockClear();
+    await act(async () => {
+      await view.result.current.handleToggleTask("t1");
+    });
+
+    expect(mockUndoAction).not.toHaveBeenCalled();
+    expect(mockUndoTaskCompletion).not.toHaveBeenCalled();
+    expect(mockUpdateTask).toHaveBeenCalledWith(
+      "t1",
+      { status: "pending", completedAt: null },
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
+  });
+
   it("falls back to a source-only update after reload discards UI-owned authority", async () => {
     const delta = completionDelta([
       {
@@ -653,8 +858,9 @@ describe("useTaskHandlers", () => {
     });
     beforeReload.unmount();
 
-    mockUndoStack.length = 0;
-    mockRedoStack.length = 0;
+    mockUndoManager = new UndoManager();
+    mockPerform = vi.spyOn(mockUndoManager, "perform");
+    mockUndoAction = vi.spyOn(mockUndoManager, "undoAction");
     mockTasks = [
       { ...completedTask, recurrence: "daily" },
       { ...pendingTask, id: "next-t1", recurrence: "daily", recurrenceSourceId: "t1" },

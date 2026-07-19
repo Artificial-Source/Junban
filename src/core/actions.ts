@@ -80,6 +80,10 @@ class RetryableMutationStep {
       throw error;
     }
   }
+
+  rotate(): void {
+    this.mutation = undefined;
+  }
 }
 
 function createCompletionAction(
@@ -106,6 +110,11 @@ function createCompletionAction(
       if (!ownedDelta) throw new Error("Completion has no committed transaction receipt to undo");
       await undoStep.run((mutation) => api.undoTaskCompletion(ownedDelta!, mutation));
       await api.refreshTasks();
+    },
+    discard() {
+      ownedDelta = undefined;
+      executeStep.rotate();
+      undoStep.rotate();
     },
   };
 }
@@ -148,6 +157,11 @@ function createDeleteActionForTasks(
       await undoStep.run((mutation) => api.undoTaskDelete(ownedDelta!, mutation));
       await api.refreshTasks();
     },
+    discard() {
+      ownedDelta = undefined;
+      executeStep.rotate();
+      undoStep.rotate();
+    },
   };
 }
 
@@ -182,6 +196,11 @@ export function createUpdateAction(
       if (!ownedDelta) throw new Error("Update has no committed transaction receipt to undo");
       await undoStep.run((mutation) => api.undoTaskUpdate(ownedDelta!, mutation));
       await api.refreshTasks();
+    },
+    discard() {
+      ownedDelta = undefined;
+      executeStep.rotate();
+      undoStep.rotate();
     },
   };
 }
@@ -226,6 +245,11 @@ export function createBulkUpdateAction(
       if (!ownedDelta) throw new Error("Bulk update has no committed transaction receipt to undo");
       await undoStep.run((mutation) => api.undoTaskUpdate(ownedDelta!, mutation));
       await api.refreshTasks();
+    },
+    discard() {
+      ownedDelta = undefined;
+      executeStep.rotate();
+      undoStep.rotate();
     },
   };
 }

@@ -187,6 +187,20 @@ describe("receipt-owned task actions", () => {
     );
   });
 
+  it("releases an exact completion delta when history discards the action", async () => {
+    const root = task("root");
+    const delta = completionDelta([root]);
+    const service = api();
+    service.completeTask.mockResolvedValue(completionReceipt(root, delta));
+    const action = createCompleteAction(service, root);
+
+    await action.execute();
+    action.discard?.();
+
+    await expect(action.undo()).rejects.toThrow("no committed transaction receipt");
+    expect(service.undoTaskCompletion).not.toHaveBeenCalled();
+  });
+
   it("deduplicates overlapping bulk roots by trusting one shared receipt", async () => {
     const root = task("root");
     const child = task("child", { parentId: root.id });

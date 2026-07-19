@@ -535,7 +535,7 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
   - `onUpdateTask: (id: string, updates: UpdateTaskInput) => Promise<TaskMutationOutcome<Task>>`
 - **Key Dependencies:** `lucide-react` (AlertTriangle, ListChecks, Clock, Rocket), `format-date.ts`, `SettingsContext`, `useFocusTrap`
 - **Used By:** `App.tsx`
-- **Notes:** Renders as a named `role="dialog"`/`aria-modal="true"` focus scope with `useFocusTrap`, an `aria-labelledby` title, and `aria-busy` while a mutation is pending. Escape and backdrop dismissal are guarded while pending: they announce save-in-progress feedback instead of unmounting an unresolved mutation or its later failure. Async reschedule/finish settlements are mounted-guarded so a settlement after unmount cannot set state. A polite live status announces saving while pending, and the primary action carries `data-autofocus`. Rejected mutations retain the modal, selections, and focus with an accessible local alert rather than closing.
+- **Notes:** Portals to the root `body` as a named `role="dialog"`/`aria-modal="true"` focus scope with `useFocusTrap`; its layer sits above the Sidebar and below nested `z-50` modals. The full app shell is pointer-blocked, and the topmost focus scope alone owns Escape. It has an `aria-labelledby` title and `aria-busy` while a mutation is pending. Pending save blocks backdrop/Escape dismissal, route/history navigation, and `beforeunload`; unresolved state and later errors remain mounted, then focus the local **Retry** control. Async reschedule/finish settlements are mounted-guarded so a settlement after unmount cannot set state. A polite live status announces saving while pending, and the primary action carries `data-autofocus`. At short viewports and 200% zoom, content reflows and the dialog body scrolls without hiding actions. Rejected mutations retain the modal, selections, and focus with an accessible local alert rather than closing.
 
 ---
 
@@ -551,7 +551,7 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
   - `onUpdateTask: (id: string, updates: UpdateTaskInput) => Promise<TaskMutationOutcome<Task>>`
 - **Key Dependencies:** `lucide-react` (Trophy, ArrowRight, CalendarCheck, PartyPopper), `format-date.ts`, `useFocusTrap`
 - **Used By:** `App.tsx`
-- **Notes:** Renders as a named `role="dialog"`/`aria-modal="true"` focus scope with `useFocusTrap`, an `aria-labelledby` title, and `aria-busy` while a mutation is pending. Escape and backdrop dismissal are guarded while pending: they announce save-in-progress feedback instead of unmounting an unresolved mutation or its later failure. Async carry-over settlements are mounted-guarded so a settlement after unmount cannot set state. A polite live status announces saving while pending, and the primary action carries `data-autofocus`. Rejected mutations retain the modal and focus with an accessible local alert rather than closing.
+- **Notes:** Portals to the root `body` as a named `role="dialog"`/`aria-modal="true"` focus scope with `useFocusTrap`; its layer sits above the Sidebar and below nested `z-50` modals. The full app shell is pointer-blocked, and the topmost focus scope alone owns Escape. It has an `aria-labelledby` title and `aria-busy` while a mutation is pending. Pending save blocks backdrop/Escape dismissal, route/history navigation, and `beforeunload`; unresolved state and later errors remain mounted, then focus the local **Retry** control. Async carry-over settlements are mounted-guarded so a settlement after unmount cannot set state. A polite live status announces saving while pending, and the primary action carries `data-autofocus`. At short viewports and 200% zoom, content reflows and the dialog body scrolls without hiding actions. Rejected mutations retain the modal and focus with an accessible local alert rather than closing.
 
 ---
 
@@ -641,6 +641,17 @@ Extracted sub-components used by `AIChatPanel.tsx`. Each handles a single concer
 ---
 
 ## Forms & Modals
+
+### CalendarTaskCard.tsx
+
+- **Path:** `src/ui/views/calendar/CalendarTaskCard.tsx`
+- **Purpose:** Shared noninteractive task card for Calendar Day and Week views.
+- **Key Exports:** `CalendarTaskCard`
+- **Key Dependencies:** `useId`, `useTaskCompletion`, `lucide-react`
+- **Used By:** `CalendarDayView.tsx`, `CalendarWeekView.tsx`
+- **Notes:** The card contains valid phrasing content only and exposes named sibling native buttons **Open task: {title}** and **Complete task: {title}** (or **Mark task incomplete: {title}**). Controls are at least 24px, with a 32px Day/mobile target. Width, color, and opacity transitions are explicit and honor reduced motion. Completion is single-flight, disabled, and `aria-busy` while pending; rejection retains a local alert and focuses **Retry**. Applied-persistence-pending is treated as applied and is never domain-retried. The stable `useId`-derived alert ID remains associated through Day/Week rendering.
+
+---
 
 ### DatePicker.tsx
 

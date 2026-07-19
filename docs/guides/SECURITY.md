@@ -199,6 +199,10 @@ When sync plugins are available, they must:
 - Handle conflicts without data loss (last-write-wins with conflict log)
 - Allow users to revoke sync access and delete remote data
 
+## First-run onboarding recovery
+
+Protected first-run onboarding does not persist `onboarding_completed` when its finish step cannot reach the configured server. It keeps the wizard uncompleted and opens **Settings > Data** with the token control focused so the operator can recover the connection and return to setup. The token is always entered by the user at runtime; it is never embedded in renderer assets, source, diagnostics, or logs. Onboarding recovery must not infer credentials from the URL, host, socket, or browser environment.
+
 ## Remote Server Exposure
 
 The standalone Hono server is local-only by default, but a loopback bind alone does not grant API access or establish local-user identity. Every protected standalone and Vite-inline route requires an explicit `API_TOKEN`; when it is omitted, protected reads and mutations fail closed. `/api/session-token`, its runtime cookie, `API_LOCAL_DEV_SESSION`, and `API_ALLOW_UNAUTHENTICATED_LAN` have been removed. Socket addresses, Host/origin values, and `Forwarded`/`X-Forwarded-*` headers are never credential sources, including behind a local reverse proxy. Binding `API_HOST=0.0.0.0` additionally refuses startup without `API_TOKEN`.

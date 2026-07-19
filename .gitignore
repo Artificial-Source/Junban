@@ -60,7 +60,6 @@ plugins/*/dist/
 # Development (local sprint tracking, prompts, results)
 docs/development/
 .plans/
-.tasks/
 
 # Misc
 .cache/

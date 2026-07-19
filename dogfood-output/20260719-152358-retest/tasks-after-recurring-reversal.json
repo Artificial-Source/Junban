@@ -1,0 +1,27 @@
+[
+  {
+    "id": "rG3WdqEHn3aBLc5v_r-Qz",
+    "title": "Retest recurring reversal",
+    "description": null,
+    "status": "pending",
+    "priority": null,
+    "dueDate": "2026-07-19T12:00:00.000Z",
+    "dueTime": false,
+    "completedAt": null,
+    "projectId": null,
+    "recurrence": "daily",
+    "recurrenceSourceId": null,
+    "parentId": null,
+    "remindAt": null,
+    "sortOrder": 0,
+    "estimatedMinutes": null,
+    "actualMinutes": null,
+    "deadline": null,
+    "isSomeday": false,
+    "sectionId": null,
+    "dreadLevel": null,
+    "createdAt": "2026-07-19T21:48:23.406Z",
+    "updatedAt": "2026-07-19T21:48:23.406Z",
+    "tags": []
+  }
+]

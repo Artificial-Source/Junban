@@ -1,0 +1,7 @@
+{
+  "success": true,
+  "data": {
+    "report": "# Page Load Profile - http://127.0.0.1:4175/#/inbox\n\n## Core Web Vitals\n  TTFB       33ms\n  LCP     5888ms\n  CLS       0.01\n  FCP     2164ms\n\n## React Hydration - no data (requires React profiling build)\n  Event: popstate                   0.1ms (15793.9 -> 15794)\n  Render                            0.4ms (15794.2 -> 15794.6)\n"
+  },
+  "error": null
+}

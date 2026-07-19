@@ -1,0 +1,232 @@
+[
+  {
+    "id": "calendar",
+    "name": "Calendar",
+    "version": "1.0.0",
+    "author": "ASF",
+    "description": "Browse scheduled work in day, week, and month calendar layouts.",
+    "enabled": false,
+    "permissions": ["task:read", "task:write", "project:read", "ui:view"],
+    "settings": [],
+    "builtin": true,
+    "icon": "calendar-days"
+  },
+  {
+    "id": "cancelled",
+    "name": "Cancelled",
+    "version": "1.0.0",
+    "author": "ASF",
+    "description": "Inspect cancelled tasks and restore them when plans change.",
+    "enabled": false,
+    "permissions": ["task:read", "task:write", "project:read", "ui:view"],
+    "settings": [],
+    "builtin": true,
+    "icon": "x-circle"
+  },
+  {
+    "id": "completed",
+    "name": "Completed",
+    "version": "1.0.0",
+    "author": "ASF",
+    "description": "Review completed tasks in a dedicated history view.",
+    "enabled": false,
+    "permissions": ["task:read", "project:read", "ui:view"],
+    "settings": [],
+    "builtin": true,
+    "icon": "check-circle-2"
+  },
+  {
+    "id": "dopamine-menu",
+    "name": "Quick Wins",
+    "version": "1.0.0",
+    "author": "ASF",
+    "description": "A playful quick-win view for easy tasks when momentum matters most.",
+    "enabled": false,
+    "permissions": ["task:read", "task:write", "ui:view"],
+    "settings": [],
+    "builtin": true,
+    "icon": "zap"
+  },
+  {
+    "id": "matrix",
+    "name": "Matrix",
+    "version": "1.0.0",
+    "author": "ASF",
+    "description": "Organize pending work with an Eisenhower-style priority matrix.",
+    "enabled": false,
+    "permissions": ["task:read", "task:write", "ui:view"],
+    "settings": [],
+    "builtin": true,
+    "icon": "compass"
+  },
+  {
+    "id": "pomodoro",
+    "name": "Pomodoro Timer",
+    "version": "1.0.0",
+    "author": "ASF",
+    "description": "Focus timer with configurable work/break intervals.",
+    "enabled": false,
+    "permissions": ["task:read", "commands", "ui:status", "ui:view", "storage", "settings"],
+    "settings": [
+      {
+        "id": "workMinutes",
+        "name": "Work Duration",
+        "type": "number",
+        "default": 25,
+        "min": 1,
+        "max": 120
+      },
+      {
+        "id": "breakMinutes",
+        "name": "Break Duration",
+        "type": "number",
+        "default": 5,
+        "min": 1,
+        "max": 60
+      },
+      {
+        "id": "longBreakMinutes",
+        "name": "Long Break Duration",
+        "type": "number",
+        "default": 15,
+        "min": 1,
+        "max": 60
+      },
+      {
+        "id": "sessionsBeforeLongBreak",
+        "name": "Sessions Before Long Break",
+        "type": "number",
+        "default": 4,
+        "min": 1,
+        "max": 10
+      }
+    ],
+    "builtin": true,
+    "icon": "timer"
+  },
+  {
+    "id": "someday",
+    "name": "Someday / Maybe",
+    "version": "1.0.0",
+    "author": "ASF",
+    "description": "A dedicated parking lot for ideas and lower-commitment tasks.",
+    "enabled": false,
+    "permissions": ["task:read", "task:write", "ui:view"],
+    "settings": [],
+    "builtin": true,
+    "icon": "lightbulb"
+  },
+  {
+    "id": "stats",
+    "name": "Stats",
+    "version": "1.0.0",
+    "author": "ASF",
+    "description": "Productivity metrics, streaks, and completion trends.",
+    "enabled": false,
+    "permissions": ["task:read", "ui:view"],
+    "settings": [],
+    "builtin": true,
+    "icon": "bar-chart-3"
+  },
+  {
+    "id": "timeblocking",
+    "name": "Timeblocking",
+    "version": "1.0.0",
+    "author": "ASF",
+    "description": "Akiflow-inspired time blocking — drag tasks onto a day/week timeline to schedule your day.",
+    "enabled": false,
+    "permissions": [
+      "task:read",
+      "task:write",
+      "commands",
+      "ui:view",
+      "ui:status",
+      "storage",
+      "settings",
+      "ai:tools"
+    ],
+    "settings": [
+      {
+        "id": "defaultDurationMinutes",
+        "name": "Default Block Duration",
+        "type": "select",
+        "default": "30",
+        "options": ["15", "30", "45", "60", "90", "120"]
+      },
+      {
+        "id": "workDayStart",
+        "name": "Work Day Start",
+        "type": "select",
+        "default": "09:00",
+        "options": ["06:00", "07:00", "08:00", "09:00", "10:00"]
+      },
+      {
+        "id": "workDayEnd",
+        "name": "Work Day End",
+        "type": "select",
+        "default": "17:00",
+        "options": ["16:00", "17:00", "18:00", "19:00", "20:00", "21:00", "22:00"]
+      },
+      {
+        "id": "gridIntervalMinutes",
+        "name": "Grid Interval",
+        "type": "select",
+        "default": "30",
+        "options": ["15", "30", "60"]
+      },
+      {
+        "id": "weekStartDay",
+        "name": "Week Start Day",
+        "type": "select",
+        "default": "monday",
+        "options": ["sunday", "monday"]
+      }
+    ],
+    "builtin": true,
+    "icon": "calendar-days"
+  },
+  {
+    "id": "example-plugin",
+    "name": "Example Plugin",
+    "version": "2.0.0",
+    "author": "ASF",
+    "description": "A complete example plugin demonstrating the Junban Plugin API: tasks, projects, tags, events, commands, status bar, and settings.",
+    "enabled": false,
+    "permissions": [
+      "task:read",
+      "task:write",
+      "project:read",
+      "tag:read",
+      "commands",
+      "ui:status",
+      "storage",
+      "settings"
+    ],
+    "settings": [
+      {
+        "id": "greeting",
+        "name": "Greeting Text",
+        "type": "text",
+        "default": "Hello from the example plugin!",
+        "description": "The text to display when the greet command is run"
+      },
+      {
+        "id": "showTaskCount",
+        "name": "Show Task Count",
+        "type": "boolean",
+        "default": true,
+        "description": "Show the number of pending tasks in the status bar"
+      },
+      {
+        "id": "defaultPriority",
+        "name": "Default Priority",
+        "type": "select",
+        "default": "none",
+        "description": "Default priority for tasks created by this plugin",
+        "options": ["none", "1", "2", "3", "4"]
+      }
+    ],
+    "builtin": false,
+    "icon": "🧩"
+  }
+]

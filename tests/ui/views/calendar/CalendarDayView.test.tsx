@@ -243,4 +243,24 @@ describe("CalendarDayView", () => {
     expect(props.onSelectTask).toHaveBeenCalledWith("t1");
     expect(props.onToggleTask).not.toHaveBeenCalled();
   });
+
+  it("keeps completion error associated when the task id contains invalid IDREF characters", async () => {
+    const unsafeId = "legacy id with spaces";
+    const props = makeProps({
+      tasks: [makeTask({ id: unsafeId, title: "Unsafe ID task" })],
+      onToggleTask: vi.fn().mockResolvedValue({
+        state: "failed",
+        operation: "tasks.complete",
+        committed: false,
+        message: "Completion rejected",
+        retryable: true,
+      }),
+    });
+    render(<CalendarDayView {...props} />);
+    const complete = screen.getByRole("button", { name: "Complete task: Unsafe ID task" });
+    fireEvent.click(complete);
+    const alert = await screen.findByRole("alert");
+    expect(complete).toHaveAttribute("aria-describedby", alert.id);
+    expect(alert.id).not.toContain(unsafeId);
+  });
 });

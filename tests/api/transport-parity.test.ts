@@ -901,6 +901,7 @@ describe("application transport parity", () => {
 
   it.each([
     { name: "blank", raw: "   " },
+    { name: "control character", raw: `${generateOperationIdentity()}\u0001` },
     {
       name: "duplicate",
       raw: [generateOperationIdentity(), generateOperationIdentity()],
@@ -926,7 +927,12 @@ describe("application transport parity", () => {
 
       expect(response).toMatchObject({
         status: 400,
-        body: { code: "VALIDATION_ERROR", committed: false, retryable: false },
+        body: {
+          error: "Invalid Idempotency-Key header",
+          code: "VALIDATION_ERROR",
+          committed: false,
+          retryable: false,
+        },
       });
       for (const services of configured) {
         expect(services.reminderDeliveryService.acquireOwner).not.toHaveBeenCalled();
@@ -958,6 +964,38 @@ describe("application transport parity", () => {
     }
   });
 
+  it("rejects malformed structured reminder keys with the canonical identity message in every transport", async () => {
+    const raw = "junban-2.invalid.nonce";
+    const configured: Services[] = [];
+    const { response } = await expectParity(
+      {
+        method: "POST",
+        path: "/api/reminders/owner/acquire",
+        body: { ownerId: "delivery-owner" },
+        idempotencyKey: raw,
+        direct: (operations) =>
+          operations.reminders.acquireOwner(
+            { ownerId: "delivery-owner" },
+            applicationMutationOptionsFromIdempotencyKey(raw),
+          ),
+      },
+      (services) => configured.push(services),
+    );
+
+    expect(response).toMatchObject({
+      status: 400,
+      body: {
+        error: "Idempotency-Key must be a valid Junban versioned operation identity",
+        code: "VALIDATION_ERROR",
+        committed: false,
+        retryable: false,
+      },
+    });
+    for (const services of configured) {
+      expect(services.reminderDeliveryService.acquireOwner).not.toHaveBeenCalled();
+    }
+  });
+
   it("rejects reminder keys beyond five minutes of future skew in every transport", async () => {
     const raw = structuredIdentityAt(Date.now() + 6 * 60_000);
     const configured: Services[] = [];
@@ -978,7 +1016,12 @@ describe("application transport parity", () => {
 
     expect(response).toMatchObject({
       status: 400,
-      body: { code: "VALIDATION_ERROR", committed: false, retryable: false },
+      body: {
+        error: "Idempotency-Key must be a valid Junban versioned operation identity",
+        code: "VALIDATION_ERROR",
+        committed: false,
+        retryable: false,
+      },
     });
     for (const services of configured) {
       expect(services.reminderDeliveryService.acquireOwner).not.toHaveBeenCalled();

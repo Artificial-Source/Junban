@@ -201,7 +201,7 @@ When sync plugins are available, they must:
 
 ## First-run onboarding recovery
 
-Protected first-run onboarding does not persist `onboarding_completed` when its finish step cannot reach the configured server. It keeps the wizard uncompleted and opens **Settings > Data** with the token control focused so the operator can recover the connection and return to setup. The token is always entered by the user at runtime; it is never embedded in renderer assets, source, diagnostics, or logs. Onboarding recovery must not infer credentials from the URL, host, socket, or browser environment.
+Protected first-run onboarding does not persist `onboarding_completed` when its finish step cannot reach the configured server. It keeps the wizard uncompleted and opens **Settings > Data** with a one-shot Server Connection focus: a fresh local browser focuses the **Remote server** radio, while an already configured remote or fixed Tauri-development connection focuses its visible token input. Normal Settings openings retain their standard Close-button focus. The token is always entered by the user at runtime; it is never embedded in renderer assets, source, diagnostics, or logs. Onboarding recovery must not infer credentials from the URL, host, socket, or browser environment.
 
 ## Remote Server Exposure
 

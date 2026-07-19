@@ -366,7 +366,7 @@ See the canonical [Troubleshooting guide](TROUBLESHOOTING.md) for SQLite migrati
 
 ### Onboarding cannot finish
 
-If the first-run onboarding finish step fails because the server connection is not configured, the wizard offers **Open Server Connection settings**. This suspends onboarding without marking it complete and opens Settings > Data, where you can enter the server URL and token (see [Remote Server Mode](#6-remote-server-mode-for-trusted-devices)). Closing Settings restores the wizard so you can retry setup. The token is entered only in Settings > Data and is never embedded in client assets.
+If the first-run onboarding finish step fails because the server connection is not configured, the wizard offers **Open Server Connection settings**. This suspends onboarding without marking it complete and opens Settings > Data. A fresh local browser focuses **Remote server**, the first required action before entering the server URL and token; when a remote or fixed Tauri-development connection already exposes its token input, that input receives focus instead (see [Remote Server Mode](#6-remote-server-mode-for-trusted-devices)). Closing Settings restores the wizard so you can retry setup, and later normal Settings openings return to their standard focus behavior. The token is entered only in Settings > Data and is never embedded in client assets.
 
 ### Port already in use
 

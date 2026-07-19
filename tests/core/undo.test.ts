@@ -93,6 +93,57 @@ describe("UndoManager", () => {
     expect(mgr.canRedo()).toBe(false);
   });
 
+  it("undoes an exact older action without undoing unrelated newer history", async () => {
+    const mgr = new UndoManager();
+    const log: string[] = [];
+    const completion = createAction("completion", log);
+    const unrelated = createAction("unrelated", log);
+
+    await mgr.perform(completion);
+    await mgr.perform(unrelated);
+
+    const reversed = await mgr.undoAction(completion);
+
+    expect(reversed?.action).toBe(completion);
+    expect(log).toEqual(["exec:completion", "exec:unrelated", "undo:completion"]);
+    expect(mgr.canUndo()).toBe(true);
+    expect(mgr.peekRedo()).toBe(reversed);
+
+    expect(await mgr.undo()).toBe(unrelated);
+    expect(await mgr.redo()).toBe(unrelated);
+    expect(await mgr.redo()).toBe(completion);
+    expect(log).toEqual([
+      "exec:completion",
+      "exec:unrelated",
+      "undo:completion",
+      "undo:unrelated",
+      "exec:unrelated",
+      "exec:completion",
+    ]);
+  });
+
+  it("does not disturb history when an exact action is unavailable or its undo fails", async () => {
+    const mgr = new UndoManager();
+    const unavailable = createAction("unavailable", []);
+    let shouldFail = true;
+    const retained: UndoableAction = {
+      description: "retained",
+      execute: vi.fn().mockResolvedValue(undefined),
+      undo: vi.fn(async () => {
+        if (shouldFail) throw new Error("exact undo failed");
+      }),
+    };
+    await mgr.perform(retained);
+
+    expect(await mgr.undoAction(unavailable)).toBeNull();
+    await expect(mgr.undoAction(retained)).rejects.toThrow("exact undo failed");
+    expect(mgr.canUndo()).toBe(true);
+    expect(mgr.canRedo()).toBe(false);
+
+    shouldFail = false;
+    expect((await mgr.undoAction(retained))?.action).toBe(retained);
+  });
+
   it("respects max stack depth (50)", async () => {
     const mgr = new UndoManager();
     const log: string[] = [];

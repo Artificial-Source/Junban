@@ -64,6 +64,23 @@ export class UndoManager {
     return entry?.action ?? null;
   }
 
+  /**
+   * Undo one exact retained action without disturbing unrelated newer entries.
+   * The action moves to redo only after its undo succeeds.
+   */
+  async undoAction(action: UndoableAction): Promise<UndoStackEntry | null> {
+    return this.runExclusive(async () => {
+      const index = this.undoStack.findLastIndex((entry) => entry.action === action);
+      if (index < 0) return null;
+      const entry = this.undoStack[index]!;
+      await entry.action.undo();
+      this.undoStack.splice(index, 1);
+      this.redoStack.push(entry);
+      this.notify();
+      return entry;
+    });
+  }
+
   /** Return the exact entry currently eligible for redo. */
   peekRedo(): UndoStackEntry | null {
     return this.redoStack.at(-1) ?? null;

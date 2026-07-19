@@ -9,6 +9,7 @@ import {
 } from "../../core/actions.js";
 import type { ApplicationMutationOptions } from "../../application/operations.js";
 import type { UndoableAction } from "../../core/undo.js";
+import type { TaskCompletionDelta } from "../../core/tasks.js";
 import type { Task, CreateTaskInput, UpdateTaskInput } from "../../core/types.js";
 import {
   isTaskMutationApplied,
@@ -48,6 +49,11 @@ interface RetainedActionRecord<T> {
 interface RetainedSubtask {
   mutation: ApplicationMutationOptions;
   input: CreateTaskInput;
+}
+
+interface RetainedCompletionAction extends RetainedActionRecord<Task> {
+  changedTaskIds: string[];
+  undoOutcome?: TaskMutationOutcome<Task[]>;
 }
 
 const RETAINED_CREATE_INPUT_LIMIT = 512;
@@ -95,6 +101,21 @@ async function performRetainedAction<T>(
   );
 }
 
+function selectCompletionUndoOutcome(
+  outcome: TaskMutationOutcome<Task[]>,
+  taskId: string,
+): TaskMutationOutcome<Task> {
+  if (outcome.state === "failed") return outcome;
+  const task = outcome.value.find((value) => value.id === taskId);
+  if (!task) {
+    return taskMutationErrorOutcome<Task>(
+      "tasks.undoCompletion",
+      new Error("Completion undo returned no result for the selected task"),
+    );
+  }
+  return { ...outcome, value: task };
+}
+
 function parsedCreateFingerprint(parsed: ParsedCreateTask): string {
   return JSON.stringify([
     parsed.title,
@@ -136,6 +157,27 @@ export function useTaskHandlers(
   const retainedLeafMutationsRef = useRef(new Map<string, ApplicationMutationOptions>());
   const retainedSubtasksRef = useRef(new Map<string, RetainedSubtask>());
   const retainedActionsRef = useRef(new Map<string, RetainedActionRecord<unknown>>());
+  const completionActionsByTaskIdRef = useRef(new Map<string, RetainedCompletionAction>());
+
+  const forgetCompletionAction = (record: RetainedCompletionAction): void => {
+    for (const taskId of record.changedTaskIds) {
+      if (completionActionsByTaskIdRef.current.get(taskId) === record) {
+        completionActionsByTaskIdRef.current.delete(taskId);
+      }
+    }
+    record.changedTaskIds = [];
+  };
+
+  const retainCompletionAction = (
+    record: RetainedCompletionAction,
+    delta: TaskCompletionDelta,
+  ): void => {
+    forgetCompletionAction(record);
+    record.changedTaskIds = delta.changedTasks.map((entry) => entry.id);
+    for (const taskId of record.changedTaskIds) {
+      completionActionsByTaskIdRef.current.set(taskId, record);
+    }
+  };
 
   // O(1) task lookups instead of O(n) per lookup
   const taskMap = useMemo(() => new Map(state.tasks.map((t) => [t.id, t])), [state.tasks]);
@@ -296,40 +338,87 @@ export function useTaskHandlers(
       return taskMutationErrorOutcome<Task>("tasks.update", new Error("Task not found"));
     }
 
+    if (task.status === "completed") {
+      const retainedCompletion = completionActionsByTaskIdRef.current.get(id);
+      if (retainedCompletion) {
+        retainedCompletion.undoOutcome = undefined;
+        try {
+          const undone = await undoManager.undoAction(retainedCompletion.action);
+          if (undone) {
+            const outcome = retainedCompletion.undoOutcome;
+            if (!outcome) {
+              return taskMutationErrorOutcome<Task>(
+                "tasks.undoCompletion",
+                new Error("The completion undo returned no outcome"),
+              );
+            }
+            return selectCompletionUndoOutcome(outcome, id);
+          }
+          // The action aged out or was already undone. Its receipt must not be
+          // used outside the exact history entry that owns redo semantics.
+          forgetCompletionAction(retainedCompletion);
+        } catch (error) {
+          if (retainedCompletion.undoOutcome) {
+            return selectCompletionUndoOutcome(retainedCompletion.undoOutcome, id);
+          }
+          recordError("tasks.undoCompletion", error);
+          return taskMutationErrorOutcome<Task>("tasks.undoCompletion", error);
+        }
+      }
+    }
+
     const operation = task.status === "completed" ? "tasks.update" : "tasks.complete";
     const fingerprint = JSON.stringify([operation, id, task.completedAt]);
     let record = retainedActionsRef.current.get(fingerprint) as
       | RetainedActionRecord<Task>
       | undefined;
     if (!record) {
-      const next = {} as RetainedActionRecord<Task>;
-      const scopedActionApi = {
-        ...actionApi,
-        updateTask: async (
-          taskId: string,
-          input: UpdateTaskInput,
-          mutation?: ApplicationMutationOptions,
-        ) => {
-          const result = await updateTask(taskId, input, mutation);
-          next.outcome = result;
-          return requireTaskMutationApplied(result).value;
-        },
-        completeTask: async (taskId: string, mutation?: ApplicationMutationOptions) => {
-          const result = await completeTask(taskId, mutation);
-          next.outcome = result;
-          return requireTaskMutationApplied(result).value;
-        },
-      };
-      next.action =
-        task.status === "completed"
-          ? createUpdateAction(
-              scopedActionApi,
-              id,
-              { status: "completed", completedAt: task.completedAt },
-              { status: "pending", completedAt: null },
-            )
-          : createCompleteAction(scopedActionApi, task as Task);
-      record = next;
+      if (task.status === "completed") {
+        const next = {} as RetainedActionRecord<Task>;
+        const scopedActionApi = {
+          ...actionApi,
+          updateTask: async (
+            taskId: string,
+            input: UpdateTaskInput,
+            mutation?: ApplicationMutationOptions,
+          ) => {
+            const result = await updateTask(taskId, input, mutation);
+            next.outcome = result;
+            return requireTaskMutationApplied(result).value;
+          },
+        };
+        next.action = createUpdateAction(
+          scopedActionApi,
+          id,
+          { status: "completed", completedAt: task.completedAt },
+          { status: "pending", completedAt: null },
+        );
+        record = next;
+      } else {
+        const next = { changedTaskIds: [] } as unknown as RetainedCompletionAction;
+        const scopedActionApi = {
+          ...actionApi,
+          completeTask: async (taskId: string, mutation?: ApplicationMutationOptions) => {
+            const result = await completeTask(taskId, mutation);
+            next.outcome = result;
+            if (isTaskMutationApplied(result)) {
+              retainCompletionAction(next, result.value.completionDelta);
+            }
+            return requireTaskMutationApplied(result).value;
+          },
+          undoTaskCompletion: async (
+            delta: TaskCompletionDelta,
+            mutation?: ApplicationMutationOptions,
+          ) => {
+            const result = await undoTaskCompletion(delta, mutation);
+            next.undoOutcome = result;
+            if (isTaskMutationApplied(result)) forgetCompletionAction(next);
+            return requireTaskMutationApplied(result).value;
+          },
+        };
+        next.action = createCompleteAction(scopedActionApi, task);
+        record = next;
+      }
       retainedActionsRef.current.set(fingerprint, record);
     }
 

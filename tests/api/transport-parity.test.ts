@@ -11,6 +11,7 @@ import {
 } from "../../src/core/errors.js";
 import {
   ApplicationOperationError,
+  applicationMutationOptionsFromIdempotencyKey,
   RequestBodyTooLargeError,
 } from "../../src/application/operations.js";
 import { aiRoutes } from "../../src/api/ai.js";
@@ -31,6 +32,38 @@ import { DEFAULT_JSON_BODY_LIMIT_BYTES } from "../../vite-api-routes/types.js";
 import { generateOperationIdentity } from "../../src/utils/ids.js";
 import { createReceiptStorage } from "../helpers/receipt-storage.js";
 import { OPERATION_RECEIPT_MAX_RESULT_BYTES } from "../../src/storage/operation-receipt-retention.js";
+
+function reminderLease(ownerId = "delivery-owner") {
+  return {
+    scope: "global" as const,
+    ownerId,
+    expiresAt: "2026-07-13T10:01:30.000Z",
+    createdAt: "2026-07-13T10:00:00.000Z",
+    updatedAt: "2026-07-13T10:00:00.000Z",
+  };
+}
+
+function reminderOccurrence() {
+  return {
+    id: "task%2Fone@2026-07-13T10:00:00.000Z",
+    taskId: "task/one",
+    scheduledAt: "2026-07-13T10:00:00.000Z",
+    status: "claimed" as const,
+    claimOwner: "delivery-owner",
+    claimExpiresAt: "2026-07-13T10:01:30.000Z",
+    attempts: 1,
+    nextAttemptAt: "2026-07-13T10:00:00.000Z",
+    deliveredAt: null,
+    deliveredChannel: null,
+    lastError: null,
+    createdAt: "2026-07-13T10:00:00.000Z",
+    updatedAt: "2026-07-13T10:00:00.000Z",
+  };
+}
+
+function structuredIdentityAt(issuedAt: number): string {
+  return `junban-1.${issuedAt.toString(36)}.${"A".repeat(21)}`;
+}
 
 function maximalTransportTask() {
   const timestamp = "2026-07-14T12:00:00.000Z";
@@ -144,7 +177,7 @@ interface ContractRequest {
   rawBody?: string;
   /** Test-only raw transport chunks for Hono and Vite body-reader parity. */
   bodyChunks?: Buffer[];
-  idempotencyKey?: string;
+  idempotencyKey?: string | string[];
   direct: (operations: ReturnType<typeof createDirectApplicationOperations>) => Promise<unknown>;
   successStatus?: number;
 }
@@ -235,21 +268,23 @@ function createServices() {
       getToday: vi.fn(),
     },
     reminderDeliveryService: {
-      acquireOwner: vi.fn((ownerId: string) => ({ acquired: true, lease: { ownerId } })),
-      renewOwner: vi.fn((ownerId: string) => ({ acquired: true, lease: { ownerId } })),
+      acquireOwner: vi.fn((ownerId: string) => ({ acquired: true, lease: reminderLease(ownerId) })),
+      renewOwner: vi.fn((ownerId: string) => ({ acquired: true, lease: reminderLease(ownerId) })),
       releaseOwner: vi.fn(() => ({ released: true })),
-      claimDue: vi.fn(() => ({
-        changes: 1,
-        occurrences: [{ id: "task%2Fone@2026-07-13T10:00:00.000Z", status: "claimed" }],
-      })),
+      claimDue: vi.fn(() => ({ changes: 1, occurrences: [reminderOccurrence()] })),
       delivered: vi.fn((id: string, _ownerId: string, channel: string) => ({
+        ...reminderOccurrence(),
         id,
-        status: "delivered",
+        status: "delivered" as const,
+        deliveredAt: "2026-07-13T10:00:01.000Z",
         deliveredChannel: channel,
       })),
       failed: vi.fn((id: string, _ownerId: string, error: string) => ({
+        ...reminderOccurrence(),
         id,
-        status: "pending",
+        status: "pending" as const,
+        claimOwner: null,
+        claimExpiresAt: null,
         lastError: error,
       })),
       diagnostics: vi.fn(() => ({
@@ -327,10 +362,14 @@ function createHonoRequest(services: Services) {
 
   return async (request: ContractRequest): Promise<ContractResponse> => {
     const { method, path, body, rawBody, bodyChunks } = request;
-    const headers = {
-      "Content-Type": "application/json",
-      ...(request.idempotencyKey ? { "Idempotency-Key": request.idempotencyKey } : {}),
-    };
+    const headers = new Headers({ "Content-Type": "application/json" });
+    if (request.idempotencyKey !== undefined) {
+      for (const value of Array.isArray(request.idempotencyKey)
+        ? request.idempotencyKey
+        : [request.idempotencyKey]) {
+        headers.append("Idempotency-Key", value);
+      }
+    }
     const response = bodyChunks
       ? await app.request(
           new Request(`http://localhost${path}`, {
@@ -386,7 +425,9 @@ function createViteRequest(services: Services, getServices = async () => service
     req.headers = {
       host: "localhost",
       "content-type": "application/json",
-      ...(request.idempotencyKey ? { "idempotency-key": request.idempotencyKey } : {}),
+      ...(request.idempotencyKey === undefined
+        ? {}
+        : { "idempotency-key": request.idempotencyKey }),
     };
 
     let ended = false;
@@ -626,6 +667,98 @@ describe("application transport parity", () => {
     }
   });
 
+  it.each([
+    {
+      name: "acquire",
+      request: {
+        method: "POST",
+        path: "/api/reminders/owner/acquire",
+        body: { ownerId: "delivery-owner" },
+        direct: (operations: ReturnType<typeof createDirectApplicationOperations>) =>
+          operations.reminders.acquireOwner({ ownerId: "delivery-owner" }),
+      },
+      corrupt: (services: Services) =>
+        services.reminderDeliveryService.acquireOwner.mockReturnValue({}),
+    },
+    {
+      name: "renew",
+      request: {
+        method: "POST",
+        path: "/api/reminders/owner/renew",
+        body: { ownerId: "delivery-owner" },
+        direct: (operations: ReturnType<typeof createDirectApplicationOperations>) =>
+          operations.reminders.renewOwner({ ownerId: "delivery-owner" }),
+      },
+      corrupt: (services: Services) =>
+        services.reminderDeliveryService.renewOwner.mockReturnValue({}),
+    },
+    {
+      name: "release",
+      request: {
+        method: "POST",
+        path: "/api/reminders/owner/release",
+        body: { ownerId: "delivery-owner" },
+        direct: (operations: ReturnType<typeof createDirectApplicationOperations>) =>
+          operations.reminders.releaseOwner({ ownerId: "delivery-owner" }),
+      },
+      corrupt: (services: Services) =>
+        services.reminderDeliveryService.releaseOwner.mockReturnValue({}),
+    },
+    {
+      name: "claim",
+      request: {
+        method: "POST",
+        path: "/api/reminders/claim",
+        body: { ownerId: "delivery-owner", limit: 10 },
+        direct: (operations: ReturnType<typeof createDirectApplicationOperations>) =>
+          operations.reminders.claimDue({ ownerId: "delivery-owner", limit: 10 }),
+      },
+      corrupt: (services: Services) =>
+        services.reminderDeliveryService.claimDue.mockReturnValue({
+          changes: 1,
+          occurrences: [{}],
+        }),
+    },
+    {
+      name: "delivered",
+      request: {
+        method: "POST",
+        path: "/api/reminders/occurrence-1/delivered",
+        body: { ownerId: "delivery-owner", channel: "desktop" },
+        direct: (operations: ReturnType<typeof createDirectApplicationOperations>) =>
+          operations.reminders.delivered("occurrence-1", {
+            ownerId: "delivery-owner",
+            channel: "desktop",
+          }),
+      },
+      corrupt: (services: Services) =>
+        services.reminderDeliveryService.delivered.mockReturnValue({}),
+    },
+    {
+      name: "failed",
+      request: {
+        method: "POST",
+        path: "/api/reminders/occurrence-1/failed",
+        body: { ownerId: "delivery-owner", error: "temporary" },
+        direct: (operations: ReturnType<typeof createDirectApplicationOperations>) =>
+          operations.reminders.failed("occurrence-1", {
+            ownerId: "delivery-owner",
+            error: "temporary",
+          }),
+      },
+      corrupt: (services: Services) => services.reminderDeliveryService.failed.mockReturnValue({}),
+    },
+  ])(
+    "masks malformed reminder $name results consistently in every transport",
+    async ({ request, corrupt }) => {
+      const { response } = await expectParity(request, corrupt);
+      expect(response).toEqual({
+        status: 500,
+        body: { error: "Internal server error", code: "INTERNAL_ERROR", committed: false },
+      });
+    },
+  );
+
   it("replays identical reminder claims by idempotency key in every transport", async () => {
     const identity = generateOperationIdentity();
     const request: ContractRequest = {
@@ -764,6 +897,128 @@ describe("application transport parity", () => {
     for (const services of invalidServices) {
       expect(services.reminderDeliveryService.acquireOwner).not.toHaveBeenCalled();
     }
+  });
+
+  it.each([
+    { name: "blank", raw: "   " },
+    {
+      name: "duplicate",
+      raw: [generateOperationIdentity(), generateOperationIdentity()],
+    },
+  ])(
+    "rejects $name explicit reminder keys before service dispatch in every transport",
+    async ({ raw }) => {
+      const configured: Services[] = [];
+      const { response } = await expectParity(
+        {
+          method: "POST",
+          path: "/api/reminders/owner/acquire",
+          body: { ownerId: "delivery-owner" },
+          idempotencyKey: raw,
+          direct: (operations) =>
+            operations.reminders.acquireOwner(
+              { ownerId: "delivery-owner" },
+              applicationMutationOptionsFromIdempotencyKey(raw),
+            ),
+        },
+        (services) => configured.push(services),
+      );
+
+      expect(response).toMatchObject({
+        status: 400,
+        body: { code: "VALIDATION_ERROR", committed: false, retryable: false },
+      });
+      for (const services of configured) {
+        expect(services.reminderDeliveryService.acquireOwner).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it("accepts old well-formed reminder keys in every transport", async () => {
+    const raw = structuredIdentityAt(1);
+    const configured: Services[] = [];
+    const { response } = await expectParity(
+      {
+        method: "POST",
+        path: "/api/reminders/owner/acquire",
+        body: { ownerId: "delivery-owner" },
+        idempotencyKey: raw,
+        direct: (operations) =>
+          operations.reminders.acquireOwner(
+            { ownerId: "delivery-owner" },
+            applicationMutationOptionsFromIdempotencyKey(raw),
+          ),
+      },
+      (services) => configured.push(services),
+    );
+
+    expect(response.status).toBe(200);
+    for (const services of configured) {
+      expect(services.reminderDeliveryService.acquireOwner).toHaveBeenCalledOnce();
+    }
+  });
+
+  it("rejects reminder keys beyond five minutes of future skew in every transport", async () => {
+    const raw = structuredIdentityAt(Date.now() + 6 * 60_000);
+    const configured: Services[] = [];
+    const { response } = await expectParity(
+      {
+        method: "POST",
+        path: "/api/reminders/owner/acquire",
+        body: { ownerId: "delivery-owner" },
+        idempotencyKey: raw,
+        direct: (operations) =>
+          operations.reminders.acquireOwner(
+            { ownerId: "delivery-owner" },
+            applicationMutationOptionsFromIdempotencyKey(raw),
+          ),
+      },
+      (services) => configured.push(services),
+    );
+
+    expect(response).toMatchObject({
+      status: 400,
+      body: { code: "VALIDATION_ERROR", committed: false, retryable: false },
+    });
+    for (const services of configured) {
+      expect(services.reminderDeliveryService.acquireOwner).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each([
+    {
+      name: "malformed JSON",
+      rawBody: "{",
+      expected: {
+        status: 400,
+        body: { error: "Invalid JSON in request body", code: "INVALID_JSON", committed: false },
+      },
+    },
+    {
+      name: "oversized JSON",
+      rawBody: `{"ownerId":"${"x".repeat(DEFAULT_JSON_BODY_LIMIT_BYTES + 1)}"}`,
+      expected: {
+        status: 413,
+        body: { error: "Request body too large", code: "PAYLOAD_TOO_LARGE", committed: false },
+      },
+    },
+  ])("parses reminder $name before invalid idempotency metadata", async ({ rawBody, expected }) => {
+    const request: ContractRequest = {
+      method: "POST",
+      path: "/api/reminders/owner/acquire",
+      rawBody,
+      idempotencyKey: "legacy-invalid-key",
+      direct: () => Promise.resolve(undefined),
+    };
+    const honoServices = createServices();
+    const viteServices = createServices();
+    const responses = await Promise.all([
+      createHonoRequest(honoServices)(request),
+      createViteRequest(viteServices)(request),
+    ]);
+    expect(responses).toEqual([expected, expected]);
+    expect(honoServices.reminderDeliveryService.acquireOwner).not.toHaveBeenCalled();
+    expect(viteServices.reminderDeliveryService.acquireOwner).not.toHaveBeenCalled();
   });
 
   it("bounds reminder owner IDs before any transport reaches the service", async () => {

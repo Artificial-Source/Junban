@@ -15,6 +15,7 @@ export function generateId(): string {
 }
 
 export const OPERATION_IDENTITY_VERSION = 1 as const;
+export const OPERATION_IDENTITY_MAX_FUTURE_SKEW_MS = 5 * 60_000;
 const OPERATION_IDENTITY_PREFIX = `junban-${OPERATION_IDENTITY_VERSION}`;
 const OPERATION_IDENTITY_PATTERN = /^junban-1\.([0-9a-z]{1,11})\.([0-9A-Za-z_-]{21})$/;
 let lastOperationIssuedAt = 0;

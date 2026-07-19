@@ -39,13 +39,33 @@ import {
   renewReminderOwner,
 } from "../../../src/ui/api/reminders.js";
 
+function occurrence(status: "pending" | "claimed" | "delivered" = "claimed") {
+  return {
+    id: "occurrence-1",
+    taskId: "task-1",
+    scheduledAt: "2026-07-13T12:00:00.000Z",
+    status,
+    claimOwner: status === "claimed" ? "owner-a" : null,
+    claimExpiresAt: status === "claimed" ? "2026-07-13T12:01:30.000Z" : null,
+    attempts: 1,
+    nextAttemptAt: "2026-07-13T12:00:00.000Z",
+    deliveredAt: status === "delivered" ? "2026-07-13T12:00:01.000Z" : null,
+    deliveredChannel: status === "delivered" ? "native" : null,
+    lastError: null,
+    createdAt: "2026-07-13T12:00:00.000Z",
+    updatedAt: "2026-07-13T12:00:01.000Z",
+  };
+}
+
 describe("reminder UI API direct adapter", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    for (const operation of Object.values(state.operations.reminders)) {
-      operation.mockResolvedValue({});
-    }
+    state.operations.reminders.acquireOwner.mockResolvedValue({ acquired: true, lease: null });
+    state.operations.reminders.renewOwner.mockResolvedValue({ acquired: true, lease: null });
+    state.operations.reminders.releaseOwner.mockResolvedValue({ released: true });
     state.operations.reminders.claimDue.mockResolvedValue([]);
+    state.operations.reminders.delivered.mockResolvedValue(occurrence("delivered"));
+    state.operations.reminders.failed.mockResolvedValue(occurrence("pending"));
   });
 
   it("routes every operation through the shared contract with its retained identity", async () => {
@@ -91,4 +111,43 @@ describe("reminder UI API direct adapter", () => {
       { idempotencyKey: identities.failed },
     );
   });
+
+  it.each([
+    [
+      "acquire",
+      state.operations.reminders.acquireOwner,
+      (key: string) => acquireReminderOwner("owner-a", key),
+    ],
+    [
+      "renew",
+      state.operations.reminders.renewOwner,
+      (key: string) => renewReminderOwner("owner-a", key),
+    ],
+    [
+      "release",
+      state.operations.reminders.releaseOwner,
+      (key: string) => releaseReminderOwner("owner-a", key),
+    ],
+    [
+      "claim",
+      state.operations.reminders.claimDue,
+      (key: string) => claimDueReminders("owner-a", key),
+    ],
+    [
+      "delivered",
+      state.operations.reminders.delivered,
+      (key: string) => markReminderDelivered("occurrence-1", "owner-a", "native", key),
+    ],
+    [
+      "failed",
+      state.operations.reminders.failed,
+      (key: string) => markReminderFailed("occurrence-1", "owner-a", "temporary", key),
+    ],
+  ])(
+    "rejects malformed direct %s results through the same runtime contract",
+    async (_name, mock, operation) => {
+      mock.mockResolvedValueOnce({});
+      await expect(operation(generateOperationIdentity())).rejects.toThrow(/invalid result/i);
+    },
+  );
 });

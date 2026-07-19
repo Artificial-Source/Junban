@@ -8,7 +8,17 @@ import {
   PostCommitDurabilityError,
   type DomainErrorCode,
 } from "../core/errors.js";
-import { generateOperationIdentity, parseOperationIdentity } from "../utils/ids.js";
+import {
+  generateOperationIdentity,
+  OPERATION_IDENTITY_MAX_FUTURE_SKEW_MS,
+  parseOperationIdentity,
+} from "../utils/ids.js";
+import {
+  parseReminderClaimOutcome,
+  parseReminderLeaseOutcome,
+  parseReminderOccurrenceOutcome,
+  parseReminderReleaseOutcome,
+} from "./reminder-results.js";
 import {
   assertDurableReceiptResultByteEstimate,
   assertDurableReceiptResultFits,
@@ -783,10 +793,11 @@ export function applicationMutationOptionsFromIdempotencyKey(
       { committed: false, retryable: false },
     );
   }
-  if (!parseOperationIdentity(value)) {
+  const structured = parseOperationIdentity(value);
+  if (!structured || structured.issuedAt > Date.now() + OPERATION_IDENTITY_MAX_FUTURE_SKEW_MS) {
     throw new ApplicationOperationError(
       "VALIDATION_ERROR",
-      "Idempotency-Key must be a valid Junban versioned operation identity",
+      "Invalid Idempotency-Key header",
       undefined,
       { committed: false, retryable: false },
     );
@@ -1714,40 +1725,47 @@ export function createApplicationOperations(
       acquireOwner: (input, mutation) =>
         mutate("reminders.acquireOwner", input, mutation, async () => {
           const parsed = parseInput(ReminderOwnerInput, input);
-          return services.reminderDeliveryService.acquireOwner(parsed.ownerId);
+          return parseReminderLeaseOutcome(
+            services.reminderDeliveryService.acquireOwner(parsed.ownerId),
+          );
         }),
       renewOwner: (input, mutation) =>
         mutate("reminders.renewOwner", input, mutation, async () => {
           const parsed = parseInput(ReminderOwnerInput, input);
-          return services.reminderDeliveryService.renewOwner(parsed.ownerId);
+          return parseReminderLeaseOutcome(
+            services.reminderDeliveryService.renewOwner(parsed.ownerId),
+          );
         }),
       releaseOwner: (input, mutation) =>
         mutate("reminders.releaseOwner", input, mutation, async () => {
           const parsed = parseInput(ReminderOwnerInput, input);
-          return services.reminderDeliveryService.releaseOwner(parsed.ownerId);
+          return parseReminderReleaseOutcome(
+            services.reminderDeliveryService.releaseOwner(parsed.ownerId),
+          );
         }),
       claimDue: (input, mutation) =>
         mutate("reminders.claimDue", input, mutation, async () => {
           const parsed = parseInput(ClaimDueRemindersInput, input);
-          return services.reminderDeliveryService.claimDue(parsed.ownerId, parsed.limit)
-            .occurrences;
+          return parseReminderClaimOutcome(
+            services.reminderDeliveryService.claimDue(parsed.ownerId, parsed.limit).occurrences,
+          );
         }),
       delivered: (occurrenceId, input, mutation) =>
         mutate("reminders.delivered", { occurrenceId, input }, mutation, async () => {
           const parsed = parseInput(CompleteReminderDeliveryInput, input);
-          return services.reminderDeliveryService.delivered(
-            id(occurrenceId),
-            parsed.ownerId,
-            parsed.channel,
+          return parseReminderOccurrenceOutcome(
+            services.reminderDeliveryService.delivered(
+              id(occurrenceId),
+              parsed.ownerId,
+              parsed.channel,
+            ),
           );
         }),
       failed: (occurrenceId, input, mutation) =>
         mutate("reminders.failed", { occurrenceId, input }, mutation, async () => {
           const parsed = parseInput(FailReminderDeliveryInput, input);
-          return services.reminderDeliveryService.failed(
-            id(occurrenceId),
-            parsed.ownerId,
-            parsed.error,
+          return parseReminderOccurrenceOutcome(
+            services.reminderDeliveryService.failed(id(occurrenceId), parsed.ownerId, parsed.error),
           );
         }),
       diagnostics: () => execute(async () => services.reminderDeliveryService.diagnostics()),

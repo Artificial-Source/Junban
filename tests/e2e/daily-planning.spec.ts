@@ -119,7 +119,10 @@ test.describe("Daily Planning Modal", () => {
     const dialog = page.getByRole("dialog", { name: "Review Overdue" });
     await expect(dialog).toBeVisible();
 
-    await page.locator('[data-testid="daily-planning-backdrop"]').click();
+    const backdrop = page.locator('[data-testid="daily-planning-backdrop"]');
+    const backdropBox = await backdrop.boundingBox();
+    expect(backdropBox).not.toBeNull();
+    await backdrop.click({ position: { x: backdropBox!.width - 4, y: 4 } });
     await expect(dialog).not.toBeVisible();
   });
 

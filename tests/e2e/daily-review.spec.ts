@@ -124,7 +124,10 @@ test.describe("Daily Review Modal", () => {
     const dialog = page.getByRole("dialog", { name: "Today's Wins" });
     await expect(dialog).toBeVisible();
 
-    await page.locator('[data-testid="daily-review-backdrop"]').click();
+    const backdrop = page.locator('[data-testid="daily-review-backdrop"]');
+    const backdropBox = await backdrop.boundingBox();
+    expect(backdropBox).not.toBeNull();
+    await backdrop.click({ position: { x: backdropBox!.width - 4, y: 4 } });
     await expect(dialog).not.toBeVisible();
   });
 

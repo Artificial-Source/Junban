@@ -1,7 +1,8 @@
-import { useState, useMemo, useCallback, useRef } from "react";
+import { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import { AlertTriangle, ListChecks, Clock, Rocket } from "lucide-react";
 import { toDateKey } from "../../utils/format-date.js";
 import { useGeneralSettings } from "../context/SettingsContext.js";
+import { useFocusTrap } from "../hooks/useFocusTrap.js";
 import type { Task, Project, UpdateTaskInput } from "../../core/types.js";
 import { isTaskMutationApplied, type TaskMutationOutcome } from "../task-mutations.js";
 import { TaskMutationFeedback, taskMutationThrownMessage } from "./TaskMutationFeedback.js";
@@ -43,6 +44,30 @@ export function DailyPlanningModal({
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(false);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useFocusTrap(dialogRef, open);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !pendingRef.current) {
+        e.preventDefault();
+        onComplete();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [open, onComplete]);
 
   const today = toDateKey(new Date());
 
@@ -77,23 +102,31 @@ export function DailyPlanningModal({
     return map;
   }, [projects]);
 
+  const setPendingIfMounted = useCallback((value: boolean) => {
+    if (mountedRef.current) setPending(value);
+  }, []);
+
+  const setErrorIfMounted = useCallback((message: string | null) => {
+    if (mountedRef.current) setError(message);
+  }, []);
+
   const handleReschedule = useCallback(
     async (id: string) => {
       if (pendingRef.current) return;
       pendingRef.current = true;
-      setPending(true);
-      setError(null);
+      setPendingIfMounted(true);
+      setErrorIfMounted(null);
       try {
         const outcome = await onUpdateTask(id, { dueDate: today });
-        if (!isTaskMutationApplied(outcome)) setError(outcome.message);
+        if (!isTaskMutationApplied(outcome)) setErrorIfMounted(outcome.message);
       } catch (caught) {
-        setError(taskMutationThrownMessage(caught, "The task could not be rescheduled."));
+        setErrorIfMounted(taskMutationThrownMessage(caught, "The task could not be rescheduled."));
       } finally {
         pendingRef.current = false;
-        setPending(false);
+        setPendingIfMounted(false);
       }
     },
-    [onUpdateTask, today],
+    [onUpdateTask, today, setPendingIfMounted, setErrorIfMounted],
   );
 
   const handleToggleExclude = useCallback((id: string) => {
@@ -116,8 +149,8 @@ export function DailyPlanningModal({
   const handleFinish = useCallback(async () => {
     if (pendingRef.current) return;
     pendingRef.current = true;
-    setPending(true);
-    setError(null);
+    setPendingIfMounted(true);
+    setErrorIfMounted(null);
     try {
       // Apply updated estimates in order and stop at the first rejected mutation.
       for (const [id, mins] of estimates) {
@@ -125,19 +158,19 @@ export function DailyPlanningModal({
         if (task && mins !== (task.estimatedMinutes ?? 0)) {
           const outcome = await onUpdateTask(id, { estimatedMinutes: mins });
           if (!isTaskMutationApplied(outcome)) {
-            setError(outcome.message);
+            setErrorIfMounted(outcome.message);
             return;
           }
         }
       }
       onComplete();
     } catch (caught) {
-      setError(taskMutationThrownMessage(caught, "The daily plan could not be saved."));
+      setErrorIfMounted(taskMutationThrownMessage(caught, "The daily plan could not be saved."));
     } finally {
       pendingRef.current = false;
-      setPending(false);
+      setPendingIfMounted(false);
     }
-  }, [estimates, todayTasks, onUpdateTask, onComplete]);
+  }, [estimates, todayTasks, onUpdateTask, onComplete, setPendingIfMounted, setErrorIfMounted]);
 
   if (!open) return null;
 
@@ -291,8 +324,22 @@ export function DailyPlanningModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
-      <div className="w-full max-w-full sm:max-w-lg mx-3 sm:mx-4 bg-surface rounded-xl shadow-2xl border border-border animate-scale-fade-in p-4 sm:p-6">
+    <div
+      ref={overlayRef}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm"
+      onClick={(e) => {
+        if (e.target === overlayRef.current && !pendingRef.current) onComplete();
+      }}
+      data-testid="daily-planning-backdrop"
+    >
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="daily-planning-title"
+        aria-busy={pending || undefined}
+        className="w-full max-w-full sm:max-w-lg mx-3 sm:mx-4 bg-surface rounded-xl shadow-2xl border border-border animate-scale-fade-in p-4 sm:p-6"
+      >
         {/* Progress dots */}
         <div className="flex justify-center gap-2 mb-6">
           {STEPS.map((_, i) => (
@@ -311,7 +358,10 @@ export function DailyPlanningModal({
             <Icon size={24} className="text-accent-foreground" />
           </div>
         </div>
-        <h2 className="text-lg font-semibold text-on-surface text-center mb-4">
+        <h2
+          id="daily-planning-title"
+          className="text-lg font-semibold text-on-surface text-center mb-4"
+        >
           {currentStep.title}
         </h2>
 
@@ -319,6 +369,12 @@ export function DailyPlanningModal({
         {renderStepContent()}
 
         <TaskMutationFeedback message={error} className="mt-4 text-sm text-error" />
+
+        {pending && (
+          <span role="status" aria-live="polite" className="sr-only">
+            Saving daily plan changes…
+          </span>
+        )}
 
         {/* Actions */}
         <div className="flex justify-between mt-6">
@@ -340,6 +396,7 @@ export function DailyPlanningModal({
             </button>
           )}
           <button
+            data-autofocus
             onClick={isLast ? () => void handleFinish() : () => setStep((s) => s + 1)}
             disabled={pending}
             className="px-5 py-2.5 text-sm font-medium bg-accent-action text-on-accent-action rounded-lg hover:bg-accent-action-hover transition-colors min-h-[44px]"

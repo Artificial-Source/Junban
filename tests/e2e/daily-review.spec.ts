@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expectNoUnexpectedAxeViolations } from "./accessibility.js";
 import {
   setupPage,
   createTaskViaApi,
@@ -82,5 +83,59 @@ test.describe("Daily Review Modal", () => {
     await navigateTo(page, "Upcoming");
 
     await expect(page.getByText("Carry me over")).toBeVisible({ timeout: 5000 });
+  });
+
+  test("modal exposes dialog semantics, initial focus, and focus trap", async ({ page }) => {
+    await navigateTo(page, "Today");
+    const opener = page.getByRole("button", { name: "End of Day" });
+    await opener.click();
+
+    const dialog = page.getByRole("dialog", { name: "Today's Wins" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toHaveAttribute("aria-modal", "true");
+
+    const next = page.getByRole("button", { name: "Next" });
+    await expect(next).toBeFocused();
+
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "Skip" }).first()).toBeFocused();
+
+    await page.keyboard.press("Tab");
+    await expect(next).toBeFocused();
+  });
+
+  test("closes on Escape and restores focus to the trigger", async ({ page }) => {
+    await navigateTo(page, "Today");
+    const opener = page.getByRole("button", { name: "End of Day" });
+    await opener.click();
+
+    const dialog = page.getByRole("dialog", { name: "Today's Wins" });
+    await expect(dialog).toBeVisible();
+
+    await page.keyboard.press("Escape");
+    await expect(dialog).not.toBeVisible();
+    await expect(opener).toBeFocused();
+  });
+
+  test("closes on backdrop click", async ({ page }) => {
+    await navigateTo(page, "Today");
+    await page.getByRole("button", { name: "End of Day" }).click();
+
+    const dialog = page.getByRole("dialog", { name: "Today's Wins" });
+    await expect(dialog).toBeVisible();
+
+    await page.locator('[data-testid="daily-review-backdrop"]').click();
+    await expect(dialog).not.toBeVisible();
+  });
+
+  test("modal passes axe accessibility scan", async ({ page }, testInfo) => {
+    await navigateTo(page, "Today");
+    await page.getByRole("button", { name: "End of Day" }).click();
+    await expect(page.getByRole("dialog", { name: "Today's Wins" })).toBeVisible();
+
+    await expectNoUnexpectedAxeViolations(page, testInfo, {
+      name: "daily-review-modal",
+      include: "[data-testid='daily-review-backdrop']",
+    });
   });
 });

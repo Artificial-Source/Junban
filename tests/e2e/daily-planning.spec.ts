@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expectNoUnexpectedAxeViolations } from "./accessibility.js";
 import { setupPage, createTaskViaApi, navigateTo, localDateKeyOffset } from "./helpers.js";
 
 test.describe("Daily Planning Modal", () => {
@@ -77,5 +78,65 @@ test.describe("Daily Planning Modal", () => {
     await navigateTo(page, "Today");
 
     await expect(page.getByText("Rescue this task")).toBeVisible({ timeout: 5000 });
+  });
+
+  test("modal exposes dialog semantics, initial focus, and focus trap", async ({ page }) => {
+    await navigateTo(page, "Today");
+    const opener = page.getByRole("button", { name: "Plan My Day" });
+    await opener.click();
+
+    const dialog = page.getByRole("dialog", { name: "Review Overdue" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toHaveAttribute("aria-modal", "true");
+
+    const next = page.getByRole("button", { name: "Next" });
+    await expect(next).toBeFocused();
+
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "Skip" }).first()).toBeFocused();
+
+    await page.keyboard.press("Tab");
+    await expect(next).toBeFocused();
+  });
+
+  test("closes on Escape and restores focus to the trigger", async ({ page }) => {
+    await navigateTo(page, "Today");
+    const opener = page.getByRole("button", { name: "Plan My Day" });
+    await opener.click();
+
+    const dialog = page.getByRole("dialog", { name: "Review Overdue" });
+    await expect(dialog).toBeVisible();
+
+    await page.keyboard.press("Escape");
+    await expect(dialog).not.toBeVisible();
+    await expect(opener).toBeFocused();
+  });
+
+  test("closes on backdrop click", async ({ page }) => {
+    await navigateTo(page, "Today");
+    await page.getByRole("button", { name: "Plan My Day" }).click();
+
+    const dialog = page.getByRole("dialog", { name: "Review Overdue" });
+    await expect(dialog).toBeVisible();
+
+    await page.locator('[data-testid="daily-planning-backdrop"]').click();
+    await expect(dialog).not.toBeVisible();
+  });
+
+  test("modal passes axe accessibility scan", async ({ page }, testInfo) => {
+    await createTaskViaApi(page, "Overdue planning task", {
+      dueDate: localDateKeyOffset(-1),
+    });
+    await page.reload();
+    await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
+
+    await navigateTo(page, "Today");
+    await page.getByRole("button", { name: "Plan My Day" }).click();
+    await expect(page.getByRole("dialog", { name: "Review Overdue" })).toBeVisible();
+
+    await expectNoUnexpectedAxeViolations(page, testInfo, {
+      name: "daily-planning-modal",
+      include: "[data-testid='daily-planning-backdrop']",
+    });
   });
 });

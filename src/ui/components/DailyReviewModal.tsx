@@ -1,6 +1,7 @@
-import { useState, useMemo, useCallback, useRef } from "react";
+import { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import { Trophy, ArrowRight, CalendarCheck, PartyPopper } from "lucide-react";
 import { toDateKey } from "../../utils/format-date.js";
+import { useFocusTrap } from "../hooks/useFocusTrap.js";
 import type { Task, UpdateTaskInput } from "../../core/types.js";
 import { isTaskMutationApplied, type TaskMutationOutcome } from "../task-mutations.js";
 import { TaskMutationFeedback, taskMutationThrownMessage } from "./TaskMutationFeedback.js";
@@ -32,6 +33,30 @@ export function DailyReviewModal({ open, onComplete, tasks, onUpdateTask }: Dail
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(false);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useFocusTrap(dialogRef, open);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !pendingRef.current) {
+        e.preventDefault();
+        onComplete();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [open, onComplete]);
 
   const today = toDateKey(new Date());
 
@@ -71,23 +96,33 @@ export function DailyReviewModal({ open, onComplete, tasks, onUpdateTask }: Dail
   const completionRate =
     todayTotal > 0 ? Math.round((completedToday.length / todayTotal) * 100) : 0;
 
+  const setPendingIfMounted = useCallback((value: boolean) => {
+    if (mountedRef.current) setPending(value);
+  }, []);
+
+  const setErrorIfMounted = useCallback((message: string | null) => {
+    if (mountedRef.current) setError(message);
+  }, []);
+
   const updateCarryOver = useCallback(
     async (id: string, updates: UpdateTaskInput) => {
       if (pendingRef.current) return;
       pendingRef.current = true;
-      setPending(true);
-      setError(null);
+      setPendingIfMounted(true);
+      setErrorIfMounted(null);
       try {
         const outcome = await onUpdateTask(id, updates);
-        if (!isTaskMutationApplied(outcome)) setError(outcome.message);
+        if (!isTaskMutationApplied(outcome)) setErrorIfMounted(outcome.message);
       } catch (caught) {
-        setError(taskMutationThrownMessage(caught, "The carry-over task could not be updated."));
+        setErrorIfMounted(
+          taskMutationThrownMessage(caught, "The carry-over task could not be updated."),
+        );
       } finally {
         pendingRef.current = false;
-        setPending(false);
+        setPendingIfMounted(false);
       }
     },
-    [onUpdateTask],
+    [onUpdateTask, setPendingIfMounted, setErrorIfMounted],
   );
 
   const handleMoveToTomorrow = useCallback(
@@ -238,8 +273,22 @@ export function DailyReviewModal({ open, onComplete, tasks, onUpdateTask }: Dail
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
-      <div className="w-full max-w-lg mx-4 bg-surface rounded-xl shadow-2xl border border-border animate-scale-fade-in p-6">
+    <div
+      ref={overlayRef}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm"
+      onClick={(e) => {
+        if (e.target === overlayRef.current && !pendingRef.current) onComplete();
+      }}
+      data-testid="daily-review-backdrop"
+    >
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="daily-review-title"
+        aria-busy={pending || undefined}
+        className="w-full max-w-lg mx-4 bg-surface rounded-xl shadow-2xl border border-border animate-scale-fade-in p-6"
+      >
         {/* Progress dots */}
         <div className="flex justify-center gap-2 mb-6">
           {STEPS.map((_, i) => (
@@ -258,7 +307,10 @@ export function DailyReviewModal({ open, onComplete, tasks, onUpdateTask }: Dail
             <Icon size={24} className="text-accent-foreground" />
           </div>
         </div>
-        <h2 className="text-lg font-semibold text-on-surface text-center mb-4">
+        <h2
+          id="daily-review-title"
+          className="text-lg font-semibold text-on-surface text-center mb-4"
+        >
           {currentStep.title}
         </h2>
 
@@ -266,6 +318,12 @@ export function DailyReviewModal({ open, onComplete, tasks, onUpdateTask }: Dail
         {renderStepContent()}
 
         <TaskMutationFeedback message={error} className="mt-4 text-sm text-error" />
+
+        {pending && (
+          <span role="status" aria-live="polite" className="sr-only">
+            Saving daily review changes…
+          </span>
+        )}
 
         {/* Actions */}
         <div className="flex justify-between mt-6">
@@ -287,6 +345,7 @@ export function DailyReviewModal({ open, onComplete, tasks, onUpdateTask }: Dail
             </button>
           )}
           <button
+            data-autofocus
             onClick={isLast ? onComplete : () => setStep((s) => s + 1)}
             disabled={pending}
             className="px-5 py-2 text-sm font-medium bg-accent-action text-on-accent-action rounded-lg hover:bg-accent-action-hover transition-colors"

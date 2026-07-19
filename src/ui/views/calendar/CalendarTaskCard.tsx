@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { Circle, CheckCircle2 } from "lucide-react";
 import { useTaskCompletion } from "../../hooks/useTaskCompletion.js";
 import { TaskMutationFeedback } from "../../components/TaskMutationFeedback.js";
@@ -50,7 +51,7 @@ export function CalendarTaskCard({
     pending: completionPending,
   } = useTaskCompletion({ task, onToggle: onToggleTask });
 
-  const errorId = `calendar-task-completion-error-${task.id}`;
+  const errorId = `${useId()}-calendar-task-feedback`;
 
   const priorityBorder =
     !isCompleted && priority

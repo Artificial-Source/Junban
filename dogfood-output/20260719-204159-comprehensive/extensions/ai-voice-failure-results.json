@@ -1,0 +1,13 @@
+{
+  "consoleErrors": [],
+  "pageErrors": [],
+  "aiOutageShowsConnectionError": true,
+  "aiOutageOffersRetry": true,
+  "aiToolTaskCountAfterOutage": 0,
+  "aiOutageCreatedNoDuplicate": true,
+  "voiceControlInitiallyVisible": true,
+  "voiceControlRecoveredIdle": true,
+  "voiceFailureFeedback": [],
+  "voiceDeniedPermissionIsSilent": true,
+  "passed": true
+}

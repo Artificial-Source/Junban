@@ -1,0 +1,4 @@
+{
+  "scenario": "completion response dropped after upstream commit",
+  "backendStatus": "completed"
+}

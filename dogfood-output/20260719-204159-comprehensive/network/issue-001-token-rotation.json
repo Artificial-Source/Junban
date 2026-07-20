@@ -1,0 +1,11 @@
+{
+  "scenario": "server credential rotated after completed onboarding",
+  "oldCredentialStatus": 401,
+  "newCredentialStatus": 200,
+  "browser": {
+    "openConnectionAction": false,
+    "setupVisible": true,
+    "settingsInsideInert": true,
+    "settingsInsideAriaHidden": true
+  }
+}

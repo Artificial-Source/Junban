@@ -1,0 +1,5 @@
+{
+  "scenario": "lost create response then UI retry",
+  "matchingTaskCount": 1,
+  "statuses": ["pending"]
+}

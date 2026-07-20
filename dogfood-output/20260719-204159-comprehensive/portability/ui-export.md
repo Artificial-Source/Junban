@@ -1,0 +1,6 @@
+- [ ] Multi-client edit from tab one (P3)
+- [x] Fault recovery create
+- [x] Fault recovery complete repro
+- [ ] Offline create recovery
+- [ ] Locked database recovery
+- [x] CLI shared task

@@ -1,0 +1,31 @@
+{"level":"info","time":"2026-07-20T04:17:01.663Z","module":"bootstrap","msg":"Initializing storage","mode":"sqlite"}
+{"level":"info","time":"2026-07-20T04:17:01.684Z","module":"migrate","msg":"Running database migrations"}
+{"level":"info","time":"2026-07-20T04:17:01.687Z","module":"migrate","msg":"Migrations applied successfully","backupPath":null}
+{"level":"info","time":"2026-07-20T04:17:01.689Z","module":"bootstrap","msg":"SQLite backend initialized","path":"/tmp/junban-comprehensive.1PsHPt/sqlite/junban.db"}
+{"level":"info","time":"2026-07-20T04:17:01.689Z","module":"ai-provider","msg":"LLM provider registry initialized","providers":12}
+{"level":"info","time":"2026-07-20T04:17:01.691Z","module":"ai-tool-registry","msg":"Tool registry initialized","tools":38}
+{
+  "id": "AP_34pbq0WfqOrM_eOw_y",
+  "title": "CLI shared task",
+  "description": null,
+  "status": "pending",
+  "priority": null,
+  "dueDate": null,
+  "dueTime": false,
+  "completedAt": null,
+  "projectId": null,
+  "recurrence": null,
+  "recurrenceSourceId": null,
+  "parentId": null,
+  "remindAt": null,
+  "estimatedMinutes": null,
+  "actualMinutes": null,
+  "deadline": null,
+  "isSomeday": false,
+  "sectionId": null,
+  "dreadLevel": null,
+  "sortOrder": 0,
+  "createdAt": "2026-07-20T04:17:01.714Z",
+  "updatedAt": "2026-07-20T04:17:01.714Z",
+  "tags": []
+}

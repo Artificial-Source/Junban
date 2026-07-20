@@ -28,25 +28,40 @@ Junban's normal browser task lifecycle and five previously remediated browser fi
 
 - [x] Establish recent validated baseline and clean committed starting point.
 - [x] Finalize executable context map for all six dogfood surfaces.
-- [ ] Prepare isolated runtime directories, ports, profiles, and evidence report.
-- [ ] Exercise fault and authentication recovery.
-- [ ] Exercise Tauri lifecycle and native integrations.
-- [ ] Exercise multi-tab, CLI, and MCP consistency.
-- [ ] Exercise backup/import/export and SQLite/Markdown portability.
-- [ ] Exercise temporal boundaries and reminder/recurrence behavior.
-- [ ] Exercise plugin, AI/tool, and voice paths.
-- [ ] Triage and document reproducible findings.
-- [ ] Validate, clean up, update outcomes, and commit artifacts.
+- [x] Prepare isolated runtime directories, ports, profiles, and evidence report.
+- [x] Exercise fault and authentication recovery.
+- [x] Exercise Tauri lifecycle and native integrations. Main-window hide, process preservation, restart persistence, foreground/background native delivery, and forced updater failure/retry passed. Quick Capture global shortcut/tray interaction and visual banner capture were environment-blocked because the active GNOME session was locked; it was not unlocked.
+- [x] Exercise multi-tab, CLI, and MCP consistency. Two browser tabs converged on reload; independent stale field edits preserved unrelated fields; duplicate completion remained idempotent; CLI and MCP mutations were visible after reload; stale mutation after MCP delete produced a visible not-found recovery error. CLI `--json` exposed ISSUE-002.
+- [x] Exercise backup/import/export and SQLite/Markdown portability. Basic Settings JSON/CSV/Markdown export and six-simple-task import passed, but a rich exact Settings JSON round trip exposed high-severity ISSUE-007: successful import silently dropped supported data despite documentation calling JSON a full backup. Dedicated migration passed both the initial simple vault and a rich vault containing hierarchy, recurrence/reminders, settings, a template, section, comment, relation, reminder occurrences, and a delivery lease, with unchanged source, exact inventory/checksum parity, SQLite integrity `ok`, and safe existing-destination refusal.
+- [x] Exercise temporal boundaries and reminder/recurrence behavior. Midnight rollover, overdue retention, CLI/MCP local-today parity, DST wall-time recurrence, DST picker behavior, reminder claim/delivery, and snooze passed. Local-day classification exposed ISSUE-003; month-end monthly recurrence exposed ISSUE-004.
+- [x] Exercise plugin, AI/tool, and voice paths. Permission approval/disable and activation-failure containment passed. Local-compatible AI tool calling and provider-outage recovery passed. Voice permission denial exposed ISSUE-005; explicit interruption exposed high-severity ISSUE-006.
+- [x] Triage and document reproducible findings. Seven findings are open: two high and five medium, each with repeated reproduction and retained evidence.
+- [x] Validate, clean up, update outcomes, and commit artifacts. All 30 report links resolve; 61 JSON files parse and the two intentionally malformed contract/input fixtures are explicitly classified; the 182-file integrity manifest verifies; docs, Prettier, and diff checks pass; no retained runtime-secret or common credential signature was found; the targeted review follow-up found no material issue; isolated browser, server, provider, and native processes were stopped; dedicated ports were released; and secret-bearing `/tmp` runtime state was removed.
 
 ## Surprises & Discoveries
 
 - The host is capable of compiling and launching Tauri dev, and has Wayland plus X11 compatibility tooling. Tauri's Linux WebKit view is not a Chromium CDP target, so native observation will use the visible desktop, logs, process/window state, and OS input/screenshot tooling rather than pretending browser CDP validates native behavior.
 - `tauri info` reports the Rust notification plugin but no JavaScript `@tauri-apps/plugin-notification` package. The implementation path must be confirmed before treating that line as a defect.
 - No hosted AI credential variables are present. AI configuration credentials are encrypted app settings and can be inspected only through redacted `hasApiKey`/`hasOAuthToken` API fields. Failure-state UX and any available Ollama/LM Studio provider remain in scope; successful hosted inference is externally blocked unless an already-configured in-app secret exists and can be used without exposing it.
-- Settings JSON export/import is task-oriented and intentionally additive: IDs and relations do not round-trip, CSV/Markdown are more lossy, and there is no replace mode. The full-fidelity portability path is the dedicated Markdown → SQLite migration, not Settings export. Dogfood must evaluate whether the UI communicates that distinction rather than falsely requiring lossless JSON backup.
+- Settings JSON import is additive and currently maps only a subset of exported task fields; CSV/Markdown are more lossy and there is no replace mode. Dedicated Markdown → SQLite migration is full-fidelity for represented storage records. Canonical docs nevertheless call Settings JSON a “full backup,” so dogfood must test that user-visible round trip rather than accepting the implementation's narrower shape.
 - Tauri dev uses the local Hono development backend rather than packaged AppData/sql.js. Native window/tray/shortcut behavior can be exercised in dev, while packaged persistence requires a production/no-bundle binary under isolated XDG roots.
 - Local voice models are substantial downloads (roughly 40–160 MB each). Availability/error/cache behavior is in scope, but downloading every model is conditional on network and browser capabilities; blocked downloads will be recorded rather than retried indefinitely.
-- MCP's `today` resource derives its date with UTC ISO slicing while browser views use local date getters. This is a concrete parity hypothesis to reproduce around a timezone/midnight boundary, not yet a confirmed finding.
+- The MCP `today` resource and CLI `--today` agreed at an America/Adak UTC/local-date boundary for a date-only local-today task; the initial parity hypothesis was not reproduced.
+- The host's `~/.local/bin/env` is a PATH helper that ignores command arguments rather than GNU `env`; automation now invokes `/usr/bin/env` explicitly. This was an environment-only launcher issue, not a Junban finding.
+- Fault recovery passed for lost create and completion responses, a lost delete response replayed after backend restart, a fully offline create, and a temporary SQLite exclusive lock. Stable retry identities produced exactly one result.
+- Rotating the standalone server token after onboarding reproduced one UX defect: the stale browser is sent to the initial Welcome flow with Settings inert and no immediate Server Connection action. Recovery works only after replaying onboarding until the finish-step writes fail (ISSUE-001).
+- The active GNOME graphical session was locked, so compositor screenshots were black and global shortcut/tray input was withheld. Direct AT-SPI component actions still allowed native UI dogfooding without unlocking the user's session.
+- Tauri dev WebKit localStorage is an SQLite file under the isolated XDG data root with UTF-16LE BLOB values. The isolated development token was inserted there only as test setup because locked-session synthetic keyboard events do not produce user-faithful React controlled-input changes.
+- Native main-window close preserved the process and backend; a full restart restored tasks; foreground and hidden-window reminders durably acknowledged `native+toast+sound`; and a forced updater connection failure retried successfully after the proxy became available with no second error.
+- Remote browser tabs do not live-sync, matching the explicit Settings warning that remote mode is not offline sync or conflict resolution. Reload converged. Independent stale title/description edits were sent as partial updates and preserved both fields; duplicate completion was idempotent; stale completion after MCP deletion returned a visible task-not-found recovery error.
+- MCP stdio remained protocol-clean while its server logs stayed on stderr, and browser/CLI/MCP all saw the same SQLite mutations. In contrast, documented CLI `--json` output was prefixed by six structured bootstrap log objects for add/list/done, making stdout invalid as a single JSON document (ISSUE-002).
+- Settings export generated six-task JSON, CSV, and Markdown payloads. A fresh target and a delete-to-zero target each restored six simple tasks semantically; invalid schema was safe. Two independent empty-target runs of a rich exact JSON export each reported every task imported with no error but discarded hierarchy, sections, reminder intent, deadline, estimate, someday/dread state, comments, relations, templates, settings, and reminder delivery state (ISSUE-007). Dedicated rich Markdown → SQLite migration preserved the represented source inventory exactly.
+- Markdown → SQLite dry-run created no destination. Real migration preserved every source file hash and produced exact inventory/checksum parity (3 tasks, 1 project, 2 tags), SQLite integrity `ok`, no foreign-key violations, and confirmed directory sync. Re-running into the existing destination refused before mutation and left the destination hash unchanged.
+- Browser Today classification uses a UTC ISO date prefix for timed tasks: an instant that is June 18 at 17:00 in Los Angeles was placed in Upcoming because its UTC date was June 19 (ISSUE-003). Midnight rollover itself refreshed correctly without reload.
+- Daily recurrence preserved New York wall time and reminder offset through both DST boundaries. The picker rejected the missing spring-forward time and exposed both fall-back offsets. Monthly recurrence at January 30/31 instead overflowed into March 2/3, skipping February; the same two-case result repeated against a second fresh isolated server (ISSUE-004).
+- Built-in permission approval and disable/revocation worked. A community plugin that registered a command and then threw during activation remained disabled, leaked no command, and did not terminate the server in two runs.
+- A deterministic local Ollama-compatible provider completed one real Junban `create_task` tool round trip with exactly one task. Provider outage then showed Connection error and Retry without duplicate mutation.
+- Browser speech-recognition permission denial silently returned the microphone control to idle with no recovery feedback (ISSUE-005). More seriously, explicit Stop did not stop the active recognition session; a late result was auto-sent to AI after stop in repeated runs (ISSUE-006).
 
 ## Decision Log
 
@@ -57,7 +72,13 @@ Junban's normal browser task lifecycle and five previously remediated browser fi
 
 ## Outcomes & Retrospective
 
-Pending execution.
+The pass covered all requested surfaces without mutating repository development data or packaged user data. Fault handling, durable replay, native running/background lifecycle, multi-client safe convergence, migration/restore, DST behavior, plugin isolation, and configured AI tool calling all produced useful positive evidence.
+
+Seven defects remain open. ISSUE-006 is high severity because **Stop listening** leaves recognition active and allows a late transcript to cross the configured AI boundary after explicit user cancellation. ISSUE-007 is high severity because Settings JSON is documented as a full backup, accepts its own rich export with a success result, and silently drops supported data. ISSUE-001 through ISSUE-005 are medium severity: direct token-rotation recovery is delayed behind onboarding, CLI JSON stdout is polluted by logs, timed Today grouping uses the UTC date, month-end recurrence overflows into March, and voice permission denial is silent.
+
+The most valuable part of the pass was exercising public workflows under isolation rather than inferring correctness from unit coverage. In particular, dropped-response replay and storage migration survived destructive conditions, while the timezone and voice findings required deterministic browser clocks/provider mocks to become visible. Native Quick Capture/tray input, visual OS banners, hosted-provider behavior, and physical audio quality remain explicitly environment-dependent with activation steps in the report.
+
+No source fix was mixed into this evidence milestone. The next implementation wave should prioritize ISSUE-006 and ISSUE-007, then batch the five medium findings by ownership while preserving this report as the acceptance baseline.
 
 ## Context and Orientation
 
@@ -70,14 +91,14 @@ Pending execution.
 
 ### Executable context map
 
-| Surface | Public execution path | Primary observations | Closest automated characterization |
-|---|---|---|---|
-| Fault/auth | Separate Vite frontend → disposable reverse proxy → protected Hono backend on dedicated ports; proxy can drop one response after upstream commit | UI retry identity, post-restart counts, 401 recovery, network/console | auth, transport parity, durable receipt, task mutation UI tests |
-| Multi-client | Two tabs in one isolated browser context; direct CLI and real stdio MCP process share the disposable DB | stale refresh, conflict, exact undo ownership, no duplicate writes | CLI/MCP tool tests, task editing/recurrence E2E |
-| Native | `pnpm tauri:dev` with isolated `DB_PATH`; optional production/no-bundle binary with isolated `XDG_*` | process/window/tray state, Quick Capture, global shortcut, native notifications, lifecycle logs | packaged-runtime, native lifecycle, Quick Capture, updater tests |
-| Portability | Settings Data export/import; isolated `STORAGE_MODE=markdown`; `storage migrate --dry-run` then publish to absent SQLite destination; recovery CLI | communicated lossiness, exact migration inventory/checksum, malformed/empty behavior | export/import, storage contract, migration/recovery tests |
-| Temporal | Separate timezone browser contexts and temporary deterministic Playwright harnesses; public API fixtures | local Today/overdue boundaries, DST picker behavior, recurrence/reminder state, MCP parity | date/DST, recurrence, reminder integration tests |
-| Extensions | Settings/API against isolated `PLUGIN_DIR`; redacted AI config/provider reads; local-provider probes; browser permission/media controls | permission revocation, failure isolation, tool sequence, provider/model errors, voice denial/interruption/cache | plugin routes/system, AI chat/tools, VoiceContext/useVoiceCall tests |
+| Surface      | Public execution path                                                                                                                              | Primary observations                                                                                            | Closest automated characterization                                   |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Fault/auth   | Separate Vite frontend → disposable reverse proxy → protected Hono backend on dedicated ports; proxy can drop one response after upstream commit   | UI retry identity, post-restart counts, 401 recovery, network/console                                           | auth, transport parity, durable receipt, task mutation UI tests      |
+| Multi-client | Two tabs in one isolated browser context; direct CLI and real stdio MCP process share the disposable DB                                            | stale refresh, conflict, exact undo ownership, no duplicate writes                                              | CLI/MCP tool tests, task editing/recurrence E2E                      |
+| Native       | `pnpm tauri:dev` with isolated `DB_PATH`; optional production/no-bundle binary with isolated `XDG_*`                                               | process/window/tray state, Quick Capture, global shortcut, native notifications, lifecycle logs                 | packaged-runtime, native lifecycle, Quick Capture, updater tests     |
+| Portability  | Settings Data export/import; isolated `STORAGE_MODE=markdown`; `storage migrate --dry-run` then publish to absent SQLite destination; recovery CLI | communicated lossiness, exact migration inventory/checksum, malformed/empty behavior                            | export/import, storage contract, migration/recovery tests            |
+| Temporal     | Separate timezone browser contexts and temporary deterministic Playwright harnesses; public API fixtures                                           | local Today/overdue boundaries, DST picker behavior, recurrence/reminder state, MCP parity                      | date/DST, recurrence, reminder integration tests                     |
+| Extensions   | Settings/API against isolated `PLUGIN_DIR`; redacted AI config/provider reads; local-provider probes; browser permission/media controls            | permission revocation, failure isolation, tool sequence, provider/model errors, voice denial/interruption/cache | plugin routes/system, AI chat/tools, VoiceContext/useVoiceCall tests |
 
 ## Full Plan of Work
 
@@ -125,6 +146,8 @@ At minimum, validation records:
 - page errors, console errors, and failed requests after each browser phase.
 
 If source changes occur, run focused failing/passing regressions followed by `pnpm check`, relevant Playwright/native/storage suites, production build, and dependency audits as required by `PLANS.md`.
+
+Closure validation for this evidence-only milestone resolved all 30 report links, parsed 61 valid JSON files while explicitly classifying the intentionally malformed CLI-contract and import fixtures, verified all 182 integrity-manifest entries, passed documentation/Prettier/diff checks, scanned retained artifacts for known runtime secrets and common private-key/provider-token signatures, confirmed dedicated ports and browser sessions were released, removed isolated `/tmp` runtime roots, and passed a targeted review follow-up with no material findings. No Junban source file changed, so the immediately preceding 4,365-test, production-build, and 35/35 Playwright remediation baseline remained the source acceptance baseline rather than being rerun solely for retained dogfood evidence.
 
 ## Idempotence and Recovery
 

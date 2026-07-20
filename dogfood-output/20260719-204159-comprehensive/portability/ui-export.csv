@@ -1,0 +1,7 @@
+id,title,description,status,priority,dueDate,projectId,tags,recurrence,createdAt,updatedAt,completedAt,estimatedMinutes,actualMinutes,dreadLevel
+R0VBK-4RUFWUW1CQnE5fL,Multi-client edit from tab one,Description from stale tab two,pending,3,,,,,2026-07-20T04:13:45.693Z,2026-07-20T04:20:36.289Z,,,,
+DKZEHrZO9QshrX1jN2wQO,Fault recovery create,,completed,,,,,,2026-07-20T03:06:50.168Z,2026-07-20T03:07:21.177Z,2026-07-20T03:07:21.177Z,,,
+RJchFoHXIjv6QAbwV9eCu,Fault recovery complete repro,,completed,,,,,,2026-07-20T03:09:30.969Z,2026-07-20T03:12:43.958Z,2026-07-20T03:12:43.958Z,,,
+dqJSDMVVoIe-zeP8tGjF3,Offline create recovery,,pending,,,,,,2026-07-20T03:15:24.890Z,2026-07-20T03:15:24.890Z,,,,
+JtImhXNCVrNFxfndjiuvm,Locked database recovery,,pending,,,,,,2026-07-20T03:21:11.013Z,2026-07-20T03:21:11.013Z,,,,
+AP_34pbq0WfqOrM_eOw_y,CLI shared task,,completed,,,,,,2026-07-20T04:17:01.714Z,2026-07-20T04:17:47.323Z,2026-07-20T04:17:47.323Z,,,

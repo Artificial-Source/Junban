@@ -1,0 +1,114 @@
+{
+  "generatedAt": "2026-07-20T07:00:00.000Z",
+  "result": "pass",
+  "scope": "Dogfood plan, report, and retained evidence only; no application source changed.",
+  "checks": [
+    {
+      "name": "native running/background lifecycle",
+      "result": "pass",
+      "evidence": "native/results.json"
+    },
+    {
+      "name": "multi-client convergence and MCP protocol",
+      "result": "pass",
+      "evidence": "multi-client/results.json"
+    },
+    {
+      "name": "basic import safety",
+      "result": "pass",
+      "evidence": "portability/results.json"
+    },
+    {
+      "name": "rich exact migration",
+      "result": "pass",
+      "evidence": "portability/rich-migration-real.json"
+    },
+    {
+      "name": "plugin permission and failure containment repeated",
+      "result": "pass",
+      "evidence": "extensions/plugin-browser-results-run1.json; extensions/plugin-browser-results-run2.json"
+    },
+    {
+      "name": "configured local-compatible AI tool call and outage safety",
+      "result": "pass",
+      "evidence": "extensions/ai-tool-browser-results.json; extensions/ai-voice-failure-results.json"
+    },
+    {
+      "name": "ISSUE-001 token-rotation recovery",
+      "result": "pass",
+      "evidence": "network/issue-001-token-rotation.json"
+    },
+    {
+      "name": "ISSUE-002 CLI JSON contract across three commands",
+      "result": "pass",
+      "evidence": "multi-client/cli-json-contract.json"
+    },
+    {
+      "name": "ISSUE-003 timezone grouping repeated",
+      "result": "pass",
+      "evidence": "temporal/browser-temporal-results-run1.json; temporal/browser-temporal-results-run2.json"
+    },
+    {
+      "name": "ISSUE-004 month-end recurrence repeated",
+      "result": "pass",
+      "evidence": "temporal/month-end-recurrence-results.json; temporal/month-end-recurrence-results-run2.json"
+    },
+    {
+      "name": "ISSUE-005 silent voice denial repeated",
+      "result": "pass",
+      "evidence": "extensions/ai-voice-failure-results-run1.json; extensions/ai-voice-failure-results-run2.json"
+    },
+    {
+      "name": "ISSUE-006 late voice transcript repeated",
+      "result": "pass",
+      "evidence": "extensions/voice-interruption-results-run1.json; extensions/voice-interruption-results-run2.json"
+    },
+    {
+      "name": "ISSUE-007 lossy rich JSON restore repeated",
+      "result": "pass",
+      "evidence": "portability/rich-json-roundtrip-results.json; portability/rich-json-roundtrip-results-run2.json"
+    },
+    {
+      "name": "report local links",
+      "result": "pass",
+      "evidence": "30 links, 0 missing"
+    },
+    {
+      "name": "JSON corpus",
+      "result": "pass",
+      "evidence": "60 valid JSON files excluding the manifest; malformed contract/input evidence is retained with non-.json extensions: ['multi-client/cli-add-raw.log', 'portability/malformed-import.invalid-json']"
+    }
+  ],
+  "documentation": {
+    "command": "pnpm docs:check",
+    "result": "pass",
+    "markdownFiles": 42
+  },
+  "formatting": {
+    "command": "pnpm exec prettier --check <plan/report/generated evidence>; git diff --check",
+    "result": "pass"
+  },
+  "secretSignatureScan": {
+    "result": "pass",
+    "knownRuntimeSecretLiteralsFound": 0,
+    "privateKeyOrCommonCloudCredentialSignaturesFound": 0
+  },
+  "cleanup": {
+    "result": "pass",
+    "activeBrowserSessions": 0,
+    "dedicatedPortListeners": 0,
+    "dogfoodProcesses": 0,
+    "temporaryRuntimeRootsRemoved": true
+  },
+  "review": {
+    "initialFindings": ["EVID-001", "CONSIST-001", "EVID-002"],
+    "followup": "No material findings",
+    "ledger": "artifacts.json"
+  },
+  "inheritedSourceBaseline": {
+    "note": "Application source was unchanged by this milestone; the immediately preceding remediation baseline remained the source acceptance baseline.",
+    "pnpmCheck": "4,365 passed, 5 skipped",
+    "productionBuild": "pass",
+    "playwrightSmokeAccessibility": "35/35"
+  }
+}

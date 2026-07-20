@@ -1,0 +1,37 @@
+{"level":"info","time":"2026-07-20T04:34:45.285Z","module":"bootstrap","msg":"Initializing storage","mode":"markdown"}
+{"level":"info","time":"2026-07-20T04:34:45.286Z","module":"storage-md","msg":"Initializing markdown backend","basePath":"/tmp/junban-comprehensive.1PsHPt/portability-vault"}
+{"level":"info","time":"2026-07-20T04:34:45.332Z","module":"storage-md","msg":"Markdown backend ready","tasks":0,"projects":0,"tags":0}
+{"level":"info","time":"2026-07-20T04:34:45.335Z","module":"bootstrap","msg":"Markdown backend initialized","path":"/tmp/junban-comprehensive.1PsHPt/portability-vault","recognizedFiles":0,"recognizedFileCeiling":15000}
+{"level":"info","time":"2026-07-20T04:34:45.335Z","module":"ai-provider","msg":"LLM provider registry initialized","providers":12}
+{"level":"info","time":"2026-07-20T04:34:45.337Z","module":"ai-tool-registry","msg":"Tool registry initialized","tools":38}
+{
+  "id": "Y8-PA4bBwRuUTstQUIAdJ",
+  "title": "Ship portable release @MigrationProject",
+  "description": null,
+  "status": "pending",
+  "priority": 2,
+  "dueDate": "2026-07-21T04:34:45.339Z",
+  "dueTime": false,
+  "completedAt": null,
+  "projectId": null,
+  "recurrence": null,
+  "recurrenceSourceId": null,
+  "parentId": null,
+  "remindAt": null,
+  "estimatedMinutes": null,
+  "actualMinutes": null,
+  "deadline": null,
+  "isSomeday": false,
+  "sectionId": null,
+  "dreadLevel": null,
+  "sortOrder": 0,
+  "createdAt": "2026-07-20T04:34:45.370Z",
+  "updatedAt": "2026-07-20T04:34:45.370Z",
+  "tags": [
+    {
+      "id": "YgTz1aIYAEWzioOtPx5q2",
+      "name": "portable",
+      "color": "#6b7280"
+    }
+  ]
+}

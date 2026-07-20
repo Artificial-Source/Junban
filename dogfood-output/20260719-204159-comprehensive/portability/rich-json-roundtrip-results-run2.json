@@ -1,0 +1,44 @@
+{
+  "exportTaskCount": 4,
+  "previewTaskCount": 4,
+  "previewProjects": ["Rich portability project"],
+  "previewTags": ["rich-portable-tag"],
+  "importResult": {
+    "imported": 4,
+    "errors": []
+  },
+  "importedTaskCount": 4,
+  "importedProjectCount": 1,
+  "importedTagCount": 1,
+  "preserved": {
+    "titles": true,
+    "descriptions": true,
+    "status": true,
+    "priorities": true,
+    "dueDates": true,
+    "projectsByName": true,
+    "tagsByName": true,
+    "recurrence": true
+  },
+  "lostFields": {
+    "Rich recurring parent": [
+      "sectionId",
+      "remindAt",
+      "deadline",
+      "estimatedMinutes",
+      "dreadLevel"
+    ],
+    "Rich child task": ["parentId", "sectionId", "isSomeday"],
+    "Rich due reminder": ["remindAt"]
+  },
+  "notRepresentedByJunbanImport": {
+    "comments": 1,
+    "relations": 1,
+    "sections": 1,
+    "templates": 1,
+    "settings": 1,
+    "reminderOccurrencesInVault": 2,
+    "reminderDeliveryLeasesInVault": 1
+  },
+  "roundTripFullBackup": false
+}

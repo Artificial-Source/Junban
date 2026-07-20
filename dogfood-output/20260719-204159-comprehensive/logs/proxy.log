@@ -1,0 +1,5 @@
+{"at":"2026-07-20T03:02:09.244Z","mode":"listening","proxyPort":4181,"targetPort":4180}
+{"at":"2026-07-20T03:06:50.169Z","mode":"drop-response","method":"POST","path":"/api/tasks","upstreamStatus":201}
+{"at":"2026-07-20T03:07:21.180Z","mode":"drop-response","method":"POST","path":"/api/tasks/DKZEHrZO9QshrX1jN2wQO/complete","upstreamStatus":200}
+{"at":"2026-07-20T03:12:43.961Z","mode":"drop-response","method":"POST","path":"/api/tasks/RJchFoHXIjv6QAbwV9eCu/complete","upstreamStatus":200}
+{"at":"2026-07-20T03:13:50.130Z","mode":"drop-response","method":"DELETE","path":"/api/tasks/ajncbu164HeMU2j8b0rTp","upstreamStatus":200}

@@ -1,0 +1,34 @@
+{
+  "mainWindowClose": {
+    "result": "pass",
+    "processPreserved": true,
+    "backendHealthyWhileHidden": true
+  },
+  "fullRestartPersistence": {
+    "result": "pass",
+    "taskRestored": "Native lifecycle sentinel"
+  },
+  "foregroundNotification": {
+    "result": "pass",
+    "durableDeliveryChannel": "native+toast+sound"
+  },
+  "backgroundNotification": {
+    "result": "pass",
+    "processPreserved": true,
+    "durableDeliveryChannel": "native+toast+sound"
+  },
+  "updaterRecovery": {
+    "result": "pass",
+    "forcedFailuresRecorded": 1,
+    "retryConnectedHosts": ["github.com:443", "release-assets.githubusercontent.com:443"],
+    "additionalErrorsAfterRetry": 0
+  },
+  "quickCaptureGlobalShortcut": {
+    "result": "environment-blocked",
+    "reason": "The active GNOME graphical session was locked. The OS correctly withheld global shortcut and tray interaction; unlocking the user's session was not attempted."
+  },
+  "visualBannerCapture": {
+    "result": "environment-blocked",
+    "reason": "The locked GNOME session returned black screenshots. Durable native delivery acknowledgement was verified instead."
+  }
+}

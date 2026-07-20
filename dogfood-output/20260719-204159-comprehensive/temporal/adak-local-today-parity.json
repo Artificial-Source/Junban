@@ -1,0 +1,9 @@
+{
+  "utcNow": "2026-07-20T06:12:30Z",
+  "adakLocalDate": "2026-07-19",
+  "taskDueDate": "2026-07-19T09:00:00.000Z",
+  "dueTime": false,
+  "cliTodayIncludedTask": true,
+  "mcpTodayIncludedTask": true,
+  "result": "pass"
+}

@@ -1,0 +1,1424 @@
+9:02:10 PM [vite] (client) Re-optimizing dependencies because vite config has changed
+
+  VITE v6.4.3  ready in 588 ms
+
+  ➜  Local:   http://127.0.0.1:4176/
+  ➜  press h + enter to show help
+[vite-plugin-static-copy] Collected 7 items.
+9:06:50 PM [vite] http proxy error: /api/tasks
+Error: socket hang up
+    at Socket.socketOnEnd (node:_http_client:598:25)
+    at Socket.emit (node:events:531:35)
+    at endReadableNT (node:internal/streams/readable:1698:12)
+    at process.processTicksAndRejections (node:internal/process/task_queues:90:21)
+9:07:21 PM [vite] http proxy error: /api/tasks/DKZEHrZO9QshrX1jN2wQO/complete
+Error: socket hang up
+    at Socket.socketOnEnd (node:_http_client:598:25)
+    at Socket.emit (node:events:531:35)
+    at endReadableNT (node:internal/streams/readable:1698:12)
+    at process.processTicksAndRejections (node:internal/process/task_queues:90:21)
+9:12:43 PM [vite] http proxy error: /api/tasks/RJchFoHXIjv6QAbwV9eCu/complete
+Error: socket hang up
+    at Socket.socketOnEnd (node:_http_client:598:25)
+    at Socket.emit (node:events:531:35)
+    at endReadableNT (node:internal/streams/readable:1698:12)
+    at process.processTicksAndRejections (node:internal/process/task_queues:90:21)
+9:17:13 PM [vite] (client) page reload dogfood-output/20260719-204159-comprehensive/report.md
+9:21:57 PM [vite] (client) page reload dogfood-output/20260719-204159-comprehensive/report.md
+9:22:29 PM [vite] (client) page reload goals/comprehensive-dogfood/execplan.md
+9:59:30 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+9:59:30 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+9:59:30 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+9:59:30 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+9:59:30 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+9:59:30 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+9:59:30 PM [vite] http proxy error: /api/reminders/owner/renew
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+9:59:30 PM [vite] http proxy error: /api/settings
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+9:59:30 PM [vite] http proxy error: /api/reminders/owner/release
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:00:00 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:00:00 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:00:00 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:00:00 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:00:00 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:00:00 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:00:30 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:00:30 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:00:30 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:00:30 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:00:30 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:00:30 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:01:00 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:01:00 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:01:00 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:01:00 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:01:00 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:01:00 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:01:30 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:01:30 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:01:30 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:01:30 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:01:30 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:01:30 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:02:00 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:02:00 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:02:00 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:02:00 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:02:00 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:02:00 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:02:30 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:02:30 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:02:30 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:02:30 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:02:30 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:02:30 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:00 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:00 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:00 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:00 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:00 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:00 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:30 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:30 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:30 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:30 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:30 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:30 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:52 PM [vite] (client) page reload dogfood-output/20260719-204159-comprehensive/report.md
+10:03:53 PM [vite] http proxy error: /api/projects
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/tags
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/plugins
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/plugins/ui/views
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/tasks
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/projects
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/tags
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/tasks/relations
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/settings
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/plugins
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/plugins/ui/views
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/tasks
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/settings
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/projects
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/tags
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/plugins
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/plugins/ui/views
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/tasks
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/projects
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/tags
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/tasks/relations
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/plugins
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/plugins/ui/views
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/tasks
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/settings
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/settings
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/projects
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/tags
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/plugins
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/plugins/ui/views
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/tasks
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/tasks/relations
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/settings
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/plugins/ui/views
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/projects
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/tags
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/plugins
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/tasks
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/settings
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/plugins/commands
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/plugins/commands
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/plugins/commands
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/settings/onboarding_completed
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/settings/onboarding_completed
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/settings/onboarding_completed
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/settings/saved_filters
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/settings/saved_filters
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:53 PM [vite] http proxy error: /api/settings/saved_filters
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:54 PM [vite] http proxy error: /api/settings/keyboard_shortcuts
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:54 PM [vite] http proxy error: /api/settings/keyboard_shortcuts
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:03:54 PM [vite] http proxy error: /api/settings/keyboard_shortcuts
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:23 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:23 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:23 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:23 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:23 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:23 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:49 PM [vite] (client) page reload goals/comprehensive-dogfood/execplan.md
+10:04:50 PM [vite] http proxy error: /api/projects
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/tags
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/plugins
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/plugins/ui/views
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/tasks
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/tasks/relations
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/projects
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/settings
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/tags
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/plugins
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/plugins/ui/views
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/tasks
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/settings
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/projects
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/tags
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/plugins
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/plugins/ui/views
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/tasks
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/projects
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/tags
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/tasks/relations
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/plugins
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/plugins/ui/views
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/tasks
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/settings
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/projects
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/tags
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/plugins
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/plugins/ui/views
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/tasks
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/tasks/relations
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/settings
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/projects
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/settings
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/tags
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/plugins
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/plugins/ui/views
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/tasks
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/settings
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/settings/onboarding_completed
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/settings/saved_filters
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/plugins/commands
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/plugins/commands
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/plugins/commands
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/settings/onboarding_completed
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/settings/saved_filters
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/settings/onboarding_completed
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:50 PM [vite] http proxy error: /api/settings/saved_filters
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:51 PM [vite] http proxy error: /api/settings/keyboard_shortcuts
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:51 PM [vite] http proxy error: /api/settings/keyboard_shortcuts
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:04:51 PM [vite] http proxy error: /api/settings/keyboard_shortcuts
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:05:20 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:05:20 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:05:20 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:05:20 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:05:20 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:05:20 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:05:50 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:05:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:05:50 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:05:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:05:50 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:05:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:06:20 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:06:20 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:06:20 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:06:20 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:06:20 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:06:20 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:06:49 PM [vite] http proxy error: /api/projects
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:06:49 PM [vite] http proxy error: /api/tags
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:06:49 PM [vite] http proxy error: /api/plugins
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:06:49 PM [vite] http proxy error: /api/plugins/ui/views
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:06:49 PM [vite] http proxy error: /api/tasks
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:06:50 PM [vite] http proxy error: /api/plugins/ui/views
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:06:50 PM [vite] http proxy error: /api/tasks
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:06:50 PM [vite] http proxy error: /api/tasks/relations
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:06:50 PM [vite] http proxy error: /api/settings
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:06:50 PM [vite] http proxy error: /api/projects
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:06:50 PM [vite] http proxy error: /api/tags
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:06:50 PM [vite] http proxy error: /api/plugins
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:06:50 PM [vite] http proxy error: /api/settings
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:06:50 PM [vite] http proxy error: /api/settings/onboarding_completed
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:06:50 PM [vite] http proxy error: /api/settings/saved_filters
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:06:50 PM [vite] http proxy error: /api/plugins/commands
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:06:50 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:06:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:06:50 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:06:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:06:50 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:06:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:06:50 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:06:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:06:51 PM [vite] http proxy error: /api/settings/keyboard_shortcuts
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:07:19 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:07:20 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:07:20 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:07:20 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:07:20 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:07:20 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:07:49 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:07:49 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:07:50 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:07:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:07:50 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:07:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:08:19 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:08:20 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:08:20 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:08:20 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:08:20 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:08:20 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:08:49 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:08:49 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:08:50 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:08:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:08:50 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:08:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:09:19 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:09:19 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:09:20 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:09:20 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:09:20 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:09:20 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:09:49 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:09:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:09:50 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:09:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:09:50 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:09:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:10:19 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:10:20 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:10:20 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:10:20 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:10:20 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:10:20 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:10:50 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:10:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:10:50 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:10:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:10:50 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:10:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:11:20 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:11:20 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:11:20 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:11:20 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:11:20 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:11:20 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:11:49 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:11:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:11:50 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:11:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:11:50 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:11:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:19 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:20 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:20 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:20 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:20 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:20 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:49 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:49 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:50 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:50 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:54 PM [vite] http proxy error: /api/projects
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:54 PM [vite] http proxy error: /api/tags
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:54 PM [vite] http proxy error: /api/plugins
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:54 PM [vite] http proxy error: /api/plugins/ui/views
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:54 PM [vite] http proxy error: /api/tasks
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:54 PM [vite] http proxy error: /api/tasks/relations
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:54 PM [vite] http proxy error: /api/settings
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:54 PM [vite] http proxy error: /api/plugins
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:54 PM [vite] http proxy error: /api/plugins/ui/views
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:54 PM [vite] http proxy error: /api/tasks
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:54 PM [vite] http proxy error: /api/settings
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:54 PM [vite] http proxy error: /api/settings/onboarding_completed
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:54 PM [vite] http proxy error: /api/settings/saved_filters
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:54 PM [vite] http proxy error: /api/projects
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:54 PM [vite] http proxy error: /api/tags
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:54 PM [vite] http proxy error: /api/plugins/commands
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:54 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:54 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:55 PM [vite] http proxy error: /api/settings/keyboard_shortcuts
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:56 PM [vite] http proxy error: /api/projects
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:56 PM [vite] http proxy error: /api/tags
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:56 PM [vite] http proxy error: /api/plugins
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:56 PM [vite] http proxy error: /api/plugins/ui/views
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:56 PM [vite] http proxy error: /api/tasks
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:56 PM [vite] http proxy error: /api/projects
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:56 PM [vite] http proxy error: /api/tags
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:56 PM [vite] http proxy error: /api/tasks/relations
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:56 PM [vite] http proxy error: /api/plugins
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:56 PM [vite] http proxy error: /api/plugins/ui/views
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:56 PM [vite] http proxy error: /api/tasks
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:56 PM [vite] http proxy error: /api/settings
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:56 PM [vite] http proxy error: /api/settings
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:56 PM [vite] http proxy error: /api/settings/onboarding_completed
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:56 PM [vite] http proxy error: /api/settings/saved_filters
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:56 PM [vite] http proxy error: /api/plugins/commands
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:56 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:56 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:12:57 PM [vite] http proxy error: /api/settings/keyboard_shortcuts
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:13:19 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:13:19 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:13:24 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:13:24 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:13:26 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:13:26 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:13:49 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:13:49 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:14:19 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:14:19 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:14:50 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:14:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:15:19 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:15:20 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:15:49 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:15:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:16:20 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:16:20 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:16:50 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:16:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:17:19 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:17:20 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:17:50 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:17:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:18:19 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:18:20 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:18:49 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:18:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:19:20 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:19:20 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:19:49 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:19:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:20:19 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:20:20 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:20:49 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:20:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:21:19 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:21:20 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:21:50 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:21:50 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:21:56 PM [vite] (client) page reload dogfood-output/20260719-204159-comprehensive/report.md
+10:21:56 PM [vite] http proxy error: /api/projects
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:21:56 PM [vite] http proxy error: /api/tags
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:21:56 PM [vite] http proxy error: /api/plugins
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:21:56 PM [vite] http proxy error: /api/plugins/ui/views
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:21:56 PM [vite] http proxy error: /api/tasks
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:21:56 PM [vite] http proxy error: /api/projects
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:21:56 PM [vite] http proxy error: /api/tags
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:21:56 PM [vite] http proxy error: /api/tasks/relations
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:21:56 PM [vite] http proxy error: /api/settings
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:21:56 PM [vite] http proxy error: /api/plugins
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:21:56 PM [vite] http proxy error: /api/tasks
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:21:56 PM [vite] http proxy error: /api/plugins/ui/views
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:21:56 PM [vite] http proxy error: /api/settings
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:21:57 PM [vite] http proxy error: /api/settings/onboarding_completed
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:21:57 PM [vite] http proxy error: /api/settings/saved_filters
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:21:57 PM [vite] http proxy error: /api/plugins/commands
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:21:57 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:21:57 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:21:58 PM [vite] http proxy error: /api/settings/keyboard_shortcuts
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:22:11 PM [vite] (client) page reload goals/comprehensive-dogfood/execplan.md
+10:22:11 PM [vite] http proxy error: /api/projects
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:22:11 PM [vite] http proxy error: /api/tags
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:22:11 PM [vite] http proxy error: /api/plugins
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:22:11 PM [vite] http proxy error: /api/plugins/ui/views
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:22:11 PM [vite] http proxy error: /api/tasks
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:22:11 PM [vite] http proxy error: /api/projects
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:22:11 PM [vite] http proxy error: /api/tasks/relations
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:22:11 PM [vite] http proxy error: /api/settings
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:22:11 PM [vite] http proxy error: /api/tags
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:22:11 PM [vite] http proxy error: /api/plugins
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:22:11 PM [vite] http proxy error: /api/plugins/ui/views
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:22:11 PM [vite] http proxy error: /api/tasks
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:22:11 PM [vite] http proxy error: /api/settings
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:22:11 PM [vite] http proxy error: /api/settings/onboarding_completed
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:22:11 PM [vite] http proxy error: /api/settings/saved_filters
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:22:11 PM [vite] http proxy error: /api/plugins/commands
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:22:11 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:22:11 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:22:12 PM [vite] http proxy error: /api/settings/keyboard_shortcuts
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:22:41 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:22:41 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:23:11 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:23:11 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:23:41 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:23:41 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:24:11 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:24:11 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:24:41 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:24:41 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:24:56 PM [vite] http proxy error: /api/projects
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:24:56 PM [vite] http proxy error: /api/tags
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:24:56 PM [vite] http proxy error: /api/plugins
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:24:56 PM [vite] http proxy error: /api/plugins/ui/views
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:24:56 PM [vite] http proxy error: /api/tasks
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:24:56 PM [vite] http proxy error: /api/plugins
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:24:56 PM [vite] http proxy error: /api/plugins/ui/views
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:24:56 PM [vite] http proxy error: /api/tasks
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:24:56 PM [vite] http proxy error: /api/tasks/relations
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:24:56 PM [vite] http proxy error: /api/settings
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:24:56 PM [vite] http proxy error: /api/projects
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:24:56 PM [vite] http proxy error: /api/tags
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:24:56 PM [vite] http proxy error: /api/settings
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:24:56 PM [vite] http proxy error: /api/settings/onboarding_completed
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:24:56 PM [vite] http proxy error: /api/settings/saved_filters
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:24:56 PM [vite] http proxy error: /api/plugins/commands
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:24:56 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:24:56 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:25:11 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:25:11 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:25:41 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:25:42 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:26:11 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:26:11 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:26:41 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:26:41 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:27:11 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:27:11 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:27:41 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:27:41 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:28:11 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:28:11 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:28:41 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:28:41 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:29:11 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:29:11 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:29:41 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:29:41 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:30:11 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:30:11 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:30:41 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:30:41 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:31:11 PM [vite] http proxy error: /api/plugins/ui/status-bar
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:31:11 PM [vite] http proxy error: /api/plugins/ui/panels
+Error: connect ECONNREFUSED 127.0.0.1:4181
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1637:16)
+10:36:25 PM [vite] (client) page reload dogfood-output/20260719-204159-comprehensive/report.md
+10:36:39 PM [vite] (client) page reload goals/comprehensive-dogfood/execplan.md
+10:55:08 PM [vite] (client) page reload dogfood-output/20260719-204159-comprehensive/report.md
+10:55:08 PM [vite] (client) page reload dogfood-output/20260719-204159-comprehensive/report.md
+12:00:42 AM [vite] (client) page reload dogfood-output/20260719-204159-comprehensive/report.md
+12:01:22 AM [vite] (client) page reload goals/comprehensive-dogfood/execplan.md

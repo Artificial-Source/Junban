@@ -1,0 +1,80 @@
+{
+  "status": "dry-run",
+  "dryRun": true,
+  "source": {
+    "path": "/tmp/junban-comprehensive.1PsHPt/portability-vault",
+    "recognizedFiles": 5,
+    "recognizedTaskFiles": 3,
+    "overMarkdownCeiling": false,
+    "inventory": {
+      "tasks": 3,
+      "projects": 1,
+      "tags": 2,
+      "taskTags": 3,
+      "pluginSettings": 0,
+      "appSettings": 0,
+      "chatSessions": 0,
+      "chatMessages": 0,
+      "pluginPermissions": 0,
+      "templates": 0,
+      "sections": 0,
+      "taskComments": 0,
+      "taskActivity": 0,
+      "taskRelations": 0,
+      "dailyStats": 0,
+      "aiMemories": 0,
+      "reminderOccurrences": 0,
+      "reminderDeliveryLeases": 0,
+      "operationReceipts": 0,
+      "operationReceiptAuthorities": 1
+    },
+    "checksum": "3d17e90b3f589a2f72c8663e732c501f9c974823505900bbb62eeaf17be6cce1",
+    "recognizedContentChecksum": "8a171d5a433af2969879bd537ff2cec7bf44a9952e17002ad8e3570c036a3d12"
+  },
+  "destination": {
+    "path": "/tmp/junban-comprehensive.1PsHPt/portability-migrated.db",
+    "inventory": {
+      "tasks": 3,
+      "projects": 1,
+      "tags": 2,
+      "taskTags": 3,
+      "pluginSettings": 0,
+      "appSettings": 0,
+      "chatSessions": 0,
+      "chatMessages": 0,
+      "pluginPermissions": 0,
+      "templates": 0,
+      "sections": 0,
+      "taskComments": 0,
+      "taskActivity": 0,
+      "taskRelations": 0,
+      "dailyStats": 0,
+      "aiMemories": 0,
+      "reminderOccurrences": 0,
+      "reminderDeliveryLeases": 0,
+      "operationReceipts": 0,
+      "operationReceiptAuthorities": 1
+    },
+    "checksum": "3d17e90b3f589a2f72c8663e732c501f9c974823505900bbb62eeaf17be6cce1",
+    "published": false,
+    "uncapped": true
+  },
+  "validation": {
+    "sourceStable": true,
+    "inventoryMatch": true,
+    "checksumMatch": true,
+    "sqliteIntegrity": "planned",
+    "foreignKeyViolations": 0,
+    "directorySync": "planned"
+  },
+  "synthesized": {
+    "chatMessageIds": 0,
+    "pluginPermissionTimestamps": 0
+  },
+  "intentionallyNotMigrated": [
+    "Unrecognized vault content (attachments, .git data, and other user files) is not an IStorage record and remains only in the read-only source vault.",
+    "Markdown transaction/recovery journals, filenames, directory layout, and filesystem metadata are backend implementation state, not domain records, and are not embedded in SQLite.",
+    "A chat YAML document with zero messages has no representable row because both backends derive sessions from messages and SQLite has no standalone chat-session table."
+  ],
+  "emptyChatSessionsNotRepresentable": 0
+}

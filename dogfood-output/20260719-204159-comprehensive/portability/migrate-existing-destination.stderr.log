@@ -1,0 +1,13 @@
+/home/xn3/Projects/Personal/ASF/Junban/src/storage/markdown-to-sqlite-migration.ts:191
+    throw new Error(
+          ^
+
+Error: Refusing Markdown migration because destination SQLite data already exists: /tmp/junban-comprehensive.1PsHPt/portability-migrated.db
+    at assertDestinationAbsent (/home/xn3/Projects/Personal/ASF/Junban/src/storage/markdown-to-sqlite-migration.ts:191:11)
+    at migrateMarkdownToSqlite (/home/xn3/Projects/Personal/ASF/Junban/src/storage/markdown-to-sqlite-migration.ts:902:3)
+    at migrateStorage (/home/xn3/Projects/Personal/ASF/Junban/src/cli/commands/storage.ts:234:14)
+    at Command.<anonymous> (/home/xn3/Projects/Personal/ASF/Junban/src/cli/index.ts:99:5)
+    at async Command.parseAsync (/home/xn3/Projects/Personal/ASF/Junban/node_modules/.pnpm/commander@13.1.0/node_modules/commander/lib/command.js:1104:5)
+    at async <anonymous> (/home/xn3/Projects/Personal/ASF/Junban/src/cli/index.ts:127:3)
+
+Node.js v22.22.0

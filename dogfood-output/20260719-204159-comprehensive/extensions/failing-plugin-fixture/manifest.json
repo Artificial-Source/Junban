@@ -1,0 +1,12 @@
+{
+  "id": "dogfood-failure",
+  "icon": "💥",
+  "name": "Dogfood Failure Plugin",
+  "version": "1.0.0",
+  "author": "Junban Dogfood",
+  "description": "Deliberately throws during activation to verify failure containment.",
+  "main": "index.mjs",
+  "minJunbanVersion": "1.0.0",
+  "targetApiVersion": "2.0.0",
+  "permissions": ["commands"]
+}

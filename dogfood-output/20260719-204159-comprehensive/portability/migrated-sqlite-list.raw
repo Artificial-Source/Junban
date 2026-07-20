@@ -1,0 +1,70 @@
+{"level":"info","time":"2026-07-20T04:35:35.943Z","module":"bootstrap","msg":"Initializing storage","mode":"sqlite"}
+{"level":"info","time":"2026-07-20T04:35:35.960Z","module":"migrate","msg":"Running database migrations"}
+{"level":"info","time":"2026-07-20T04:35:35.963Z","module":"migrate","msg":"Migrations applied successfully","backupPath":null}
+{"level":"info","time":"2026-07-20T04:35:35.965Z","module":"bootstrap","msg":"SQLite backend initialized","path":"/tmp/junban-comprehensive.1PsHPt/portability-migrated.db"}
+{"level":"info","time":"2026-07-20T04:35:35.966Z","module":"ai-provider","msg":"LLM provider registry initialized","providers":12}
+{"level":"info","time":"2026-07-20T04:35:35.968Z","module":"ai-tool-registry","msg":"Tool registry initialized","tools":38}
+[
+  {
+    "id": "Y8-PA4bBwRuUTstQUIAdJ",
+    "title": "Ship portable release @MigrationProject",
+    "description": null,
+    "status": "pending",
+    "priority": 2,
+    "dueDate": "2026-07-21T04:34:45.339Z",
+    "dueTime": false,
+    "completedAt": null,
+    "projectId": null,
+    "recurrence": null,
+    "recurrenceSourceId": null,
+    "parentId": null,
+    "remindAt": null,
+    "sortOrder": 0,
+    "estimatedMinutes": null,
+    "actualMinutes": null,
+    "deadline": null,
+    "isSomeday": false,
+    "sectionId": null,
+    "dreadLevel": null,
+    "createdAt": "2026-07-20T04:34:45.370Z",
+    "updatedAt": "2026-07-20T04:34:45.370Z",
+    "tags": [
+      {
+        "id": "YgTz1aIYAEWzioOtPx5q2",
+        "name": "portable",
+        "color": "#6b7280"
+      }
+    ]
+  },
+  {
+    "id": "oPlrvfXOZa_XdDubuzyFQ",
+    "title": "Project migration sentinel",
+    "description": null,
+    "status": "pending",
+    "priority": null,
+    "dueDate": null,
+    "dueTime": false,
+    "completedAt": null,
+    "projectId": "CbxPyEhyugaINYt31Da47",
+    "recurrence": null,
+    "recurrenceSourceId": null,
+    "parentId": null,
+    "remindAt": null,
+    "sortOrder": 0,
+    "estimatedMinutes": null,
+    "actualMinutes": null,
+    "deadline": null,
+    "isSomeday": false,
+    "sectionId": null,
+    "dreadLevel": null,
+    "createdAt": "2026-07-20T04:35:32.126Z",
+    "updatedAt": "2026-07-20T04:35:32.126Z",
+    "tags": [
+      {
+        "id": "YgTz1aIYAEWzioOtPx5q2",
+        "name": "portable",
+        "color": "#6b7280"
+      }
+    ]
+  }
+]

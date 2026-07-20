@@ -1,0 +1,33 @@
+{"level":"info","time":"2026-07-20T06:12:28.482Z","module":"bootstrap","msg":"Initializing storage","mode":"sqlite"}
+{"level":"info","time":"2026-07-20T06:12:28.497Z","module":"migrate","msg":"Running database migrations"}
+{"level":"info","time":"2026-07-20T06:12:28.500Z","module":"migrate","msg":"Migrations applied successfully","backupPath":null}
+{"level":"info","time":"2026-07-20T06:12:28.502Z","module":"bootstrap","msg":"SQLite backend initialized","path":"/tmp/junban-adak-mcp.1440127/junban.db"}
+{"level":"info","time":"2026-07-20T06:12:28.503Z","module":"ai-provider","msg":"LLM provider registry initialized","providers":12}
+{"level":"info","time":"2026-07-20T06:12:28.505Z","module":"ai-tool-registry","msg":"Tool registry initialized","tools":38}
+[
+  {
+    "id": "jiAGVHhUHoK_Zf9sIQE1V",
+    "title": "Adak local-today midnight sentinel",
+    "description": null,
+    "status": "pending",
+    "priority": null,
+    "dueDate": "2026-07-19T09:00:00.000Z",
+    "dueTime": false,
+    "completedAt": null,
+    "projectId": null,
+    "recurrence": null,
+    "recurrenceSourceId": null,
+    "parentId": null,
+    "remindAt": null,
+    "sortOrder": 0,
+    "estimatedMinutes": null,
+    "actualMinutes": null,
+    "deadline": null,
+    "isSomeday": false,
+    "sectionId": null,
+    "dreadLevel": null,
+    "createdAt": "2026-07-20T06:12:01.124Z",
+    "updatedAt": "2026-07-20T06:12:01.124Z",
+    "tags": []
+  }
+]

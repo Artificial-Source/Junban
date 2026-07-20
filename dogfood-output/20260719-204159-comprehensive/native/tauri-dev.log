@@ -1,0 +1,712 @@
+
+> asf-junban@1.0.19 tauri:dev /home/xn3/Projects/Personal/ASF/Junban
+> node scripts/run-with-profile.mjs dev tauri dev --config src-tauri/tauri.dev.conf.json
+
+failed to run 'cargo metadata' command to get workspace directory: failed to run command cargo metadata --no-deps --format-version 1: No such file or directory (os error 2)
+       Error failed to run 'cargo metadata' command to get workspace directory: failed to run command cargo metadata --no-deps --format-version 1: No such file or directory (os error 2)
+ ELIFECYCLE  Command failed with exit code 1.
+
+> asf-junban@1.0.19 tauri:dev /home/xn3/Projects/Personal/ASF/Junban
+> node scripts/run-with-profile.mjs dev tauri dev --config src-tauri/tauri.dev.conf.json
+
+     Running BeforeDevCommand (`pnpm dev:tauri`)
+
+> asf-junban@1.0.19 dev:tauri /home/xn3/Projects/Personal/ASF/Junban
+> concurrently --kill-others "node scripts/run-with-profile.mjs dev --vite-env development API_HOST=127.0.0.1 node --import tsx src/server.ts" "node scripts/run-with-profile.mjs dev API_HOST=127.0.0.1 VITE_USE_BACKEND=true VITE_TAURI_DEV=true vite"
+
+[1] [vite-plugin-static-copy] Collected 7 items.
+[1]
+[1]   VITE v6.4.3  ready in 548 ms
+[1]
+[1]   ➜  Local:   http://localhost:5173/
+[1]   ➜  Network: use --host to expose
+[0] {"level":"info","time":"2026-07-20T03:24:16.156Z","module":"server","msg":"Bootstrapping services..."}
+[0] {"level":"info","time":"2026-07-20T03:24:16.157Z","module":"bootstrap","msg":"Initializing storage","mode":"sqlite"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.180Z","module":"migrate","msg":"Running database migrations"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.192Z","module":"migrate","msg":"Migrations applied successfully","backupPath":null}
+[0] {"level":"info","time":"2026-07-20T03:24:16.194Z","module":"bootstrap","msg":"SQLite backend initialized","path":"/tmp/junban-comprehensive.1PsHPt/tauri-db/junban.db"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.195Z","module":"ai-provider","msg":"LLM provider registry initialized","providers":12}
+[0] {"level":"info","time":"2026-07-20T03:24:16.196Z","module":"ai-tool-registry","msg":"Tool registry initialized","tools":38}
+[0] {"level":"info","time":"2026-07-20T03:24:16.197Z","module":"plugin-loader","msg":"Scanning for built-in extensions in /home/xn3/Projects/Personal/ASF/Junban/src/plugins/builtin"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.198Z","module":"plugin-loader","msg":"Discovered built-in extension: Calendar v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.198Z","module":"plugin-loader","msg":"Discovered built-in extension: Cancelled v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.198Z","module":"plugin-loader","msg":"Discovered built-in extension: Completed v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.198Z","module":"plugin-loader","msg":"Discovered built-in extension: Quick Wins v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.198Z","module":"plugin-loader","msg":"Discovered built-in extension: Matrix v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.199Z","module":"plugin-loader","msg":"Discovered built-in extension: Pomodoro Timer v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.199Z","module":"plugin-loader","msg":"Discovered built-in extension: Someday / Maybe v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.199Z","module":"plugin-loader","msg":"Discovered built-in extension: Stats v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.199Z","module":"plugin-loader","msg":"Discovered built-in extension: Timeblocking v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.199Z","module":"plugin-loader","msg":"Discovered 9 built-in extension(s)"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.199Z","module":"plugin-loader","msg":"Scanning for plugins in /tmp/junban-comprehensive.1PsHPt/tauri-plugins"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.199Z","module":"plugin-loader","msg":"Discovered 0 plugin(s)"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.200Z","module":"plugin-loader","msg":"Loading plugin: calendar"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.201Z","module":"plugin-loader","msg":"Built-in extension \"calendar\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.201Z","module":"plugin-loader","msg":"Loading plugin: cancelled"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.201Z","module":"plugin-loader","msg":"Built-in extension \"cancelled\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.201Z","module":"plugin-loader","msg":"Loading plugin: completed"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.201Z","module":"plugin-loader","msg":"Built-in extension \"completed\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.201Z","module":"plugin-loader","msg":"Loading plugin: dopamine-menu"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.202Z","module":"plugin-loader","msg":"Built-in extension \"dopamine-menu\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.202Z","module":"plugin-loader","msg":"Loading plugin: matrix"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.202Z","module":"plugin-loader","msg":"Built-in extension \"matrix\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.202Z","module":"plugin-loader","msg":"Loading plugin: pomodoro"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.202Z","module":"plugin-loader","msg":"Built-in extension \"pomodoro\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.202Z","module":"plugin-loader","msg":"Loading plugin: someday"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.202Z","module":"plugin-loader","msg":"Built-in extension \"someday\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.202Z","module":"plugin-loader","msg":"Loading plugin: stats"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.202Z","module":"plugin-loader","msg":"Built-in extension \"stats\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.202Z","module":"plugin-loader","msg":"Loading plugin: timeblocking"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.203Z","module":"plugin-loader","msg":"Built-in extension \"timeblocking\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.203Z","module":"server","msg":"Plugins loaded: 0"}
+[0] {"level":"info","time":"2026-07-20T03:24:16.211Z","module":"server","msg":"API server listening on 127.0.0.1:4823"}
+     Running DevCommand (`cargo  run --no-default-features --color always --`)
+        Info Watching /home/xn3/Projects/Personal/ASF/Junban/src-tauri for changes...
+[1m[92m   Compiling[0m asf-junban v1.0.19 (/home/xn3/Projects/Personal/ASF/Junban/src-tauri)
+[1m[96m    Building[0m [=======================> ] 551/554: asf-junban(build)
+[1m[96m    Building[0m [=======================> ] 552/554: asf-junban
+[1m[96m    Building[0m [=======================> ] 553/554: asf-junban(bin)
+[K[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 10.46s
+[1m[92m     Running[0m `target/debug/asf-junban`
+
+(asf-junban:1311714): Gtk-CRITICAL **: 21:24:27.652: gtk_widget_get_scale_factor: assertion 'GTK_IS_WIDGET (widget)' failed
+
+(asf-junban:1311714): Gtk-CRITICAL **: 21:24:27.652: gtk_widget_get_scale_factor: assertion 'GTK_IS_WIDGET (widget)' failed
+[0] {"level":"warn","time":"2026-07-20T03:24:30.307Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/projects"}
+[0] {"level":"warn","time":"2026-07-20T03:24:30.317Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/tags"}
+[0] {"level":"warn","time":"2026-07-20T03:24:30.323Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins"}
+[0] {"level":"warn","time":"2026-07-20T03:24:30.328Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/views"}
+[0] {"level":"warn","time":"2026-07-20T03:24:30.333Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/tasks"}
+[0] {"level":"warn","time":"2026-07-20T03:24:30.338Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/projects"}
+[0] {"level":"warn","time":"2026-07-20T03:24:30.343Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/tags"}
+[0] {"level":"warn","time":"2026-07-20T03:24:30.350Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/tasks/relations"}
+[0] {"level":"warn","time":"2026-07-20T03:24:30.357Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins"}
+[0] {"level":"warn","time":"2026-07-20T03:24:30.363Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/views"}
+[0] {"level":"warn","time":"2026-07-20T03:24:30.368Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/tasks"}
+[0] {"level":"warn","time":"2026-07-20T03:24:30.372Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings"}
+[0] {"level":"warn","time":"2026-07-20T03:24:30.378Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings"}
+[0] {"level":"warn","time":"2026-07-20T03:24:30.455Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/onboarding_completed"}
+[0] {"level":"warn","time":"2026-07-20T03:24:30.504Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/saved_filters"}
+[0] {"level":"warn","time":"2026-07-20T03:24:30.626Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/commands"}
+[0] {"level":"warn","time":"2026-07-20T03:24:30.630Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:24:30.635Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:24:31.504Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/keyboard_shortcuts"}
+[0] {"level":"warn","time":"2026-07-20T03:25:00.305Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:26:00.305Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:26:00.312Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:26:30.305Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:26:30.311Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:27:00.305Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:27:00.692Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:27:17.828Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/feature_filters_labels"}
+[0] {"level":"warn","time":"2026-07-20T03:27:17.981Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/feature_chords"}
+[0] {"level":"warn","time":"2026-07-20T03:27:18.016Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/eat_the_frog_enabled"}
+[0] {"level":"warn","time":"2026-07-20T03:27:18.065Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/nudge_enabled"}
+[0] {"level":"warn","time":"2026-07-20T03:27:18.151Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/accent_color"}
+[0] {"level":"warn","time":"2026-07-20T03:27:18.871Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/storage"}
+[0] {"level":"warn","time":"2026-07-20T03:27:18.957Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/storage"}
+[0] {"level":"warn","time":"2026-07-20T03:27:30.306Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:27:30.432Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:28:00.311Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:28:00.340Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:28:30.314Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:28:30.395Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:28:32.947Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/projects"}
+[0] {"level":"warn","time":"2026-07-20T03:28:33.012Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/tags"}
+[0] {"level":"warn","time":"2026-07-20T03:28:33.016Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins"}
+[0] {"level":"warn","time":"2026-07-20T03:28:33.020Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/views"}
+[0] {"level":"warn","time":"2026-07-20T03:28:33.083Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/tasks"}
+[0] {"level":"warn","time":"2026-07-20T03:28:33.087Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/projects"}
+[0] {"level":"warn","time":"2026-07-20T03:28:33.149Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/tags"}
+[0] {"level":"warn","time":"2026-07-20T03:28:33.154Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/tasks/relations"}
+[0] {"level":"warn","time":"2026-07-20T03:28:33.159Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins"}
+[0] {"level":"warn","time":"2026-07-20T03:28:33.225Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/views"}
+[0] {"level":"warn","time":"2026-07-20T03:28:33.229Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/tasks"}
+[0] {"level":"warn","time":"2026-07-20T03:28:33.233Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings"}
+[0] {"level":"warn","time":"2026-07-20T03:28:33.299Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings"}
+[0] {"level":"warn","time":"2026-07-20T03:28:33.303Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/onboarding_completed"}
+[0] {"level":"warn","time":"2026-07-20T03:28:33.369Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/saved_filters"}
+[0] {"level":"warn","time":"2026-07-20T03:28:33.376Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/commands"}
+[0] {"level":"warn","time":"2026-07-20T03:29:02.952Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:29:02.957Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:29:32.953Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:29:32.959Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:29:49.835Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/onboarding_completed"}
+[0] {"level":"warn","time":"2026-07-20T03:30:02.953Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:30:02.958Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:30:32.953Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:30:32.958Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:30:41.423Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/feature_filters_labels"}
+[0] {"level":"warn","time":"2026-07-20T03:30:41.469Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/feature_chords"}
+[0] {"level":"warn","time":"2026-07-20T03:30:41.503Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/eat_the_frog_enabled"}
+[0] {"level":"warn","time":"2026-07-20T03:30:41.533Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/nudge_enabled"}
+[0] {"level":"warn","time":"2026-07-20T03:30:41.543Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/accent_color"}
+[0] {"level":"warn","time":"2026-07-20T03:30:42.184Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/storage"}
+[0] {"level":"warn","time":"2026-07-20T03:30:42.190Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/storage"}
+[0] {"level":"warn","time":"2026-07-20T03:31:02.953Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:31:02.957Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:31:32.954Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:31:32.962Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:32:02.958Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:32:02.963Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:32:32.961Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:32:32.968Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:33:02.966Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:33:02.971Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:33:32.969Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:33:32.974Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:34:02.974Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:34:02.978Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:34:28.794Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/projects"}
+[0] {"level":"warn","time":"2026-07-20T03:34:28.799Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/tags"}
+[0] {"level":"warn","time":"2026-07-20T03:34:28.804Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins"}
+[0] {"level":"warn","time":"2026-07-20T03:34:28.812Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/views"}
+[0] {"level":"warn","time":"2026-07-20T03:34:28.818Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/tasks"}
+[0] {"level":"warn","time":"2026-07-20T03:34:28.823Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/projects"}
+[0] {"level":"warn","time":"2026-07-20T03:34:28.829Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/tags"}
+[0] {"level":"warn","time":"2026-07-20T03:34:28.834Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/tasks/relations"}
+[0] {"level":"warn","time":"2026-07-20T03:34:28.839Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins"}
+[0] {"level":"warn","time":"2026-07-20T03:34:28.844Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/views"}
+[0] {"level":"warn","time":"2026-07-20T03:34:28.849Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/tasks"}
+[0] {"level":"warn","time":"2026-07-20T03:34:28.854Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings"}
+[0] {"level":"warn","time":"2026-07-20T03:34:28.859Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings"}
+[0] {"level":"warn","time":"2026-07-20T03:34:28.947Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/onboarding_completed"}
+[0] {"level":"warn","time":"2026-07-20T03:34:28.996Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/saved_filters"}
+[0] {"level":"warn","time":"2026-07-20T03:34:29.105Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/commands"}
+[0] {"level":"warn","time":"2026-07-20T03:34:29.109Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:34:29.114Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:35:28.797Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:35:28.802Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] node scripts/run-with-profile.mjs dev --vite-env development API_HOST=127.0.0.1 node --import tsx src/server.ts exited with code SIGHUP
+--> Sending SIGTERM to other processes..
+[1] node scripts/run-with-profile.mjs dev API_HOST=127.0.0.1 VITE_USE_BACKEND=true VITE_TAURI_DEV=true vite exited with code SIGHUP
+
+> asf-junban@1.0.19 tauri:dev /home/xn3/Projects/Personal/ASF/Junban
+> node scripts/run-with-profile.mjs dev tauri dev --config src-tauri/tauri.dev.conf.json
+
+     Running BeforeDevCommand (`pnpm dev:tauri`)
+
+> asf-junban@1.0.19 dev:tauri /home/xn3/Projects/Personal/ASF/Junban
+> concurrently --kill-others "node scripts/run-with-profile.mjs dev --vite-env development API_HOST=127.0.0.1 node --import tsx src/server.ts" "node scripts/run-with-profile.mjs dev API_HOST=127.0.0.1 VITE_USE_BACKEND=true VITE_TAURI_DEV=true vite"
+
+[1] [vite-plugin-static-copy] Collected 7 items.
+[1]
+[1]   VITE v6.4.3  ready in 550 ms
+[1]
+[1]   ➜  Local:   http://localhost:5173/
+[1]   ➜  Network: use --host to expose
+[0] {"level":"info","time":"2026-07-20T03:35:34.943Z","module":"server","msg":"Bootstrapping services..."}
+[0] {"level":"info","time":"2026-07-20T03:35:34.943Z","module":"bootstrap","msg":"Initializing storage","mode":"sqlite"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.969Z","module":"migrate","msg":"Running database migrations"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.972Z","module":"migrate","msg":"Migrations applied successfully","backupPath":null}
+[0] {"level":"info","time":"2026-07-20T03:35:34.974Z","module":"bootstrap","msg":"SQLite backend initialized","path":"/tmp/junban-comprehensive.1PsHPt/tauri-db/junban.db"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.974Z","module":"ai-provider","msg":"LLM provider registry initialized","providers":12}
+[0] {"level":"info","time":"2026-07-20T03:35:34.976Z","module":"ai-tool-registry","msg":"Tool registry initialized","tools":38}
+[0] {"level":"info","time":"2026-07-20T03:35:34.977Z","module":"plugin-loader","msg":"Scanning for built-in extensions in /home/xn3/Projects/Personal/ASF/Junban/src/plugins/builtin"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.977Z","module":"plugin-loader","msg":"Discovered built-in extension: Calendar v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.978Z","module":"plugin-loader","msg":"Discovered built-in extension: Cancelled v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.978Z","module":"plugin-loader","msg":"Discovered built-in extension: Completed v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.978Z","module":"plugin-loader","msg":"Discovered built-in extension: Quick Wins v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.978Z","module":"plugin-loader","msg":"Discovered built-in extension: Matrix v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.978Z","module":"plugin-loader","msg":"Discovered built-in extension: Pomodoro Timer v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.979Z","module":"plugin-loader","msg":"Discovered built-in extension: Someday / Maybe v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.979Z","module":"plugin-loader","msg":"Discovered built-in extension: Stats v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.979Z","module":"plugin-loader","msg":"Discovered built-in extension: Timeblocking v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.979Z","module":"plugin-loader","msg":"Discovered 9 built-in extension(s)"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.979Z","module":"plugin-loader","msg":"Scanning for plugins in /tmp/junban-comprehensive.1PsHPt/tauri-plugins"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.979Z","module":"plugin-loader","msg":"Discovered 0 plugin(s)"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.980Z","module":"plugin-loader","msg":"Loading plugin: calendar"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.981Z","module":"plugin-loader","msg":"Built-in extension \"calendar\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.981Z","module":"plugin-loader","msg":"Loading plugin: cancelled"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.981Z","module":"plugin-loader","msg":"Built-in extension \"cancelled\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.981Z","module":"plugin-loader","msg":"Loading plugin: completed"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.982Z","module":"plugin-loader","msg":"Built-in extension \"completed\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.982Z","module":"plugin-loader","msg":"Loading plugin: dopamine-menu"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.982Z","module":"plugin-loader","msg":"Built-in extension \"dopamine-menu\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.982Z","module":"plugin-loader","msg":"Loading plugin: matrix"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.982Z","module":"plugin-loader","msg":"Built-in extension \"matrix\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.982Z","module":"plugin-loader","msg":"Loading plugin: pomodoro"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.982Z","module":"plugin-loader","msg":"Built-in extension \"pomodoro\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.982Z","module":"plugin-loader","msg":"Loading plugin: someday"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.982Z","module":"plugin-loader","msg":"Built-in extension \"someday\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.983Z","module":"plugin-loader","msg":"Loading plugin: stats"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.983Z","module":"plugin-loader","msg":"Built-in extension \"stats\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.983Z","module":"plugin-loader","msg":"Loading plugin: timeblocking"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.983Z","module":"plugin-loader","msg":"Built-in extension \"timeblocking\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.983Z","module":"server","msg":"Plugins loaded: 0"}
+[0] {"level":"info","time":"2026-07-20T03:35:34.991Z","module":"server","msg":"API server listening on 127.0.0.1:4823"}
+     Running DevCommand (`cargo  run --no-default-features --color always --`)
+        Info Watching /home/xn3/Projects/Personal/ASF/Junban/src-tauri for changes...
+[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 0.61s
+[1m[92m     Running[0m `target/debug/asf-junban`
+
+(asf-junban:1318015): Gtk-CRITICAL **: 21:35:36.287: gtk_widget_get_scale_factor: assertion 'GTK_IS_WIDGET (widget)' failed
+
+(asf-junban:1318015): Gtk-CRITICAL **: 21:35:36.287: gtk_widget_get_scale_factor: assertion 'GTK_IS_WIDGET (widget)' failed
+[0] {"level":"warn","time":"2026-07-20T03:35:38.192Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/projects"}
+[0] {"level":"warn","time":"2026-07-20T03:35:38.199Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/tags"}
+[0] {"level":"warn","time":"2026-07-20T03:35:38.207Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins"}
+[0] {"level":"warn","time":"2026-07-20T03:35:38.212Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/views"}
+[0] {"level":"warn","time":"2026-07-20T03:35:38.217Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/tasks"}
+[0] {"level":"warn","time":"2026-07-20T03:35:38.224Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/projects"}
+[0] {"level":"warn","time":"2026-07-20T03:35:38.230Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/tags"}
+[0] {"level":"warn","time":"2026-07-20T03:35:38.235Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/tasks/relations"}
+[0] {"level":"warn","time":"2026-07-20T03:35:38.240Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins"}
+[0] {"level":"warn","time":"2026-07-20T03:35:38.245Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/views"}
+[0] {"level":"warn","time":"2026-07-20T03:35:38.250Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/tasks"}
+[0] {"level":"warn","time":"2026-07-20T03:35:38.255Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings"}
+[0] {"level":"warn","time":"2026-07-20T03:35:38.259Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings"}
+[0] {"level":"warn","time":"2026-07-20T03:35:38.348Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/onboarding_completed"}
+[0] {"level":"warn","time":"2026-07-20T03:35:38.396Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/saved_filters"}
+[0] {"level":"warn","time":"2026-07-20T03:35:38.518Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/commands"}
+[0] {"level":"warn","time":"2026-07-20T03:35:38.524Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:35:38.529Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:35:39.397Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/keyboard_shortcuts"}
+[0] {"level":"warn","time":"2026-07-20T03:36:08.199Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:36:38.197Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:36:38.202Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:37:08.198Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:37:08.204Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:37:38.198Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:37:38.204Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:38:08.197Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:38:08.202Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:38:38.197Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:38:38.202Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:39:08.201Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:39:08.206Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:39:38.207Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:39:38.213Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:40:08.215Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:40:08.220Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:40:38.213Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:40:38.220Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:41:08.217Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:41:08.284Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:41:24.756Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/feature_filters_labels"}
+[0] {"level":"warn","time":"2026-07-20T03:41:25.632Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/feature_chords"}
+[0] {"level":"warn","time":"2026-07-20T03:41:26.543Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/eat_the_frog_enabled"}
+[0] {"level":"warn","time":"2026-07-20T03:41:26.553Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/nudge_enabled"}
+[0] {"level":"warn","time":"2026-07-20T03:41:26.633Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/accent_color"}
+[0] {"level":"warn","time":"2026-07-20T03:41:27.293Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/storage"}
+[0] {"level":"warn","time":"2026-07-20T03:41:27.372Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/storage"}
+[0] {"level":"warn","time":"2026-07-20T03:41:30.924Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/projects"}
+[0] {"level":"warn","time":"2026-07-20T03:41:30.929Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/tags"}
+[0] {"level":"warn","time":"2026-07-20T03:41:31.001Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins"}
+[0] {"level":"warn","time":"2026-07-20T03:41:31.006Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/views"}
+[0] {"level":"warn","time":"2026-07-20T03:41:31.073Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/tasks"}
+[0] {"level":"warn","time":"2026-07-20T03:41:31.077Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/projects"}
+[0] {"level":"warn","time":"2026-07-20T03:41:31.082Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/tags"}
+[0] {"level":"warn","time":"2026-07-20T03:41:31.147Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/tasks/relations"}
+[0] {"level":"warn","time":"2026-07-20T03:41:31.151Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins"}
+[0] {"level":"warn","time":"2026-07-20T03:42:00.926Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:42:02.641Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:42:23.194Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/onboarding_completed"}
+[0] {"level":"warn","time":"2026-07-20T03:42:30.926Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:42:30.992Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:42:49.720Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/feature_filters_labels"}
+[0] {"level":"warn","time":"2026-07-20T03:42:49.837Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/feature_chords"}
+[0] {"level":"warn","time":"2026-07-20T03:42:49.909Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/eat_the_frog_enabled"}
+[0] {"level":"warn","time":"2026-07-20T03:42:49.976Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/nudge_enabled"}
+[0] {"level":"warn","time":"2026-07-20T03:42:50.042Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/accent_color"}
+[0] {"level":"warn","time":"2026-07-20T03:42:51.459Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/storage"}
+[0] {"level":"warn","time":"2026-07-20T03:42:51.532Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/settings/storage"}
+[0] {"level":"warn","time":"2026-07-20T03:43:00.927Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:43:01.730Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:43:30.927Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:43:30.931Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:44:00.927Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:44:00.932Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] {"level":"warn","time":"2026-07-20T03:44:30.927Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/status-bar"}
+[0] {"level":"warn","time":"2026-07-20T03:44:30.960Z","module":"server","msg":"API authentication failed from 127.0.0.1 for /api/plugins/ui/panels"}
+[0] node scripts/run-with-profile.mjs dev --vite-env development API_HOST=127.0.0.1 node --import tsx src/server.ts exited with code SIGHUP
+--> Sending SIGTERM to other processes..
+[1] node scripts/run-with-profile.mjs dev API_HOST=127.0.0.1 VITE_USE_BACKEND=true VITE_TAURI_DEV=true vite exited with code SIGHUP
+
+> asf-junban@1.0.19 tauri:dev /home/xn3/Projects/Personal/ASF/Junban
+> node scripts/run-with-profile.mjs dev tauri dev --config src-tauri/tauri.dev.conf.json
+
+     Running BeforeDevCommand (`pnpm dev:tauri`)
+
+> asf-junban@1.0.19 dev:tauri /home/xn3/Projects/Personal/ASF/Junban
+> concurrently --kill-others "node scripts/run-with-profile.mjs dev --vite-env development API_HOST=127.0.0.1 node --import tsx src/server.ts" "node scripts/run-with-profile.mjs dev API_HOST=127.0.0.1 VITE_USE_BACKEND=true VITE_TAURI_DEV=true vite"
+
+[1] [vite-plugin-static-copy] Collected 7 items.
+[1]
+[1]   VITE v6.4.3  ready in 695 ms
+[1]
+[1]   ➜  Local:   http://localhost:5173/
+[1]   ➜  Network: use --host to expose
+[0] {"level":"info","time":"2026-07-20T03:44:50.213Z","module":"server","msg":"Bootstrapping services..."}
+[0] {"level":"info","time":"2026-07-20T03:44:50.214Z","module":"bootstrap","msg":"Initializing storage","mode":"sqlite"}
+     Running DevCommand (`cargo  run --no-default-features --color always --`)
+        Info Watching /home/xn3/Projects/Personal/ASF/Junban/src-tauri for changes...
+[0] {"level":"info","time":"2026-07-20T03:44:50.241Z","module":"migrate","msg":"Running database migrations"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.245Z","module":"migrate","msg":"Migrations applied successfully","backupPath":null}
+[0] {"level":"info","time":"2026-07-20T03:44:50.247Z","module":"bootstrap","msg":"SQLite backend initialized","path":"/tmp/junban-comprehensive.1PsHPt/tauri-db/junban.db"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.248Z","module":"ai-provider","msg":"LLM provider registry initialized","providers":12}
+[0] {"level":"info","time":"2026-07-20T03:44:50.249Z","module":"ai-tool-registry","msg":"Tool registry initialized","tools":38}
+[0] {"level":"info","time":"2026-07-20T03:44:50.250Z","module":"plugin-loader","msg":"Scanning for built-in extensions in /home/xn3/Projects/Personal/ASF/Junban/src/plugins/builtin"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.251Z","module":"plugin-loader","msg":"Discovered built-in extension: Calendar v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.251Z","module":"plugin-loader","msg":"Discovered built-in extension: Cancelled v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.252Z","module":"plugin-loader","msg":"Discovered built-in extension: Completed v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.252Z","module":"plugin-loader","msg":"Discovered built-in extension: Quick Wins v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.252Z","module":"plugin-loader","msg":"Discovered built-in extension: Matrix v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.252Z","module":"plugin-loader","msg":"Discovered built-in extension: Pomodoro Timer v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.252Z","module":"plugin-loader","msg":"Discovered built-in extension: Someday / Maybe v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.253Z","module":"plugin-loader","msg":"Discovered built-in extension: Stats v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.253Z","module":"plugin-loader","msg":"Discovered built-in extension: Timeblocking v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.253Z","module":"plugin-loader","msg":"Discovered 9 built-in extension(s)"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.253Z","module":"plugin-loader","msg":"Scanning for plugins in /tmp/junban-comprehensive.1PsHPt/tauri-plugins"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.253Z","module":"plugin-loader","msg":"Discovered 0 plugin(s)"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.254Z","module":"plugin-loader","msg":"Loading plugin: calendar"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.255Z","module":"plugin-loader","msg":"Built-in extension \"calendar\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.255Z","module":"plugin-loader","msg":"Loading plugin: cancelled"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.255Z","module":"plugin-loader","msg":"Built-in extension \"cancelled\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.256Z","module":"plugin-loader","msg":"Loading plugin: completed"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.256Z","module":"plugin-loader","msg":"Built-in extension \"completed\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.256Z","module":"plugin-loader","msg":"Loading plugin: dopamine-menu"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.256Z","module":"plugin-loader","msg":"Built-in extension \"dopamine-menu\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.256Z","module":"plugin-loader","msg":"Loading plugin: matrix"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.256Z","module":"plugin-loader","msg":"Built-in extension \"matrix\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.256Z","module":"plugin-loader","msg":"Loading plugin: pomodoro"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.257Z","module":"plugin-loader","msg":"Built-in extension \"pomodoro\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.257Z","module":"plugin-loader","msg":"Loading plugin: someday"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.257Z","module":"plugin-loader","msg":"Built-in extension \"someday\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.257Z","module":"plugin-loader","msg":"Loading plugin: stats"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.257Z","module":"plugin-loader","msg":"Built-in extension \"stats\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.257Z","module":"plugin-loader","msg":"Loading plugin: timeblocking"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.257Z","module":"plugin-loader","msg":"Built-in extension \"timeblocking\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.258Z","module":"server","msg":"Plugins loaded: 0"}
+[0] {"level":"info","time":"2026-07-20T03:44:50.266Z","module":"server","msg":"API server listening on 127.0.0.1:4823"}
+[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 0.68s
+[1m[92m     Running[0m `target/debug/asf-junban`
+
+(asf-junban:1334673): Gtk-CRITICAL **: 21:44:51.644: gtk_widget_get_scale_factor: assertion 'GTK_IS_WIDGET (widget)' failed
+
+(asf-junban:1334673): Gtk-CRITICAL **: 21:44:51.644: gtk_widget_get_scale_factor: assertion 'GTK_IS_WIDGET (widget)' failed
+[0] {"level":"info","time":"2026-07-20T03:44:54.143Z","module":"plugin-loader","msg":"Scanning for built-in extensions in /home/xn3/Projects/Personal/ASF/Junban/src/plugins/builtin"}
+[0] {"level":"info","time":"2026-07-20T03:44:54.143Z","module":"plugin-loader","msg":"Discovered built-in extension: Calendar v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:44:54.143Z","module":"plugin-loader","msg":"Discovered built-in extension: Cancelled v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:44:54.143Z","module":"plugin-loader","msg":"Discovered built-in extension: Completed v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:44:54.144Z","module":"plugin-loader","msg":"Discovered built-in extension: Quick Wins v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:44:54.144Z","module":"plugin-loader","msg":"Discovered built-in extension: Matrix v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:44:54.144Z","module":"plugin-loader","msg":"Discovered built-in extension: Pomodoro Timer v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:44:54.144Z","module":"plugin-loader","msg":"Discovered built-in extension: Someday / Maybe v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:44:54.144Z","module":"plugin-loader","msg":"Discovered built-in extension: Stats v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:44:54.144Z","module":"plugin-loader","msg":"Discovered built-in extension: Timeblocking v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:44:54.144Z","module":"plugin-loader","msg":"Discovered 9 built-in extension(s)"}
+[0] {"level":"info","time":"2026-07-20T03:44:54.144Z","module":"plugin-loader","msg":"Scanning for plugins in /tmp/junban-comprehensive.1PsHPt/tauri-plugins"}
+[0] {"level":"info","time":"2026-07-20T03:44:54.144Z","module":"plugin-loader","msg":"Discovered 0 plugin(s)"}
+[0] {"level":"info","time":"2026-07-20T03:44:54.144Z","module":"plugin-loader","msg":"Loading plugin: calendar"}
+[0] {"level":"info","time":"2026-07-20T03:44:54.144Z","module":"plugin-loader","msg":"Built-in extension \"calendar\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:44:54.144Z","module":"plugin-loader","msg":"Loading plugin: cancelled"}
+[0] {"level":"info","time":"2026-07-20T03:44:54.145Z","module":"plugin-loader","msg":"Built-in extension \"cancelled\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:44:54.145Z","module":"plugin-loader","msg":"Loading plugin: completed"}
+[0] {"level":"info","time":"2026-07-20T03:44:54.145Z","module":"plugin-loader","msg":"Built-in extension \"completed\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:44:54.145Z","module":"plugin-loader","msg":"Loading plugin: dopamine-menu"}
+[0] {"level":"info","time":"2026-07-20T03:44:54.145Z","module":"plugin-loader","msg":"Built-in extension \"dopamine-menu\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:44:54.145Z","module":"plugin-loader","msg":"Loading plugin: matrix"}
+[0] {"level":"info","time":"2026-07-20T03:44:54.145Z","module":"plugin-loader","msg":"Built-in extension \"matrix\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:44:54.145Z","module":"plugin-loader","msg":"Loading plugin: pomodoro"}
+[0] {"level":"info","time":"2026-07-20T03:44:54.145Z","module":"plugin-loader","msg":"Built-in extension \"pomodoro\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:44:54.145Z","module":"plugin-loader","msg":"Loading plugin: someday"}
+[0] {"level":"info","time":"2026-07-20T03:44:54.145Z","module":"plugin-loader","msg":"Built-in extension \"someday\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:44:54.145Z","module":"plugin-loader","msg":"Loading plugin: stats"}
+[0] {"level":"info","time":"2026-07-20T03:44:54.145Z","module":"plugin-loader","msg":"Built-in extension \"stats\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:44:54.145Z","module":"plugin-loader","msg":"Loading plugin: timeblocking"}
+[0] {"level":"info","time":"2026-07-20T03:44:54.146Z","module":"plugin-loader","msg":"Built-in extension \"timeblocking\" not activated, skipping load"}
+[0] node scripts/run-with-profile.mjs dev --vite-env development API_HOST=127.0.0.1 node --import tsx src/server.ts exited with code SIGHUP
+--> Sending SIGTERM to other processes..
+[1] node scripts/run-with-profile.mjs dev API_HOST=127.0.0.1 VITE_USE_BACKEND=true VITE_TAURI_DEV=true vite exited with code SIGHUP
+
+> asf-junban@1.0.19 tauri:dev /home/xn3/Projects/Personal/ASF/Junban
+> node scripts/run-with-profile.mjs dev tauri dev --config src-tauri/tauri.dev.conf.json
+
+     Running BeforeDevCommand (`pnpm dev:tauri`)
+
+> asf-junban@1.0.19 dev:tauri /home/xn3/Projects/Personal/ASF/Junban
+> concurrently --kill-others "node scripts/run-with-profile.mjs dev --vite-env development API_HOST=127.0.0.1 node --import tsx src/server.ts" "node scripts/run-with-profile.mjs dev API_HOST=127.0.0.1 VITE_USE_BACKEND=true VITE_TAURI_DEV=true vite"
+
+[1] [vite-plugin-static-copy] Collected 7 items.
+[1]
+[1]   VITE v6.4.3  ready in 602 ms
+[1]
+[1]   ➜  Local:   http://localhost:5173/
+[1]   ➜  Network: use --host to expose
+     Running DevCommand (`cargo  run --no-default-features --color always --`)
+        Info Watching /home/xn3/Projects/Personal/ASF/Junban/src-tauri for changes...
+[0] {"level":"info","time":"2026-07-20T03:51:26.458Z","module":"server","msg":"Bootstrapping services..."}
+[0] {"level":"info","time":"2026-07-20T03:51:26.458Z","module":"bootstrap","msg":"Initializing storage","mode":"sqlite"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.561Z","module":"migrate","msg":"Running database migrations"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.565Z","module":"migrate","msg":"Migrations applied successfully","backupPath":null}
+[0] {"level":"info","time":"2026-07-20T03:51:26.569Z","module":"bootstrap","msg":"SQLite backend initialized","path":"/tmp/junban-comprehensive.1PsHPt/tauri-db/junban.db"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.569Z","module":"ai-provider","msg":"LLM provider registry initialized","providers":12}
+[0] {"level":"info","time":"2026-07-20T03:51:26.571Z","module":"ai-tool-registry","msg":"Tool registry initialized","tools":38}
+[0] {"level":"info","time":"2026-07-20T03:51:26.571Z","module":"plugin-loader","msg":"Scanning for built-in extensions in /home/xn3/Projects/Personal/ASF/Junban/src/plugins/builtin"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.572Z","module":"plugin-loader","msg":"Discovered built-in extension: Calendar v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.573Z","module":"plugin-loader","msg":"Discovered built-in extension: Cancelled v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.573Z","module":"plugin-loader","msg":"Discovered built-in extension: Completed v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.573Z","module":"plugin-loader","msg":"Discovered built-in extension: Quick Wins v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.573Z","module":"plugin-loader","msg":"Discovered built-in extension: Matrix v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.573Z","module":"plugin-loader","msg":"Discovered built-in extension: Pomodoro Timer v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.573Z","module":"plugin-loader","msg":"Discovered built-in extension: Someday / Maybe v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.573Z","module":"plugin-loader","msg":"Discovered built-in extension: Stats v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.574Z","module":"plugin-loader","msg":"Discovered built-in extension: Timeblocking v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.574Z","module":"plugin-loader","msg":"Discovered 9 built-in extension(s)"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.574Z","module":"plugin-loader","msg":"Scanning for plugins in /tmp/junban-comprehensive.1PsHPt/tauri-plugins"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.574Z","module":"plugin-loader","msg":"Discovered 0 plugin(s)"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.575Z","module":"plugin-loader","msg":"Loading plugin: calendar"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.576Z","module":"plugin-loader","msg":"Built-in extension \"calendar\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.576Z","module":"plugin-loader","msg":"Loading plugin: cancelled"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.576Z","module":"plugin-loader","msg":"Built-in extension \"cancelled\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.576Z","module":"plugin-loader","msg":"Loading plugin: completed"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.577Z","module":"plugin-loader","msg":"Built-in extension \"completed\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.577Z","module":"plugin-loader","msg":"Loading plugin: dopamine-menu"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.577Z","module":"plugin-loader","msg":"Built-in extension \"dopamine-menu\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.577Z","module":"plugin-loader","msg":"Loading plugin: matrix"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.577Z","module":"plugin-loader","msg":"Built-in extension \"matrix\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.577Z","module":"plugin-loader","msg":"Loading plugin: pomodoro"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.577Z","module":"plugin-loader","msg":"Built-in extension \"pomodoro\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.577Z","module":"plugin-loader","msg":"Loading plugin: someday"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.578Z","module":"plugin-loader","msg":"Built-in extension \"someday\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.578Z","module":"plugin-loader","msg":"Loading plugin: stats"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.578Z","module":"plugin-loader","msg":"Built-in extension \"stats\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.578Z","module":"plugin-loader","msg":"Loading plugin: timeblocking"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.578Z","module":"plugin-loader","msg":"Built-in extension \"timeblocking\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.578Z","module":"server","msg":"Plugins loaded: 0"}
+[0] {"level":"info","time":"2026-07-20T03:51:26.587Z","module":"server","msg":"API server listening on 127.0.0.1:4823"}
+[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 2.11s
+[1m[92m     Running[0m `target/debug/asf-junban`
+
+(asf-junban:1343039): Gtk-CRITICAL **: 21:51:30.332: gtk_widget_get_scale_factor: assertion 'GTK_IS_WIDGET (widget)' failed
+
+(asf-junban:1343039): Gtk-CRITICAL **: 21:51:30.332: gtk_widget_get_scale_factor: assertion 'GTK_IS_WIDGET (widget)' failed
+[0] {"level":"info","time":"2026-07-20T03:51:48.723Z","module":"plugin-loader","msg":"Scanning for built-in extensions in /home/xn3/Projects/Personal/ASF/Junban/src/plugins/builtin"}
+[0] {"level":"info","time":"2026-07-20T03:51:48.723Z","module":"plugin-loader","msg":"Discovered built-in extension: Calendar v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:51:48.723Z","module":"plugin-loader","msg":"Discovered built-in extension: Cancelled v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:51:48.723Z","module":"plugin-loader","msg":"Discovered built-in extension: Completed v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:51:48.723Z","module":"plugin-loader","msg":"Discovered built-in extension: Quick Wins v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:51:48.724Z","module":"plugin-loader","msg":"Discovered built-in extension: Matrix v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:51:48.724Z","module":"plugin-loader","msg":"Discovered built-in extension: Pomodoro Timer v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:51:48.724Z","module":"plugin-loader","msg":"Discovered built-in extension: Someday / Maybe v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:51:48.724Z","module":"plugin-loader","msg":"Discovered built-in extension: Stats v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:51:48.724Z","module":"plugin-loader","msg":"Discovered built-in extension: Timeblocking v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:51:48.724Z","module":"plugin-loader","msg":"Discovered 9 built-in extension(s)"}
+[0] {"level":"info","time":"2026-07-20T03:51:48.724Z","module":"plugin-loader","msg":"Scanning for plugins in /tmp/junban-comprehensive.1PsHPt/tauri-plugins"}
+[0] {"level":"info","time":"2026-07-20T03:51:48.724Z","module":"plugin-loader","msg":"Discovered 0 plugin(s)"}
+[0] {"level":"info","time":"2026-07-20T03:51:48.724Z","module":"plugin-loader","msg":"Loading plugin: calendar"}
+[0] {"level":"info","time":"2026-07-20T03:51:48.724Z","module":"plugin-loader","msg":"Built-in extension \"calendar\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:51:48.724Z","module":"plugin-loader","msg":"Loading plugin: cancelled"}
+[0] {"level":"info","time":"2026-07-20T03:51:48.725Z","module":"plugin-loader","msg":"Built-in extension \"cancelled\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:51:48.725Z","module":"plugin-loader","msg":"Loading plugin: completed"}
+[0] {"level":"info","time":"2026-07-20T03:51:48.725Z","module":"plugin-loader","msg":"Built-in extension \"completed\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:51:48.725Z","module":"plugin-loader","msg":"Loading plugin: dopamine-menu"}
+[0] {"level":"info","time":"2026-07-20T03:51:48.725Z","module":"plugin-loader","msg":"Built-in extension \"dopamine-menu\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:51:48.725Z","module":"plugin-loader","msg":"Loading plugin: matrix"}
+[0] {"level":"info","time":"2026-07-20T03:51:48.725Z","module":"plugin-loader","msg":"Built-in extension \"matrix\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:51:48.725Z","module":"plugin-loader","msg":"Loading plugin: pomodoro"}
+[0] {"level":"info","time":"2026-07-20T03:51:48.725Z","module":"plugin-loader","msg":"Built-in extension \"pomodoro\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:51:48.725Z","module":"plugin-loader","msg":"Loading plugin: someday"}
+[0] {"level":"info","time":"2026-07-20T03:51:48.725Z","module":"plugin-loader","msg":"Built-in extension \"someday\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:51:48.725Z","module":"plugin-loader","msg":"Loading plugin: stats"}
+[0] {"level":"info","time":"2026-07-20T03:51:48.726Z","module":"plugin-loader","msg":"Built-in extension \"stats\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:51:48.726Z","module":"plugin-loader","msg":"Loading plugin: timeblocking"}
+[0] {"level":"info","time":"2026-07-20T03:51:48.726Z","module":"plugin-loader","msg":"Built-in extension \"timeblocking\" not activated, skipping load"}
+[0] node scripts/run-with-profile.mjs dev --vite-env development API_HOST=127.0.0.1 node --import tsx src/server.ts exited with code SIGHUP
+--> Sending SIGTERM to other processes..
+[1] node scripts/run-with-profile.mjs dev API_HOST=127.0.0.1 VITE_USE_BACKEND=true VITE_TAURI_DEV=true vite exited with code SIGHUP
+
+> asf-junban@1.0.19 tauri:dev /home/xn3/Projects/Personal/ASF/Junban
+> node scripts/run-with-profile.mjs dev tauri dev --config src-tauri/tauri.dev.conf.json
+
+     Running BeforeDevCommand (`pnpm dev:tauri`)
+
+> asf-junban@1.0.19 dev:tauri /home/xn3/Projects/Personal/ASF/Junban
+> concurrently --kill-others "node scripts/run-with-profile.mjs dev --vite-env development API_HOST=127.0.0.1 node --import tsx src/server.ts" "node scripts/run-with-profile.mjs dev API_HOST=127.0.0.1 VITE_USE_BACKEND=true VITE_TAURI_DEV=true vite"
+
+[1] [vite-plugin-static-copy] Collected 7 items.
+[1]
+[1]   VITE v6.4.3  ready in 507 ms
+[1]
+[1]   ➜  Local:   http://localhost:5173/
+[1]   ➜  Network: use --host to expose
+[0] {"level":"info","time":"2026-07-20T03:56:50.048Z","module":"server","msg":"Bootstrapping services..."}
+[0] {"level":"info","time":"2026-07-20T03:56:50.049Z","module":"bootstrap","msg":"Initializing storage","mode":"sqlite"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.133Z","module":"migrate","msg":"Running database migrations"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.136Z","module":"migrate","msg":"Migrations applied successfully","backupPath":null}
+[0] {"level":"info","time":"2026-07-20T03:56:50.138Z","module":"bootstrap","msg":"SQLite backend initialized","path":"/tmp/junban-comprehensive.1PsHPt/tauri-db/junban.db"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.139Z","module":"ai-provider","msg":"LLM provider registry initialized","providers":12}
+[0] {"level":"info","time":"2026-07-20T03:56:50.141Z","module":"ai-tool-registry","msg":"Tool registry initialized","tools":38}
+[0] {"level":"info","time":"2026-07-20T03:56:50.141Z","module":"plugin-loader","msg":"Scanning for built-in extensions in /home/xn3/Projects/Personal/ASF/Junban/src/plugins/builtin"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.142Z","module":"plugin-loader","msg":"Discovered built-in extension: Calendar v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.142Z","module":"plugin-loader","msg":"Discovered built-in extension: Cancelled v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.142Z","module":"plugin-loader","msg":"Discovered built-in extension: Completed v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.142Z","module":"plugin-loader","msg":"Discovered built-in extension: Quick Wins v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.143Z","module":"plugin-loader","msg":"Discovered built-in extension: Matrix v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.143Z","module":"plugin-loader","msg":"Discovered built-in extension: Pomodoro Timer v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.143Z","module":"plugin-loader","msg":"Discovered built-in extension: Someday / Maybe v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.143Z","module":"plugin-loader","msg":"Discovered built-in extension: Stats v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.143Z","module":"plugin-loader","msg":"Discovered built-in extension: Timeblocking v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.143Z","module":"plugin-loader","msg":"Discovered 9 built-in extension(s)"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.143Z","module":"plugin-loader","msg":"Scanning for plugins in /tmp/junban-comprehensive.1PsHPt/tauri-plugins"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.144Z","module":"plugin-loader","msg":"Discovered 0 plugin(s)"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.144Z","module":"plugin-loader","msg":"Loading plugin: calendar"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.145Z","module":"plugin-loader","msg":"Built-in extension \"calendar\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.145Z","module":"plugin-loader","msg":"Loading plugin: cancelled"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.146Z","module":"plugin-loader","msg":"Built-in extension \"cancelled\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.146Z","module":"plugin-loader","msg":"Loading plugin: completed"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.146Z","module":"plugin-loader","msg":"Built-in extension \"completed\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.146Z","module":"plugin-loader","msg":"Loading plugin: dopamine-menu"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.146Z","module":"plugin-loader","msg":"Built-in extension \"dopamine-menu\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.146Z","module":"plugin-loader","msg":"Loading plugin: matrix"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.146Z","module":"plugin-loader","msg":"Built-in extension \"matrix\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.147Z","module":"plugin-loader","msg":"Loading plugin: pomodoro"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.147Z","module":"plugin-loader","msg":"Built-in extension \"pomodoro\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.147Z","module":"plugin-loader","msg":"Loading plugin: someday"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.147Z","module":"plugin-loader","msg":"Built-in extension \"someday\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.147Z","module":"plugin-loader","msg":"Loading plugin: stats"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.147Z","module":"plugin-loader","msg":"Built-in extension \"stats\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.147Z","module":"plugin-loader","msg":"Loading plugin: timeblocking"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.147Z","module":"plugin-loader","msg":"Built-in extension \"timeblocking\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.147Z","module":"server","msg":"Plugins loaded: 0"}
+[0] {"level":"info","time":"2026-07-20T03:56:50.155Z","module":"server","msg":"API server listening on 127.0.0.1:4823"}
+     Running DevCommand (`cargo  run --no-default-features --color always --`)
+        Info Watching /home/xn3/Projects/Personal/ASF/Junban/src-tauri for changes...
+[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 0.54s
+[1m[92m     Running[0m `target/debug/asf-junban`
+
+(asf-junban:1346471): Gtk-CRITICAL **: 21:56:51.616: gtk_widget_get_scale_factor: assertion 'GTK_IS_WIDGET (widget)' failed
+
+(asf-junban:1346471): Gtk-CRITICAL **: 21:56:51.616: gtk_widget_get_scale_factor: assertion 'GTK_IS_WIDGET (widget)' failed
+[0] {"level":"info","time":"2026-07-20T03:56:54.185Z","module":"plugin-loader","msg":"Scanning for built-in extensions in /home/xn3/Projects/Personal/ASF/Junban/src/plugins/builtin"}
+[0] {"level":"info","time":"2026-07-20T03:56:54.185Z","module":"plugin-loader","msg":"Discovered built-in extension: Calendar v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:56:54.185Z","module":"plugin-loader","msg":"Discovered built-in extension: Cancelled v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:56:54.185Z","module":"plugin-loader","msg":"Discovered built-in extension: Completed v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:56:54.185Z","module":"plugin-loader","msg":"Discovered built-in extension: Quick Wins v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:56:54.186Z","module":"plugin-loader","msg":"Discovered built-in extension: Matrix v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:56:54.186Z","module":"plugin-loader","msg":"Discovered built-in extension: Pomodoro Timer v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:56:54.186Z","module":"plugin-loader","msg":"Discovered built-in extension: Someday / Maybe v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:56:54.186Z","module":"plugin-loader","msg":"Discovered built-in extension: Stats v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:56:54.186Z","module":"plugin-loader","msg":"Discovered built-in extension: Timeblocking v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:56:54.186Z","module":"plugin-loader","msg":"Discovered 9 built-in extension(s)"}
+[0] {"level":"info","time":"2026-07-20T03:56:54.186Z","module":"plugin-loader","msg":"Scanning for plugins in /tmp/junban-comprehensive.1PsHPt/tauri-plugins"}
+[0] {"level":"info","time":"2026-07-20T03:56:54.186Z","module":"plugin-loader","msg":"Discovered 0 plugin(s)"}
+[0] {"level":"info","time":"2026-07-20T03:56:54.186Z","module":"plugin-loader","msg":"Loading plugin: calendar"}
+[0] {"level":"info","time":"2026-07-20T03:56:54.186Z","module":"plugin-loader","msg":"Built-in extension \"calendar\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:56:54.186Z","module":"plugin-loader","msg":"Loading plugin: cancelled"}
+[0] {"level":"info","time":"2026-07-20T03:56:54.186Z","module":"plugin-loader","msg":"Built-in extension \"cancelled\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:56:54.186Z","module":"plugin-loader","msg":"Loading plugin: completed"}
+[0] {"level":"info","time":"2026-07-20T03:56:54.187Z","module":"plugin-loader","msg":"Built-in extension \"completed\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:56:54.187Z","module":"plugin-loader","msg":"Loading plugin: dopamine-menu"}
+[0] {"level":"info","time":"2026-07-20T03:56:54.187Z","module":"plugin-loader","msg":"Built-in extension \"dopamine-menu\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:56:54.187Z","module":"plugin-loader","msg":"Loading plugin: matrix"}
+[0] {"level":"info","time":"2026-07-20T03:56:54.187Z","module":"plugin-loader","msg":"Built-in extension \"matrix\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:56:54.187Z","module":"plugin-loader","msg":"Loading plugin: pomodoro"}
+[0] {"level":"info","time":"2026-07-20T03:56:54.187Z","module":"plugin-loader","msg":"Built-in extension \"pomodoro\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:56:54.187Z","module":"plugin-loader","msg":"Loading plugin: someday"}
+[0] {"level":"info","time":"2026-07-20T03:56:54.187Z","module":"plugin-loader","msg":"Built-in extension \"someday\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:56:54.187Z","module":"plugin-loader","msg":"Loading plugin: stats"}
+[0] {"level":"info","time":"2026-07-20T03:56:54.187Z","module":"plugin-loader","msg":"Built-in extension \"stats\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:56:54.187Z","module":"plugin-loader","msg":"Loading plugin: timeblocking"}
+[0] {"level":"info","time":"2026-07-20T03:56:54.187Z","module":"plugin-loader","msg":"Built-in extension \"timeblocking\" not activated, skipping load"}
+[0] node scripts/run-with-profile.mjs dev --vite-env development API_HOST=127.0.0.1 node --import tsx src/server.ts exited with code SIGHUP
+--> Sending SIGTERM to other processes..
+[1] node scripts/run-with-profile.mjs dev API_HOST=127.0.0.1 VITE_USE_BACKEND=true VITE_TAURI_DEV=true vite exited with code SIGHUP
+
+> asf-junban@1.0.19 tauri:dev /home/xn3/Projects/Personal/ASF/Junban
+> node scripts/run-with-profile.mjs dev tauri dev --config src-tauri/tauri.dev.conf.json
+
+     Running BeforeDevCommand (`pnpm dev:tauri`)
+
+> asf-junban@1.0.19 dev:tauri /home/xn3/Projects/Personal/ASF/Junban
+> concurrently --kill-others "node scripts/run-with-profile.mjs dev --vite-env development API_HOST=127.0.0.1 node --import tsx src/server.ts" "node scripts/run-with-profile.mjs dev API_HOST=127.0.0.1 VITE_USE_BACKEND=true VITE_TAURI_DEV=true vite"
+
+[1] [vite-plugin-static-copy] Collected 7 items.
+[1]
+[1]   VITE v6.4.3  ready in 729 ms
+[1]
+[1]   ➜  Local:   http://localhost:5173/
+[1]   ➜  Network: use --host to expose
+     Running DevCommand (`cargo  run --no-default-features --color always --`)
+        Info Watching /home/xn3/Projects/Personal/ASF/Junban/src-tauri for changes...
+[0] {"level":"info","time":"2026-07-20T03:59:34.096Z","module":"server","msg":"Bootstrapping services..."}
+[0] {"level":"info","time":"2026-07-20T03:59:34.097Z","module":"bootstrap","msg":"Initializing storage","mode":"sqlite"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.148Z","module":"migrate","msg":"Running database migrations"}
+[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 0.67s
+[0] {"level":"info","time":"2026-07-20T03:59:34.154Z","module":"migrate","msg":"Migrations applied successfully","backupPath":null}
+[0] {"level":"info","time":"2026-07-20T03:59:34.157Z","module":"bootstrap","msg":"SQLite backend initialized","path":"/tmp/junban-comprehensive.1PsHPt/tauri-db/junban.db"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.158Z","module":"ai-provider","msg":"LLM provider registry initialized","providers":12}
+[0] {"level":"info","time":"2026-07-20T03:59:34.160Z","module":"ai-tool-registry","msg":"Tool registry initialized","tools":38}
+[0] {"level":"info","time":"2026-07-20T03:59:34.162Z","module":"plugin-loader","msg":"Scanning for built-in extensions in /home/xn3/Projects/Personal/ASF/Junban/src/plugins/builtin"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.163Z","module":"plugin-loader","msg":"Discovered built-in extension: Calendar v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.164Z","module":"plugin-loader","msg":"Discovered built-in extension: Cancelled v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.164Z","module":"plugin-loader","msg":"Discovered built-in extension: Completed v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.164Z","module":"plugin-loader","msg":"Discovered built-in extension: Quick Wins v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.164Z","module":"plugin-loader","msg":"Discovered built-in extension: Matrix v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.165Z","module":"plugin-loader","msg":"Discovered built-in extension: Pomodoro Timer v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.165Z","module":"plugin-loader","msg":"Discovered built-in extension: Someday / Maybe v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.165Z","module":"plugin-loader","msg":"Discovered built-in extension: Stats v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.165Z","module":"plugin-loader","msg":"Discovered built-in extension: Timeblocking v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.165Z","module":"plugin-loader","msg":"Discovered 9 built-in extension(s)"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.166Z","module":"plugin-loader","msg":"Scanning for plugins in /tmp/junban-comprehensive.1PsHPt/tauri-plugins"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.166Z","module":"plugin-loader","msg":"Discovered 0 plugin(s)"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.167Z","module":"plugin-loader","msg":"Loading plugin: calendar"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.169Z","module":"plugin-loader","msg":"Built-in extension \"calendar\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.169Z","module":"plugin-loader","msg":"Loading plugin: cancelled"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.169Z","module":"plugin-loader","msg":"Built-in extension \"cancelled\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.169Z","module":"plugin-loader","msg":"Loading plugin: completed"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.170Z","module":"plugin-loader","msg":"Built-in extension \"completed\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.170Z","module":"plugin-loader","msg":"Loading plugin: dopamine-menu"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.170Z","module":"plugin-loader","msg":"Built-in extension \"dopamine-menu\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.170Z","module":"plugin-loader","msg":"Loading plugin: matrix"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.171Z","module":"plugin-loader","msg":"Built-in extension \"matrix\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.171Z","module":"plugin-loader","msg":"Loading plugin: pomodoro"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.171Z","module":"plugin-loader","msg":"Built-in extension \"pomodoro\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.171Z","module":"plugin-loader","msg":"Loading plugin: someday"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.171Z","module":"plugin-loader","msg":"Built-in extension \"someday\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.171Z","module":"plugin-loader","msg":"Loading plugin: stats"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.171Z","module":"plugin-loader","msg":"Built-in extension \"stats\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.172Z","module":"plugin-loader","msg":"Loading plugin: timeblocking"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.172Z","module":"plugin-loader","msg":"Built-in extension \"timeblocking\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.172Z","module":"server","msg":"Plugins loaded: 0"}
+[0] {"level":"info","time":"2026-07-20T03:59:34.182Z","module":"server","msg":"API server listening on 127.0.0.1:4823"}
+[1m[92m     Running[0m `target/debug/asf-junban`
+
+(asf-junban:1348866): Gtk-CRITICAL **: 21:59:34.749: gtk_widget_get_scale_factor: assertion 'GTK_IS_WIDGET (widget)' failed
+
+(asf-junban:1348866): Gtk-CRITICAL **: 21:59:34.749: gtk_widget_get_scale_factor: assertion 'GTK_IS_WIDGET (widget)' failed
+[0] {"level":"info","time":"2026-07-20T03:59:37.534Z","module":"plugin-loader","msg":"Scanning for built-in extensions in /home/xn3/Projects/Personal/ASF/Junban/src/plugins/builtin"}
+[0] {"level":"info","time":"2026-07-20T03:59:37.534Z","module":"plugin-loader","msg":"Discovered built-in extension: Calendar v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:59:37.534Z","module":"plugin-loader","msg":"Discovered built-in extension: Cancelled v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:59:37.535Z","module":"plugin-loader","msg":"Discovered built-in extension: Completed v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:59:37.535Z","module":"plugin-loader","msg":"Discovered built-in extension: Quick Wins v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:59:37.535Z","module":"plugin-loader","msg":"Discovered built-in extension: Matrix v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:59:37.535Z","module":"plugin-loader","msg":"Discovered built-in extension: Pomodoro Timer v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:59:37.535Z","module":"plugin-loader","msg":"Discovered built-in extension: Someday / Maybe v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:59:37.535Z","module":"plugin-loader","msg":"Discovered built-in extension: Stats v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:59:37.535Z","module":"plugin-loader","msg":"Discovered built-in extension: Timeblocking v1.0.0"}
+[0] {"level":"info","time":"2026-07-20T03:59:37.535Z","module":"plugin-loader","msg":"Discovered 9 built-in extension(s)"}
+[0] {"level":"info","time":"2026-07-20T03:59:37.535Z","module":"plugin-loader","msg":"Scanning for plugins in /tmp/junban-comprehensive.1PsHPt/tauri-plugins"}
+[0] {"level":"info","time":"2026-07-20T03:59:37.536Z","module":"plugin-loader","msg":"Discovered 0 plugin(s)"}
+[0] {"level":"info","time":"2026-07-20T03:59:37.536Z","module":"plugin-loader","msg":"Loading plugin: calendar"}
+[0] {"level":"info","time":"2026-07-20T03:59:37.536Z","module":"plugin-loader","msg":"Built-in extension \"calendar\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:59:37.537Z","module":"plugin-loader","msg":"Loading plugin: cancelled"}
+[0] {"level":"info","time":"2026-07-20T03:59:37.537Z","module":"plugin-loader","msg":"Built-in extension \"cancelled\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:59:37.537Z","module":"plugin-loader","msg":"Loading plugin: completed"}
+[0] {"level":"info","time":"2026-07-20T03:59:37.537Z","module":"plugin-loader","msg":"Built-in extension \"completed\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:59:37.537Z","module":"plugin-loader","msg":"Loading plugin: dopamine-menu"}
+[0] {"level":"info","time":"2026-07-20T03:59:37.538Z","module":"plugin-loader","msg":"Built-in extension \"dopamine-menu\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:59:37.538Z","module":"plugin-loader","msg":"Loading plugin: matrix"}
+[0] {"level":"info","time":"2026-07-20T03:59:37.538Z","module":"plugin-loader","msg":"Built-in extension \"matrix\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:59:37.538Z","module":"plugin-loader","msg":"Loading plugin: pomodoro"}
+[0] {"level":"info","time":"2026-07-20T03:59:37.538Z","module":"plugin-loader","msg":"Built-in extension \"pomodoro\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:59:37.538Z","module":"plugin-loader","msg":"Loading plugin: someday"}
+[0] {"level":"info","time":"2026-07-20T03:59:37.538Z","module":"plugin-loader","msg":"Built-in extension \"someday\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:59:37.538Z","module":"plugin-loader","msg":"Loading plugin: stats"}
+[0] {"level":"info","time":"2026-07-20T03:59:37.538Z","module":"plugin-loader","msg":"Built-in extension \"stats\" not activated, skipping load"}
+[0] {"level":"info","time":"2026-07-20T03:59:37.538Z","module":"plugin-loader","msg":"Loading plugin: timeblocking"}
+[0] {"level":"info","time":"2026-07-20T03:59:37.539Z","module":"plugin-loader","msg":"Built-in extension \"timeblocking\" not activated, skipping load"}
+[0] node scripts/run-with-profile.mjs dev --vite-env development API_HOST=127.0.0.1 node --import tsx src/server.ts exited with code SIGHUP
+--> Sending SIGTERM to other processes..
+[1] node scripts/run-with-profile.mjs dev API_HOST=127.0.0.1 VITE_USE_BACKEND=true VITE_TAURI_DEV=true vite exited with code SIGHUP

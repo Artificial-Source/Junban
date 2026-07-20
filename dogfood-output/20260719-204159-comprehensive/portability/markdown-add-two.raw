@@ -1,0 +1,37 @@
+{"level":"info","time":"2026-07-20T04:34:46.806Z","module":"bootstrap","msg":"Initializing storage","mode":"markdown"}
+{"level":"info","time":"2026-07-20T04:34:46.807Z","module":"storage-md","msg":"Initializing markdown backend","basePath":"/tmp/junban-comprehensive.1PsHPt/portability-vault"}
+{"level":"info","time":"2026-07-20T04:34:46.834Z","module":"storage-md","msg":"Markdown backend ready","tasks":1,"projects":0,"tags":1}
+{"level":"info","time":"2026-07-20T04:34:46.838Z","module":"bootstrap","msg":"Markdown backend initialized","path":"/tmp/junban-comprehensive.1PsHPt/portability-vault","recognizedFiles":2,"recognizedFileCeiling":15000}
+{"level":"info","time":"2026-07-20T04:34:46.839Z","module":"ai-provider","msg":"LLM provider registry initialized","providers":12}
+{"level":"info","time":"2026-07-20T04:34:46.840Z","module":"ai-tool-registry","msg":"Tool registry initialized","tools":38}
+{
+  "id": "rWN30L1z3qWBBFjWhZ8Us",
+  "title": "Archived portable record @MigrationProject",
+  "description": null,
+  "status": "pending",
+  "priority": 4,
+  "dueDate": null,
+  "dueTime": false,
+  "completedAt": null,
+  "projectId": null,
+  "recurrence": null,
+  "recurrenceSourceId": null,
+  "parentId": null,
+  "remindAt": null,
+  "estimatedMinutes": null,
+  "actualMinutes": null,
+  "deadline": null,
+  "isSomeday": false,
+  "sectionId": null,
+  "dreadLevel": null,
+  "sortOrder": 0,
+  "createdAt": "2026-07-20T04:34:46.875Z",
+  "updatedAt": "2026-07-20T04:34:46.875Z",
+  "tags": [
+    {
+      "id": "y3abV-9pY36v5YDIxYMyS",
+      "name": "archive",
+      "color": "#6b7280"
+    }
+  ]
+}

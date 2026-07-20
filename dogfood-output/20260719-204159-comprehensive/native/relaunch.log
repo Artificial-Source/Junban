@@ -1,0 +1,5 @@
+/usr/bin/env: ‘target/debug/asf-junban’: No such file or directory
+
+(asf-junban:1339540): Gtk-CRITICAL **: 21:50:17.934: gtk_widget_get_scale_factor: assertion 'GTK_IS_WIDGET (widget)' failed
+
+(asf-junban:1339540): Gtk-CRITICAL **: 21:50:17.934: gtk_widget_get_scale_factor: assertion 'GTK_IS_WIDGET (widget)' failed

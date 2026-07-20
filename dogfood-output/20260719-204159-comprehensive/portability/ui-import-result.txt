@@ -1,0 +1,30 @@
+Use local data on this device, or point this frontend at an always-on Junban server on your LAN, Tailnet, or private HTTPS endpoint.
+
+Server mode
+Local only
+Remote server
+
+Remote mode shares one Junban backend.
+
+Every connected device uses the same data and server token. This is not per-user authorization, offline sync, or conflict resolution.
+
+The access token is stored in this browser's localStorage in plaintext. Avoid using remote mode on shared or untrusted devices.
+
+Server URL
+`/api` is added automatically if you enter the server root.
+Access token
+Required for protected standalone and development API access.
+Test Connection
+Save Connection
+Data
+Export
+Filters
+Export JSON
+Export CSV
+Export Markdown
+Import
+
+Successfully imported 6 tasks
+
+Import another file
+ 

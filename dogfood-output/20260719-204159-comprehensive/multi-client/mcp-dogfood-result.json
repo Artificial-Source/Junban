@@ -1,0 +1,168 @@
+{
+  "toolCount": 38,
+  "promptNames": ["plan-my-day", "daily-review", "quick-capture"],
+  "resourceUris": [
+    "junban://tasks/pending",
+    "junban://tasks/today",
+    "junban://tasks/overdue",
+    "junban://projects",
+    "junban://tags",
+    "junban://stats/today"
+  ],
+  "selectedSchemas": {
+    "create_task": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Task title (required)"
+        },
+        "priority": {
+          "type": "number",
+          "enum": [1, 2, 3, 4],
+          "description": "Priority 1-4 (1=urgent, 4=low)"
+        },
+        "dueDate": {
+          "type": "string",
+          "description": "Due date as ISO 8601 string"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Tag names"
+        },
+        "projectId": {
+          "type": "string",
+          "description": "Project ID to assign to"
+        },
+        "recurrence": {
+          "type": "string",
+          "description": "Recurrence pattern: \"daily\", \"weekly\", \"monthly\", \"yearly\", or cron-like (e.g. \"every 2 weeks\")"
+        },
+        "remindAt": {
+          "type": "string",
+          "description": "Reminder date/time as ISO 8601 string. When set, the user will be notified at this time."
+        },
+        "estimatedMinutes": {
+          "type": "integer",
+          "description": "Estimated duration in minutes (e.g. 30 for a half-hour task)"
+        },
+        "deadline": {
+          "type": "string",
+          "description": "Hard deadline as ISO 8601 datetime string. Different from dueDate — a deadline is a non-negotiable cutoff."
+        },
+        "isSomeday": {
+          "type": "boolean",
+          "description": "Mark as a \"someday/maybe\" task — not actively scheduled but saved for later."
+        },
+        "sectionId": {
+          "type": "string",
+          "description": "Section ID within a project to place the task in."
+        }
+      },
+      "required": ["title"],
+      "additionalProperties": true,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "update_task": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string",
+          "description": "The ID of the task to update"
+        },
+        "title": {
+          "type": "string",
+          "description": "New title"
+        },
+        "priority": {
+          "type": "number",
+          "enum": [1, 2, 3, 4],
+          "description": "New priority 1-4"
+        },
+        "dueDate": {
+          "type": "string",
+          "description": "New due date as ISO 8601 string"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Replace all tags with these tag names"
+        },
+        "recurrence": {
+          "type": "string",
+          "description": "Recurrence pattern: \"daily\", \"weekly\", etc. Set to empty string to remove."
+        },
+        "remindAt": {
+          "type": "string",
+          "description": "Reminder date/time as ISO 8601 string. Set to empty string to remove."
+        },
+        "estimatedMinutes": {
+          "type": "integer",
+          "description": "Estimated duration in minutes. Set to 0 or empty string to remove."
+        },
+        "deadline": {
+          "type": "string",
+          "description": "Hard deadline as ISO 8601 datetime string. Set to empty string to remove."
+        },
+        "isSomeday": {
+          "type": "boolean",
+          "description": "Set to true to mark as \"someday/maybe\", false to unmark."
+        },
+        "sectionId": {
+          "type": "string",
+          "description": "Section ID within a project. Set to empty string to remove from section."
+        }
+      },
+      "required": ["taskId"],
+      "additionalProperties": true,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "complete_task": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string",
+          "description": "The ID of the task to complete"
+        }
+      },
+      "required": ["taskId"],
+      "additionalProperties": true,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "delete_task": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string",
+          "description": "The ID of the task to delete"
+        }
+      },
+      "required": ["taskId"],
+      "additionalProperties": true,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    }
+  },
+  "created": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"success\":true,\"task\":{\"id\":\"IeGphNQXljkdKgKCv-pD7\",\"title\":\"MCP shared task\",\"status\":\"pending\",\"priority\":2,\"dueDate\":null,\"projectId\":null,\"tags\":[]}}"
+      }
+    ]
+  },
+  "pending": {
+    "contents": [
+      {
+        "uri": "junban://tasks/pending",
+        "mimeType": "application/json",
+        "text": "[{\"id\":\"IeGphNQXljkdKgKCv-pD7\",\"title\":\"MCP shared task\",\"status\":\"pending\",\"priority\":2,\"dueDate\":null,\"projectId\":null,\"tags\":[],\"estimatedMinutes\":null},{\"id\":\"dqJSDMVVoIe-zeP8tGjF3\",\"title\":\"Offline create recovery\",\"status\":\"pending\",\"priority\":null,\"dueDate\":null,\"projectId\":null,\"tags\":[],\"estimatedMinutes\":null},{\"id\":\"JtImhXNCVrNFxfndjiuvm\",\"title\":\"Locked database recovery\",\"status\":\"pending\",\"priority\":null,\"dueDate\":null,\"projectId\":null,\"tags\":[],\"estimatedMinutes\":null},{\"id\":\"R0VBK-4RUFWUW1CQnE5fL\",\"title\":\"Multi-client edit from tab one\",\"status\":\"pending\",\"priority\":null,\"dueDate\":null,\"projectId\":null,\"tags\":[],\"estimatedMinutes\":null}]"
+      }
+    ]
+  },
+  "serverStderr": "{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.408Z\",\"module\":\"bootstrap\",\"msg\":\"Initializing storage\",\"mode\":\"sqlite\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.424Z\",\"module\":\"migrate\",\"msg\":\"Running database migrations\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.427Z\",\"module\":\"migrate\",\"msg\":\"Migrations applied successfully\",\"backupPath\":null}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.429Z\",\"module\":\"bootstrap\",\"msg\":\"SQLite backend initialized\",\"path\":\"/tmp/junban-comprehensive.1PsHPt/sqlite/junban.db\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.430Z\",\"module\":\"ai-provider\",\"msg\":\"LLM provider registry initialized\",\"providers\":12}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.431Z\",\"module\":\"ai-tool-registry\",\"msg\":\"Tool registry initialized\",\"tools\":38}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.432Z\",\"module\":\"plugin-loader\",\"msg\":\"Scanning for built-in extensions in /home/xn3/Projects/Personal/ASF/Junban/src/plugins/builtin\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.432Z\",\"module\":\"plugin-loader\",\"msg\":\"Discovered built-in extension: Calendar v1.0.0\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.433Z\",\"module\":\"plugin-loader\",\"msg\":\"Discovered built-in extension: Cancelled v1.0.0\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.433Z\",\"module\":\"plugin-loader\",\"msg\":\"Discovered built-in extension: Completed v1.0.0\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.433Z\",\"module\":\"plugin-loader\",\"msg\":\"Discovered built-in extension: Quick Wins v1.0.0\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.433Z\",\"module\":\"plugin-loader\",\"msg\":\"Discovered built-in extension: Matrix v1.0.0\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.433Z\",\"module\":\"plugin-loader\",\"msg\":\"Discovered built-in extension: Pomodoro Timer v1.0.0\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.433Z\",\"module\":\"plugin-loader\",\"msg\":\"Discovered built-in extension: Someday / Maybe v1.0.0\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.433Z\",\"module\":\"plugin-loader\",\"msg\":\"Discovered built-in extension: Stats v1.0.0\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.434Z\",\"module\":\"plugin-loader\",\"msg\":\"Discovered built-in extension: Timeblocking v1.0.0\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.434Z\",\"module\":\"plugin-loader\",\"msg\":\"Discovered 9 built-in extension(s)\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.434Z\",\"module\":\"plugin-loader\",\"msg\":\"Scanning for plugins in /tmp/junban-comprehensive.1PsHPt/plugins\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.434Z\",\"module\":\"plugin-loader\",\"msg\":\"Discovered 0 plugin(s)\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.434Z\",\"module\":\"plugin-loader\",\"msg\":\"Loading plugin: calendar\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.436Z\",\"module\":\"plugin-loader\",\"msg\":\"Built-in extension \\\"calendar\\\" not activated, skipping load\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.436Z\",\"module\":\"plugin-loader\",\"msg\":\"Loading plugin: cancelled\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.436Z\",\"module\":\"plugin-loader\",\"msg\":\"Built-in extension \\\"cancelled\\\" not activated, skipping load\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.436Z\",\"module\":\"plugin-loader\",\"msg\":\"Loading plugin: completed\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.436Z\",\"module\":\"plugin-loader\",\"msg\":\"Built-in extension \\\"completed\\\" not activated, skipping load\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.436Z\",\"module\":\"plugin-loader\",\"msg\":\"Loading plugin: dopamine-menu\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.436Z\",\"module\":\"plugin-loader\",\"msg\":\"Built-in extension \\\"dopamine-menu\\\" not activated, skipping load\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.436Z\",\"module\":\"plugin-loader\",\"msg\":\"Loading plugin: matrix\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.437Z\",\"module\":\"plugin-loader\",\"msg\":\"Built-in extension \\\"matrix\\\" not activated, skipping load\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.437Z\",\"module\":\"plugin-loader\",\"msg\":\"Loading plugin: pomodoro\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.437Z\",\"module\":\"plugin-loader\",\"msg\":\"Built-in extension \\\"pomodoro\\\" not activated, skipping load\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.437Z\",\"module\":\"plugin-loader\",\"msg\":\"Loading plugin: someday\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.437Z\",\"module\":\"plugin-loader\",\"msg\":\"Built-in extension \\\"someday\\\" not activated, skipping load\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.437Z\",\"module\":\"plugin-loader\",\"msg\":\"Loading plugin: stats\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.437Z\",\"module\":\"plugin-loader\",\"msg\":\"Built-in extension \\\"stats\\\" not activated, skipping load\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.437Z\",\"module\":\"plugin-loader\",\"msg\":\"Loading plugin: timeblocking\"}\n{\"level\":\"info\",\"time\":\"2026-07-20T04:18:57.438Z\",\"module\":\"plugin-loader\",\"msg\":\"Built-in extension \\\"timeblocking\\\" not activated, skipping load\"}\n"
+}

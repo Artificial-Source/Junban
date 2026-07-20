@@ -1,0 +1,30 @@
+{
+  "contract": "--json stdout must be one valid JSON document",
+  "commands": {
+    "cli-add-raw.log": {
+      "standardJsonParseSucceeded": false,
+      "standardJsonParseError": "JSONDecodeError: Extra data: line 2 column 1 (char 117)",
+      "topLevelJsonDocumentCount": 7,
+      "bootstrapLogDocumentCount": 6,
+      "lastDocumentType": "object",
+      "finding": true
+    },
+    "cli-list-json-raw.log": {
+      "standardJsonParseSucceeded": false,
+      "standardJsonParseError": "JSONDecodeError: Extra data: line 2 column 1 (char 117)",
+      "topLevelJsonDocumentCount": 7,
+      "bootstrapLogDocumentCount": 6,
+      "lastDocumentType": "array",
+      "finding": true
+    },
+    "cli-done-json-raw.log": {
+      "standardJsonParseSucceeded": false,
+      "standardJsonParseError": "JSONDecodeError: Extra data: line 2 column 1 (char 117)",
+      "topLevelJsonDocumentCount": 7,
+      "bootstrapLogDocumentCount": 6,
+      "lastDocumentType": "object",
+      "finding": true
+    }
+  },
+  "reproducedAcrossCommands": true
+}

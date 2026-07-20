@@ -1,0 +1,49 @@
+{
+  "settingsExport": {
+    "result": "pass",
+    "formats": {
+      "json": { "tasks": 6, "projects": 0, "tags": 0, "version": "1.0" },
+      "csv": { "rows": 6, "columns": 15 },
+      "markdown": { "tasks": 6 }
+    }
+  },
+  "settingsImport": {
+    "freshTarget": { "result": "pass", "imported": 6, "semanticMatch": true },
+    "deleteThenRestore": {
+      "result": "pass",
+      "afterDelete": 0,
+      "restored": 6,
+      "semanticMatch": true
+    },
+    "invalidJunbanSchema": {
+      "result": "pass",
+      "visibleError": "Invalid Junban export format: Expected string, received number",
+      "mutated": false
+    },
+    "syntacticallyBrokenJson": {
+      "result": "safe-preview",
+      "behavior": "Content was recognized as a one-task Markdown/text preview rather than imported automatically.",
+      "mutated": false,
+      "note": "The importer is content-driven and intentionally supports Markdown/text; the visible format/count preview and explicit confirmation prevent silent mutation."
+    }
+  },
+  "markdownBackend": {
+    "result": "pass",
+    "tasks": 3,
+    "projects": 1,
+    "tags": 2,
+    "privateFiles": true
+  },
+  "markdownToSqliteMigration": {
+    "result": "pass",
+    "dryRunCreatedDestination": false,
+    "sourceUnchanged": true,
+    "inventoryMatch": true,
+    "checksumMatch": true,
+    "sqliteIntegrity": "ok",
+    "foreignKeyViolations": 0,
+    "directorySync": "confirmed",
+    "existingDestinationRefused": true,
+    "destinationUnchangedAfterRefusal": true
+  }
+}

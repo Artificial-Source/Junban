@@ -1,0 +1,11 @@
+{
+  "calendarInitiallyEnabled": false,
+  "calendarEnabledAndVisible": true,
+  "calendarDisabledAndRemoved": true,
+  "communityModeEnabled": true,
+  "failureAlert": "Failed to fetch",
+  "failureContained": true,
+  "failedPluginEnabled": false,
+  "failedRegistrationCleaned": true,
+  "passed": true
+}

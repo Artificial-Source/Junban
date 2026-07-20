@@ -1,0 +1,11 @@
+{
+  "enteredListeningState": true,
+  "returnedToIdle": true,
+  "stopCalled": false,
+  "inputAfterStop": "",
+  "lateTranscriptInserted": false,
+  "lateTranscriptSent": true,
+  "stopCallsAfterLateResult": 1,
+  "interruptionBroken": true,
+  "passed": true
+}

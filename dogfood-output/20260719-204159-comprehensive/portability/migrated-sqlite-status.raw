@@ -1,0 +1,14 @@
+{"level":"info","time":"2026-07-20T04:35:53.114Z","module":"bootstrap","msg":"Initializing storage","mode":"sqlite"}
+{"level":"info","time":"2026-07-20T04:35:53.127Z","module":"migrate","msg":"Running database migrations"}
+{"level":"info","time":"2026-07-20T04:35:53.130Z","module":"migrate","msg":"Migrations applied successfully","backupPath":null}
+{"level":"info","time":"2026-07-20T04:35:53.132Z","module":"bootstrap","msg":"SQLite backend initialized","path":"/tmp/junban-comprehensive.1PsHPt/portability-migrated.db"}
+{"level":"info","time":"2026-07-20T04:35:53.133Z","module":"ai-provider","msg":"LLM provider registry initialized","providers":12}
+{"level":"info","time":"2026-07-20T04:35:53.134Z","module":"ai-tool-registry","msg":"Tool registry initialized","tools":38}
+{
+  "mode": "sqlite",
+  "path": "/tmp/junban-comprehensive.1PsHPt/portability-migrated.db",
+  "currentCount": 3,
+  "ceiling": null,
+  "uncapped": true,
+  "overLimit": false
+}

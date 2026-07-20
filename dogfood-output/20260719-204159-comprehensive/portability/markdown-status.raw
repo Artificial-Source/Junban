@@ -1,0 +1,25 @@
+{"level":"info","time":"2026-07-20T04:34:50.708Z","module":"bootstrap","msg":"Initializing storage","mode":"markdown"}
+{"level":"info","time":"2026-07-20T04:34:50.709Z","module":"storage-md","msg":"Initializing markdown backend","basePath":"/tmp/junban-comprehensive.1PsHPt/portability-vault"}
+{"level":"info","time":"2026-07-20T04:34:50.739Z","module":"storage-md","msg":"Markdown backend ready","tasks":2,"projects":0,"tags":2}
+{"level":"info","time":"2026-07-20T04:34:50.744Z","module":"bootstrap","msg":"Markdown backend initialized","path":"/tmp/junban-comprehensive.1PsHPt/portability-vault","recognizedFiles":3,"recognizedFileCeiling":15000}
+{"level":"info","time":"2026-07-20T04:34:50.745Z","module":"ai-provider","msg":"LLM provider registry initialized","providers":12}
+{"level":"info","time":"2026-07-20T04:34:50.746Z","module":"ai-tool-registry","msg":"Tool registry initialized","tools":38}
+{
+  "mode": "markdown",
+  "path": "/tmp/junban-comprehensive.1PsHPt/portability-vault",
+  "currentCount": 3,
+  "ceiling": 15000,
+  "uncapped": false,
+  "overLimit": false,
+  "recognizedTaskFiles": 2,
+  "remainingFiles": 14997,
+  "migration": {
+    "command": "junban storage migrate --source <vault> --destination <new-sqlite-path>",
+    "procedure": [
+      "Stop other Junban processes and copy the entire Markdown vault to a separate backup location.",
+      "Preview the uncapped full-record migration with: junban storage migrate --source <vault> --destination <new-sqlite-path> --dry-run",
+      "Migrate to an absent destination with: junban storage migrate --source <vault> --destination <new-sqlite-path>",
+      "Start Junban with STORAGE_MODE=sqlite and DB_PATH set to the published destination; retain the source backup until verification is complete."
+    ]
+  }
+}

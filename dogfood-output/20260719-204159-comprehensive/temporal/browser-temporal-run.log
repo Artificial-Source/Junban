@@ -1,0 +1,35 @@
+{
+  "midnightRollover": {
+    "result": "pass",
+    "taskId": "3cT-2Qm3apW0nlCIKn33K",
+    "reloadRequired": false,
+    "overdueRetained": true
+  },
+  "timezoneChange": {
+    "America/Los_Angeles": {
+      "expectedToday": true,
+      "observedToday": false,
+      "localNow": "Wed Jun 18 2025 05:00:00 GMT-0700 (Pacific Daylight Time)",
+      "localDue": "Wed Jun 18 2025 17:00:00 GMT-0700 (Pacific Daylight Time)",
+      "todayText": "Today\nPlan My Day\nEnd of Day\n1 task\nOverdue\n1\nReschedule\nOverdue remains visible sentinel\nJun 17, 2025, 12:00 AM\nJun 18 · Today · Wednesday\n\nNothing else due today."
+    },
+    "Asia/Tokyo": {
+      "expectedToday": false,
+      "observedToday": false,
+      "localNow": "Wed Jun 18 2025 21:00:00 GMT+0900 (Japan Standard Time)",
+      "localDue": "Thu Jun 19 2025 09:00:00 GMT+0900 (Japan Standard Time)",
+      "todayText": "Today\nPlan My Day\nEnd of Day\n1 task\nOverdue\n1\nReschedule\nOverdue remains visible sentinel\nJun 17, 2025, 4:00 PM\nJun 18 · Today · Wednesday\n\nNothing else due today."
+    },
+    "result": "finding",
+    "finding": "A timed task due at 5:00 PM on the browser's local June 18 is omitted from Today because grouping compares the UTC ISO date prefix (June 19)."
+  },
+  "dstPicker": {
+    "result": "pass",
+    "nonexistentTimeRejected": true,
+    "ambiguousOffsetsExposed": [
+      "UTC−04:00",
+      "UTC−05:00"
+    ],
+    "laterChoicePersisted": "2027-11-07T06:30:00.000Z"
+  }
+}

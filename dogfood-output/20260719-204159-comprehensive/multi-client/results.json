@@ -1,0 +1,33 @@
+{
+  "twoBrowserTabs": {
+    "result": "pass-with-documented-limitation",
+    "immediateCrossTabSync": false,
+    "navigationRefreshesSharedState": false,
+    "reloadRefreshesSharedState": true,
+    "note": "Remote Server settings explicitly state there is no offline sync or conflict resolution."
+  },
+  "independentStaleEdits": {
+    "result": "pass",
+    "titleFromTabOnePreserved": true,
+    "descriptionFromStaleTabTwoApplied": true,
+    "partialUpdatesAvoidedUnrelatedFieldOverwrite": true
+  },
+  "cliSharedDatabase": {
+    "result": "functional-with-contract-finding",
+    "browserObservedCliCreateAfterReload": true,
+    "staleBrowserCompletionAfterCliCompletion": "idempotent",
+    "duplicateTasks": 0,
+    "finding": "ISSUE-002: --json stdout is prefixed by bootstrap log objects"
+  },
+  "mcpSharedDatabase": {
+    "result": "pass",
+    "toolCount": 38,
+    "prompts": 3,
+    "staticResources": 6,
+    "createObservedInBrowserAfterReload": true,
+    "updateObservedInBrowserAfterReload": true,
+    "deleteObservedInBrowserAfterReload": true,
+    "staleBrowserMutationAfterDelete": "visible Task not found recovery error",
+    "stdoutProtocolClean": true
+  }
+}

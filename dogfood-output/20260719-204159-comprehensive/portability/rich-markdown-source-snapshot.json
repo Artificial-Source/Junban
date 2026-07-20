@@ -1,0 +1,359 @@
+{
+  "project": {
+    "id": "ER9CR0LtQ1e8iZAANVF4Q",
+    "name": "Rich portability project",
+    "color": "#2563eb",
+    "icon": "briefcase",
+    "parentId": null,
+    "isFavorite": true,
+    "viewStyle": "board",
+    "sortOrder": 0,
+    "archived": false,
+    "createdAt": "2026-07-20T06:32:12.214Z"
+  },
+  "section": {
+    "id": "6tAklpxGirUfIgQ2dHonw",
+    "projectId": "ER9CR0LtQ1e8iZAANVF4Q",
+    "name": "Rich section",
+    "sortOrder": 0,
+    "isCollapsed": false,
+    "createdAt": "2026-07-20T06:32:12.259Z"
+  },
+  "parent": {
+    "id": "4cWommIeaQtld9o06GZSc",
+    "title": "Rich recurring parent",
+    "description": "Hierarchy relation comment reminder recurrence sentinel",
+    "status": "pending",
+    "priority": 2,
+    "dueDate": "2027-01-15T09:00:00.000Z",
+    "dueTime": true,
+    "completedAt": null,
+    "projectId": "ER9CR0LtQ1e8iZAANVF4Q",
+    "recurrence": "FREQ=DAILY;INTERVAL=1",
+    "recurrenceSourceId": null,
+    "parentId": null,
+    "remindAt": "2027-01-15T08:45:00.000Z",
+    "estimatedMinutes": 45,
+    "actualMinutes": null,
+    "deadline": "2027-01-16T17:00:00.000Z",
+    "isSomeday": false,
+    "sectionId": "6tAklpxGirUfIgQ2dHonw",
+    "dreadLevel": 3,
+    "sortOrder": 0,
+    "createdAt": "2026-07-20T06:32:12.336Z",
+    "updatedAt": "2026-07-20T06:32:12.336Z",
+    "tags": [
+      {
+        "id": "Umi5u_M-SIM30mFB8rWaG",
+        "name": "rich-portable-tag",
+        "color": "#16a34a"
+      }
+    ]
+  },
+  "child": {
+    "id": "4A3zk8jBy7MS-hSrXko91",
+    "title": "Rich child task",
+    "description": "Child hierarchy sentinel",
+    "status": "pending",
+    "priority": null,
+    "dueDate": null,
+    "dueTime": false,
+    "completedAt": null,
+    "projectId": "ER9CR0LtQ1e8iZAANVF4Q",
+    "recurrence": null,
+    "recurrenceSourceId": null,
+    "parentId": "4cWommIeaQtld9o06GZSc",
+    "remindAt": null,
+    "estimatedMinutes": null,
+    "actualMinutes": null,
+    "deadline": null,
+    "isSomeday": true,
+    "sectionId": "6tAklpxGirUfIgQ2dHonw",
+    "dreadLevel": null,
+    "sortOrder": 0,
+    "createdAt": "2026-07-20T06:32:12.395Z",
+    "updatedAt": "2026-07-20T06:32:12.395Z",
+    "tags": [
+      {
+        "id": "Umi5u_M-SIM30mFB8rWaG",
+        "name": "rich-portable-tag",
+        "color": "#16a34a"
+      }
+    ]
+  },
+  "related": {
+    "id": "oII3bdySXmSRmam3zN16k",
+    "title": "Rich blocking task",
+    "description": "Relation and completion-stat sentinel",
+    "status": "pending",
+    "priority": null,
+    "dueDate": null,
+    "dueTime": false,
+    "completedAt": null,
+    "projectId": "ER9CR0LtQ1e8iZAANVF4Q",
+    "recurrence": null,
+    "recurrenceSourceId": null,
+    "parentId": null,
+    "remindAt": null,
+    "estimatedMinutes": null,
+    "actualMinutes": null,
+    "deadline": null,
+    "isSomeday": false,
+    "sectionId": null,
+    "dreadLevel": null,
+    "sortOrder": 0,
+    "createdAt": "2026-07-20T06:32:12.436Z",
+    "updatedAt": "2026-07-20T06:32:12.436Z",
+    "tags": [
+      {
+        "id": "Umi5u_M-SIM30mFB8rWaG",
+        "name": "rich-portable-tag",
+        "color": "#16a34a"
+      }
+    ]
+  },
+  "reminder": {
+    "id": "Nym9UxGqDdxUfqPrzoshj",
+    "title": "Rich due reminder",
+    "description": "Reminder occurrence sentinel",
+    "status": "pending",
+    "priority": null,
+    "dueDate": null,
+    "dueTime": false,
+    "completedAt": null,
+    "projectId": "ER9CR0LtQ1e8iZAANVF4Q",
+    "recurrence": null,
+    "recurrenceSourceId": null,
+    "parentId": null,
+    "remindAt": "2026-07-19T00:00:00.000Z",
+    "estimatedMinutes": null,
+    "actualMinutes": null,
+    "deadline": null,
+    "isSomeday": false,
+    "sectionId": null,
+    "dreadLevel": null,
+    "sortOrder": 0,
+    "createdAt": "2026-07-20T06:32:12.642Z",
+    "updatedAt": "2026-07-20T06:32:12.642Z",
+    "tags": [
+      {
+        "id": "Umi5u_M-SIM30mFB8rWaG",
+        "name": "rich-portable-tag",
+        "color": "#16a34a"
+      }
+    ]
+  },
+  "comment": {
+    "id": "hbK_yOR7lk0n7JjL0_j-N",
+    "taskId": "4cWommIeaQtld9o06GZSc",
+    "content": "Rich portability comment",
+    "createdAt": "2026-07-20T06:32:12.497Z",
+    "updatedAt": "2026-07-20T06:32:12.497Z"
+  },
+  "template": {
+    "id": "oHlDQp-W0PGA8CVR2SIyw",
+    "name": "Rich template",
+    "title": "Template task",
+    "description": "Template sentinel",
+    "priority": 3,
+    "tags": ["rich-portable-tag"],
+    "projectId": "ER9CR0LtQ1e8iZAANVF4Q",
+    "recurrence": "FREQ=WEEKLY;INTERVAL=1",
+    "sortOrder": 0,
+    "createdAt": "2026-07-20T06:32:12.531Z",
+    "updatedAt": "2026-07-20T06:32:12.531Z"
+  },
+  "owner": {
+    "acquired": true,
+    "lease": {
+      "scope": "global",
+      "ownerId": "rich-portability-owner",
+      "expiresAt": "2026-07-20T06:33:42.707Z",
+      "createdAt": "2026-07-20T06:32:12.707Z",
+      "updatedAt": "2026-07-20T06:32:12.707Z"
+    }
+  },
+  "claimedOccurrenceCount": 0,
+  "tasks": [
+    {
+      "id": "4cWommIeaQtld9o06GZSc",
+      "title": "Rich recurring parent",
+      "description": "Hierarchy relation comment reminder recurrence sentinel",
+      "status": "pending",
+      "priority": 2,
+      "dueDate": "2027-01-15T09:00:00.000Z",
+      "dueTime": true,
+      "completedAt": null,
+      "projectId": "ER9CR0LtQ1e8iZAANVF4Q",
+      "recurrence": "FREQ=DAILY;INTERVAL=1",
+      "recurrenceSourceId": null,
+      "parentId": null,
+      "remindAt": "2027-01-15T08:45:00.000Z",
+      "estimatedMinutes": 45,
+      "actualMinutes": null,
+      "deadline": "2027-01-16T17:00:00.000Z",
+      "isSomeday": false,
+      "sectionId": "6tAklpxGirUfIgQ2dHonw",
+      "dreadLevel": 3,
+      "sortOrder": 0,
+      "createdAt": "2026-07-20T06:32:12.336Z",
+      "updatedAt": "2026-07-20T06:32:12.336Z",
+      "tags": [
+        {
+          "id": "Umi5u_M-SIM30mFB8rWaG",
+          "name": "rich-portable-tag",
+          "color": "#16a34a"
+        }
+      ]
+    },
+    {
+      "id": "oII3bdySXmSRmam3zN16k",
+      "title": "Rich blocking task",
+      "description": "Relation and completion-stat sentinel",
+      "status": "completed",
+      "priority": null,
+      "dueDate": null,
+      "dueTime": false,
+      "completedAt": "2026-07-20T06:32:12.597Z",
+      "projectId": "ER9CR0LtQ1e8iZAANVF4Q",
+      "recurrence": null,
+      "recurrenceSourceId": null,
+      "parentId": null,
+      "remindAt": null,
+      "estimatedMinutes": null,
+      "actualMinutes": null,
+      "deadline": null,
+      "isSomeday": false,
+      "sectionId": null,
+      "dreadLevel": null,
+      "sortOrder": 0,
+      "createdAt": "2026-07-20T06:32:12.436Z",
+      "updatedAt": "2026-07-20T06:32:12.597Z",
+      "tags": [
+        {
+          "id": "Umi5u_M-SIM30mFB8rWaG",
+          "name": "rich-portable-tag",
+          "color": "#16a34a"
+        }
+      ]
+    },
+    {
+      "id": "4A3zk8jBy7MS-hSrXko91",
+      "title": "Rich child task",
+      "description": "Child hierarchy sentinel",
+      "status": "pending",
+      "priority": null,
+      "dueDate": null,
+      "dueTime": false,
+      "completedAt": null,
+      "projectId": "ER9CR0LtQ1e8iZAANVF4Q",
+      "recurrence": null,
+      "recurrenceSourceId": null,
+      "parentId": "4cWommIeaQtld9o06GZSc",
+      "remindAt": null,
+      "estimatedMinutes": null,
+      "actualMinutes": null,
+      "deadline": null,
+      "isSomeday": true,
+      "sectionId": "6tAklpxGirUfIgQ2dHonw",
+      "dreadLevel": null,
+      "sortOrder": 0,
+      "createdAt": "2026-07-20T06:32:12.395Z",
+      "updatedAt": "2026-07-20T06:32:12.395Z",
+      "tags": [
+        {
+          "id": "Umi5u_M-SIM30mFB8rWaG",
+          "name": "rich-portable-tag",
+          "color": "#16a34a"
+        }
+      ]
+    },
+    {
+      "id": "Nym9UxGqDdxUfqPrzoshj",
+      "title": "Rich due reminder",
+      "description": "Reminder occurrence sentinel",
+      "status": "pending",
+      "priority": null,
+      "dueDate": null,
+      "dueTime": false,
+      "completedAt": null,
+      "projectId": "ER9CR0LtQ1e8iZAANVF4Q",
+      "recurrence": null,
+      "recurrenceSourceId": null,
+      "parentId": null,
+      "remindAt": "2026-07-19T00:00:00.000Z",
+      "estimatedMinutes": null,
+      "actualMinutes": null,
+      "deadline": null,
+      "isSomeday": false,
+      "sectionId": null,
+      "dreadLevel": null,
+      "sortOrder": 0,
+      "createdAt": "2026-07-20T06:32:12.642Z",
+      "updatedAt": "2026-07-20T06:32:12.642Z",
+      "tags": [
+        {
+          "id": "Umi5u_M-SIM30mFB8rWaG",
+          "name": "rich-portable-tag",
+          "color": "#16a34a"
+        }
+      ]
+    }
+  ],
+  "projects": [
+    {
+      "id": "ER9CR0LtQ1e8iZAANVF4Q",
+      "name": "Rich portability project",
+      "color": "#2563eb",
+      "icon": "briefcase",
+      "parentId": null,
+      "isFavorite": true,
+      "viewStyle": "board",
+      "sortOrder": 0,
+      "archived": false,
+      "createdAt": "2026-07-20T06:32:12.214Z"
+    }
+  ],
+  "tags": [
+    {
+      "id": "Umi5u_M-SIM30mFB8rWaG",
+      "name": "rich-portable-tag",
+      "color": "#16a34a"
+    }
+  ],
+  "relations": [
+    {
+      "taskId": "4cWommIeaQtld9o06GZSc",
+      "relatedTaskId": "oII3bdySXmSRmam3zN16k",
+      "type": "blocks"
+    }
+  ],
+  "comments": [
+    {
+      "id": "hbK_yOR7lk0n7JjL0_j-N",
+      "taskId": "4cWommIeaQtld9o06GZSc",
+      "content": "Rich portability comment",
+      "createdAt": "2026-07-20T06:32:12.497Z",
+      "updatedAt": "2026-07-20T06:32:12.497Z"
+    }
+  ],
+  "settings": {
+    "week_start": "sunday"
+  },
+  "templates": [
+    {
+      "id": "oHlDQp-W0PGA8CVR2SIyw",
+      "name": "Rich template",
+      "title": "Template task",
+      "description": "Template sentinel",
+      "priority": 3,
+      "tags": ["rich-portable-tag"],
+      "projectId": "ER9CR0LtQ1e8iZAANVF4Q",
+      "recurrence": "FREQ=WEEKLY;INTERVAL=1",
+      "sortOrder": 0,
+      "createdAt": "2026-07-20T06:32:12.531Z",
+      "updatedAt": "2026-07-20T06:32:12.531Z"
+    }
+  ],
+  "dailyStats": []
+}

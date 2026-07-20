@@ -1,0 +1,84 @@
+
+> asf-junban@1.0.19 cli /home/xn3/Projects/Personal/ASF/Junban
+> node scripts/run-with-profile.mjs dev tsx src/cli/index.ts storage migrate --source /tmp/junban-rich-portability.bzNVsi/vault --destination /tmp/junban-rich-portability.bzNVsi/rich-migrated.db --json
+
+{
+  "status": "migrated",
+  "dryRun": false,
+  "source": {
+    "path": "/tmp/junban-rich-portability.bzNVsi/vault",
+    "recognizedFiles": 13,
+    "recognizedTaskFiles": 4,
+    "overMarkdownCeiling": false,
+    "inventory": {
+      "tasks": 4,
+      "projects": 1,
+      "tags": 1,
+      "taskTags": 4,
+      "pluginSettings": 0,
+      "appSettings": 1,
+      "chatSessions": 0,
+      "chatMessages": 0,
+      "pluginPermissions": 0,
+      "templates": 1,
+      "sections": 1,
+      "taskComments": 1,
+      "taskActivity": 0,
+      "taskRelations": 1,
+      "dailyStats": 0,
+      "aiMemories": 0,
+      "reminderOccurrences": 2,
+      "reminderDeliveryLeases": 1,
+      "operationReceipts": 0,
+      "operationReceiptAuthorities": 1
+    },
+    "checksum": "f5a8edb785f61851b120bed144078eb897aac408d5c6b6d9be387abc491475d6",
+    "recognizedContentChecksum": "f1ce0fb7cacc9d3a215a679723c3b74758e94ef12525b318a5a07f79e8222be7"
+  },
+  "destination": {
+    "path": "/tmp/junban-rich-portability.bzNVsi/rich-migrated.db",
+    "inventory": {
+      "tasks": 4,
+      "projects": 1,
+      "tags": 1,
+      "taskTags": 4,
+      "pluginSettings": 0,
+      "appSettings": 1,
+      "chatSessions": 0,
+      "chatMessages": 0,
+      "pluginPermissions": 0,
+      "templates": 1,
+      "sections": 1,
+      "taskComments": 1,
+      "taskActivity": 0,
+      "taskRelations": 1,
+      "dailyStats": 0,
+      "aiMemories": 0,
+      "reminderOccurrences": 2,
+      "reminderDeliveryLeases": 1,
+      "operationReceipts": 0,
+      "operationReceiptAuthorities": 1
+    },
+    "checksum": "f5a8edb785f61851b120bed144078eb897aac408d5c6b6d9be387abc491475d6",
+    "published": true,
+    "uncapped": true
+  },
+  "validation": {
+    "sourceStable": true,
+    "inventoryMatch": true,
+    "checksumMatch": true,
+    "sqliteIntegrity": "ok",
+    "foreignKeyViolations": 0,
+    "directorySync": "confirmed"
+  },
+  "synthesized": {
+    "chatMessageIds": 0,
+    "pluginPermissionTimestamps": 0
+  },
+  "intentionallyNotMigrated": [
+    "Unrecognized vault content (attachments, .git data, and other user files) is not an IStorage record and remains only in the read-only source vault.",
+    "Markdown transaction/recovery journals, filenames, directory layout, and filesystem metadata are backend implementation state, not domain records, and are not embedded in SQLite.",
+    "A chat YAML document with zero messages has no representable row because both backends derive sessions from messages and SQLite has no standalone chat-session table."
+  ],
+  "emptyChatSessionsNotRepresentable": 0
+}

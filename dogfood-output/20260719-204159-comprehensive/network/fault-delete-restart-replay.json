@@ -1,0 +1,7 @@
+{
+  "scenario": "delete response dropped after commit, backend restarted, same identity replayed",
+  "firstTransportExit": 52,
+  "firstHttpStatus": "000",
+  "replayHttpStatus": "200",
+  "taskReadAfterReplayStatus": "404"
+}

@@ -145,11 +145,13 @@ describe("CalendarDayView", () => {
     expect(open.parentElement?.parentElement?.className).not.toContain("transition-all");
   });
 
-  it("toggles a task via the completion button", () => {
+  it("toggles a task via the completion button", async () => {
     const props = makeProps();
     render(<CalendarDayView {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "Complete task: Test Task" }));
+    const complete = screen.getByRole("button", { name: "Complete task: Test Task" });
+    fireEvent.click(complete);
     expect(props.onToggleTask).toHaveBeenCalledWith("t1");
+    await waitFor(() => expect(complete).not.toHaveAttribute("aria-busy"));
   });
 
   it("activates the completion button with keyboard", async () => {
@@ -228,15 +230,20 @@ describe("CalendarDayView", () => {
       }),
     });
     render(<CalendarDayView {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "Complete task: Test Task" }));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    const complete = screen.getByRole("button", { name: "Complete task: Test Task" });
+    fireEvent.click(complete);
+    await waitFor(() => expect(complete).not.toHaveAttribute("aria-busy"));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("rejects delayed duplicate activation while a mutation is pending", async () => {
+    let resolveToggle!: (outcome: { state: "durably-acknowledged" }) => void;
     const props = makeProps({
       onToggleTask: vi.fn(
-        () => new Promise((resolve) => setTimeout(resolve, 200)) as Promise<unknown>,
+        () =>
+          new Promise((resolve) => {
+            resolveToggle = resolve;
+          }),
       ),
     });
     render(<CalendarDayView {...props} />);
@@ -245,6 +252,11 @@ describe("CalendarDayView", () => {
     fireEvent.click(complete);
     fireEvent.click(complete);
     expect(props.onToggleTask).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveToggle({ state: "durably-acknowledged" });
+    });
+    await waitFor(() => expect(complete).not.toHaveAttribute("aria-busy"));
   });
 
   it("does not toggle when the open task button is activated", () => {

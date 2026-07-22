@@ -40,7 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Added a strict, separate complete-backup workflow (`junban-complete-backup`, version 1) with canonical checksum, exact supported-record inventories, authenticated `GET`/`POST /api/backup/complete`, bounded 256 MiB UTF-8 and 15,000-record-per-category admission, and empty/restore-ready atomic restore across SQLite, sql.js, and Markdown. Restore excludes host-bound secrets, permissions/trust grants, external plugin files, and live reminder claims; it commits durable same-identity restore authority and provides runtime-specific restart/reload recovery.
+- Added a strict, separate complete-backup workflow (`junban-complete-backup`, version 1) with canonical checksum, exact supported-record inventories, authenticated `GET`/`POST /api/backup/complete`, bounded 16 MiB UTF-8 and 15,000-record-per-category admission, and empty/restore-ready atomic restore across SQLite, sql.js, and Markdown. Restore excludes host-bound secrets, permissions/trust grants, external plugin files, and live reminder claims; rejects imported receipt cutoffs or issuance times beyond the trusted five-minute future allowance; commits durable same-identity restore authority; and provides runtime-specific restart/reload recovery.
 - Added Settings > Data separation between lossy Task transfer and Complete backup, accessible confirmation/download/restore controls, app-lifetime exact-byte retry state, and protected onboarding recovery into the restore control.
 - Added 9+ remediation planning/review standards, coverage gates, Playwright smoke coverage in CI, plugin trusted-local-mode tests, local API auth/Host tests, storage recovery/migration tests, theme contrast tests, i18n foundation tests, and route-contract regression tests.
 - Added sql.js/Tauri database recovery checks that validate final/tmp/backup candidates, quarantine invalid persisted databases, and refuse to overwrite corrupt data with an empty replacement.
@@ -48,6 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Updated `tar`, `fast-uri`, `sharp`/libvips, Hono and its Node adapter, `protobufjs`, `body-parser`, `brace-expansion`, `js-yaml`, and `shell-quote` to patched releases after the final production and development dependency audits identified newly published denial-of-service, path-handling, and URI-canonicalization advisories. High- and critical-severity audits are clean; one unused transitive Hono `serve-static` advisory remains through the MCP SDK, while Junban's MCP surface uses stdio and never imports that handler.
 - Recovered authenticated hydration after token rotation with an actionable Server Connection path from Welcome; onboarding completion remains unpersisted until the ordered settings handoff and successful connection.
 - Routed Node structured diagnostics, info, warning, and error logs to stderr so CLI `--json` stdout remains one machine-readable document without changing human mode.
 - Unified browser/process-local calendar-day classification for floating dates and instants, removed ISO-prefix truncation from calendar consumers, and made monthly recurrence preserve its original day anchor with short-month clamping and timezone-neutral floating dates.

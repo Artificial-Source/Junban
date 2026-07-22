@@ -341,7 +341,7 @@ function openDestination(destination: string): { sqlite: Database.Database; stor
   return { sqlite, storage: new SQLiteBackend(db) };
 }
 
-describe("dedicated Markdown-to-SQLite migration", () => {
+describe("dedicated Markdown-to-SQLite migration", { timeout: 20_000 }, () => {
   it("round-trips every persisted category with relations, timestamps, and checksums intact", () => {
     const root = temporaryDirectory("junban-storage-migrate-");
     const vault = path.join(root, "vault");

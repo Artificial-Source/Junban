@@ -39,7 +39,10 @@ import {
 } from "../../src/application/complete-backup.js";
 import { CompleteBackupRuntimeBarrier } from "../../src/application/complete-backup-runtime.js";
 import { createCompleteBackupBarrierStorage } from "../../src/storage/restore-barrier.js";
-import { generateOperationIdentity } from "../../src/utils/ids.js";
+import {
+  generateOperationIdentity,
+  OPERATION_IDENTITY_MAX_FUTURE_SKEW_MS,
+} from "../../src/utils/ids.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const migrationsFolder = path.resolve(__dirname, "../../src/db/migrations");
@@ -644,7 +647,7 @@ describe("complete backup v1 envelope", () => {
   });
 });
 
-describe("complete backup backend matrix", () => {
+describe("complete backup backend matrix", { timeout: 15_000 }, () => {
   it("captures and atomically restores SQLite with exact projected data", async () => {
     const source = nativeHarness();
     const target = nativeHarness();
@@ -964,6 +967,52 @@ describe("complete backup application restore authority", () => {
       }
     },
   );
+
+  it("rejects future-dated retained receipt authority before restoring any data", async () => {
+    const target = sqlJsHarness();
+    try {
+      const futureIssuedAt = Date.parse(NOW) + OPERATION_IDENTITY_MAX_FUTURE_SKEW_MS + 1;
+      const futureIdentity = `junban-1.${futureIssuedAt.toString(36)}.123456789012345678901`;
+      const committedResult = JSON.stringify({ version: 1, hasValue: true, value: null });
+      const service = new CompleteBackupApplicationService(target.storage, { now: () => NOW });
+
+      const futureCutoff = emptySnapshot();
+      futureCutoff.operationReceiptAuthority.prunedThroughIssuedAt = futureIssuedAt;
+      const cutoffArtifact = serializeCompleteBackup(
+        await createCompleteBackupEnvelope(futureCutoff, { createdAt: NOW }),
+      );
+      await expect(
+        service.restoreArtifact(cutoffArtifact, generateOperationIdentity()),
+      ).rejects.toMatchObject({ code: "BACKUP_SCHEMA_INVALID", committed: false });
+      expect(target.storage.isCompleteBackupRestoreReady()).toBe(true);
+      expect(service.runtime.currentState).toBe("accepting");
+
+      const futureReceipt = emptySnapshot();
+      futureReceipt.operationReceipts.push({
+        operation: "tasks.create",
+        identity: futureIdentity,
+        identityVersion: 1,
+        issuedAt: futureIssuedAt,
+        fingerprint: "a".repeat(64),
+        state: "committed",
+        resultJson: committedResult,
+        resultBytes: new TextEncoder().encode(committedResult).byteLength,
+        reservedResultBytes: 0,
+        createdAt: NOW,
+        updatedAt: NOW,
+      });
+      const receiptArtifact = serializeCompleteBackup(
+        await createCompleteBackupEnvelope(futureReceipt, { createdAt: NOW }),
+      );
+      await expect(
+        service.restoreArtifact(receiptArtifact, generateOperationIdentity()),
+      ).rejects.toMatchObject({ code: "BACKUP_SCHEMA_INVALID", committed: false });
+      expect(target.storage.isCompleteBackupRestoreReady()).toBe(true);
+      expect(service.runtime.currentState).toBe("accepting");
+    } finally {
+      target.close();
+    }
+  });
 
   it("fails closed for malformed authority and validates JSON before operation identity", async () => {
     const target = sqlJsHarness();

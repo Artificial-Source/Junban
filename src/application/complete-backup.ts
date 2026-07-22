@@ -184,6 +184,22 @@ function canonicalNow(now: () => string): string {
   return value;
 }
 
+function assertReceiptAuthorityWithinRestoreClock(
+  data: Awaited<ReturnType<typeof validateCompleteBackup>>["data"],
+  committedAt: string,
+): void {
+  const latestPermittedIssuedAt = Date.parse(committedAt) + OPERATION_IDENTITY_MAX_FUTURE_SKEW_MS;
+  if (
+    data.operationReceiptAuthority.prunedThroughIssuedAt > latestPermittedIssuedAt ||
+    data.operationReceipts.some((receipt) => receipt.issuedAt > latestPermittedIssuedAt)
+  ) {
+    throw new CompleteBackupError(
+      "Complete backup contains future-dated mutation authority",
+      "BACKUP_SCHEMA_INVALID",
+    );
+  }
+}
+
 export function assertCompleteBackupJsonContentType(raw: string | string[] | undefined): void {
   const value = Array.isArray(raw) ? (raw.length === 1 ? raw[0] : "") : (raw ?? "");
   const [mediaType, ...parameters] = value.split(";").map((part) => part.trim().toLowerCase());
@@ -348,6 +364,7 @@ export class CompleteBackupApplicationService {
       this.runtime.sealWrites();
 
       const committedAt = canonicalNow(this.now);
+      assertReceiptAuthorityWithinRestoreClock(envelope.data, committedAt);
       const committedResult: CompleteBackupRestoreCommittedResult = {
         format: COMPLETE_BACKUP_RESTORE_RESULT_FORMAT,
         version: COMPLETE_BACKUP_RESTORE_AUTHORITY_VERSION,

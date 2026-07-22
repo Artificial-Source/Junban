@@ -17,7 +17,7 @@
 | Low       |     0 |
 | **Total** | **7** |
 
-Core durability, exact storage migration, native lifecycle, plugin containment, and configured AI tool calling worked. The seven findings below were remediated in the integrated dogfood wave; targeted validation is complete, while the final broad check/build/E2E/retest/reviewer gates remain pending.
+Core durability, exact storage migration, native lifecycle, plugin containment, and configured AI tool calling worked. All seven findings below were remediated in the integrated dogfood wave. On 2026-07-22, targeted regressions, the complete-backup three-backend matrix, production build, broad `pnpm check` (4,517 passed, 5 skipped), V8 coverage over the same 4,517 tests, complete-backup plus accessibility Playwright coverage (23 passed), the full 36-test smoke suite, packaged-runtime persistence, Rust checks, and high/critical production/development dependency audits passed. Specialist review found and closed one future-dated restored-receipt authority denial-of-service (`ADV-BACKUP-001`) and one near-cap backup-memory amplification (`DB-001`) before closure.
 
 ## Environment and isolation
 

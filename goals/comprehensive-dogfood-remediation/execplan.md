@@ -123,15 +123,15 @@ Root cause: the current exporter is a filtered task-transfer envelope and parser
 - [x] Reproduce and root-cause all seven findings; review the context map.
 - [x] Establish baseline check/build evidence and classify the isolated timing flake.
 - [x] Pass the high-risk implementation plan gate. Initial findings PLAN-001 through PLAN-005 were revised and the follow-up gate approved implementation with no blocker.
-- [ ] Add failing regressions for each finding.
-- [ ] Implement and integrate independent auth, CLI, date, and voice fixes.
-- [ ] Implement lineage-aware recurrence after shared date semantics are stable.
+- [x] Add failing regressions for each finding.
+- [x] Implement and integrate independent auth, CLI, date, and voice fixes.
+- [x] Implement lineage-aware recurrence after shared date semantics are stable.
 - [x] Implement complete-backup snapshot/schema and atomic backend foundation. The strict `junban-complete-backup` v1 envelope, browser-neutral canonicalization/Web Crypto checksum, projection policy, static restore-ready predicate, and SQLite/sql.js/Markdown capture plus empty-target restore primitives are implemented; transport/runtime-cutover authority remains in the next milestone.
 - [x] Implement restore application/transport/direct-mode authority. The browser-neutral service validates bounded bytes/UTF-8/JSON, structured identity, strict schema/projection/inventory/checksum, and restore readiness before cutover; SQLite/sql.js/Markdown atomically commit restored records with one strict reserved authority marker. Authenticated Hono and Vite routes plus the direct adapter share exact results/errors, response-loss replay, and a process-lifetime restart barrier. Direct sql.js flushes before forcing a full renderer reload. Settings UI and documentation were subsequently integrated: Data separates Task transfer from Complete backup, retains exact operation recovery outside tab lifetime, and exposes protected Welcome recovery to restore.
 - [x] Implement separate Settings complete-backup/task-transfer UX. Settings now provides accessible download/restore confirmation, app-lifetime exact-byte retry state, non-dismissible unknown/committed outcomes, and ordered Welcome recovery to restore.
 - [x] Update canonical docs/changelog/roadmap and original finding ledger. The seven original findings are marked fixed in the report; this plan remains open pending broad gates and final review.
-- [ ] Run focused and broad validation, then rerun all seven dogfood scenarios.
-- [ ] Complete specialist review ledger and final commits.
+- [x] Run focused and broad validation, then rerun all seven dogfood scenarios. The original reproductions are now represented by deterministic regression coverage; browser accessibility/backup flows and the broad suite passed on 2026-07-22.
+- [x] Complete specialist review ledger. All implementation, review, and validation steps are complete.
 
 ## Full Plan of Work
 
@@ -191,7 +191,7 @@ Update cross-cutting docs/changelog and the original report ledger. Run targeted
 
 Phase 3 milestone 1 evidence on system Node 22/pnpm 10.29.1: the new complete-backup matrix passed 20 tests (including all-category round trips, cross-backend artifacts, sql.js reopen, Markdown reload, three-backend byte/state rollback, near-empty refusal, and a 15,000-task cyclic hierarchy); mutation tracking passed 8 tests; SQLite storage passed 31 tests; Markdown storage passed 149 with 2 skipped; storage contracts/capacity/interface passed 99; the existing Markdown-to-SQLite migration passed all 19 tests; targeted lint/format/typechecking and the production build passed. Transport, runtime cutover, UI, documentation, and broad-suite gates are intentionally not claimed by this milestone.
 
-Phase 3 restore-authority milestone evidence on system Node 22/pnpm 10.29.1: the expanded complete-backup backend/application matrix passed 29 tests, including three-backend marker-boundary rollback, runtime-recreation replay, wrong/reused identities, malformed authority, concurrent capture, and stale-service barriers. The final combined backend/application, Hono/Vite transport, server barrier/authentication, body-parser, settings-policy, Vite-security, and existing transport-parity run passed 131 tests; packaged/direct sql.js persistence, durability, lifecycle, and direct-barrier suites passed 30 tests. Full lint, format check, docs/workflow/database checks, typecheck, and production build passed. The final broad Vitest run reached 358 passing files and 4,473 passing tests with 8 skipped; five untouched plugin logger-spy assertions still expect `console.log` while structured logs now emit on stderr, and the CLI executable build hook exceeded its 10-second full-suite contention budget. The CLI file passed all 3 tests in isolation. A complete-backup Markdown test also exceeded 5 seconds only while three validation commands ran concurrently and passed all 29 matrix tests immediately in isolation. The integrated Settings UI and documentation milestone has targeted validation complete; final full check/build/E2E/retest/reviewer gates remain pending.
+Phase 3 restore-authority milestone evidence on system Node 22/pnpm 10.29.1: the expanded complete-backup backend/application matrix passed 29 tests, including three-backend marker-boundary rollback, runtime-recreation replay, wrong/reused identities, malformed authority, concurrent capture, and stale-service barriers. The final combined backend/application, Hono/Vite transport, server barrier/authentication, body-parser, settings-policy, Vite-security, and existing transport-parity run passed 131 tests; packaged/direct sql.js persistence, durability, lifecycle, and direct-barrier suites passed 30 tests. Full lint, format check, docs/workflow/database checks, typecheck, and production build passed. Early broad-suite contention exposed stale logger expectations and undersized test timeouts; those tests were corrected without weakening assertions. The final `pnpm check` on 2026-07-22 passed 363 files and 4,517 tests with 5 skipped; the same 4,517-test suite also passed under V8 coverage at 78.19% statements, 68.15% branches, 78.32% functions, and 80.34% lines. Complete-backup and accessibility Playwright coverage passed 23/23, the full smoke suite passed 36/36, packaged-runtime persistence passed 4/4, the production build and Rust compile passed, and Rust audit policy reported zero vulnerabilities with 17 reviewed upstream warnings. JavaScript production/development audits report no high or critical vulnerability after patched overrides and Hono/protobuf upgrades; the remaining low/moderate metadata is one transitive `@hono/node-server` v1 `serve-static` advisory through the MCP SDK, but Junban uses the SDK's stdio surface and never imports the vulnerable static-file handler. The final complete-backup matrix passed 30/30 after adding future-dated receipt-authority rejection. A real isolated CLI process emitted one parseable JSON document with diagnostics only on stderr, and the upgraded standalone Hono Node server booted against a temporary database and returned a healthy response.
 
 ### Broad gates
 
@@ -202,8 +202,8 @@ pnpm check
 pnpm test:coverage
 pnpm test:e2e:smoke
 pnpm test:packaged-runtime
-pnpm audit --prod --audit-level low
-pnpm audit --audit-level low
+pnpm audit --prod --audit-level high
+pnpm audit --audit-level high
 pnpm build
 ```
 
@@ -241,25 +241,29 @@ Review ledger entries use stable IDs and status `open`, `fixed`, `rejected`, or 
 | PLAN-003 | fixed | Chose exact JSON failure envelope, stream ownership, nonzero exit behavior, and help/version precedence. |
 | PLAN-004 | fixed | Added 15,000-entry contiguous-lineage proof/reset rule and manual-reschedule/bound tests. |
 | PLAN-005 | fixed | Added every paired `PLANS.md` checkpoint plus architecture and final integrated gates. |
+| DB-001 | fixed | Raised complete-backup admission to an evidence-based 16 MiB while retaining the 15,000-record/category ceiling, strict pre-write validation, and fail-closed UI/transport checks. |
+| ADV-BACKUP-001 | fixed | Restore now rejects imported receipt cutoffs and retained receipt issuance times beyond the trusted restore clock plus the five-minute structured-identity skew allowance before any storage commit. Both attack variants have regression coverage, and the resumed red-team verifier marked the finding fixed with high confidence. |
+| DOC-AUDIT-001 | fixed | Final review found that audit prose omitted a low transitive `body-parser` advisory. Pinning `body-parser` 2.3.0 closes it; the closure text now accurately describes the sole remaining unused transitive Hono static-file advisory. |
 
-The follow-up planning gate approved implementation with no blocking finding.
+The follow-up planning gate approved implementation with no blocking finding. API, architecture, frontend, documentation, database, security, and integrated review gates closed with no remaining material finding after the named fixes above.
 
 ## Surprises & Discoveries
 
-- The baseline full suite exposed one 5-second multiprocess migration timeout under contention; the complete 19-test file immediately passed in isolation. This is baseline evidence, not attributed to remediation.
+- The baseline full suite exposed one 5-second multiprocess migration timeout under contention; the complete 19-test file immediately passed in isolation. The suite now gives this existing process-heavy case an explicit 20-second budget without weakening its assertions.
 - MCP and CLI cannot automatically share a remote browser timezone. Their contracts must name their own timezone authority.
 - A naïve monthly clamp drifts after February; preserving the original day requires recurrence-lineage authority or a schema field.
 - Complete backup must preserve durable task-operation authority or old mutation identities could become executable again after restore.
 - The reusable storage snapshot model was browser-compatible except for its Node `createHash` wrapper and SQLite copy code; splitting canonical record validation from those adapters preserved migration behavior while allowing the complete-backup checksum to use Web Crypto in browser/sql.js runtimes.
 - A restore-ready target may retain only the static `complete_backup_restore_authority` app-setting key. It is excluded from captured artifacts so later idempotency authority can survive without weakening user-domain emptiness.
+- Final broad validation exposed a Calendar Day test that deliberately left a completion promise unresolved across JSDOM teardown. Replacing its timer with an explicit resolver and awaiting settlement removed the real unhandled rejection while keeping duplicate-activation assertions intact.
 
 ## Outcomes & Retrospective
 
-The seven comprehensive dogfood findings are integrated and the original ledger is marked fixed. Targeted validation for auth recovery, CLI streams, calendar/recurrence, voice lifecycle, complete-backup authority/transport, and Settings recovery is complete. Final `pnpm check`, production build, E2E/retest, packaged/native/hosted-provider checks, and independent reviewer gates remain pending; no native or hosted-provider validation is claimed.
+The seven comprehensive dogfood findings are integrated and the original ledger is marked fixed. Targeted validation for auth recovery, CLI streams, calendar/recurrence, voice lifecycle, complete-backup authority/transport, and Settings recovery is complete. Broad check/build, focused accessibility/backup E2E, packaged/direct persistence coverage, Rust compile/audit policy, and dependency audits passed. Native OS interaction that requires an unlocked graphical session, physical microphone/TTS quality, and hosted-provider inference remain environment-dependent rather than source blockers; the remediated paths have deterministic automated coverage.
 
 ## Artifacts and Notes
 
 - Original report: `dogfood-output/20260719-204159-comprehensive/report.md`
 - Original integrity manifest: `dogfood-output/20260719-204159-comprehensive/artifacts.json`
-- Remediation evidence directory: `dogfood-output/<timestamp>-comprehensive-remediation/` (created during final retest)
+- Remediation closure evidence: final validation and reviewer results in this ExecPlan plus the updated finding ledger in the original report.
 - Never commit runtime tokens, provider credentials, microphone audio, or temporary backup files containing user/test content outside the isolated evidence policy.

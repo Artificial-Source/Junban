@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("lucide-react", () => ({
@@ -163,9 +163,13 @@ describe("CalendarDayView", () => {
   });
 
   it("marks the completion button busy and disabled while pending", async () => {
+    let resolveToggle!: (outcome: { state: "durably-acknowledged" }) => void;
     const props = makeProps({
       onToggleTask: vi.fn(
-        () => new Promise((resolve) => setTimeout(resolve, 200)) as Promise<unknown>,
+        () =>
+          new Promise((resolve) => {
+            resolveToggle = resolve;
+          }),
       ),
     });
     render(<CalendarDayView {...props} />);
@@ -173,6 +177,11 @@ describe("CalendarDayView", () => {
     fireEvent.click(complete);
     await waitFor(() => expect(complete).toHaveAttribute("aria-busy", "true"));
     expect(complete).toBeDisabled();
+
+    await act(async () => {
+      resolveToggle({ state: "durably-acknowledged" });
+    });
+    await waitFor(() => expect(complete).not.toHaveAttribute("aria-busy"));
   });
 
   it("hides decorative icons from assistive technology", () => {

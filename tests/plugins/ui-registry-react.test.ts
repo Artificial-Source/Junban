@@ -86,7 +86,7 @@ describe("UIRegistry — React component support", () => {
 
   it("warns on ambiguous bare-ID lookup instead of silently failing", () => {
     const registry = new UIRegistry();
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
     registry.addView({
       id: "shared",

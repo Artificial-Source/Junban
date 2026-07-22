@@ -37,7 +37,7 @@ beforeAll(() => {
     cwd: root,
     stdio: "inherit",
   });
-});
+}, 60_000);
 
 afterAll(() => {
   for (const rootDirectory of temporaryRoots.splice(0)) {

@@ -20,7 +20,10 @@ import {
 
 export const COMPLETE_BACKUP_FORMAT = "junban-complete-backup" as const;
 export const COMPLETE_BACKUP_VERSION = 1 as const;
-export const COMPLETE_BACKUP_MAX_UTF8_BYTES = 256 * 1024 * 1024;
+// Canonicalization, schema validation, and Web Crypto hashing require bounded
+// in-memory copies. Keep the public cap at the measured interim ceiling until
+// the artifact pipeline supports bounded-memory streaming.
+export const COMPLETE_BACKUP_MAX_UTF8_BYTES = 16 * 1024 * 1024;
 export const COMPLETE_BACKUP_MAX_RECORDS_PER_CATEGORY = 15_000;
 export const COMPLETE_BACKUP_RESTORE_AUTHORITY_APP_SETTING_KEY =
   "complete_backup_restore_authority" as const;

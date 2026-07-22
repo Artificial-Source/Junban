@@ -41,7 +41,7 @@ test.describe("Complete backup Settings UX", () => {
     await expect(page.getByText("Choose File")).toBeVisible();
   });
 
-  test("refuses files exceeding 256 MiB before reading", async ({ page }) => {
+  test("refuses files exceeding 16 MiB before reading", async ({ page }) => {
     await page.getByRole("button", { name: "Settings" }).click();
     await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible({
       timeout: 10_000,
@@ -52,20 +52,20 @@ test.describe("Complete backup Settings UX", () => {
     await expect(restoreButton).toBeVisible({ timeout: 5_000 });
 
     // Inject one synthetic file whose reported size exceeds the limit before
-    // its single change event, avoiding a real 256 MiB allocation.
+    // its single change event, avoiding a real 16 MiB allocation.
     await page.evaluate(() => {
       const input = document.querySelector(
         'input[type="file"][accept=".json,application/json"]',
       ) as HTMLInputElement;
       const oversized = new File(["{}"], "big.json", { type: "application/json" });
-      Object.defineProperty(oversized, "size", { value: 256 * 1024 * 1024 + 1 });
+      Object.defineProperty(oversized, "size", { value: 16 * 1024 * 1024 + 1 });
       const transfer = new DataTransfer();
       transfer.items.add(oversized);
       input.files = transfer.files;
       input.dispatchEvent(new Event("change", { bubbles: true }));
     });
 
-    await expect(page.getByText(/exceeds the 256 MiB limit/i)).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByText(/exceeds the 16 MiB limit/i)).toBeVisible({ timeout: 5_000 });
     await expect(
       page.getByRole("dialog", { name: "Confirm complete backup restore" }),
     ).not.toBeVisible();

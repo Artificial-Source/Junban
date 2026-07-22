@@ -892,7 +892,9 @@ function CompleteBackupSection({ initialFocus, onInitialFocusApplied }: DataTabP
     setFileSizeError(null);
 
     if (file.size > COMPLETE_BACKUP_MAX_UTF8_BYTES) {
-      setFileSizeError(`File is ${formatBytes(file.size)}, which exceeds the 256 MiB limit.`);
+      setFileSizeError(
+        `File is ${formatBytes(file.size)}, which exceeds the ${COMPLETE_BACKUP_MAX_UTF8_BYTES / (1024 * 1024)} MiB limit.`,
+      );
       return;
     }
 

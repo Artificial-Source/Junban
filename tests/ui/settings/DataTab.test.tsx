@@ -78,7 +78,7 @@ vi.mock("../../../src/ui/hooks/useBeforeUnloadGuard.js", () => ({
 }));
 
 vi.mock("../../../src/storage/complete-backup.js", () => ({
-  COMPLETE_BACKUP_MAX_UTF8_BYTES: 256 * 1024 * 1024,
+  COMPLETE_BACKUP_MAX_UTF8_BYTES: 16 * 1024 * 1024,
 }));
 
 import { DataTab } from "../../../src/ui/views/settings/DataTab.js";
@@ -304,12 +304,12 @@ describe("DataTab complete backup section", () => {
     expect(alert.textContent).toContain("Server unavailable");
   });
 
-  it("refuses files exceeding the 256 MiB limit before reading", async () => {
+  it("refuses files exceeding the 16 MiB limit before reading", async () => {
     render(<DataTab />);
     await screen.findByText("SQLite");
 
     const file = new File(["x"], "big.json", { type: "application/json" });
-    Object.defineProperty(file, "size", { value: 256 * 1024 * 1024 + 1 });
+    Object.defineProperty(file, "size", { value: 16 * 1024 * 1024 + 1 });
 
     const input = screen
       .getByRole("button", { name: "Restore complete backup" })
@@ -318,7 +318,7 @@ describe("DataTab complete backup section", () => {
     await fireEvent.change(input, { target: { files: [file] } });
 
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("exceeds the 256 MiB limit");
+    expect(alert.textContent).toContain("exceeds the 16 MiB limit");
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 

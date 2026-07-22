@@ -29,7 +29,9 @@ export function createLogger(module: string, level?: LogLevel) {
       ...data,
     };
 
-    if (logLevel === "error") {
+    if (typeof window === "undefined") {
+      console.error(JSON.stringify(entry));
+    } else if (logLevel === "error") {
       console.error(JSON.stringify(entry));
     } else if (logLevel === "warn") {
       console.warn(JSON.stringify(entry));

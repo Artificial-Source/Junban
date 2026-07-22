@@ -8,6 +8,7 @@ import { listTasks } from "../../src/cli/commands/list.js";
 import { doneTask } from "../../src/cli/commands/done.js";
 import { editTask } from "../../src/cli/commands/edit.js";
 import { deleteTask } from "../../src/cli/commands/delete.js";
+import { ValidationError } from "../../src/core/errors.js";
 
 describe("CLI commands", () => {
   let services: AppServices;
@@ -138,19 +139,11 @@ describe("CLI commands", () => {
     it("rejects invalid priority before calling the task service", async () => {
       const task = await taskService.create({ title: "Task", priority: 4 });
       const updateSpy = vi.spyOn(taskService, "update");
-      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-      const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => {
-        throw new Error("process.exit");
-      }) as never);
-
       await expect(editTask(task.id, { priority: "urgent" }, services)).rejects.toThrow(
-        "process.exit",
+        ValidationError,
       );
 
-      expect(errorSpy).toHaveBeenCalledWith("Priority must be an integer from 1 to 4.");
       expect(updateSpy).not.toHaveBeenCalled();
-      exitSpy.mockRestore();
-      errorSpy.mockRestore();
     });
 
     it("outputs JSON when --json flag is set", async () => {

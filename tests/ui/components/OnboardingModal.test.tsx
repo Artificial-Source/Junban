@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 vi.mock("lucide-react", () => ({
   CheckCircle2: (props: any) => <svg data-testid="icon-check" {...props} />,
@@ -18,6 +19,7 @@ vi.mock("lucide-react", () => ({
 }));
 
 const onboardingMocks = vi.hoisted(() => ({
+  hydrationStatus: "ready" as "ready" | "error",
   updateSetting: vi.fn(),
   approvePluginPermissions: vi.fn(),
   setAppSetting: vi.fn(),
@@ -28,6 +30,7 @@ vi.mock("../../../src/ui/context/SettingsContext.js", () => ({
   useGeneralSettings: () => ({
     settings: { accent_color: "#3b82f6" },
     loaded: true,
+    hydrationStatus: onboardingMocks.hydrationStatus,
     updateSetting: (...args: any[]) => onboardingMocks.updateSetting(...args),
   }),
 }));
@@ -66,6 +69,7 @@ function goToReadyStep() {
 describe("OnboardingModal", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    onboardingMocks.hydrationStatus = "ready";
     onboardingMocks.updateSetting.mockImplementation(settingSuccess);
     onboardingMocks.approvePluginPermissions.mockResolvedValue(undefined);
     onboardingMocks.setAppSetting.mockResolvedValue(undefined);
@@ -121,6 +125,40 @@ describe("OnboardingModal", () => {
     expect(opener).not.toHaveAttribute("aria-hidden");
     expect(opener).toHaveProperty("inert", false);
     expect(opener).toHaveFocus();
+  });
+
+  it("exposes a keyboard-reachable Server Connection settings action on Welcome after hydration fails", async () => {
+    onboardingMocks.hydrationStatus = "error";
+    const onRequestOpenServerConnectionSettings = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <OnboardingModal
+        open={true}
+        onComplete={vi.fn()}
+        onRequestOpenServerConnectionSettings={onRequestOpenServerConnectionSettings}
+      />,
+    );
+
+    const action = screen.getByRole("button", { name: "Open Server Connection settings" });
+    expect(action.closest('[role="dialog"]')).toBe(screen.getByRole("dialog"));
+    await user.tab();
+    expect(action).toHaveFocus();
+    await user.keyboard("{Enter}");
+
+    expect(onRequestOpenServerConnectionSettings).toHaveBeenCalledTimes(1);
+    expect(onboardingMocks.setAppSetting).not.toHaveBeenCalled();
+  });
+
+  it("does not show Server Connection recovery during normal hydration", () => {
+    render(
+      <OnboardingModal
+        open={true}
+        onComplete={vi.fn()}
+        onRequestOpenServerConnectionSettings={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: "Open Server Connection settings" })).toBeNull();
   });
 
   it("navigates to theme step on Get Started click", () => {

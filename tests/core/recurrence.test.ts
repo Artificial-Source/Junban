@@ -1,7 +1,17 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getNextOccurrence } from "../../src/core/recurrence.js";
 
-const BASE = new Date("2025-01-15T10:00:00Z"); // Wednesday
+const originalTimeZone = process.env.TZ;
+const BASE = new Date("2025-01-15T10:00:00Z"); // Wednesday in UTC
+
+beforeEach(() => {
+  process.env.TZ = "UTC";
+});
+
+afterEach(() => {
+  if (originalTimeZone === undefined) delete process.env.TZ;
+  else process.env.TZ = originalTimeZone;
+});
 
 describe("getNextOccurrence", () => {
   it("daily: returns next day", () => {
@@ -53,6 +63,34 @@ describe("getNextOccurrence", () => {
       else process.env.TZ = originalTimeZone;
     }
   });
+
+  it.each([
+    ["America/Los_Angeles", 2025, "2025-02-28T00:00:00.000Z"],
+    ["America/Los_Angeles", 2024, "2024-02-29T00:00:00.000Z"],
+    ["Pacific/Kiritimati", 2025, "2025-02-28T00:00:00.000Z"],
+    ["Pacific/Kiritimati", 2024, "2024-02-29T00:00:00.000Z"],
+  ])(
+    "monthly: uses UTC calendar fields for floating dates in %s (%i)",
+    (timeZone, year, february) => {
+      const originalTimeZone = process.env.TZ;
+      process.env.TZ = timeZone;
+      try {
+        const next = getNextOccurrence(
+          "monthly",
+          new Date(`${year}-01-31T00:00:00.000Z`),
+          31,
+          "utc",
+        );
+        expect(next?.toISOString()).toBe(february);
+        expect(getNextOccurrence("monthly", next!, 31, "utc")?.toISOString()).toBe(
+          `${year}-03-31T00:00:00.000Z`,
+        );
+      } finally {
+        if (originalTimeZone === undefined) delete process.env.TZ;
+        else process.env.TZ = originalTimeZone;
+      }
+    },
+  );
 
   it("yearly: returns same date next year", () => {
     const next = getNextOccurrence("yearly", BASE);

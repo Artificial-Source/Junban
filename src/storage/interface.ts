@@ -1,3 +1,5 @@
+import type { StorageMigrationSnapshot } from "./storage-snapshot.js";
+
 /** Row types matching DB schema (without hydrated relations). */
 
 export interface TaskRow {
@@ -256,6 +258,32 @@ export interface ReminderDeliveryDiagnostics {
   nextDueAt: string | null;
 }
 
+export type CompleteBackupRestoreCategory =
+  | "projects"
+  | "tags"
+  | "sections"
+  | "tasks"
+  | "taskTags"
+  | "pluginSettings"
+  | "appSettings"
+  | "pluginPermissions"
+  | "chatMessages"
+  | "templates"
+  | "taskComments"
+  | "taskActivity"
+  | "taskRelations"
+  | "dailyStats"
+  | "aiMemories"
+  | "reminderOccurrences"
+  | "reminderDeliveryLease"
+  | "operationReceipts"
+  | "operationReceiptAuthority";
+
+export interface CompleteBackupSnapshotRestoreOptions {
+  /** Internal deterministic failure-injection/characterization hook. */
+  onRecordRestored?: (category: CompleteBackupRestoreCategory, restored: number) => void;
+}
+
 /** Parse an ISO datetime and return the canonical UTC millisecond identity form. */
 export function normalizeReminderTimestamp(value: string): string {
   if (typeof value !== "string" || !value.includes("T") || !/(?:Z|[+-]\d{2}:\d{2})$/i.test(value)) {
@@ -468,6 +496,14 @@ export interface IStorage {
   insertAiMemory(row: AiMemoryRow): MutationResult;
   updateAiMemory(id: string, content: string, category: AiMemoryRow["category"]): MutationResult;
   deleteAiMemory(id: string): MutationResult;
+
+  // ── Complete backup storage primitives ──
+  captureCompleteBackupSnapshot(): StorageMigrationSnapshot;
+  isCompleteBackupRestoreReady(): boolean;
+  restoreCompleteBackupSnapshot(
+    snapshot: StorageMigrationSnapshot,
+    options?: CompleteBackupSnapshotRestoreOptions,
+  ): MutationResult;
 
   // ── Transaction support ──
   runInTransaction<T>(operation: () => T): T;

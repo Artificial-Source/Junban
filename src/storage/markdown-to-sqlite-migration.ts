@@ -5,8 +5,8 @@ import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
 import { drizzle, type BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import { migrate as applyMigrations } from "drizzle-orm/better-sqlite3/migrator";
-import { sql } from "drizzle-orm";
 import * as schema from "../db/schema.js";
+import { copyStorageSnapshot, readStorageSnapshot } from "./sqlite-snapshot.js";
 import { PublishedDurabilityUnconfirmedError } from "../core/errors.js";
 import {
   PRIVATE_FILE_MODE,
@@ -27,8 +27,6 @@ import {
   assertMigrationIntegrity,
   migrationChecksum,
   migrationInventory,
-  pluginIdFromPermissionSettingKey,
-  pluginPermissionSettingKey,
   prepareMigrationSnapshot,
   type MigrationInventory,
   type StorageMigrationSnapshot,
@@ -536,139 +534,20 @@ function cleanupCurrentMigrationArtifacts(temporaryDatabase: string, markerPath:
   }
 }
 
-function insertRows<T>(rows: readonly T[], insert: (row: T) => void): void {
-  for (const row of rows) insert(row);
-}
-
 function copySnapshotTransactionally(
   db: MigrationDatabase,
   snapshot: StorageMigrationSnapshot,
   permissionTimestamp: string,
 ): void {
-  assertMigrationIntegrity(snapshot);
   db.transaction((tx) => {
-    tx.run(sql`PRAGMA defer_foreign_keys = ON`);
-    insertRows(snapshot.projects, (row) => void tx.insert(schema.projects).values(row).run());
-    insertRows(snapshot.tags, (row) => void tx.insert(schema.tags).values(row).run());
-    insertRows(snapshot.sections, (row) => void tx.insert(schema.sections).values(row).run());
-    insertRows(snapshot.tasks, (row) => void tx.insert(schema.tasks).values(row).run());
-    insertRows(snapshot.taskTags, (row) => void tx.insert(schema.taskTags).values(row).run());
-    insertRows(
-      snapshot.pluginSettings,
-      (row) => void tx.insert(schema.pluginSettings).values(row).run(),
-    );
-    insertRows(snapshot.appSettings, (row) => void tx.insert(schema.appSettings).values(row).run());
-    insertRows(
-      snapshot.pluginPermissions,
-      (row) =>
-        void tx
-          .insert(schema.appSettings)
-          .values({
-            key: pluginPermissionSettingKey(row.pluginId),
-            value: JSON.stringify(row.permissions),
-            updatedAt: permissionTimestamp,
-          })
-          .run(),
-    );
-    insertRows(
-      snapshot.chatMessages,
-      (row) =>
-        void tx
-          .insert(schema.chatMessages)
-          .values({
-            ...row,
-            role: row.role as "system" | "user" | "assistant" | "tool",
-          })
-          .run(),
-    );
-    insertRows(snapshot.templates, (row) => void tx.insert(schema.taskTemplates).values(row).run());
-    insertRows(
-      snapshot.taskComments,
-      (row) => void tx.insert(schema.taskComments).values(row).run(),
-    );
-    insertRows(
-      snapshot.taskActivity,
-      (row) => void tx.insert(schema.taskActivity).values(row).run(),
-    );
-    insertRows(
-      snapshot.taskRelations,
-      (row) => void tx.insert(schema.taskRelations).values(row).run(),
-    );
-    insertRows(snapshot.dailyStats, (row) => void tx.insert(schema.dailyStats).values(row).run());
-    insertRows(snapshot.aiMemories, (row) => void tx.insert(schema.aiMemories).values(row).run());
-    insertRows(
-      snapshot.reminderOccurrences,
-      (row) => void tx.insert(schema.reminderOccurrences).values(row).run(),
-    );
-    if (snapshot.reminderDeliveryLease) {
-      tx.insert(schema.reminderDeliveryLease).values(snapshot.reminderDeliveryLease).run();
-    }
-    insertRows(
-      snapshot.operationReceipts,
-      (row) => void tx.insert(schema.operationReceipts).values(row).run(),
-    );
-    tx.insert(schema.operationReceiptAuthority).values(snapshot.operationReceiptAuthority).run();
+    copyStorageSnapshot(tx as MigrationDatabase, snapshot, {
+      pluginPermissionTimestamp: permissionTimestamp,
+    });
   });
 }
 
 function readSqliteMigrationSnapshot(db: MigrationDatabase): StorageMigrationSnapshot {
-  const appSettings = db.select().from(schema.appSettings).all();
-  const ordinarySettings: typeof appSettings = [];
-  const pluginPermissions: StorageMigrationSnapshot["pluginPermissions"] = [];
-  for (const setting of appSettings) {
-    const pluginId = pluginIdFromPermissionSettingKey(setting.key);
-    if (pluginId === undefined) {
-      ordinarySettings.push(setting);
-      continue;
-    }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(setting.value);
-    } catch (error) {
-      throw new Error(`Migrated plugin permissions for ${pluginId} are not valid JSON`, {
-        cause: error,
-      });
-    }
-    if (!Array.isArray(parsed) || !parsed.every((permission) => typeof permission === "string")) {
-      throw new Error(`Migrated plugin permissions for ${pluginId} are not a string array`);
-    }
-    pluginPermissions.push({ pluginId, permissions: parsed });
-  }
-
-  return {
-    tasks: db
-      .select()
-      .from(schema.tasks)
-      .all()
-      .map((row) => ({ ...row, dueTime: row.dueTime ?? false })),
-    projects: db.select().from(schema.projects).all(),
-    tags: db.select().from(schema.tags).all(),
-    taskTags: db.select().from(schema.taskTags).all(),
-    pluginSettings: db.select().from(schema.pluginSettings).all(),
-    appSettings: ordinarySettings,
-    chatMessages: db.select().from(schema.chatMessages).all(),
-    pluginPermissions,
-    templates: db
-      .select()
-      .from(schema.taskTemplates)
-      .all()
-      .map((row) => ({ ...row, sortOrder: row.sortOrder ?? 0 })),
-    sections: db.select().from(schema.sections).all(),
-    taskComments: db.select().from(schema.taskComments).all(),
-    taskActivity: db.select().from(schema.taskActivity).all(),
-    taskRelations: db.select().from(schema.taskRelations).all(),
-    dailyStats: db.select().from(schema.dailyStats).all(),
-    aiMemories: db.select().from(schema.aiMemories).all(),
-    reminderOccurrences: db.select().from(schema.reminderOccurrences).all(),
-    reminderDeliveryLease: db.select().from(schema.reminderDeliveryLease).all()[0] ?? null,
-    operationReceipts: db.select().from(schema.operationReceipts).all(),
-    operationReceiptAuthority: db.select().from(schema.operationReceiptAuthority).all()[0] ?? {
-      scope: "task-mutations",
-      prunedThroughIssuedAt: 0,
-      updatedAt: new Date(0).toISOString(),
-    },
-    emptyChatSessions: [],
-  };
+  return readStorageSnapshot(db);
 }
 
 function verifySqliteDatabase(temporaryDatabase: string): {

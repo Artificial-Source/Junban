@@ -126,7 +126,7 @@ Root cause: the current exporter is a filtered task-transfer envelope and parser
 - [ ] Add failing regressions for each finding.
 - [ ] Implement and integrate independent auth, CLI, date, and voice fixes.
 - [ ] Implement lineage-aware recurrence after shared date semantics are stable.
-- [ ] Implement complete-backup snapshot foundation.
+- [x] Implement complete-backup snapshot/schema and atomic backend foundation. The strict `junban-complete-backup` v1 envelope, browser-neutral canonicalization/Web Crypto checksum, projection policy, static restore-ready predicate, and SQLite/sql.js/Markdown capture plus empty-target restore primitives are implemented; transport/runtime-cutover authority remains in the next milestone.
 - [ ] Implement restore application/transport/direct-mode authority.
 - [ ] Implement separate Settings complete-backup/task-transfer UX.
 - [ ] Update canonical docs/changelog/roadmap and original finding ledger.
@@ -189,6 +189,8 @@ Update cross-cutting docs/changelog and the original report ledger. Run targeted
 - ISSUE-005/006: adapter abort/late-callback tests, VoiceButton retry/ARIA tests, voice-call cleanup tests, deterministic late-result browser test.
 - ISSUE-007: strict schema/tamper/size tests; rich every-category backend matrix; atomic failure/empty-target/replay tests; Hono/Vite/direct parity; sql.js flush/reopen; Settings pending/recovery/accessibility tests.
 
+Phase 3 milestone 1 evidence on system Node 22/pnpm 10.29.1: the new complete-backup matrix passed 20 tests (including all-category round trips, cross-backend artifacts, sql.js reopen, Markdown reload, three-backend byte/state rollback, near-empty refusal, and a 15,000-task cyclic hierarchy); mutation tracking passed 8 tests; SQLite storage passed 31 tests; Markdown storage passed 149 with 2 skipped; storage contracts/capacity/interface passed 99; the existing Markdown-to-SQLite migration passed all 19 tests; targeted lint/format/typechecking and the production build passed. Transport, runtime cutover, UI, documentation, and broad-suite gates are intentionally not claimed by this milestone.
+
 ### Broad gates
 
 Use `/usr/bin/env` with `/usr/bin` ahead of `~/.local/bin`, system Node 22, and pnpm 10.29.1:
@@ -246,6 +248,8 @@ The follow-up planning gate approved implementation with no blocking finding.
 - MCP and CLI cannot automatically share a remote browser timezone. Their contracts must name their own timezone authority.
 - A naïve monthly clamp drifts after February; preserving the original day requires recurrence-lineage authority or a schema field.
 - Complete backup must preserve durable task-operation authority or old mutation identities could become executable again after restore.
+- The reusable storage snapshot model was browser-compatible except for its Node `createHash` wrapper and SQLite copy code; splitting canonical record validation from those adapters preserved migration behavior while allowing the complete-backup checksum to use Web Crypto in browser/sql.js runtimes.
+- A restore-ready target may retain only the static `complete_backup_restore_authority` app-setting key. It is excluded from captured artifacts so later idempotency authority can survive without weakening user-domain emptiness.
 
 ## Outcomes & Retrospective
 

@@ -32,7 +32,15 @@ import type {
   ReminderReconcileResult,
   OperationReceiptRow,
   OperationReceiptAuthorityRow,
+  CompleteBackupSnapshotRestoreOptions,
 } from "./interface.js";
+import type { StorageMigrationSnapshot } from "./storage-snapshot.js";
+import { copyStorageSnapshot, readStorageSnapshot } from "./sqlite-snapshot.js";
+import {
+  CompleteBackupError,
+  assertCompleteBackupStorageSnapshot,
+  isCompleteBackupRestoreReadySnapshot,
+} from "./complete-backup.js";
 import {
   REMINDER_DELIVERY_CHANNEL_MAX_LENGTH,
   REMINDER_DELIVERY_LEASE_SCOPE,
@@ -1502,6 +1510,61 @@ export class SQLiteBackend implements IStorage {
 
   deleteAiMemory(id: string): MutationResult {
     return this.q.deleteAiMemory(id);
+  }
+
+  // ── Complete backup storage primitives ──
+
+  captureCompleteBackupSnapshot(): StorageMigrationSnapshot {
+    return this.runInTransaction(() =>
+      readStorageSnapshot(
+        this.activeTransactionDb as BaseSQLiteDatabase<"sync", unknown, typeof schema>,
+      ),
+    );
+  }
+
+  isCompleteBackupRestoreReady(): boolean {
+    return isCompleteBackupRestoreReadySnapshot(this.captureCompleteBackupSnapshot());
+  }
+
+  restoreCompleteBackupSnapshot(
+    snapshot: StorageMigrationSnapshot,
+    options: CompleteBackupSnapshotRestoreOptions = {},
+  ): MutationResult {
+    assertCompleteBackupStorageSnapshot(snapshot);
+    return this.runInTransaction(() => {
+      const transactionDb = this.activeTransactionDb as BaseSQLiteDatabase<
+        "sync",
+        unknown,
+        typeof schema
+      >;
+      const target = readStorageSnapshot(transactionDb);
+      if (!isCompleteBackupRestoreReadySnapshot(target)) {
+        throw new CompleteBackupError(
+          "Complete backup restore target is not empty",
+          "BACKUP_TARGET_NOT_EMPTY",
+        );
+      }
+      copyStorageSnapshot(transactionDb, snapshot, options);
+      const changes =
+        snapshot.tasks.length +
+        snapshot.projects.length +
+        snapshot.tags.length +
+        snapshot.taskTags.length +
+        snapshot.pluginSettings.length +
+        snapshot.appSettings.length +
+        snapshot.chatMessages.length +
+        snapshot.templates.length +
+        snapshot.sections.length +
+        snapshot.taskComments.length +
+        snapshot.taskActivity.length +
+        snapshot.taskRelations.length +
+        snapshot.dailyStats.length +
+        snapshot.aiMemories.length +
+        snapshot.reminderOccurrences.length +
+        snapshot.operationReceipts.length +
+        1;
+      return { changes };
+    });
   }
 
   runInTransaction<T>(operation: () => T): T {

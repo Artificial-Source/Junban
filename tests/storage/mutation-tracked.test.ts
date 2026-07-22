@@ -8,6 +8,7 @@ import {
 type CallableStorage = Record<string, (...args: unknown[]) => unknown>;
 
 const READ_METHODS = [
+  "captureCompleteBackupSnapshot",
   "getAppSetting",
   "getDailyStat",
   "getLatestSessionId",
@@ -35,6 +36,7 @@ const READ_METHODS = [
   "getTaskTags",
   "getTaskTagsByTaskIds",
   "getTemplate",
+  "isCompleteBackupRestoreReady",
   "listAiMemories",
   "listAllAppSettings",
   "listAllTaskTags",
@@ -107,6 +109,7 @@ const WRITE_METHODS = [
   "releaseReminderDeliveryLease",
   "renameChatSession",
   "renewReminderDeliveryLease",
+  "restoreCompleteBackupSnapshot",
   "savePluginSettings",
   "setAppSetting",
   "setOperationReceiptAuthority",

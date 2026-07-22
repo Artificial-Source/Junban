@@ -171,6 +171,10 @@ export const STORAGE_METHOD_CLASSIFICATIONS: StorageMethodClassifications = {
   updateAiMemory: { kind: "write", dirty: "changes" },
   deleteAiMemory: { kind: "write", dirty: "changes" },
 
+  captureCompleteBackupSnapshot: { kind: "read" },
+  isCompleteBackupRestoreReady: { kind: "read" },
+  restoreCompleteBackupSnapshot: { kind: "write", dirty: "changes" },
+
   runInTransaction: { kind: "transaction" },
 };
 

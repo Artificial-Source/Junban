@@ -1,9 +1,11 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const appMocks = vi.hoisted(() => ({
   events: [] as string[],
   dataTabInitialFocuses: [] as string[],
+  hydrationStatus: "ready" as "ready" | "error",
   setAppSetting: vi.fn(),
   updateSetting: vi.fn(),
   approvePluginPermissions: vi.fn(),
@@ -17,6 +19,7 @@ vi.mock("../../src/ui/context/SettingsContext.js", () => ({
   useGeneralSettings: () => ({
     settings: { confirm_delete: "false", accent_color: "#3b82f6" },
     authoritativeSettings: {},
+    hydrationStatus: appMocks.hydrationStatus,
     refreshSettings: vi.fn().mockResolvedValue({}),
     updateSetting: (...args: unknown[]) => appMocks.updateSetting(...args),
   }),
@@ -250,11 +253,16 @@ vi.mock("../../src/utils/diagnostics.js", () => ({ recordDiagnostic: vi.fn() }))
 
 import { App } from "../../src/ui/App.js";
 
+function getBackground() {
+  return screen.getByTestId("app-background").querySelector("button")!;
+}
+
 describe("App onboarding Server Connection recovery", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     appMocks.events.length = 0;
     appMocks.dataTabInitialFocuses.length = 0;
+    appMocks.hydrationStatus = "ready";
     appMocks.updateSetting.mockImplementation((key: string, value: string) =>
       Promise.resolve({ ok: false, key, value, error: "401 Unauthorized" }),
     );
@@ -262,9 +270,52 @@ describe("App onboarding Server Connection recovery", () => {
     appMocks.setAppSetting.mockRejectedValue(new Error("401 Unauthorized"));
   });
 
+  it("hands off from Welcome after settings hydration fails without overlapping inert modals or completing onboarding", async () => {
+    appMocks.hydrationStatus = "error";
+    const user = userEvent.setup();
+    render(<App />);
+    const background = getBackground();
+    await waitFor(() => expect(background).toHaveProperty("inert", true));
+
+    expect(screen.getByText("Welcome to Junban")).toBeVisible();
+    const recoveryAction = screen.getByRole("button", {
+      name: "Open Server Connection settings",
+    });
+    await user.tab();
+    expect(recoveryAction).toHaveFocus();
+    await user.keyboard("{Enter}");
+
+    const settings = await screen.findByRole("dialog", { name: "Settings" });
+    const token = screen.getByRole("textbox", { name: "Access token" });
+    const remoteServer = screen.getByRole("radio", { name: "Remote server" });
+    await waitFor(() => expect(remoteServer).toHaveFocus());
+    expect(appMocks.dataTabInitialFocuses).toContain("server-connection");
+    expect(screen.queryByRole("dialog", { name: "Set up Junban" })).toBeNull();
+    expect(appMocks.events).toEqual(["settings tab:data"]);
+    expect(background).toHaveProperty("inert", true);
+    expect(settings).not.toHaveAttribute("inert");
+    expect(token).toBeEnabled();
+    expect(token.closest("[inert]")).toBeNull();
+    expect(appMocks.setAppSetting).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Close settings" }));
+    await act(async () => {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    });
+
+    await waitFor(() =>
+      expect(screen.getByRole("dialog", { name: "Set up Junban" })).toBeVisible(),
+    );
+    expect(screen.getByText("Welcome to Junban")).toBeVisible();
+    expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
+    expect(background).toHaveProperty("inert", true);
+    expect(appMocks.setAppSetting).not.toHaveBeenCalled();
+    expect(appMocks.dataTabInitialFocuses).toEqual(["server-connection", "none"]);
+  });
+
   it("hands off after onboarding releases isolation, focuses the one-shot server connection action, and restores uncompleted onboarding", async () => {
     render(<App />);
-    const background = screen.getByRole("button", { name: "App background" });
+    const background = getBackground();
     await waitFor(() => expect(background).toHaveProperty("inert", true));
 
     fireEvent.click(screen.getByRole("button", { name: "Get Started" }));

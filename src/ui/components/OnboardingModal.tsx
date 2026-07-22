@@ -40,7 +40,7 @@ export function OnboardingModal({
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
   }
   openRef.current = open;
-  const { updateSetting } = useGeneralSettings();
+  const { hydrationStatus, updateSetting } = useGeneralSettings();
 
   useEffect(() => {
     mountedRef.current = true;
@@ -243,6 +243,17 @@ export function OnboardingModal({
 
         {/* Step content */}
         {step === 0 && <StepWelcome />}
+        {step === 0 && hydrationStatus === "error" && onRequestOpenServerConnectionSettings && (
+          <div className="mt-4 flex justify-center">
+            <button
+              type="button"
+              onClick={onRequestOpenServerConnectionSettings}
+              className="rounded-lg border border-border px-3 py-2 text-sm font-medium text-on-surface-secondary transition-colors hover:bg-surface-secondary hover:text-on-surface"
+            >
+              Open Server Connection settings
+            </button>
+          </div>
+        )}
         {step === 1 && (
           <StepTheme
             selectedTheme={selectedTheme}

@@ -19,6 +19,7 @@ export function OnboardingModal({
   onComplete,
   onRequestOpenSettings,
   onRequestOpenServerConnectionSettings,
+  onRequestOpenCompleteBackupRestore,
   onInertRemoved,
 }: OnboardingModalProps) {
   const [step, setStep] = useState(0);
@@ -251,6 +252,17 @@ export function OnboardingModal({
               className="rounded-lg border border-border px-3 py-2 text-sm font-medium text-on-surface-secondary transition-colors hover:bg-surface-secondary hover:text-on-surface"
             >
               Open Server Connection settings
+            </button>
+          </div>
+        )}
+        {step === 0 && onRequestOpenCompleteBackupRestore && (
+          <div className="mt-4 flex justify-center">
+            <button
+              type="button"
+              onClick={onRequestOpenCompleteBackupRestore}
+              className="rounded-lg border border-border px-3 py-2 text-sm font-medium text-on-surface-secondary transition-colors hover:bg-surface-secondary hover:text-on-surface"
+            >
+              Restore complete backup
             </button>
           </div>
         )}

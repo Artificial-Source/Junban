@@ -1,4 +1,4 @@
-export type SettingsInitialFocus = "server-connection";
+export type SettingsInitialFocus = "server-connection" | "complete-backup-restore";
 
 export type SettingsTab =
   | "general"

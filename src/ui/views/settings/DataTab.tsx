@@ -11,8 +11,19 @@ import {
   supportsRemoteApiConfiguration,
   testRemoteApiConnection,
 } from "../../api/helpers.js";
+import { exportCompleteBackup } from "../../api/complete-backup.js";
+import {
+  useCompleteBackupRestoreState,
+  startRestore,
+  retryRestore,
+  dismissRestoreError,
+  canRetryRestore,
+  canCancelRestore,
+} from "../../api/complete-backup-operation.js";
+import { useBeforeUnloadGuard } from "../../hooks/useBeforeUnloadGuard.js";
 import { exportJSON, exportCSV, exportMarkdown, type ExportData } from "../../../core/export.js";
 import { parseImport, type ImportPreview } from "../../../core/import.js";
+import { COMPLETE_BACKUP_MAX_UTF8_BYTES } from "../../../storage/complete-backup.js";
 import { SegmentedControl } from "./components.js";
 import type { Project, Task } from "../../../core/types.js";
 import type { SettingsInitialFocus } from "./types.js";
@@ -53,7 +64,11 @@ export function DataTab({ initialFocus, onInitialFocusApplied }: DataTabProps) {
         initialFocus={initialFocus}
         onInitialFocusApplied={onInitialFocusApplied}
       />
-      <DataSection />
+      <TaskTransferSection />
+      <CompleteBackupSection
+        initialFocus={initialFocus}
+        onInitialFocusApplied={onInitialFocusApplied}
+      />
     </>
   );
 }
@@ -465,7 +480,7 @@ function ConfigurableRemoteServerSection({ initialFocus, onInitialFocusApplied }
   );
 }
 
-function DataSection() {
+function TaskTransferSection() {
   const [exporting, setExporting] = useState(false);
   const [importState, setImportState] = useState<"idle" | "previewing" | "importing" | "done">(
     "idle",
@@ -619,7 +634,12 @@ function DataSection() {
 
   return (
     <section className="mb-8">
-      <h2 className="text-lg font-semibold mb-3 text-on-surface">Data</h2>
+      <h2 className="text-lg font-semibold mb-3 text-on-surface">Task transfer</h2>
+      <p className="text-sm text-on-surface-muted mb-4 max-w-xl">
+        Transfer task records between Junban instances or export them for use in other tools. This
+        transfers task records only — it does not back up or restore all Junban data. Use Complete
+        backup below for a full-data artifact.
+      </p>
 
       <div className="mb-4">
         <div className="flex items-center gap-2 mb-2">
@@ -798,6 +818,280 @@ function DataSection() {
               Import another file
             </button>
           </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function CompleteBackupSection({ initialFocus, onInitialFocusApplied }: DataTabProps) {
+  const restoreState = useCompleteBackupRestoreState();
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [restoreStage, setRestoreStage] = useState<"idle" | "confirming">("idle");
+  const [pendingArtifact, setPendingArtifact] = useState<string | null>(null);
+  const [pendingFileName, setPendingFileName] = useState<string | null>(null);
+  const [fileSizeError, setFileSizeError] = useState<string | null>(null);
+  const restoreButtonRef = useRef<HTMLButtonElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const initialFocusAppliedRef = useRef(false);
+
+  const unresolved =
+    restoreState.phase === "restoring" || restoreState.phase === "persistence-pending";
+  useBeforeUnloadGuard(unresolved);
+
+  useEffect(() => {
+    if (initialFocus !== "complete-backup-restore" || initialFocusAppliedRef.current) return;
+    const button = restoreButtonRef.current;
+    if (!button) return;
+    queueMicrotask(() => {
+      if (initialFocusAppliedRef.current || !button.isConnected) return;
+      initialFocusAppliedRef.current = true;
+      button.focus({ preventScroll: true });
+      onInitialFocusApplied?.();
+    });
+  }, [initialFocus, onInitialFocusApplied]);
+
+  const handleDownload = async () => {
+    setDownloading(true);
+    setDownloadError(null);
+    try {
+      const content = await exportCompleteBackup();
+      const blob = new Blob([content], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `junban-complete-backup-${new Date().toISOString().split("T")[0]}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      setDownloadError(
+        error instanceof Error ? error.message : "Failed to download complete backup.",
+      );
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = "";
+
+    if (restoreState.phase === "error") {
+      dismissRestoreError();
+    }
+    setFileSizeError(null);
+
+    if (file.size > COMPLETE_BACKUP_MAX_UTF8_BYTES) {
+      setFileSizeError(`File is ${formatBytes(file.size)}, which exceeds the 256 MiB limit.`);
+      return;
+    }
+
+    try {
+      const content = await file.text();
+      setPendingArtifact(content);
+      setPendingFileName(file.name);
+      setRestoreStage("confirming");
+    } catch {
+      setFileSizeError("Failed to read the selected file.");
+    }
+  };
+
+  const handleConfirmRestore = () => {
+    if (!pendingArtifact) return;
+    const identity = generateOperationIdentity();
+    setRestoreStage("idle");
+    setPendingArtifact(null);
+    setPendingFileName(null);
+    void startRestore(pendingArtifact, identity);
+  };
+
+  const handleCancelConfirm = () => {
+    setRestoreStage("idle");
+    setPendingArtifact(null);
+    setPendingFileName(null);
+  };
+
+  const restoreDisabled =
+    unresolved ||
+    restoreState.phase === "applied-remote-restart" ||
+    restoreState.phase === "reload-required" ||
+    restoreStage === "confirming";
+
+  return (
+    <section className="mb-8">
+      <h2 className="text-lg font-semibold mb-3 text-on-surface">Complete backup</h2>
+      <p className="text-sm text-on-surface-muted mb-4 max-w-xl">
+        Download or restore a complete Junban data artifact. This includes all supported storage
+        categories with exact IDs, references, and durable operation receipts.
+      </p>
+
+      <div className="mb-4 max-w-xl space-y-1.5 rounded-lg border border-border bg-surface-secondary p-3 text-xs text-on-surface-secondary">
+        <p className="font-medium text-on-surface">Projection</p>
+        <ul className="ml-4 list-disc space-y-0.5">
+          <li>
+            Excludes host API token, encryption key material, plugin permission/trust grants, and
+            plugin packages/external files.
+          </li>
+          <li>Claimed reminders are normalized to unowned pending authority.</li>
+          <li>
+            The artifact is sensitive and may include task content and opaque plugin settings.
+          </li>
+          <li>
+            AI API secrets are included only as encrypted (enc:v2) ciphertext and may require secret
+            re-entry on another device.
+          </li>
+        </ul>
+      </div>
+
+      <div className="mb-4">
+        <button
+          type="button"
+          onClick={handleDownload}
+          disabled={downloading || unresolved}
+          className="px-4 py-2 text-sm border border-border rounded-lg hover:bg-surface-secondary disabled:opacity-50"
+        >
+          {downloading ? "Downloading…" : "Download complete backup"}
+        </button>
+        {downloadError && (
+          <p role="alert" className="mt-2 text-xs text-error">
+            {downloadError}
+          </p>
+        )}
+      </div>
+
+      <div>
+        <button
+          ref={restoreButtonRef}
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={restoreDisabled}
+          aria-busy={restoreState.phase === "restoring" || undefined}
+          className="px-4 py-2 text-sm border border-border rounded-lg hover:bg-surface-secondary disabled:opacity-50"
+        >
+          Restore complete backup
+        </button>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".json,application/json"
+          onChange={handleFileSelect}
+          className="hidden"
+        />
+
+        {fileSizeError && (
+          <p role="alert" className="mt-2 text-xs text-error">
+            {fileSizeError}
+          </p>
+        )}
+
+        {restoreStage === "confirming" && (
+          <div
+            role="dialog"
+            aria-labelledby="complete-backup-restore-confirm-title"
+            className="mt-3 border border-border rounded-lg p-4 max-w-md"
+          >
+            <h3
+              id="complete-backup-restore-confirm-title"
+              className="text-sm font-medium mb-2 text-on-surface"
+            >
+              Confirm complete backup restore
+            </h3>
+            <p className="text-xs text-on-surface-secondary mb-2">
+              Selected file: <span className="font-mono">{pendingFileName}</span>
+            </p>
+            <div className="space-y-1 text-xs text-on-surface-muted mb-3">
+              <p>Restore requires a fresh, restore-ready target with no existing user data.</p>
+              <p>Restore is all-or-nothing: it replaces all data or nothing.</p>
+              <p>Successful server/remote restore requires a controlled restart.</p>
+              <p>Direct (sql.js) mode flushes and reloads automatically.</p>
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={handleConfirmRestore}
+                className="rounded-lg bg-on-surface px-4 py-1.5 text-sm text-surface transition-opacity hover:opacity-90"
+              >
+                Restore now
+              </button>
+              <button
+                type="button"
+                onClick={handleCancelConfirm}
+                className="px-4 py-1.5 text-sm border border-border rounded-lg hover:bg-surface-secondary"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+
+        {restoreState.phase === "restoring" && (
+          <p
+            role="status"
+            aria-live="polite"
+            aria-busy="true"
+            className="mt-2 text-xs text-on-surface-muted"
+          >
+            Restoring complete backup…
+          </p>
+        )}
+
+        {restoreState.phase === "error" && restoreState.error && (
+          <div role="alert" className="mt-2">
+            <p className="text-xs text-error">{restoreState.error.message}</p>
+            <div className="mt-1 flex gap-2">
+              {canRetryRestore() && (
+                <button
+                  type="button"
+                  onClick={() => void retryRestore()}
+                  className="text-xs font-medium text-accent-foreground underline hover:opacity-80"
+                >
+                  Retry
+                </button>
+              )}
+              {canCancelRestore() && (
+                <button
+                  type="button"
+                  onClick={dismissRestoreError}
+                  className="text-xs font-medium text-on-surface-secondary underline hover:text-on-surface"
+                >
+                  Dismiss
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {restoreState.phase === "persistence-pending" && restoreState.error && (
+          <div role="alert" className="mt-2">
+            <p className="text-xs text-error">{restoreState.error.message}</p>
+            <button
+              type="button"
+              onClick={() => void retryRestore()}
+              className="mt-1 text-xs font-medium text-accent-foreground underline hover:opacity-80"
+            >
+              Retry save
+            </button>
+          </div>
+        )}
+
+        {restoreState.phase === "applied-remote-restart" && (
+          <p role="status" className="mt-2 text-xs text-success">
+            Restore complete. Restart the Junban server to continue.
+          </p>
+        )}
+
+        {restoreState.phase === "reload-required" && (
+          <p role="status" className="mt-2 text-xs text-on-surface-muted">
+            Restore complete. Reloading…
+          </p>
         )}
       </div>
     </section>

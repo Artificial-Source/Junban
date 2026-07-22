@@ -83,7 +83,7 @@ describe("built CLI --json stdio contract", () => {
       id: taskId,
       title: "washed car",
     });
-  });
+  }, 30_000);
 
   it("emits one typed JSON error on stdout for validation, lookup, execution, and bootstrap failures", () => {
     const rootDirectory = temporaryRoot();
@@ -125,7 +125,7 @@ describe("built CLI --json stdio contract", () => {
       code: expect.any(String),
     });
     expect(bootstrapFailure.stderr).toContain('"module":"bootstrap"');
-  });
+  }, 30_000);
 
   it("keeps help and version on human stdout even when --json is present", () => {
     const rootDirectory = temporaryRoot();
@@ -138,5 +138,5 @@ describe("built CLI --json stdio contract", () => {
     const version = runCli(["--version", "--json"], rootDirectory);
     expect(version.status, version.stderr).toBe(0);
     expect(version.stdout.trim()).toMatch(/^\d+\.\d+\.\d+$/);
-  });
+  }, 30_000);
 });

@@ -4,7 +4,13 @@
  */
 
 import type { STTProviderPlugin, STTOptions } from "../interface.js";
+import { SpeechRecognitionPermissionError } from "../speech-recognition-error.js";
 import { createLogger } from "../../../utils/logger.js";
+
+export {
+  SpeechRecognitionPermissionError,
+  isSpeechRecognitionPermissionError,
+} from "../speech-recognition-error.js";
 
 const log = createLogger("voice");
 
@@ -25,10 +31,15 @@ export class BrowserSTTProvider implements STTProviderPlugin {
     );
   }
 
-  /** Start live recognition from the microphone. Returns a promise with the transcript. */
-  startLiveRecognition(opts?: STTOptions): Promise<string> {
+  /** Start live recognition from the microphone. Returns an empty result when cancelled. */
+  startLiveRecognition(opts?: STTOptions, signal?: AbortSignal): Promise<string> {
+    if (signal?.aborted) return Promise.resolve("");
+
     return new Promise((resolve, reject) => {
-      const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
+      const SpeechRecognitionCtor =
+        typeof window === "undefined"
+          ? undefined
+          : window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SpeechRecognitionCtor) {
         reject(new Error("SpeechRecognition not supported in this browser"));
         return;
@@ -38,44 +49,91 @@ export class BrowserSTTProvider implements STTProviderPlugin {
       recognition.continuous = false;
       recognition.interimResults = false;
       recognition.lang = opts?.language ?? "en-US";
-      // Increase max silence before the API auto-stops (Chrome default is very short)
-      // Not all browsers support this but it doesn't hurt to set it
       recognition.maxAlternatives = 1;
 
-      let resolved = false;
+      let settled = false;
+
+      const detach = () => {
+        recognition.onresult = null;
+        recognition.onerror = null;
+        recognition.onend = null;
+        recognition.onstart = null;
+        signal?.removeEventListener("abort", handleAbort);
+      };
+
+      const settleEmpty = () => {
+        if (settled) return;
+        settled = true;
+        detach();
+        resolve("");
+      };
+
+      const handleAbort = () => {
+        if (settled) return;
+        // Fence and detach before abort(): browsers may dispatch abort callbacks synchronously.
+        settled = true;
+        detach();
+        try {
+          recognition.abort();
+        } catch {
+          // Recognition may already have ended; cancellation remains a silent empty result.
+        }
+        resolve("");
+      };
 
       recognition.onresult = (event: SpeechRecognitionEvent) => {
-        if (resolved) return;
-        resolved = true;
+        if (settled || signal?.aborted) return;
+        settled = true;
         const transcript = event.results[0]?.[0]?.transcript ?? "";
-        log.debug("BrowserSTT onresult", { transcript });
-        recognition.stop();
+        detach();
+        log.debug("BrowserSTT onresult", { transcriptLength: transcript.length });
+        try {
+          recognition.stop();
+        } catch {
+          // The result remains authoritative even if the browser already stopped recognition.
+        }
         resolve(transcript);
       };
 
       recognition.onerror = (event: SpeechRecognitionErrorEvent) => {
-        if (resolved) return;
+        if (settled || signal?.aborted) return;
         const errorType = event.error;
         log.debug("BrowserSTT onerror", { errorType });
-        // "no-speech" is normal — user just hasn't spoken yet
         if (errorType === "no-speech" || errorType === "aborted") {
-          resolved = true;
-          resolve("");
+          settleEmpty();
           return;
         }
-        resolved = true;
+
+        settled = true;
+        detach();
+        if (errorType === "not-allowed" || errorType === "service-not-allowed") {
+          reject(new SpeechRecognitionPermissionError(errorType));
+          return;
+        }
         reject(new Error(`Speech recognition error: ${errorType}`));
       };
 
       recognition.onend = () => {
-        if (resolved) return;
+        if (settled || signal?.aborted) return;
         log.debug("BrowserSTT onend (no result)");
-        resolved = true;
-        resolve("");
+        settleEmpty();
       };
 
+      signal?.addEventListener("abort", handleAbort, { once: true });
+      if (signal?.aborted) {
+        handleAbort();
+        return;
+      }
+
       log.debug("BrowserSTT recognition.start()");
-      recognition.start();
+      try {
+        recognition.start();
+      } catch (error) {
+        if (settled) return;
+        settled = true;
+        detach();
+        reject(error);
+      }
     });
   }
 

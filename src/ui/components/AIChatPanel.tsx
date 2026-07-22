@@ -92,14 +92,21 @@ export function AIChatPanel({
     setLastKnownMessageCount(messages.length);
   }, [messages.length]);
 
-  const { voice, voiceCall, vad, handleVoiceResult, ttsAvailable, showCallButton } = useAIChatVoice(
-    {
-      isStreaming,
-      messages,
-      sendMessage,
-      setVoiceCallMode,
-    },
-  );
+  const {
+    voice,
+    voiceCall,
+    vad,
+    handleVoiceResult,
+    ttsAvailable,
+    showCallButton,
+    voiceCallRecognitionError,
+    retryVoiceCallRecognition,
+  } = useAIChatVoice({
+    isStreaming,
+    messages,
+    sendMessage,
+    setVoiceCallMode,
+  });
 
   const handleSubmit = useCallback(
     (text: string) => {
@@ -209,6 +216,8 @@ export function AIChatPanel({
                 onEndCall={voiceCall.endCall}
                 isInGracePeriod={vad.isInGracePeriod}
                 gracePeriodProgress={vad.gracePeriodProgress}
+                recognitionError={voiceCallRecognitionError}
+                onRetryRecognition={retryVoiceCallRecognition}
               />
             </div>
           ) : (
@@ -335,6 +344,8 @@ export function AIChatPanel({
             onEndCall={voiceCall.endCall}
             isInGracePeriod={vad.isInGracePeriod}
             gracePeriodProgress={vad.gracePeriodProgress}
+            recognitionError={voiceCallRecognitionError}
+            onRetryRecognition={retryVoiceCallRecognition}
           />
         </div>
       ) : (

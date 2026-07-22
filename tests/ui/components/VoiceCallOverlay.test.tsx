@@ -39,4 +39,21 @@ describe("VoiceCallOverlay", () => {
     fireEvent.click(screen.getByTestId("end-call-button"));
     expect(onEndCall).toHaveBeenCalledTimes(1);
   });
+
+  it("shows permission denial in the active call UI with a keyboard retry action", () => {
+    const onRetryRecognition = vi.fn();
+    render(
+      <VoiceCallOverlay
+        callState="listening"
+        callDuration={0}
+        onEndCall={() => {}}
+        recognitionError="Microphone access was denied. Allow microphone access in your browser settings, then retry."
+        onRetryRecognition={onRetryRecognition}
+      />,
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent(/microphone access was denied/i);
+    fireEvent.click(screen.getByRole("button", { name: "Retry microphone access" }));
+    expect(onRetryRecognition).toHaveBeenCalledOnce();
+  });
 });

@@ -12,6 +12,8 @@ interface VoiceCallOverlayProps {
   onEndCall: () => void;
   isInGracePeriod?: boolean;
   gracePeriodProgress?: number;
+  recognitionError?: string | null;
+  onRetryRecognition?: () => void;
 }
 
 const STATE_CONFIG: Record<
@@ -40,6 +42,8 @@ export function VoiceCallOverlay({
   onEndCall,
   isInGracePeriod,
   gracePeriodProgress,
+  recognitionError,
+  onRetryRecognition,
 }: VoiceCallOverlayProps) {
   const { label, color, ringColor } = STATE_CONFIG[callState];
   const displayLabel = isInGracePeriod ? "Waiting..." : label;
@@ -77,6 +81,24 @@ export function VoiceCallOverlay({
           {displayLabel}
         </p>
       </div>
+
+      {recognitionError && (
+        <div
+          role="alert"
+          className="max-w-sm rounded-lg border border-error/40 bg-error/10 p-3 text-center text-xs text-error"
+        >
+          <p>{recognitionError}</p>
+          {onRetryRecognition && (
+            <button
+              type="button"
+              onClick={onRetryRecognition}
+              className="mt-2 rounded border border-error/50 px-2 py-1 font-medium hover:bg-error/10"
+            >
+              Retry microphone access
+            </button>
+          )}
+        </div>
+      )}
 
       {/* End Call button */}
       <button

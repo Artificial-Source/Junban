@@ -16,6 +16,7 @@ export type CompleteBackupRestorePhase =
   | "idle"
   | "restoring"
   | "error"
+  | "outcome-unknown"
   | "persistence-pending"
   | "applied-remote-restart"
   | "reload-required";
@@ -24,6 +25,7 @@ export interface CompleteBackupRestoreError {
   message: string;
   code?: string;
   retryable: boolean;
+  committed?: boolean;
 }
 
 export interface CompleteBackupRestoreOperationState {
@@ -81,20 +83,25 @@ export function useCompleteBackupRestoreState(): CompleteBackupRestoreOperationS
   );
 }
 
-/** Whether the restore is in flight or committed-but-pending (ambiguous). */
+/** Whether the restore is in flight, outcome-unknown, or committed-but-pending (ambiguous). */
 export function isRestoreUnresolved(): boolean {
   const phase = currentState.phase;
-  return phase === "restoring" || phase === "persistence-pending";
+  return phase === "restoring" || phase === "outcome-unknown" || phase === "persistence-pending";
 }
 
 /** Whether a retry is available for the current state. */
 export function canRetryRestore(): boolean {
   if (currentState.phase === "error" && currentState.error?.retryable === true) return true;
+  if (currentState.phase === "outcome-unknown") return true;
   if (currentState.phase === "persistence-pending") return true;
   return false;
 }
 
-/** Whether cancel/dismiss is allowed (only before dispatch or after non-committed error). */
+/**
+ * Whether cancel/dismiss is allowed. Only definitive pre-commit rejections
+ * (committed:false) and idle state are dismissible. Unknown outcomes,
+ * persistence-pending, committed, and terminal states are never dismissible.
+ */
 export function canCancelRestore(): boolean {
   return currentState.phase === "idle" || currentState.phase === "error";
 }
@@ -140,7 +147,13 @@ function extractErrorMetadata(error: unknown): CompleteBackupRestoreError {
     error !== null && typeof error === "object" ? (error as Record<string, unknown>) : null;
   const code = obj && typeof obj.code === "string" ? obj.code : undefined;
   const retryable = obj && typeof obj.retryable === "boolean" ? obj.retryable : false;
-  return { message, ...(code ? { code } : {}), retryable };
+  const committed = obj && typeof obj.committed === "boolean" ? obj.committed : undefined;
+  return {
+    message,
+    ...(code ? { code } : {}),
+    retryable,
+    ...(committed !== undefined ? { committed } : {}),
+  };
 }
 
 async function executeRestore(): Promise<void> {
@@ -198,14 +211,32 @@ async function executeRestore(): Promise<void> {
       });
     } else {
       const metadata = extractErrorMetadata(error);
-      setState({
-        phase: "error",
-        identity,
-        result: null,
-        error: metadata,
-      });
-      if (!metadata.retryable) {
-        retainedArtifact = null;
+      if (metadata.committed === false) {
+        // Definitive pre-commit rejection: safe to dismiss and clear bytes.
+        setState({
+          phase: "error",
+          identity,
+          result: null,
+          error: metadata,
+        });
+        if (!metadata.retryable) {
+          retainedArtifact = null;
+        }
+      } else {
+        // Unknown outcome (transport response loss, network failure, or
+        // committed:true without a result). The server may have committed.
+        // Retain exact bytes+identity for same-key retry; do not allow cancel.
+        setState({
+          phase: "outcome-unknown",
+          identity,
+          result: null,
+          error: {
+            ...metadata,
+            message:
+              "The restore outcome could not be confirmed. Retry with the same backup to verify, or restart Junban.",
+            retryable: true,
+          },
+        });
       }
     }
   }

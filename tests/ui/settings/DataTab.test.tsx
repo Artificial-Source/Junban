@@ -388,6 +388,30 @@ describe("DataTab complete backup section", () => {
     expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
   });
 
+  it("shows outcome-unknown with Retry and no Dismiss, disables restore and download", async () => {
+    operationMocks.state = {
+      phase: "outcome-unknown",
+      identity: "id-1",
+      result: null,
+      error: {
+        message: "The restore outcome could not be confirmed.",
+        retryable: true,
+      },
+    };
+    operationMocks.canRetryRestore = vi.fn(() => true);
+    operationMocks.canCancelRestore = vi.fn(() => false);
+
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("outcome could not be confirmed");
+    expect(screen.getByRole("button", { name: "Retry" })).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Restore complete backup" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Download complete backup" })).toBeDisabled();
+  });
+
   it("shows applied-remote-restart status after successful server restore", async () => {
     operationMocks.state = {
       phase: "applied-remote-restart",

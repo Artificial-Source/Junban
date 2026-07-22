@@ -95,10 +95,11 @@ describe("complete-backup restore operation coordinator", () => {
     expect(mocks.restoreCompleteBackup).toHaveBeenCalledTimes(1);
   });
 
-  it("retains the same identity and exact bytes across retries after a retryable error", async () => {
+  it("retains the same identity and exact bytes across retries after a retryable committed:false error", async () => {
     const retryableError = Object.assign(new Error("Network failure"), {
       code: "INTERNAL_ERROR",
       retryable: true,
+      committed: false,
     });
     mocks.restoreCompleteBackup.mockRejectedValueOnce(retryableError);
 
@@ -119,10 +120,11 @@ describe("complete-backup restore operation coordinator", () => {
     expect(mocks.restoreCompleteBackup).toHaveBeenNthCalledWith(2, artifact, identity);
   });
 
-  it("does not allow retry after a non-retryable error and clears retained bytes", async () => {
+  it("does not allow retry after a non-retryable committed:false error and clears retained bytes", async () => {
     const nonRetryableError = Object.assign(new Error("Target not empty"), {
       code: "BACKUP_TARGET_NOT_EMPTY",
       retryable: false,
+      committed: false,
     });
     mocks.restoreCompleteBackup.mockRejectedValueOnce(nonRetryableError);
 
@@ -139,9 +141,10 @@ describe("complete-backup restore operation coordinator", () => {
     expect(mocks.restoreCompleteBackup).toHaveBeenCalledTimes(1);
   });
 
-  it("allows dismiss of a pre-commit error but not after commit ambiguity", async () => {
+  it("allows dismiss of a definitive committed:false pre-commit error but not after commit ambiguity", async () => {
     const retryableError = Object.assign(new Error("Network failure"), {
       retryable: true,
+      committed: false,
     });
     mocks.restoreCompleteBackup.mockRejectedValueOnce(retryableError);
     await startRestore(artifact, identity);
@@ -224,5 +227,91 @@ describe("complete-backup restore operation coordinator", () => {
 
     resolveRestore!(restartResult);
     await restorePromise;
+  });
+
+  it("transitions to outcome-unknown for transport response loss without committed:false", async () => {
+    // Network error: no committed property at all (e.g. TypeError from fetch)
+    const networkError = new TypeError("Failed to fetch");
+    mocks.restoreCompleteBackup.mockRejectedValueOnce(networkError);
+
+    await startRestore(artifact, identity);
+
+    const state = getCompleteBackupRestoreSnapshot();
+    expect(state.phase).toBe("outcome-unknown");
+    expect(state.identity).toBe(identity);
+    expect(state.error?.retryable).toBe(true);
+    expect(canCancelRestore()).toBe(false);
+    expect(canRetryRestore()).toBe(true);
+    expect(isRestoreUnresolved()).toBe(true);
+  });
+
+  it("outcome-unknown retains exact bytes and identity for same-key retry", async () => {
+    const networkError = new TypeError("Failed to fetch");
+    mocks.restoreCompleteBackup.mockRejectedValueOnce(networkError);
+    await startRestore(artifact, identity);
+
+    expect(getCompleteBackupRestoreSnapshot().phase).toBe("outcome-unknown");
+
+    // Retry must reuse the same identity and exact bytes
+    mocks.restoreCompleteBackup.mockResolvedValueOnce(restartResult);
+    await retryRestore();
+
+    expect(getCompleteBackupRestoreSnapshot().phase).toBe("applied-remote-restart");
+    expect(mocks.restoreCompleteBackup).toHaveBeenNthCalledWith(2, artifact, identity);
+  });
+
+  it("outcome-unknown is non-dismissible even via dismissRestoreError", async () => {
+    const networkError = new TypeError("Failed to fetch");
+    mocks.restoreCompleteBackup.mockRejectedValueOnce(networkError);
+    await startRestore(artifact, identity);
+
+    expect(getCompleteBackupRestoreSnapshot().phase).toBe("outcome-unknown");
+    dismissRestoreError(); // should be a no-op
+    expect(getCompleteBackupRestoreSnapshot().phase).toBe("outcome-unknown");
+    expect(canCancelRestore()).toBe(false);
+  });
+
+  it("outcome-unknown is treated as unresolved for beforeunload/dismiss guards", async () => {
+    const networkError = new TypeError("Failed to fetch");
+    mocks.restoreCompleteBackup.mockRejectedValueOnce(networkError);
+    await startRestore(artifact, identity);
+
+    expect(isRestoreUnresolved()).toBe(true);
+  });
+
+  it("committed:true error also transitions to outcome-unknown (committed but no result)", async () => {
+    const committedError = Object.assign(new Error("Server error after commit"), {
+      code: "POST_COMMIT_DURABILITY_FAILED",
+      committed: true,
+      retryable: true,
+    });
+    mocks.restoreCompleteBackup.mockRejectedValueOnce(committedError);
+
+    await startRestore(artifact, identity);
+
+    const state = getCompleteBackupRestoreSnapshot();
+    expect(state.phase).toBe("outcome-unknown");
+    expect(canCancelRestore()).toBe(false);
+    expect(canRetryRestore()).toBe(true);
+  });
+
+  it("preserves outcome-unknown state and retained bytes across unmount and remount", async () => {
+    const networkError = new TypeError("Failed to fetch");
+    mocks.restoreCompleteBackup.mockRejectedValueOnce(networkError);
+    await startRestore(artifact, identity);
+
+    expect(getCompleteBackupRestoreSnapshot().phase).toBe("outcome-unknown");
+
+    // Simulate unmount/remount: state is module-level and persists
+    // The snapshot still reflects the same identity and phase
+    const snapshot = getCompleteBackupRestoreSnapshot();
+    expect(snapshot.phase).toBe("outcome-unknown");
+    expect(snapshot.identity).toBe(identity);
+
+    // Retry after remount still uses the same identity and bytes
+    mocks.restoreCompleteBackup.mockResolvedValueOnce(restartResult);
+    await retryRestore();
+    expect(mocks.restoreCompleteBackup).toHaveBeenNthCalledWith(2, artifact, identity);
+    expect(getCompleteBackupRestoreSnapshot().phase).toBe("applied-remote-restart");
   });
 });

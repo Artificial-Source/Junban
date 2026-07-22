@@ -843,7 +843,9 @@ function CompleteBackupSection({ initialFocus, onInitialFocusApplied }: DataTabP
   const initialFocusAppliedRef = useRef(false);
 
   const unresolved =
-    restoreState.phase === "restoring" || restoreState.phase === "persistence-pending";
+    restoreState.phase === "restoring" ||
+    restoreState.phase === "persistence-pending" ||
+    restoreState.phase === "outcome-unknown";
   useBeforeUnloadGuard(unresolved);
 
   useEffect(() => {
@@ -1078,6 +1080,19 @@ function CompleteBackupSection({ initialFocus, onInitialFocusApplied }: DataTabP
               className="mt-1 text-xs font-medium text-accent-foreground underline hover:opacity-80"
             >
               Retry save
+            </button>
+          </div>
+        )}
+
+        {restoreState.phase === "outcome-unknown" && restoreState.error && (
+          <div role="alert" className="mt-2">
+            <p className="text-xs text-error">{restoreState.error.message}</p>
+            <button
+              type="button"
+              onClick={() => void retryRestore()}
+              className="mt-1 text-xs font-medium text-accent-foreground underline hover:opacity-80"
+            >
+              Retry
             </button>
           </div>
         )}

@@ -23,6 +23,37 @@ describe("getNextOccurrence", () => {
     expect(next!.getDate()).toBe(15);
   });
 
+  it.each([
+    ["2025-01-30T10:00:00Z", "2025-02-28T10:00:00.000Z"],
+    ["2025-01-31T10:00:00Z", "2025-02-28T10:00:00.000Z"],
+    ["2024-01-31T10:00:00Z", "2024-02-29T10:00:00.000Z"],
+  ])("monthly: clamps %s to the target month end", (from, expected) => {
+    expect(getNextOccurrence("monthly", new Date(from))?.toISOString()).toBe(expected);
+  });
+
+  it("monthly: restores a supplied lineage anchor after a clamped month", () => {
+    const february = new Date("2025-02-28T10:00:00Z");
+
+    expect(getNextOccurrence("monthly", february, 31)?.toISOString()).toBe(
+      "2025-03-31T10:00:00.000Z",
+    );
+  });
+
+  it("monthly: preserves process-local wall time across DST", () => {
+    const originalTimeZone = process.env.TZ;
+    process.env.TZ = "America/New_York";
+    try {
+      const february = new Date("2024-02-10T14:00:00.000Z"); // 09:00 EST
+
+      expect(getNextOccurrence("monthly", february)?.toISOString()).toBe(
+        "2024-03-10T13:00:00.000Z", // 09:00 EDT
+      );
+    } finally {
+      if (originalTimeZone === undefined) delete process.env.TZ;
+      else process.env.TZ = originalTimeZone;
+    }
+  });
+
   it("yearly: returns same date next year", () => {
     const next = getNextOccurrence("yearly", BASE);
     expect(next).not.toBeNull();

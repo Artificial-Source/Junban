@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { createTestServices } from "./helpers.js";
 import { TaskService } from "../../src/core/tasks.js";
 import { TagService } from "../../src/core/tags.js";
@@ -243,6 +243,177 @@ describe("TaskService (integration)", () => {
 
       const nextDue = new Date(tasks[0].dueDate!);
       expect(nextDue.toISOString()).toBe("2025-06-16T10:00:00.000Z");
+    });
+
+    it("keeps the original monthly day across a clamped occurrence chain", async () => {
+      const source = await taskService.create({
+        title: "Month end",
+        recurrence: "monthly",
+        dueDate: "2025-01-31T10:00:00.000Z",
+      });
+
+      const firstCompletion = await taskService.complete(source.id);
+      const february = await taskService.get(
+        firstCompletion.completionDelta.createdOccurrences[0].id,
+      );
+      expect(february?.dueDate).toBe("2025-02-28T10:00:00.000Z");
+
+      const secondCompletion = await taskService.complete(february!.id);
+      const march = await taskService.get(
+        secondCompletion.completionDelta.createdOccurrences[0].id,
+      );
+      expect(march?.dueDate).toBe("2025-03-31T10:00:00.000Z");
+    });
+
+    it("restores a leap-year month-end anchor on the following occurrence", async () => {
+      const source = await taskService.create({
+        title: "Leap month end",
+        recurrence: "monthly",
+        dueDate: "2024-01-31T10:00:00.000Z",
+      });
+
+      const firstCompletion = await taskService.complete(source.id);
+      const february = await taskService.get(
+        firstCompletion.completionDelta.createdOccurrences[0].id,
+      );
+      expect(february?.dueDate).toBe("2024-02-29T10:00:00.000Z");
+
+      const secondCompletion = await taskService.complete(february!.id);
+      const march = await taskService.get(
+        secondCompletion.completionDelta.createdOccurrences[0].id,
+      );
+      expect(march?.dueDate).toBe("2024-03-31T10:00:00.000Z");
+    });
+
+    it("resets the monthly anchor after a generated occurrence is manually rescheduled", async () => {
+      const source = await taskService.create({
+        title: "Rescheduled month end",
+        recurrence: "monthly",
+        dueDate: "2025-01-31T10:00:00.000Z",
+      });
+      const completion = await taskService.complete(source.id);
+      const februaryId = completion.completionDelta.createdOccurrences[0].id;
+      await taskService.update(februaryId, { dueDate: "2025-02-27T10:00:00.000Z" });
+
+      const rescheduledCompletion = await taskService.complete(februaryId);
+      const march = await taskService.get(
+        rescheduledCompletion.completionDelta.createdOccurrences[0].id,
+      );
+      expect(march?.dueDate).toBe("2025-03-27T10:00:00.000Z");
+    });
+
+    it("resets the monthly anchor when the recurrence rule changes", async () => {
+      const source = await taskService.create({
+        title: "Changed rule",
+        recurrence: "weekly",
+        dueDate: "2025-01-31T10:00:00.000Z",
+      });
+      const completion = await taskService.complete(source.id);
+      const februaryId = completion.completionDelta.createdOccurrences[0].id;
+      await taskService.update(februaryId, { recurrence: "monthly" });
+
+      const changedCompletion = await taskService.complete(februaryId);
+      const march = await taskService.get(
+        changedCompletion.completionDelta.createdOccurrences[0].id,
+      );
+      expect(march?.dueDate).toBe("2025-03-07T10:00:00.000Z");
+    });
+
+    it.each(["missing", "cyclic", "malformed"] as const)(
+      "falls back to the current monthly day for a %s lineage",
+      async (lineage) => {
+        const source = await taskService.create({
+          title: `${lineage} lineage`,
+          recurrence: "monthly",
+          dueDate: "2025-01-31T10:00:00.000Z",
+        });
+        const completion = await taskService.complete(source.id);
+        const februaryId = completion.completionDelta.createdOccurrences[0].id;
+
+        if (lineage === "missing") storage.deleteTask(source.id);
+        if (lineage === "cyclic") {
+          const listTasks = storage.listTasks.bind(storage);
+          vi.spyOn(storage, "listTasks").mockImplementation(() =>
+            listTasks().map((row) =>
+              row.id === source.id ? { ...row, recurrenceSourceId: februaryId } : row,
+            ),
+          );
+        }
+        if (lineage === "malformed") storage.updateTask(source.id, { dueDate: "not-a-date" });
+
+        const fallbackCompletion = await taskService.complete(februaryId);
+        const march = await taskService.get(
+          fallbackCompletion.completionDelta.createdOccurrences[0].id,
+        );
+        expect(march?.dueDate).toBe("2025-03-28T10:00:00.000Z");
+      },
+    );
+
+    it("resets the monthly anchor when lineage changes from floating date to timestamp", async () => {
+      const originalTimeZone = process.env.TZ;
+      process.env.TZ = "UTC";
+      try {
+        const source = await taskService.create({
+          title: "Representation change",
+          recurrence: "monthly",
+          dueDate: "2025-01-31",
+        });
+        const completion = await taskService.complete(source.id);
+        const februaryId = completion.completionDelta.createdOccurrences[0].id;
+        expect((await taskService.get(februaryId))?.dueDate).toBe("2025-02-28T00:00:00.000Z");
+
+        const nextCompletion = await taskService.complete(februaryId);
+        const march = await taskService.get(
+          nextCompletion.completionDelta.createdOccurrences[0].id,
+        );
+        expect(march?.dueDate).toBe("2025-03-28T00:00:00.000Z");
+      } finally {
+        if (originalTimeZone === undefined) delete process.env.TZ;
+        else process.env.TZ = originalTimeZone;
+      }
+    });
+
+    it("preserves monthly reminder and deadline offsets through clamping", async () => {
+      const source = await taskService.create({
+        title: "Month-end offsets",
+        recurrence: "monthly",
+        dueDate: "2025-01-31T10:00:00.000Z",
+        remindAt: "2025-01-31T09:00:00.000Z",
+        deadline: "2025-02-02T10:00:00.000Z",
+      });
+
+      const completion = await taskService.complete(source.id);
+      const february = await taskService.get(completion.completionDelta.createdOccurrences[0].id);
+      expect(february).toMatchObject({
+        dueDate: "2025-02-28T10:00:00.000Z",
+        remindAt: "2025-02-28T09:00:00.000Z",
+        deadline: "2025-03-02T10:00:00.000Z",
+      });
+    });
+
+    it("preserves monthly wall time and offsets across DST", async () => {
+      const originalTimeZone = process.env.TZ;
+      process.env.TZ = "America/New_York";
+      try {
+        const source = await taskService.create({
+          title: "DST monthly",
+          recurrence: "monthly",
+          dueDate: "2024-02-10T09:00:00-05:00",
+          remindAt: "2024-02-10T08:00:00-05:00",
+          deadline: "2024-02-10T11:00:00-05:00",
+        });
+
+        const completion = await taskService.complete(source.id);
+        const march = await taskService.get(completion.completionDelta.createdOccurrences[0].id);
+        expect(march).toMatchObject({
+          dueDate: "2024-03-10T13:00:00.000Z",
+          remindAt: "2024-03-10T12:00:00.000Z",
+          deadline: "2024-03-10T15:00:00.000Z",
+        });
+      } finally {
+        if (originalTimeZone === undefined) delete process.env.TZ;
+        else process.env.TZ = originalTimeZone;
+      }
     });
 
     it("persists one pending source and no generated occurrence after exact immediate reversal", async () => {

@@ -1,14 +1,10 @@
 import type { DailyStat } from "./types.js";
 import type { DailyStatRow, IStorage } from "../storage/interface.js";
 import { generateId } from "../utils/ids.js";
+import { currentCalendarDayKey, shiftCalendarDayKey } from "../utils/calendar-day.js";
 import { createLogger } from "../utils/logger.js";
 
 const logger = createLogger("stats");
-
-/** Get today's date as a YYYY-MM-DD string. */
-function toDateKey(): string {
-  return new Date().toISOString().split("T")[0];
-}
 
 /**
  * Stats service — tracks daily productivity metrics and streaks.
@@ -20,7 +16,7 @@ export class StatsService {
 
   /** Ensure a DailyStatRow exists for today, creating one if needed. */
   private ensureToday(): DailyStatRow {
-    const date = toDateKey();
+    const date = currentCalendarDayKey();
     const existing = this.queries.getDailyStat(date);
     if (existing) return existing;
 
@@ -91,7 +87,7 @@ export class StatsService {
    * Counts backwards from today.
    */
   async getCurrentStreak(): Promise<number> {
-    const todayStat = this.queries.getDailyStat(toDateKey());
+    const todayStat = this.queries.getDailyStat(currentCalendarDayKey());
     return this.calculateCurrentStreak(todayStat);
   }
 
@@ -116,18 +112,16 @@ export class StatsService {
     // Walk day-by-day through the range and find the longest run
     let best = 0;
     let current = 0;
-    const cursor = new Date(startDate + "T00:00:00Z");
-    const end = new Date(endDate + "T00:00:00Z");
+    let dateKey = startDate;
 
-    while (cursor <= end) {
-      const dateKey = cursor.toISOString().split("T")[0];
+    while (dateKey <= endDate) {
       if (completionDates.has(dateKey)) {
         current++;
         if (current > best) best = current;
       } else {
         current = 0;
       }
-      cursor.setUTCDate(cursor.getUTCDate() + 1);
+      dateKey = shiftCalendarDayKey(dateKey, 1);
     }
 
     return best;
@@ -139,7 +133,7 @@ export class StatsService {
    * (e.g., a just-recorded completion).
    */
   private calculateCurrentStreak(todayOverride?: DailyStatRow): number {
-    const today = toDateKey();
+    const today = currentCalendarDayKey();
 
     // Check if today has completions (use override if provided)
     const todayCompleted = todayOverride
@@ -150,11 +144,9 @@ export class StatsService {
 
     // Start at 1 for today, then walk backwards
     let streak = 1;
-    const cursor = new Date(today + "T00:00:00Z");
 
     while (true) {
-      cursor.setUTCDate(cursor.getUTCDate() - 1);
-      const dateKey = cursor.toISOString().split("T")[0];
+      const dateKey = shiftCalendarDayKey(today, -streak);
       const stat = this.queries.getDailyStat(dateKey);
 
       if (!stat || stat.tasksCompleted < 1) break;

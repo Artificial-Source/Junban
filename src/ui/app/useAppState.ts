@@ -13,6 +13,7 @@ import { listProjects, listTags } from "../api/projects.js";
 import { listSections } from "../api/sections.js";
 import { listTaskActivity, listTaskComments } from "../api/comments.js";
 import { getAppSetting } from "../api/settings.js";
+import { calendarDayKey } from "../../utils/calendar-day.js";
 import { toDateKey } from "../../utils/format-date.js";
 import { isTauri } from "../../utils/tauri.js";
 import { AI_DATA_MUTATED_EVENT } from "../context/ai-events.js";
@@ -545,12 +546,18 @@ export function useAppState(routing: {
         return tasks.filter((t) => t.status === "pending" && !t.projectId);
       case "today": {
         const today = toDateKey(new Date());
-        return tasks.filter((t) => t.status === "pending" && t.dueDate?.startsWith(today));
+        return tasks.filter(
+          (t) => t.status === "pending" && t.dueDate && calendarDayKey(t.dueDate) === today,
+        );
       }
       case "upcoming":
         return tasks
           .filter((t) => t.status === "pending" && t.dueDate)
-          .sort((a, b) => (a.dueDate! > b.dueDate! ? 1 : -1));
+          .sort((a, b) =>
+            (calendarDayKey(a.dueDate!) ?? a.dueDate!).localeCompare(
+              calendarDayKey(b.dueDate!) ?? b.dueDate!,
+            ),
+          );
       case "project":
         return tasks.filter((t) => t.status === "pending" && t.projectId === selectedProjectId);
       default:
@@ -565,7 +572,9 @@ export function useAppState(routing: {
   );
   const todayTaskCount = useMemo(() => {
     const today = toDateKey(new Date());
-    return state.tasks.filter((t) => t.status === "pending" && t.dueDate?.startsWith(today)).length;
+    return state.tasks.filter(
+      (t) => t.status === "pending" && t.dueDate && calendarDayKey(t.dueDate) === today,
+    ).length;
   }, [state.tasks]);
   const projectTaskCounts = useMemo(() => {
     const counts = new Map<string, number>();

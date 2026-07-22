@@ -7,6 +7,7 @@ import {
 import { createTestServices } from "../integration/helpers.js";
 import type { ToolContext } from "../../src/ai/tools/types.js";
 import type { TaskService } from "../../src/core/tasks.js";
+import { currentCalendarDayKey, shiftCalendarDayKey } from "../../src/utils/calendar-day.js";
 
 function exec(
   registry: ToolRegistry,
@@ -18,19 +19,15 @@ function exec(
 }
 
 function todayISO(): string {
-  return new Date().toISOString().split("T")[0];
+  return currentCalendarDayKey();
 }
 
 function daysAgo(n: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() - n);
-  return d.toISOString().split("T")[0];
+  return shiftCalendarDayKey(todayISO(), -n);
 }
 
 function daysFromNow(n: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() + n);
-  return d.toISOString().split("T")[0];
+  return shiftCalendarDayKey(todayISO(), n);
 }
 
 // ── plan_my_day ─────────────────────────────────────────────────────────────
@@ -63,7 +60,7 @@ describe("plan_my_day", () => {
   });
 
   it("includes today's tasks sorted by priority", async () => {
-    const today = `${todayISO()}T12:00:00.000Z`;
+    const today = todayISO();
     await taskService.create({ title: "Low prio", tags: [], dueDate: today, priority: 4 });
     await taskService.create({ title: "High prio", tags: [], dueDate: today, priority: 1 });
     await taskService.create({ title: "Med prio", tags: [], dueDate: today, priority: 2 });
@@ -76,7 +73,7 @@ describe("plan_my_day", () => {
   });
 
   it("detects overdue tasks with daysOverdue", async () => {
-    const twoDaysAgo = `${daysAgo(2)}T12:00:00.000Z`;
+    const twoDaysAgo = daysAgo(2);
     await taskService.create({ title: "Late task", tags: [], dueDate: twoDaysAgo });
 
     const result = await exec(registry, "plan_my_day", {}, ctx);
@@ -97,7 +94,7 @@ describe("plan_my_day", () => {
   });
 
   it("assesses light workload (<=2 tasks)", async () => {
-    const today = `${todayISO()}T12:00:00.000Z`;
+    const today = todayISO();
     await taskService.create({ title: "One task", tags: [], dueDate: today, priority: 4 });
 
     const result = await exec(registry, "plan_my_day", {}, ctx);
@@ -106,7 +103,7 @@ describe("plan_my_day", () => {
   });
 
   it("assesses normal workload (3-5 tasks)", async () => {
-    const today = `${todayISO()}T12:00:00.000Z`;
+    const today = todayISO();
     for (let i = 0; i < 4; i++) {
       await taskService.create({ title: `Task ${i}`, tags: [], dueDate: today, priority: 4 });
     }
@@ -117,7 +114,7 @@ describe("plan_my_day", () => {
   });
 
   it("assesses heavy workload (>5 tasks)", async () => {
-    const today = `${todayISO()}T12:00:00.000Z`;
+    const today = todayISO();
     for (let i = 0; i < 6; i++) {
       await taskService.create({ title: `Task ${i}`, tags: [], dueDate: today, priority: 4 });
     }
@@ -128,7 +125,7 @@ describe("plan_my_day", () => {
   });
 
   it("assesses heavy workload by priority weight (>12)", async () => {
-    const today = `${todayISO()}T12:00:00.000Z`;
+    const today = todayISO();
     // 4 P1 tasks = 4*4 = 16 weight > 12
     for (let i = 0; i < 4; i++) {
       await taskService.create({ title: `P1 Task ${i}`, tags: [], dueDate: today, priority: 1 });
@@ -141,7 +138,7 @@ describe("plan_my_day", () => {
   });
 
   it("classifies focus blocks as quick_win vs deep_work", async () => {
-    const today = `${todayISO()}T12:00:00.000Z`;
+    const today = todayISO();
     // Quick win: short title, low priority, no description
     await taskService.create({ title: "Buy milk", tags: [], dueDate: today, priority: 4 });
     // Deep work: high priority
@@ -163,7 +160,7 @@ describe("plan_my_day", () => {
   });
 
   it("orders quick wins first for medium energy", async () => {
-    const today = `${todayISO()}T12:00:00.000Z`;
+    const today = todayISO();
     await taskService.create({ title: "Buy milk", tags: [], dueDate: today, priority: 4 });
     await taskService.create({ title: "Plan project", tags: [], dueDate: today, priority: 1 });
 
@@ -176,7 +173,7 @@ describe("plan_my_day", () => {
   });
 
   it("orders deep work first for high energy", async () => {
-    const today = `${todayISO()}T12:00:00.000Z`;
+    const today = todayISO();
     await taskService.create({ title: "Buy milk", tags: [], dueDate: today, priority: 4 });
     await taskService.create({ title: "Plan project", tags: [], dueDate: today, priority: 1 });
 
@@ -189,7 +186,7 @@ describe("plan_my_day", () => {
   });
 
   it("shows only quick wins for low energy", async () => {
-    const today = `${todayISO()}T12:00:00.000Z`;
+    const today = todayISO();
     await taskService.create({ title: "Buy milk", tags: [], dueDate: today, priority: 4 });
     await taskService.create({ title: "Plan project", tags: [], dueDate: today, priority: 1 });
 
@@ -200,7 +197,7 @@ describe("plan_my_day", () => {
   });
 
   it("includes reminders due today", async () => {
-    const today = `${todayISO()}T14:00:00.000Z`;
+    const today = new Date(`${todayISO()}T12:00:00`).toISOString();
     await taskService.create({
       title: "Reminder task",
       tags: [],
@@ -235,7 +232,7 @@ describe("plan_my_day", () => {
   });
 
   it("caps lists at 10 items", async () => {
-    const today = `${todayISO()}T12:00:00.000Z`;
+    const today = todayISO();
     for (let i = 0; i < 15; i++) {
       await taskService.create({ title: `Task ${i}`, tags: [], dueDate: today, priority: 4 });
     }
@@ -246,7 +243,7 @@ describe("plan_my_day", () => {
 
   it("truncates long titles", async () => {
     const longTitle = "A".repeat(80);
-    const today = `${todayISO()}T12:00:00.000Z`;
+    const today = todayISO();
     await taskService.create({ title: longTitle, tags: [], dueDate: today });
 
     const result = await exec(registry, "plan_my_day", {}, ctx);
@@ -255,7 +252,7 @@ describe("plan_my_day", () => {
   });
 
   it("includes overdue count in workload", async () => {
-    const yesterday = `${daysAgo(1)}T12:00:00.000Z`;
+    const yesterday = daysAgo(1);
     await taskService.create({ title: "Overdue 1", tags: [], dueDate: yesterday });
     await taskService.create({ title: "Overdue 2", tags: [], dueDate: yesterday });
 
@@ -305,7 +302,7 @@ describe("daily_review", () => {
   });
 
   it("identifies carried over tasks", async () => {
-    const today = `${todayISO()}T12:00:00.000Z`;
+    const today = todayISO();
     await taskService.create({ title: "Carried over", tags: [], dueDate: today });
 
     const result = await exec(registry, "daily_review", {}, ctx);
@@ -322,7 +319,7 @@ describe("daily_review", () => {
   });
 
   it("calculates completion rate", async () => {
-    const today = `${todayISO()}T12:00:00.000Z`;
+    const today = todayISO();
     // 2 tasks due today, complete 1
     const t1 = await taskService.create({ title: "Completed", tags: [], dueDate: today });
     await taskService.create({ title: "Not done", tags: [], dueDate: today });
@@ -367,7 +364,7 @@ describe("daily_review", () => {
   });
 
   it("previews tomorrow's tasks", async () => {
-    const tomorrow = `${daysFromNow(1)}T12:00:00.000Z`;
+    const tomorrow = daysFromNow(1);
     await taskService.create({ title: "Tomorrow task", tags: [], dueDate: tomorrow });
 
     const result = await exec(registry, "daily_review", {}, ctx);
@@ -376,7 +373,7 @@ describe("daily_review", () => {
   });
 
   it("assesses tomorrow's workload", async () => {
-    const tomorrow = `${daysFromNow(1)}T12:00:00.000Z`;
+    const tomorrow = daysFromNow(1);
     for (let i = 0; i < 6; i++) {
       await taskService.create({ title: `Task ${i}`, tags: [], dueDate: tomorrow });
     }
@@ -386,7 +383,7 @@ describe("daily_review", () => {
   });
 
   it("suggests action for carried over tasks", async () => {
-    const today = `${todayISO()}T12:00:00.000Z`;
+    const today = todayISO();
     await taskService.create({ title: "Leftover", tags: [], dueDate: today });
 
     const result = await exec(registry, "daily_review", {}, ctx);
@@ -395,7 +392,7 @@ describe("daily_review", () => {
   });
 
   it("suggests action for overdue tasks", async () => {
-    const twoDaysAgo = `${daysAgo(2)}T12:00:00.000Z`;
+    const twoDaysAgo = daysAgo(2);
     await taskService.create({ title: "Overdue", tags: [], dueDate: twoDaysAgo });
 
     const result = await exec(registry, "daily_review", {}, ctx);
@@ -410,7 +407,7 @@ describe("daily_review", () => {
   });
 
   it("suggests action for heavy tomorrow", async () => {
-    const tomorrow = `${daysFromNow(1)}T12:00:00.000Z`;
+    const tomorrow = daysFromNow(1);
     for (let i = 0; i < 7; i++) {
       await taskService.create({ title: `Heavy ${i}`, tags: [], dueDate: tomorrow });
     }

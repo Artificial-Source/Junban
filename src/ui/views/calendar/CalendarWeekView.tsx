@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { calendarDayKey } from "../../../utils/calendar-day.js";
 import { toDateKey } from "../../../utils/format-date.js";
 import { getWeekDays } from "./useCalendarNavigation.js";
 import { CalendarTaskCard } from "./CalendarTaskCard.js";
@@ -51,8 +52,8 @@ export function CalendarWeekView({
     }
     for (const task of tasks) {
       if (task.dueDate) {
-        const key = task.dueDate.split("T")[0];
-        if (map.has(key)) {
+        const key = calendarDayKey(task.dueDate);
+        if (key !== null && map.has(key)) {
           map.get(key)!.push(task);
         }
       }

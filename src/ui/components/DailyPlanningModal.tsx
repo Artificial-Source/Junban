@@ -1,6 +1,7 @@
 import { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, ListChecks, Clock, Rocket } from "lucide-react";
+import { calendarDayKey } from "../../utils/calendar-day.js";
 import { toDateKey } from "../../utils/format-date.js";
 import { useGeneralSettings } from "../context/SettingsContext.js";
 import { findTopmostFocusTrap } from "../context/RecoveryNoticeContext.js";
@@ -128,12 +129,18 @@ export function DailyPlanningModal({
 
   const overdueTasks = useMemo(
     () =>
-      tasks.filter((t) => t.status === "pending" && t.dueDate && t.dueDate.split("T")[0] < today),
+      tasks.filter((t) => {
+        const dueDay = t.dueDate ? calendarDayKey(t.dueDate) : null;
+        return t.status === "pending" && dueDay !== null && dueDay < today;
+      }),
     [tasks, today],
   );
 
   const todayTasks = useMemo(
-    () => tasks.filter((t) => t.status === "pending" && t.dueDate?.startsWith(today)),
+    () =>
+      tasks.filter(
+        (t) => t.status === "pending" && t.dueDate && calendarDayKey(t.dueDate) === today,
+      ),
     [tasks, today],
   );
 

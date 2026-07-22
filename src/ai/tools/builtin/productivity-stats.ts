@@ -4,6 +4,12 @@
  */
 
 import type { ToolRegistry } from "../registry.js";
+import {
+  calendarDayDifference,
+  calendarDayKey,
+  currentCalendarDayKey,
+  shiftCalendarDayKey,
+} from "../../../utils/calendar-day.js";
 
 export function registerProductivityStatsTool(registry: ToolRegistry): void {
   registry.register(
@@ -30,12 +36,12 @@ export function registerProductivityStatsTool(registry: ToolRegistry): void {
     },
     async (args, ctx) => {
       const now = new Date();
-      const todayISO = now.toISOString().split("T")[0];
+      const todayISO = currentCalendarDayKey(now);
 
       const endDate = (args.endDate as string) || todayISO;
       const defaultStart = new Date(now);
       defaultStart.setDate(defaultStart.getDate() - 30);
-      const startDate = (args.startDate as string) || defaultStart.toISOString().split("T")[0];
+      const startDate = (args.startDate as string) || currentCalendarDayKey(defaultStart);
 
       // Use StatsService if available for accurate persisted data
       if (ctx.statsService) {
@@ -85,28 +91,22 @@ export function registerProductivityStatsTool(registry: ToolRegistry): void {
       const completed = await ctx.taskService.list({ status: "completed" });
       const allTasks = await ctx.taskService.list({});
 
-      const completedInRange = completed.filter(
-        (t) =>
-          t.completedAt &&
-          t.completedAt.split("T")[0] >= startDate &&
-          t.completedAt.split("T")[0] <= endDate,
-      );
+      const completedInRange = completed.filter((t) => {
+        const completedDay = t.completedAt ? calendarDayKey(t.completedAt) : null;
+        return completedDay !== null && completedDay >= startDate && completedDay <= endDate;
+      });
 
-      const createdInRange = allTasks.filter(
-        (t) =>
-          t.createdAt &&
-          t.createdAt.split("T")[0] >= startDate &&
-          t.createdAt.split("T")[0] <= endDate,
-      );
+      const createdInRange = allTasks.filter((t) => {
+        const createdDay = calendarDayKey(t.createdAt);
+        return createdDay !== null && createdDay >= startDate && createdDay <= endDate;
+      });
 
       // Calculate streak from completed tasks
       let currentStreak = 0;
       for (let i = 0; i < 30; i++) {
-        const d = new Date(todayISO + "T00:00:00");
-        d.setDate(d.getDate() - i);
-        const dISO = d.toISOString().split("T")[0];
+        const dISO = shiftCalendarDayKey(todayISO, -i);
         const hasCompletion = completed.some(
-          (t) => t.completedAt && t.completedAt.split("T")[0] === dISO,
+          (t) => t.completedAt && calendarDayKey(t.completedAt) === dISO,
         );
         if (hasCompletion) {
           currentStreak++;
@@ -122,17 +122,13 @@ export function registerProductivityStatsTool(registry: ToolRegistry): void {
       // Count days with completions
       const completionDates = new Set<string>();
       for (const t of completedInRange) {
-        if (t.completedAt) completionDates.add(t.completedAt.split("T")[0]);
+        if (t.completedAt) {
+          const completedDay = calendarDayKey(t.completedAt);
+          if (completedDay !== null) completionDates.add(completedDay);
+        }
       }
 
-      const daysInRange = Math.max(
-        1,
-        Math.ceil(
-          (new Date(endDate + "T00:00:00").getTime() -
-            new Date(startDate + "T00:00:00").getTime()) /
-            86400000,
-        ) + 1,
-      );
+      const daysInRange = Math.max(1, calendarDayDifference(endDate, startDate) + 1);
 
       return JSON.stringify({
         range: { startDate, endDate },
@@ -140,10 +136,9 @@ export function registerProductivityStatsTool(registry: ToolRegistry): void {
         bestStreak: null,
         today: {
           completed: completed.filter(
-            (t) => t.completedAt && t.completedAt.split("T")[0] === todayISO,
+            (t) => t.completedAt && calendarDayKey(t.completedAt) === todayISO,
           ).length,
-          created: allTasks.filter((t) => t.createdAt && t.createdAt.split("T")[0] === todayISO)
-            .length,
+          created: allTasks.filter((t) => calendarDayKey(t.createdAt) === todayISO).length,
           minutesTracked: null,
         },
         summary: {

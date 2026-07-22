@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 
 vi.mock("lucide-react", () => ({
@@ -10,7 +10,8 @@ vi.mock("../../../src/parser/task-parser.js", () => ({
 }));
 
 vi.mock("../../../src/utils/format-date.js", () => ({
-  toDateKey: (d: Date) => d.toISOString().split("T")[0],
+  toDateKey: (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`,
 }));
 
 vi.mock("../../../src/ui/components/TaskInput.js", () => ({
@@ -81,7 +82,15 @@ function pastDate(days: number): string {
   return d.toISOString();
 }
 
+const originalTimeZone = process.env.TZ;
+
 describe("Upcoming", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    if (originalTimeZone === undefined) delete process.env.TZ;
+    else process.env.TZ = originalTimeZone;
+  });
+
   const defaultProps = {
     tasks: [] as Task[],
     projects: [],
@@ -101,6 +110,27 @@ describe("Upcoming", () => {
     render(<Upcoming {...defaultProps} />);
     expect(screen.getByTestId("empty-state")).toBeTruthy();
     expect(screen.getByText("No upcoming tasks")).toBeTruthy();
+  });
+
+  it("does not put the retained Los Angeles Today boundary in Upcoming", () => {
+    process.env.TZ = "America/Los_Angeles";
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2025-06-18T17:00:00Z"));
+
+    render(
+      <Upcoming
+        {...defaultProps}
+        tasks={[
+          makeTask({
+            id: "boundary",
+            title: "Los Angeles boundary",
+            dueDate: "2025-06-19T00:00:00Z",
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.queryByText("Los Angeles boundary")).toBeNull();
   });
 
   it("shows future tasks grouped by date", () => {

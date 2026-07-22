@@ -1,6 +1,7 @@
 import { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { Trophy, ArrowRight, CalendarCheck, PartyPopper } from "lucide-react";
+import { calendarDayKey } from "../../utils/calendar-day.js";
 import { toDateKey } from "../../utils/format-date.js";
 import { findTopmostFocusTrap } from "../context/RecoveryNoticeContext.js";
 import { useBeforeUnloadGuard } from "../hooks/useBeforeUnloadGuard.js";
@@ -132,18 +133,24 @@ export function DailyReviewModal({
         (t) =>
           t.status === "completed" &&
           t.completedAt != null &&
-          toDateKey(new Date(t.completedAt)) === today,
+          calendarDayKey(t.completedAt) === today,
       ),
     [tasks, today],
   );
 
   const pendingToday = useMemo(
-    () => tasks.filter((t) => t.status === "pending" && t.dueDate?.startsWith(today)),
+    () =>
+      tasks.filter(
+        (t) => t.status === "pending" && t.dueDate && calendarDayKey(t.dueDate) === today,
+      ),
     [tasks, today],
   );
 
   const tomorrowTasks = useMemo(
-    () => tasks.filter((t) => t.status === "pending" && t.dueDate?.startsWith(tomorrow)),
+    () =>
+      tasks.filter(
+        (t) => t.status === "pending" && t.dueDate && calendarDayKey(t.dueDate) === tomorrow,
+      ),
     [tasks, tomorrow],
   );
 

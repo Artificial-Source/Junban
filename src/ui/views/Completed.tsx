@@ -3,6 +3,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { CheckCircle2 } from "lucide-react";
 import type { Task, Project } from "../../core/types.js";
 import { EmptyState } from "../components/EmptyState.js";
+import { calendarDayKey } from "../../utils/calendar-day.js";
 
 /** Virtualize only when the total item count exceeds this threshold. */
 const VIRTUALIZE_THRESHOLD = 50;
@@ -66,7 +67,7 @@ export function Completed({ tasks, projects, onSelectTask }: CompletedProps) {
     let currentGroup: Task[] = [];
 
     for (const task of completedTasks) {
-      const day = task.completedAt?.split("T")[0] ?? "unknown";
+      const day = task.completedAt ? (calendarDayKey(task.completedAt) ?? "unknown") : "unknown";
       if (day !== currentDate) {
         if (currentGroup.length > 0) {
           groups.push({ date: currentDate, tasks: currentGroup });

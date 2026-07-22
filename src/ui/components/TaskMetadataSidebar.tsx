@@ -9,6 +9,7 @@ import { ReminderRecurrenceSection } from "./task-metadata/ReminderRecurrenceSec
 import { DurationSection } from "./task-metadata/DurationSection.js";
 import { DeleteAction } from "./task-metadata/DeleteAction.js";
 import type { TaskMutationOutcome } from "../task-mutations.js";
+import { calendarDayKey } from "../../utils/calendar-day.js";
 
 const PRIORITY_LABELS: Record<number, string> = {
   1: "P1",
@@ -36,12 +37,13 @@ export function TaskMetadataSidebar({
 }: TaskMetadataSidebarProps) {
   const { settings } = useGeneralSettings();
 
-  const dueLabel = task.dueDate
-    ? new Date(task.dueDate).toLocaleDateString(undefined, {
+  const dueDay = task.dueDate ? calendarDayKey(task.dueDate) : null;
+  const dueLabel = dueDay
+    ? new Date(`${dueDay}T00:00:00`).toLocaleDateString(undefined, {
         month: "short",
         day: "numeric",
       })
-    : "No date";
+    : (task.dueDate ?? "No date");
 
   return (
     <aside className="scrollbar-panel w-full flex-shrink-0 overflow-visible border-t border-border bg-surface-secondary/35 p-3 min-[240px]:p-4 md:w-80 md:overflow-auto md:border-t-0 md:border-l md:bg-[linear-gradient(180deg,color-mix(in_oklab,var(--color-surface-secondary)_84%,transparent),transparent_22%)] md:p-5">

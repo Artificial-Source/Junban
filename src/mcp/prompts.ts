@@ -6,13 +6,14 @@
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { currentCalendarDayKey } from "../utils/calendar-day.js";
 
 export function registerMcpPrompts(server: McpServer): void {
   server.registerPrompt(
     "plan-my-day",
     {
       description:
-        "Morning planning prompt — reviews today's tasks, overdue items, and helps prioritize the day.",
+        "Morning planning prompt — reviews tasks for the current UTC calendar day and overdue items; MCP cannot infer a remote browser timezone.",
       argsSchema: {
         energy_level: z
           .enum(["low", "medium", "high"])
@@ -46,13 +47,17 @@ export function registerMcpPrompts(server: McpServer): void {
   server.registerPrompt(
     "daily-review",
     {
-      description: "End-of-day review prompt — summarizes what was accomplished and what's left.",
+      description:
+        "End-of-day review prompt — summarizes a requested day; its default is the current UTC calendar day because MCP cannot infer a remote browser timezone.",
       argsSchema: {
-        date: z.string().optional().describe("Date to review (YYYY-MM-DD). Defaults to today."),
+        date: z
+          .string()
+          .optional()
+          .describe("Date to review (YYYY-MM-DD). Defaults to the current UTC calendar day."),
       },
     },
     (args) => {
-      const date = args.date ?? new Date().toISOString().split("T")[0];
+      const date = args.date ?? currentCalendarDayKey(new Date(), "utc");
       return {
         messages: [
           {

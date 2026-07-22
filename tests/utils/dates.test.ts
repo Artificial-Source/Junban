@@ -21,7 +21,7 @@ describe("isToday", () => {
   });
 
   it("returns false for tomorrow", () => {
-    expect(isToday("2025-01-16T00:00:00Z")).toBe(false);
+    expect(isToday("2025-01-16T12:00:00Z")).toBe(false);
   });
 });
 
@@ -35,14 +35,17 @@ describe("isOverdue", () => {
     vi.useRealTimers();
   });
 
-  it("returns true for past dates", () => {
+  it("returns true for prior calendar days", () => {
     expect(isOverdue("2025-01-14T00:00:00Z")).toBe(true);
-    expect(isOverdue("2025-01-15T11:00:00Z")).toBe(true);
   });
 
-  it("returns false for future dates", () => {
-    expect(isOverdue("2025-01-16T00:00:00Z")).toBe(false);
+  it("does not mark an earlier instant on the current calendar day overdue", () => {
+    expect(isOverdue("2025-01-15T11:00:00Z")).toBe(false);
     expect(isOverdue("2025-01-15T13:00:00Z")).toBe(false);
+  });
+
+  it("keeps a floating current date out of overdue", () => {
+    expect(isOverdue("2025-01-15")).toBe(false);
   });
 });
 

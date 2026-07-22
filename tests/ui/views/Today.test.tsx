@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { afterEach, describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 
 // Mock lucide-react
@@ -61,14 +61,22 @@ vi.mock("../../../src/ui/components/DailyReviewModal.js", () => ({
 }));
 
 vi.mock("../../../src/utils/format-date.js", () => ({
-  toDateKey: (d: Date) => d.toISOString().split("T")[0],
+  toDateKey: (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`,
 }));
 
 import { Today } from "../../../src/ui/views/Today.js";
 import type { Task } from "../../../src/core/types.js";
 
-const today = new Date().toISOString().split("T")[0];
-const yesterday = new Date(Date.now() - 86400000).toISOString().split("T")[0];
+function dateKey(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+const today = dateKey(new Date());
+const yesterdayDate = new Date();
+yesterdayDate.setDate(yesterdayDate.getDate() - 1);
+const yesterday = dateKey(yesterdayDate);
+const originalTimeZone = process.env.TZ;
 
 function makeTask(overrides: Partial<Task> = {}): Task {
   return {
@@ -106,6 +114,12 @@ describe("Today", () => {
     vi.clearAllMocks();
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+    if (originalTimeZone === undefined) delete process.env.TZ;
+    else process.env.TZ = originalTimeZone;
+  });
+
   it("renders 'Today' heading", () => {
     render(<Today {...defaultProps} />);
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Today");
@@ -124,6 +138,28 @@ describe("Today", () => {
     const tasks = [makeTask({ id: "t1", title: "Task 1" })];
     render(<Today {...defaultProps} tasks={tasks} />);
     expect(screen.getByText("1 task")).toBeTruthy();
+  });
+
+  it("includes the retained UTC-boundary instant in Los Angeles Today", () => {
+    process.env.TZ = "America/Los_Angeles";
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2025-06-18T17:00:00Z"));
+
+    render(
+      <Today
+        {...defaultProps}
+        tasks={[
+          makeTask({
+            id: "boundary",
+            title: "Los Angeles boundary",
+            dueDate: "2025-06-19T00:00:00Z",
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("Los Angeles boundary")).toBeTruthy();
+    expect(screen.queryByText("Overdue")).toBeNull();
   });
 
   it("shows overdue section when overdue tasks exist", () => {

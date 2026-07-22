@@ -78,3 +78,25 @@ test.describe("Today view", () => {
     await expect(page.getByText("Quick errand soon")).toBeVisible({ timeout: 5000 });
   });
 });
+
+test.describe("Today browser-local timezone boundary", () => {
+  test.use({ timezoneId: "America/Los_Angeles" });
+
+  test.beforeEach(async ({ page }) => {
+    await setupPage(page);
+  });
+
+  test("classifies a UTC-midnight instant as Los Angeles Today, not Upcoming", async ({ page }) => {
+    await createTaskViaApi(page, "Los Angeles boundary task", {
+      dueDate: "2025-06-19T00:00:00Z",
+    });
+
+    await page.reload();
+    await expect(page.getByText("Inbox").first()).toBeVisible({ timeout: 10000 });
+    await navigateTo(page, "Today");
+    await expect(page.getByText("Los Angeles boundary task", { exact: true })).toBeVisible();
+
+    await navigateTo(page, "Upcoming");
+    await expect(page.getByText("Los Angeles boundary task", { exact: true })).toHaveCount(0);
+  });
+});

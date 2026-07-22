@@ -5,6 +5,7 @@
  */
 
 import type { ToolRegistry } from "../registry.js";
+import { calendarDayKey } from "../../../utils/calendar-day.js";
 import type { Task } from "../../../core/types.js";
 
 type EnergyLevel = "low" | "medium" | "high";
@@ -87,8 +88,9 @@ export function registerEnergyRecommendationsTool(registry: ToolRegistry): void 
           if (a.dueDate && !b.dueDate) return -1;
           if (!a.dueDate && b.dueDate) return 1;
           if (a.dueDate && b.dueDate) {
-            if (a.dueDate < b.dueDate) return -1;
-            if (a.dueDate > b.dueDate) return 1;
+            const aDay = calendarDayKey(a.dueDate);
+            const bDay = calendarDayKey(b.dueDate);
+            if (aDay !== bDay) return (aDay ?? a.dueDate).localeCompare(bDay ?? b.dueDate);
           }
           // Then by priority (lower number = higher priority)
           const pa = a.priority ?? 5;

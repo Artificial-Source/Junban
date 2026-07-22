@@ -1,5 +1,6 @@
 import type { ChatMessage } from "./types.js";
 import type { ToolContext } from "./tools/types.js";
+import { currentCalendarDayKey } from "../utils/calendar-day.js";
 
 /** Essential tools for local models with small context windows. */
 export const LOCAL_PROVIDER_TOOLS = new Set([
@@ -24,7 +25,7 @@ export function buildSystemMessage(
     day: "numeric",
   });
   const timeStr = now.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
-  const isoDate = now.toISOString().split("T")[0];
+  const isoDate = currentCalendarDayKey(now);
 
   const isLocalProvider = providerName === "ollama" || providerName === "lmstudio";
   const content = isLocalProvider

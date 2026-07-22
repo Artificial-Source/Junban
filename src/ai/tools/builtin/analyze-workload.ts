@@ -5,6 +5,7 @@
  */
 
 import type { ToolRegistry } from "../registry.js";
+import { calendarDayKey, currentCalendarDayKey } from "../../../utils/calendar-day.js";
 
 const PRIORITY_WEIGHT: Record<number, number> = { 1: 4, 2: 3, 3: 2, 4: 1 };
 const OVERLOADED_TASK_THRESHOLD = 5;
@@ -30,18 +31,21 @@ export function registerCheckOvercommitmentTool(registry: ToolRegistry): void {
     },
     async (args, ctx) => {
       const now = new Date();
-      const todayISO = now.toISOString().split("T")[0];
+      const todayISO = currentCalendarDayKey(now);
       const targetDate = (args.date as string) || todayISO;
 
       const pending = await ctx.taskService.list({ status: "pending" });
 
       // Count tasks due on the target date
       const tasksOnDate = pending.filter(
-        (t) => t.dueDate && t.dueDate.split("T")[0] === targetDate,
+        (t) => t.dueDate && calendarDayKey(t.dueDate) === targetDate,
       );
 
       // Count overdue tasks
-      const overdue = pending.filter((t) => t.dueDate && t.dueDate.split("T")[0] < todayISO);
+      const overdue = pending.filter((t) => {
+        const dueDay = t.dueDate ? calendarDayKey(t.dueDate) : null;
+        return dueDay !== null && dueDay < todayISO;
+      });
 
       // Calculate priority weight for the target date
       let priorityWeight = 0;
@@ -63,9 +67,9 @@ export function registerCheckOvercommitmentTool(registry: ToolRegistry): void {
         for (let i = 1; i <= 7; i++) {
           const d = new Date(targetD);
           d.setDate(d.getDate() + i);
-          const dateStr = d.toISOString().split("T")[0];
+          const dateStr = currentCalendarDayKey(d);
           const count = pending.filter(
-            (t) => t.dueDate && t.dueDate.split("T")[0] === dateStr,
+            (t) => t.dueDate && calendarDayKey(t.dueDate) === dateStr,
           ).length;
           if (!lightest || count < lightest.count) {
             lightest = { date: dateStr, count };
@@ -127,7 +131,7 @@ export function registerAnalyzeWorkloadTool(registry: ToolRegistry): void {
     async (args, ctx) => {
       const days = Math.max(1, (args.days as number) || 14);
       const now = new Date();
-      const todayISO = now.toISOString().split("T")[0];
+      const todayISO = currentCalendarDayKey(now);
       const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
       const pending = await ctx.taskService.list({ status: "pending" });
@@ -143,7 +147,7 @@ export function registerAnalyzeWorkloadTool(registry: ToolRegistry): void {
       for (let i = 0; i < days; i++) {
         const d = new Date(now);
         d.setDate(d.getDate() + i);
-        const dateStr = d.toISOString().split("T")[0];
+        const dateStr = currentCalendarDayKey(d);
         dayBuckets.push({
           date: dateStr,
           dayOfWeek: dayNames[d.getDay()],
@@ -165,7 +169,8 @@ export function registerAnalyzeWorkloadTool(registry: ToolRegistry): void {
           continue;
         }
 
-        const taskDate = task.dueDate.split("T")[0];
+        const taskDate = calendarDayKey(task.dueDate);
+        if (taskDate === null) continue;
 
         if (taskDate < todayISO) {
           overdue.push({

@@ -12,6 +12,7 @@ import {
   type DragStartEvent,
 } from "@dnd-kit/core";
 import { GripVertical } from "lucide-react";
+import { calendarDayKey } from "../../utils/calendar-day.js";
 import { toDateKey } from "../../utils/format-date.js";
 import type { Task, UpdateTaskInput } from "../../core/types.js";
 import { isTaskMutationApplied, type TaskMutationOutcome } from "../task-mutations.js";
@@ -74,8 +75,8 @@ const QUADRANTS: QuadrantConfig[] = [
 function classifyTask(task: Task, today: string): Quadrant {
   const isHighPriority =
     task.priority !== null && task.priority !== undefined && task.priority <= 2;
-  const isUrgent =
-    task.dueDate !== null && task.dueDate !== undefined && task.dueDate.split("T")[0] <= today;
+  const dueDay = task.dueDate ? calendarDayKey(task.dueDate) : null;
+  const isUrgent = dueDay !== null && dueDay <= today;
 
   if (isHighPriority && isUrgent) return "q1";
   if (isHighPriority) return "q2";

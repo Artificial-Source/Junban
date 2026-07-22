@@ -9,6 +9,7 @@ import {
   type TaskMutationOutcome,
 } from "../task-mutations.js";
 import { TaskMutationFeedback, taskMutationThrownMessage } from "./TaskMutationFeedback.js";
+import { calendarDayKey } from "../../utils/calendar-day.js";
 import {
   defaultReminderIso,
   formatUtcOffset,
@@ -107,6 +108,16 @@ function accessibleDayLabel(year: number, month: number, day: number): string {
   });
 }
 
+function datePickerDayKey(value: string): string | null {
+  const classified = calendarDayKey(value);
+  if (classified !== null) return classified;
+
+  // DatePicker change values are local wall times until their caller resolves
+  // them to an instant; they are not task due-date timestamps yet.
+  const localWall = /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.exec(value);
+  return localWall ? calendarDayKey(localWall[1]) : null;
+}
+
 function hostTimezoneLabel(): string {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || "Local time";
@@ -203,7 +214,7 @@ export function DatePicker({
   const mutationErrorId = useId();
   const dismissFeedbackId = useId();
 
-  const selectedDateStr = showTime ? draftDate : value ? value.split("T")[0] : null;
+  const selectedDateStr = showTime ? draftDate : value ? datePickerDayKey(value) : null;
 
   const updatePosition = useCallback(() => {
     if (fixedPosition == null && !triggerRef?.current) return;

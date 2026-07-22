@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { BarChart3, Flame, Calendar, Clock, Target } from "lucide-react";
+import { calendarDayKey } from "../../utils/calendar-day.js";
 import { toDateKey } from "../../utils/format-date.js";
 import type { Task } from "../../core/types.js";
 
@@ -63,14 +64,17 @@ export function Stats({ tasks }: StatsProps) {
   const totalCompleted = completedTasks.length;
 
   const completedToday = useMemo(
-    () => completedTasks.filter((t) => t.completedAt?.startsWith(today)).length,
+    () =>
+      completedTasks.filter(
+        (t) => t.completedAt !== null && calendarDayKey(t.completedAt) === today,
+      ).length,
     [completedTasks, today],
   );
 
   const completedThisWeek = useMemo(
     () =>
       completedTasks.filter((t) => {
-        const day = t.completedAt?.split("T")[0];
+        const day = t.completedAt ? calendarDayKey(t.completedAt) : null;
         return day && day >= weekStart;
       }).length,
     [completedTasks, weekStart],
@@ -79,7 +83,10 @@ export function Stats({ tasks }: StatsProps) {
   const streak = useMemo(() => {
     const dates = new Set<string>();
     for (const t of completedTasks) {
-      if (t.completedAt) dates.add(t.completedAt.split("T")[0]);
+      if (t.completedAt) {
+        const day = calendarDayKey(t.completedAt);
+        if (day !== null) dates.add(day);
+      }
     }
     return computeStreak(dates);
   }, [completedTasks]);
@@ -94,8 +101,8 @@ export function Stats({ tasks }: StatsProps) {
     const countMap = new Map<string, number>();
     for (const t of completedTasks) {
       if (t.completedAt) {
-        const day = t.completedAt.split("T")[0];
-        countMap.set(day, (countMap.get(day) ?? 0) + 1);
+        const day = calendarDayKey(t.completedAt);
+        if (day !== null) countMap.set(day, (countMap.get(day) ?? 0) + 1);
       }
     }
     return last7Days.map((d) => ({

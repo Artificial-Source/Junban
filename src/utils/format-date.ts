@@ -1,10 +1,13 @@
+import { calendarDayKey, currentCalendarDayKey } from "./calendar-day.js";
+
 /** Format a date string according to user preferences. */
 export function formatTaskDate(
   isoDate: string,
   format: "relative" | "short" | "long" | "iso",
 ): string {
-  const date = new Date(isoDate);
-  if (isNaN(date.getTime())) return isoDate;
+  const dayKey = calendarDayKey(isoDate);
+  if (dayKey === null) return isoDate;
+  const date = new Date(/^\d{4}-\d{2}-\d{2}$/.test(isoDate) ? `${isoDate}T00:00:00` : isoDate);
 
   switch (format) {
     case "relative":
@@ -14,7 +17,7 @@ export function formatTaskDate(
     case "long":
       return date.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
     case "iso":
-      return isoDate.slice(0, 10);
+      return dayKey;
     default:
       return isoDate;
   }
@@ -61,5 +64,5 @@ function formatRelative(date: Date): string {
 }
 
 export function toDateKey(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return currentCalendarDayKey(d);
 }

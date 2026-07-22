@@ -4,6 +4,8 @@ import type { Task, UpdateTaskInput } from "../../../core/types.js";
 import { DatePicker } from "../DatePicker.js";
 import { TaskMutationFeedback, taskMutationThrownMessage } from "../TaskMutationFeedback.js";
 import { isTaskMutationApplied, type TaskMutationOutcome } from "../../task-mutations.js";
+import { calendarDayKey, currentCalendarDayKey } from "../../../utils/calendar-day.js";
+import { formatDate } from "../../../utils/dates.js";
 
 interface DateFieldsProps {
   task: Task;
@@ -20,6 +22,7 @@ export function DateFields({ task, onUpdate, showDeadline }: DateFieldsProps) {
   const pendingRef = useRef(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const deadlineDay = task.deadline ? calendarDayKey(task.deadline) : null;
 
   const handleDueDateChange = useCallback(
     async (date: string | null) => {
@@ -76,10 +79,7 @@ export function DateFields({ task, onUpdate, showDeadline }: DateFieldsProps) {
           className="w-full rounded-xl px-2 py-2 text-left text-sm text-on-surface transition-colors hover:bg-surface-tertiary"
         >
           {task.dueDate ? (
-            new Date(task.dueDate).toLocaleDateString(undefined, {
-              month: "short",
-              day: "numeric",
-            })
+            formatDate(task.dueDate)
           ) : (
             <span className="text-on-surface-muted">No date</span>
           )}
@@ -124,11 +124,12 @@ export function DateFields({ task, onUpdate, showDeadline }: DateFieldsProps) {
             className="w-full rounded-xl px-2 py-2 text-left text-sm text-on-surface transition-colors hover:bg-surface-tertiary"
           >
             {task.deadline ? (
-              <span className={new Date(task.deadline) < new Date() ? "text-error" : ""}>
-                {new Date(task.deadline).toLocaleDateString(undefined, {
-                  month: "short",
-                  day: "numeric",
-                })}
+              <span
+                className={
+                  deadlineDay !== null && deadlineDay < currentCalendarDayKey() ? "text-error" : ""
+                }
+              >
+                {formatDate(task.deadline)}
               </span>
             ) : (
               <span className="text-on-surface-muted">No deadline</span>

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { Dices, X } from "lucide-react";
 import type { Task } from "../../core/types.js";
+import { calendarDayKey } from "../../utils/calendar-day.js";
 import { toDateKey } from "../../utils/format-date.js";
 import { useFocusTrap } from "../hooks/useFocusTrap.js";
 import { useReducedMotion } from "./useReducedMotion.js";
@@ -8,9 +9,10 @@ import { useReducedMotion } from "./useReducedMotion.js";
 /** Build the pool of tasks eligible for the jar: pending + due today or overdue. */
 export function buildJarPool(tasks: Task[]): Task[] {
   const today = toDateKey(new Date());
-  return tasks.filter(
-    (t) => t.status === "pending" && t.dueDate !== null && t.dueDate.split("T")[0] <= today,
-  );
+  return tasks.filter((t) => {
+    const dueDay = t.dueDate ? calendarDayKey(t.dueDate) : null;
+    return t.status === "pending" && dueDay !== null && dueDay <= today;
+  });
 }
 
 /** Pick a random task from a pool, optionally excluding the current one. */

@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { calendarDayKey } from "../../../utils/calendar-day.js";
 import { toDateKey } from "../../../utils/format-date.js";
 import type { Task, Project } from "../../../core/types.js";
 
@@ -60,7 +61,8 @@ export function CalendarMonthView({
     const map = new Map<string, Task[]>();
     for (const task of tasks) {
       if (task.dueDate) {
-        const key = task.dueDate.split("T")[0];
+        const key = calendarDayKey(task.dueDate);
+        if (key === null) continue;
         const existing = map.get(key);
         if (existing) {
           existing.push(task);

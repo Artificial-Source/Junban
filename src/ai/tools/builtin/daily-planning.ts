@@ -5,6 +5,12 @@
 
 import type { ToolRegistry } from "../registry.js";
 import type { Task } from "../../../core/types.js";
+import {
+  calendarDayDifference,
+  calendarDayKey,
+  currentCalendarDayKey,
+  shiftCalendarDayKey,
+} from "../../../utils/calendar-day.js";
 
 const PRIORITY_WEIGHT: Record<number, number> = { 1: 4, 2: 3, 3: 2, 4: 1 };
 const OVERLOADED_TASK_THRESHOLD = 5;
@@ -21,11 +27,11 @@ function truncTitle(title: string): string {
 }
 
 function isoDate(date: Date): string {
-  return date.toISOString().split("T")[0];
+  return currentCalendarDayKey(date);
 }
 
 function isSameDay(dateStr: string, targetISO: string): boolean {
-  return dateStr.split("T")[0] === targetISO;
+  return calendarDayKey(dateStr) === targetISO;
 }
 
 function classifyTask(task: Task): "quick_win" | "deep_work" {
@@ -93,9 +99,10 @@ export function registerPlanMyDayTool(registry: ToolRegistry): void {
       const thirtyDaysAgo = new Date(now);
       thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
       const thirtyDaysAgoISO = isoDate(thirtyDaysAgo);
-      const recentCompleted = completed.filter(
-        (t) => t.completedAt && t.completedAt.split("T")[0] >= thirtyDaysAgoISO,
-      );
+      const recentCompleted = completed.filter((t) => {
+        const completedDay = t.completedAt ? calendarDayKey(t.completedAt) : null;
+        return completedDay !== null && completedDay >= thirtyDaysAgoISO;
+      });
 
       // Categorize pending tasks
       const todaysTasks = pending
@@ -103,7 +110,10 @@ export function registerPlanMyDayTool(registry: ToolRegistry): void {
         .sort((a, b) => (a.priority ?? 5) - (b.priority ?? 5));
 
       const overdueTasks = pending
-        .filter((t) => t.dueDate && t.dueDate.split("T")[0] < todayISO)
+        .filter((t) => {
+          const dueDay = t.dueDate ? calendarDayKey(t.dueDate) : null;
+          return dueDay !== null && dueDay < todayISO;
+        })
         .sort((a, b) => (a.priority ?? 5) - (b.priority ?? 5));
 
       const unscheduledHighPriority = pending
@@ -245,12 +255,7 @@ export function registerPlanMyDayTool(registry: ToolRegistry): void {
         })),
         overdueTasks: overdueTasks.slice(0, MAX_LIST_SIZE).map((t) => ({
           ...taskSummary(t),
-          daysOverdue: (() => {
-            const dueDateStr = t.dueDate!.split("T")[0];
-            const [dy, dm, dd] = dueDateStr.split("-").map(Number);
-            const [ty, tm, td] = todayISO.split("-").map(Number);
-            return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(dy, dm - 1, dd)) / 86400000);
-          })(),
+          daysOverdue: calendarDayDifference(todayISO, calendarDayKey(t.dueDate!)!),
         })),
         unscheduledHighPriority: unscheduledHighPriority.slice(0, MAX_LIST_SIZE).map(taskSummary),
         workload: {
@@ -321,9 +326,7 @@ export function registerDailyReviewTool(registry: ToolRegistry): void {
       // Streak: walk backwards up to 30 days
       let streakDays = 0;
       for (let i = 0; i < STREAK_MAX_DAYS; i++) {
-        const d = new Date(targetDate + "T00:00:00");
-        d.setDate(d.getDate() - i);
-        const dISO = isoDate(d);
+        const dISO = shiftCalendarDayKey(targetDate, -i);
         const hasCompletion = completed.some(
           (t) => t.completedAt && isSameDay(t.completedAt, dISO),
         );
@@ -337,16 +340,17 @@ export function registerDailyReviewTool(registry: ToolRegistry): void {
       }
 
       // Tomorrow preview
-      const tomorrowD = new Date(targetDate + "T00:00:00");
-      tomorrowD.setDate(tomorrowD.getDate() + 1);
-      const tomorrowISO = isoDate(tomorrowD);
+      const tomorrowISO = shiftCalendarDayKey(targetDate, 1);
       const tomorrowTasks = pending
         .filter((t) => t.dueDate && isSameDay(t.dueDate, tomorrowISO))
         .sort((a, b) => (a.priority ?? 5) - (b.priority ?? 5));
       const tomorrowWeight = computePriorityWeight(tomorrowTasks);
 
       // Overdue (as of target date)
-      const overdueTasks = pending.filter((t) => t.dueDate && t.dueDate.split("T")[0] < targetDate);
+      const overdueTasks = pending.filter((t) => {
+        const dueDay = t.dueDate ? calendarDayKey(t.dueDate) : null;
+        return dueDay !== null && dueDay < targetDate;
+      });
 
       // Suggestions
       const suggestions: string[] = [];

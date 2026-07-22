@@ -1,19 +1,21 @@
-import { toDateKey } from "./format-date.js";
+import { calendarDayKey, currentCalendarDayKey } from "./calendar-day.js";
 
 /** Check if a date string represents today. */
 export function isToday(dateStr: string): boolean {
-  const today = toDateKey(new Date());
-  return dateStr.startsWith(today);
+  return calendarDayKey(dateStr) === currentCalendarDayKey();
 }
 
-/** Check if a date string is in the past. */
+/** Check if a date string is on a calendar day before today. */
 export function isOverdue(dateStr: string): boolean {
-  return new Date(dateStr) < new Date();
+  const day = calendarDayKey(dateStr);
+  return day !== null && day < currentCalendarDayKey();
 }
 
 /** Format a date for display. */
 export function formatDate(dateStr: string, includeTime: boolean = false): string {
-  const date = new Date(dateStr);
+  const day = calendarDayKey(dateStr);
+  if (day === null) return dateStr;
+  const date = new Date(/^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? `${day}T00:00:00` : dateStr);
   if (includeTime) {
     return date.toLocaleString();
   }

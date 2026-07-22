@@ -52,9 +52,15 @@ describe("MCP Resources", () => {
     expect(data[0].status).toBe("pending");
   });
 
-  it("reads today tasks (includes overdue)", async () => {
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
+  it("reads the current UTC day and preserves its documented overdue inclusion", async () => {
+    const today = new Date().toISOString().slice(0, 10);
+    const yesterday = new Date(`${today}T00:00:00Z`);
+    yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+    await env.services.taskService.create({
+      title: "Today task",
+      dueDate: today,
+      dueTime: false,
+    });
     await env.services.taskService.create({
       title: "Overdue task",
       dueDate: yesterday.toISOString(),
@@ -63,8 +69,20 @@ describe("MCP Resources", () => {
 
     const result = await env.client.readResource({ uri: "junban://tasks/today" });
     const data = JSON.parse(result.contents[0].text!);
-    expect(data).toHaveLength(1);
-    expect(data[0].title).toBe("Overdue task");
+    expect(data.map((task: { title: string }) => task.title).sort()).toEqual([
+      "Overdue task",
+      "Today task",
+    ]);
+  });
+
+  it("documents that MCP calendar resources classify timestamps in UTC", async () => {
+    const result = await env.client.listResources();
+    const today = result.resources.find((resource) => resource.uri === "junban://tasks/today");
+    const overdue = result.resources.find((resource) => resource.uri === "junban://tasks/overdue");
+
+    expect(today?.description).toContain("UTC");
+    expect(today?.description).toContain("includes overdue");
+    expect(overdue?.description).toContain("UTC");
   });
 
   it("reads overdue tasks", async () => {

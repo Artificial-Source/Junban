@@ -21,6 +21,8 @@ import {
 } from "../components/TaskMutationFeedback.js";
 import { useTaskCompletion } from "../hooks/useTaskCompletion.js";
 import { columnKeyboardCoordinates } from "../dnd/columnKeyboardCoordinates.js";
+import { calendarDayKey, currentCalendarDayKey } from "../../utils/calendar-day.js";
+import { formatDate } from "../../utils/dates.js";
 
 interface BoardProps {
   project: Project;
@@ -67,8 +69,9 @@ function DraggableCard({
 
   const priority = task.priority ? getPriority(task.priority) : null;
   const priorityBorder = task.priority ? (PRIORITY_BORDER_COLORS[task.priority] ?? "") : "";
+  const dueDay = task.dueDate ? calendarDayKey(task.dueDate) : null;
   const isOverdue =
-    task.dueDate && task.status === "pending" && new Date(task.dueDate) < new Date();
+    dueDay !== null && task.status === "pending" && dueDay < currentCalendarDayKey();
   const completionErrorId = `board-completion-error-${task.id}`;
 
   return (
@@ -158,7 +161,7 @@ function DraggableCard({
               }`}
             >
               <Calendar size={11} aria-hidden="true" />
-              {new Date(task.dueDate).toLocaleDateString()}
+              {formatDate(task.dueDate)}
             </span>
           )}
         </div>

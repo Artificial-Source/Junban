@@ -123,7 +123,7 @@ describe("scoreTasks", () => {
   it("should give urgency 0.9 to tasks due within 1 day", () => {
     const dueSoon = makeTask({
       id: "soon",
-      dueDate: "2026-03-10T00:00:00.000Z",
+      dueDate: "2026-03-10",
       priority: 4,
     });
     const scored = scoreTasks([dueSoon], REF_DATE);

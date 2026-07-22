@@ -277,9 +277,12 @@ export type CompleteBackupRestoreCategory =
   | "reminderOccurrences"
   | "reminderDeliveryLease"
   | "operationReceipts"
-  | "operationReceiptAuthority";
+  | "operationReceiptAuthority"
+  | "restoreAuthority";
 
 export interface CompleteBackupSnapshotRestoreOptions {
+  /** Reserved authority written atomically after every restored data category. */
+  restoreAuthority?: AppSettingRow & { key: "complete_backup_restore_authority" };
   /** Internal deterministic failure-injection/characterization hook. */
   onRecordRestored?: (category: CompleteBackupRestoreCategory, restored: number) => void;
 }

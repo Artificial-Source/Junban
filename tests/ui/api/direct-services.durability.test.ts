@@ -188,6 +188,7 @@ describe("direct mutation durability feedback", () => {
     const bootstrapModule = await import("../../../src/bootstrap-web.js");
     const bootstrapSpy = vi.spyOn(bootstrapModule, "bootstrapWeb").mockResolvedValue({
       flush: vi.fn().mockResolvedValue(undefined),
+      completeBackupRuntime: { assertRequestAvailable: vi.fn() },
     } as never);
     const operation = vi
       .fn()

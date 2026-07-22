@@ -14,6 +14,7 @@ import {
 } from "../../src/server-app.js";
 import { createServerRuntime, type ServerRuntimeHandle } from "../../src/server-runtime.js";
 import type { Logger } from "../../src/utils/logger.js";
+import { CompleteBackupRuntimeBarrier } from "../../src/application/complete-backup-runtime.js";
 
 vi.mock("../../src/utils/diagnostics.js", () => ({ recordDiagnostic: vi.fn() }));
 
@@ -205,6 +206,34 @@ describe("server application composition", () => {
     await expect(oversizedVoice.json()).resolves.toEqual({ error: "Request body too large" });
   });
 
+  it("requires authentication and applies sensitive complete-backup download headers", async () => {
+    const app = createServerApp({ env, services, logger });
+    fetchApps.push(app);
+
+    const unauthorized = await app.request("http://localhost/api/backup/complete", {
+      headers: { Host: "localhost" },
+    });
+    expect(unauthorized.status).toBe(401);
+
+    const response = await app.request("http://localhost/api/backup/complete", {
+      headers: {
+        Authorization: "Bearer server-app-token",
+        Host: "localhost",
+      },
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-disposition")).toBe(
+      'attachment; filename="junban-complete-backup.json"',
+    );
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("pragma")).toBe("no-cache");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    await expect(response.json()).resolves.toMatchObject({
+      format: "junban-complete-backup",
+      version: 1,
+    });
+  });
+
   it("preserves Host validation and configured CORS contracts", async () => {
     const app = createServerApp({ env, services, logger });
     fetchApps.push(app);
@@ -273,6 +302,61 @@ describe("server application composition", () => {
     } finally {
       await fs.rm(frontendRoot, { force: true, recursive: true });
     }
+  });
+
+  it("keeps health and exact restore replay available behind the restart-required barrier", async () => {
+    const completeBackupRuntime = new CompleteBackupRuntimeBarrier();
+    completeBackupRuntime.failClosed();
+    const replay = {
+      status: "replayed" as const,
+      restartRequired: true,
+      result: {
+        format: "junban-complete-backup-restore-result" as const,
+        version: 1 as const,
+        operation: "complete-backup-restore" as const,
+        identity: `junban-1.${Date.now().toString(36)}.${"R".repeat(21)}`,
+        artifactChecksum: "a".repeat(64),
+        inventory: {},
+        committedAt: "2026-07-22T12:00:00.000Z",
+      },
+    };
+    const cutoverServices = {
+      completeBackupRuntime,
+      completeBackupService: {
+        exportArtifact: vi.fn(),
+        restoreArtifact: vi.fn(async () => replay),
+      },
+    } as unknown as AppServices;
+    const app = createServerApp({ env, services: cutoverServices, logger });
+    fetchApps.push(app);
+    const headers = { Authorization: "Bearer server-app-token", Host: "localhost" };
+
+    const blocked = await app.request("http://localhost/api/tasks", { headers });
+    expect(blocked.status).toBe(503);
+    await expect(blocked.json()).resolves.toEqual({
+      error: "Complete backup restore committed; restart Junban before using the application again",
+      code: "RESTORE_RESTART_REQUIRED",
+      details: { restartRequired: true },
+      committed: false,
+      retryable: false,
+    });
+
+    const health = await app.request("http://localhost/api/health", {
+      headers: { Host: "localhost" },
+    });
+    expect(health.status).toBe(200);
+
+    const replayed = await app.request("http://localhost/api/backup/complete", {
+      method: "POST",
+      headers: {
+        ...headers,
+        "Content-Type": "application/json",
+        "Idempotency-Key": replay.result.identity,
+      },
+      body: "{}",
+    });
+    expect(replayed.status).toBe(200);
+    await expect(replayed.json()).resolves.toEqual(replay);
   });
 
   it("disposes sibling applications without tearing down their shared services", async () => {

@@ -1545,6 +1545,20 @@ export class SQLiteBackend implements IStorage {
         );
       }
       copyStorageSnapshot(transactionDb, snapshot, options);
+      if (options.restoreAuthority) {
+        if (options.restoreAuthority.key !== "complete_backup_restore_authority") {
+          throw new CompleteBackupError(
+            "Complete backup restore authority key is invalid",
+            "BACKUP_RESTORE_FAILED",
+          );
+        }
+        transactionDb
+          .delete(schema.appSettings)
+          .where(eq(schema.appSettings.key, options.restoreAuthority.key))
+          .run();
+        transactionDb.insert(schema.appSettings).values(options.restoreAuthority).run();
+        options.onRecordRestored?.("restoreAuthority", 1);
+      }
       const changes =
         snapshot.tasks.length +
         snapshot.projects.length +
@@ -1562,7 +1576,8 @@ export class SQLiteBackend implements IStorage {
         snapshot.aiMemories.length +
         snapshot.reminderOccurrences.length +
         snapshot.operationReceipts.length +
-        1;
+        1 +
+        (options.restoreAuthority ? 1 : 0);
       return { changes };
     });
   }

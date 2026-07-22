@@ -21,13 +21,23 @@ describe("application service contracts", () => {
     const services = createTestServices();
     await services.appSettingsService.setForClient("font_size", "18");
     services.appSettingsService.setRaw("ai_api_key", "secret");
+    services.appSettingsService.setRaw("complete_backup_restore_authority", "internal-marker");
 
     expect(services.appSettingsService.getForClient("font_size")).toBe("18");
     expect(services.appSettingsService.getForClient("ai_api_key")).toBe("[REDACTED]");
+    expect(
+      services.appSettingsService.getForClient("complete_backup_restore_authority"),
+    ).toBeNull();
     expect(services.appSettingsService.listForClient()).toEqual({ font_size: "18" });
     await expect(services.appSettingsService.setForClient("ai_api_key", "exposed")).rejects.toThrow(
       'Setting key "ai_api_key" is not allowed',
     );
+    await expect(
+      services.appSettingsService.setForClient(
+        "complete_backup_restore_authority",
+        "replacement-marker",
+      ),
+    ).rejects.toThrow('Setting key "complete_backup_restore_authority" is not allowed');
     await expect(services.appSettingsService.setForClient("font_size", 18)).rejects.toThrow(
       "value must be a string",
     );

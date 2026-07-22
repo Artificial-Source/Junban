@@ -40,6 +40,9 @@ import { aiRoutes } from "./api/ai.js";
 import { hasValidApiToken as hasMatchingApiToken } from "./api/local-auth.js";
 import { voiceRoutes } from "./api/voice.js";
 import { isTestResetAllowed, testResetRoutes } from "./api/test-reset.js";
+import { completeBackupRoutes } from "./api/complete-backup.js";
+import { COMPLETE_BACKUP_SENSITIVE_RESPONSE_HEADERS } from "./application/complete-backup.js";
+import { COMPLETE_BACKUP_MAX_UTF8_BYTES } from "./storage/complete-backup.js";
 
 const DEFAULT_BODY_LIMIT_BYTES = 10 * 1024 * 1024;
 const VOICE_BODY_LIMIT_BYTES = 25 * 1024 * 1024;
@@ -200,10 +203,22 @@ export function createServerApplication({
     return pathName === "/api/voice" || pathName.startsWith("/api/voice/");
   }
 
+  function isCompleteBackupPath(pathName: string): boolean {
+    return pathName === "/api/backup/complete" || pathName === "/api/backup/complete/";
+  }
+
   function isConvergedOperationPath(pathName: string): boolean {
-    return ["tasks", "reminders", "projects", "tags", "sections", "templates", "stats", "ai"].some(
-      (domain) => pathName === `/api/${domain}` || pathName.startsWith(`/api/${domain}/`),
-    );
+    return [
+      "tasks",
+      "reminders",
+      "projects",
+      "tags",
+      "sections",
+      "templates",
+      "stats",
+      "ai",
+      "backup",
+    ].some((domain) => pathName === `/api/${domain}` || pathName.startsWith(`/api/${domain}/`));
   }
 
   function getHttpExceptionMessage(status: ContentfulStatusCode): string {
@@ -278,18 +293,29 @@ export function createServerApplication({
 
   // Security headers
   app.use("*", secureHeaders());
+  app.use("*", async (c, next) => {
+    if (isCompleteBackupPath(c.req.path)) {
+      for (const [name, value] of Object.entries(COMPLETE_BACKUP_SENSITIVE_RESPONSE_HEADERS)) {
+        c.header(name, value);
+      }
+    }
+    await next();
+  });
 
   const defaultBodyLimit = bodyLimit({ maxSize: DEFAULT_BODY_LIMIT_BYTES });
   const voiceBodyLimit = bodyLimit({ maxSize: VOICE_BODY_LIMIT_BYTES });
+  const completeBackupBodyLimit = bodyLimit({ maxSize: COMPLETE_BACKUP_MAX_UTF8_BYTES });
   const taskUndoBodyLimit = bodyLimit({ maxSize: OPERATION_RECEIPT_MAX_RESULT_BYTES });
 
   app.use("*", async (c, next) => {
     const taskUndo = /^\/api\/tasks\/(?:completion|update|delete)\/undo$/.test(c.req.path);
-    const limit = isVoiceApiPath(c.req.path)
-      ? voiceBodyLimit
-      : taskUndo
-        ? taskUndoBodyLimit
-        : defaultBodyLimit;
+    const limit = isCompleteBackupPath(c.req.path)
+      ? completeBackupBodyLimit
+      : isVoiceApiPath(c.req.path)
+        ? voiceBodyLimit
+        : taskUndo
+          ? taskUndoBodyLimit
+          : defaultBodyLimit;
     return limit(c, next);
   });
 
@@ -338,6 +364,24 @@ export function createServerApplication({
 
     clearAuthFailure(clientAddress);
     await next();
+  });
+
+  app.use("/api/*", async (c, next) => {
+    if (
+      c.req.method === "OPTIONS" ||
+      c.req.path === "/api/health" ||
+      (c.req.method === "POST" && isCompleteBackupPath(c.req.path))
+    ) {
+      await next();
+      return;
+    }
+    try {
+      services.completeBackupRuntime.assertRequestAvailable();
+      await next();
+    } catch (error) {
+      const mapped = operationErrorEnvelope(error);
+      return c.json(mapped.body, mapped.status);
+    }
   });
 
   // Global error handler
@@ -414,6 +458,7 @@ export function createServerApplication({
   app.route("/api/plugins", pluginRoutes(services));
   app.route("/api/ai", aiRoutes(services));
   app.route("/api/voice", voiceRoutes());
+  app.route("/api/backup/complete", completeBackupRoutes(services));
 
   // Health check intentionally stays public but does not expose diagnostics.
   app.get("/api/health", (c) => c.json({ ok: true }));

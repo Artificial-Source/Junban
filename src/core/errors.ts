@@ -1,10 +1,15 @@
 export const MARKDOWN_VAULT_CAPACITY_ERROR_CODE = "MARKDOWN_VAULT_CAPACITY_EXCEEDED" as const;
+export const COMPLETE_BACKUP_RESTORE_IN_PROGRESS_ERROR_CODE =
+  "COMPLETE_BACKUP_RESTORE_IN_PROGRESS" as const;
+export const RESTORE_RESTART_REQUIRED_ERROR_CODE = "RESTORE_RESTART_REQUIRED" as const;
 
 export type DomainErrorCode =
   | "NOT_FOUND"
   | "VALIDATION_ERROR"
   | "CONFLICT"
-  | typeof MARKDOWN_VAULT_CAPACITY_ERROR_CODE;
+  | typeof MARKDOWN_VAULT_CAPACITY_ERROR_CODE
+  | typeof COMPLETE_BACKUP_RESTORE_IN_PROGRESS_ERROR_CODE
+  | typeof RESTORE_RESTART_REQUIRED_ERROR_CODE;
 
 export class NotFoundError extends Error {
   readonly code = "NOT_FOUND" as const;
@@ -33,6 +38,30 @@ export class ConflictError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "ConflictError";
+  }
+}
+
+export class CompleteBackupRestoreInProgressError extends Error {
+  readonly code = COMPLETE_BACKUP_RESTORE_IN_PROGRESS_ERROR_CODE;
+  readonly details = { restartRequired: false } as const;
+  readonly committed = false;
+  readonly retryable = true;
+
+  constructor() {
+    super("Complete backup restore is in progress; retry after the restore attempt completes");
+    this.name = "CompleteBackupRestoreInProgressError";
+  }
+}
+
+export class RestoreRestartRequiredError extends Error {
+  readonly code = RESTORE_RESTART_REQUIRED_ERROR_CODE;
+  readonly details = { restartRequired: true } as const;
+  readonly committed = false;
+  readonly retryable = false;
+
+  constructor() {
+    super("Complete backup restore committed; restart Junban before using the application again");
+    this.name = "RestoreRestartRequiredError";
   }
 }
 

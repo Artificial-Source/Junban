@@ -80,6 +80,7 @@ describe("vite API security middleware", () => {
     const request = createHarness();
 
     expect((await request("GET", "/api/tasks")).status).toBe(401);
+    expect((await request("GET", "/api/backup/complete")).status).toBe(401);
     expect(
       (
         await request("GET", "/api/tasks", {

@@ -223,6 +223,15 @@ export function restoreMarkdownCompleteBackupSnapshot(
   persistOperationReceipts(idx);
   restored(options, "operationReceiptAuthority", 1);
 
+  if (options.restoreAuthority) {
+    if (options.restoreAuthority.key !== "complete_backup_restore_authority") {
+      throw new Error("Complete backup restore authority key is invalid");
+    }
+    idx.appSettings.set(options.restoreAuthority.key, { ...options.restoreAuthority });
+    persistAppSettings(idx);
+    restored(options, "restoreAuthority", 1);
+  }
+
   return {
     changes:
       snapshot.tasks.length +
@@ -241,6 +250,7 @@ export function restoreMarkdownCompleteBackupSnapshot(
       snapshot.aiMemories.length +
       snapshot.reminderOccurrences.length +
       snapshot.operationReceipts.length +
-      1,
+      1 +
+      (options.restoreAuthority ? 1 : 0),
   };
 }

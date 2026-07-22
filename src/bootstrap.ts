@@ -33,6 +33,9 @@ import { MarkdownBackend } from "./storage/markdown-backend.js";
 import type { IStorage } from "./storage/interface.js";
 import { createLogger } from "./utils/logger.js";
 import { recordDiagnostic } from "./utils/diagnostics.js";
+import { CompleteBackupApplicationService } from "./application/complete-backup.js";
+import { CompleteBackupRuntimeBarrier } from "./application/complete-backup-runtime.js";
+import { createCompleteBackupBarrierStorage } from "./storage/restore-barrier.js";
 
 const logger = createLogger("bootstrap");
 
@@ -82,12 +85,14 @@ export interface AppServices {
   storage: IStorage;
   aiProviderRegistry: LLMProviderRegistry;
   toolRegistry: ToolRegistry;
+  completeBackupService: CompleteBackupApplicationService;
+  completeBackupRuntime: CompleteBackupRuntimeBarrier;
   /** Release bootstrap-owned Node storage resources during graceful shutdown. */
   closeStorage: () => void;
 }
 
 export function bootstrap(env: Env = loadEnv()): AppServices {
-  let storage: IStorage;
+  let backendStorage: IStorage;
   let closeStorage = (): void => undefined;
 
   logger.info("Initializing storage", { mode: env.STORAGE_MODE });
@@ -96,7 +101,7 @@ export function bootstrap(env: Env = loadEnv()): AppServices {
     const mdPath = path.resolve(env.MARKDOWN_PATH);
     const backend = new MarkdownBackend(mdPath, env.JUNBAN_MARKDOWN_PRIVATE);
     backend.initialize();
-    storage = backend;
+    backendStorage = backend;
     const capacity = backend.getCapacityInfo();
     recordDiagnostic(
       "markdown-capacity",
@@ -122,7 +127,7 @@ export function bootstrap(env: Env = loadEnv()): AppServices {
     });
   } else {
     const resolvedPath = env.DB_PATH;
-    storage = withNodeRestoreLock(resolvedPath, "startup", () => {
+    backendStorage = withNodeRestoreLock(resolvedPath, "startup", () => {
       const db = getDb(resolvedPath);
       runMigrations(db, { databasePath: resolvedPath });
       return new SQLiteBackend(db);
@@ -130,6 +135,9 @@ export function bootstrap(env: Env = loadEnv()): AppServices {
     closeStorage = closeDbConnection;
     logger.info("SQLite backend initialized", { path: resolvedPath });
   }
+
+  const completeBackupRuntime = new CompleteBackupRuntimeBarrier();
+  const storage = createCompleteBackupBarrierStorage(backendStorage, completeBackupRuntime);
 
   const tagService = new TagService(storage);
   const projectService = new ProjectService(storage);
@@ -193,6 +201,20 @@ export function bootstrap(env: Env = loadEnv()): AppServices {
     },
     builtinDir,
   );
+  const completeBackupService = new CompleteBackupApplicationService(backendStorage, {
+    runtime: completeBackupRuntime,
+    prepareRestore: async () => {
+      aiBackgroundWork.quiesce();
+      await Promise.all([aiBackgroundWork.drain(), pluginLoader.prepareShutdown()]);
+    },
+    cancelRestorePreparation: async () => {
+      try {
+        await pluginLoader.cancelShutdownPreparation();
+      } finally {
+        aiBackgroundWork.resume();
+      }
+    },
+  });
 
   return {
     env,
@@ -220,6 +242,8 @@ export function bootstrap(env: Env = loadEnv()): AppServices {
     storage,
     aiProviderRegistry,
     toolRegistry,
+    completeBackupService,
+    completeBackupRuntime,
     closeStorage,
   };
 }

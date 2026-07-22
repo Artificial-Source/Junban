@@ -33,6 +33,13 @@ import { reminderOccurrenceId } from "../../src/storage/interface.js";
 import { MarkdownBackend } from "../../src/storage/markdown-backend.js";
 import type { StorageMigrationSnapshot } from "../../src/storage/migration-snapshot.js";
 import { SQLiteBackend } from "../../src/storage/sqlite-backend.js";
+import {
+  CompleteBackupApplicationService,
+  parseCompleteBackupRestoreAuthority,
+} from "../../src/application/complete-backup.js";
+import { CompleteBackupRuntimeBarrier } from "../../src/application/complete-backup-runtime.js";
+import { createCompleteBackupBarrierStorage } from "../../src/storage/restore-barrier.js";
+import { generateOperationIdentity } from "../../src/utils/ids.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const migrationsFolder = path.resolve(__dirname, "../../src/db/migrations");
@@ -829,4 +836,229 @@ describe("complete backup backend matrix", () => {
       target.close();
     }
   }, 60_000);
+});
+
+describe("complete backup application restore authority", () => {
+  it.each([
+    ["sqlite", () => nativeHarness()],
+    ["sql.js", () => sqlJsHarness()],
+    ["markdown", () => markdownHarness()],
+  ] as const)("atomically commits and replays durable authority for %s", async (_name, make) => {
+    const source = sqlJsHarness();
+    const target = make();
+    let reopened: BackendHarness | undefined;
+    try {
+      const { envelope, serialized } = await richArtifact(source);
+      const identity = generateOperationIdentity();
+      const service = new CompleteBackupApplicationService(target.storage, {
+        now: () => NOW,
+      });
+
+      const applied = await service.restoreArtifact(serialized, identity);
+      expect(applied).toEqual({
+        status: "applied",
+        restartRequired: true,
+        result: expect.objectContaining({
+          identity,
+          artifactChecksum: envelope.checksum,
+          inventory: envelope.inventory,
+          committedAt: NOW,
+        }),
+      });
+      const authorityRow = target.storage.getAppSetting(
+        COMPLETE_BACKUP_RESERVED_RESTORE_APP_SETTING_KEYS[0],
+      );
+      expect(authorityRow).toBeDefined();
+      expect(authorityRow!.value).not.toContain(envelope.data.tasks[0]!.title);
+      expect(authorityRow!.value).not.toContain(envelope.data.operationReceipts[0]!.resultJson!);
+      expect(parseCompleteBackupRestoreAuthority(authorityRow!)).toEqual({
+        format: "junban-complete-backup-restore-authority",
+        version: 1,
+        committedResult: applied.result,
+      });
+      const sameRuntimeReplay = await service.restoreArtifact(serialized, identity);
+      expect(sameRuntimeReplay).toEqual({
+        status: "replayed",
+        restartRequired: true,
+        result: applied.result,
+      });
+
+      reopened = target.reopen();
+      const recreated = new CompleteBackupApplicationService(reopened.storage, {
+        now: () => NOW,
+      });
+      await expect(recreated.restoreArtifact(serialized, identity)).resolves.toEqual({
+        status: "replayed",
+        restartRequired: false,
+        result: applied.result,
+      });
+      const captured = await captureCompleteBackup(reopened.storage, { createdAt: NOW });
+      expect(captured.data).toEqual(envelope.data);
+      expect(captured.data.appSettings).not.toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            key: COMPLETE_BACKUP_RESERVED_RESTORE_APP_SETTING_KEYS[0],
+          }),
+        ]),
+      );
+
+      const different = await createCompleteBackupEnvelope(emptySnapshot(), { createdAt: NOW });
+      await expect(
+        recreated.restoreArtifact(serializeCompleteBackup(different), identity),
+      ).rejects.toMatchObject({ code: "CONFLICT", committed: false });
+      await expect(
+        recreated.restoreArtifact(serialized, generateOperationIdentity()),
+      ).rejects.toMatchObject({ code: "BACKUP_TARGET_NOT_EMPTY", committed: false });
+
+      const mismatchedAuthority = structuredClone(
+        parseCompleteBackupRestoreAuthority(
+          reopened.storage.getAppSetting(COMPLETE_BACKUP_RESERVED_RESTORE_APP_SETTING_KEYS[0])!,
+        ),
+      );
+      mismatchedAuthority.committedResult.inventory.tasks += 1;
+      reopened.storage.setAppSetting(
+        COMPLETE_BACKUP_RESERVED_RESTORE_APP_SETTING_KEYS[0],
+        JSON.stringify(mismatchedAuthority),
+      );
+      await expect(recreated.restoreArtifact(serialized, identity)).rejects.toMatchObject({
+        code: "BACKUP_AUTHORITY_UNVERIFIABLE",
+        committed: false,
+      });
+    } finally {
+      reopened?.close();
+      source.close();
+      target.close();
+    }
+  });
+
+  it.each([
+    ["sqlite", () => nativeHarness()],
+    ["sql.js", () => sqlJsHarness()],
+    ["markdown", () => markdownHarness()],
+  ] as const)(
+    "rolls data and marker back together at the %s authority boundary",
+    async (_name, make) => {
+      const source = sqlJsHarness();
+      const target = make();
+      try {
+        const { serialized } = await richArtifact(source);
+        const before = target.state();
+        const service = new CompleteBackupApplicationService(target.storage, {
+          now: () => NOW,
+          restoreOptions: {
+            onRecordRestored: (category) => {
+              if (category === "restoreAuthority") throw new Error("injected marker failure");
+            },
+          },
+        });
+
+        await expect(
+          service.restoreArtifact(serialized, generateOperationIdentity()),
+        ).rejects.toMatchObject({ code: "BACKUP_RESTORE_FAILED", committed: false });
+        expectBytesEqual(target.state(), before);
+        expect(target.storage.isCompleteBackupRestoreReady()).toBe(true);
+        expect(service.runtime.currentState).toBe("accepting");
+      } finally {
+        source.close();
+        target.close();
+      }
+    },
+  );
+
+  it("fails closed for malformed authority and validates JSON before operation identity", async () => {
+    const target = sqlJsHarness();
+    try {
+      target.storage.setAppSetting(
+        COMPLETE_BACKUP_RESERVED_RESTORE_APP_SETTING_KEYS[0],
+        '{"version":1,"private":"do-not-log-this"}',
+      );
+      const envelope = await createCompleteBackupEnvelope(emptySnapshot(), { createdAt: NOW });
+      const artifact = serializeCompleteBackup(envelope);
+      const service = new CompleteBackupApplicationService(target.storage, { now: () => NOW });
+
+      await expect(
+        service.restoreArtifact(artifact, generateOperationIdentity()),
+      ).rejects.toMatchObject({ code: "BACKUP_AUTHORITY_UNVERIFIABLE", committed: false });
+      await expect(service.restoreArtifact("", generateOperationIdentity())).rejects.toMatchObject({
+        code: "BACKUP_SIZE_INVALID",
+        committed: false,
+      });
+      await expect(service.restoreArtifact("{", "not-an-identity")).rejects.toMatchObject({
+        code: "BACKUP_JSON_INVALID",
+        committed: false,
+      });
+      await expect(service.restoreArtifact(artifact, "not-an-identity")).rejects.toMatchObject({
+        code: "VALIDATION_ERROR",
+        committed: false,
+      });
+      await expect(service.restoreArtifact(artifact, undefined)).rejects.toMatchObject({
+        code: "VALIDATION_ERROR",
+        committed: false,
+      });
+    } finally {
+      target.close();
+    }
+  });
+
+  it("serializes one atomic capture snapshot while a later mutation runs concurrently", async () => {
+    const source = sqlJsHarness();
+    try {
+      source.storage.insertTask(task("snapshot-task", { title: "Before snapshot" }));
+      const wrapped = new Proxy(source.storage, {
+        get(target, property, receiver) {
+          if (property !== "captureCompleteBackupSnapshot") {
+            return Reflect.get(target, property, receiver) as unknown;
+          }
+          return () => {
+            const snapshot = target.captureCompleteBackupSnapshot();
+            queueMicrotask(() => target.updateTask("snapshot-task", { title: "After snapshot" }));
+            return snapshot;
+          };
+        },
+      });
+      const service = new CompleteBackupApplicationService(wrapped);
+
+      const artifact = await service.exportArtifact();
+      const captured = await parseCompleteBackup(artifact);
+      await Promise.resolve();
+
+      expect(captured.data.tasks[0]!.title).toBe("Before snapshot");
+      expect(source.storage.getTask("snapshot-task")[0]!.title).toBe("After snapshot");
+    } finally {
+      source.close();
+    }
+  });
+
+  it("blocks stale service writers after commit while privileged exact replay remains available", async () => {
+    const source = sqlJsHarness();
+    const target = sqlJsHarness();
+    try {
+      const { serialized } = await richArtifact(source);
+      const runtime = new CompleteBackupRuntimeBarrier();
+      const staleStorage = createCompleteBackupBarrierStorage(target.storage, runtime);
+      const service = new CompleteBackupApplicationService(target.storage, {
+        runtime,
+        now: () => NOW,
+      });
+      const identity = generateOperationIdentity();
+
+      await service.restoreArtifact(serialized, identity);
+      expect(() => staleStorage.setAppSetting("font_size", "18")).toThrowError(
+        expect.objectContaining({ code: "RESTORE_RESTART_REQUIRED" }),
+      );
+      expect(() => staleStorage.listTasks()).toThrowError(
+        expect.objectContaining({ code: "RESTORE_RESTART_REQUIRED" }),
+      );
+      expect(() => runtime.assertRequestAvailable()).toThrowError(
+        expect.objectContaining({ code: "RESTORE_RESTART_REQUIRED" }),
+      );
+      await expect(service.restoreArtifact(serialized, identity)).resolves.toMatchObject({
+        status: "replayed",
+        restartRequired: true,
+      });
+    } finally {
+      source.close();
+      target.close();
+    }
+  });
 });

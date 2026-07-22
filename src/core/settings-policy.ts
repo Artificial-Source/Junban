@@ -74,6 +74,7 @@ export const WRITABLE_SETTING_KEYS = new Set<string>([
 ]);
 
 const SENSITIVE_KEY_PATTERNS = ["api_key", "token", "secret", "password"];
+const INTERNAL_SETTING_KEYS = new Set(["complete_backup_restore_authority"]);
 
 export function isSensitiveSettingKey(key: string): boolean {
   const lower = key.toLowerCase();
@@ -87,7 +88,7 @@ export function isWritableSettingKey(key: string): boolean {
 export function listSettingsForClient(rows: SettingRow[]): Record<string, string> {
   const result: Record<string, string> = {};
   for (const row of rows) {
-    if (!isSensitiveSettingKey(row.key)) {
+    if (!isSensitiveSettingKey(row.key) && !INTERNAL_SETTING_KEYS.has(row.key)) {
       result[row.key] = row.value;
     }
   }
@@ -95,6 +96,7 @@ export function listSettingsForClient(rows: SettingRow[]): Record<string, string
 }
 
 export function readSettingForClient(key: string, value: string | null | undefined): string | null {
+  if (INTERNAL_SETTING_KEYS.has(key)) return null;
   if (isSensitiveSettingKey(key)) {
     return value ? "[REDACTED]" : null;
   }

@@ -309,3 +309,11 @@ The `useAIContext()` hook from `AIContext.tsx` merges all three contexts into a 
 ## 9+ remediation notes
 
 - `PluginProvider` pauses live status/panel polling while `document.hidden` is true and refreshes once when the document becomes visible again. This preserves live plugin UI updates without wasting background work.
+
+## Cross-cutting remediation contracts
+
+`SettingsContext` and onboarding state distinguish failed authenticated hydration from a legitimate empty profile. After token rotation, Welcome offers actionable Server Connection recovery without persisting onboarding completion; the App performs the non-inert focus handoff in order and restores the unfinished flow if Settings closes. Complete-backup operations are owned outside a Settings tab so pending, unknown, committed, and exact same-identity retry outcomes survive unmounts.
+
+Voice feature state treats browser recognition sessions as generation-owned resources. Authoritative stop, unmount, provider/mode replacement, and teardown abort recognition before idle; stale results cannot reach transcript or auto-send, and permission denial is exposed as a retryable accessible alert.
+
+Calendar consumers use the shared calendar-day contract: floating `YYYY-MM-DD` values remain date-only, while timestamp instants are classified in the browser-local calendar (CLI/local services use process-local time and MCP explicitly uses UTC).

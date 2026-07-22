@@ -101,7 +101,7 @@ junban add "deploy to production" --json
 
 **Options:**
 
-- `--json` -- output the created task as JSON
+- `--json` -- output the created task as the sole JSON document on stdout; structured diagnostics go to stderr
 
 ---
 
@@ -143,7 +143,7 @@ junban list --json
 - `--project <name>` -- filter by project name
 - `--tag <name>` -- filter by tag name
 - `--search <query>` -- full-text search in title/description
-- `--json` -- output as JSON
+- `--json` -- output as JSON on stdout; diagnostics remain on stderr. Recognized command failures emit one `{ "error": string, "code": string }` document and a nonzero exit.
 
 ---
 

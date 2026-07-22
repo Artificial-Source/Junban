@@ -30,7 +30,7 @@ docs/
 ├── guides/          Setup, contributing, architecture, accessibility, performance, security, releases
 ├── adr/             Architecture decision records for durable architecture posture
 ├── frontend/        UI reference docs for views, components, context, hooks, themes
-├── backend/         Core, database, parser, AI, voice, MCP, CLI, storage, plugins
+├── backend/         Core, database, parser, AI, voice, MCP, CLI, storage, backup, plugins
 ├── plugins/         Plugin-author onboarding, API docs, and examples
 └── planning/        Public roadmap and project status
 ```
@@ -63,7 +63,7 @@ Lightweight ADRs live in [`adr/README.md`](adr/README.md). Use them for durable 
 | `src/core/**`                                   | `docs/backend/CORE.md`                                                          |
 | `src/utils/**`, `src/config/**`                 | `docs/backend/UTILS.md`                                                         |
 | `src/db/**`                                     | `docs/backend/DATABASE.md`                                                      |
-| `src/storage/**`                                | `docs/backend/STORAGE.md`                                                       |
+| `src/storage/**`                                | `docs/backend/STORAGE.md`, `docs/backend/COMPLETE_BACKUP.md`                    |
 | `src/parser/**`                                 | `docs/backend/PARSER.md`                                                        |
 | `src/ai/**`                                     | `docs/backend/AI.md`                                                            |
 | `src/ai/voice/**`                               | `docs/backend/VOICE.md`                                                         |

@@ -261,10 +261,10 @@ Section delete and reorder use storage transactions so a thrown write cannot lea
 
 **Path:** `src/core/export.ts`
 **Lines:** 74
-**Purpose:** Exports task data in three formats: structured JSON (full backup), CSV (spreadsheet-compatible), and Markdown (checkbox list).
+**Purpose:** Exports lossy Task transfer data in three formats: structured JSON, CSV (spreadsheet-compatible), and Markdown (checkbox list). These formats are additive transfers, not complete Junban backups; use the separate authenticated Complete backup workflow for exact supported-record backup and restore.
 **Key Exports:**
 
-- `ExportData` -- interface: `{ tasks, projects, tags, exportedAt, version }`
+- `ExportData` -- interface: `{ tasks, projects, tags, exportedAt, version }` (lossy Task transfer envelope)
 - `exportJSON(data: ExportData): string`
 - `exportCSV(tasks: Task[]): string`
 - `exportMarkdown(tasks: Task[]): string`

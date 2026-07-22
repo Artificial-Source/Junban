@@ -17,7 +17,7 @@
 | Low       |     0 |
 | **Total** | **7** |
 
-Core durability, exact storage migration, native lifecycle, plugin containment, and configured AI tool calling worked. Seven product defects remain open: two high-severity voice-interruption/privacy and misleading-full-backup issues, plus five medium-severity authentication recovery, CLI contract, timezone, recurrence, and voice-feedback issues.
+Core durability, exact storage migration, native lifecycle, plugin containment, and configured AI tool calling worked. The seven findings below were remediated in the integrated dogfood wave; targeted validation is complete, while the final broad check/build/E2E/retest/reviewer gates remain pending.
 
 ## Environment and isolation
 
@@ -43,13 +43,13 @@ Core durability, exact storage migration, native lifecycle, plugin containment, 
 
 | ID        | Severity | Status | Finding                                                                                                            |
 | --------- | -------- | ------ | ------------------------------------------------------------------------------------------------------------------ |
-| ISSUE-001 | Medium   | Open   | Token rotation sends an already-onboarded browser through onboarding before connection recovery becomes available. |
-| ISSUE-002 | Medium   | Open   | CLI `--json` stdout contains bootstrap logs and is not one valid JSON document.                                    |
-| ISSUE-003 | Medium   | Open   | Today classification uses the UTC date prefix for timed tasks instead of the browser-local day.                    |
-| ISSUE-004 | Medium   | Open   | Month-end monthly recurrence skips February and drifts into March.                                                 |
-| ISSUE-005 | Medium   | Open   | Browser speech-recognition permission denial is silent.                                                            |
-| ISSUE-006 | High     | Open   | Stop listening does not cancel browser recognition, allowing a late transcript to be sent after explicit stop.     |
-| ISSUE-007 | High     | Open   | Settings JSON is documented as a full backup but a successful import silently discards supported Junban data.      |
+| ISSUE-001 | Medium   | Fixed  | Token rotation now offers actionable Server Connection recovery from Welcome without persisting onboarding completion. |
+| ISSUE-002 | Medium   | Fixed  | Node structured logs now use stderr, preserving one machine-readable CLI JSON document on stdout.                 |
+| ISSUE-003 | Medium   | Fixed  | Shared browser/process-local calendar-day classification handles floating dates and instants without ISO truncation. |
+| ISSUE-004 | Medium   | Fixed  | Monthly recurrence preserves its original day anchor and clamps short months to their last valid day.             |
+| ISSUE-005 | Medium   | Fixed  | Permission denial now provides visible accessible retry guidance.                                                 |
+| ISSUE-006 | High     | Fixed  | Generation fencing and abort prevent late transcripts from crossing the stop/unmount boundary or auto-sending.   |
+| ISSUE-007 | High     | Fixed  | Settings now separates lossy Task transfer from strict complete backup and restore.                                |
 
 ## Issues
 

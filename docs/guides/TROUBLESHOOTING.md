@@ -139,3 +139,7 @@ pnpm typecheck
 ```
 
 If schema files changed, inspect and back up the selected database before running `pnpm db:migrate`.
+
+## Complete backup recovery
+
+Use Settings > Data > Complete backup for exact supported-record recovery; generic Task transfer is intentionally lossy. Restore requires a fresh/restore-ready target and an explicit confirmation. If a download or restore response is lost, keep the displayed operation pending/unknown and use the exact retry offered by the app; do not create a new backup identity or dismiss an unresolved outcome. A committed restore may require a server restart or browser reload; direct sql.js flushes before reload. Wrong identity/checksum reuse is rejected rather than applied approximately.

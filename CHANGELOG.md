@@ -40,12 +40,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added a strict, separate complete-backup workflow (`junban-complete-backup`, version 1) with canonical checksum, exact supported-record inventories, authenticated `GET`/`POST /api/backup/complete`, bounded 256 MiB UTF-8 and 15,000-record-per-category admission, and empty/restore-ready atomic restore across SQLite, sql.js, and Markdown. Restore excludes host-bound secrets, permissions/trust grants, external plugin files, and live reminder claims; it commits durable same-identity restore authority and provides runtime-specific restart/reload recovery.
+- Added Settings > Data separation between lossy Task transfer and Complete backup, accessible confirmation/download/restore controls, app-lifetime exact-byte retry state, and protected onboarding recovery into the restore control.
 - Added 9+ remediation planning/review standards, coverage gates, Playwright smoke coverage in CI, plugin trusted-local-mode tests, local API auth/Host tests, storage recovery/migration tests, theme contrast tests, i18n foundation tests, and route-contract regression tests.
 - Added sql.js/Tauri database recovery checks that validate final/tmp/backup candidates, quarantine invalid persisted databases, and refuse to overwrite corrupt data with an empty replacement.
 - Added durable storage/migration/plugin/auth diagnostics that persist across restarts and surface through Settings > About logs. Public `/api/health` is now liveness-only and returns `{ ok: true }`.
 
 ### Fixed
 
+- Recovered authenticated hydration after token rotation with an actionable Server Connection path from Welcome; onboarding completion remains unpersisted until the ordered settings handoff and successful connection.
+- Routed Node structured diagnostics, info, warning, and error logs to stderr so CLI `--json` stdout remains one machine-readable document without changing human mode.
+- Unified browser/process-local calendar-day classification for floating dates and instants, removed ISO-prefix truncation from calendar consumers, and made monthly recurrence preserve its original day anchor with short-month clamping and timezone-neutral floating dates.
+- Fenced browser speech recognition by generation and abort during stop, unmount, and teardown; permission denial now exposes an accessible alert and late transcripts cannot auto-send.
 - Kept accessible semantic accent roles available in older Safari/WebKit and Tauri WebViews by defining contrast-safe Light/Dark/Nord fallbacks before guarded relative-OKLCH enhancements; persisted raw accents no longer overwrite semantic hover fallbacks, and the production build verifies both CSS branches survive bundling.
 - Closed final saved-filter recovery races: retained updates now compare exact intended field patches against their queue-time base, preserve disjoint newer fields, and visibly reject overlapping changes; exact retry busy state survives view remount, blocks discard atomically, and repairs focus when reconciliation removes a focused Retry, Edit, or Cancel control.
 - Kept Vite service bootstrap/migration resolution inside canonical operation response handling, and limited `INVALID_JSON` to explicit request-body parsers so internal or corrupt stored JSON `SyntaxError` failures remain masked `INTERNAL_ERROR` responses.

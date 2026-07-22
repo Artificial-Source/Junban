@@ -47,6 +47,26 @@ describe("TaskService bulk operations (integration)", () => {
       expect(pending[0].title).toBe("Daily task");
       expect(pending[0].recurrence).toBe("daily");
     });
+
+    it("clamps month-end occurrences in completeMany", async () => {
+      const jan30 = await taskService.create({
+        title: "January 30",
+        recurrence: "monthly",
+        dueDate: "2025-01-30T10:00:00.000Z",
+      });
+      const jan31 = await taskService.create({
+        title: "January 31",
+        recurrence: "monthly",
+        dueDate: "2025-01-31T10:00:00.000Z",
+      });
+
+      await taskService.completeMany([jan30.id, jan31.id]);
+
+      const dueDates = (await taskService.list({ status: "pending" }))
+        .map((task) => task.dueDate)
+        .sort();
+      expect(dueDates).toEqual(["2025-02-28T10:00:00.000Z", "2025-02-28T10:00:00.000Z"]);
+    });
   });
 
   describe("deleteMany", () => {

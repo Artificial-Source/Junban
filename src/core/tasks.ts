@@ -980,6 +980,73 @@ export class TaskService {
     }
   }
 
+  private parseRecurrenceDate(
+    value: string | null,
+  ): { date: Date; representation: "floating" | "timestamp" } | null {
+    if (!value) return null;
+    const floating = /^\d{4}-\d{2}-\d{2}$/.test(value);
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return null;
+    if (floating && date.toISOString().slice(0, 10) !== value) return null;
+    if (!floating && !value.includes("T")) return null;
+    return { date, representation: floating ? "floating" : "timestamp" };
+  }
+
+  /**
+   * Recover the active monthly anchor from a bounded, intact generated-occurrence
+   * lineage. Any unverifiable lineage uses the current occurrence's own day.
+   */
+  private resolveMonthlyAnchorDay(
+    current: Task,
+    tasksById: ReadonlyMap<string, Task>,
+  ): number | undefined {
+    const currentDate = this.parseRecurrenceDate(current.dueDate);
+    if (!currentDate) return undefined;
+    const fallbackDay = currentDate.date.getDate();
+    const lineage = [current];
+    const visited = new Set([current.id]);
+    let cursor = current;
+    let links = 0;
+
+    while (cursor.recurrenceSourceId) {
+      links += 1;
+      if (links > TASK_CASCADE_RECEIPT_MAX_COUNT) return fallbackDay;
+      const sourceId = cursor.recurrenceSourceId;
+      if (visited.has(sourceId)) return fallbackDay;
+      const source = tasksById.get(sourceId);
+      if (!source) return fallbackDay;
+      visited.add(sourceId);
+      lineage.push(source);
+      cursor = source;
+    }
+
+    lineage.reverse();
+    const earliestDate = this.parseRecurrenceDate(lineage[0]!.dueDate);
+    if (!earliestDate) return fallbackDay;
+    let anchorDay = earliestDate.date.getDate();
+    let previous = lineage[0]!;
+    let previousDate = earliestDate;
+
+    for (let index = 1; index < lineage.length; index += 1) {
+      const occurrence = lineage[index]!;
+      const occurrenceDate = this.parseRecurrenceDate(occurrence.dueDate);
+      if (!occurrenceDate) return fallbackDay;
+      const expected = getNextOccurrence(previous.recurrence ?? "", previousDate.date, anchorDay);
+      if (
+        previous.recurrence !== occurrence.recurrence ||
+        previousDate.representation !== occurrenceDate.representation ||
+        !expected ||
+        expected.getTime() !== occurrenceDate.date.getTime()
+      ) {
+        anchorDay = occurrenceDate.date.getDate();
+      }
+      previous = occurrence;
+      previousDate = occurrenceDate;
+    }
+
+    return anchorDay;
+  }
+
   private createCompletionTraversalState(): CompletionTraversalState {
     const rows = this.queries.listTasks();
     const tasks = this.hydrateTasks(
@@ -1087,7 +1154,13 @@ export class TaskService {
         const priorOccurrence = this.queries.getTaskByRecurrenceSourceId(existing.id)[0];
         if (!priorOccurrence) {
           const fromDate = existing.dueDate ? new Date(existing.dueDate) : new Date();
-          const nextDate = getNextOccurrence(existing.recurrence, fromDate);
+          const monthlyAnchorDay =
+            existing.recurrence === "monthly"
+              ? this.resolveMonthlyAnchorDay(existing, traversal.tasksById)
+              : undefined;
+          const nextDate = Number.isNaN(fromDate.getTime())
+            ? null
+            : getNextOccurrence(existing.recurrence, fromDate, monthlyAnchorDay);
           if (nextDate) {
             logger.debug("Creating next recurrence", {
               originalId: existing.id,

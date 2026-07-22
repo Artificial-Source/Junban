@@ -11,7 +11,11 @@
  * - "every N weeks" — every N weeks
  */
 
-export function getNextOccurrence(recurrence: string, fromDate: Date): Date | null {
+export function getNextOccurrence(
+  recurrence: string,
+  fromDate: Date,
+  monthlyAnchorDay?: number,
+): Date | null {
   const next = new Date(fromDate);
 
   switch (recurrence) {
@@ -21,9 +25,20 @@ export function getNextOccurrence(recurrence: string, fromDate: Date): Date | nu
     case "weekly":
       next.setDate(next.getDate() + 7);
       return next;
-    case "monthly":
-      next.setMonth(next.getMonth() + 1);
+    case "monthly": {
+      const anchorDay =
+        monthlyAnchorDay !== undefined &&
+        Number.isInteger(monthlyAnchorDay) &&
+        monthlyAnchorDay >= 1 &&
+        monthlyAnchorDay <= 31
+          ? monthlyAnchorDay
+          : next.getDate();
+      // Supplying date 0 selects the target month's final day without allowing
+      // the source day to overflow through a shorter month.
+      next.setMonth(next.getMonth() + 2, 0);
+      next.setDate(Math.min(anchorDay, next.getDate()));
       return next;
+    }
     case "yearly":
       next.setFullYear(next.getFullYear() + 1);
       return next;

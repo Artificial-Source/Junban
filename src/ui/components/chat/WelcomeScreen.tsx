@@ -2,6 +2,7 @@ import { Bot, AlertTriangle, CalendarDays, ListTodo, Sun } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useTaskContext } from "../../context/TaskContext.js";
 import { api } from "../../api/index.js";
+import { calendarDayKey, currentCalendarDayKey } from "../../../utils/calendar-day.js";
 
 interface WelcomeScreenProps {
   mode: "panel" | "view";
@@ -103,14 +104,14 @@ export const WelcomeScreen = memo(function WelcomeScreen({
   const isView = mode === "view";
   const greeting = getGreeting();
 
-  const now = new Date();
-  const todayStr = now.toISOString().slice(0, 10);
+  const todayStr = currentCalendarDayKey();
 
-  const overdueCount = tasks.filter(
-    (t) => t.status !== "completed" && t.dueDate && t.dueDate.slice(0, 10) < todayStr,
-  ).length;
+  const overdueCount = tasks.filter((t) => {
+    const dueDay = t.dueDate ? calendarDayKey(t.dueDate) : null;
+    return t.status !== "completed" && dueDay !== null && dueDay < todayStr;
+  }).length;
   const todayCount = tasks.filter(
-    (t) => t.status !== "completed" && t.dueDate && t.dueDate.slice(0, 10) === todayStr,
+    (t) => t.status !== "completed" && t.dueDate !== null && calendarDayKey(t.dueDate) === todayStr,
   ).length;
   const pendingCount = tasks.filter((t) => t.status !== "completed").length;
 
@@ -131,7 +132,7 @@ export const WelcomeScreen = memo(function WelcomeScreen({
     if (hour < 5 || hour >= 12) return;
 
     // Check if already triggered today
-    const today = new Date().toISOString().slice(0, 10);
+    const today = currentCalendarDayKey();
     const lastBriefing = localStorage.getItem("junban-last-briefing-date");
     if (lastBriefing === today) return;
 

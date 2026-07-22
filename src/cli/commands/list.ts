@@ -1,6 +1,7 @@
 import type { AppServices } from "../../bootstrap.js";
 import type { TaskFilter } from "../../core/filters.js";
 import type { Task } from "../../core/types.js";
+import { calendarDayKey, currentCalendarDayKey } from "../../utils/calendar-day.js";
 
 interface ListOptions {
   today?: boolean;
@@ -12,15 +13,6 @@ interface ListOptions {
 
 export async function listTasks(options: ListOptions, services: AppServices) {
   const filter: TaskFilter = { status: "pending" };
-
-  if (options.today) {
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
-    const todayEnd = new Date();
-    todayEnd.setHours(23, 59, 59, 999);
-    filter.dueAfter = todayStart.toISOString();
-    filter.dueBefore = todayEnd.toISOString();
-  }
 
   if (options.tag) {
     filter.tag = options.tag;
@@ -40,7 +32,11 @@ export async function listTasks(options: ListOptions, services: AppServices) {
     }
   }
 
-  const tasks = await services.taskService.list(filter);
+  let tasks = await services.taskService.list(filter);
+  if (options.today) {
+    const today = currentCalendarDayKey();
+    tasks = tasks.filter((task) => task.dueDate && calendarDayKey(task.dueDate) === today);
+  }
 
   if (options.json) {
     console.log(JSON.stringify(tasks, null, 2));
@@ -61,7 +57,8 @@ function formatRow(task: Task): string {
   const id = task.id.slice(0, 8);
   const priority = task.priority ? `P${task.priority}` : "  ";
   const tags = task.tags.map((t) => `#${t.name}`).join(" ");
-  const due = task.dueDate ? new Date(task.dueDate).toLocaleDateString() : "";
+  const dueDay = task.dueDate ? calendarDayKey(task.dueDate) : null;
+  const due = dueDay ? new Date(`${dueDay}T00:00:00`).toLocaleDateString() : "";
 
   const parts = [id, priority, task.title];
   if (due) parts.push(`(${due})`);

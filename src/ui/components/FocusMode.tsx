@@ -5,6 +5,7 @@ import { findTopmostFocusTrap } from "../context/RecoveryNoticeContext.js";
 import { useFocusTrap } from "../hooks/useFocusTrap.js";
 import { isTaskMutationApplied, type TaskMutationOutcome } from "../task-mutations.js";
 import { TaskMutationFeedback, taskMutationThrownMessage } from "./TaskMutationFeedback.js";
+import { formatDate, isOverdue } from "../../utils/dates.js";
 
 const PRIORITY_DECORATION_CLASSES: Record<number, string> = {
   1: "bg-priority-1",
@@ -339,12 +340,10 @@ export function FocusMode({ tasks, onComplete, onClose, onPendingChange }: Focus
           {currentTask.dueDate && (
             <p
               className={`text-sm mb-6 ${
-                new Date(currentTask.dueDate) < new Date()
-                  ? "text-error font-medium"
-                  : "text-on-surface-muted"
+                isOverdue(currentTask.dueDate) ? "text-error font-medium" : "text-on-surface-muted"
               }`}
             >
-              Due: {new Date(currentTask.dueDate).toLocaleDateString()}
+              Due: {formatDate(currentTask.dueDate)}
             </p>
           )}
 

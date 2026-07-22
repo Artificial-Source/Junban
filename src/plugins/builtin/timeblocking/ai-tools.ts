@@ -6,6 +6,7 @@
 import type { TimeBlockStore } from "./store.js";
 import type { ToolDefinition, ToolExecutor } from "../../../ai/tools/types.js";
 import { isOverlapping } from "./slot-helpers.js";
+import { currentCalendarDayKey } from "../../../utils/calendar-day.js";
 
 interface ToolPair {
   definition: ToolDefinition;
@@ -321,7 +322,7 @@ export function buildTimeblockingTools(
     },
     executor: async (args) => {
       const fromDate = args.fromDate as string;
-      const toDate = (args.toDate as string) ?? new Date().toISOString().split("T")[0];
+      const toDate = (args.toDate as string) ?? currentCalendarDayKey();
 
       const fromBlocks = store.listBlocks(fromDate);
       // Filter to incomplete blocks (non-locked, without completed tasks)

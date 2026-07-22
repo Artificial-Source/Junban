@@ -1,4 +1,5 @@
 import type { Task } from "./types.js";
+import { calendarDayKey } from "../utils/calendar-day.js";
 
 export type NudgeSeverity = "info" | "warning";
 
@@ -49,7 +50,10 @@ export function evaluateNudges(ctx: NudgeContext): Nudge[] {
 
   // ── overdue_alert ──
   if (ctx.enabledTypes.has("overdue_alert")) {
-    const overdue = pending.filter((t) => t.dueDate && t.dueDate.slice(0, 10) < ctx.todayKey);
+    const overdue = pending.filter((t) => {
+      const dueDay = t.dueDate ? calendarDayKey(t.dueDate) : null;
+      return dueDay !== null && dueDay < ctx.todayKey;
+    });
     if (overdue.length > 0) {
       nudges.push({
         id: `overdue_alert:${ctx.todayKey}`,
@@ -70,14 +74,12 @@ export function evaluateNudges(ctx: NudgeContext): Nudge[] {
     tomorrow.setDate(tomorrow.getDate() + 1);
     const tomorrowKey = toDateKey(tomorrow);
 
-    const approaching = pending.filter(
-      (t) =>
-        t.deadline &&
-        t.deadline.slice(0, 10) >= ctx.todayKey &&
-        t.deadline.slice(0, 10) <= tomorrowKey,
-    );
+    const approaching = pending.filter((t) => {
+      const deadlineDay = t.deadline ? calendarDayKey(t.deadline) : null;
+      return deadlineDay !== null && deadlineDay >= ctx.todayKey && deadlineDay <= tomorrowKey;
+    });
     for (const task of approaching) {
-      const isToday = task.deadline!.slice(0, 10) === ctx.todayKey;
+      const isToday = calendarDayKey(task.deadline!) === ctx.todayKey;
       nudges.push({
         id: `deadline_approaching:${task.id}`,
         type: "deadline_approaching",
@@ -95,13 +97,13 @@ export function evaluateNudges(ctx: NudgeContext): Nudge[] {
     const stale = pending
       .filter((t) => {
         if (t.dueDate) return false; // has a date, not stale
-        const created = t.createdAt.slice(0, 10);
-        return daysBetween(created, ctx.todayKey) >= STALE_THRESHOLD_DAYS;
+        const created = calendarDayKey(t.createdAt);
+        return created !== null && daysBetween(created, ctx.todayKey) >= STALE_THRESHOLD_DAYS;
       })
       .slice(0, MAX_STALE_NUDGES);
 
     for (const task of stale) {
-      const days = daysBetween(task.createdAt.slice(0, 10), ctx.todayKey);
+      const days = daysBetween(calendarDayKey(task.createdAt)!, ctx.todayKey);
       nudges.push({
         id: `stale_tasks:${task.id}`,
         type: "stale_tasks",
@@ -114,7 +116,9 @@ export function evaluateNudges(ctx: NudgeContext): Nudge[] {
 
   // ── empty_today ──
   if (ctx.enabledTypes.has("empty_today")) {
-    const todayTasks = pending.filter((t) => t.dueDate && t.dueDate.slice(0, 10) === ctx.todayKey);
+    const todayTasks = pending.filter(
+      (t) => t.dueDate && calendarDayKey(t.dueDate) === ctx.todayKey,
+    );
     if (todayTasks.length === 0) {
       nudges.push({
         id: `empty_today:${ctx.todayKey}`,
@@ -127,9 +131,10 @@ export function evaluateNudges(ctx: NudgeContext): Nudge[] {
 
   // ── overloaded_day ──
   if (ctx.enabledTypes.has("overloaded_day")) {
-    const todayAndOverdue = pending.filter(
-      (t) => t.dueDate && t.dueDate.slice(0, 10) <= ctx.todayKey,
-    );
+    const todayAndOverdue = pending.filter((t) => {
+      const dueDay = t.dueDate ? calendarDayKey(t.dueDate) : null;
+      return dueDay !== null && dueDay <= ctx.todayKey;
+    });
     const totalMinutes = todayAndOverdue.reduce((sum, t) => sum + (t.estimatedMinutes ?? 0), 0);
     if (totalMinutes > ctx.capacityMinutes) {
       const totalHours = Math.round(totalMinutes / 60);

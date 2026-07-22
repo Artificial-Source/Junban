@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { CalendarOff } from "lucide-react";
+import { calendarDayKey } from "../../../utils/calendar-day.js";
 import { toDateKey, formatTaskTime } from "../../../utils/format-date.js";
 import { useGeneralSettings } from "../../context/SettingsContext.js";
 import { EmptyState } from "../../components/EmptyState.js";
@@ -32,7 +33,7 @@ export function CalendarDayView({
   }, [projects]);
 
   const dayTasks = useMemo(
-    () => tasks.filter((t) => t.dueDate?.startsWith(dateKey)),
+    () => tasks.filter((t) => t.dueDate && calendarDayKey(t.dueDate) === dateKey),
     [tasks, dateKey],
   );
 

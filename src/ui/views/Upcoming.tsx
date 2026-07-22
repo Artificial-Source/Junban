@@ -1,6 +1,7 @@
 import { useMemo, useCallback } from "react";
 import { Clock } from "lucide-react";
 import { parseTask } from "../../parser/task-parser.js";
+import { calendarDayKey } from "../../utils/calendar-day.js";
 import { toDateKey } from "../../utils/format-date.js";
 import { TaskInput } from "../components/TaskInput.js";
 import { TaskList } from "../components/TaskList.js";
@@ -80,16 +81,22 @@ export function Upcoming({
   const overdueTasks = useMemo(
     () =>
       tasks
-        .filter((t) => t.status === "pending" && t.dueDate && t.dueDate.split("T")[0] < today)
-        .sort((a, b) => a.dueDate!.localeCompare(b.dueDate!)),
+        .filter((t) => {
+          const dueDay = t.dueDate ? calendarDayKey(t.dueDate) : null;
+          return t.status === "pending" && dueDay !== null && dueDay < today;
+        })
+        .sort((a, b) => calendarDayKey(a.dueDate!)!.localeCompare(calendarDayKey(b.dueDate!)!)),
     [tasks, today],
   );
 
   const upcomingTasks = useMemo(
     () =>
       tasks
-        .filter((t) => t.status === "pending" && t.dueDate && t.dueDate.split("T")[0] >= today)
-        .sort((a, b) => a.dueDate!.localeCompare(b.dueDate!)),
+        .filter((t) => {
+          const dueDay = t.dueDate ? calendarDayKey(t.dueDate) : null;
+          return t.status === "pending" && dueDay !== null && dueDay > today;
+        })
+        .sort((a, b) => calendarDayKey(a.dueDate!)!.localeCompare(calendarDayKey(b.dueDate!)!)),
     [tasks, today],
   );
 
@@ -100,7 +107,7 @@ export function Upcoming({
     let currentGroup: Task[] = [];
 
     for (const task of upcomingTasks) {
-      const day = task.dueDate!.split("T")[0];
+      const day = calendarDayKey(task.dueDate!)!;
       if (day !== currentDate) {
         if (currentGroup.length > 0) {
           groups.push({ date: currentDate, tasks: currentGroup });

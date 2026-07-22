@@ -1,4 +1,5 @@
 import { useCallback } from "react";
+import { calendarDayKey } from "../../../utils/calendar-day.js";
 import { toDateKey } from "../../../utils/format-date.js";
 import type { WeeklyReviewData } from "../../components/WeeklyReviewModal.js";
 import type { Task, Project } from "../../../core/types.js";
@@ -21,8 +22,8 @@ export function useWeeklyReviewData(tasks: Task[], projects: Project[]): () => W
 
     function inWeek(dateStr: string | null): boolean {
       if (!dateStr) return false;
-      const d = dateStr.split("T")[0];
-      return d >= weekStartStr && d <= weekEndStr;
+      const day = calendarDayKey(dateStr);
+      return day !== null && day >= weekStartStr && day <= weekEndStr;
     }
 
     const completedInWeek = tasks.filter((t) => t.status === "completed" && inWeek(t.completedAt));
@@ -43,10 +44,9 @@ export function useWeeklyReviewData(tasks: Task[], projects: Project[]): () => W
         date: dStr,
         dayName: dayNames[d.getDay()],
         completed: completedInWeek.filter(
-          (t) => t.completedAt && t.completedAt.split("T")[0] === dStr,
+          (t) => t.completedAt && calendarDayKey(t.completedAt) === dStr,
         ).length,
-        created: createdInWeek.filter((t) => t.createdAt && t.createdAt.split("T")[0] === dStr)
-          .length,
+        created: createdInWeek.filter((t) => calendarDayKey(t.createdAt) === dStr).length,
       });
     }
 
@@ -72,7 +72,10 @@ export function useWeeklyReviewData(tasks: Task[], projects: Project[]): () => W
 
     const todayStr = toDateKey(now);
     const overdueList = tasks
-      .filter((t) => t.status === "pending" && t.dueDate && t.dueDate.split("T")[0] < todayStr)
+      .filter((t) => {
+        const dueDay = t.dueDate ? calendarDayKey(t.dueDate) : null;
+        return t.status === "pending" && dueDay !== null && dueDay < todayStr;
+      })
       .sort((a, b) => (a.priority ?? 5) - (b.priority ?? 5));
 
     // Streak
@@ -82,7 +85,7 @@ export function useWeeklyReviewData(tasks: Task[], projects: Project[]): () => W
       const d = new Date(todayStr + "T00:00:00");
       d.setDate(d.getDate() - i);
       const dStr = toDateKey(d);
-      const has = completedAll.some((t) => t.completedAt && t.completedAt.split("T")[0] === dStr);
+      const has = completedAll.some((t) => t.completedAt && calendarDayKey(t.completedAt) === dStr);
       if (has) streakDays++;
       else if (i > 0) break;
     }
@@ -103,9 +106,10 @@ export function useWeeklyReviewData(tasks: Task[], projects: Project[]): () => W
       [];
     for (const project of projects) {
       const pTasks = tasks.filter((t) => t.projectId === project.id);
-      const pOverdue = pTasks.filter(
-        (t) => t.status === "pending" && t.dueDate && t.dueDate.split("T")[0] < todayStr,
-      );
+      const pOverdue = pTasks.filter((t) => {
+        const dueDay = t.dueDate ? calendarDayKey(t.dueDate) : null;
+        return t.status === "pending" && dueDay !== null && dueDay < todayStr;
+      });
       const hadActivity =
         pTasks.some((t) => inWeek(t.completedAt)) || pTasks.some((t) => inWeek(t.createdAt));
       if (pOverdue.length > 0) {

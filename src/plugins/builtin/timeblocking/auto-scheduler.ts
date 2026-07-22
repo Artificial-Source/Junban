@@ -9,6 +9,11 @@
 import type { TimeBlock } from "./types.js";
 import type { TimeBlockStore } from "./store.js";
 import type { Task } from "../../../core/types.js";
+import {
+  calendarDayDifference,
+  calendarDayKey,
+  currentCalendarDayKey,
+} from "../../../utils/calendar-day.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -112,7 +117,7 @@ const PRIORITY_WEIGHTS: Record<number, number> = { 1: 4, 2: 3, 3: 2, 4: 1 };
  * All sub-scores are normalized to [0, 1] before weighting.
  */
 export function scoreTasks(tasks: Task[], referenceDate: Date = new Date()): ScoredTask[] {
-  const refTime = referenceDate.getTime();
+  const referenceDay = currentCalendarDayKey(referenceDate);
 
   return tasks
     .map((task) => {
@@ -123,20 +128,22 @@ export function scoreTasks(tasks: Task[], referenceDate: Date = new Date()): Sco
       // Urgency: exponential curve based on due date proximity
       let urgencyScore = 0.2; // default for tasks with no due date
       if (task.dueDate) {
-        const dueTime = new Date(task.dueDate).getTime();
-        const daysUntilDue = (dueTime - refTime) / (1000 * 60 * 60 * 24);
-        if (daysUntilDue <= 0) {
-          // Overdue
-          urgencyScore = 1.0;
-        } else if (daysUntilDue <= 1) {
-          urgencyScore = 0.9;
-        } else if (daysUntilDue <= 3) {
-          urgencyScore = 0.7;
-        } else if (daysUntilDue <= 7) {
-          urgencyScore = 0.4;
-        } else {
-          // Exponential decay: further out = lower urgency
-          urgencyScore = Math.max(0.1, 0.4 * Math.exp(-0.1 * (daysUntilDue - 7)));
+        const dueDay = calendarDayKey(task.dueDate);
+        if (dueDay) {
+          const daysUntilDue = calendarDayDifference(dueDay, referenceDay);
+          if (daysUntilDue <= 0) {
+            // Overdue
+            urgencyScore = 1.0;
+          } else if (daysUntilDue <= 1) {
+            urgencyScore = 0.9;
+          } else if (daysUntilDue <= 3) {
+            urgencyScore = 0.7;
+          } else if (daysUntilDue <= 7) {
+            urgencyScore = 0.4;
+          } else {
+            // Exponential decay: further out = lower urgency
+            urgencyScore = Math.max(0.1, 0.4 * Math.exp(-0.1 * (daysUntilDue - 7)));
+          }
         }
       }
 

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { afterEach, describe, it, expect, beforeEach, vi } from "vitest";
 import { createTestServices } from "../integration/helpers.js";
 import type { TaskService } from "../../src/core/tasks.js";
 import type { ProjectService } from "../../src/core/projects.js";
@@ -8,6 +8,8 @@ import { listTasks } from "../../src/cli/commands/list.js";
 import { doneTask } from "../../src/cli/commands/done.js";
 import { editTask } from "../../src/cli/commands/edit.js";
 import { deleteTask } from "../../src/cli/commands/delete.js";
+
+const originalTimeZone = process.env.TZ;
 
 describe("CLI commands", () => {
   let services: AppServices;
@@ -21,6 +23,12 @@ describe("CLI commands", () => {
     taskService = testServices.taskService;
     _projectService = testServices.projectService;
     logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    if (originalTimeZone === undefined) delete process.env.TZ;
+    else process.env.TZ = originalTimeZone;
   });
 
   describe("add", () => {
@@ -68,6 +76,26 @@ describe("CLI commands", () => {
       const output = JSON.parse(logSpy.mock.calls[0][0]);
       expect(output).toHaveLength(1);
       expect(output[0].title).toBe("JSON task");
+    });
+
+    it("uses the process-local day for --today timestamps and floating dates", async () => {
+      process.env.TZ = "America/Los_Angeles";
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2025-06-18T17:00:00Z"));
+      await taskService.create({
+        title: "Boundary instant",
+        dueDate: "2025-06-19T00:00:00Z",
+      });
+      await taskService.create({ title: "Floating today", dueDate: "2025-06-18" });
+      await taskService.create({ title: "Floating tomorrow", dueDate: "2025-06-19" });
+
+      await listTasks({ today: true, json: true }, services);
+
+      const output = JSON.parse(logSpy.mock.calls[0][0]);
+      expect(output.map((task: { title: string }) => task.title).sort()).toEqual([
+        "Boundary instant",
+        "Floating today",
+      ]);
     });
 
     it("shows message when no tasks found", async () => {

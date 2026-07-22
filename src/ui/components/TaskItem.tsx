@@ -12,6 +12,7 @@ import { formatDuration, getRowClassName } from "./task-item/task-item-utils.js"
 import { useToday } from "../hooks/useToday.js";
 import { useTaskCompletion } from "../hooks/useTaskCompletion.js";
 import { TaskMutationFeedback } from "./TaskMutationFeedback.js";
+import { calendarDayKey } from "../../utils/calendar-day.js";
 
 interface TaskItemProps {
   task: Task;
@@ -107,7 +108,8 @@ export const TaskItem = React.memo(function TaskItem({
   }, [reducedMotion, task.status]);
 
   const priority = task.priority ? getPriority(task.priority) : null;
-  const isOverdue = task.dueDate && task.status === "pending" && task.dueDate.split("T")[0] < today;
+  const dueDay = task.dueDate ? calendarDayKey(task.dueDate) : null;
+  const isOverdue = dueDay !== null && task.status === "pending" && dueDay < today;
 
   const handleOpenTask = (e: React.MouseEvent<HTMLButtonElement>) => {
     if (onMultiSelect && (e.ctrlKey || e.metaKey || e.shiftKey)) {

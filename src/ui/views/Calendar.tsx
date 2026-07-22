@@ -6,6 +6,7 @@ import { CalendarWeekView } from "./calendar/CalendarWeekView.js";
 import { CalendarMonthView } from "./calendar/CalendarMonthView.js";
 import { CalendarDayView } from "./calendar/CalendarDayView.js";
 import { useGeneralSettings } from "../context/SettingsContext.js";
+import { calendarDayKey } from "../../utils/calendar-day.js";
 import { toDateKey } from "../../utils/format-date.js";
 import type { Task, Project } from "../../core/types.js";
 import type { TaskMutationOutcome } from "../task-mutations.js";
@@ -53,7 +54,7 @@ export function Calendar({
   const taskCount = useMemo(() => {
     if (nav.mode === "day") {
       const key = toDateKey(nav.selectedDate);
-      return tasks.filter((t) => t.dueDate?.startsWith(key)).length;
+      return tasks.filter((t) => t.dueDate && calendarDayKey(t.dueDate) === key).length;
     }
     // For week/month, show total visible tasks (approximate for month)
     return tasks.filter((t) => t.dueDate).length;

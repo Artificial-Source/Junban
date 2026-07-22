@@ -31,8 +31,8 @@ function makeTask(overrides: Partial<Task> = {}): Task {
     sectionId: null,
     tags: [],
     sortOrder: 0,
-    createdAt: "2026-02-28T00:00:00.000Z",
-    updatedAt: "2026-02-28T00:00:00.000Z",
+    createdAt: "2026-02-28T12:00:00.000Z",
+    updatedAt: "2026-02-28T12:00:00.000Z",
     ...overrides,
   };
 }
@@ -53,8 +53,8 @@ describe("evaluateNudges", () => {
     it("fires when tasks are overdue", () => {
       const ctx = makeCtx({
         tasks: [
-          makeTask({ id: "t1", dueDate: "2026-02-26T00:00:00.000Z" }),
-          makeTask({ id: "t2", dueDate: "2026-02-27T00:00:00.000Z" }),
+          makeTask({ id: "t1", dueDate: "2026-02-26" }),
+          makeTask({ id: "t2", dueDate: "2026-02-27" }),
         ],
       });
       const nudges = evaluateNudges(ctx);
@@ -67,7 +67,7 @@ describe("evaluateNudges", () => {
 
     it("singular message for 1 overdue task", () => {
       const ctx = makeCtx({
-        tasks: [makeTask({ dueDate: "2026-02-27T00:00:00.000Z" })],
+        tasks: [makeTask({ dueDate: "2026-02-27" })],
       });
       const nudges = evaluateNudges(ctx);
       const overdue = nudges.find((n) => n.type === "overdue_alert");
@@ -76,7 +76,7 @@ describe("evaluateNudges", () => {
 
     it("does not fire when no tasks are overdue", () => {
       const ctx = makeCtx({
-        tasks: [makeTask({ dueDate: "2026-02-28T00:00:00.000Z" })],
+        tasks: [makeTask({ dueDate: "2026-02-28" })],
       });
       const nudges = evaluateNudges(ctx);
       expect(nudges.find((n) => n.type === "overdue_alert")).toBeUndefined();
@@ -86,7 +86,7 @@ describe("evaluateNudges", () => {
       const ctx = makeCtx({
         tasks: [
           makeTask({
-            dueDate: "2026-02-26T00:00:00.000Z",
+            dueDate: "2026-02-26",
             status: "completed",
             completedAt: "2026-02-27T00:00:00.000Z",
           }),
@@ -101,7 +101,7 @@ describe("evaluateNudges", () => {
   describe("deadline_approaching", () => {
     it("fires for deadline today", () => {
       const ctx = makeCtx({
-        tasks: [makeTask({ id: "t1", title: "Report", deadline: "2026-02-28T00:00:00.000Z" })],
+        tasks: [makeTask({ id: "t1", title: "Report", deadline: "2026-02-28" })],
       });
       const nudges = evaluateNudges(ctx);
       const n = nudges.find((n) => n.type === "deadline_approaching");
@@ -112,7 +112,7 @@ describe("evaluateNudges", () => {
 
     it("fires for deadline tomorrow", () => {
       const ctx = makeCtx({
-        tasks: [makeTask({ id: "t1", title: "Report", deadline: "2026-03-01T00:00:00.000Z" })],
+        tasks: [makeTask({ id: "t1", title: "Report", deadline: "2026-03-01" })],
       });
       const nudges = evaluateNudges(ctx);
       const n = nudges.find((n) => n.type === "deadline_approaching");
@@ -122,7 +122,7 @@ describe("evaluateNudges", () => {
 
     it("does not fire for deadline in 2+ days", () => {
       const ctx = makeCtx({
-        tasks: [makeTask({ deadline: "2026-03-02T00:00:00.000Z" })],
+        tasks: [makeTask({ deadline: "2026-03-02" })],
       });
       const nudges = evaluateNudges(ctx);
       expect(nudges.find((n) => n.type === "deadline_approaching")).toBeUndefined();
@@ -137,7 +137,7 @@ describe("evaluateNudges", () => {
           makeTask({
             id: "t1",
             title: "Old task",
-            createdAt: "2026-02-14T00:00:00.000Z",
+            createdAt: "2026-02-14T12:00:00.000Z",
           }),
         ],
       });
@@ -151,8 +151,8 @@ describe("evaluateNudges", () => {
       const ctx = makeCtx({
         tasks: [
           makeTask({
-            createdAt: "2026-02-01T00:00:00.000Z",
-            dueDate: "2026-03-01T00:00:00.000Z",
+            createdAt: "2026-02-01T12:00:00.000Z",
+            dueDate: "2026-03-01",
           }),
         ],
       });
@@ -165,7 +165,7 @@ describe("evaluateNudges", () => {
         makeTask({
           id: `t${i}`,
           title: `Stale ${i}`,
-          createdAt: "2026-02-01T00:00:00.000Z",
+          createdAt: "2026-02-01T12:00:00.000Z",
         }),
       );
       const ctx = makeCtx({ tasks });
@@ -176,7 +176,7 @@ describe("evaluateNudges", () => {
 
     it("does not fire for recent tasks", () => {
       const ctx = makeCtx({
-        tasks: [makeTask({ createdAt: "2026-02-20T00:00:00.000Z" })],
+        tasks: [makeTask({ createdAt: "2026-02-20T12:00:00.000Z" })],
       });
       const nudges = evaluateNudges(ctx);
       expect(nudges.find((n) => n.type === "stale_tasks")).toBeUndefined();
@@ -197,7 +197,7 @@ describe("evaluateNudges", () => {
 
     it("does not fire when today has tasks", () => {
       const ctx = makeCtx({
-        tasks: [makeTask({ dueDate: "2026-02-28T00:00:00.000Z" })],
+        tasks: [makeTask({ dueDate: "2026-02-28" })],
       });
       const nudges = evaluateNudges(ctx);
       expect(nudges.find((n) => n.type === "empty_today")).toBeUndefined();
@@ -209,8 +209,8 @@ describe("evaluateNudges", () => {
     it("fires when estimated time exceeds capacity", () => {
       const ctx = makeCtx({
         tasks: [
-          makeTask({ id: "t1", dueDate: "2026-02-28T00:00:00.000Z", estimatedMinutes: 300 }),
-          makeTask({ id: "t2", dueDate: "2026-02-28T00:00:00.000Z", estimatedMinutes: 300 }),
+          makeTask({ id: "t1", dueDate: "2026-02-28", estimatedMinutes: 300 }),
+          makeTask({ id: "t2", dueDate: "2026-02-28", estimatedMinutes: 300 }),
         ],
         capacityMinutes: 480,
       });
@@ -225,8 +225,8 @@ describe("evaluateNudges", () => {
     it("includes overdue tasks in workload", () => {
       const ctx = makeCtx({
         tasks: [
-          makeTask({ id: "t1", dueDate: "2026-02-27T00:00:00.000Z", estimatedMinutes: 300 }),
-          makeTask({ id: "t2", dueDate: "2026-02-28T00:00:00.000Z", estimatedMinutes: 300 }),
+          makeTask({ id: "t1", dueDate: "2026-02-27", estimatedMinutes: 300 }),
+          makeTask({ id: "t2", dueDate: "2026-02-28", estimatedMinutes: 300 }),
         ],
         capacityMinutes: 480,
       });
@@ -236,7 +236,7 @@ describe("evaluateNudges", () => {
 
     it("does not fire when under capacity", () => {
       const ctx = makeCtx({
-        tasks: [makeTask({ dueDate: "2026-02-28T00:00:00.000Z", estimatedMinutes: 60 })],
+        tasks: [makeTask({ dueDate: "2026-02-28", estimatedMinutes: 60 })],
         capacityMinutes: 480,
       });
       const nudges = evaluateNudges(ctx);
@@ -258,7 +258,7 @@ describe("evaluateNudges", () => {
 
     it("generates deterministic IDs", () => {
       const ctx = makeCtx({
-        tasks: [makeTask({ id: "t1", dueDate: "2026-02-26T00:00:00.000Z" })],
+        tasks: [makeTask({ id: "t1", dueDate: "2026-02-26" })],
       });
       const nudges1 = evaluateNudges(ctx);
       const nudges2 = evaluateNudges(ctx);

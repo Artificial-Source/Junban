@@ -5,6 +5,11 @@
 
 import type { ToolRegistry } from "../registry.js";
 import type { Task } from "../../../core/types.js";
+import {
+  calendarDayKey,
+  currentCalendarDayKey,
+  shiftCalendarDayKey,
+} from "../../../utils/calendar-day.js";
 
 const MAX_LIST_SIZE = 10;
 const MAX_TITLE_LENGTH = 60;
@@ -18,7 +23,7 @@ function truncTitle(title: string): string {
 }
 
 function isoDate(date: Date): string {
-  return date.toISOString().split("T")[0];
+  return currentCalendarDayKey(date);
 }
 
 function getTimeBucket(hour: number): TimeBucket {
@@ -64,10 +69,7 @@ export function registerWeeklyReviewTool(registry: ToolRegistry): void {
     },
     async (args, ctx) => {
       const weekStartStr = (args.weekStartDate as string) || getLastMonday();
-      const weekStart = new Date(weekStartStr + "T00:00:00");
-      const weekEnd = new Date(weekStart);
-      weekEnd.setDate(weekEnd.getDate() + 6);
-      const weekEndStr = isoDate(weekEnd);
+      const weekEndStr = shiftCalendarDayKey(weekStartStr, 6);
 
       // Fetch all tasks
       const allTasks = await ctx.taskService.list({});
@@ -77,8 +79,8 @@ export function registerWeeklyReviewTool(registry: ToolRegistry): void {
       // Filter to the 7-day window
       function inWeek(dateStr: string | null): boolean {
         if (!dateStr) return false;
-        const d = dateStr.split("T")[0];
-        return d >= weekStartStr && d <= weekEndStr;
+        const day = calendarDayKey(dateStr);
+        return day !== null && day >= weekStartStr && day <= weekEndStr;
       }
 
       const completedInWeek = completedTasks.filter((t) => inWeek(t.completedAt));
@@ -112,19 +114,16 @@ export function registerWeeklyReviewTool(registry: ToolRegistry): void {
       }[] = [];
 
       for (let i = 0; i < 7; i++) {
-        const d = new Date(weekStart);
-        d.setDate(d.getDate() + i);
-        const dStr = isoDate(d);
-        const dayName = DAY_NAMES[d.getDay()];
+        const dStr = shiftCalendarDayKey(weekStartStr, i);
+        const dayName = DAY_NAMES[new Date(`${dStr}T12:00:00`).getDay()];
 
         dailyStats.push({
           date: dStr,
           dayName,
           completed: completedInWeek.filter(
-            (t) => t.completedAt && t.completedAt.split("T")[0] === dStr,
+            (t) => t.completedAt && calendarDayKey(t.completedAt) === dStr,
           ).length,
-          created: createdInWeek.filter((t) => t.createdAt && t.createdAt.split("T")[0] === dStr)
-            .length,
+          created: createdInWeek.filter((t) => calendarDayKey(t.createdAt) === dStr).length,
         });
       }
 
@@ -170,9 +169,10 @@ export function registerWeeklyReviewTool(registry: ToolRegistry): void {
         if (project.archived) continue;
 
         const projectTasks = allTasks.filter((t) => t.projectId === project.id);
-        const overdueTasks = projectTasks.filter(
-          (t) => t.status === "pending" && t.dueDate && t.dueDate.split("T")[0] < todayStr,
-        );
+        const overdueTasks = projectTasks.filter((t) => {
+          const dueDay = t.dueDate ? calendarDayKey(t.dueDate) : null;
+          return t.status === "pending" && dueDay !== null && dueDay < todayStr;
+        });
         const hadActivity =
           projectTasks.some((t) => inWeek(t.completedAt)) ||
           projectTasks.some((t) => inWeek(t.createdAt));
@@ -196,17 +196,18 @@ export function registerWeeklyReviewTool(registry: ToolRegistry): void {
 
       // Overdue tasks (as of now)
       const overdueTasks = allTasks
-        .filter((t) => t.status === "pending" && t.dueDate && t.dueDate.split("T")[0] < todayStr)
+        .filter((t) => {
+          const dueDay = t.dueDate ? calendarDayKey(t.dueDate) : null;
+          return t.status === "pending" && dueDay !== null && dueDay < todayStr;
+        })
         .sort((a, b) => (a.priority ?? 5) - (b.priority ?? 5));
 
       // Streak calculation
       let streakDays = 0;
       for (let i = 0; i < STREAK_MAX_DAYS; i++) {
-        const d = new Date(todayStr + "T00:00:00");
-        d.setDate(d.getDate() - i);
-        const dStr = isoDate(d);
+        const dStr = shiftCalendarDayKey(todayStr, -i);
         const hasCompletion = completedTasks.some(
-          (t) => t.completedAt && t.completedAt.split("T")[0] === dStr,
+          (t) => t.completedAt && calendarDayKey(t.completedAt) === dStr,
         );
         if (hasCompletion) {
           streakDays++;

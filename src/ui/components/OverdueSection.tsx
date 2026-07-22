@@ -4,6 +4,7 @@ import type { Task, Project } from "../../core/types.js";
 import type { TaskMutationOutcome } from "../task-mutations.js";
 import { useTaskCompletion } from "../hooks/useTaskCompletion.js";
 import { TaskMutationFeedback } from "./TaskMutationFeedback.js";
+import { formatDate } from "../../utils/dates.js";
 
 /** Map priority level to Tailwind border color class for the checkbox circle */
 function getPriorityBorderClass(priority: number | null): string {
@@ -74,13 +75,7 @@ function OverdueTaskRow({
         <span className="block truncate text-sm text-on-surface">{task.title}</span>
         <span className="mt-0.5 flex items-center gap-1 text-xs font-medium text-error">
           <Calendar size={11} aria-hidden="true" />
-          {new Date(task.dueDate!).toLocaleDateString(undefined, {
-            month: "short",
-            day: "numeric",
-            year: "numeric",
-            hour: "numeric",
-            minute: "2-digit",
-          })}
+          {formatDate(task.dueDate!, task.dueTime)}
         </span>
       </button>
       {project && (

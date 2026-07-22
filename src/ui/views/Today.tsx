@@ -14,6 +14,7 @@ import { TodayTaskList } from "./today/TodayTaskList.js";
 import { WorkloadCapacityBar } from "./today/WorkloadCapacityBar.js";
 import { useWeeklyReviewData } from "./today/useWeeklyReviewData.js";
 import type { RegisterNavigationBlocker } from "../hooks/useRouting.js";
+import { calendarDayKey } from "../../utils/calendar-day.js";
 
 const EatTheFrog = lazy(() =>
   import("../components/EatTheFrog.js").then((module) => ({ default: module.EatTheFrog })),
@@ -94,17 +95,29 @@ export function Today({
 
   const overdueTasks = useMemo(
     () =>
-      tasks.filter((t) => t.status === "pending" && t.dueDate && t.dueDate.split("T")[0] < today),
+      tasks.filter((t) => {
+        const dueDay = t.dueDate ? calendarDayKey(t.dueDate) : null;
+        return t.status === "pending" && dueDay !== null && dueDay < today;
+      }),
     [tasks, today],
   );
 
   const todayTasks = useMemo(
-    () => tasks.filter((t) => t.status === "pending" && t.dueDate?.startsWith(today)),
+    () =>
+      tasks.filter(
+        (t) => t.status === "pending" && t.dueDate !== null && calendarDayKey(t.dueDate) === today,
+      ),
     [tasks, today],
   );
 
   const todayCompletedCount = useMemo(
-    () => tasks.filter((t) => t.status === "completed" && t.completedAt?.startsWith(today)).length,
+    () =>
+      tasks.filter(
+        (t) =>
+          t.status === "completed" &&
+          t.completedAt !== null &&
+          calendarDayKey(t.completedAt) === today,
+      ).length,
     [tasks, today],
   );
 

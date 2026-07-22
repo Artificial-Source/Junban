@@ -12,6 +12,11 @@
 
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { AppServices } from "../bootstrap.js";
+import {
+  calendarDayKey,
+  currentCalendarDayKey,
+  shiftCalendarDayKey,
+} from "../utils/calendar-day.js";
 
 /** Summarize a task for resource responses (drop heavy fields). */
 function summarizeTask(t: {
@@ -37,7 +42,7 @@ function summarizeTask(t: {
 }
 
 export function registerMcpResources(server: McpServer, services: AppServices): void {
-  const { taskService, projectService, tagService, statsService } = services;
+  const { taskService, projectService, tagService } = services;
 
   // --- Static resources ---
 
@@ -62,11 +67,18 @@ export function registerMcpResources(server: McpServer, services: AppServices): 
   server.registerResource(
     "today_tasks",
     "junban://tasks/today",
-    { description: "Tasks due today (including overdue)", mimeType: "application/json" },
+    {
+      description:
+        "Tasks due on or before the current UTC calendar day (includes overdue tasks). Date-only values stay floating; timestamps are classified in UTC because MCP cannot know a remote browser timezone.",
+      mimeType: "application/json",
+    },
     async () => {
-      const today = new Date().toISOString().split("T")[0];
+      const today = currentCalendarDayKey(new Date(), "utc");
       const pending = await taskService.list({ status: "pending" });
-      const todayTasks = pending.filter((t) => t.dueDate && t.dueDate.split("T")[0] <= today);
+      const todayTasks = pending.filter((t) => {
+        const dueDay = t.dueDate ? calendarDayKey(t.dueDate, "utc") : null;
+        return dueDay !== null && dueDay <= today;
+      });
       return {
         contents: [
           {
@@ -82,11 +94,18 @@ export function registerMcpResources(server: McpServer, services: AppServices): 
   server.registerResource(
     "overdue_tasks",
     "junban://tasks/overdue",
-    { description: "Overdue tasks (due before today)", mimeType: "application/json" },
+    {
+      description:
+        "Tasks due before the current UTC calendar day. Date-only values stay floating; timestamps are classified in UTC because MCP cannot know a remote browser timezone.",
+      mimeType: "application/json",
+    },
     async () => {
-      const today = new Date().toISOString().split("T")[0];
+      const today = currentCalendarDayKey(new Date(), "utc");
       const pending = await taskService.list({ status: "pending" });
-      const overdue = pending.filter((t) => t.dueDate && t.dueDate.split("T")[0] < today);
+      const overdue = pending.filter((t) => {
+        const dueDay = t.dueDate ? calendarDayKey(t.dueDate, "utc") : null;
+        return dueDay !== null && dueDay < today;
+      });
       return {
         contents: [
           {
@@ -139,10 +158,27 @@ export function registerMcpResources(server: McpServer, services: AppServices): 
   server.registerResource(
     "today_stats",
     "junban://stats/today",
-    { description: "Today's productivity stats and current streak", mimeType: "application/json" },
+    {
+      description:
+        "Productivity stats and completion streak for the current UTC calendar day; MCP cannot infer a remote browser timezone.",
+      mimeType: "application/json",
+    },
     async () => {
-      const todayStat = await statsService.getToday();
-      const streak = await statsService.getCurrentStreak();
+      const today = currentCalendarDayKey(new Date(), "utc");
+      const todayStat = services.storage.getDailyStat(today) ?? {
+        date: today,
+        tasksCompleted: 0,
+        tasksCreated: 0,
+        minutesTracked: 0,
+        streak: 0,
+      };
+      let streak = 0;
+      while (true) {
+        const day = shiftCalendarDayKey(today, -streak);
+        const stat = services.storage.getDailyStat(day);
+        if (!stat || stat.tasksCompleted < 1) break;
+        streak++;
+      }
       return {
         contents: [
           {

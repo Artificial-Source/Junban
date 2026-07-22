@@ -6,6 +6,7 @@
 
 import { useState, useCallback } from "react";
 import { CheckCircle2, Circle, Flag, Calendar } from "lucide-react";
+import { calendarDayKey } from "../../utils/calendar-day.js";
 
 interface ChatTaskCardProps {
   task: {
@@ -80,7 +81,7 @@ export function ChatTaskCard({ task, onClick, onComplete }: ChatTaskCardProps) {
       {task.dueDate && (
         <span className="shrink-0 flex items-center gap-0.5 text-[10px] text-on-surface-muted">
           <Calendar size={9} />
-          {task.dueDate.slice(0, 10)}
+          {calendarDayKey(task.dueDate) ?? task.dueDate}
         </span>
       )}
     </>

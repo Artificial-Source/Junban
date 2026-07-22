@@ -3,6 +3,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { XCircle } from "lucide-react";
 import type { Task, Project } from "../../core/types.js";
 import { EmptyState } from "../components/EmptyState.js";
+import { calendarDayKey } from "../../utils/calendar-day.js";
 
 /** Virtualize only when the total item count exceeds this threshold. */
 const VIRTUALIZE_THRESHOLD = 50;
@@ -67,7 +68,7 @@ export function Cancelled({ tasks, projects, onSelectTask, onRestoreTask }: Canc
 
     for (const task of cancelledTasks) {
       const dateField = task.completedAt ?? task.updatedAt;
-      const day = dateField.split("T")[0] ?? "unknown";
+      const day = calendarDayKey(dateField) ?? "unknown";
       if (day !== currentDate) {
         if (currentGroup.length > 0) {
           groups.push({ date: currentDate, tasks: currentGroup });

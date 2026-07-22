@@ -1,5 +1,10 @@
 import { useState } from "react";
 import { CheckCircle2, AlertTriangle, Clock, Tag, ChevronDown, ChevronRight } from "lucide-react";
+import {
+  calendarDayDifference,
+  calendarDayKey,
+  currentCalendarDayKey,
+} from "../../../utils/calendar-day.js";
 
 export const PRIORITY_COLORS: Record<number, string> = {
   1: "bg-error/80 text-white",
@@ -16,14 +21,14 @@ export const PRIORITY_LABELS: Record<number, string> = {
 };
 
 export function formatDueLabel(dueDate: string): string {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const due = new Date(dueDate);
-  due.setHours(0, 0, 0, 0);
-  const diff = Math.round((due.getTime() - today.getTime()) / 86400000);
+  const dueDay = calendarDayKey(dueDate);
+  if (dueDay === null) return dueDate;
+  const today = currentCalendarDayKey();
+  const diff = calendarDayDifference(dueDay, today);
   if (diff < 0) return `${Math.abs(diff)}d overdue`;
   if (diff === 0) return "Today";
   if (diff === 1) return "Tomorrow";
+  const due = new Date(`${dueDay}T00:00:00`);
   if (diff <= 7) return `${due.toLocaleDateString("en", { weekday: "short" })}`;
   return due.toLocaleDateString("en", { month: "short", day: "numeric" });
 }
@@ -87,7 +92,8 @@ export function TaskListCard({
       <div className="space-y-px">
         {visibleTasks.map((task, i) => {
           const isCompleted = task.status === "completed";
-          const isOverdue = !isCompleted && task.dueDate && new Date(task.dueDate) < new Date();
+          const dueDay = task.dueDate ? calendarDayKey(task.dueDate) : null;
+          const isOverdue = !isCompleted && dueDay !== null && dueDay < currentCalendarDayKey();
           return (
             <button
               key={task.id ?? i}

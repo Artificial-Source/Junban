@@ -1,6 +1,7 @@
 import React from "react";
 import { Calendar, Clock, Repeat, Bell } from "lucide-react";
 import type { Task } from "../../../core/types.js";
+import { formatDate } from "../../../utils/dates.js";
 import { FrogIcon, getDreadLevelColor } from "../DreadLevelSelector.js";
 import { formatRecurrenceLabel } from "../RecurrencePicker.js";
 import { useGeneralSettings } from "../../context/SettingsContext.js";
@@ -111,7 +112,7 @@ export const TaskItemContent = React.memo(function TaskItemContent({
               }`}
             >
               <Calendar size={11} />
-              {new Date(task.dueDate).toLocaleDateString()}
+              {formatDate(task.dueDate)}
             </span>
           )}
           {task.remindAt && <Bell size={12} className="text-warning flex-shrink-0" />}

@@ -72,8 +72,8 @@ export function registerAnalyzePatternsTool(registry: ToolRegistry): void {
 
       for (const task of inWindow) {
         const completedDate = new Date(task.completedAt!);
-        byHour[completedDate.getUTCHours()]++;
-        byWeekday[dayNames[completedDate.getUTCDay()]]++;
+        byHour[completedDate.getHours()]++;
+        byWeekday[dayNames[completedDate.getDay()]]++;
 
         // Time-to-complete
         const createdDate = new Date(task.createdAt);

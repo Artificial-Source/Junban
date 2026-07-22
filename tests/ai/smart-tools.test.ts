@@ -14,6 +14,7 @@ import { createDefaultToolRegistry } from "../../src/ai/tool-registry.js";
 import { createTestServices } from "../integration/helpers.js";
 import type { ToolContext } from "../../src/ai/tools/types.js";
 import type { TaskService } from "../../src/core/tasks.js";
+import { currentCalendarDayKey } from "../../src/utils/calendar-day.js";
 
 function exec(
   registry: ToolRegistry,
@@ -194,8 +195,8 @@ describe("analyze_workload", () => {
   });
 
   it("buckets tasks by due date", async () => {
-    const today = new Date().toISOString().split("T")[0];
-    const dueDate = `${today}T12:00:00.000Z`;
+    const today = currentCalendarDayKey();
+    const dueDate = today;
     await taskService.create({
       title: "Today task",
       tags: [],
@@ -210,8 +211,8 @@ describe("analyze_workload", () => {
   });
 
   it("detects overloaded days (>5 tasks)", async () => {
-    const today = new Date().toISOString().split("T")[0];
-    const dueDate = `${today}T12:00:00.000Z`;
+    const today = currentCalendarDayKey();
+    const dueDate = today;
     for (let i = 0; i < 6; i++) {
       await taskService.create({
         title: `Task ${i}`,
@@ -236,7 +237,7 @@ describe("analyze_workload", () => {
   it("identifies overdue tasks", async () => {
     const yesterday = new Date();
     yesterday.setDate(yesterday.getDate() - 1);
-    const dueDate = `${yesterday.toISOString().split("T")[0]}T12:00:00.000Z`;
+    const dueDate = currentCalendarDayKey(yesterday);
     await taskService.create({
       title: "Overdue task",
       tags: [],
@@ -258,23 +259,23 @@ describe("analyze_workload", () => {
     const tomorrow = new Date();
     tomorrow.setDate(tomorrow.getDate() + 1);
 
-    const todayStr = today.toISOString().split("T")[0];
-    const tomorrowStr = tomorrow.toISOString().split("T")[0];
+    const todayStr = currentCalendarDayKey(today);
+    const tomorrowStr = currentCalendarDayKey(tomorrow);
 
     await taskService.create({
       title: "Task A",
       tags: [],
-      dueDate: `${todayStr}T12:00:00.000Z`,
+      dueDate: todayStr,
     });
     await taskService.create({
       title: "Task B",
       tags: [],
-      dueDate: `${todayStr}T12:00:00.000Z`,
+      dueDate: todayStr,
     });
     await taskService.create({
       title: "Task C",
       tags: [],
-      dueDate: `${tomorrowStr}T12:00:00.000Z`,
+      dueDate: tomorrowStr,
     });
 
     const result = await exec(registry, "analyze_workload", {}, ctx);
@@ -712,11 +713,11 @@ describe("check_overcommitment", () => {
   });
 
   it("returns not overloaded for light day", async () => {
-    const today = new Date().toISOString().split("T")[0];
+    const today = currentCalendarDayKey();
     await taskService.create({
       title: "One task",
       tags: [],
-      dueDate: `${today}T12:00:00.000Z`,
+      dueDate: today,
     });
 
     const result = await exec(registry, "check_overcommitment", { date: today }, ctx);
@@ -726,12 +727,12 @@ describe("check_overcommitment", () => {
   });
 
   it("returns overloaded when >5 tasks on date", async () => {
-    const today = new Date().toISOString().split("T")[0];
+    const today = currentCalendarDayKey();
     for (let i = 0; i < 6; i++) {
       await taskService.create({
         title: `Task ${i}`,
         tags: [],
-        dueDate: `${today}T12:00:00.000Z`,
+        dueDate: today,
       });
     }
 
@@ -742,14 +743,14 @@ describe("check_overcommitment", () => {
   });
 
   it("returns overloaded when priority weight >12", async () => {
-    const today = new Date().toISOString().split("T")[0];
+    const today = currentCalendarDayKey();
     // 4 P1 tasks = priority weight 16 (4 * 4)
     for (let i = 0; i < 4; i++) {
       await taskService.create({
         title: `Urgent ${i}`,
         tags: [],
         priority: 1,
-        dueDate: `${today}T12:00:00.000Z`,
+        dueDate: today,
       });
     }
 
@@ -761,12 +762,12 @@ describe("check_overcommitment", () => {
   it("counts overdue tasks", async () => {
     const yesterday = new Date();
     yesterday.setDate(yesterday.getDate() - 1);
-    const yesterdayStr = yesterday.toISOString().split("T")[0];
+    const yesterdayStr = currentCalendarDayKey(yesterday);
 
     await taskService.create({
       title: "Overdue task",
       tags: [],
-      dueDate: `${yesterdayStr}T12:00:00.000Z`,
+      dueDate: yesterdayStr,
     });
 
     const result = await exec(registry, "check_overcommitment", {}, ctx);
@@ -774,19 +775,19 @@ describe("check_overcommitment", () => {
   });
 
   it("defaults to today when no date provided", async () => {
-    const today = new Date().toISOString().split("T")[0];
+    const today = currentCalendarDayKey();
 
     const result = await exec(registry, "check_overcommitment", {}, ctx);
     expect(result.date).toBe(today);
   });
 
   it("suggests lighter day when overloaded", async () => {
-    const today = new Date().toISOString().split("T")[0];
+    const today = currentCalendarDayKey();
     for (let i = 0; i < 6; i++) {
       await taskService.create({
         title: `Task ${i}`,
         tags: [],
-        dueDate: `${today}T12:00:00.000Z`,
+        dueDate: today,
       });
     }
 

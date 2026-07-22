@@ -30,8 +30,8 @@ function makeTask(overrides: Partial<Task> = {}): Task {
     sectionId: null,
     tags: [],
     sortOrder: 0,
-    createdAt: "2026-02-28T00:00:00.000Z",
-    updatedAt: "2026-02-28T00:00:00.000Z",
+    createdAt: "2026-02-28T12:00:00.000Z",
+    updatedAt: "2026-02-28T12:00:00.000Z",
     ...overrides,
   };
 }
@@ -91,7 +91,7 @@ describe("useNudges", () => {
   });
 
   it("returns nudges from task state", () => {
-    const tasks = [makeTask({ id: "t1", dueDate: "2026-02-26T00:00:00.000Z" })];
+    const tasks = [makeTask({ id: "t1", dueDate: "2026-02-26" })];
     const { result } = renderHook(() =>
       useNudges({ tasks, settings: makeSettings(), intervalMs: NO_INTERVAL }),
     );
@@ -125,7 +125,7 @@ describe("useNudges", () => {
   });
 
   it("dismiss removes nudge from active list", () => {
-    const tasks = [makeTask({ id: "t1", dueDate: "2026-02-26T00:00:00.000Z" })];
+    const tasks = [makeTask({ id: "t1", dueDate: "2026-02-26" })];
     const { result } = renderHook(() =>
       useNudges({ tasks, settings: makeSettings(), intervalMs: NO_INTERVAL }),
     );
@@ -145,7 +145,7 @@ describe("useNudges", () => {
   });
 
   it("dismissed nudges stay dismissed after re-render", () => {
-    const tasks = [makeTask({ id: "t1", dueDate: "2026-02-26T00:00:00.000Z" })];
+    const tasks = [makeTask({ id: "t1", dueDate: "2026-02-26" })];
     const { result, rerender } = renderHook(
       ({ tasks, settings }) => useNudges({ tasks, settings, intervalMs: NO_INTERVAL }),
       { initialProps: { tasks, settings: makeSettings() } },
@@ -181,7 +181,7 @@ describe("useNudges", () => {
     expect(result.current.activeNudges.find((n) => n.type === "empty_today")).toBeDefined();
 
     // Add a today task
-    const updatedTasks = [makeTask({ id: "t2", dueDate: "2026-02-28T00:00:00.000Z" })];
+    const updatedTasks = [makeTask({ id: "t2", dueDate: "2026-02-28" })];
     rerender({ tasks: updatedTasks, settings: makeSettings() });
 
     act(() => {
@@ -194,11 +194,11 @@ describe("useNudges", () => {
 
   it("produces no duplicate IDs", () => {
     const tasks = [
-      makeTask({ id: "t1", dueDate: "2026-02-26T00:00:00.000Z" }),
+      makeTask({ id: "t1", dueDate: "2026-02-26" }),
       makeTask({
         id: "t2",
-        dueDate: "2026-02-27T00:00:00.000Z",
-        createdAt: "2026-02-01T00:00:00.000Z",
+        dueDate: "2026-02-27",
+        createdAt: "2026-02-01T12:00:00.000Z",
       }),
     ];
     const { result } = renderHook(() =>

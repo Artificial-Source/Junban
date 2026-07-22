@@ -1,5 +1,6 @@
 import type { ToolContext } from "./tools/types.js";
 import type { IStorage } from "../storage/interface.js";
+import { calendarDayKey, currentCalendarDayKey } from "../utils/calendar-day.js";
 
 /**
  * Gather live context from services for the system message.
@@ -15,7 +16,7 @@ export async function gatherContext(
   },
 ): Promise<string> {
   const { taskService, projectService } = services;
-  const todayISO = new Date().toISOString().split("T")[0];
+  const todayISO = currentCalendarDayKey();
   const compact = options?.compact ?? false;
   const voiceCall = options?.voiceCall ?? false;
   const storage = options?.storage ?? services.storage;
@@ -25,7 +26,10 @@ export async function gatherContext(
   const projects = await projectService.list();
 
   const pending = allTasks.filter((t) => t.status === "pending");
-  const overdue = pending.filter((t) => t.dueDate && t.dueDate < todayISO);
+  const overdue = pending.filter((t) => {
+    const dueDay = t.dueDate ? calendarDayKey(t.dueDate) : null;
+    return dueDay !== null && dueDay < todayISO;
+  });
 
   const voiceCallBlock = voiceCall
     ? `## Voice Call Mode
@@ -49,7 +53,7 @@ You are in a live voice call with the user. Follow these rules:
     return voiceCallBlock + lines.join(". ") + ".";
   }
 
-  const dueToday = pending.filter((t) => t.dueDate?.startsWith(todayISO));
+  const dueToday = pending.filter((t) => t.dueDate && calendarDayKey(t.dueDate) === todayISO);
   const highPriority = pending.filter((t) => t.priority === 1 || t.priority === 2);
   const noPriority = pending.filter((t) => t.priority === null);
 

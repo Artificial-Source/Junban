@@ -5,6 +5,7 @@ import type { TimeBlock, TimeSlot } from "../types.js";
 import type { TimeBlockStore } from "../store.js";
 import { isTaskScheduled } from "../task-linking.js";
 import { formatDateStr } from "../components/TimelineColumn.js";
+import { calendarDayKey } from "../../../../utils/calendar-day.js";
 import { type ViewMode, getDateRangeStrings, findActiveBlock, SIDEBAR_DEFAULT_WIDTH } from "../utils/timeblocking-utils.js";
 import type TimeblockingPlugin from "../index.js";
 
@@ -182,9 +183,10 @@ export function useTimeblockingState(plugin: TimeblockingPlugin, store: TimeBloc
     const unscheduled: Task[] = [];
 
     for (const t of pending) {
-      if (t.dueDate && t.dueDate < todayStr) {
+      const dueDay = t.dueDate ? calendarDayKey(t.dueDate) : null;
+      if (dueDay !== null && dueDay < todayStr) {
         overdue.push(t);
-      } else if (t.dueDate === todayStr) {
+      } else if (dueDay === todayStr) {
         today.push(t);
       } else {
         unscheduled.push(t);

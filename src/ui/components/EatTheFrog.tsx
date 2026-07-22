@@ -4,6 +4,7 @@ import type { Task } from "../../core/types.js";
 import { FrogIcon, getDreadLevelColor } from "./DreadLevelSelector.js";
 import { isTaskMutationApplied, type TaskMutationOutcome } from "../task-mutations.js";
 import { TaskMutationFeedback, taskMutationThrownMessage } from "./TaskMutationFeedback.js";
+import { calendarDayKey } from "../../utils/calendar-day.js";
 
 interface EatTheFrogProps {
   tasks: Task[];
@@ -29,7 +30,9 @@ export function selectFrogTask(tasks: Task[]): Task | null {
 
     // Earliest due time (null last)
     if (a.dueDate && b.dueDate) {
-      const dateDiff = a.dueDate.localeCompare(b.dueDate);
+      const dateDiff = (calendarDayKey(a.dueDate) ?? a.dueDate).localeCompare(
+        calendarDayKey(b.dueDate) ?? b.dueDate,
+      );
       if (dateDiff !== 0) return dateDiff;
     } else if (a.dueDate) {
       return -1;

@@ -29,7 +29,7 @@ function todayTask(): Task {
     description: null,
     status: "pending",
     priority: null,
-    dueDate: "2026-07-13T00:00:00.000Z",
+    dueDate: "2026-07-13",
     dueTime: false,
     completedAt: null,
     projectId: null,

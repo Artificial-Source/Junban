@@ -33,7 +33,7 @@ function makeTask(overrides: Partial<Task> = {}): Task {
     description: null,
     status: "pending",
     priority: null,
-    dueDate: "2026-02-21T00:00:00.000Z",
+    dueDate: "2026-02-21",
     dueTime: false,
     completedAt: null,
     projectId: null,

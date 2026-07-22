@@ -5,6 +5,7 @@ import { createTestServices } from "../integration/helpers.js";
 import type { ToolContext } from "../../src/ai/tools/types.js";
 import type { TaskService } from "../../src/core/tasks.js";
 import type { ProjectService } from "../../src/core/projects.js";
+import { currentCalendarDayKey } from "../../src/utils/calendar-day.js";
 
 function exec(
   registry: ToolRegistry,
@@ -15,14 +16,10 @@ function exec(
   return registry.execute(name, args, ctx).then((r) => JSON.parse(r));
 }
 
-function _todayISO(): string {
-  return new Date().toISOString().split("T")[0];
-}
-
 function daysAgo(n: number): string {
   const d = new Date();
   d.setDate(d.getDate() - n);
-  return d.toISOString().split("T")[0];
+  return currentCalendarDayKey(d);
 }
 
 /** Get last Monday as YYYY-MM-DD. */
@@ -32,7 +29,7 @@ function getLastMonday(): string {
   const diff = day === 0 ? 6 : day - 1;
   const daysBack = diff === 0 ? 7 : diff;
   now.setDate(now.getDate() - daysBack);
-  return now.toISOString().split("T")[0];
+  return currentCalendarDayKey(now);
 }
 
 describe("weekly_review", () => {

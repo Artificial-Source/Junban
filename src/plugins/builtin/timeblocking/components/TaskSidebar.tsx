@@ -2,6 +2,7 @@ import { useState, useRef } from "react";
 import { useDraggable } from "@dnd-kit/core";
 import { Calendar, ChevronDown, ChevronRight, AlertCircle, Clock, Inbox } from "lucide-react";
 import type { Task } from "../../../../core/types.js";
+import { calendarDayKey } from "../../../../utils/calendar-day.js";
 
 interface TaskSidebarProps {
   tasks: Task[];
@@ -52,6 +53,7 @@ function DraggableTask({
   const style: React.CSSProperties = transform
     ? { transform: `translate3d(${transform.x}px, ${transform.y}px, 0)` }
     : {};
+  const dueDay = task.dueDate ? calendarDayKey(task.dueDate) : null;
 
   return (
     <div
@@ -87,10 +89,12 @@ function DraggableTask({
           {task.dueDate && (
             <span className="flex items-center gap-0.5">
               <Calendar size={10} />
-              {new Date(task.dueDate + "T00:00:00").toLocaleDateString("en-US", {
-                month: "short",
-                day: "numeric",
-              })}
+              {dueDay
+                ? new Date(`${dueDay}T00:00:00`).toLocaleDateString("en-US", {
+                    month: "short",
+                    day: "numeric",
+                  })
+                : task.dueDate}
             </span>
           )}
           {task.estimatedMinutes && (

@@ -278,3 +278,7 @@ If you discover a security vulnerability in Junban:
 4. We will acknowledge within 48 hours and provide a timeline for a fix
 
 For plugin vulnerabilities, open an issue in the plugin's repository and notify us so we can flag it in the registry.
+
+## Complete backup security boundary
+
+Complete backup is sensitive and uses authenticated `GET`/`POST /api/backup/complete` with `no-store` responses; restore POST requires `Idempotency-Key`. The `junban-complete-backup` v1 projection excludes API tokens, encryption keys, plugin permissions/trust grants, packages/external files, and live reminder claims. AI API/OAuth secrets are included only as current `enc:v2` ciphertext, with a portability warning because device key material is never exported. Restore is fresh/restore-ready only, validates exact identity/checksum conflicts before writes, and records no task content in diagnostics.

@@ -175,9 +175,9 @@ Full browser-based client (requires Junban Sync).
 | CLI                         | Mostly done    | Core commands shipped; richer picker UX is open           |
 | Plugin System               | Complete       | Trusted-local plugin platform is shipped                  |
 | AI Assistant                | Mature         | Multi-provider AI, voice, MCP, and more ideas             |
-| Storage & Data              | Complete       | SQLite and Markdown storage are both supported            |
+| Storage & Data              | Complete       | SQLite and Markdown storage plus strict complete backup/restore are supported |
 | Testing                     | Complete       | Broad automated coverage with green E2E baseline          |
-| Hardening & Quality         | Complete       | Release, reliability, and DevOps work shipped             |
+| Hardening & Quality         | In progress    | Comprehensive dogfood remediations are integrated; broad gates and final review remain |
 | Frontend Enhancements       | Complete       | Advanced views, polish, and mobile responsiveness         |
 | QA — Bugs                   | Complete       | Known bug-fix sweep captured here is complete             |
 | Documentation               | Complete       | Contributor and product docs are in place                 |

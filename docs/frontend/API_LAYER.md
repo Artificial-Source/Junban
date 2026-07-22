@@ -668,6 +668,10 @@ interface ModelDiscoveryInfo {
   - `GET /api/settings/storage`
 - **Notes:** Hono, Vite inline, and direct-services settings adapters all await `AppSettingsService.setForClient`. Generic writes share one allowlist/value-validation transaction, reads share one sensitive-key redaction policy, and events contain only the key. Packaged direct mode resolves only after the sql.js AppData flush; a post-commit disk failure rejects with an actionable pending-save error, withholds the event, and retains an idempotent result for retry. Hono and Vite use the same async service outcome with no external flush and preserve the retryable 503 envelope if a hook is configured. Dedicated authorized contracts (AI config and community-plugin mode) use trusted raw service writes rather than exposing those keys through the generic endpoint and are outside this bounded adapter change. In direct mode, `getStorageInfo` returns the packaged desktop SQLite location (`AppData/ASF Junban/junban.db`).
 
+## Complete backup
+
+Fetch mode exposes authenticated `GET /api/backup/complete` and `POST /api/backup/complete`; the POST requires `Idempotency-Key` and both responses use sensitive `Cache-Control: no-store` behavior. Hono, Vite-inline, and direct-services mode share strict `junban-complete-backup` v1 validation, canonical checksum, bounded size/category admission, restore-ready-only atomic restore, and exact replay/conflict outcomes. Complete backup is never routed through `/api/tasks/import`.
+
 ## 9+ remediation notes
 
 - `apiFetch()` attaches only an operator-entered remote/API token. It does not retry 401 responses through `/api/session-token`, accept a runtime cookie, or read `VITE_API_TOKEN`; the removed network bootstrap cannot authorize mutations through Hono, Vite inline middleware, or a reverse proxy.

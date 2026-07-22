@@ -163,9 +163,9 @@ Local Model Flow (Whisper/Kokoro):
   - `name`: `"Browser (Web Speech API)"`
   - `needsApiKey`: `false`
   - `transcribe()` — throws Error; Browser STT does not accept audio blobs
-  - `startLiveRecognition(opts?)` — starts live microphone recognition via `SpeechRecognition` API. Returns a Promise resolving to the transcript string. Handles:
-    - `onresult` — extracts transcript from first result
-    - `onerror` — resolves empty for "no-speech"/"aborted", rejects for real errors
+  - `startLiveRecognition(opts?)` — starts live microphone recognition via `SpeechRecognition` API. Returns an abortable, generation-fenced session result. Stop, unmount, provider replacement, and teardown abort authoritative recognition before returning idle; late callbacks are discarded. Handles:
+    - `onresult` — extracts transcript from first result only when the session is current
+    - `onerror` — resolves empty for "no-speech"/"aborted", rejects for real errors; permission denial is surfaced to the UI as accessible retry guidance
     - `onend` — resolves empty if no result
     - Configures `continuous: false`, `interimResults: false`, `lang` from opts
   - `isAvailable()` — checks for `SpeechRecognition` or `webkitSpeechRecognition` in window

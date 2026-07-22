@@ -381,3 +381,11 @@ When changing this codebase:
 - The production target for this remediation is trusted local-first desktop/web usage, not a public multi-user SaaS or untrusted plugin marketplace. Protected standalone and Vite-inline API access always requires an explicit `API_TOKEN`; no network-derived cookie/bootstrap mode remains.
 - Hono and Vite remain separate route adapters. Tasks, projects, tags, sections, templates, and stats share typed transport-neutral operations, URL/ID parsing, and a three-adapter parity suite; HTTP status/envelope mapping remains adapter-owned. Vite service bootstrap is inside canonical response handling. Packaged direct mutations use a runtime-scoped idempotent gateway that distinguishes pre-commit failure from committed state awaiting persistence and retries persistence without re-running service work. Other domains should converge incrementally without moving authentication into application operations.
 - Community plugins are a trusted-code extension mechanism until process/OS isolation exists. Rich built-ins remain first-party extensions.
+
+## Calendar-day and recurrence semantics
+
+Date-only `YYYY-MM-DD` values are floating calendar dates. Timestamp instants are classified by the consuming runtime: browser-local for UI, process-local for CLI/local services, and explicit UTC for MCP resources. Shared helpers own this boundary; consumers must not classify days by truncating ISO strings. Monthly recurrence preserves its original day anchor, clamps to the last valid day in short months, and restores the anchor in later months without timezone effects for floating dates.
+
+## Complete-backup cutover
+
+Complete backup uses a strict versioned projection rather than generic task transfer. Restore admission validates the whole artifact and restore-ready target before an atomic backend transaction. Durable restore authority is committed with imported data for same-key replay; Node/Vite runtime barriers and direct sql.js flush-before-reload prevent requests or reloads from observing a partially cut-over graph.

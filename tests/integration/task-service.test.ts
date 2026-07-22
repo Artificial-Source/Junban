@@ -1,10 +1,12 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestServices } from "./helpers.js";
 import { TaskService } from "../../src/core/tasks.js";
 import { TagService } from "../../src/core/tags.js";
 import type { ProjectService } from "../../src/core/projects.js";
 import type { IStorage } from "../../src/storage/interface.js";
 import { ConflictError, NotFoundError } from "../../src/core/errors.js";
+
+const originalTimeZone = process.env.TZ;
 
 describe("TaskService (integration)", () => {
   let taskService: TaskService;
@@ -13,11 +15,17 @@ describe("TaskService (integration)", () => {
   let storage: IStorage;
 
   beforeEach(() => {
+    process.env.TZ = "UTC";
     const services = createTestServices();
     taskService = services.taskService;
     tagService = services.tagService;
     projectService = services.projectService;
     storage = services.storage;
+  });
+
+  afterEach(() => {
+    if (originalTimeZone === undefined) delete process.env.TZ;
+    else process.env.TZ = originalTimeZone;
   });
 
   describe("create", () => {
@@ -265,6 +273,63 @@ describe("TaskService (integration)", () => {
       expect(march?.dueDate).toBe("2025-03-31T10:00:00.000Z");
     });
 
+    it.each([
+      ["America/Los_Angeles", 2025, "2025-02-28"],
+      ["America/Los_Angeles", 2024, "2024-02-29"],
+      ["Pacific/Kiritimati", 2025, "2025-02-28"],
+      ["Pacific/Kiritimati", 2024, "2024-02-29"],
+    ])(
+      "keeps a floating monthly chain timezone-neutral in %s (%i)",
+      async (timeZone, year, februaryDueDate) => {
+        const originalTimeZone = process.env.TZ;
+        process.env.TZ = timeZone;
+        try {
+          const source = await taskService.create({
+            title: "Floating month end",
+            recurrence: "monthly",
+            dueDate: `${year}-01-31`,
+          });
+
+          const firstCompletion = await taskService.complete(source.id);
+          const february = await taskService.get(
+            firstCompletion.completionDelta.createdOccurrences[0].id,
+          );
+          expect(february?.dueDate).toBe(februaryDueDate);
+
+          const secondCompletion = await taskService.complete(february!.id);
+          const march = await taskService.get(
+            secondCompletion.completionDelta.createdOccurrences[0].id,
+          );
+          expect(march?.dueDate).toBe(`${year}-03-31`);
+        } finally {
+          if (originalTimeZone === undefined) delete process.env.TZ;
+          else process.env.TZ = originalTimeZone;
+        }
+      },
+    );
+
+    it.each(["America/Los_Angeles", "Pacific/Kiritimati"])(
+      "keeps a floating weekly recurrence timezone-neutral in %s",
+      async (timeZone) => {
+        const originalTimeZone = process.env.TZ;
+        process.env.TZ = timeZone;
+        try {
+          const source = await taskService.create({
+            title: "Floating weekly",
+            recurrence: "weekly",
+            dueDate: "2025-01-31",
+          });
+
+          const completion = await taskService.complete(source.id);
+          const next = await taskService.get(completion.completionDelta.createdOccurrences[0].id);
+          expect(next?.dueDate).toBe("2025-02-07");
+        } finally {
+          if (originalTimeZone === undefined) delete process.env.TZ;
+          else process.env.TZ = originalTimeZone;
+        }
+      },
+    );
+
     it("restores a leap-year month-end anchor on the following occurrence", async () => {
       const source = await taskService.create({
         title: "Leap month end",
@@ -360,7 +425,8 @@ describe("TaskService (integration)", () => {
         });
         const completion = await taskService.complete(source.id);
         const februaryId = completion.completionDelta.createdOccurrences[0].id;
-        expect((await taskService.get(februaryId))?.dueDate).toBe("2025-02-28T00:00:00.000Z");
+        expect((await taskService.get(februaryId))?.dueDate).toBe("2025-02-28");
+        await taskService.update(februaryId, { dueDate: "2025-02-28T00:00:00.000Z" });
 
         const nextCompletion = await taskService.complete(februaryId);
         const march = await taskService.get(

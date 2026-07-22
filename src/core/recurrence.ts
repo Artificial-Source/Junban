@@ -11,19 +11,29 @@
  * - "every N weeks" — every N weeks
  */
 
+export type RecurrenceCalendarBasis = "local" | "utc";
+
 export function getNextOccurrence(
   recurrence: string,
   fromDate: Date,
   monthlyAnchorDay?: number,
+  calendarBasis: RecurrenceCalendarBasis = "local",
 ): Date | null {
   const next = new Date(fromDate);
+  const getDayOfMonth = (): number =>
+    calendarBasis === "utc" ? next.getUTCDate() : next.getDate();
+  const setDayOfMonth = (day: number): void => {
+    if (calendarBasis === "utc") next.setUTCDate(day);
+    else next.setDate(day);
+  };
+  const addDays = (days: number): void => setDayOfMonth(getDayOfMonth() + days);
 
   switch (recurrence) {
     case "daily":
-      next.setDate(next.getDate() + 1);
+      addDays(1);
       return next;
     case "weekly":
-      next.setDate(next.getDate() + 7);
+      addDays(7);
       return next;
     case "monthly": {
       const anchorDay =
@@ -32,20 +42,25 @@ export function getNextOccurrence(
         monthlyAnchorDay >= 1 &&
         monthlyAnchorDay <= 31
           ? monthlyAnchorDay
-          : next.getDate();
+          : getDayOfMonth();
       // Supplying date 0 selects the target month's final day without allowing
       // the source day to overflow through a shorter month.
-      next.setMonth(next.getMonth() + 2, 0);
-      next.setDate(Math.min(anchorDay, next.getDate()));
+      if (calendarBasis === "utc") next.setUTCMonth(next.getUTCMonth() + 2, 0);
+      else next.setMonth(next.getMonth() + 2, 0);
+      setDayOfMonth(Math.min(anchorDay, getDayOfMonth()));
       return next;
     }
     case "yearly":
-      next.setFullYear(next.getFullYear() + 1);
+      if (calendarBasis === "utc") next.setUTCFullYear(next.getUTCFullYear() + 1);
+      else next.setFullYear(next.getFullYear() + 1);
       return next;
     case "weekdays": {
       do {
-        next.setDate(next.getDate() + 1);
-      } while (next.getDay() === 0 || next.getDay() === 6);
+        addDays(1);
+      } while (
+        (calendarBasis === "utc" ? next.getUTCDay() : next.getDay()) === 0 ||
+        (calendarBasis === "utc" ? next.getUTCDay() : next.getDay()) === 6
+      );
       return next;
     }
     default: {
@@ -54,8 +69,8 @@ export function getNextOccurrence(
       if (match) {
         const n = parseInt(match[1], 10);
         const unit = match[2];
-        if (unit === "day") next.setDate(next.getDate() + n);
-        if (unit === "week") next.setDate(next.getDate() + n * 7);
+        if (unit === "day") addDays(n);
+        if (unit === "week") addDays(n * 7);
         return next;
       }
       return null;

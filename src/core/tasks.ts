@@ -26,13 +26,19 @@ import { filterTasks } from "./filters.js";
 import { sortByPriority } from "./priorities.js";
 import { generateId, getNextOccurrenceId } from "../utils/ids.js";
 import { ConflictError, NotFoundError, ValidationError } from "./errors.js";
-import { getNextOccurrence } from "./recurrence.js";
+import { getNextOccurrence, type RecurrenceCalendarBasis } from "./recurrence.js";
 import { collectTaskHierarchyClosure } from "../utils/task-hierarchy.js";
 import { createLogger } from "../utils/logger.js";
 
 const logger = createLogger("tasks");
 
 type CompletionEvent = { type: "create" | "complete"; task: Task };
+
+interface ParsedRecurrenceDate {
+  date: Date;
+  representation: "floating" | "timestamp";
+  calendarBasis: RecurrenceCalendarBasis;
+}
 
 type CompletionReceiptValidator = (
   receipt: TaskCompletionReceipt,
@@ -980,16 +986,22 @@ export class TaskService {
     }
   }
 
-  private parseRecurrenceDate(
-    value: string | null,
-  ): { date: Date; representation: "floating" | "timestamp" } | null {
+  private parseRecurrenceDate(value: string | null): ParsedRecurrenceDate | null {
     if (!value) return null;
     const floating = /^\d{4}-\d{2}-\d{2}$/.test(value);
-    const date = new Date(value);
+    if (!floating && !value.includes("T")) return null;
+    const date = new Date(floating ? `${value}T00:00:00.000Z` : value);
     if (Number.isNaN(date.getTime())) return null;
     if (floating && date.toISOString().slice(0, 10) !== value) return null;
-    if (!floating && !value.includes("T")) return null;
-    return { date, representation: floating ? "floating" : "timestamp" };
+    return {
+      date,
+      representation: floating ? "floating" : "timestamp",
+      calendarBasis: floating ? "utc" : "local",
+    };
+  }
+
+  private recurrenceDayOfMonth(value: ParsedRecurrenceDate): number {
+    return value.calendarBasis === "utc" ? value.date.getUTCDate() : value.date.getDate();
   }
 
   /**
@@ -1002,7 +1014,7 @@ export class TaskService {
   ): number | undefined {
     const currentDate = this.parseRecurrenceDate(current.dueDate);
     if (!currentDate) return undefined;
-    const fallbackDay = currentDate.date.getDate();
+    const fallbackDay = this.recurrenceDayOfMonth(currentDate);
     const lineage = [current];
     const visited = new Set([current.id]);
     let cursor = current;
@@ -1023,7 +1035,7 @@ export class TaskService {
     lineage.reverse();
     const earliestDate = this.parseRecurrenceDate(lineage[0]!.dueDate);
     if (!earliestDate) return fallbackDay;
-    let anchorDay = earliestDate.date.getDate();
+    let anchorDay = this.recurrenceDayOfMonth(earliestDate);
     let previous = lineage[0]!;
     let previousDate = earliestDate;
 
@@ -1031,14 +1043,19 @@ export class TaskService {
       const occurrence = lineage[index]!;
       const occurrenceDate = this.parseRecurrenceDate(occurrence.dueDate);
       if (!occurrenceDate) return fallbackDay;
-      const expected = getNextOccurrence(previous.recurrence ?? "", previousDate.date, anchorDay);
+      const expected = getNextOccurrence(
+        previous.recurrence ?? "",
+        previousDate.date,
+        anchorDay,
+        previousDate.calendarBasis,
+      );
       if (
         previous.recurrence !== occurrence.recurrence ||
         previousDate.representation !== occurrenceDate.representation ||
         !expected ||
         expected.getTime() !== occurrenceDate.date.getTime()
       ) {
-        anchorDay = occurrenceDate.date.getDate();
+        anchorDay = this.recurrenceDayOfMonth(occurrenceDate);
       }
       previous = occurrence;
       previousDate = occurrenceDate;
@@ -1153,14 +1170,20 @@ export class TaskService {
       if (existing.recurrence && options.createNextOccurrence !== false) {
         const priorOccurrence = this.queries.getTaskByRecurrenceSourceId(existing.id)[0];
         if (!priorOccurrence) {
-          const fromDate = existing.dueDate ? new Date(existing.dueDate) : new Date();
+          const recurrenceDate = this.parseRecurrenceDate(existing.dueDate);
+          const fromDate = existing.dueDate ? recurrenceDate?.date : new Date();
           const monthlyAnchorDay =
             existing.recurrence === "monthly"
               ? this.resolveMonthlyAnchorDay(existing, traversal.tasksById)
               : undefined;
-          const nextDate = Number.isNaN(fromDate.getTime())
-            ? null
-            : getNextOccurrence(existing.recurrence, fromDate, monthlyAnchorDay);
+          const nextDate = fromDate
+            ? getNextOccurrence(
+                existing.recurrence,
+                fromDate,
+                monthlyAnchorDay,
+                recurrenceDate?.calendarBasis,
+              )
+            : null;
           if (nextDate) {
             logger.debug("Creating next recurrence", {
               originalId: existing.id,
@@ -1187,7 +1210,10 @@ export class TaskService {
                 title: existing.title,
                 description: existing.description,
                 priority: existing.priority,
-                dueDate: nextDate.toISOString(),
+                dueDate:
+                  recurrenceDate?.representation === "floating"
+                    ? nextDate.toISOString().slice(0, 10)
+                    : nextDate.toISOString(),
                 dueTime: existing.dueTime,
                 projectId: existing.projectId,
                 recurrence: existing.recurrence,

@@ -24,7 +24,7 @@ import {
   canRetryRestore,
   canCancelRestore,
   isRestoreUnresolved,
-  resetCompleteBackupRestore,
+  resetCompleteBackupRestoreForTests,
 } from "../../../src/ui/api/complete-backup-operation.js";
 
 const identity = `junban-1.${Date.now().toString(36)}.${"D".repeat(21)}`;
@@ -70,7 +70,7 @@ describe("complete-backup restore operation coordinator", () => {
     mocks.directState = { phase: "idle", identity: null, result: null };
     mocks.restoreCompleteBackup.mockReset();
     // Force-reset module-level state (outcome-unknown etc. cannot be dismissed)
-    resetCompleteBackupRestore();
+    resetCompleteBackupRestoreForTests();
   });
 
   it("starts in idle state", () => {

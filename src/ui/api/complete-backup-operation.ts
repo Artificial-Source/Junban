@@ -118,7 +118,7 @@ export function dismissRestoreError(): void {
 }
 
 /** Force-reset all operation state. Intended for test cleanup. */
-export function resetCompleteBackupRestore(): void {
+export function resetCompleteBackupRestoreForTests(): void {
   retainedArtifact = null;
   setState(DEFAULT_STATE);
 }

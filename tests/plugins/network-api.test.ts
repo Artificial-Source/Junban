@@ -70,7 +70,7 @@ describe("Plugin Network API", () => {
   });
 
   it("should log fetch requests", async () => {
-    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const logSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const networkFetch = vi.fn().mockResolvedValue(new Response("ok"));
 
     const api = createAPI(["network"], networkFetch);
@@ -82,7 +82,7 @@ describe("Plugin Network API", () => {
   });
 
   it("sanitizes credential-bearing request URLs in logs without changing the request", async () => {
-    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const logSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const networkFetch = vi.fn().mockResolvedValue(new Response("ok"));
     const rawUrl = "https://user:pass@example.com/private?token=secret#account";
 
@@ -166,7 +166,7 @@ describe("Plugin Network API", () => {
   });
 
   it("should default to GET method in logs", async () => {
-    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const logSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const networkFetch = vi.fn().mockResolvedValue(new Response("ok"));
 
     const api = createAPI(["network"], networkFetch);

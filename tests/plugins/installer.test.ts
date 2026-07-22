@@ -182,7 +182,7 @@ describe("PluginInstaller", () => {
     it("redacts signed plugin URL credentials and parameters from logs", async () => {
       const archive = createRawTar(rawValidEntries("test-plugin"));
       mockArchiveDownload(archive);
-      const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
+      const logSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
       try {
         await installer.install(

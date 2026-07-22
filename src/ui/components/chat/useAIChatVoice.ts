@@ -3,10 +3,12 @@
  * Encapsulates VAD, browser STT fallback, TTS auto-speak, and voice call setup.
  */
 
-import { useRef, useEffect, useCallback } from "react";
+import { useRef, useEffect, useCallback, useState, useLayoutEffect } from "react";
 import { useVoiceContext } from "../../context/VoiceContext.js";
 import { useVAD } from "../../hooks/useVAD.js";
 import { useVoiceCall } from "../../hooks/useVoiceCall.js";
+import { isSpeechRecognitionPermissionError } from "../../../ai/voice/speech-recognition-error.js";
+import type { STTOptions } from "../../../ai/voice/interface.js";
 import type { ChatMessage } from "../../../ai/types.js";
 
 export interface UseAIChatVoiceOptions {
@@ -16,6 +18,13 @@ export interface UseAIChatVoiceOptions {
   setVoiceCallMode: (active: boolean) => void;
 }
 
+type BrowserLiveSTT = {
+  startLiveRecognition: (opts?: STTOptions, signal?: AbortSignal) => Promise<string>;
+};
+
+const MICROPHONE_PERMISSION_GUIDANCE =
+  "Microphone access was denied. Allow microphone access in your browser settings, then retry.";
+
 export function useAIChatVoice({
   isStreaming,
   messages,
@@ -24,6 +33,14 @@ export function useAIChatVoice({
 }: UseAIChatVoiceOptions) {
   const voice = useVoiceContext();
   const wasStreamingRef = useRef(false);
+  const [browserSTT, setBrowserSTT] = useState<BrowserLiveSTT | null>(null);
+  const [voiceCallRecognitionError, setVoiceCallRecognitionError] = useState<string | null>(null);
+  const [recognitionRetryEpoch, setRecognitionRetryEpoch] = useState(0);
+  const browserRecognitionEpochRef = useRef(0);
+  const activeBrowserRecognitionRef = useRef<{
+    epoch: number;
+    controller: AbortController;
+  } | null>(null);
 
   useEffect(() => {
     void voice.ensureRegistryLoaded();
@@ -92,56 +109,112 @@ export function useAIChatVoice({
     (voice.sttProvider?.id === "browser-stt" || (isNonBrowserSTT && !vad.isSupported));
   const useBrowserSTTLoop = needBrowserSTTFallback && browserSTTAvailable;
 
-  // Browser STT recognition loop
-  const browserSTTRef = useRef<{ startLiveRecognition: () => Promise<string> } | null>(null);
   useEffect(() => {
     let cancelled = false;
-    if (!browserSTTRef.current && browserSTTAvailable) {
+    if (!browserSTT && browserSTTAvailable) {
       void import("../../../ai/voice/adapters/browser-stt.js").then(({ BrowserSTTProvider }) => {
-        if (!cancelled && !browserSTTRef.current) {
-          browserSTTRef.current = new BrowserSTTProvider();
-        }
+        if (!cancelled) setBrowserSTT(new BrowserSTTProvider());
       });
     }
     return () => {
       cancelled = true;
     };
-  }, [browserSTTAvailable]);
+  }, [browserSTT, browserSTTAvailable]);
 
   useEffect(() => {
-    if (!useBrowserSTTLoop || voiceCall.callState !== "listening") return;
-    const stt = browserSTTRef.current;
-    if (!stt) return;
-    let cancelled = false;
+    if (!voiceCall.isCallActive) setVoiceCallRecognitionError(null);
+  }, [voiceCall.isCallActive]);
+
+  const abortActiveBrowserRecognition = useCallback(() => {
+    const active = activeBrowserRecognitionRef.current;
+    if (!active) return;
+    // Invalidate first: abort listeners may synchronously settle recognition.
+    if (browserRecognitionEpochRef.current === active.epoch) {
+      browserRecognitionEpochRef.current += 1;
+    }
+    activeBrowserRecognitionRef.current = null;
+    active.controller.abort();
+  }, []);
+
+  // Browser STT recognition loop. Its epoch is invalidated before every physical abort.
+  useLayoutEffect(() => {
+    setVoiceCallRecognitionError(null);
+    if (!useBrowserSTTLoop || voiceCall.callState !== "listening" || !browserSTT) return;
+
+    const epoch = ++browserRecognitionEpochRef.current;
+    const controller = new AbortController();
+    activeBrowserRecognitionRef.current = { epoch, controller };
+    let delayTimer: ReturnType<typeof setTimeout> | null = null;
+    let resolveDelay: (() => void) | null = null;
+
+    const isCurrent = () =>
+      browserRecognitionEpochRef.current === epoch && !controller.signal.aborted;
+
+    const waitForRetry = (delayMs: number) =>
+      new Promise<void>((resolve) => {
+        resolveDelay = resolve;
+        delayTimer = setTimeout(() => {
+          delayTimer = null;
+          resolveDelay = null;
+          resolve();
+        }, delayMs);
+      });
 
     const listen = async () => {
-      while (!cancelled) {
+      while (isCurrent()) {
         try {
-          const transcript = await stt.startLiveRecognition();
-          if (cancelled) break;
+          const transcript = await browserSTT.startLiveRecognition(undefined, controller.signal);
+          if (!isCurrent()) break;
           const cleaned = transcript.trim();
           if (cleaned && cleaned !== "[BLANK_AUDIO]") {
-            handleVoiceResult(cleaned);
+            // This is the final privacy fence before voice-call text can auto-send to AI.
+            if (isCurrent()) handleVoiceResult(cleaned);
             break;
           }
-          await new Promise((r) => setTimeout(r, 200));
-        } catch {
-          if (cancelled) break;
-          await new Promise((r) => setTimeout(r, 1000));
+          await waitForRetry(200);
+        } catch (error) {
+          if (!isCurrent()) break;
+          if (isSpeechRecognitionPermissionError(error)) {
+            setVoiceCallRecognitionError(MICROPHONE_PERMISSION_GUIDANCE);
+            break;
+          }
+          await waitForRetry(1000);
         }
       }
     };
-    listen();
+    void listen();
+
     return () => {
-      cancelled = true;
+      if (activeBrowserRecognitionRef.current?.controller === controller) {
+        abortActiveBrowserRecognition();
+      }
+      if (delayTimer) clearTimeout(delayTimer);
+      delayTimer = null;
+      resolveDelay?.();
+      resolveDelay = null;
     };
   }, [
-    useBrowserSTTLoop,
-    voiceCall.callState,
+    abortActiveBrowserRecognition,
+    browserSTT,
     handleVoiceResult,
+    recognitionRetryEpoch,
+    useBrowserSTTLoop,
+    voice.settings.sttProviderId,
+    voice.settings.voiceMode,
+    voice.sttProvider,
+    voiceCall.callState,
     voiceCall.isCallActive,
-    isNonBrowserSTT,
   ]);
+
+  const retryVoiceCallRecognition = useCallback(() => {
+    setVoiceCallRecognitionError(null);
+    setRecognitionRetryEpoch((epoch) => epoch + 1);
+  }, []);
+
+  const endVoiceCall = useCallback(() => {
+    abortActiveBrowserRecognition();
+    voiceCall.endCall();
+  }, [abortActiveBrowserRecognition, voiceCall.endCall]);
 
   // TTS when AI finishes responding
   useEffect(() => {
@@ -165,11 +238,13 @@ export function useAIChatVoice({
 
   return {
     voice,
-    voiceCall,
+    voiceCall: { ...voiceCall, endCall: endVoiceCall },
     vad,
     handleVoiceResult,
     ttsAvailable,
     showCallButton,
     isNonBrowserSTT,
+    voiceCallRecognitionError,
+    retryVoiceCallRecognition,
   };
 }

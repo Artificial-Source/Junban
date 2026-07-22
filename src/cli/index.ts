@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-import { Command } from "commander";
+import { Command, CommanderError } from "commander";
 import { bootstrap, type AppServices } from "../bootstrap.js";
 import { APP_VERSION } from "../config/defaults.js";
+import { NotFoundError } from "../core/errors.js";
 
 const program = new Command();
 let services: AppServices | null = null;
@@ -73,6 +74,13 @@ program
     await deleteTask(id, getServices(), options);
   });
 
+program.exitOverride((error) => {
+  if (error.code === "commander.helpDisplayed" || error.code === "commander.version") {
+    process.exit(error.exitCode);
+  }
+  throw error;
+});
+
 const storage = program.command("storage").description("Inspect or migrate storage backends");
 
 storage
@@ -123,8 +131,49 @@ recovery
     restoreRecoveryBackup(backup, options);
   });
 
+function isJsonInvocation(argv = process.argv.slice(2)): boolean {
+  if (!argv.includes("--json") || argv.includes("--help") || argv.includes("-h")) return false;
+  if (argv.includes("--version") || argv.includes("-V")) return false;
+
+  const [command, subcommand] = argv;
+  if (["add", "list", "done", "edit", "delete"].includes(command)) return true;
+  if (command === "storage") return ["status", "migrate"].includes(subcommand);
+  if (command === "recovery") return ["list", "restore"].includes(subcommand);
+  return false;
+}
+
+function cliErrorBody(error: unknown): { error: string; code: string } {
+  if (error instanceof NotFoundError) {
+    const entity = error.message.match(/^(.+) not found:/)?.[1] ?? "Resource";
+    return { error: `${entity} not found.`, code: error.code };
+  }
+  if (error instanceof CommanderError) {
+    return { error: error.message, code: "VALIDATION_ERROR" };
+  }
+  if (error && typeof error === "object" && "code" in error) {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === "string") {
+      return {
+        error: error instanceof Error ? error.message : "Command failed.",
+        code,
+      };
+    }
+  }
+  return {
+    error: error instanceof Error ? error.message : "Command failed.",
+    code: "CLI_ERROR",
+  };
+}
+
 try {
   await program.parseAsync();
+} catch (error) {
+  if (isJsonInvocation()) {
+    process.stdout.write(`${JSON.stringify(cliErrorBody(error))}\n`);
+  } else if (!(error instanceof CommanderError)) {
+    console.error(cliErrorBody(error).error);
+  }
+  process.exitCode = 1;
 } finally {
   closeServices();
 }

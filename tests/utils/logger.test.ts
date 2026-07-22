@@ -15,6 +15,7 @@ describe("createLogger", () => {
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -22,8 +23,8 @@ describe("createLogger", () => {
     const logger = createLogger("test-module");
     logger.info("hello");
 
-    expect(logSpy).toHaveBeenCalledOnce();
-    const parsed = JSON.parse(logSpy.mock.calls[0][0]);
+    expect(errorSpy).toHaveBeenCalledOnce();
+    const parsed = JSON.parse(errorSpy.mock.calls[0][0]);
     expect(parsed.module).toBe("test-module");
     expect(parsed.level).toBe("info");
     expect(parsed.msg).toBe("hello");
@@ -34,37 +35,34 @@ describe("createLogger", () => {
     const logger = createLogger("data-test", "debug");
     logger.info("with data", { count: 5, name: "foo" });
 
-    const parsed = JSON.parse(logSpy.mock.calls[0][0]);
+    const parsed = JSON.parse(errorSpy.mock.calls[0][0]);
     expect(parsed.count).toBe(5);
     expect(parsed.name).toBe("foo");
   });
 
-  it("routes debug and info to console.log", () => {
+  it("routes every Node log severity to console.error", () => {
     const logger = createLogger("routing", "debug");
     logger.debug("d");
     logger.info("i");
-
-    expect(logSpy).toHaveBeenCalledTimes(2);
-    expect(warnSpy).not.toHaveBeenCalled();
-    expect(errorSpy).not.toHaveBeenCalled();
-  });
-
-  it("routes warn to console.warn", () => {
-    const logger = createLogger("routing");
     logger.warn("w");
-
-    expect(warnSpy).toHaveBeenCalledOnce();
-    expect(logSpy).not.toHaveBeenCalled();
-    expect(errorSpy).not.toHaveBeenCalled();
-  });
-
-  it("routes error to console.error", () => {
-    const logger = createLogger("routing");
     logger.error("e");
 
-    expect(errorSpy).toHaveBeenCalledOnce();
+    expect(errorSpy).toHaveBeenCalledTimes(4);
     expect(logSpy).not.toHaveBeenCalled();
     expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it("keeps browser console severity routing", () => {
+    vi.stubGlobal("window", {});
+    const logger = createLogger("routing", "debug");
+    logger.debug("d");
+    logger.info("i");
+    logger.warn("w");
+    logger.error("e");
+
+    expect(logSpy).toHaveBeenCalledTimes(2);
+    expect(warnSpy).toHaveBeenCalledOnce();
+    expect(errorSpy).toHaveBeenCalledOnce();
   });
 
   it("filters messages below the threshold", () => {
@@ -75,8 +73,8 @@ describe("createLogger", () => {
     logger.error("e");
 
     expect(logSpy).not.toHaveBeenCalled();
-    expect(warnSpy).toHaveBeenCalledOnce();
-    expect(errorSpy).toHaveBeenCalledOnce();
+    expect(warnSpy).not.toHaveBeenCalled();
+    expect(errorSpy).toHaveBeenCalledTimes(2);
   });
 
   it("uses default level when no explicit level given", () => {
@@ -97,6 +95,6 @@ describe("createLogger", () => {
     const logger = createLogger("override-test", "debug");
 
     logger.debug("should appear");
-    expect(logSpy).toHaveBeenCalledOnce();
+    expect(errorSpy).toHaveBeenCalledOnce();
   });
 });

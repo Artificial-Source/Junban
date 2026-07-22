@@ -1,6 +1,6 @@
 import type { AppServices } from "../../bootstrap.js";
 import type { UpdateTaskInput } from "../../core/types.js";
-import { NotFoundError } from "../../core/errors.js";
+import { ValidationError } from "../../core/errors.js";
 import { parseDate } from "../../parser/nlp.js";
 
 interface EditOptions {
@@ -18,8 +18,7 @@ export async function editTask(id: string, options: EditOptions, services: AppSe
   if (options.priority) {
     const priority = Number(options.priority);
     if (!Number.isInteger(priority) || priority < 1 || priority > 4) {
-      console.error("Priority must be an integer from 1 to 4.");
-      process.exit(1);
+      throw new ValidationError("Priority must be an integer from 1 to 4.");
     }
     updates.priority = priority;
   }
@@ -31,30 +30,22 @@ export async function editTask(id: string, options: EditOptions, services: AppSe
       updates.dueDate = parsed.date.toISOString();
       updates.dueTime = parsed.hasTime;
     } else {
-      console.error(`Could not parse date: "${options.due}"`);
-      process.exit(1);
+      throw new ValidationError("Could not parse date.");
     }
   }
 
   if (Object.keys(updates).length === 0) {
-    console.error("No updates provided. Use --title, --priority, --due, or --description.");
-    process.exit(1);
+    throw new ValidationError(
+      "No updates provided. Use --title, --priority, --due, or --description.",
+    );
   }
 
-  try {
-    const task = await services.taskService.update(id, updates);
+  const task = await services.taskService.update(id, updates);
 
-    if (options.json) {
-      const { updateDelta: _updateDelta, ...publicTask } = task;
-      console.log(JSON.stringify(publicTask, null, 2));
-    } else {
-      console.log(` Updated: ${task.title} [${task.id.slice(0, 8)}]`);
-    }
-  } catch (err) {
-    if (err instanceof NotFoundError) {
-      console.error(`Task not found: ${id}`);
-      process.exit(1);
-    }
-    throw err;
+  if (options.json) {
+    const { updateDelta: _updateDelta, ...publicTask } = task;
+    console.log(JSON.stringify(publicTask, null, 2));
+  } else {
+    console.log(` Updated: ${task.title} [${task.id.slice(0, 8)}]`);
   }
 }

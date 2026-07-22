@@ -22,8 +22,10 @@ export const COMPLETE_BACKUP_FORMAT = "junban-complete-backup" as const;
 export const COMPLETE_BACKUP_VERSION = 1 as const;
 export const COMPLETE_BACKUP_MAX_UTF8_BYTES = 256 * 1024 * 1024;
 export const COMPLETE_BACKUP_MAX_RECORDS_PER_CATEGORY = 15_000;
+export const COMPLETE_BACKUP_RESTORE_AUTHORITY_APP_SETTING_KEY =
+  "complete_backup_restore_authority" as const;
 export const COMPLETE_BACKUP_RESERVED_RESTORE_APP_SETTING_KEYS = [
-  "complete_backup_restore_authority",
+  COMPLETE_BACKUP_RESTORE_AUTHORITY_APP_SETTING_KEY,
 ] as const;
 
 export const COMPLETE_BACKUP_EXCLUSIONS = [
@@ -771,12 +773,19 @@ export async function validateCompleteBackup(value: unknown): Promise<CompleteBa
   return envelope;
 }
 
+export function parseCompleteBackupArtifactJson(
+  artifact: string | Uint8Array,
+  options: { maximumBytes?: number } = {},
+): unknown {
+  const decoded = decodeArtifact(artifact, maximumBytes(options));
+  return parseJsonArtifact(decoded);
+}
+
 export async function parseCompleteBackup(
   artifact: string | Uint8Array,
   options: { maximumBytes?: number } = {},
 ): Promise<CompleteBackupEnvelope> {
-  const decoded = decodeArtifact(artifact, maximumBytes(options));
-  return validateCompleteBackup(parseJsonArtifact(decoded));
+  return validateCompleteBackup(parseCompleteBackupArtifactJson(artifact, options));
 }
 
 export async function captureCompleteBackup(

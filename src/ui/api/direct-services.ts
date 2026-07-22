@@ -39,10 +39,18 @@ export interface DirectDurabilityFailureDetail {
 let disposal: Promise<void> | null = null;
 const mutationGateways = new WeakMap<WebServices, ApplicationMutationGateway>();
 
-export async function getServices(): Promise<WebServices> {
+/** Internal bypass reserved for complete-backup replay and renderer shutdown/reload. */
+export async function getPrivilegedServices(): Promise<WebServices> {
   if (disposal) await disposal;
   const { bootstrapWeb } = await import("../../bootstrap-web.js");
   return bootstrapWeb();
+}
+
+/** Resolve normal direct services only while the active runtime may serve application work. */
+export async function getServices(): Promise<WebServices> {
+  const services = await getPrivilegedServices();
+  services.completeBackupRuntime.assertRequestAvailable();
+  return services;
 }
 
 function mutationKey(request: Pick<ApplicationMutationRequest<unknown>, "identity" | "operation">) {

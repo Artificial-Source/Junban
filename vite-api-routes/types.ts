@@ -46,7 +46,12 @@ export function getBodyParseErrorStatus(err: unknown): 400 | 413 | null {
   return null;
 }
 
-function readBoundedBody(req: IncomingMessage, maxBytes: number): Promise<string> {
+export function readBoundedBodyBytes(req: IncomingMessage, maxBytes: number): Promise<Uint8Array> {
+  const rawLength = req.headers?.["content-length"];
+  const contentLength = Array.isArray(rawLength) ? rawLength[0] : rawLength;
+  if (contentLength && /^\d+$/.test(contentLength) && Number(contentLength) > maxBytes) {
+    return Promise.reject(new RequestBodyTooLargeError(maxBytes));
+  }
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let bytes = 0;
@@ -63,12 +68,16 @@ function readBoundedBody(req: IncomingMessage, maxBytes: number): Promise<string
       chunks.push(buffer);
     });
     req.on("end", () => {
-      if (!rejected) resolve(Buffer.concat(chunks, bytes).toString("utf8"));
+      if (!rejected) resolve(Buffer.concat(chunks, bytes));
     });
     req.on("error", (err) => {
       if (!rejected) reject(err);
     });
   });
+}
+
+async function readBoundedBody(req: IncomingMessage, maxBytes: number): Promise<string> {
+  return Buffer.from(await readBoundedBodyBytes(req, maxBytes)).toString("utf8");
 }
 
 /** Enforce Hono's body-limit precedence on mutation routes that do not parse JSON. */

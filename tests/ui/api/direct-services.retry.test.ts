@@ -8,7 +8,10 @@ describe("ui/api/direct-services retry behavior", () => {
 
   it("clears pending after bootstrap failure so next call can retry", async () => {
     const initError = new Error("init failed");
-    const services = { marker: "ok" };
+    const services = {
+      marker: "ok",
+      completeBackupRuntime: { assertRequestAvailable: vi.fn() },
+    };
 
     const bootstrapModule = await import("../../../src/bootstrap-web.js");
     const bootstrapSpy = vi
@@ -23,8 +26,30 @@ describe("ui/api/direct-services retry behavior", () => {
     expect(bootstrapSpy).toHaveBeenCalledTimes(2);
   }, 10_000);
 
+  it("blocks normal direct-service resolution while privileged lifecycle access remains available", async () => {
+    const blocked = new Error("restart required");
+    const services = {
+      completeBackupRuntime: {
+        assertRequestAvailable: vi.fn(() => {
+          throw blocked;
+        }),
+      },
+    };
+    const bootstrapModule = await import("../../../src/bootstrap-web.js");
+    vi.spyOn(bootstrapModule, "bootstrapWeb").mockResolvedValue(services as never);
+
+    const { getPrivilegedServices, getServices } =
+      await import("../../../src/ui/api/direct-services.js");
+
+    await expect(getServices()).rejects.toBe(blocked);
+    await expect(getPrivilegedServices()).resolves.toBe(services);
+  });
+
   it("normalizes direct-adapter bootstrap failures without preventing retry", async () => {
-    const services = { marker: "ok" };
+    const services = {
+      marker: "ok",
+      completeBackupRuntime: { assertRequestAvailable: vi.fn() },
+    };
     const bootstrapModule = await import("../../../src/bootstrap-web.js");
     const bootstrapSpy = vi
       .spyOn(bootstrapModule, "bootstrapWeb")

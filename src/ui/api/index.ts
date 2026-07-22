@@ -7,6 +7,7 @@ import * as stats from "./stats.js";
 import * as plugins from "./plugins.js";
 import * as settings from "./settings.js";
 import * as reminders from "./reminders.js";
+import * as completeBackup from "./complete-backup.js";
 
 export const api = {
   ...tasks,
@@ -18,6 +19,7 @@ export const api = {
   ...plugins,
   ...settings,
   ...reminders,
+  ...completeBackup,
 };
 
 // Re-export all interfaces

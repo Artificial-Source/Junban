@@ -42,6 +42,9 @@ import { BUILTIN_MANIFESTS, BUILTIN_PLUGIN_LOADERS } from "./plugins/builtin/reg
 import { measureAsync } from "./utils/perf.js";
 import { PluginLifecycleCoordinator } from "./plugins/lifecycle-coordinator.js";
 import { PLUGIN_LOAD_TIMEOUT_MS, PLUGIN_UNLOAD_TIMEOUT_MS } from "./config/defaults.js";
+import { CompleteBackupApplicationService } from "./application/complete-backup.js";
+import { CompleteBackupRuntimeBarrier } from "./application/complete-backup-runtime.js";
+import { createCompleteBackupBarrierStorage } from "./storage/restore-barrier.js";
 
 const logger = createLogger("bootstrap-web");
 
@@ -102,6 +105,8 @@ export interface WebAppServices {
   toggleBuiltinPlugin: (pluginId: string) => Promise<void>;
   getAIRuntime: () => Promise<WebAIRuntime>;
   getAIChatService: () => Promise<AiChatApplicationService>;
+  completeBackupService: CompleteBackupApplicationService;
+  completeBackupRuntime: CompleteBackupRuntimeBarrier;
   /** Immediately persist all direct-service mutations. */
   flush: () => Promise<void>;
   /** Reversible plugin drain/unload plus final persistence boundary. */
@@ -163,7 +168,9 @@ async function createWebServices(): Promise<WebServicesRuntime> {
     const storageBackend = new SQLiteBackend(db, {
       getRowsModified: () => sqlite.getRowsModified(),
     });
-    const storage: IStorage = createMutationTrackedStorage(storageBackend, lifecycle);
+    const completeBackupRuntime = new CompleteBackupRuntimeBarrier();
+    const trackedStorage: IStorage = createMutationTrackedStorage(storageBackend, lifecycle);
+    const storage = createCompleteBackupBarrierStorage(trackedStorage, completeBackupRuntime);
     const cleanupStorage: IStorage = createMutationTrackedStorage(storageBackend, {
       reserveMutation: lifecycle.cleanupMutations.reserveMutation,
     });
@@ -852,6 +859,12 @@ async function createWebServices(): Promise<WebServicesRuntime> {
       return shutdownCancellationPending;
     };
 
+    const completeBackupService = new CompleteBackupApplicationService(cleanupStorage, {
+      runtime: completeBackupRuntime,
+      prepareRestore: () => prepareShutdown("restart"),
+      cancelRestorePreparation: cancelShutdownPreparation,
+    });
+
     let disposed = false;
     const dispose = async (): Promise<void> => {
       if (disposed) return;
@@ -890,6 +903,8 @@ async function createWebServices(): Promise<WebServicesRuntime> {
         toggleBuiltinPlugin,
         getAIRuntime,
         getAIChatService,
+        completeBackupService,
+        completeBackupRuntime,
         flush: lifecycle.flush,
         prepareShutdown,
         cancelShutdownPreparation,

@@ -32,6 +32,7 @@ import { DEFAULT_JSON_BODY_LIMIT_BYTES } from "../../vite-api-routes/types.js";
 import { generateOperationIdentity } from "../../src/utils/ids.js";
 import { createReceiptStorage } from "../helpers/receipt-storage.js";
 import { OPERATION_RECEIPT_MAX_RESULT_BYTES } from "../../src/storage/operation-receipt-retention.js";
+import { CompleteBackupRuntimeBarrier } from "../../src/application/complete-backup-runtime.js";
 
 function reminderLease(ownerId = "delivery-owner") {
   return {
@@ -323,6 +324,7 @@ function createServices() {
       importedTasks,
     },
     eventBus: { emit: vi.fn() },
+    completeBackupRuntime: new CompleteBackupRuntimeBarrier(),
     flush: vi.fn().mockResolvedValue(undefined),
   };
 }

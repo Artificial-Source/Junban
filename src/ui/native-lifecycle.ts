@@ -41,8 +41,8 @@ async function dispatchRendererLifecycleJoin(
 
 async function prepareRendererShutdown(action: ApplicationShutdownAction): Promise<void> {
   if (useDirectServices()) {
-    const { getServices } = await import("./api/direct-services.js");
-    const services = await getServices();
+    const { getPrivilegedServices } = await import("./api/direct-services.js");
+    const services = await getPrivilegedServices();
     // Retain the runtime before any joined preparation so failure can restore
     // both the runtime and renderer-local owners during native cancellation.
     preparedDirectRuntime = services;

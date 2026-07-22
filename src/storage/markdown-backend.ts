@@ -520,7 +520,11 @@ export class MarkdownBackend implements IStorage {
           "BACKUP_TARGET_NOT_EMPTY",
         );
       }
-      this.preflightRecognizedFileCapacity(completeBackupRecognizedFileCount(snapshot));
+      const authoritySettingsFile =
+        options.restoreAuthority && snapshot.appSettings.length === 0 ? 1 : 0;
+      this.preflightRecognizedFileCapacity(
+        completeBackupRecognizedFileCount(snapshot) + authoritySettingsFile,
+      );
       return restoreMarkdownCompleteBackupSnapshot(this.idx, snapshot, options);
     });
   }

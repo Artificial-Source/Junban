@@ -18,7 +18,7 @@ vi.mock("../../src/ui/api/helpers.js", () => ({
   useDirectServices: () => state.direct,
 }));
 vi.mock("../../src/ui/api/direct-services.js", () => ({
-  getServices: () => state.getServices(),
+  getPrivilegedServices: () => state.getServices(),
 }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: state.listen }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: state.invoke }));

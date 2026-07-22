@@ -80,6 +80,7 @@ import {
   updatePluginSetting,
 } from "../../../src/ui/api/plugins.js";
 import { listChatSessions } from "../../../src/ui/api/ai.js";
+import { exportCompleteBackup } from "../../../src/ui/api/complete-backup.js";
 import {
   disposeServices,
   getServices,
@@ -247,6 +248,39 @@ describe("packaged Tauri direct-service persistence", () => {
       1,
     );
     await recreatedServices.flush();
+  });
+
+  it("flushes a complete restore and reopens the exact sql.js result with durable replay authority", async () => {
+    const source = await getServices();
+    const sourceTask = await createTask({
+      title: "Complete backup sql.js persistence",
+      priority: 2,
+      dueTime: false,
+    });
+    const artifact = await exportCompleteBackup();
+    await source.flush();
+    await disposeServices();
+
+    tauriAppData.files.clear();
+    const target = await getServices();
+    const identity = generateOperationIdentity();
+    const applied = await target.completeBackupService.restoreArtifact(artifact, identity);
+    expect(applied).toMatchObject({ status: "applied", restartRequired: true });
+    await target.flush();
+    await expect(getServices()).rejects.toMatchObject({
+      code: "RESTORE_RESTART_REQUIRED",
+      committed: false,
+      retryable: false,
+    });
+
+    await disposeServices();
+    const reopened = await getServices();
+    expect((await listTasks()).find((task) => task.id === sourceTask.id)?.title).toBe(
+      "Complete backup sql.js persistence",
+    );
+    await expect(
+      reopened.completeBackupService.restoreArtifact(artifact, identity),
+    ).resolves.toEqual({ ...applied, status: "replayed", restartRequired: false });
   });
 
   it("restores representative state after acknowledged quit and runtime recreation", async () => {

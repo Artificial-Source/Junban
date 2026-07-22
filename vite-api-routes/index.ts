@@ -16,13 +16,17 @@ import { registerSettingsRoutes } from "./settings.js";
 import { registerStatsRoutes } from "./stats.js";
 import { registerAIRoutes } from "./ai.js";
 import { registerVoiceRoutes } from "./voice.js";
+import { registerCompleteBackupBarrier } from "./complete-backup-barrier.js";
+import { registerCompleteBackupRoutes } from "./complete-backup.js";
 
 /**
  * Register all API routes on the Vite dev server.
  * Order matters — more specific routes must be registered before generic ones.
  */
 export function registerRoutes(server: ViteDevServer, getServices: GetServices): void {
+  registerCompleteBackupBarrier(server, getServices);
   registerMiscRoutes(server, getServices);
+  registerCompleteBackupRoutes(server, getServices);
   registerTaskRoutes(server, getServices);
   registerReminderRoutes(server, getServices);
   registerTemplateRoutes(server, getServices);

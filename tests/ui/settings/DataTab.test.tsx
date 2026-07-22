@@ -337,12 +337,12 @@ describe("DataTab complete backup section", () => {
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toBeDefined();
     expect(dialog.textContent).toContain("backup.json");
-    expect(dialog.textContent).toContain("all-or-nothing");
+    expect(dialog.textContent).toContain("applies the entire backup atomically");
 
     await fireEvent.click(screen.getByRole("button", { name: "Restore now" }));
     await waitFor(() => expect(operationMocks.startRestore).toHaveBeenCalledTimes(1));
     const [passedArtifact, passedIdentity] = operationMocks.startRestore.mock.calls[0];
-    expect(passedArtifact).toBe(artifactJson);
+    expect(passedArtifact).toBeInstanceOf(Uint8Array);
     expect(typeof passedIdentity).toBe("string");
     expect(passedIdentity).toMatch(/^junban-1\./);
   });

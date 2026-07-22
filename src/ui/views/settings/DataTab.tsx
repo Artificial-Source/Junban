@@ -835,7 +835,7 @@ function CompleteBackupSection({ initialFocus, onInitialFocusApplied }: DataTabP
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [restoreStage, setRestoreStage] = useState<"idle" | "confirming">("idle");
-  const [pendingArtifact, setPendingArtifact] = useState<string | null>(null);
+  const [pendingArtifact, setPendingArtifact] = useState<Uint8Array | null>(null);
   const [pendingFileName, setPendingFileName] = useState<string | null>(null);
   const [fileSizeError, setFileSizeError] = useState<string | null>(null);
   const restoreButtonRef = useRef<HTMLButtonElement>(null);
@@ -897,8 +897,8 @@ function CompleteBackupSection({ initialFocus, onInitialFocusApplied }: DataTabP
     }
 
     try {
-      const content = await file.text();
-      setPendingArtifact(content);
+      const buffer = await file.arrayBuffer();
+      setPendingArtifact(new Uint8Array(buffer));
       setPendingFileName(file.name);
       setRestoreStage("confirming");
     } catch {
@@ -1011,7 +1011,10 @@ function CompleteBackupSection({ initialFocus, onInitialFocusApplied }: DataTabP
             </p>
             <div className="space-y-1 text-xs text-on-surface-muted mb-3">
               <p>Restore requires a fresh, restore-ready target with no existing user data.</p>
-              <p>Restore is all-or-nothing: it replaces all data or nothing.</p>
+              <p>
+                Restore is all-or-nothing: it applies the entire backup atomically or leaves the
+                target unchanged.
+              </p>
               <p>Successful server/remote restore requires a controlled restart.</p>
               <p>Direct (sql.js) mode flushes and reloads automatically.</p>
             </div>

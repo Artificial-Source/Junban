@@ -24,10 +24,11 @@ import {
   canRetryRestore,
   canCancelRestore,
   isRestoreUnresolved,
+  resetCompleteBackupRestore,
 } from "../../../src/ui/api/complete-backup-operation.js";
 
 const identity = `junban-1.${Date.now().toString(36)}.${"D".repeat(21)}`;
-const artifact = '{"format":"junban-complete-backup","version":1}';
+const artifact = new TextEncoder().encode('{"format":"junban-complete-backup","version":1}');
 
 const restartResult: CompleteBackupRestoreResult = {
   status: "applied",
@@ -68,8 +69,8 @@ describe("complete-backup restore operation coordinator", () => {
     mocks.useDirectServices = false;
     mocks.directState = { phase: "idle", identity: null, result: null };
     mocks.restoreCompleteBackup.mockReset();
-    // Reset module-level state by dismissing any error
-    dismissRestoreError();
+    // Force-reset module-level state (outcome-unknown etc. cannot be dismissed)
+    resetCompleteBackupRestore();
   });
 
   it("starts in idle state", () => {
@@ -117,7 +118,10 @@ describe("complete-backup restore operation coordinator", () => {
 
     const successState = getCompleteBackupRestoreSnapshot();
     expect(successState.phase).toBe("applied-remote-restart");
-    expect(mocks.restoreCompleteBackup).toHaveBeenNthCalledWith(2, artifact, identity);
+    expect(Array.from(mocks.restoreCompleteBackup.mock.calls[1][0] as Uint8Array)).toEqual(
+      Array.from(artifact),
+    );
+    expect(mocks.restoreCompleteBackup.mock.calls[1][1]).toBe(identity);
   });
 
   it("does not allow retry after a non-retryable committed:false error and clears retained bytes", async () => {
@@ -184,7 +188,10 @@ describe("complete-backup restore operation coordinator", () => {
     await retryRestore();
 
     expect(getCompleteBackupRestoreSnapshot().phase).toBe("reload-required");
-    expect(mocks.restoreCompleteBackup).toHaveBeenNthCalledWith(2, artifact, identity);
+    expect(Array.from(mocks.restoreCompleteBackup.mock.calls[1][0] as Uint8Array)).toEqual(
+      Array.from(artifact),
+    );
+    expect(mocks.restoreCompleteBackup.mock.calls[1][1]).toBe(identity);
   });
 
   it("transitions to reload-required on direct mode success after flush", async () => {
@@ -257,7 +264,10 @@ describe("complete-backup restore operation coordinator", () => {
     await retryRestore();
 
     expect(getCompleteBackupRestoreSnapshot().phase).toBe("applied-remote-restart");
-    expect(mocks.restoreCompleteBackup).toHaveBeenNthCalledWith(2, artifact, identity);
+    expect(Array.from(mocks.restoreCompleteBackup.mock.calls[1][0] as Uint8Array)).toEqual(
+      Array.from(artifact),
+    );
+    expect(mocks.restoreCompleteBackup.mock.calls[1][1]).toBe(identity);
   });
 
   it("outcome-unknown is non-dismissible even via dismissRestoreError", async () => {
@@ -311,7 +321,82 @@ describe("complete-backup restore operation coordinator", () => {
     // Retry after remount still uses the same identity and bytes
     mocks.restoreCompleteBackup.mockResolvedValueOnce(restartResult);
     await retryRestore();
-    expect(mocks.restoreCompleteBackup).toHaveBeenNthCalledWith(2, artifact, identity);
+    expect(Array.from(mocks.restoreCompleteBackup.mock.calls[1][0] as Uint8Array)).toEqual(
+      Array.from(artifact),
+    );
+    expect(mocks.restoreCompleteBackup.mock.calls[1][1]).toBe(identity);
     expect(getCompleteBackupRestoreSnapshot().phase).toBe("applied-remote-restart");
+  });
+
+  it("retains invalid UTF-8 bytes exactly and passes them identically to restoreCompleteBackup", async () => {
+    // Bytes with invalid UTF-8 sequences (0xFF, 0xFE, lone continuation)
+    const invalidUtf8 = new Uint8Array([0x7b, 0xff, 0xfe, 0x80, 0x7d]);
+    mocks.restoreCompleteBackup.mockResolvedValue(restartResult);
+
+    await startRestore(invalidUtf8, identity);
+
+    expect(mocks.restoreCompleteBackup).toHaveBeenCalledWith(invalidUtf8, identity);
+    // Verify byte-for-byte equality, not string round-trip
+    const received = mocks.restoreCompleteBackup.mock.calls[0][0] as Uint8Array;
+    expect(Array.from(received)).toEqual(Array.from(invalidUtf8));
+  });
+
+  it("reuses the exact same retained byte sequence on retry without re-encoding", async () => {
+    const invalidUtf8 = new Uint8Array([0x7b, 0xff, 0xfe, 0x80, 0x7d]);
+    const networkError = new TypeError("Failed to fetch");
+    mocks.restoreCompleteBackup.mockRejectedValueOnce(networkError);
+    await startRestore(invalidUtf8, identity);
+
+    expect(getCompleteBackupRestoreSnapshot().phase).toBe("outcome-unknown");
+
+    mocks.restoreCompleteBackup.mockResolvedValueOnce(restartResult);
+    await retryRestore();
+
+    // Both calls received identical invalid-UTF-8 bytes
+    const first = mocks.restoreCompleteBackup.mock.calls[0][0] as Uint8Array;
+    const second = mocks.restoreCompleteBackup.mock.calls[1][0] as Uint8Array;
+    expect(Array.from(second)).toEqual(Array.from(first));
+    expect(Array.from(second)).toEqual(Array.from(invalidUtf8));
+  });
+
+  it("clones bytes defensively so caller mutation cannot change retained bytes", async () => {
+    const original = new Uint8Array([0x7b, 0xff, 0xfe, 0x80, 0x7d]);
+    const networkError = new TypeError("Failed to fetch");
+    mocks.restoreCompleteBackup.mockRejectedValueOnce(networkError);
+    await startRestore(original, identity);
+
+    // Mutate the caller's array after startRestore
+    original[0] = 0x00;
+
+    mocks.restoreCompleteBackup.mockResolvedValueOnce(restartResult);
+    await retryRestore();
+
+    // Retained bytes must be unaffected by caller mutation
+    const retryArg = mocks.restoreCompleteBackup.mock.calls[1][0] as Uint8Array;
+    expect(retryArg[0]).toBe(0x7b); // original value, not 0x00
+    expect(Array.from(retryArg)).toEqual([0x7b, 0xff, 0xfe, 0x80, 0x7d]);
+  });
+
+  it("rejects startRestore while a restore is unresolved", async () => {
+    let resolveRestore: (value: CompleteBackupRestoreResult) => void;
+    mocks.restoreCompleteBackup.mockReturnValue(
+      new Promise<CompleteBackupRestoreResult>((resolve) => {
+        resolveRestore = resolve;
+      }),
+    );
+
+    const firstPromise = startRestore(artifact, identity);
+    expect(getCompleteBackupRestoreSnapshot().phase).toBe("restoring");
+
+    // Attempt a second startRestore with different bytes — must be ignored
+    const differentBytes = new Uint8Array([0x99, 0x88]);
+    await startRestore(differentBytes, "different-identity");
+
+    // State must still reflect the first restore
+    expect(getCompleteBackupRestoreSnapshot().identity).toBe(identity);
+    expect(getCompleteBackupRestoreSnapshot().phase).toBe("restoring");
+
+    resolveRestore!(restartResult);
+    await firstPromise;
   });
 });

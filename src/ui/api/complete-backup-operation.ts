@@ -47,7 +47,7 @@ const DEFAULT_STATE: CompleteBackupRestoreOperationState = {
 let currentState: CompleteBackupRestoreOperationState = DEFAULT_STATE;
 /** Retained artifact bytes for retry. Cleared on success, non-retryable
  *  error, cancel-before-dispatch, or new file selection. */
-let retainedArtifact: string | null = null;
+let retainedArtifact: Uint8Array | null = null;
 const listeners = new Set<Listener>();
 
 function notify(): void {
@@ -117,13 +117,26 @@ export function dismissRestoreError(): void {
   setState(DEFAULT_STATE);
 }
 
+/** Force-reset all operation state. Intended for test cleanup. */
+export function resetCompleteBackupRestore(): void {
+  retainedArtifact = null;
+  setState(DEFAULT_STATE);
+}
+
 /**
  * Begin a new restore with the given artifact bytes and identity. The identity
- * and exact bytes are retained across retries. Clears any previous unresolved
- * state.
+ * and exact bytes are retained across retries. Rejects if a restore is
+ * unresolved or in a terminal committed state — a new file is selectable only
+ * from idle or definitively dismissed pre-commit error state.
+ *
+ * The caller's Uint8Array is cloned once so later caller mutation cannot
+ * change the retained bytes used for every retry.
  */
-export function startRestore(artifact: string, identity: string): Promise<void> {
-  retainedArtifact = artifact;
+export function startRestore(artifact: Uint8Array, identity: string): Promise<void> {
+  if (currentState.phase !== "idle" && currentState.phase !== "error") {
+    return Promise.resolve();
+  }
+  retainedArtifact = new Uint8Array(artifact);
   setState({ phase: "restoring", identity, result: null, error: null });
   return executeRestore();
 }

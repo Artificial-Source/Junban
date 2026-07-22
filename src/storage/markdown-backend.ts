@@ -35,6 +35,7 @@ import type {
   ReminderReconcileResult,
   OperationReceiptRow,
   OperationReceiptAuthorityRow,
+  CompleteBackupSnapshotRestoreOptions,
 } from "./interface.js";
 import * as taskOps from "./markdown/task-ops.js";
 import * as projectOps from "./markdown/project-ops.js";
@@ -71,7 +72,16 @@ import {
   initializeMarkdownTransactionCapacity,
   markdownTransactionRecognizedFiles,
 } from "./markdown/capacity-transaction.js";
-import type { StorageMigrationSnapshot } from "./migration-snapshot.js";
+import type { StorageMigrationSnapshot } from "./storage-snapshot.js";
+import {
+  CompleteBackupError,
+  assertCompleteBackupStorageSnapshot,
+  isCompleteBackupRestoreReadySnapshot,
+} from "./complete-backup.js";
+import {
+  completeBackupRecognizedFileCount,
+  restoreMarkdownCompleteBackupSnapshot,
+} from "./markdown/complete-backup-snapshot.js";
 import {
   loadTags,
   loadProjects,
@@ -487,6 +497,32 @@ export class MarkdownBackend implements IStorage {
       operationReceiptAuthority: operationReceiptOps.getOperationReceiptAuthority(idx),
       emptyChatSessions,
     };
+  }
+
+  captureCompleteBackupSnapshot(): StorageMigrationSnapshot {
+    return this.coordinateWrite(() => this.createMigrationSnapshot());
+  }
+
+  isCompleteBackupRestoreReady(): boolean {
+    return isCompleteBackupRestoreReadySnapshot(this.captureCompleteBackupSnapshot());
+  }
+
+  restoreCompleteBackupSnapshot(
+    snapshot: StorageMigrationSnapshot,
+    options: CompleteBackupSnapshotRestoreOptions = {},
+  ): MutationResult {
+    assertCompleteBackupStorageSnapshot(snapshot);
+    return this.coordinateWrite(() => {
+      const target = this.createMigrationSnapshot();
+      if (!isCompleteBackupRestoreReadySnapshot(target)) {
+        throw new CompleteBackupError(
+          "Complete backup restore target is not empty",
+          "BACKUP_TARGET_NOT_EMPTY",
+        );
+      }
+      this.preflightRecognizedFileCapacity(completeBackupRecognizedFileCount(snapshot));
+      return restoreMarkdownCompleteBackupSnapshot(this.idx, snapshot, options);
+    });
   }
 
   /** Hash recognized source bytes and relative ownership, not filesystem timestamps. */

@@ -340,6 +340,7 @@ function AppContent() {
   >(undefined);
   const [onboardingSuspendedForSettings, setOnboardingSuspendedForSettings] = useState(false);
   const onboardingSettingsHandoffPendingRef = useRef(false);
+  const onboardingSettingsHandoffTypeRef = useRef<SettingsInitialFocus>("server-connection");
   const onboardingSettingsSuspendedRef = useRef(false);
   const onboardingSettingsRestoreFrameRef = useRef<number | null>(null);
   const rememberSettingsTrigger = useCallback(() => {
@@ -367,6 +368,17 @@ function AppContent() {
     // Do not write the completion marker: this is a recovery suspension, not
     // successful onboarding. The modal reports its isolation cleanup before
     // Settings is opened below.
+    onboardingSettingsHandoffTypeRef.current = "server-connection";
+    onboardingSettingsHandoffPendingRef.current = true;
+    onboardingSettingsSuspendedRef.current = true;
+    setOnboardingSuspendedForSettings(true);
+    setOnboardingOpen(false);
+  }, [setOnboardingOpen]);
+  const handleOpenOnboardingCompleteBackupRestore = useCallback(() => {
+    // Same recovery suspension pattern as Server Connection: do not write the
+    // onboarding completion marker. The modal reports its isolation cleanup
+    // before Settings is opened below.
+    onboardingSettingsHandoffTypeRef.current = "complete-backup-restore";
     onboardingSettingsHandoffPendingRef.current = true;
     onboardingSettingsSuspendedRef.current = true;
     setOnboardingSuspendedForSettings(true);
@@ -379,7 +391,7 @@ function AppContent() {
     // to it when it closes.
     setSettingsReturnFocusTarget(null);
     beginNamedPerfSpan("junban:settings-open");
-    setSettingsInitialFocus("server-connection");
+    setSettingsInitialFocus(onboardingSettingsHandoffTypeRef.current);
     openSettingsTab("data");
     setSettingsOpen(true);
   }, [openSettingsTab, setSettingsOpen]);
@@ -709,6 +721,7 @@ function AppContent() {
           onboardingSuspendedForSettings={onboardingSuspendedForSettings}
           onCompleteOnboarding={handleCompleteOnboarding}
           onRequestOpenServerConnectionSettings={handleOpenOnboardingServerConnectionSettings}
+          onRequestOpenCompleteBackupRestore={handleOpenOnboardingCompleteBackupRestore}
           onOnboardingInertRemoved={handleOnboardingInertRemoved}
           handleOpenSettingsTab={handleOpenSettingsTab}
           toast={toast}

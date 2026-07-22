@@ -5,6 +5,7 @@ export interface OnboardingModalProps {
   onComplete: () => void;
   onRequestOpenSettings?: (tab: string) => void;
   onRequestOpenServerConnectionSettings?: () => void;
+  onRequestOpenCompleteBackupRestore?: () => void;
   onInertRemoved?: () => void;
 }
 

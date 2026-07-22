@@ -1,0 +1,212 @@
+import { useSyncExternalStore } from "react";
+import type { CompleteBackupRestoreResult } from "../../application/complete-backup.js";
+import {
+  restoreCompleteBackup,
+  getDirectCompleteBackupRestoreOperationState,
+} from "./complete-backup.js";
+import { useDirectServices } from "./helpers.js";
+
+/**
+ * Unified operation phase for complete-backup restore across direct (sql.js)
+ * and remote (Hono/Vite) transports. The coordinator retains the exact
+ * artifact bytes and identity at module scope so an unresolved restore
+ * survives DataTab/Settings unmount and supports bounded retry.
+ */
+export type CompleteBackupRestorePhase =
+  | "idle"
+  | "restoring"
+  | "error"
+  | "persistence-pending"
+  | "applied-remote-restart"
+  | "reload-required";
+
+export interface CompleteBackupRestoreError {
+  message: string;
+  code?: string;
+  retryable: boolean;
+}
+
+export interface CompleteBackupRestoreOperationState {
+  phase: CompleteBackupRestorePhase;
+  identity: string | null;
+  result: CompleteBackupRestoreResult | null;
+  error: CompleteBackupRestoreError | null;
+}
+
+type Listener = () => void;
+
+const DEFAULT_STATE: CompleteBackupRestoreOperationState = {
+  phase: "idle",
+  identity: null,
+  result: null,
+  error: null,
+};
+
+let currentState: CompleteBackupRestoreOperationState = DEFAULT_STATE;
+/** Retained artifact bytes for retry. Cleared on success, non-retryable
+ *  error, cancel-before-dispatch, or new file selection. */
+let retainedArtifact: string | null = null;
+const listeners = new Set<Listener>();
+
+function notify(): void {
+  for (const listener of listeners) {
+    listener();
+  }
+}
+
+function setState(next: CompleteBackupRestoreOperationState): void {
+  currentState = next;
+  notify();
+}
+
+/** Subscribe to operation state changes. Safe to call from any component. */
+export function subscribe(listener: Listener): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/** Current operation snapshot (stable reference until next state change). */
+export function getCompleteBackupRestoreSnapshot(): CompleteBackupRestoreOperationState {
+  return currentState;
+}
+
+/** React hook for subscribing to operation state in a component. */
+export function useCompleteBackupRestoreState(): CompleteBackupRestoreOperationState {
+  return useSyncExternalStore(
+    subscribe,
+    getCompleteBackupRestoreSnapshot,
+    getCompleteBackupRestoreSnapshot,
+  );
+}
+
+/** Whether the restore is in flight or committed-but-pending (ambiguous). */
+export function isRestoreUnresolved(): boolean {
+  const phase = currentState.phase;
+  return phase === "restoring" || phase === "persistence-pending";
+}
+
+/** Whether a retry is available for the current state. */
+export function canRetryRestore(): boolean {
+  if (currentState.phase === "error" && currentState.error?.retryable === true) return true;
+  if (currentState.phase === "persistence-pending") return true;
+  return false;
+}
+
+/** Whether cancel/dismiss is allowed (only before dispatch or after non-committed error). */
+export function canCancelRestore(): boolean {
+  return currentState.phase === "idle" || currentState.phase === "error";
+}
+
+/**
+ * Dismiss a pre-commit error. Clears retained bytes and identity. Not allowed
+ * after dispatch/commit ambiguity (persistence-pending, applied-remote-restart,
+ * reload-required).
+ */
+export function dismissRestoreError(): void {
+  if (!canCancelRestore()) return;
+  retainedArtifact = null;
+  setState(DEFAULT_STATE);
+}
+
+/**
+ * Begin a new restore with the given artifact bytes and identity. The identity
+ * and exact bytes are retained across retries. Clears any previous unresolved
+ * state.
+ */
+export function startRestore(artifact: string, identity: string): Promise<void> {
+  retainedArtifact = artifact;
+  setState({ phase: "restoring", identity, result: null, error: null });
+  return executeRestore();
+}
+
+/** Retry the current restore with the same identity and exact bytes. */
+export function retryRestore(): Promise<void> {
+  if (!canRetryRestore()) return Promise.resolve();
+  if (!retainedArtifact || !currentState.identity) return Promise.resolve();
+  setState({
+    phase: "restoring",
+    identity: currentState.identity,
+    result: null,
+    error: null,
+  });
+  return executeRestore();
+}
+
+function extractErrorMetadata(error: unknown): CompleteBackupRestoreError {
+  const message = error instanceof Error ? error.message : String(error);
+  const obj =
+    error !== null && typeof error === "object" ? (error as Record<string, unknown>) : null;
+  const code = obj && typeof obj.code === "string" ? obj.code : undefined;
+  const retryable = obj && typeof obj.retryable === "boolean" ? obj.retryable : false;
+  return { message, ...(code ? { code } : {}), retryable };
+}
+
+async function executeRestore(): Promise<void> {
+  if (!retainedArtifact || !currentState.identity) return;
+  const artifact = retainedArtifact;
+  const identity = currentState.identity;
+  const direct = useDirectServices();
+
+  try {
+    const result = await restoreCompleteBackup(artifact, identity);
+
+    if (direct) {
+      const directState = getDirectCompleteBackupRestoreOperationState();
+      if (directState.phase === "reload-required") {
+        retainedArtifact = null;
+        setState({ phase: "reload-required", identity, result, error: null });
+      } else if (directState.phase === "persistence-pending") {
+        setState({
+          phase: "persistence-pending",
+          identity,
+          result: directState.result,
+          error: null,
+        });
+      } else {
+        retainedArtifact = null;
+        setState(DEFAULT_STATE);
+      }
+    } else {
+      if (result.restartRequired) {
+        retainedArtifact = null;
+        setState({ phase: "applied-remote-restart", identity, result, error: null });
+      } else {
+        retainedArtifact = null;
+        setState(DEFAULT_STATE);
+      }
+    }
+  } catch (error) {
+    const directState = direct ? getDirectCompleteBackupRestoreOperationState() : null;
+
+    if (directState?.phase === "persistence-pending") {
+      // PostCommitDurabilityError — committed but flush failed. Retain bytes
+      // for retry; do not allow cancel.
+      setState({
+        phase: "persistence-pending",
+        identity,
+        result: directState.result,
+        error: {
+          message:
+            error instanceof Error
+              ? error.message
+              : "Restore committed but could not be saved to disk.",
+          code: "POST_COMMIT_DURABILITY_FAILED",
+          retryable: true,
+        },
+      });
+    } else {
+      const metadata = extractErrorMetadata(error);
+      setState({
+        phase: "error",
+        identity,
+        result: null,
+        error: metadata,
+      });
+      if (!metadata.retryable) {
+        retainedArtifact = null;
+      }
+    }
+  }
+}

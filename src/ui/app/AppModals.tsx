@@ -133,6 +133,7 @@ interface AppModalsProps {
   onboardingSuspendedForSettings?: boolean;
   onCompleteOnboarding: () => void;
   onRequestOpenServerConnectionSettings?: () => void;
+  onRequestOpenCompleteBackupRestore?: () => void;
   onOnboardingInertRemoved?: () => void;
   handleOpenSettingsTab: (tab: SettingsTab) => void;
 
@@ -210,6 +211,7 @@ export function AppModals({
   onboardingSuspendedForSettings,
   onCompleteOnboarding,
   onRequestOpenServerConnectionSettings,
+  onRequestOpenCompleteBackupRestore,
   onOnboardingInertRemoved,
   handleOpenSettingsTab,
   toast,
@@ -342,6 +344,7 @@ export function AppModals({
               onComplete={onCompleteOnboarding}
               onRequestOpenSettings={(tab) => handleOpenSettingsTab(tab as SettingsTab)}
               onRequestOpenServerConnectionSettings={onRequestOpenServerConnectionSettings}
+              onRequestOpenCompleteBackupRestore={onRequestOpenCompleteBackupRestore}
               onInertRemoved={onOnboardingInertRemoved}
             />
           </Suspense>

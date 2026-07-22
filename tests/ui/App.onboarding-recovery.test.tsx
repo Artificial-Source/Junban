@@ -213,19 +213,27 @@ vi.mock("../../src/ui/views/settings/DataTab.js", async () => {
       initialFocus,
       onInitialFocusApplied,
     }: {
-      initialFocus?: "server-connection";
+      initialFocus?: "server-connection" | "complete-backup-restore";
       onInitialFocusApplied?: () => void;
     }) => {
       const remoteServerRef = React.useRef<HTMLInputElement>(null);
+      const restoreButtonRef = React.useRef<HTMLButtonElement>(null);
 
       React.useEffect(() => {
         appMocks.dataTabInitialFocuses.push(initialFocus ?? "none");
-        if (initialFocus !== "server-connection" || !remoteServerRef.current) return;
-        const remoteServer = remoteServerRef.current;
-        queueMicrotask(() => {
-          remoteServer.focus();
-          onInitialFocusApplied?.();
-        });
+        if (initialFocus === "server-connection" && remoteServerRef.current) {
+          const remoteServer = remoteServerRef.current;
+          queueMicrotask(() => {
+            remoteServer.focus();
+            onInitialFocusApplied?.();
+          });
+        } else if (initialFocus === "complete-backup-restore" && restoreButtonRef.current) {
+          const restoreButton = restoreButtonRef.current;
+          queueMicrotask(() => {
+            restoreButton.focus();
+            onInitialFocusApplied?.();
+          });
+        }
       }, [initialFocus, onInitialFocusApplied]);
 
       return (
@@ -235,6 +243,9 @@ vi.mock("../../src/ui/views/settings/DataTab.js", async () => {
             Access token
             <input aria-label="Access token" />
           </label>
+          <button ref={restoreButtonRef} type="button">
+            Restore complete backup
+          </button>
         </>
       );
     },
@@ -356,5 +367,53 @@ describe("App onboarding Server Connection recovery", () => {
     expect(background).toHaveProperty("inert", true);
     expect(appMocks.setAppSetting).not.toHaveBeenCalled();
     expect(appMocks.dataTabInitialFocuses).toEqual(["server-connection", "none"]);
+  });
+});
+
+describe("App onboarding complete backup restore recovery", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    appMocks.events.length = 0;
+    appMocks.dataTabInitialFocuses.length = 0;
+    appMocks.hydrationStatus = "ready";
+    appMocks.updateSetting.mockImplementation((key: string, value: string) =>
+      Promise.resolve({ ok: true, key, value }),
+    );
+    appMocks.approvePluginPermissions.mockResolvedValue(undefined);
+    appMocks.setAppSetting.mockResolvedValue(undefined);
+  });
+
+  it("hands off from Welcome to Settings > Data and one-shot focuses the restore control without completing onboarding", async () => {
+    render(<App />);
+    const background = getBackground();
+    await waitFor(() => expect(background).toHaveProperty("inert", true));
+
+    expect(screen.getByText("Welcome to Junban")).toBeVisible();
+    const restoreAction = screen.getByRole("button", { name: "Restore complete backup" });
+    expect(restoreAction).toBeDefined();
+
+    fireEvent.click(restoreAction);
+
+    const settings = await screen.findByRole("dialog", { name: "Settings" });
+    const restoreButton = screen.getByRole("button", { name: "Restore complete backup" });
+    await waitFor(() => expect(restoreButton).toHaveFocus());
+    expect(appMocks.dataTabInitialFocuses).toContain("complete-backup-restore");
+    expect(screen.queryByRole("dialog", { name: "Set up Junban" })).toBeNull();
+    expect(appMocks.events).toEqual(["settings tab:data"]);
+    expect(background).toHaveProperty("inert", true);
+    expect(settings).not.toHaveAttribute("inert");
+    expect(appMocks.setAppSetting).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Close settings" }));
+    await act(async () => {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    });
+
+    await waitFor(() =>
+      expect(screen.getByRole("dialog", { name: "Set up Junban" })).toBeVisible(),
+    );
+    expect(screen.getByText("Welcome to Junban")).toBeVisible();
+    expect(appMocks.setAppSetting).not.toHaveBeenCalled();
+    expect(appMocks.dataTabInitialFocuses).toEqual(["complete-backup-restore", "none"]);
   });
 });

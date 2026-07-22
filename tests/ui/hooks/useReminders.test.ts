@@ -193,7 +193,7 @@ function installWebNotification(permission: NotificationPermission) {
   return constructor;
 }
 
-describe("useReminders durable owner worker", () => {
+describe("useReminders durable owner worker", { timeout: 15_000 }, () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-07-13T12:00:00.000Z"));

@@ -12,7 +12,7 @@ usage:
 - `vite-api-routes/` modules mounted by `vite-api-plugin.ts` during default `pnpm dev`
   runs when `VITE_USE_BACKEND` is not enabled.
 
-The frontend may also use direct-services mode in packaged Tauri/browser contexts. The
+An internal direct-services adapter remains under focused characterization; active browser transports use Vite/Hono, and packaged Tauri uses Hono through its verified loopback server. The
 transport adapters are intentionally thin, but duplicated Hono and Vite route code can
 drift on status codes, validation bodies, URL parsing, or service-call arguments.
 
@@ -27,8 +27,8 @@ validation and service orchestration. Tasks, projects, tags, sections, templates
 now delegate to `src/application/operations.ts`, which owns Zod/input parsing, URL/ID
 decoding, typed application errors, and mutation outcomes. HTTP status/envelope mapping stays
 in API response mappers. Hono and Vite keep their separate route matchers and explicit security
-middleware; Vite resolves lazy services inside canonical response handling, while packaged
-direct services use a runtime-scoped idempotent mutation/persistence gateway.
+middleware; Vite resolves lazy services inside canonical response handling, while internal
+direct-service adapters use a runtime-scoped idempotent mutation/persistence gateway.
 
 `tests/api/transport-parity.test.ts` executes equivalent success, validation, not-found,
 internal-syntax, and typed-conflict contracts through all three adapters, plus transport-specific

@@ -62,6 +62,7 @@ version = "1.0.19"
 dependencies = [
  "getrandom 0.3.4",
  "hex",
+ "libc",
  "serde",
  "serde_json",
  "sha2",

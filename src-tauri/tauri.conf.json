@@ -22,7 +22,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:* https://api.openai.com https://api.anthropic.com https://openrouter.ai https://api.groq.com https://api.inworld.ai https://*.inworld.ai"
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' http://127.0.0.1:* https://api.openai.com https://api.anthropic.com https://openrouter.ai https://api.groq.com https://api.inworld.ai https://*.inworld.ai"
     }
   },
   "bundle": {

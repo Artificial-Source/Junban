@@ -97,6 +97,7 @@ Production-quality task manager with a stable plugin API.
 
 - [x] Stable Plugin API (v1 — breaking changes require major version)
 - [x] Tauri desktop app packaging (macOS, Windows, Linux)
+- [x] Unified packaged/served desktop SQLite authority with verified Node sidecar, one-way sql.js cutover, and fail-closed recovery
 - [x] Auto-update mechanism
 - [x] Performance optimization (large task lists, many plugins)
 - [x] Accessibility audit (screen readers, keyboard-only use)
@@ -195,7 +196,7 @@ Full browser-based client (requires Junban Sync).
 - Motivation engine: Eat the Frog, Dopamine Menu, Task Jar, Framer Motion animations
 - MCP server with tool, resource, and prompt support for external agent integration
 - CLI companion with core task commands
-- Tauri desktop app scaffold + auto-updater + global quick capture
+- Tauri desktop app + verified server-owned AppData SQLite + auto-updater + global quick capture
 - CI/CD pipeline (GitHub Actions) + Husky pre-commit hooks + Dependabot
 - DevOps: graceful shutdown, uncaught exception handlers, `.nvmrc`, security policy
 - API key encryption at rest (AES-256-GCM)

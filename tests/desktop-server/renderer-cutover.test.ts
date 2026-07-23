@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -19,10 +19,17 @@ async function collectStaticGraph(entry: string, seen = new Set<string>()): Prom
     if (!specifier.startsWith(".")) continue;
     const withoutSuffix = specifier.replace(/\.js$/, "");
     const base = path.resolve(path.dirname(absolute), withoutSuffix);
-    const candidates = [base, `${base}.ts`, `${base}.tsx`];
-    const resolved = candidates.find(
-      (candidate) => seen.has(candidate) || [".ts", ".tsx"].includes(path.extname(candidate)),
-    );
+    const candidates = [base, `${base}.ts`, `${base}.tsx`, path.join(base, "index.ts")];
+    let resolved: string | undefined;
+    for (const candidate of candidates) {
+      try {
+        await access(candidate);
+        resolved = candidate;
+        break;
+      } catch {
+        // Try the next TypeScript source candidate; CSS and assets are not modules.
+      }
+    }
     if (resolved) await collectStaticGraph(path.relative(ROOT, resolved), seen);
   }
   return seen;
@@ -40,13 +47,30 @@ describe("packaged renderer authority gate", () => {
     }
   });
 
-  it("routes Quick Capture to its event-only graph before requesting credentials", async () => {
+  it("routes Quick Capture to its complete event-only graph before requesting credentials", async () => {
     const main = await readFile(path.join(ROOT, "src/ui/main.tsx"), "utf8");
-    const quick = await readFile(path.join(ROOT, "src/ui/start-quick-capture.tsx"), "utf8");
+    const graph = await collectStaticGraph("src/ui/start-quick-capture.tsx");
+    const relative = [...graph].map((file) => path.relative(ROOT, file).replaceAll("\\", "/"));
     expect(main.indexOf('pathname === "/quick-capture"')).toBeLessThan(
       main.indexOf("isPackagedDesktopMainRenderer()"),
     );
-    expect(quick).toContain("QuickCapture");
-    expect(quick).not.toMatch(/desktop-runtime|helpers|direct-services|bootstrap-web|apiToken/);
+    expect(relative).toContain("src/ui/views/QuickCapture.tsx");
+    for (const forbidden of [
+      "src/ui/desktop-runtime-config.ts",
+      "src/ui/api/helpers.ts",
+      "src/ui/api/direct-services.ts",
+      "src/bootstrap-web.ts",
+      "src/db/persistence.ts",
+    ]) {
+      expect(relative).not.toContain(forbidden);
+    }
+  });
+
+  it("restores existing theme, diagnostics, performance, and native lifecycle startup after the gate", async () => {
+    const start = await readFile(path.join(ROOT, "src/ui/start-application.tsx"), "utf8");
+    expect(start).toContain('import "./themes/manager.js"');
+    expect(start).toContain("installGlobalErrorHandlers()");
+    expect(start).toContain('beginNamedPerfSpan("junban:startup")');
+    expect(start).toContain("installNativeLifecycleEarly()");
   });
 });

@@ -23,7 +23,7 @@ describe("Tauri desktop-server preparation", () => {
     );
   });
 
-  it("requires verified sidecar preparation in ordinary and release Tauri builds", async () => {
+  it("requires verified sidecar preparation in ordinary builds and explicit release steps", async () => {
     const ordinary = JSON.parse(
       await readFile(path.join(root, "src-tauri", "tauri.conf.json"), "utf8"),
     ) as {
@@ -33,13 +33,17 @@ describe("Tauri desktop-server preparation", () => {
     const release = JSON.parse(
       await readFile(path.join(root, "src-tauri", "tauri.release.conf.json"), "utf8"),
     ) as { build: { beforeBuildCommand: string; beforeBundleCommand: string } };
-    for (const config of [ordinary, release]) {
-      expect(config.build.beforeBuildCommand).toBe("node scripts/build-tauri-hook.mjs");
-      expect(config.build.beforeBundleCommand).toBe(
-        "node scripts/verify-tauri-desktop-server.mjs",
-      );
-    }
+    expect(ordinary.build.beforeBuildCommand).toBe("node scripts/build-tauri-hook.mjs");
+    expect(ordinary.build.beforeBundleCommand).toBe("node scripts/verify-tauri-desktop-server.mjs");
+    expect(release.build.beforeBuildCommand).toBe("");
+    expect(release.build.beforeBundleCommand).toBe("");
     expect(ordinary.bundle.resources).toContain("resources/desktop-server/*");
+    const releaseWorkflow = await readFile(
+      path.join(root, ".github/workflows/release.yml"),
+      "utf8",
+    );
+    expect(releaseWorkflow).toContain("pnpm prepare:tauri-desktop-server --target");
+    expect(releaseWorkflow).toContain("pnpm verify:tauri-sidecar");
 
     const buildScript = await readFile(path.join(root, "src-tauri", "build.rs"), "utf8");
     expect(buildScript).toContain('env::var("PROFILE").as_deref() == Ok("release")');

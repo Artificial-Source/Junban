@@ -96,7 +96,8 @@ describe("Vite backend configuration", () => {
 
     expect(proxy.target).toBe("http://127.0.0.2:4999");
     expect(proxy.headers).toBeUndefined();
-    expect(config.define).toBeUndefined();
+    expect(config.define).toEqual({ __JUNBAN_APP_VERSION__: '"1.0.19"' });
+    expect(JSON.stringify(config.define)).not.toContain("local-tauri-secret");
   });
 
   it("does not auto-authorize ordinary browser backend proxies", () => {

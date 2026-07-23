@@ -1,5 +1,5 @@
 use crate::desktop_runtime_config::{
-    ensure_log_directory, DesktopRuntimePaths, PersistedDesktopRuntimeConfig,
+    ensure_log_directory, DesktopRuntimeLaunchConfig, DesktopRuntimePaths,
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -10,20 +10,24 @@ use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 pub(crate) const DESKTOP_SERVER_PROTOCOL_VERSION: u8 = 1;
 const MANIFEST_MAX_BYTES: u64 = 4 * 1024 * 1024;
 const PROTOCOL_MAX_BYTES: usize = 1024;
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(15);
-const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+// The child owns a 17-second final shutdown deadline (5-second request drain,
+// 11-second runtime disposal, plus margin). The parent waits beyond that full
+// contract before using force termination.
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(18);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_START_ATTEMPTS: u8 = 3;
 const LOG_MAX_BYTES: u64 = 1024 * 1024;
 const LOG_CHUNK_BYTES: usize = 4096;
+const DESKTOP_RUNTIME_FAILED_EVENT: &str = "junban://desktop-runtime-failed";
 
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -60,11 +64,12 @@ pub(crate) struct VerifiedDesktopArtifact {
 
 #[derive(Clone, Debug)]
 pub(crate) struct SidecarLaunchSpec {
+    pub(crate) app: AppHandle,
     pub(crate) artifact: VerifiedDesktopArtifact,
     pub(crate) legacy_directory: PathBuf,
     pub(crate) server_directory: PathBuf,
     pub(crate) runtime_paths: DesktopRuntimePaths,
-    pub(crate) config: PersistedDesktopRuntimeConfig,
+    pub(crate) config: DesktopRuntimeLaunchConfig,
 }
 
 #[derive(Debug, Deserialize)]
@@ -113,13 +118,88 @@ enum ProtocolMessage {
     },
 }
 
+#[cfg(windows)]
+struct PlatformContainment {
+    job: windows_sys::Win32::Foundation::HANDLE,
+}
+
+#[cfg(windows)]
+impl Drop for PlatformContainment {
+    fn drop(&mut self) {
+        // SAFETY: the manager exclusively owns this live job handle.
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(self.job);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+struct PlatformContainment;
+
+#[cfg(windows)]
+fn contain_child(child: &Child) -> Result<PlatformContainment, DesktopRuntimeError> {
+    use std::mem::size_of;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+
+    // SAFETY: null security/name pointers request an unnamed same-user job;
+    // the initialized structure and child process handle remain live for each call.
+    unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if job.is_null() {
+            return Err(DesktopRuntimeError::new(
+                "DESKTOP_SIDECAR_CONTAINMENT_FAILED",
+                "The desktop server containment job could not be created",
+            ));
+        }
+        let mut information = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        information.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            (&information as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        ) == 0
+            || AssignProcessToJobObject(job, child.as_raw_handle().cast()) == 0
+        {
+            CloseHandle(job);
+            return Err(DesktopRuntimeError::new(
+                "DESKTOP_SIDECAR_CONTAINMENT_FAILED",
+                "The desktop server could not be assigned to parent-lifetime containment",
+            ));
+        }
+        Ok(PlatformContainment { job })
+    }
+}
+
+#[cfg(not(windows))]
+fn contain_child(_child: &Child) -> Result<PlatformContainment, DesktopRuntimeError> {
+    Ok(PlatformContainment)
+}
+
 struct RunningChild {
     child: Child,
     stdin: ChildStdin,
     started_at: Instant,
+    _containment: PlatformContainment,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ManagerPhase {
+    Starting,
+    Running,
+    Failed,
+    Stopping,
+    Stopped,
 }
 
 struct ManagerInner {
+    phase: ManagerPhase,
     child: Option<RunningChild>,
     spec: Option<SidecarLaunchSpec>,
     intentional_stop: bool,
@@ -129,6 +209,7 @@ struct ManagerInner {
 
 pub(crate) struct DesktopSidecarManager {
     inner: Mutex<ManagerInner>,
+    phase_changed: Condvar,
     monitor_started: AtomicBool,
 }
 
@@ -136,12 +217,14 @@ impl Default for DesktopSidecarManager {
     fn default() -> Self {
         Self {
             inner: Mutex::new(ManagerInner {
+                phase: ManagerPhase::Stopped,
                 child: None,
                 spec: None,
                 intentional_stop: false,
                 crash_restarts: 0,
                 last_error: None,
             }),
+            phase_changed: Condvar::new(),
             monitor_started: AtomicBool::new(false),
         }
     }
@@ -628,11 +711,34 @@ fn command_for(spec: &SidecarLaunchSpec) -> Command {
         (
             "JUNBAN_DESKTOP_OWNER_LOCK",
             spec.server_directory
-                .join("desktop-owner.lock")
+                .join("owner.lock")
                 .to_string_lossy()
                 .into_owned(),
         ),
     ]);
+    #[cfg(target_os = "linux")]
+    {
+        use std::io;
+        use std::os::unix::process::CommandExt;
+        // SAFETY: this closure performs only async-signal-safe libc calls and
+        // constructs an io::Error before exec. It installs containment before
+        // bundled Node can touch storage and closes the parent-death race by
+        // checking whether reparenting already occurred.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                if libc::getppid() == 1 {
+                    return Err(io::Error::new(
+                        io::ErrorKind::BrokenPipe,
+                        "desktop parent exited before child exec",
+                    ));
+                }
+                Ok(())
+            });
+        }
+    }
     command
 }
 
@@ -658,18 +764,33 @@ fn launch_once(spec: &SidecarLaunchSpec) -> Result<RunningChild, DesktopRuntimeE
             "The packaged desktop server process could not be created",
         )
     })?;
-    let stdin = child.stdin.take().ok_or_else(|| {
-        DesktopRuntimeError::new(
-            "DESKTOP_SIDECAR_SPAWN_FAILED",
-            "The desktop server parent-liveness pipe is unavailable",
-        )
-    })?;
-    let mut stdout = child.stdout.take().ok_or_else(|| {
-        DesktopRuntimeError::new(
-            "DESKTOP_SIDECAR_SPAWN_FAILED",
-            "The desktop server readiness pipe is unavailable",
-        )
-    })?;
+    let containment = match contain_child(&child) {
+        Ok(containment) => containment,
+        Err(error) => {
+            terminate_child(&mut child);
+            return Err(error);
+        }
+    };
+    let stdin = match child.stdin.take() {
+        Some(stdin) => stdin,
+        None => {
+            terminate_child(&mut child);
+            return Err(DesktopRuntimeError::new(
+                "DESKTOP_SIDECAR_SPAWN_FAILED",
+                "The desktop server parent-liveness pipe is unavailable",
+            ));
+        }
+    };
+    let mut stdout = match child.stdout.take() {
+        Some(stdout) => stdout,
+        None => {
+            terminate_child(&mut child);
+            return Err(DesktopRuntimeError::new(
+                "DESKTOP_SIDECAR_SPAWN_FAILED",
+                "The desktop server readiness pipe is unavailable",
+            ));
+        }
+    };
     if let Some(stderr) = child.stderr.take() {
         drain_redacted(stderr, log.clone(), "stderr");
     }
@@ -694,12 +815,16 @@ fn launch_once(spec: &SidecarLaunchSpec) -> Result<RunningChild, DesktopRuntimeE
             ));
         }
     };
-    let message: ProtocolMessage = serde_json::from_str(&line).map_err(|_| {
-        DesktopRuntimeError::new(
-            "DESKTOP_SIDECAR_PROTOCOL_INVALID",
-            "The desktop server returned an invalid readiness message",
-        )
-    })?;
+    let message: ProtocolMessage = match serde_json::from_str(&line) {
+        Ok(message) => message,
+        Err(_) => {
+            terminate_child(&mut child);
+            return Err(DesktopRuntimeError::new(
+                "DESKTOP_SIDECAR_PROTOCOL_INVALID",
+                "The desktop server returned an invalid readiness message",
+            ));
+        }
+    };
     match message {
         ProtocolMessage::Ready {
             protocol,
@@ -757,6 +882,7 @@ fn launch_once(spec: &SidecarLaunchSpec) -> Result<RunningChild, DesktopRuntimeE
         child,
         stdin,
         started_at: Instant::now(),
+        _containment: containment,
     })
 }
 
@@ -782,39 +908,122 @@ fn launch_with_retry(spec: &SidecarLaunchSpec) -> Result<RunningChild, DesktopRu
     }))
 }
 
+fn state_error() -> DesktopRuntimeError {
+    DesktopRuntimeError::new(
+        "DESKTOP_SIDECAR_STATE_INVALID",
+        "The desktop server process state is unavailable",
+    )
+}
+
+fn same_launch_contract(left: &SidecarLaunchSpec, right: &SidecarLaunchSpec) -> bool {
+    left.artifact.node == right.artifact.node
+        && left.artifact.server == right.artifact.server
+        && left.legacy_directory == right.legacy_directory
+        && left.server_directory == right.server_directory
+        && left.runtime_paths.directory == right.runtime_paths.directory
+        && left.config == right.config
+}
+
+fn report_runtime_failure(spec: &SidecarLaunchSpec, error: &DesktopRuntimeError) {
+    log_state(&spec.runtime_paths, &error.code);
+    let _ = spec
+        .app
+        .emit_to("main", DESKTOP_RUNTIME_FAILED_EVENT, error.clone());
+}
+
 impl DesktopSidecarManager {
     pub(crate) fn ensure_started(
         self: &Arc<Self>,
         spec: SidecarLaunchSpec,
     ) -> Result<(), DesktopRuntimeError> {
-        let mut inner = self.inner.lock().map_err(|_| {
-            DesktopRuntimeError::new(
-                "DESKTOP_SIDECAR_STATE_INVALID",
-                "The desktop server process state is unavailable",
-            )
-        })?;
-        if let Some(running) = inner.child.as_mut() {
-            match running.child.try_wait() {
-                Ok(None) => return Ok(()),
-                Ok(Some(_)) | Err(_) => inner.child = None,
+        let mut joined_transition = false;
+        loop {
+            let mut inner = self.inner.lock().map_err(|_| state_error())?;
+            if joined_transition && inner.intentional_stop && inner.phase == ManagerPhase::Stopped {
+                return Err(DesktopRuntimeError::new(
+                    "DESKTOP_SIDECAR_START_INTERRUPTED",
+                    "Desktop server startup was cancelled by application shutdown",
+                ));
             }
-        }
-        inner.intentional_stop = false;
-        inner.crash_restarts = 0;
-        inner.spec = Some(spec.clone());
-        match launch_with_retry(&spec) {
-            Ok(child) => {
-                inner.child = Some(child);
-                inner.last_error = None;
-                drop(inner);
+            match inner.phase {
+                ManagerPhase::Starting | ManagerPhase::Stopping => {
+                    joined_transition = true;
+                    inner = self.phase_changed.wait(inner).map_err(|_| state_error())?;
+                    drop(inner);
+                    continue;
+                }
+                ManagerPhase::Running => {
+                    let alive = inner
+                        .child
+                        .as_mut()
+                        .is_some_and(|running| matches!(running.child.try_wait(), Ok(None)));
+                    if alive {
+                        if inner
+                            .spec
+                            .as_ref()
+                            .is_some_and(|active| same_launch_contract(active, &spec))
+                        {
+                            return Ok(());
+                        }
+                        return Err(DesktopRuntimeError::new(
+                            "DESKTOP_RUNTIME_CONFIG_CHANGED",
+                            "The active desktop server does not match the requested runtime configuration",
+                        ));
+                    }
+                    inner.child = None;
+                    inner.phase = ManagerPhase::Stopped;
+                }
+                ManagerPhase::Failed if joined_transition => {
+                    return Err(inner.last_error.clone().unwrap_or_else(state_error));
+                }
+                ManagerPhase::Failed | ManagerPhase::Stopped => {}
+            }
+
+            inner.phase = ManagerPhase::Starting;
+            inner.intentional_stop = false;
+            inner.crash_restarts = 0;
+            inner.spec = Some(spec.clone());
+            drop(inner);
+
+            let launched = launch_with_retry(&spec);
+            let mut inner = self.inner.lock().map_err(|_| state_error())?;
+            let mut failure_to_report = None;
+            let result = if inner.intentional_stop {
+                if let Ok(mut child) = launched {
+                    terminate_child(&mut child.child);
+                }
+                inner.child = None;
+                inner.phase = ManagerPhase::Stopped;
+                Err(DesktopRuntimeError::new(
+                    "DESKTOP_SIDECAR_START_INTERRUPTED",
+                    "Desktop server startup was cancelled by application shutdown",
+                ))
+            } else {
+                match launched {
+                    Ok(child) => {
+                        inner.child = Some(child);
+                        inner.phase = ManagerPhase::Running;
+                        inner.last_error = None;
+                        Ok(())
+                    }
+                    Err(error) => {
+                        inner.child = None;
+                        inner.phase = ManagerPhase::Failed;
+                        inner.last_error = Some(error.clone());
+                        failure_to_report = Some(error.clone());
+                        Err(error)
+                    }
+                }
+            };
+            self.phase_changed.notify_all();
+            drop(inner);
+            if let Some(error) = failure_to_report {
+                report_runtime_failure(&spec, &error);
+            }
+            if result.is_ok() {
                 self.start_monitor();
-                Ok(())
             }
-            Err(error) => {
-                log_state(&spec.runtime_paths, &error.code);
-                inner.last_error = Some(error.clone());
-                Err(error)
-            }
+            return result;
         }
     }
 
@@ -827,16 +1036,21 @@ impl DesktopSidecarManager {
     }
 
     pub(crate) fn stop(&self) -> Result<(), DesktopRuntimeError> {
-        let mut inner = self.inner.lock().map_err(|_| {
-            DesktopRuntimeError::new(
-                "DESKTOP_SIDECAR_STATE_INVALID",
-                "The desktop server process state is unavailable",
-            )
-        })?;
+        let mut inner = self.inner.lock().map_err(|_| state_error())?;
         inner.intentional_stop = true;
+        while matches!(inner.phase, ManagerPhase::Starting | ManagerPhase::Stopping) {
+            inner = self.phase_changed.wait(inner).map_err(|_| state_error())?;
+        }
         let Some(mut running) = inner.child.take() else {
+            inner.phase = ManagerPhase::Stopped;
+            inner.spec = None;
+            inner.last_error = None;
+            self.phase_changed.notify_all();
             return Ok(());
         };
+        inner.phase = ManagerPhase::Stopping;
+        drop(inner);
+
         let message = format!(
             "{{\"kind\":\"shutdown\",\"protocol\":{}}}\n",
             DESKTOP_SERVER_PROTOCOL_VERSION
@@ -845,20 +1059,33 @@ impl DesktopSidecarManager {
         let _ = running.stdin.flush();
         drop(running.stdin);
         let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
+        let mut exited = false;
         while Instant::now() < deadline {
             match running.child.try_wait() {
-                Ok(Some(_)) => return Ok(()),
+                Ok(Some(_)) => {
+                    exited = true;
+                    break;
+                }
                 Ok(None) => thread::sleep(Duration::from_millis(25)),
                 Err(_) => break,
             }
         }
-        terminate_child(&mut running.child);
+        if !exited {
+            terminate_child(&mut running.child);
+        }
+
+        let mut inner = self.inner.lock().map_err(|_| state_error())?;
+        inner.phase = ManagerPhase::Stopped;
+        inner.spec = None;
+        inner.last_error = None;
+        self.phase_changed.notify_all();
         Ok(())
     }
 
     #[cfg(test)]
-    fn has_child(&self) -> bool {
-        self.inner.lock().unwrap().child.is_some()
+    fn snapshot(&self) -> (ManagerPhase, bool) {
+        let inner = self.inner.lock().unwrap();
+        (inner.phase, inner.child.is_some())
     }
 }
 
@@ -872,13 +1099,16 @@ fn monitor_loop(manager: Weak<DesktopSidecarManager>) {
             let Ok(mut inner) = manager.inner.lock() else {
                 return;
             };
+            if inner.phase != ManagerPhase::Running {
+                continue;
+            }
             let Some(running) = inner.child.as_mut() else {
+                inner.phase = ManagerPhase::Failed;
+                inner.last_error = Some(state_error());
+                manager.phase_changed.notify_all();
                 continue;
             };
-            let exited = match running.child.try_wait() {
-                Ok(Some(_)) | Err(_) => true,
-                Ok(None) => false,
-            };
+            let exited = !matches!(running.child.try_wait(), Ok(None));
             if !exited {
                 continue;
             }
@@ -887,34 +1117,70 @@ fn monitor_loop(manager: Weak<DesktopSidecarManager>) {
             if stable {
                 inner.crash_restarts = 0;
             }
-            if inner.intentional_stop || inner.crash_restarts >= MAX_START_ATTEMPTS {
+            if inner.intentional_stop {
+                inner.phase = ManagerPhase::Stopped;
+                manager.phase_changed.notify_all();
                 None
+            } else if inner.crash_restarts >= MAX_START_ATTEMPTS {
+                let error = DesktopRuntimeError::new(
+                    "DESKTOP_SIDECAR_CRASHED",
+                    "The desktop server repeatedly stopped unexpectedly",
+                );
+                inner.phase = ManagerPhase::Failed;
+                inner.last_error = Some(error.clone());
+                let spec = inner.spec.clone();
+                manager.phase_changed.notify_all();
+                spec.map(|spec| (spec, 0, Some(error)))
             } else {
                 inner.crash_restarts += 1;
-                inner.spec.clone().map(|spec| (spec, inner.crash_restarts))
+                inner.phase = ManagerPhase::Starting;
+                let attempt = inner.crash_restarts;
+                inner.spec.clone().map(|spec| (spec, attempt, None))
             }
         };
-        let Some((spec, attempt)) = restart else {
+        let Some((spec, attempt, terminal_error)) = restart else {
             continue;
         };
+        if let Some(error) = terminal_error {
+            report_runtime_failure(&spec, &error);
+            continue;
+        }
         thread::sleep(Duration::from_millis(
             100 * (1_u64 << u32::from(attempt.saturating_sub(1))),
         ));
+        let launched = launch_with_retry(&spec);
         let Ok(mut inner) = manager.inner.lock() else {
             return;
         };
-        if inner.intentional_stop || inner.child.is_some() {
+        if inner.intentional_stop {
+            if let Ok(mut child) = launched {
+                terminate_child(&mut child.child);
+            }
+            inner.phase = ManagerPhase::Stopped;
+            inner.child = None;
+            inner.spec = None;
+            inner.last_error = None;
+            manager.phase_changed.notify_all();
             continue;
         }
-        match launch_with_retry(&spec) {
+        let failure_to_report = match launched {
             Ok(child) => {
                 inner.child = Some(child);
+                inner.phase = ManagerPhase::Running;
                 inner.last_error = None;
+                None
             }
             Err(error) => {
-                log_state(&spec.runtime_paths, &error.code);
-                inner.last_error = Some(error);
+                inner.child = None;
+                inner.phase = ManagerPhase::Failed;
+                inner.last_error = Some(error.clone());
+                Some(error)
             }
+        };
+        manager.phase_changed.notify_all();
+        drop(inner);
+        if let Some(error) = failure_to_report {
+            report_runtime_failure(&spec, &error);
         }
     }
 }
@@ -954,7 +1220,7 @@ fn ensure_owned_directory(path: &Path) -> Result<(), DesktopRuntimeError> {
 pub(crate) fn launch_spec(
     app: &AppHandle,
     artifact: VerifiedDesktopArtifact,
-    config: PersistedDesktopRuntimeConfig,
+    config: DesktopRuntimeLaunchConfig,
     runtime_paths: DesktopRuntimePaths,
 ) -> Result<SidecarLaunchSpec, DesktopRuntimeError> {
     let app_data = app.path().app_data_dir().map_err(|_| {
@@ -965,9 +1231,11 @@ pub(crate) fn launch_spec(
     })?;
     let legacy_directory = app_data.join("ASF Junban");
     let server_directory = legacy_directory.join("server");
+    ensure_owned_directory(&app_data)?;
     ensure_owned_directory(&legacy_directory)?;
     ensure_owned_directory(&server_directory)?;
     Ok(SidecarLaunchSpec {
+        app: app.clone(),
         artifact,
         legacy_directory,
         server_directory,
@@ -1003,8 +1271,19 @@ mod tests {
     }
 
     #[test]
-    fn manager_starts_without_a_phantom_child() {
+    fn manager_starts_in_an_explicit_stopped_state_without_a_phantom_child() {
         let manager = DesktopSidecarManager::default();
-        assert!(!manager.has_child());
+        assert_eq!(manager.snapshot(), (ManagerPhase::Stopped, false));
+    }
+
+    #[test]
+    fn redacted_launch_config_debug_never_contains_the_token() {
+        let config = DesktopRuntimeLaunchConfig {
+            port: 4822,
+            api_token: "a".repeat(64),
+        };
+        let debug = format!("{config:?}");
+        assert!(debug.contains("[REDACTED]"));
+        assert!(!debug.contains(&config.api_token));
     }
 }

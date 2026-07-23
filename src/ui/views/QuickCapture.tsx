@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { TaskInput } from "../components/TaskInput.js";
+import { TaskInputCore } from "../components/TaskInputCore.js";
 import { isTauri } from "../../utils/tauri.js";
 import { generateOperationIdentity } from "../../utils/ids.js";
 import type { ParsedTask } from "../../parser/task-parser.js";
@@ -415,7 +415,7 @@ export function QuickCapture() {
       className="min-h-screen w-screen bg-surface flex flex-col justify-center px-3 py-2 shadow-2xl border border-border rounded-xl"
       data-status={status.kind}
     >
-      <TaskInput
+      <TaskInputCore
         onSubmit={handleSubmit}
         placeholder='Quick capture... (e.g., "buy milk tomorrow p1 #groceries")'
         autoFocusTrigger={focusTrigger}

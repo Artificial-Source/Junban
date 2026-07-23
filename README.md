@@ -237,7 +237,7 @@ pnpm mcp
 pnpm cli
 ```
 
-Source-run dev commands use an isolated dev profile by default. Packaged desktop installs use Tauri app data instead of the repo-local dev database.
+Source-run dev commands use an isolated dev profile by default. Packaged desktop installs use one bundled Node/Hono owner for `ASF Junban/server/junban.db` in Tauri AppData; the renderer never owns that database. `pnpm share:host:start` intentionally serves the same AppData database and must not run at the same time as the packaged app.
 
 ## Tech Stack
 

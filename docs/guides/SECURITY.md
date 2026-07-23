@@ -154,16 +154,16 @@ Plugins receive a proxy object with only the methods their permissions allow. At
 
 | Data                  | Location                         | Encrypted                 |
 | --------------------- | -------------------------------- | ------------------------- |
-| Tasks, projects, tags | `data/junban.db` or `tasks/*.md` | No (local files)          |
-| Plugin settings       | `data/junban.db`                 | No                        |
-| App settings          | `data/junban.db`                 | No                        |
-| AI credentials        | `data/junban.db`                 | `enc:v2` local encryption |
-| Plugin storage        | `data/junban.db`                 | No                        |
+| Tasks, projects, tags | Source: `data/junban.db`/`tasks/*.md`; packaged: AppData `ASF Junban/server/junban.db` | No (local files) |
+| Plugin settings       | Active backend database/vault | No |
+| App settings          | Active backend database/vault | No |
+| AI credentials        | Active backend database/vault | `enc:v2` local encryption |
+| Plugin storage        | Active backend database/vault | No |
 
 ### What Junban Does NOT Do
 
 - **No telemetry**: Zero analytics, crash reports, or usage tracking
-- **No network calls by default**: The core local app makes no network requests unless the user enables a remote server mode (plugins can also request network permission)
+- **No external network calls by default**: Packaged desktop uses an authenticated loopback-only server; external calls require user-enabled providers, Remote Server mode, updates, or permitted plugins
 - **No accounts by default**: Local and self-hosted modes do not require ASF accounts; self-hosted API access can be protected with a shared bearer token
 - **No cloud storage**: Data is local by default. Sync is opt-in via plugins.
 
@@ -174,6 +174,8 @@ Task data is stored unencrypted in local files. AI provider secrets are encrypte
 - **Pro**: Users can read/edit data with external tools (SQLite browsers, text editors)
 - **Pro**: No risk of losing data due to a forgotten encryption key
 - **Con**: Anyone with filesystem access can read task data
+
+Packaged desktop has one storage authority: a target-native, manifest-verified Node 22/Hono resource owns AppData `ASF Junban/server/junban.db`; renderer/sql.js code cannot open that active path. Rust validates protocol/build compatibility, file hashes, modes, and the native addon ABI before spawn. Startup remains a blocking recovery surface until the server proves ready. The control protocol carries only bounded codes and readiness metadata, never credentials or paths. The child watches parent PID and control-pipe EOF; Linux also uses a parent-death signal and Windows assigns the child to a kill-on-close Job Object. Shutdown waits for accepted HTTP requests to drain before disposing shared services. Crash restart is bounded and final failures are emitted to the main renderer as redacted codes.
 
 Node server/CLI/MCP storage adds a local privacy boundary around that plaintext. On POSIX, Junban-owned SQLite/Markdown/support directories default to `0700`; databases, WAL/SHM sidecars, Markdown task/metadata files, diagnostics, generated Remote Server env files, and generated secret-key files default to `0600`. `O_NOFOLLOW` protects only a final component, so Junban also walks every existing private-path ancestor through no-follow directory descriptors before writes, SQLite opens/sidecars, Markdown startup, and recovery copy/rename/removal operations. Ancestor symlinks and non-sticky group/other-writable parents fail closed. Every private ancestor must be owned by root or the effective user, so sticky scratch roots such as `/tmp` are permitted only under that ownership rule; uid, mode, device, and inode are revalidated at the end of the walk. Relevant SQLite and recognized Markdown paths are then opened without following final symlinks and preflighted as a set. Effective-user ownership is validated from each opened descriptor before `fchmod`; foreign-owned paths are never chmodded, and earlier modes are restored if a later repair fails. Permission failures on existing user-selected data report a corrective error without deleting the data. Sensitive file updates never truncate the live inode: Junban writes every byte to an unguessable exclusive no-follow sibling, applies required private or shared metadata, syncs and closes it, and only then atomically renames it over the destination and syncs the parent where supported. Pre-publish write, sync, close, and rename failures preserve existing bytes and safely clean the identity-checked temp. A new sensitive path is not populated if it cannot be prepared privately.
 
@@ -219,12 +221,12 @@ Recommended controls:
 - Prefer Tailscale, WireGuard, or a private LAN over raw public exposure.
 - Use HTTPS at the reverse proxy for any non-private network.
 - `VITE_API_TOKEN` is unsupported. Remove it from shell/repo env files and rebuild any frontend that previously embedded it.
-- Treat remote-server tokens saved from Settings > Data in browser/source-run clients as browser-local secrets stored in plaintext `localStorage`. Every Tauri runtime hides and ignores arbitrary Remote Server settings so its CSP remains narrow. Production uses direct local services; `tauri dev` is pinned to Vite's local proxy and the source dev Hono profile, with a token-only control for that fixed backend rather than an arbitrary URL. That development token is stored in the dev webview origin's plaintext `localStorage`, not bundled into renderer assets.
+- Treat remote-server tokens saved from Settings > Data in browser/source-run clients as browser-local secrets stored in plaintext `localStorage`. Every Tauri runtime hides and ignores arbitrary Remote Server settings. Packaged production instead receives a separately stored 256-bit token from a main-window-only Rust command after its verified loopback server is ready; that token stays in memory and is not placed in URLs, localStorage, assets, diagnostics, Quick Capture, or the line protocol. `tauri dev` is pinned to Vite's proxy and the source dev Hono profile, with a token-only control for that fixed backend.
 - Treat every shared token holder as a full administrator, including plugin install, approval, settings, and data mutation paths.
 - Use a long random token. The server logs failed token checks and applies a basic in-memory failure limit, but this is not a replacement for a firewall or reverse-proxy controls.
 - `/api/health` is intentionally unauthenticated for liveness checks, but it returns only `{ ok: true }`; diagnostics remain in authenticated app/support surfaces.
 
-The Remote Server shares one backend and storage location. It does not provide per-user authorization, conflict resolution, or offline multi-device sync.
+The Remote Server shares one backend and storage location. `pnpm share:host` configures the same server-owned packaged AppData SQLite path used by the desktop app; close the app before `share:host:start`. A private owner marker rejects concurrent desktop/served ownership, while stale markers are reclaimed only after proving the recorded PID is dead. This mode does not provide per-user authorization, conflict resolution, or offline multi-device sync.
 
 ## Supply Chain
 

@@ -37,6 +37,10 @@ describe("Tauri hardening configuration", () => {
     }>("src-tauri/capabilities/quick-capture.json");
     const rustEntry = fs.readFileSync(path.join(process.cwd(), "src-tauri/src/lib.rs"), "utf-8");
     const rendererEntry = fs.readFileSync(path.join(process.cwd(), "src/ui/main.tsx"), "utf-8");
+    const applicationEntry = fs.readFileSync(
+      path.join(process.cwd(), "src/ui/start-application.tsx"),
+      "utf-8",
+    );
 
     expect(mainCapability.windows).toEqual(["main"]);
     expect(captureCapability.windows).toEqual(["quick-capture"]);
@@ -44,9 +48,38 @@ describe("Tauri hardening configuration", () => {
     expect(rustEntry).toContain('const QUICK_CAPTURE_WINDOW_LABEL: &str = "quick-capture"');
     expect(rustEntry).toContain("hides_instead_of_closing(&label)");
     expect(rustEntry).toContain("api.prevent_close()");
-    expect(rendererEntry).toContain(
-      "if (isMainApplicationRenderer()) installNativeLifecycleEarly()",
+    expect(rendererEntry).toContain('await import("./start-application.js")');
+    expect(applicationEntry).toContain("installNativeLifecycleEarly()");
+  });
+
+  it("grants desktop server credentials and recovery commands only to the main window", () => {
+    const nativeCapability = readJson<{
+      windows: string[];
+      permissions: Array<string | object>;
+    }>("src-tauri/capabilities/native-main.json");
+    const quickCapability = readJson<{ permissions: Array<string | object> }>(
+      "src-tauri/capabilities/quick-capture.json",
     );
+    const sidecarSource = fs.readFileSync(
+      path.join(process.cwd(), "src-tauri/src/desktop_sidecar.rs"),
+      "utf-8",
+    );
+    const runtimePermissions = [
+      "allow-desktop-runtime-config",
+      "allow-desktop-runtime-retry",
+      "allow-desktop-runtime-set-port",
+      "allow-desktop-restore-pre-cutover-backup",
+      "allow-desktop-runtime-request-restart",
+    ];
+
+    expect(nativeCapability.windows).toEqual(["main"]);
+    expect(nativeCapability.permissions).toEqual(expect.arrayContaining(runtimePermissions));
+    for (const permission of runtimePermissions) {
+      expect(quickCapability.permissions).not.toContain(permission);
+    }
+    expect(sidecarSource).toContain("JUNBAN_DESKTOP_OWNER_LOCK");
+    expect(sidecarSource).toContain('.join("owner.lock")');
+    expect(sidecarSource).not.toContain('.join("desktop-owner.lock")');
   });
 
   it("grants fixed native database durability commands only to the main window", () => {

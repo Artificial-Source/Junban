@@ -1,15 +1,33 @@
 import {
   isPackagedDesktopMainRenderer,
+  listenForPackagedDesktopRuntimeFailure,
   loadPackagedDesktopRuntimeConfig,
   normalizeDesktopRuntimeError,
+  restorePackagedDesktopPreCutoverBackup,
   retryPackagedDesktopRuntimeConfig,
   setPackagedDesktopRuntimePort,
   type DesktopRuntimeStartupError,
 } from "./desktop-runtime-config.js";
 
-async function startApplicationGraph(): Promise<void> {
+let applicationGraphStarted = false;
+let disposeApplicationGraph: (() => void) | null = null;
+let runtimeFailureListenerInstalled = false;
+let runtimeFailureGeneration = 0;
+
+async function ensureRuntimeFailureListener(): Promise<void> {
+  if (runtimeFailureListenerInstalled) return;
+  await listenForPackagedDesktopRuntimeFailure((error) => {
+    runtimeFailureGeneration += 1;
+    renderDesktopRecovery(error);
+  });
+  runtimeFailureListenerInstalled = true;
+}
+
+async function startApplicationGraph(expectedGeneration = runtimeFailureGeneration): Promise<void> {
   const { startApplication } = await import("./start-application.js");
-  await startApplication();
+  if (expectedGeneration !== runtimeFailureGeneration) return;
+  disposeApplicationGraph = startApplication();
+  applicationGraphStarted = true;
 }
 
 async function startQuickCaptureGraph(): Promise<void> {
@@ -20,6 +38,11 @@ async function startQuickCaptureGraph(): Promise<void> {
 function renderDesktopRecovery(initialError: unknown): void {
   const root = document.getElementById("root");
   if (!root) return;
+  if (applicationGraphStarted) {
+    disposeApplicationGraph?.();
+    disposeApplicationGraph = null;
+    applicationGraphStarted = false;
+  }
   root.replaceChildren();
 
   const main = document.createElement("main");
@@ -53,10 +76,21 @@ function renderDesktopRecovery(initialError: unknown): void {
   portLabel.append(port);
   const resetPort = document.createElement("button");
   resetPort.type = "button";
-  resetPort.textContent = "Save port and reset runtime credentials";
+  resetPort.textContent = "Save port and repair runtime config";
+  const recoveryLabel = document.createElement("label");
+  const acceptDataLoss = document.createElement("input");
+  acceptDataLoss.type = "checkbox";
+  recoveryLabel.append(
+    acceptDataLoss,
+    " I understand that restoring the pre-cutover backup permanently discards later desktop changes",
+  );
+  const restoreBackup = document.createElement("button");
+  restoreBackup.type = "button";
+  restoreBackup.textContent = "Restore verified pre-cutover backup";
+  restoreBackup.disabled = true;
   const explanation = document.createElement("p");
   explanation.textContent =
-    "Junban will not open the legacy browser database or fall back to direct storage. Choose another local port only if the configured port is unavailable; resetting a corrupt runtime config creates a new host credential.";
+    "Junban will not open the legacy browser database or fall back to direct storage. Choose another local port only if the configured port is unavailable. Pre-cutover restore is manual and permanently loses every change made after server authority began.";
 
   function setError(value: unknown): void {
     const error: DesktopRuntimeStartupError = normalizeDesktopRuntimeError(value);
@@ -68,15 +102,21 @@ function renderDesktopRecovery(initialError: unknown): void {
   async function recover(operation: () => Promise<unknown>): Promise<void> {
     retry.disabled = true;
     resetPort.disabled = true;
+    restoreBackup.disabled = true;
+    acceptDataLoss.disabled = true;
     port.disabled = true;
     alert.setAttribute("aria-busy", "true");
     try {
+      await ensureRuntimeFailureListener();
+      const expectedGeneration = runtimeFailureGeneration;
       await operation();
-      await startApplicationGraph();
+      await startApplicationGraph(expectedGeneration);
     } catch (error) {
       setError(error);
       retry.disabled = false;
       resetPort.disabled = false;
+      restoreBackup.disabled = !acceptDataLoss.checked;
+      acceptDataLoss.disabled = false;
       port.disabled = false;
       alert.removeAttribute("aria-busy");
     }
@@ -89,11 +129,18 @@ function renderDesktopRecovery(initialError: unknown): void {
     const selectedPort = Number(port.value);
     void recover(() => setPackagedDesktopRuntimePort(selectedPort));
   });
+  acceptDataLoss.addEventListener("change", () => {
+    restoreBackup.disabled = !acceptDataLoss.checked;
+  });
+  restoreBackup.addEventListener("click", () => {
+    if (!acceptDataLoss.checked) return;
+    void recover(restorePackagedDesktopPreCutoverBackup);
+  });
 
   setError(initialError);
   alert.append(code, message, log);
   actions.append(retry, portLabel, resetPort);
-  main.append(heading, alert, explanation, actions);
+  main.append(heading, alert, explanation, actions, recoveryLabel, restoreBackup);
   root.append(main);
   retry.focus();
 }
@@ -109,12 +156,13 @@ async function main(): Promise<void> {
   }
 
   try {
+    await ensureRuntimeFailureListener();
+    const expectedGeneration = runtimeFailureGeneration;
     await loadPackagedDesktopRuntimeConfig();
+    await startApplicationGraph(expectedGeneration);
   } catch (error) {
     renderDesktopRecovery(error);
-    return;
   }
-  await startApplicationGraph();
 }
 
 void main();

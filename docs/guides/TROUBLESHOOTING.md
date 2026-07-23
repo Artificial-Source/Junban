@@ -47,34 +47,17 @@ Use `recovery list --json` to inspect `restoreLock` and `connectionLeases` witho
 
 A backup-creation error means repository migrations were not started. Fix the reported path, ownership, free-space, or I/O problem and retry; do not bypass the backup.
 
-## Packaged Tauri/sql.js recovery
+## Packaged desktop storage and recovery
 
-Packaged desktop data lives below the OS-managed AppData root for `com.asf.junban`, under `ASF Junban/`:
+Packaged desktop data lives below the OS-managed AppData root for `com.asf.junban`. The active database is `ASF Junban/server/junban.db`. One bundled Node/Hono server process owns that database and WAL generation; the Tauri renderer uses its token-protected loopback API and never opens sql.js or the active SQLite path. The served-web host created by `pnpm share:host` deliberately uses this same database. Close the packaged app before `pnpm share:host:start`; an `owner.lock` prevents both processes from owning it at once.
 
-- `junban.db` — final image
-- `junban.db.tmp` — fully written candidate awaiting promotion
-- `junban.db.bak` — ordinary atomic-save rollback candidate
-- `junban.db.save-in-progress.json` — generation marker tying `.tmp`/`.bak` to the interrupted current save
-- `backups/junban.db.pre-migration.db` — one retained pre-migration image for explicit rollback only
-- `junban.db.corrupt` — quarantined invalid final image
+The first authority startup recovers the historical sql.js namespace before opening the live better-sqlite3 database. It accepts a valid legacy final first, or a `.tmp`/`.bak` only when the exact save-in-progress marker proves that artifact belongs to the interrupted current generation. It validates SQLite integrity and foreign keys, retains and verifies `ASF Junban/backups/desktop-authority-v1/junban.db.pre-cutover.db`, publishes the copy under `server/`, then publishes `server/storage-authority.json`. Every publication boundary is synced and restartable. A retained backup is never selected automatically.
 
-Startup accepts a valid final image first. Automatic generic-corruption recovery may promote `.tmp` only when its size/SHA-256 matches the active save marker, or `.bak` only when that same marker proves it was created from the interrupted current save. Unmarked, mismatched, or stale ordinary artifacts are preserved and are not eligible. A retained pre-migration snapshot is never an automatic candidate: silently choosing it could roll back successful migrations and newer user data. If no eligible current-generation candidate remains, startup preserves every file and fails closed with explicit restore guidance instead of creating an empty database or silently applying an old snapshot.
+After authority commits, Junban removes ordinary legacy candidates and leaves a valid fail-closed sql.js save marker at `ASF Junban/junban.db.save-in-progress.json`. That marker is an intentional downgrade guard. Older packaged versions must not recreate or own `ASF Junban/junban.db`; do not delete or edit the guard, authority marker, owner lock, token/config files, WAL/SHM files, or retained backup. A legacy `junban.db-wal`/`junban.db-shm`, malformed marker, invalid active database, build mismatch, occupied port, or unverifiable bundled server artifact blocks startup without rendering the application or creating empty replacement data.
 
-Packaged publication crosses a main-window-only native boundary; the renderer cannot supply filesystem paths or request a general fsync. Rust maps fixed operation enums to the Junban-owned AppData files, rejects traversal and symlink/reparse-point components, writes new staged files with `File::sync_all`, and syncs the containing namespace after each rename or removal before returning. On Windows, where Win32 exposes no supported POSIX-style directory-fsync primitive, `File::sync_all` flushes staged file handles and fixed renames use `MoveFileExW(MOVEFILE_WRITE_THROUGH)` as the namespace durability boundary. A failed or malformed native outcome is not acknowledged as durable. Browser/source fallback keeps the same temp/marker ordering but is explicitly best effort across process or power loss.
+The startup recovery screen shows only bounded error codes and actions. **Retry startup** retries the same configuration. **Save port and repair runtime config** explicitly replaces only invalid/missing runtime credentials (or changes the loopback port); a healthy installed token is never rotated implicitly. **Restore pre-cutover backup** is available only when the fixed retained backup and authority marker validate. It requires typing `RESTORE` and accepting loss of all post-cutover changes. Native recovery stops the server, archives the current database plus any WAL/SHM generation under `backups/desktop-authority-v1/explicit-recovery/`, removes the old WAL/SHM, atomically publishes the validated backup, retains authority, and restarts the app. There is no automatic rollback path after authority commit.
 
-Power-loss recovery is characterized at each publication boundary:
-
-| Last completed phase                                       | Possible files                   | Startup result                                       |
-| ---------------------------------------------------------- | -------------------------------- | ---------------------------------------------------- |
-| Staged image content synced; marker not published          | old `junban.db`, unmarked `.tmp` | use the old final; the unmarked temp is not selected |
-| Marker published and directory synced; old final not moved | old final, marked `.tmp`, marker | roll back temp/marker and use the old final          |
-| Old final moved to `.bak` and directory synced             | marked `.tmp`, `.bak`, marker    | promote the hash-matched current temp, then clean up |
-| Current temp promoted and directory synced                 | current final, `.bak`, marker    | use the current final and finish cleanup             |
-| Backup and marker removals synced                          | current final only               | use the current final normally                       |
-
-Before pending migrations Junban durably retains the pre-migration image; after migration it immediately persists through the same synced marked temp/backup promotion. Backup, migration, native sync, or promotion failure aborts startup. An explicit browser/sql.js migration restore validates the retained image, publishes it through the same marked save path, and records a warning diagnostic that an older snapshot was intentionally selected.
-
-For manual recovery, close Junban and copy the entire `ASF Junban` directory elsewhere first. Restart once only to let a marked current-generation save finish or roll back. If the error says only the migration snapshot remains, inspect the copied snapshot and explicitly restore it with the Node recovery CLI by passing absolute paths to `backups/junban.db.pre-migration.db` and the AppData `junban.db`, for example `junban recovery restore <AppData>/ASF\ Junban/backups/junban.db.pre-migration.db --db <AppData>/ASF\ Junban/junban.db`. This is an intentional old-data rollback; reopen Junban to reapply pending migrations. If no candidate validates, preserve all files for analysis rather than deleting them. The Settings > About error log includes browser/Tauri storage and migration diagnostics when the UI can start.
+Before manual inspection, stop the packaged app, `share:host:start`, CLI, MCP, and every other Junban process, then copy the complete `ASF Junban` directory elsewhere. Prefer the bounded recovery-screen action. If it cannot run, preserve the directory and diagnostics for analysis instead of deleting files or opening a backup as the live database. The internal sql.js direct-service harness remains separate and does not authorize changes to the packaged server namespace.
 
 ## Markdown vault capacity error
 

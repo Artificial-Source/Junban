@@ -118,18 +118,22 @@ jobs:
           - platform: ubuntu-22.04
             artifact: linux-x86_64
             node_arch: x64
+            rust_target: x86_64-unknown-linux-gnu
             target_args: ""
           - platform: macos-15
             artifact: macos-aarch64
             node_arch: arm64
+            rust_target: aarch64-apple-darwin
             target_args: "--target aarch64-apple-darwin"
           - platform: macos-15
             artifact: macos-x86_64
             node_arch: x64
+            rust_target: x86_64-apple-darwin
             target_args: "--target x86_64-apple-darwin"
           - platform: windows-2025
             artifact: windows-x86_64
             node_arch: x64
+            rust_target: x86_64-pc-windows-msvc
             target_args: ""
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -155,7 +159,14 @@ jobs:
 
       - name: Install locked dependencies without signing credentials
         run: pnpm install --frozen-lockfile
-      - name: Compile and bundle unsigned desktop artifacts with verified sidecar hooks
+      - name: Build and verify target-native desktop inputs without Tauri hooks
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm build
+          pnpm prepare:tauri-desktop-server --target "${{ matrix.rust_target }}"
+          TAURI_ENV_TARGET_TRIPLE="${{ matrix.rust_target }}" pnpm verify:tauri-sidecar
+      - name: Compile and bundle unsigned desktop artifacts with hooks disabled
         shell: bash
         run: |
           set -euo pipefail

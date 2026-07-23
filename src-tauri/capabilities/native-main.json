@@ -15,6 +15,11 @@
     "allow-durable-write-save-marker-temp",
     "allow-durable-write-migration-backup-temp",
     "allow-durable-rename-database-artifact",
-    "allow-durable-remove-database-artifact"
+    "allow-durable-remove-database-artifact",
+    "allow-desktop-runtime-config",
+    "allow-desktop-runtime-retry",
+    "allow-desktop-runtime-set-port",
+    "allow-desktop-restore-pre-cutover-backup",
+    "allow-desktop-runtime-request-restart"
   ]
 }

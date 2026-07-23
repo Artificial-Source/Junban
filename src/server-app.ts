@@ -88,8 +88,9 @@ export function createServerApplication({
     `http://127.0.0.1:${env.PORT}`,
     "http://localhost:4173", // Vite preview
     "http://127.0.0.1:4173",
-    "tauri://localhost", // Tauri webview
-    "https://tauri.localhost", // Tauri webview (Windows)
+    "tauri://localhost", // Tauri webview (macOS/Linux)
+    "http://tauri.localhost", // Tauri webview (Windows)
+    "https://tauri.localhost", // Tauri secure custom protocol
   ];
 
   const STATIC_MIME_TYPES: Record<string, string> = {

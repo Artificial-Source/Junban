@@ -72,9 +72,29 @@ export function validateDesktopRuntimeConfig(
   return Object.freeze(value as unknown as DesktopRuntimeConfig);
 }
 
-export function installDesktopRuntimeConfig(config: DesktopRuntimeConfig): void {
-  if (installedRuntime && installedRuntime !== config) {
-    throw new Error("DESKTOP_RUNTIME_ALREADY_INSTALLED");
+function sameRuntimeConfig(left: DesktopRuntimeConfig, right: DesktopRuntimeConfig): boolean {
+  return (
+    left.protocol === right.protocol &&
+    left.buildVersion === right.buildVersion &&
+    left.port === right.port &&
+    left.apiBase === right.apiBase &&
+    left.apiToken === right.apiToken &&
+    left.logLocation === right.logLocation
+  );
+}
+
+export function installDesktopRuntimeConfig(
+  config: DesktopRuntimeConfig,
+  allowExplicitReplacement = false,
+): void {
+  if (installedRuntime) {
+    if (!sameRuntimeConfig(installedRuntime, config)) {
+      if (!allowExplicitReplacement) {
+        throw new Error("DESKTOP_RUNTIME_ALREADY_INSTALLED");
+      }
+      installedRuntime = config;
+    }
+    return;
   }
   installedRuntime = config;
 }
@@ -140,8 +160,26 @@ export async function setPackagedDesktopRuntimePort(port: number): Promise<Deskt
   }
   const value = await invokeRuntime("desktop_runtime_set_port", { port });
   const config = validateDesktopRuntimeConfig(value, __JUNBAN_APP_VERSION__);
-  installDesktopRuntimeConfig(config);
+  installDesktopRuntimeConfig(config, true);
   return config;
+}
+
+export async function restorePackagedDesktopPreCutoverBackup(): Promise<DesktopRuntimeConfig> {
+  const value = await invokeRuntime("desktop_restore_pre_cutover_backup", {
+    acceptPostCutoverDataLoss: true,
+  });
+  const config = validateDesktopRuntimeConfig(value, __JUNBAN_APP_VERSION__);
+  installDesktopRuntimeConfig(config, true);
+  return config;
+}
+
+export async function listenForPackagedDesktopRuntimeFailure(
+  listener: (error: DesktopRuntimeStartupError) => void,
+): Promise<() => void> {
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<unknown>("junban://desktop-runtime-failed", (event) => {
+    listener(normalizeDesktopRuntimeError(event.payload));
+  });
 }
 
 export async function requestPackagedDesktopRestartAfterRestore(): Promise<void> {

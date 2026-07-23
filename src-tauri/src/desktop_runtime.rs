@@ -1,5 +1,5 @@
 use crate::desktop_runtime_config::{
-    load_or_create_config, replace_config_port, DesktopRuntimePaths, PersistedDesktopRuntimeConfig,
+    load_or_create_config, replace_config_port, DesktopRuntimeLaunchConfig, DesktopRuntimePaths,
 };
 use crate::desktop_sidecar::{
     launch_spec, verify_desktop_artifact, DesktopRuntimeError, DesktopSidecarManager,
@@ -11,14 +11,20 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager, WebviewWindow};
 
 const MAIN_WINDOW_LABEL: &str = "main";
 const PRE_CUTOVER_BACKUP: &str = "backups/desktop-authority-v1/junban.db.pre-cutover.db";
 const SERVER_DATABASE: &str = "server/junban.db";
 const SERVER_DATABASE_RECOVERY_TEMP: &str = "server/junban.db.explicit-recovery.tmp";
+const SERVER_DATABASE_WAL: &str = "server/junban.db-wal";
+const SERVER_DATABASE_SHM: &str = "server/junban.db-shm";
+const EXPLICIT_RECOVERY_ARCHIVE_DIRECTORY: &str = "backups/desktop-authority-v1/explicit-recovery";
 const AUTHORITY_MARKER: &str = "server/storage-authority.json";
 const AUTHORITY_MARKER_MAX_BYTES: u64 = 16 * 1024;
+const DATABASE_MAX_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const SQLITE_HEADER: &[u8; 16] = b"SQLite format 3\0";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -32,7 +38,7 @@ struct RecoveryAuthorityMarker {
     backup: Option<String>,
 }
 
-#[derive(Clone, Debug, serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DesktopRuntimeConfigResponse {
     protocol: u8,
@@ -75,7 +81,7 @@ fn paths_for_app(app: &AppHandle) -> Result<DesktopRuntimePaths, DesktopRuntimeE
     Ok(DesktopRuntimePaths::new(&app_data))
 }
 
-fn response(config: &PersistedDesktopRuntimeConfig) -> DesktopRuntimeConfigResponse {
+fn response(config: &DesktopRuntimeLaunchConfig) -> DesktopRuntimeConfigResponse {
     DesktopRuntimeConfigResponse {
         protocol: DESKTOP_SERVER_PROTOCOL_VERSION,
         build_version: env!("CARGO_PKG_VERSION").into(),
@@ -91,14 +97,12 @@ impl DesktopRuntimeState {
         &self,
         app: &AppHandle,
         paths: DesktopRuntimePaths,
-        config: PersistedDesktopRuntimeConfig,
+        config: DesktopRuntimeLaunchConfig,
     ) -> Result<DesktopRuntimeConfigResponse, DesktopRuntimeError> {
-        if cfg!(debug_assertions) {
-            return Err(DesktopRuntimeError::new(
-                "DESKTOP_RUNTIME_SOURCE_DEVELOPMENT",
-                "The packaged desktop server is disabled in source development",
-            ));
-        }
+        // Tauri development renderers never invoke this command because their
+        // VITE_TAURI_DEV gate stays on the isolated source Hono profile. A
+        // packaged debug bundle is still a real artifact and must use the
+        // verified server authority rather than sql.js fallback.
         let artifact = verify_desktop_artifact(app)?;
         let spec = launch_spec(app, artifact, config.clone(), paths)?;
         self.manager.ensure_started(spec)?;
@@ -230,12 +234,31 @@ fn verified_backup_checksum(legacy: &Path, backup: &Path) -> Result<(), DesktopR
         || !["legacy-final", "legacy-temp", "legacy-backup"].contains(&marker.source.as_str())
         || marker.backup.as_deref() != Some("junban.db.pre-cutover.db")
         || !marker.source_sha256.as_deref().is_some_and(|value| {
-            value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+            value.len() == 64
+                && value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
         })
     {
         return Err(DesktopRuntimeError::new(
             "DESKTOP_RECOVERY_AUTHORITY_INVALID",
             "The desktop storage authority marker does not authorize this backup",
+        ));
+    }
+    let backup_metadata = fs::symlink_metadata(backup).map_err(|_| {
+        DesktopRuntimeError::new(
+            "DESKTOP_RECOVERY_BACKUP_INVALID",
+            "The retained pre-cutover backup could not be inspected",
+        )
+    })?;
+    if !backup_metadata.is_file()
+        || backup_metadata.file_type().is_symlink()
+        || backup_metadata.len() > DATABASE_MAX_BYTES
+        || backup_metadata.len() < SQLITE_HEADER.len() as u64
+    {
+        return Err(DesktopRuntimeError::new(
+            "DESKTOP_RECOVERY_BACKUP_INVALID",
+            "The retained pre-cutover backup is not a bounded plain SQLite image",
         ));
     }
     let mut file = File::open(backup).map_err(|_| {
@@ -244,7 +267,21 @@ fn verified_backup_checksum(legacy: &Path, backup: &Path) -> Result<(), DesktopR
             "The retained pre-cutover backup could not be read",
         )
     })?;
+    let mut header = [0_u8; 16];
+    file.read_exact(&mut header).map_err(|_| {
+        DesktopRuntimeError::new(
+            "DESKTOP_RECOVERY_BACKUP_INVALID",
+            "The retained pre-cutover backup header could not be verified",
+        )
+    })?;
+    if &header != SQLITE_HEADER {
+        return Err(DesktopRuntimeError::new(
+            "DESKTOP_RECOVERY_BACKUP_INVALID",
+            "The retained pre-cutover backup is not a SQLite image",
+        ));
+    }
     let mut hash = Sha256::new();
+    hash.update(header);
     let mut buffer = [0_u8; 1024 * 1024];
     loop {
         let count = file.read(&mut buffer).map_err(|_| {
@@ -268,6 +305,210 @@ fn verified_backup_checksum(legacy: &Path, backup: &Path) -> Result<(), DesktopR
     Ok(())
 }
 
+fn archive_current_database(
+    legacy: &Path,
+) -> Result<Option<std::path::PathBuf>, DesktopRuntimeError> {
+    let sources = [
+        (legacy.join(SERVER_DATABASE), "junban.db"),
+        (legacy.join(SERVER_DATABASE_WAL), "junban.db-wal"),
+        (legacy.join(SERVER_DATABASE_SHM), "junban.db-shm"),
+    ];
+    let mut present = Vec::new();
+    for (source, name) in sources {
+        match fs::symlink_metadata(&source) {
+            Ok(metadata)
+                if metadata.is_file()
+                    && !metadata.file_type().is_symlink()
+                    && metadata.len() <= DATABASE_MAX_BYTES =>
+            {
+                present.push((source, name));
+            }
+            Ok(_) => {
+                return Err(DesktopRuntimeError::new(
+                    "DESKTOP_RECOVERY_CURRENT_DATABASE_INVALID",
+                    "The current desktop database contains an unsafe or oversized artifact",
+                ));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => {
+                return Err(DesktopRuntimeError::new(
+                    "DESKTOP_RECOVERY_CURRENT_DATABASE_INVALID",
+                    "The current desktop database could not be inspected",
+                ));
+            }
+        }
+    }
+    if present.is_empty() {
+        return Ok(None);
+    }
+
+    let archive_root = legacy.join(EXPLICIT_RECOVERY_ARCHIVE_DIRECTORY);
+    fs::create_dir_all(&archive_root).map_err(|_| {
+        DesktopRuntimeError::new(
+            "DESKTOP_RECOVERY_ARCHIVE_FAILED",
+            "The post-cutover recovery archive directory could not be created",
+        )
+    })?;
+    let archive_metadata = fs::symlink_metadata(&archive_root).map_err(|_| {
+        DesktopRuntimeError::new(
+            "DESKTOP_RECOVERY_ARCHIVE_FAILED",
+            "The post-cutover recovery archive directory could not be inspected",
+        )
+    })?;
+    if !archive_metadata.is_dir() || archive_metadata.file_type().is_symlink() {
+        return Err(DesktopRuntimeError::new(
+            "DESKTOP_RECOVERY_ARCHIVE_FAILED",
+            "The post-cutover recovery archive directory is unsafe",
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&archive_root, fs::Permissions::from_mode(0o700)).map_err(|_| {
+            DesktopRuntimeError::new(
+                "DESKTOP_RECOVERY_ARCHIVE_FAILED",
+                "The post-cutover recovery archive permissions could not be restricted",
+            )
+        })?;
+    }
+    sync_directory(archive_root.parent().unwrap_or(&archive_root))?;
+
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let mut archive = None;
+    for suffix in 0_u8..10 {
+        let candidate = archive_root.join(format!("{timestamp}-{suffix}"));
+        match fs::create_dir(&candidate) {
+            Ok(()) => {
+                archive = Some(candidate);
+                break;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => {
+                return Err(DesktopRuntimeError::new(
+                    "DESKTOP_RECOVERY_ARCHIVE_FAILED",
+                    "The post-cutover recovery archive could not be created",
+                ));
+            }
+        }
+    }
+    let archive = archive.ok_or_else(|| {
+        DesktopRuntimeError::new(
+            "DESKTOP_RECOVERY_ARCHIVE_FAILED",
+            "A unique post-cutover recovery archive could not be allocated",
+        )
+    })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&archive, fs::Permissions::from_mode(0o700)).map_err(|_| {
+            DesktopRuntimeError::new(
+                "DESKTOP_RECOVERY_ARCHIVE_FAILED",
+                "The post-cutover recovery archive permissions could not be restricted",
+            )
+        })?;
+    }
+
+    for (source, name) in present {
+        let destination = archive.join(name);
+        fs::copy(&source, &destination).map_err(|_| {
+            DesktopRuntimeError::new(
+                "DESKTOP_RECOVERY_ARCHIVE_FAILED",
+                "A current desktop database artifact could not be archived",
+            )
+        })?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&destination, fs::Permissions::from_mode(0o600)).map_err(|_| {
+                DesktopRuntimeError::new(
+                    "DESKTOP_RECOVERY_ARCHIVE_FAILED",
+                    "A recovery archive artifact permission could not be restricted",
+                )
+            })?;
+        }
+        File::open(&destination)
+            .and_then(|file| file.sync_all())
+            .map_err(|_| {
+                DesktopRuntimeError::new(
+                    "DESKTOP_RECOVERY_ARCHIVE_FAILED",
+                    "A recovery archive artifact could not be synchronized",
+                )
+            })?;
+    }
+    sync_directory(&archive)?;
+    sync_directory(&archive_root)?;
+    Ok(Some(archive))
+}
+
+fn restore_server_wal_sidecars(
+    legacy: &Path,
+    archive: Option<&Path>,
+) -> Result<(), DesktopRuntimeError> {
+    let Some(archive) = archive else {
+        return Ok(());
+    };
+    for relative in [SERVER_DATABASE_WAL, SERVER_DATABASE_SHM] {
+        let name = Path::new(relative)
+            .file_name()
+            .expect("fixed SQLite sidecar name");
+        let source = archive.join(name);
+        if source.exists() {
+            let destination = legacy.join(relative);
+            fs::copy(&source, &destination).map_err(|_| {
+                DesktopRuntimeError::new(
+                    "DESKTOP_RECOVERY_ROLLBACK_FAILED",
+                    "A post-cutover SQLite sidecar could not be restored after recovery failed",
+                )
+            })?;
+            File::open(&destination)
+                .and_then(|file| file.sync_all())
+                .map_err(|_| {
+                    DesktopRuntimeError::new(
+                        "DESKTOP_RECOVERY_ROLLBACK_FAILED",
+                        "A restored post-cutover SQLite sidecar could not be synchronized",
+                    )
+                })?;
+        }
+    }
+    sync_directory(&legacy.join("server"))
+}
+
+fn remove_server_wal_sidecars(legacy: &Path) -> Result<(), DesktopRuntimeError> {
+    for relative in [SERVER_DATABASE_WAL, SERVER_DATABASE_SHM] {
+        let artifact = legacy.join(relative);
+        match fs::remove_file(&artifact) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => {
+                return Err(DesktopRuntimeError::new(
+                    "DESKTOP_RECOVERY_FAILED",
+                    "A post-cutover SQLite sidecar could not be removed",
+                ));
+            }
+        }
+    }
+    sync_directory(&legacy.join("server"))
+}
+
+fn require_plain_directory(path: &Path) -> Result<(), DesktopRuntimeError> {
+    let metadata = fs::symlink_metadata(path).map_err(|_| {
+        DesktopRuntimeError::new(
+            "DESKTOP_RECOVERY_PATH_INVALID",
+            "A desktop recovery directory is unavailable",
+        )
+    })?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err(DesktopRuntimeError::new(
+            "DESKTOP_RECOVERY_PATH_INVALID",
+            "A desktop recovery directory is unsafe",
+        ));
+    }
+    Ok(())
+}
+
 fn restore_pre_cutover_backup(app: &AppHandle) -> Result<(), DesktopRuntimeError> {
     let app_data = app.path().app_data_dir().map_err(|_| {
         DesktopRuntimeError::new(
@@ -278,6 +519,14 @@ fn restore_pre_cutover_backup(app: &AppHandle) -> Result<(), DesktopRuntimeError
     let legacy = app_data.join("ASF Junban");
     let backup = legacy.join(PRE_CUTOVER_BACKUP);
     let destination = legacy.join(SERVER_DATABASE);
+    for directory in [
+        legacy.clone(),
+        legacy.join("backups"),
+        legacy.join("backups/desktop-authority-v1"),
+        legacy.join("server"),
+    ] {
+        require_plain_directory(&directory)?;
+    }
     let temporary = legacy.join(SERVER_DATABASE_RECOVERY_TEMP);
     let backup_metadata = fs::symlink_metadata(&backup).map_err(|_| {
         DesktopRuntimeError::new(
@@ -340,7 +589,19 @@ fn restore_pre_cutover_backup(app: &AppHandle) -> Result<(), DesktopRuntimeError
             )
         })?;
     drop(target);
-    atomic_replace(&temporary, &destination)?;
+    verified_backup_checksum(&legacy, &temporary)?;
+
+    let archive = archive_current_database(&legacy)?;
+    if let Err(error) = remove_server_wal_sidecars(&legacy) {
+        let rollback = restore_server_wal_sidecars(&legacy, archive.as_deref());
+        let _ = fs::remove_file(&temporary);
+        return rollback.map_or_else(Err, |_| Err(error));
+    }
+    if let Err(error) = atomic_replace(&temporary, &destination) {
+        let rollback = restore_server_wal_sidecars(&legacy, archive.as_deref());
+        let _ = fs::remove_file(&temporary);
+        return rollback.map_or_else(Err, |_| Err(error));
+    }
     sync_directory(parent)
 }
 
@@ -398,11 +659,20 @@ pub(crate) fn desktop_restore_pre_cutover_backup(
 mod tests {
     use super::*;
 
+    fn recovery_fixture() -> std::path::PathBuf {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let legacy = std::env::temp_dir().join(format!("junban-explicit-recovery-{suffix}"));
+        fs::create_dir_all(legacy.join("server")).expect("server fixture");
+        fs::create_dir_all(legacy.join("backups/desktop-authority-v1")).expect("backup fixture");
+        legacy
+    }
+
     #[test]
     fn public_runtime_config_uses_loopback_and_never_places_token_in_url() {
-        let config = PersistedDesktopRuntimeConfig {
-            format: "junban-desktop-runtime".into(),
-            version: 1,
+        let config = DesktopRuntimeLaunchConfig {
             port: 4822,
             api_token: "a".repeat(64),
         };
@@ -410,5 +680,43 @@ mod tests {
         assert_eq!(response.api_base, "http://127.0.0.1:4822/api");
         assert!(!response.api_base.contains(&response.api_token));
         assert_eq!(response.api_token.len(), 64);
+    }
+
+    #[test]
+    fn explicit_recovery_archives_current_wal_generation_before_removal() {
+        let legacy = recovery_fixture();
+        fs::write(legacy.join(SERVER_DATABASE), b"current database").expect("database");
+        fs::write(legacy.join(SERVER_DATABASE_WAL), b"current wal").expect("wal");
+        fs::write(legacy.join(SERVER_DATABASE_SHM), b"current shm").expect("shm");
+
+        let archive = archive_current_database(&legacy)
+            .expect("archive")
+            .expect("archive path");
+        let archive_root = legacy.join(EXPLICIT_RECOVERY_ARCHIVE_DIRECTORY);
+        let archives: Vec<_> = fs::read_dir(&archive_root)
+            .expect("archives")
+            .map(|entry| entry.expect("archive entry").path())
+            .collect();
+        assert_eq!(archives.len(), 1);
+        assert_eq!(
+            fs::read(archives[0].join("junban.db-wal")).expect("archived wal"),
+            b"current wal"
+        );
+
+        remove_server_wal_sidecars(&legacy).expect("remove sidecars");
+        assert!(legacy.join(SERVER_DATABASE).exists());
+        assert!(!legacy.join(SERVER_DATABASE_WAL).exists());
+        assert!(!legacy.join(SERVER_DATABASE_SHM).exists());
+
+        restore_server_wal_sidecars(&legacy, Some(&archive)).expect("restore sidecars");
+        assert_eq!(
+            fs::read(legacy.join(SERVER_DATABASE_WAL)).expect("restored wal"),
+            b"current wal"
+        );
+        assert_eq!(
+            fs::read(legacy.join(SERVER_DATABASE_SHM)).expect("restored shm"),
+            b"current shm"
+        );
+        fs::remove_dir_all(legacy).expect("cleanup");
     }
 }

@@ -8,6 +8,8 @@ This is the canonical documentation entry point for Junban contributors and AI a
 | --------------------------- | -------------------------------------------------------- |
 | Understand the project      | [`../CLAUDE.md`](../CLAUDE.md)                           |
 | Find the right doc quickly  | [`../AGENTS.md`](../AGENTS.md)                           |
+| Choose a stable desktop package | [`guides/SETUP.md#current-stable-desktop-packages-v1019`](guides/SETUP.md#current-stable-desktop-packages-v1019) |
+| Install the released CLI    | [`backend/CLI.md#install-the-released-cli`](backend/CLI.md#install-the-released-cli) |
 | Set up local development    | [`guides/SETUP.md`](guides/SETUP.md)                     |
 | Recover from storage errors | [`guides/TROUBLESHOOTING.md`](guides/TROUBLESHOOTING.md) |
 | Start contributing publicly | [`../CONTRIBUTING.md`](../CONTRIBUTING.md)               |

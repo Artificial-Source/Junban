@@ -46,6 +46,14 @@ function installerFixture(): InstallerFixture {
     path.join(bin, "node"),
     `#!/usr/bin/env bash
 set -euo pipefail
+if [[ "\${1:-}" == "-p" ]]; then
+  printf '%s\n' "\${JUNBAN_TEST_NODE_MAJOR:-22}"
+  exit 0
+fi
+if [[ "\${1:-}" == "--version" ]]; then
+  printf 'v%s.0.0\n' "\${JUNBAN_TEST_NODE_MAJOR:-22}"
+  exit 0
+fi
 if [[ "\${1:-}" == *finalize-source-appimage.mjs ]]; then
   printf '%s\\n' "$*" >> "$JUNBAN_TEST_VERIFIER_LOG"
   if [[ "\${JUNBAN_TEST_FINALIZE_FAIL:-false}" == "true" ]]; then
@@ -110,6 +118,7 @@ EOF
     CARGO_TARGET_DIR: target,
     PATH: `${bin}:${process.env.PATH ?? ""}`,
     JUNBAN_TEST_REAL_NODE: REAL_NODE,
+    JUNBAN_TEST_NODE_MAJOR: "22",
     JUNBAN_TEST_VERIFIER_LOG: path.join(root, "verifier.log"),
     JUNBAN_TEST_PNPM_LOG: path.join(root, "pnpm.log"),
     VITE_API_TOKEN: undefined,
@@ -205,6 +214,37 @@ describe.skipIf(process.platform === "win32")("Linux source installer", () => {
     expect(fs.existsSync(path.join(fixture.home, ".local"))).toBe(false);
     expect(fs.existsSync(path.join(fixture.home, "config"))).toBe(false);
     expect(fs.existsSync(fixture.env.JUNBAN_TEST_VERIFIER_LOG as string)).toBe(false);
+  });
+
+  it("requires Node 22.x for desktop modes while allowing Node 24 for web-only mode", () => {
+    const cases = [
+      { args: ["--desktop", "--dry-run"], major: "21", status: 1 },
+      { args: ["--desktop", "--dry-run"], major: "22", status: 0 },
+      { args: ["--desktop", "--dry-run"], major: "24", status: 1 },
+      { args: ["--all", "--dry-run"], major: "24", status: 1 },
+      { args: ["--web", "--dry-run"], major: "24", status: 0 },
+    ] as const;
+
+    for (const testCase of cases) {
+      const fixture = installerFixture();
+      const result = run(INSTALLER, [...testCase.args], {
+        ...fixture.env,
+        JUNBAN_TEST_NODE_MAJOR: testCase.major,
+      });
+
+      expect(result.status, `${testCase.major}: ${result.stdout}\n${result.stderr}`).toBe(
+        testCase.status,
+      );
+      if (testCase.status === 1) {
+        expect(result.stdout).toContain(`Node.js 22.x (desktop; found v${testCase.major}.0.0)`);
+        expect(result.stdout).toContain(
+          "Node 21/24 are incompatible with its Node ABI 127 artifact",
+        );
+        expect(fs.readFileSync(fixture.env.JUNBAN_TEST_PNPM_LOG as string, "utf8").trim()).toBe(
+          "--version",
+        );
+      }
+    }
   });
 
   it("rejects a non-native Cargo target before desktop build or replacement", () => {

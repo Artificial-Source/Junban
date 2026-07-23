@@ -6,7 +6,7 @@ Step-by-step guide to get ASF Junban running on your machine.
 
 | Tool    | Version | Install                                                       |
 | ------- | ------- | ------------------------------------------------------------- |
-| Node.js | 22+     | [nodejs.org](https://nodejs.org/) or `nvm install 22`         |
+| Node.js | 22+ for web-only work; 22.x for desktop/released CLI | [nodejs.org](https://nodejs.org/) or `nvm install 22` |
 | pnpm    | 10+     | `corepack enable && corepack prepare pnpm@10.29.1 --activate` |
 | Git     | 2.x     | [git-scm.com](https://git-scm.com/)                           |
 
@@ -23,7 +23,7 @@ Junban depends on native Node packages such as `better-sqlite3`. Prebuilt binari
 | Rust                   | latest stable | [rustup.rs](https://rustup.rs/)                               |
 | Tauri system libraries | Tauri v2      | [Tauri prerequisites](https://tauri.app/start/prerequisites/) |
 
-Rust and Tauri system libraries are only needed if you want to build the desktop app. The web UI runs without them. You do not need to install a global Tauri CLI; the repo uses the local `@tauri-apps/cli` package through `pnpm` scripts.
+Rust and Tauri system libraries are only needed if you want to build the desktop app. The web UI runs without them. **Desktop/repository desktop work requires Node.js 22.x exactly**: its desktop-server artifact is built for Node ABI 127, so Node 21 or Node 24 fails the desktop build contract. Web-only work may use Node.js 22 or newer. You do not need to install a global Tauri CLI; the repo uses the local `@tauri-apps/cli` package through `pnpm` scripts.
 
 Packaged desktop also pins Tauri autostart 2.5.1. Login start is off until the main-window setting enables it, is independent from hosted access and complete backup, and launches the ordinary app/server with exact `--hidden` tray behavior. A normal/manual launch remains visible; launching a second instance manually reveals the already-running hidden app.
 
@@ -47,6 +47,24 @@ Desktop reminder banners use the pinned Rust `tauri-plugin-notification` impleme
 The production frontend targets ES2022 and uses WebAssembly. A browser or system WebView must support that baseline independently of its CSS feature set. Packaged Windows builds use the installed Microsoft Edge WebView2 runtime, macOS builds use the system WKWebView, and Linux packages require WebKitGTK 4.1 (`libwebkit2gtk-4.1-0`, declared by the DEB package). Keep the applicable system WebView current; the desktop bundle does not ship a replacement browser engine.
 
 Relative OKLCH color syntax is **not** an additional minimum requirement. The oldest otherwise-compatible Safari/WebKit or Tauri WebView that lacks `oklch(from ...)` ignores Junban's relative-color feature query and uses fixed, theme-specific semantic fallbacks for actions, readable accent foregrounds, hover states, boundaries/selections, and focus. A custom accent remains visible in decorative, hidden-from-assistive-technology swatches but does not recolor content-bearing roles on that engine. Forced-colors behavior is unchanged. See [Frontend Themes](../frontend/THEMES.md#dynamic-accent-color).
+
+## Current stable desktop packages (v1.0.19)
+
+Download these installable desktop packages from the [v1.0.19 release](https://github.com/Artificial-Source/Junban/releases/tag/v1.0.19). Choose the asset matching both your operating system and architecture:
+
+| Platform | Architecture | Installable desktop asset | Choose this when |
+| --- | --- | --- | --- |
+| Windows | x64 | `Junban_1.0.19_x64-setup.exe` | You want the normal Windows installer. |
+| Windows | x64 | `Junban_1.0.19_x64_en-US.msi` | Your administrator or deployment tooling requires MSI. |
+| macOS | Apple Silicon (arm64) | `Junban_1.0.19_aarch64.dmg` | You have an Apple Silicon Mac. |
+| macOS | Intel (x64) | `Junban_1.0.19_x64.dmg` | You have an Intel Mac. |
+| Linux | x64 (amd64) | `Junban_1.0.19_amd64.AppImage` | You want a portable Linux desktop package. |
+| Linux | x64 (amd64) | `Junban_1.0.19_amd64.deb` | You use a Debian/Ubuntu-style package workflow. |
+| Linux | x64 (x86_64) | `Junban-1.0.19-1.x86_64.rpm` | You use an RPM-based package workflow. |
+
+v1.0.19 has **no Windows ARM or Linux ARM desktop package**. `junban-cli.tgz` is the separately installable terminal client; use the [released CLI guide](../backend/CLI.md#install-the-released-cli). Files ending in `.sig`, macOS `.app.tar.gz`, and `latest.json` are release support, signature, or updater metadata—not desktop installers to choose manually.
+
+**v1.0.19 trust status:** its macOS package is not Apple-signed or notarized, and its Windows EXE is not Authenticode-signed. Gatekeeper or SmartScreen may show a trust prompt. Review the package source and release information before deciding whether to install; do not bypass your operating system's security protections.
 
 ## Setup
 

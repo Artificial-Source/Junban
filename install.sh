@@ -88,8 +88,8 @@ ${BOLD}EXAMPLES:${NC}
     ./install.sh --dry-run        # Preview what would happen
 
 ${BOLD}COMPONENTS:${NC}
-    Desktop    Verified Tauri AppImage (React + Rust) — needs pnpm, Node.js, cargo
-    Web        Built UI + token-protected loopback server — needs pnpm and Node.js
+    Desktop    Verified Tauri AppImage (React + Rust) — needs pnpm, Node.js 22.x, cargo
+    Web        Built UI + token-protected loopback server — needs pnpm and Node.js 22+
 
 ${BOLD}PLATFORM:${NC}
     This installer currently supports Linux only.
@@ -309,11 +309,20 @@ else
 fi
 
 if ! command -v node &> /dev/null; then
-    MISSING_DEPS+=("node>=22")
+    if [[ "$INSTALL_DESKTOP" == "true" ]]; then
+        MISSING_DEPS+=("Node.js 22.x (desktop)")
+    else
+        MISSING_DEPS+=("node>=22")
+    fi
 else
     NODE_MAJOR="$(node -p "Number(process.versions.node.split('.')[0])" 2>/dev/null || echo 0)"
-    if [[ ! "$NODE_MAJOR" =~ ^[0-9]+$ || "$NODE_MAJOR" -lt 22 ]]; then
-        MISSING_DEPS+=("node>=22")
+    NODE_VERSION="$(node --version 2>/dev/null || echo "unknown")"
+    if [[ "$INSTALL_DESKTOP" == "true" ]]; then
+        if [[ "$NODE_MAJOR" != "22" ]]; then
+            MISSING_DEPS+=("Node.js 22.x (desktop; found $NODE_VERSION)")
+        fi
+    elif [[ ! "$NODE_MAJOR" =~ ^[0-9]+$ || "$NODE_MAJOR" -lt 22 ]]; then
+        MISSING_DEPS+=("node>=22 (found $NODE_VERSION)")
     fi
 fi
 
@@ -329,7 +338,11 @@ if [[ ${#MISSING_DEPS[@]} -gt 0 ]]; then
     echo "Install or update them with:"
     echo "  rust:  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"
     echo "  pnpm:  corepack enable && corepack prepare pnpm@10.29.1 --activate"
-    echo "  node:  https://nodejs.org/ or your package manager"
+    if [[ "$INSTALL_DESKTOP" == "true" ]]; then
+        echo "  node:  Install Node.js 22.x exactly for the desktop AppImage (Node 21/24 are incompatible with its Node ABI 127 artifact)."
+    else
+        echo "  node:  Install Node.js 22 or newer: https://nodejs.org/ or your package manager"
+    fi
     exit 1
 fi
 

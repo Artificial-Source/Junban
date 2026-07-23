@@ -4,6 +4,32 @@ The `src/cli/` directory implements the Junban CLI companion tool. It uses Comma
 
 ---
 
+## Install the released CLI
+
+The `junban-cli.tgz` asset on each GitHub release is a terminal client, not a desktop installer. Use **Node.js 22.x**, the release's tested runtime. On POSIX, download `junban-cli.tgz` from the release page, then install it without `sudo` into a per-user prefix:
+
+```bash
+# Run in the directory containing the downloaded release asset.
+export JUNBAN_CLI_PREFIX="$HOME/.local/junban-cli"
+npm install --global --prefix "$JUNBAN_CLI_PREFIX" ./junban-cli.tgz
+export PATH="$JUNBAN_CLI_PREFIX/bin:$PATH"
+export STORAGE_MODE=sqlite
+export DB_PATH="$HOME/.local/share/junban-cli/junban.db"
+junban list --json
+```
+
+`DB_PATH` expands to an absolute, stable per-user SQLite path; create a shell profile entry with the same `PATH`, `STORAGE_MODE`, and `DB_PATH` exports before using `junban` in new terminals. The final command creates or opens that CLI database and lists its tasks. Do not put the database in a temporary directory if you want it retained.
+
+To upgrade, download the newer release asset and rerun the same `npm install --global --prefix "$JUNBAN_CLI_PREFIX" ./junban-cli.tgz` command. It replaces the CLI package but retains the database at `DB_PATH`. To uninstall only the CLI package while retaining data, run:
+
+```bash
+npm uninstall --global --prefix "$JUNBAN_CLI_PREFIX" asf-junban
+```
+
+The released CLI does **not** automatically share a packaged desktop install's AppData database. Point `DB_PATH` deliberately at one database you own; keep the default per-user CLI path above if you want independent terminal data.
+
+---
+
 ## Architecture
 
 The CLI registers commands first, then bootstraps the full application services (database, storage, task/project/tag services) only when a task command runs. Help and version output do not initialize storage. Each command handler is lazily imported for fast startup. Task command completion and failure both run bootstrap-owned storage cleanup, closing better-sqlite3 and durably releasing its live-connection lease before the one-shot CLI exits.

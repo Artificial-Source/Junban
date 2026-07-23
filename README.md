@@ -37,12 +37,12 @@ Junban pairs fast daily task management with optional power when you need it:
     <td width="50%"><a href="screenshots/board-dark.png"><img src="screenshots/board-dark.png" alt="Junban project board in dark theme with Backlog, In Progress, and Done columns" width="100%" /></a><br /><em>Project board — move work through clear stages.</em></td>
   </tr>
   <tr>
-    <td width="50%"><a href="screenshots/calendar-dark.png"><img src="screenshots/calendar-dark.png" alt="Junban Calendar in dark theme with scheduled tasks across a month" width="100%" /></a><br /><em>Calendar — see commitments in time.</em></td>
+    <td width="50%"><a href="screenshots/calendar-dark.png"><img src="screenshots/calendar-dark.png" alt="Junban Calendar Week view in dark theme for July 20–26 with scheduled tasks" width="100%" /></a><br /><em>Calendar — see commitments in time.</em></td>
     <td width="50%"><a href="screenshots/matrix-dark.png"><img src="screenshots/matrix-dark.png" alt="Junban Matrix in dark theme sorting tasks into Do First, Schedule, Delegate, and Eliminate" width="100%" /></a><br /><em>Matrix — prioritize by urgency and importance.</em></td>
   </tr>
   <tr>
     <td width="50%"><a href="screenshots/stats-dark.png"><img src="screenshots/stats-dark.png" alt="Junban Productivity view in dark theme showing completion trends and task statistics" width="100%" /></a><br /><em>Productivity — review momentum and completed work.</em></td>
-    <td width="50%"><a href="screenshots/hosted-access-dark.png"><img src="screenshots/hosted-access-dark.png" alt="Real packaged Junban Settings Data screen in dark theme showing hosted web access, a masked token, and a synthetic hostname" width="100%" /></a><br /><em>Hosted access — captured from an isolated packaged desktop runtime, not a Vite simulation.</em></td>
+    <td width="50%"><a href="screenshots/hosted-access-dark.png"><img src="screenshots/hosted-access-dark.png" alt="Real packaged Junban Settings Data screen in dark theme showing hosted web access status and a synthetic allowed hostname" width="100%" /></a><br /><em>Hosted access — captured from an isolated packaged desktop runtime, not a Vite simulation.</em></td>
   </tr>
 </table>
 
@@ -50,7 +50,9 @@ Junban pairs fast daily task management with optional power when you need it:
 
 ### Official desktop packages
 
-Download the package for Windows, macOS, or Linux from [GitHub Releases](https://github.com/Artificial-Source/Junban/releases/latest). These are the official release artifacts; see the full [setup guide](docs/guides/SETUP.md) for platform choices, updates, and troubleshooting.
+Download the package for Windows, macOS, or Linux from [GitHub Releases](https://github.com/Artificial-Source/Junban/releases/latest). See the [current stable desktop package and architecture table](docs/guides/SETUP.md#current-stable-desktop-packages-v1019) before downloading; it distinguishes installable packages from CLI and updater metadata.
+
+The same release includes `junban-cli.tgz` for terminal use. Follow the no-sudo [released CLI installation guide](docs/backend/CLI.md#install-the-released-cli) rather than treating it as a desktop package.
 
 **Current v1.0.19 trust status:** its macOS package is not Apple-signed or notarized, and its Windows EXE is not Authenticode-signed. Gatekeeper or SmartScreen may show a trust prompt. Review the package source and release information before deciding whether to install; do not bypass your operating system's security protections. Future releases will publish their own checksums and trust-state labels—do not assume those are available for v1.0.19.
 
@@ -89,13 +91,13 @@ Use Junban where it fits your workflow:
 
 - **Desktop app** for the complete local experience and optional hosted access.
 - **Hosted browser** for authenticated access from allowed Tailnet/MagicDNS hosts.
-- **CLI** and **MCP server** for terminal and agent workflows.
+- **CLI** and **MCP server** for terminal and agent workflows; install the released CLI with the [CLI guide](docs/backend/CLI.md#install-the-released-cli).
 - **Plugins** for trusted local extensions; see the [Plugin API](docs/plugins/API.md).
 - **Optional AI and voice** features, documented in the [AI](docs/backend/AI.md) and [voice](docs/backend/VOICE.md) guides.
 
 ## Development
 
-Junban uses Node.js 22+, pnpm 10+, and TypeScript. Clone the repository, install dependencies, then follow [Setup](docs/guides/SETUP.md) for environment, database, desktop, and API-token configuration.
+Junban web-only development supports Node.js 22+, pnpm 10+, and TypeScript. Desktop/repository desktop work requires Node.js 22.x because its packaged server artifact uses Node ABI 127. Clone the repository, install dependencies, then follow [Setup](docs/guides/SETUP.md) for environment, database, desktop, and API-token configuration.
 
 ```bash
 corepack enable

@@ -65,7 +65,7 @@ Observed baseline:
 - [x] Refreshed README, community files, package metadata, screenshot ownership notes, and affected canonical docs; preserved explicit external maintainer/policy follow-ups.
 - [x] Resolved DOC-ARCH-003 and DOC-PLUGIN-006: active-transport documentation now names the fetch/Hono owner and the Daily Digest example uses supported async reads with synchronous cached rendering.
 - [x] Validated docs, links, images, privacy, package metadata, installers, exact AppImage contents, production build, full unit/integration suite, browser smoke/accessibility suite, audits, and repository hygiene with the commands recorded below.
-- [ ] Run a final docs-specialist review and close all material findings.
+- [x] Ran the final docs review and closed FINAL-DOC-001 through FINAL-DOC-005 with focused documentation, installer, and smoke validation.
 
 ## Surprises & Discoveries
 
@@ -258,7 +258,12 @@ Finding ledger:
 | DOC-RELEASE-004 | fixed (source docs) | README/current release omit unsigned macOS/Windows OS-trust caveat | README now identifies v1.0.19 as unsigned on macOS/Windows, describes expected Gatekeeper/SmartScreen prompts without bypass guidance, and does not claim checksums/trust labels for that release. The existing GitHub release-body mutation remains unperformed and requires maintainer authorization/evidence. |
 | DOC-SUPPORT-005 | fixed | Issue chooser points to disabled Discussions | Added active `question.yml` using the existing `question` label, root `.github/SUPPORT.md`, privacy/redaction guidance, and a config link to the form; blank issues are disabled and no Discussions link remains. |
 | DOC-PLUGIN-006 | fixed | Daily Digest plugin tutorial did not implement its stated behavior | Replaced static text with supported async task/project reads, a synchronous text-panel cache, command refresh, required permissions, and the correct example count |
-| SCREEN-001 | fixed | Eleven June screenshots were redundant and predated current UI/runtime work | Added isolated `pnpm screenshots:readme`, regenerated seven populated 1440x900 views at the fixed 2026-07-23 clock, visually inspected them, and captured hosted access from a real isolated packaged runtime with a masked token and synthetic `.example` hostname |
+| SCREEN-001 | fixed | Eleven June screenshots were redundant and predated current UI/runtime work | Added isolated `pnpm screenshots:readme`, regenerated seven populated 1440x900 views at the fixed 2026-07-23 clock, visually inspected them, and captured hosted access from a real isolated packaged runtime with hosted status/settings and a synthetic `.example` hostname; no token is visible. |
+| FINAL-DOC-001 | fixed | Official v1.0.19 package selection was undiscoverable | Added the canonical Setup package/architecture table, linked from README/docs index, and separated desktop packages from CLI, signatures, and updater metadata. |
+| FINAL-DOC-002 | fixed | Desktop installer accepted incompatible Node majors | `install.sh` now requires Node 22.x for desktop/`--all` before dependency installation while retaining Node 22+ web-only support; deterministic 21/22/24 mode tests cover the boundary. |
+| FINAL-DOC-003 | fixed | Released CLI tarball lacked installation/data-path guidance | Added a no-sudo, Node 22.x tested `npm install --global --prefix` workflow with explicit SQLite data, PATH, first-run, upgrade, uninstall, and AppData-separation guidance; smoke-tested a locally packed tarball in private disposable paths. |
+| FINAL-DOC-004 | fixed | Roadmap incorrectly marked hosted-access Settings UX pending | Updated the roadmap to describe the implemented main-window Hosted web access Settings controls. |
+| FINAL-DOC-005 | fixed | README and screenshot evidence text overstated visible calendar/token details | Corrected the Calendar alt text to Week/July 20–26, removed the hosted-screen token claim, and corrected SCREEN-001 to state that no token is visible. |
 
 ## Artifacts and Notes
 
@@ -274,6 +279,9 @@ Community outcome: root `CONTRIBUTING.md`, `.github/SUPPORT.md`, an active Quest
 
 Validation evidence:
 
+- Final documentation closure: `PATH=/usr/bin:$PATH pnpm exec vitest run tests/scripts/source-installer.test.ts` passed 19 tests, including deterministic Node 21/22/24 desktop, `--all`, and web-only prerequisite cases; `bash -n install.sh` and `git diff --check` passed.
+- Final documentation/link/style checks: `PATH=/usr/bin:$PATH pnpm docs:check` passed for 46 Markdown files, and `pnpm format:check`, `pnpm lint`, and `pnpm typecheck` passed.
+- A Node 22 `pnpm build:cli` followed by `npm pack --ignore-scripts` installed the locally packed tarball through the documented `npm install --global --prefix ... ./junban-cli.tgz` workflow in a mode-0700 disposable `$XDG_RUNTIME_DIR` home. `STORAGE_MODE=sqlite`, an absolute disposable `DB_PATH`, and `junban list --json` completed successfully; the temporary prefix, database, package, and build output were removed afterward.
 - `PATH=/usr/bin:$PATH pnpm install --frozen-lockfile` completed with the locked dependency graph.
 - `PATH=/usr/bin:$PATH pnpm docs:check` passed for 46 Markdown files; it now validates local Markdown links plus local HTML `href`, `src`, and `srcset` targets in the README, gallery, root contribution entry point, and `.github` Markdown files without a network check.
 - An isolated archived fixture with deliberately missing README HTML link/image targets failed `docs-check` with both expected diagnostics.

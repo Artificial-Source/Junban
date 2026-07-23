@@ -36,9 +36,20 @@ type RotationPhase =
   | "error"
   | "unknown";
 type AutostartPhase = "loading" | "ready" | "toggling" | "unknown";
+type AutostartOutcome = "none" | "mismatch" | "reconciled";
 
 const COPY_RESET_MS = 2000;
 const SUCCESS_RESET_MS = 5000;
+
+/** Apply failed and recovery confirmed the desired config is not live.
+ * Truthfully distinguishes the retained unapplied drafts from the reconciled
+ * live authority. */
+const HOSTED_NOT_APPLIED_MESSAGE =
+  "Could not apply the requested settings. Your entries are retained so you can retry. The live configuration has been reconciled to the current state.";
+/** Unknown-state recovery succeeded but confirmed the desired config is not
+ * live. Reports current authority recovered while retaining unapplied drafts. */
+const HOSTED_RECOVER_NOT_APPLIED_MESSAGE =
+  "Recovery confirmed the requested settings are not live. Your entries are retained so you can retry. The current configuration has been reconciled.";
 
 function parseHostnames(input: string): string[] {
   return input
@@ -273,11 +284,11 @@ function HostedAccessForm({
           }, SUCCESS_RESET_MS);
         } else {
           // Recovery confirmed the desired config was not applied.
-          // Preserve the user's drafts so they can retry without re-entering.
+          // Preserve the user's drafts so they can retry without re-entering,
+          // and truthfully distinguish the live recovered authority from the
+          // retained unapplied drafts.
           setApplyPhase("idle");
-          setApplyError(
-            "Could not apply the requested settings. The displayed configuration reflects the current state.",
-          );
+          setApplyError(HOSTED_NOT_APPLIED_MESSAGE);
         }
       } catch {
         if (!mountedRef.current || generation !== applyGenerationRef.current) return;
@@ -293,15 +304,43 @@ function HostedAccessForm({
 
   const handleRecover = async () => {
     if (recovering) return;
+    // Capture the user's drafts before recovery so the recovered authority can
+    // be compared to them instead of silently discarding unapplied drafts.
+    const desiredHostedAccess = hostedDraft;
+    const desiredHostnames = parsedDraftHostnames;
     setApplyPhase("recovering");
+    setApplyError(null);
+    setApplySuccess(false);
+    setApplyRecovered(false);
+    if (successTimeoutRef.current) {
+      clearTimeout(successTimeoutRef.current);
+      successTimeoutRef.current = null;
+    }
     const generation = ++applyGenerationRef.current;
     try {
       const recovered = await retryPackagedDesktopRuntimeConfig();
       if (!mountedRef.current || generation !== applyGenerationRef.current) return;
       onAuthorityChange(recovered);
-      setHostedDraft(recovered.hostedAccess);
-      setHostnameDraft(recovered.hostnames.join(", "));
-      setApplyPhase("idle");
+      const isLive =
+        recovered.hostedAccess === desiredHostedAccess &&
+        hostnamesEqual(recovered.hostnames, desiredHostnames);
+      if (isLive) {
+        // Desired config is live — update drafts to match and report success.
+        setHostedDraft(recovered.hostedAccess);
+        setHostnameDraft(recovered.hostnames.join(", "));
+        setApplyPhase("idle");
+        setApplySuccess(true);
+        setApplyRecovered(true);
+        successTimeoutRef.current = setTimeout(() => {
+          if (mountedRef.current) setApplySuccess(false);
+        }, SUCCESS_RESET_MS);
+      } else {
+        // Recovery confirmed the desired config is not applied. Retain the
+        // user's drafts and report the current authority recovered / the
+        // request still unapplied. Never auto-repeat the mutation.
+        setApplyPhase("idle");
+        setApplyError(HOSTED_RECOVER_NOT_APPLIED_MESSAGE);
+      }
     } catch {
       if (!mountedRef.current || generation !== applyGenerationRef.current) return;
       setApplyPhase("unknown");
@@ -519,7 +558,7 @@ function TokenControls({
   const [tokenRevealed, setTokenRevealed] = useState(false);
   const [rotationPhase, setRotationPhase] = useState<RotationPhase>("idle");
   const [rotationError, setRotationError] = useState<string | null>(null);
-  const [rotationNote, setRotationNote] = useState<"unchanged" | "recovered" | null>(null);
+  const [rotationNote, setRotationNote] = useState<"recovered" | null>(null);
   const mountedRef = useRef(true);
   const rotationGenerationRef = useRef(0);
 
@@ -603,8 +642,12 @@ function TokenControls({
       if (config.apiToken !== preActionToken) {
         setRotationPhase("success");
       } else {
-        setRotationPhase("success");
-        setRotationNote("unchanged");
+        // Rotation returned the same token — treat as not applied rather than
+        // success. A retry is safe because this path has confirmed authority.
+        setRotationPhase("error");
+        setRotationError(
+          "Token rotation did not apply. The token was not changed. Retry to rotate the token again.",
+        );
       }
     } catch {
       if (!mountedRef.current || generation !== rotationGenerationRef.current) return;
@@ -640,11 +683,9 @@ function TokenControls({
   };
 
   const successMessage =
-    rotationNote === "unchanged"
-      ? "Token rotation completed, but the token was not changed."
-      : rotationNote === "recovered"
-        ? "Token was rotated during the server restart. The displayed token is now active. Reconnect remote clients with the new token."
-        : "Token rotated successfully. Reconnect remote clients with the new token.";
+    rotationNote === "recovered"
+      ? "Token was rotated during the server restart. The displayed token is now active. Reconnect remote clients with the new token."
+      : "Token rotated successfully. Reconnect remote clients with the new token.";
 
   return (
     <div className="space-y-3 rounded-lg border border-border bg-surface-secondary p-4">
@@ -838,6 +879,7 @@ function TokenControls({
 function AutostartToggle() {
   const [phase, setPhase] = useState<AutostartPhase>("loading");
   const [enabled, setEnabled] = useState(false);
+  const [outcome, setOutcome] = useState<AutostartOutcome>("none");
   const mountedRef = useRef(true);
   const toggleGenerationRef = useRef(0);
 
@@ -865,11 +907,14 @@ function AutostartToggle() {
     if (toggling) return;
     const targetEnabled = !enabled;
     setPhase("toggling");
+    setOutcome("none");
     const generation = ++toggleGenerationRef.current;
+    let mutationRejected = false;
     try {
       await mutatePackagedDesktopAutostartEnabled(targetEnabled);
     } catch {
       // Mutation rejected — fall through to status reconciliation below.
+      mutationRejected = true;
     }
     if (!mountedRef.current || generation !== toggleGenerationRef.current) return;
     // Reconcile actual OS state after every mutation outcome so a
@@ -879,6 +924,16 @@ function AutostartToggle() {
       if (!mountedRef.current || generation !== toggleGenerationRef.current) return;
       setEnabled(result);
       setPhase("ready");
+      if (result === targetEnabled) {
+        // Desired state is live. A clean success is reflected by the toggle
+        // itself; if the mutation rejected, truthfully report reconciled.
+        setOutcome(mutationRejected ? "reconciled" : "none");
+      } else {
+        // The OS read returned a state different from the requested change.
+        // Keep and display the exact reconciled toggle state, but surface a
+        // visible alert that the requested change did not take effect.
+        setOutcome("mismatch");
+      }
     } catch {
       if (!mountedRef.current || generation !== toggleGenerationRef.current) return;
       setPhase("unknown");
@@ -889,6 +944,7 @@ function AutostartToggle() {
   const handleRetry = () => {
     const generation = ++toggleGenerationRef.current;
     setPhase("loading");
+    setOutcome("none");
     getPackagedDesktopAutostartEnabled()
       .then((result) => {
         if (!mountedRef.current || generation !== toggleGenerationRef.current) return;
@@ -918,7 +974,7 @@ function AutostartToggle() {
         <div>
           <p className="text-sm text-on-surface">Launch Junban at login</p>
           <p className="text-xs text-on-surface-muted">
-            Could not confirm the login-start status. Use desktop server recovery to reconcile.
+            Could not confirm the login-start status. Retry to read the current system setting.
           </p>
           <div role="alert" className="mt-2 space-y-1.5">
             <button
@@ -955,6 +1011,19 @@ function AutostartToggle() {
                 aria-hidden="true"
               />
               Applying…
+            </p>
+          )}
+          {phase === "ready" && outcome === "mismatch" && (
+            <p role="alert" className="mt-2 flex items-start gap-1.5 text-xs text-error">
+              <CircleAlert size={14} className="mt-0.5 flex-shrink-0" aria-hidden="true" />
+              The requested change did not take effect. The toggle shows the current system state.
+            </p>
+          )}
+          {phase === "ready" && outcome === "reconciled" && (
+            <p role="status" className="mt-2 flex items-center gap-1.5 text-xs text-success">
+              <CircleCheck size={14} aria-hidden="true" />
+              Login start is now {enabled ? "enabled" : "disabled"}. The requested change took
+              effect despite the error.
             </p>
           )}
         </>

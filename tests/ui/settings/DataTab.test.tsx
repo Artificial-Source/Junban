@@ -731,6 +731,11 @@ describe("DataTab hosted web access section (packaged desktop)", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Could not apply");
+    // The message truthfully distinguishes retained unapplied drafts from the
+    // reconciled live authority rather than claiming the display reflects state.
+    expect(alert.textContent).toContain("retained");
+    expect(alert.textContent).toContain("reconciled");
+    expect(alert.textContent).not.toContain("displayed configuration reflects");
     expect(screen.getByRole("button", { name: "Retry" })).toBeDefined();
     // Drafts preserved: toggle still checked, hostname still entered.
     expect(toggle).toBeChecked();
@@ -877,6 +882,78 @@ describe("DataTab hosted web access section (packaged desktop)", () => {
     expect(screen.getByRole("button", { name: /Recover configuration/i })).toBeDefined();
     // Apply is blocked in the unknown state.
     expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+  });
+
+  it("reports desired config live when unknown-state recovery matches retained drafts (UDS-UI-001)", async () => {
+    desktopRuntimeMock.authority = makeAuthority({ hostedAccess: false, hostnames: [] });
+    desktopRuntimeMock.setHostedAccess.mockRejectedValue(new Error("Restart failed"));
+    // First recovery (during apply) fails → unknown. Second recovery (explicit)
+    // confirms the desired config is live.
+    desktopRuntimeMock.retryConfig
+      .mockRejectedValueOnce(new Error("recovery failed"))
+      .mockResolvedValue(
+        makeAuthority({ hostedAccess: true, hostnames: ["junban.tailnet.ts.net"] }),
+      );
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    const toggle = screen.getByRole("checkbox", { name: "Enable hosted web access" });
+    await user.click(toggle);
+    await user.type(screen.getByLabelText("Tailnet or MagicDNS hostname"), "junban.tailnet.ts.net");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+
+    // Enter unknown state, then recover explicitly — never re-running the mutation.
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Recover configuration/i })).toBeDefined(),
+    );
+    await user.click(screen.getByRole("button", { name: /Recover configuration/i }));
+    await waitFor(() => expect(desktopRuntimeMock.retryConfig).toHaveBeenCalledTimes(2));
+    expect(desktopRuntimeMock.setHostedAccess).toHaveBeenCalledTimes(1);
+    // Desired config is live: drafts reset to recovered values and reported applied.
+    await waitFor(() =>
+      expect(screen.getByText(/were applied during the server restart/i)).toBeDefined(),
+    );
+    expect(toggle).toBeChecked();
+    expect(screen.getByLabelText("Tailnet or MagicDNS hostname")).toHaveValue(
+      "junban.tailnet.ts.net",
+    );
+    await waitFor(() => expect(screen.getByText("https://junban.tailnet.ts.net")).toBeDefined());
+  });
+
+  it("retains drafts and reports current authority recovered when unknown-state recovery differs from drafts (UDS-UI-001)", async () => {
+    desktopRuntimeMock.authority = makeAuthority({ hostedAccess: false, hostnames: [] });
+    desktopRuntimeMock.setHostedAccess.mockRejectedValue(new Error("Restart failed"));
+    // First recovery (during apply) fails → unknown. Second recovery (explicit)
+    // confirms the desired config is NOT live (hosting still off, no hostnames).
+    desktopRuntimeMock.retryConfig
+      .mockRejectedValueOnce(new Error("recovery failed"))
+      .mockResolvedValue(makeAuthority({ hostedAccess: false, hostnames: [] }));
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    const toggle = screen.getByRole("checkbox", { name: "Enable hosted web access" });
+    await user.click(toggle);
+    const hostnameInput = screen.getByLabelText("Tailnet or MagicDNS hostname");
+    await user.type(hostnameInput, "junban.tailnet.ts.net");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Recover configuration/i })).toBeDefined(),
+    );
+    await user.click(screen.getByRole("button", { name: /Recover configuration/i }));
+    await waitFor(() => expect(desktopRuntimeMock.retryConfig).toHaveBeenCalledTimes(2));
+    expect(desktopRuntimeMock.setHostedAccess).toHaveBeenCalledTimes(1);
+    // Drafts are NOT discarded: the toggle stays checked and the hostname retained.
+    expect(toggle).toBeChecked();
+    expect(hostnameInput).toHaveValue("junban.tailnet.ts.net");
+    // Current authority recovered / request still unapplied is reported truthfully.
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Recovery confirmed");
+    expect(alert.textContent).toContain("retained");
+    expect(alert.textContent).toContain("reconciled");
+    expect(screen.getByRole("button", { name: "Retry" })).toBeDefined();
   });
 
   it("does not present Tailscale command or served URLs as live when hosted access is off (UDS-UI-004)", async () => {
@@ -1120,6 +1197,29 @@ describe("DataTab token controls", () => {
     await waitFor(() => expect(screen.getByLabelText("API token")).toHaveValue(newToken));
   });
 
+  it("treats a nominal rotation returning the same token as not applied, not success (UDS-UI-001)", async () => {
+    const token = "a".repeat(64);
+    desktopRuntimeMock.authority = makeAuthority({ apiToken: token });
+    // Rotation resolves but returns the same token — not a change.
+    desktopRuntimeMock.rotateToken.mockResolvedValue(makeAuthority({ apiToken: token }));
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await user.click(screen.getByRole("button", { name: "Rotate token" }));
+    await user.click(screen.getByRole("button", { name: "Confirm rotation" }));
+
+    await waitFor(() => expect(desktopRuntimeMock.rotateToken).toHaveBeenCalledTimes(1));
+    // Same token → reported as not applied (error), never as success.
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("did not apply");
+    expect(alert.textContent).toContain("not changed");
+    expect(screen.queryByText(/Token rotated successfully|Token rotation completed/i)).toBeNull();
+    expect(screen.getByRole("button", { name: /Retry rotation/i })).toBeDefined();
+    // Token value is unchanged.
+    expect(screen.getByLabelText("API token")).toHaveValue(token);
+  });
+
   it("enters unknown state when token rotation recovery also fails (UDS-UI-001)", async () => {
     const oldToken = "a".repeat(64);
     desktopRuntimeMock.authority = makeAuthority({ apiToken: oldToken });
@@ -1260,9 +1360,12 @@ describe("DataTab autostart toggle", () => {
     // Mutation was attempted then status is reconciled.
     await waitFor(() => expect(desktopRuntimeMock.mutateAutostart).toHaveBeenCalledWith(false));
     await waitFor(() => expect(desktopRuntimeMock.getAutostart).toHaveBeenCalledTimes(2));
-    // Actual state reflected, not a stale error.
+    // Actual state reflected, not the requested (stale) state.
     expect(screen.getByRole("checkbox", { name: "Launch Junban at login" })).toBeChecked();
-    expect(screen.queryByRole("alert")).toBeNull();
+    // The OS read returned a state different from the requested change — a
+    // visible role=alert surfaces that the change did not take effect.
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("did not take effect");
   });
 
   it("shows unknown state and status-only retry when verification fails after mutation", async () => {
@@ -1284,9 +1387,63 @@ describe("DataTab autostart toggle", () => {
     await waitFor(() =>
       expect(screen.getByText(/Could not confirm the login-start status/i)).toBeDefined(),
     );
+    // The unknown state tells users to retry the OS status check, not to use
+    // desktop-server recovery (autostart is an OS setting, not a server config).
+    const unknownText = screen.getByText(/Could not confirm the login-start status/i).textContent;
+    expect(unknownText).not.toContain("desktop server recovery");
+    expect(unknownText).toContain("Retry");
     expect(screen.getByRole("button", { name: "Retry" })).toBeDefined();
     // No toggle is shown in unknown state.
     expect(screen.queryByRole("checkbox", { name: "Launch Junban at login" })).toBeNull();
+  });
+
+  it("surfaces a role=alert and reflects actual state when a successful mutation does not take effect", async () => {
+    desktopRuntimeMock.authority = makeAuthority();
+    // Initial: enabled. User disables. Mutation succeeds but the OS read still
+    // reports enabled (the requested change did not take effect).
+    desktopRuntimeMock.getAutostart.mockResolvedValue(true);
+    desktopRuntimeMock.mutateAutostart.mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await waitFor(() =>
+      expect(screen.getByRole("checkbox", { name: "Launch Junban at login" })).toBeChecked(),
+    );
+    await user.click(screen.getByRole("checkbox", { name: "Launch Junban at login" }));
+    await waitFor(() => expect(desktopRuntimeMock.mutateAutostart).toHaveBeenCalledWith(false));
+    // Actual (enabled) state is displayed, not the requested (stale) state.
+    await waitFor(() =>
+      expect(screen.getByRole("checkbox", { name: "Launch Junban at login" })).toBeChecked(),
+    );
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("did not take effect");
+  });
+
+  it("reports reconciled success, not error, when a rejected mutation is already in the desired state", async () => {
+    desktopRuntimeMock.authority = makeAuthority();
+    // Initial: disabled. User enables. Mutation rejects, but the OS read shows
+    // the desired (enabled) state — truthfully report success/reconciled.
+    desktopRuntimeMock.getAutostart.mockResolvedValueOnce(false).mockResolvedValue(true);
+    desktopRuntimeMock.mutateAutostart.mockRejectedValue(new Error("OS error"));
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await waitFor(() =>
+      expect(screen.getByRole("checkbox", { name: "Launch Junban at login" })).not.toBeChecked(),
+    );
+    await user.click(screen.getByRole("checkbox", { name: "Launch Junban at login" }));
+    await waitFor(() => expect(desktopRuntimeMock.mutateAutostart).toHaveBeenCalledWith(true));
+    await waitFor(() =>
+      expect(screen.getByRole("checkbox", { name: "Launch Junban at login" })).toBeChecked(),
+    );
+    // Reconciled success status — not an error alert.
+    expect(screen.queryByRole("alert")).toBeNull();
+    await waitFor(() => expect(screen.getByRole("status")).toBeDefined());
+    const status = screen.getByRole("status");
+    expect(status.textContent).toContain("enabled");
+    expect(status.textContent).toContain("despite the error");
   });
 
   it("status retry reads status only and never repeats enable/disable", async () => {

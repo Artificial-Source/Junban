@@ -1,6 +1,8 @@
 {
   "format": "junban-dogfood-artifacts",
   "version": 1,
+  "generatedAt": "2026-07-23T17:05:00Z",
+  "count": 18,
   "artifacts": [
     {
       "path": "lifecycle/final-hidden-start.log",
@@ -38,14 +40,19 @@
       "sha256": "6562ebe76af3ae5ee6d24dd26b9c29ca4b1eee24fe608ab6931cdbf26a911b07"
     },
     {
+      "path": "native/final-lifecycle-result.txt",
+      "bytes": 99,
+      "sha256": "aa79661614955752e20334f62d6b30f1d0aff1e7923a2278a658d5125a504f05"
+    },
+    {
       "path": "native/runtime-root.txt",
       "bytes": 56,
       "sha256": "a8bbc948908f68c5377f285f93f5ce15c9b70b450a0d6f5c4d197e5d445e608e"
     },
     {
       "path": "report.md",
-      "bytes": 6069,
-      "sha256": "7cbe56c97a7c79ab6a7910943e7b1b01edf54580cdbfec3c20b7d828320cea58"
+      "bytes": 7280,
+      "sha256": "1c5de98c23d875ca4a5c43594436d1f3f0f43bbe70067b48fb3f2699322b27af"
     },
     {
       "path": "tailnet/authenticated.png",
@@ -84,8 +91,8 @@
     },
     {
       "path": "validation-summary.json",
-      "bytes": 1167,
-      "sha256": "ebc3547a3686fbe832b9e9a851d19ad9dd0cbc00c35cd4ab5900850fa6915250"
+      "bytes": 1182,
+      "sha256": "627bd63335d7d20ce29a02e12ded8f62229b2333b15ee897061899c81dc5055c"
     }
   ]
 }

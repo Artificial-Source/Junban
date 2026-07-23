@@ -1,0 +1,5 @@
+finalDebBinary=passed
+authenticatedHealth=200
+appStopped=yes
+sidecarStopped=yes
+listenerClosed=yes

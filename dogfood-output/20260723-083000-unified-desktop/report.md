@@ -7,7 +7,7 @@ Scope: packaged Tauri desktop, server-owned AppData SQLite cutover, hosted-acces
 
 ## Verdict
 
-**Passed on Linux x64 after one native integration defect was fixed.**
+**Passed on Linux x64 after two integration/review defects were fixed.**
 
 The packaged desktop and Tailnet browser used one running Node/Hono sidecar and one active AppData SQLite database. A task created through the desktop API appeared in the remote browser, and a task created in the remote browser appeared in the packaged desktop after reload. Hosted access stayed active when the main window was closed to the tray, stopped admitting the configured Tailnet host when disabled, and recovered after re-enable. Token rotation invalidated the old token immediately, preserved the new token across sidecar restart, and the remote Settings recovery accepted the replacement token without rerunning onboarding.
 
@@ -61,17 +61,25 @@ Screenshots in `tailnet/` show the remote initial state, connected state, both c
 - Retest: packaged launch, migration, tray lifetime, hosted toggle, token rotation, Tailnet access, DEB build, and manifest verification passed.
 - Status: **fixed**
 
-No other material finding remained from the Linux/native/Tailnet pass.
+### UDS-ARC-001 — Recovery shell could strand explicit Quit
+
+- Severity: medium
+- Reproduction: packaged runtime admission failure rendered the recovery shell before the ordinary application path installed its native shutdown listener. Tray Quit could therefore wait indefinitely for renderer acknowledgment.
+- Fix: Rust now records positive main-renderer shutdown readiness and uses a native sidecar-stop fallback before readiness. The renderer retains its listener across an ambiguous readiness response, blocks packaged runtime/application admission, and Recovery Retry positively reconfirms readiness before retrying storage—without adding another listener or importing direct services/sql.js.
+- Retest: the composed ambiguous-readiness recovery test, native fallback policy tests, packaged-runtime tests, the full 4,694-test check, 36 clean Playwright smoke/accessibility scenarios, a production Tauri DEB rebuild, exact bundle verification, and an extracted-DEB startup/authenticated-health/shutdown pass succeeded.
+- Status: **fixed**
+
+No other material finding remained after the final architecture finding was remediated and revalidated.
 
 ## Automated validation
 
-- `pnpm check`: 377 files passed; 4,690 tests passed; 5 skipped.
-- `pnpm test:coverage`: same 4,690 passing tests; 77.42% statements, 68.04% branches, 78.11% functions, 79.61% lines.
+- Final `pnpm check`: 378 files passed; 4,694 tests passed; 5 skipped.
+- `pnpm test:coverage` before the four final recovery-lifecycle tests were added: 4,690 passing tests; 77.42% statements, 68.04% branches, 78.11% functions, 79.61% lines.
 - `pnpm test:e2e:smoke`: 36/36 passed, including 20 accessibility scenarios.
 - `pnpm build`, desktop-server build/preparation/verification, staged smoke, packaged-runtime tests, and unified desktop-runtime acceptance passed.
-- `cargo fmt --check`, `cargo check`, `cargo clippy -- -D warnings`, and `cargo test`: passed (68 Rust tests).
+- `cargo fmt --check`, `cargo check`, `cargo clippy -- -D warnings`, and `cargo test --all-targets`: passed (30 Rust tests).
 - `pnpm tauri:build --bundles deb`: passed.
-- Final DEB resource verification: passed.
+- Final DEB resource verification and extracted-DEB startup/authenticated-health/shutdown: passed.
 - `pnpm rust:audit`: 0 vulnerabilities; 17 policy-reviewed warnings, policy expiry 2026-10-12.
 - `pnpm audit --prod` and full `pnpm audit`: one known moderate advisory remains in the MCP SDK's unused Hono static-file dependency; Junban's MCP server is stdio-only and does not import or expose that handler.
 

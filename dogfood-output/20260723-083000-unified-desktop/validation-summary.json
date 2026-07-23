@@ -5,15 +5,15 @@
   "platform": "linux-x64",
   "verdict": "passed-after-fix",
   "findings": {
-    "fixed": ["NATIVE-001"],
+    "fixed": ["NATIVE-001", "UDS-ARC-001"],
     "open": []
   },
   "tests": {
-    "vitestFilesPassed": 377,
-    "vitestTestsPassed": 4690,
+    "vitestFilesPassed": 378,
+    "vitestTestsPassed": 4694,
     "vitestTestsSkipped": 5,
     "playwrightSmokePassed": 36,
-    "rustTestsPassed": 68,
+    "rustTestsPassed": 30,
     "rustVulnerabilities": 0
   },
   "coverage": {

@@ -494,18 +494,21 @@ The Playwright launcher now creates its private default E2E directory before web
 
 The only remaining acceptance item is external: a pushed commit must run the five target-native GitHub jobs. This Linux host cannot execute the native macOS or Windows runtime/addon/installer rows, and this plan does not claim those rows passed before their Actions evidence exists.
 
-### UDS-ARC-001 final-review remediation — 2026-07-25
+### UDS-ARC-001 initial final-review remediation — 2026-07-23
 
-Fixed the packaged recovery-shell shutdown gap without admitting the application graph. `main.tsx` now awaits a storage-free native lifecycle bridge before packaged runtime admission and owns that bridge for normal main-renderer startup. `start-application.tsx` no longer installs another listener. `native-lifecycle.ts` defers API/direct-service imports until an actual shutdown request, so failed sidecar startup, readiness, config, or migration admission remains free of direct services, sql.js, and the application graph while still acknowledging the native Quit protocol and stopping `DesktopRuntimeState`. Quick Capture remains excluded; browser and Tauri-dev retain their existing behavior.
+The first remediation moved the packaged recovery lifecycle ahead of graph admission without admitting the application graph. `main.tsx` now awaits a storage-free native lifecycle bridge before packaged runtime admission and owns that bridge for normal main-renderer startup. `start-application.tsx` no longer installs another listener. `native-lifecycle.ts` defers API/direct-service imports until an actual shutdown request, so failed sidecar startup, readiness, config, or migration admission remains free of direct services, sql.js, and the application graph while still acknowledging the native Quit protocol and stopping `DesktopRuntimeState`. Quick Capture remains excluded; browser and Tauri-dev retain their existing behavior.
 
 Recorded local evidence (Node 22.22.0/module ABI 127, pnpm 10.29.1, Linux x86_64):
 
 - Focused UI lifecycle tests — 2 files / 11 tests passed, including failed packaged admission followed by `quit` acknowledgment without starting the graph and repeated early-install joining one listener.
 - Packaged renderer/config contract tests — 2 files / 16 tests passed, including static storage-free pre-admission checks and native shutdown capability assertions.
 - `pnpm test:packaged-runtime` — 8 files / 70 tests passed.
+- Final check at this intermediate point — 378 files / 4,693 passed / 5 skipped.
+- Final `pnpm test:e2e:smoke` — 36/36 passed, including all 20 accessibility scenarios.
+- Final `pnpm tauri:build --bundles deb` plus exact DEB resource verification — passed.
 - `pnpm typecheck`, `pnpm lint`, `pnpm docs:check`, and `pnpm format:check` — passed.
 
-### UDS-ARC-001 verified recheck remediation — 2026-07-25
+### UDS-ARC-001 verified recheck remediation — 2026-07-23
 
 The prior recovery bridge still treated a rejected `renderer_ready_for_shutdown` invocation as harmless and removed its listener, allowing a subsequent packaged admission failure to leave native waiting for an acknowledgement that could never arrive. The recheck fix makes readiness explicit and fail-closed: `ShutdownHandshake` records only positively accepted main-renderer bridge readiness; before that point native Quit/Restart stops `DesktopRuntimeState` itself before exit/restart and clears the pending request/reveals recovery if stopping fails. The renderer preserves its installed listener across an ambiguous readiness response, but `main.tsx` blocks packaged runtime admission until a retry receives positive readiness. Recovery Retry performs that lifecycle retry before sidecar/runtime retry and reuses the same listener. Browser, Tauri-dev, and Quick Capture behavior remain isolated from packaged admission.
 
@@ -514,4 +517,7 @@ Recorded local evidence:
 - Focused lifecycle, packaged renderer, and native-hardening tests — 5 files / 39 tests passed, including the composed lost-readiness-response → recovery Retry → runtime Retry/start regression and one-listener assertion.
 - `pnpm test:packaged-runtime` — 8 files / 70 tests passed.
 - `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm docs:check`, and `pnpm build` — passed.
-- `cargo fmt --check`, `cargo check --locked`, `cargo clippy --locked --all-targets -- -D warnings`, and `cargo test --locked` — passed; 30 Rust tests passed, including pre-readiness fallback/pending-state policy coverage.
+- `cargo fmt --check`, `cargo check --locked`, `cargo clippy --locked --all-targets -- -D warnings`, and `cargo test --locked --all-targets` — passed; 30 Rust tests passed, including pre-readiness fallback/pending-state policy coverage.
+- Final `pnpm check` — 378 files / 4,694 passed / 5 skipped.
+- Final `pnpm test:e2e:smoke` — 36/36 passed cleanly after replacing one ambiguous duplicate-text test locator with the task button's accessible name.
+- Final production Tauri DEB build, exact nested-resource verification, and extracted-DEB startup/authenticated-health/shutdown pass — passed; `native/final-lifecycle-result.txt` retains the redacted result.

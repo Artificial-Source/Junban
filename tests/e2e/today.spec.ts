@@ -75,7 +75,9 @@ test.describe("Today view", () => {
     await input.fill("Quick errand soon");
     await input.press("Enter");
 
-    await expect(page.getByText("Quick errand soon")).toBeVisible({ timeout: 5000 });
+    await expect(
+      page.getByRole("button", { name: "Task: Quick errand soon", exact: true }),
+    ).toBeVisible({ timeout: 5000 });
   });
 });
 

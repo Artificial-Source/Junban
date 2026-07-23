@@ -16,6 +16,7 @@ import {
   validateDesktopServerContract,
   type DesktopServerContract,
 } from "./desktop-server/protocol.js";
+import { acquireDesktopOwnerLock } from "./desktop-server/owner-lock.js";
 import { prepareDesktopStorageAuthorityFromEnvironment } from "./desktop-server/storage-authority.js";
 import { createServerApplication } from "./server-app.js";
 import { createServerProcessLifecycle } from "./server-lifecycle.js";
@@ -64,7 +65,22 @@ async function startServer(): Promise<void> {
   }
 
   if (desktopContract) {
-    await prepareDesktopStorageAuthorityFromEnvironment(process.env, desktopContract.buildVersion);
+    try {
+      await acquireDesktopOwnerLock(process.env, desktopContract.buildVersion);
+    } catch (error) {
+      if (error instanceof Error && error.message === "DESKTOP_OWNER_ACTIVE") {
+        throw new DesktopServerProtocolError("OWNER_ACTIVE");
+      }
+      throw new DesktopServerProtocolError("STARTUP_FAILED");
+    }
+    try {
+      await prepareDesktopStorageAuthorityFromEnvironment(
+        process.env,
+        desktopContract.buildVersion,
+      );
+    } catch {
+      throw new DesktopServerProtocolError("STORAGE_AUTHORITY_FAILED");
+    }
   }
 
   const env = loadEnv();

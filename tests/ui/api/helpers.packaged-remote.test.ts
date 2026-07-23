@@ -19,13 +19,13 @@ afterEach(() => {
 });
 
 describe("packaged Tauri Remote Server contract", () => {
-  it("ignores persisted and build-time remote configuration and stays on direct services", () => {
+  it("ignores persisted and build-time remote configuration without opening direct services", () => {
     localStorage.setItem("junban.remoteApiUrl", "https://remote.example.com/api");
     localStorage.setItem("junban.remoteApiToken", "secret");
 
     expect(supportsRemoteApiConfiguration()).toBe(false);
     expect(getRemoteApiConfig()).toEqual({ url: "", token: "" });
-    expect(useDirectServices()).toBe(true);
+    expect(useDirectServices()).toBe(false);
     expect(BASE).toBe("/api");
   });
 

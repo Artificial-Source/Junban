@@ -34,8 +34,10 @@ describe("Tauri desktop-server preparation", () => {
       await readFile(path.join(root, "src-tauri", "tauri.release.conf.json"), "utf8"),
     ) as { build: { beforeBuildCommand: string; beforeBundleCommand: string } };
     for (const config of [ordinary, release]) {
-      expect(config.build.beforeBuildCommand).toBe("pnpm build:tauri-hook");
-      expect(config.build.beforeBundleCommand).toBe("pnpm verify:tauri-sidecar");
+      expect(config.build.beforeBuildCommand).toBe("node scripts/build-tauri-hook.mjs");
+      expect(config.build.beforeBundleCommand).toBe(
+        "node scripts/verify-tauri-desktop-server.mjs",
+      );
     }
     expect(ordinary.bundle.resources).toContain("resources/desktop-server/*");
 

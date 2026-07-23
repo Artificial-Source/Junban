@@ -1,7 +1,7 @@
 {
   "build": {
-    "beforeBuildCommand": "pnpm build:tauri-hook",
-    "beforeBundleCommand": "pnpm verify:tauri-sidecar"
+    "beforeBuildCommand": "node scripts/build-tauri-hook.mjs",
+    "beforeBundleCommand": "node scripts/verify-tauri-desktop-server.mjs"
   },
   "bundle": {
     "createUpdaterArtifacts": true

@@ -5,8 +5,8 @@
   "identifier": "com.asf.junban",
   "build": {
     "beforeDevCommand": "pnpm dev:tauri",
-    "beforeBuildCommand": "pnpm build:tauri-hook",
-    "beforeBundleCommand": "pnpm verify:tauri-sidecar",
+    "beforeBuildCommand": "node scripts/build-tauri-hook.mjs",
+    "beforeBundleCommand": "node scripts/verify-tauri-desktop-server.mjs",
     "devUrl": "http://localhost:5173",
     "frontendDist": "../dist"
   },

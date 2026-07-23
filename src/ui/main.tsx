@@ -1,34 +1,120 @@
-import React, { lazy, Suspense } from "react";
-import ReactDOM from "react-dom/client";
-import { App } from "./App.js";
-import "./index.css";
-import "./themes/manager.js"; // Initialize theme before render
-import { beginNamedPerfSpan, markPerf } from "../utils/perf.js";
-import { installGlobalErrorHandlers } from "./errors/error-log.js";
-import { installNativeLifecycleEarly, isMainApplicationRenderer } from "./native-lifecycle.js";
+import {
+  isPackagedDesktopMainRenderer,
+  loadPackagedDesktopRuntimeConfig,
+  normalizeDesktopRuntimeError,
+  retryPackagedDesktopRuntimeConfig,
+  setPackagedDesktopRuntimePort,
+  type DesktopRuntimeStartupError,
+} from "./desktop-runtime-config.js";
 
-const QuickCapture = lazy(() =>
-  import("./views/QuickCapture.js").then((module) => ({ default: module.QuickCapture })),
-);
+async function startApplicationGraph(): Promise<void> {
+  const { startApplication } = await import("./start-application.js");
+  await startApplication();
+}
 
-/** Render the isolated quick-capture view for its dedicated renderer path. */
-const isQuickCapture = !isMainApplicationRenderer();
+async function startQuickCaptureGraph(): Promise<void> {
+  const { startQuickCapture } = await import("./start-quick-capture.js");
+  startQuickCapture();
+}
 
-beginNamedPerfSpan("junban:startup");
-markPerf("junban:main-entry");
-installGlobalErrorHandlers();
-// Only the main renderer owns tray/OS shutdown and runtime bootstrap. The
-// Quick Capture renderer must remain an isolated, stateful event client.
-if (isMainApplicationRenderer()) installNativeLifecycleEarly();
+function renderDesktopRecovery(initialError: unknown): void {
+  const root = document.getElementById("root");
+  if (!root) return;
+  root.replaceChildren();
 
-ReactDOM.createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>
-    {isQuickCapture ? (
-      <Suspense fallback={null}>
-        <QuickCapture />
-      </Suspense>
-    ) : (
-      <App />
-    )}
-  </React.StrictMode>,
-);
+  const main = document.createElement("main");
+  main.setAttribute("aria-labelledby", "desktop-recovery-title");
+  main.style.cssText =
+    "max-width:42rem;margin:10vh auto;padding:2rem;font:16px/1.5 system-ui,sans-serif;color:#202124";
+  const heading = document.createElement("h1");
+  heading.id = "desktop-recovery-title";
+  heading.textContent = "Junban could not open desktop storage";
+  const alert = document.createElement("div");
+  alert.setAttribute("role", "alert");
+  alert.setAttribute("aria-live", "polite");
+  const code = document.createElement("p");
+  const message = document.createElement("p");
+  const log = document.createElement("p");
+  const actions = document.createElement("div");
+  actions.style.cssText =
+    "display:flex;gap:.75rem;flex-wrap:wrap;align-items:end;margin-top:1.5rem";
+  const retry = document.createElement("button");
+  retry.type = "button";
+  retry.textContent = "Retry";
+  const portLabel = document.createElement("label");
+  portLabel.textContent = "Loopback port ";
+  const port = document.createElement("input");
+  port.type = "number";
+  port.min = "1";
+  port.max = "65535";
+  port.step = "1";
+  port.value = "4822";
+  port.inputMode = "numeric";
+  portLabel.append(port);
+  const resetPort = document.createElement("button");
+  resetPort.type = "button";
+  resetPort.textContent = "Save port and reset runtime credentials";
+  const explanation = document.createElement("p");
+  explanation.textContent =
+    "Junban will not open the legacy browser database or fall back to direct storage. Choose another local port only if the configured port is unavailable; resetting a corrupt runtime config creates a new host credential.";
+
+  function setError(value: unknown): void {
+    const error: DesktopRuntimeStartupError = normalizeDesktopRuntimeError(value);
+    code.textContent = `Error code: ${error.code}`;
+    message.textContent = error.message;
+    log.textContent = `Redacted diagnostics: ${error.logLocation}`;
+  }
+
+  async function recover(operation: () => Promise<unknown>): Promise<void> {
+    retry.disabled = true;
+    resetPort.disabled = true;
+    port.disabled = true;
+    alert.setAttribute("aria-busy", "true");
+    try {
+      await operation();
+      await startApplicationGraph();
+    } catch (error) {
+      setError(error);
+      retry.disabled = false;
+      resetPort.disabled = false;
+      port.disabled = false;
+      alert.removeAttribute("aria-busy");
+    }
+  }
+
+  retry.addEventListener("click", () => {
+    void recover(retryPackagedDesktopRuntimeConfig);
+  });
+  resetPort.addEventListener("click", () => {
+    const selectedPort = Number(port.value);
+    void recover(() => setPackagedDesktopRuntimePort(selectedPort));
+  });
+
+  setError(initialError);
+  alert.append(code, message, log);
+  actions.append(retry, portLabel, resetPort);
+  main.append(heading, alert, explanation, actions);
+  root.append(main);
+  retry.focus();
+}
+
+async function main(): Promise<void> {
+  if (window.location.pathname === "/quick-capture") {
+    await startQuickCaptureGraph();
+    return;
+  }
+  if (!isPackagedDesktopMainRenderer()) {
+    await startApplicationGraph();
+    return;
+  }
+
+  try {
+    await loadPackagedDesktopRuntimeConfig();
+  } catch (error) {
+    renderDesktopRecovery(error);
+    return;
+  }
+  await startApplicationGraph();
+}
+
+void main();

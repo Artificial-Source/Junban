@@ -1,0 +1,1010 @@
+use crate::desktop_runtime_config::{
+    ensure_log_directory, DesktopRuntimePaths, PersistedDesktopRuntimeConfig,
+};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream};
+use std::path::{Component, Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, Weak};
+use std::thread;
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Manager};
+
+pub(crate) const DESKTOP_SERVER_PROTOCOL_VERSION: u8 = 1;
+const MANIFEST_MAX_BYTES: u64 = 4 * 1024 * 1024;
+const PROTOCOL_MAX_BYTES: usize = 1024;
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(15);
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+const HTTP_TIMEOUT: Duration = Duration::from_secs(3);
+const MAX_START_ATTEMPTS: u8 = 3;
+const LOG_MAX_BYTES: u64 = 1024 * 1024;
+const LOG_CHUNK_BYTES: usize = 4096;
+
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DesktopRuntimeError {
+    pub(crate) code: String,
+    pub(crate) message: String,
+    pub(crate) log_location: String,
+}
+
+impl DesktopRuntimeError {
+    pub(crate) fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            message: message.into(),
+            log_location: "AppData/desktop-runtime/logs/sidecar.log".into(),
+        }
+    }
+}
+
+impl From<String> for DesktopRuntimeError {
+    fn from(code: String) -> Self {
+        Self::new(code, "The desktop server could not be started safely")
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct VerifiedDesktopArtifact {
+    pub(crate) node: PathBuf,
+    pub(crate) server: PathBuf,
+    pub(crate) frontend: PathBuf,
+    pub(crate) plugins: PathBuf,
+    pub(crate) sources: PathBuf,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct SidecarLaunchSpec {
+    pub(crate) artifact: VerifiedDesktopArtifact,
+    pub(crate) legacy_directory: PathBuf,
+    pub(crate) server_directory: PathBuf,
+    pub(crate) runtime_paths: DesktopRuntimePaths,
+    pub(crate) config: PersistedDesktopRuntimeConfig,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ArtifactManifest {
+    format: String,
+    version: u8,
+    target: String,
+    node: RuntimeAbi,
+    addon: RuntimeAbi,
+    app_version: String,
+    protocol: u8,
+    files: Vec<ArtifactFile>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RuntimeAbi {
+    #[serde(default)]
+    version: String,
+    module_abi: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ArtifactFile {
+    path: String,
+    sha256: String,
+    size: u64,
+    mode: u32,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+enum ProtocolMessage {
+    Ready {
+        protocol: u8,
+        #[serde(rename = "buildVersion")]
+        build_version: String,
+        port: u16,
+    },
+    Error {
+        protocol: u8,
+        #[serde(rename = "buildVersion")]
+        build_version: String,
+        code: String,
+    },
+}
+
+struct RunningChild {
+    child: Child,
+    stdin: ChildStdin,
+    started_at: Instant,
+}
+
+struct ManagerInner {
+    child: Option<RunningChild>,
+    spec: Option<SidecarLaunchSpec>,
+    intentional_stop: bool,
+    crash_restarts: u8,
+    last_error: Option<DesktopRuntimeError>,
+}
+
+pub(crate) struct DesktopSidecarManager {
+    inner: Mutex<ManagerInner>,
+    monitor_started: AtomicBool,
+}
+
+impl Default for DesktopSidecarManager {
+    fn default() -> Self {
+        Self {
+            inner: Mutex::new(ManagerInner {
+                child: None,
+                spec: None,
+                intentional_stop: false,
+                crash_restarts: 0,
+                last_error: None,
+            }),
+            monitor_started: AtomicBool::new(false),
+        }
+    }
+}
+
+fn manifest_relative(value: &str) -> Result<PathBuf, DesktopRuntimeError> {
+    let path = Path::new(value);
+    if path.as_os_str().is_empty()
+        || path.is_absolute()
+        || path
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_)))
+    {
+        return Err(DesktopRuntimeError::new(
+            "DESKTOP_ARTIFACT_INVALID",
+            "The desktop server artifact contains an unsafe file entry",
+        ));
+    }
+    Ok(path.to_path_buf())
+}
+
+fn sha256_file(path: &Path) -> Result<String, DesktopRuntimeError> {
+    let mut file = File::open(path).map_err(|_| {
+        DesktopRuntimeError::new(
+            "DESKTOP_ARTIFACT_INVALID",
+            "A desktop server artifact file is missing",
+        )
+    })?;
+    let mut hash = Sha256::new();
+    let mut buffer = [0_u8; 1024 * 1024];
+    loop {
+        let count = file.read(&mut buffer).map_err(|_| {
+            DesktopRuntimeError::new(
+                "DESKTOP_ARTIFACT_INVALID",
+                "A desktop server artifact file could not be verified",
+            )
+        })?;
+        if count == 0 {
+            break;
+        }
+        hash.update(&buffer[..count]);
+    }
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+fn collect_files(
+    root: &Path,
+    current: &Path,
+    result: &mut BTreeSet<String>,
+) -> Result<(), DesktopRuntimeError> {
+    for entry in fs::read_dir(current).map_err(|_| {
+        DesktopRuntimeError::new(
+            "DESKTOP_ARTIFACT_INVALID",
+            "Desktop server resources are missing",
+        )
+    })? {
+        let entry = entry.map_err(|_| {
+            DesktopRuntimeError::new(
+                "DESKTOP_ARTIFACT_INVALID",
+                "Desktop server resources could not be inspected",
+            )
+        })?;
+        let path = entry.path();
+        let metadata = fs::symlink_metadata(&path).map_err(|_| {
+            DesktopRuntimeError::new(
+                "DESKTOP_ARTIFACT_INVALID",
+                "Desktop server resources could not be inspected",
+            )
+        })?;
+        if metadata.file_type().is_symlink() {
+            return Err(DesktopRuntimeError::new(
+                "DESKTOP_ARTIFACT_INVALID",
+                "Desktop server resources contain a forbidden link",
+            ));
+        }
+        if metadata.is_dir() {
+            collect_files(root, &path, result)?;
+        } else if metadata.is_file() {
+            let relative = path
+                .strip_prefix(root)
+                .map_err(|_| {
+                    DesktopRuntimeError::new(
+                        "DESKTOP_ARTIFACT_INVALID",
+                        "Desktop server resources escaped their bundle",
+                    )
+                })?
+                .to_string_lossy()
+                .replace('\\', "/");
+            if relative != "manifest.json" {
+                result.insert(relative);
+            }
+        } else {
+            return Err(DesktopRuntimeError::new(
+                "DESKTOP_ARTIFACT_INVALID",
+                "Desktop server resources contain an unsupported entry",
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn verify_desktop_artifact(
+    app: &AppHandle,
+) -> Result<VerifiedDesktopArtifact, DesktopRuntimeError> {
+    let root = app
+        .path()
+        .resource_dir()
+        .map_err(|_| {
+            DesktopRuntimeError::new(
+                "DESKTOP_ARTIFACT_MISSING",
+                "The packaged desktop server resource directory is unavailable",
+            )
+        })?
+        .join("resources")
+        .join("desktop-server")
+        .join("artifact");
+    let manifest_path = root.join("manifest.json");
+    let metadata = fs::symlink_metadata(&manifest_path).map_err(|_| {
+        DesktopRuntimeError::new(
+            "DESKTOP_ARTIFACT_MISSING",
+            "The packaged desktop server manifest is missing",
+        )
+    })?;
+    if !metadata.is_file()
+        || metadata.file_type().is_symlink()
+        || metadata.len() > MANIFEST_MAX_BYTES
+    {
+        return Err(DesktopRuntimeError::new(
+            "DESKTOP_ARTIFACT_INVALID",
+            "The packaged desktop server manifest is invalid",
+        ));
+    }
+    let manifest: ArtifactManifest =
+        serde_json::from_slice(&fs::read(&manifest_path).map_err(|_| {
+            DesktopRuntimeError::new(
+                "DESKTOP_ARTIFACT_INVALID",
+                "The packaged desktop server manifest could not be read",
+            )
+        })?)
+        .map_err(|_| {
+            DesktopRuntimeError::new(
+                "DESKTOP_ARTIFACT_INVALID",
+                "The packaged desktop server manifest could not be parsed",
+            )
+        })?;
+    if manifest.format != "junban-desktop-server-artifact"
+        || manifest.version != 1
+        || manifest.target != env!("TAURI_ENV_TARGET_TRIPLE")
+        || manifest.app_version != env!("CARGO_PKG_VERSION")
+        || manifest.protocol != DESKTOP_SERVER_PROTOCOL_VERSION
+        || manifest.node.module_abi != "127"
+        || manifest.addon.module_abi != manifest.node.module_abi
+        || !manifest.node.version.starts_with("22.")
+    {
+        return Err(DesktopRuntimeError::new(
+            "DESKTOP_ARTIFACT_INCOMPATIBLE",
+            "The packaged desktop server does not match this Junban build",
+        ));
+    }
+
+    let mut listed = BTreeSet::new();
+    let mut modes = BTreeMap::new();
+    for entry in &manifest.files {
+        let relative = manifest_relative(&entry.path)?;
+        if !listed.insert(entry.path.clone()) || entry.sha256.len() != 64 {
+            return Err(DesktopRuntimeError::new(
+                "DESKTOP_ARTIFACT_INVALID",
+                "The packaged desktop server manifest contains duplicate or malformed entries",
+            ));
+        }
+        let absolute = root.join(relative);
+        let metadata = fs::symlink_metadata(&absolute).map_err(|_| {
+            DesktopRuntimeError::new(
+                "DESKTOP_ARTIFACT_INVALID",
+                "A packaged desktop server file is missing",
+            )
+        })?;
+        if !metadata.is_file()
+            || metadata.file_type().is_symlink()
+            || metadata.len() != entry.size
+            || sha256_file(&absolute)? != entry.sha256
+        {
+            return Err(DesktopRuntimeError::new(
+                "DESKTOP_ARTIFACT_INVALID",
+                "A packaged desktop server file failed verification",
+            ));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if metadata.permissions().mode() & 0o002 != 0 {
+                return Err(DesktopRuntimeError::new(
+                    "DESKTOP_ARTIFACT_INVALID",
+                    "A packaged desktop server file is world-writable",
+                ));
+            }
+        }
+        modes.insert(entry.path.clone(), entry.mode);
+    }
+    let mut actual = BTreeSet::new();
+    collect_files(&root, &root, &mut actual)?;
+    if actual != listed {
+        return Err(DesktopRuntimeError::new(
+            "DESKTOP_ARTIFACT_INVALID",
+            "The packaged desktop server contains missing or unexpected files",
+        ));
+    }
+
+    let executable = listed
+        .iter()
+        .find(|entry| entry.starts_with("bin/junban-desktop-server-"))
+        .ok_or_else(|| {
+            DesktopRuntimeError::new(
+                "DESKTOP_ARTIFACT_INVALID",
+                "The packaged Node runtime is missing",
+            )
+        })?;
+    for required in [
+        executable.as_str(),
+        "resources/desktop-server/server.mjs",
+        "resources/desktop-server/frontend/index.html",
+        "resources/desktop-server/sources.json",
+    ] {
+        if !listed.contains(required) {
+            return Err(DesktopRuntimeError::new(
+                "DESKTOP_ARTIFACT_INVALID",
+                "The packaged desktop server is incomplete",
+            ));
+        }
+    }
+    if modes.get(executable).copied() != Some(0o755) {
+        return Err(DesktopRuntimeError::new(
+            "DESKTOP_ARTIFACT_INVALID",
+            "The packaged Node runtime is not executable",
+        ));
+    }
+
+    let resources = root.join("resources").join("desktop-server");
+    Ok(VerifiedDesktopArtifact {
+        node: root.join(executable),
+        server: resources.join("server.mjs"),
+        frontend: resources.join("frontend"),
+        plugins: resources.join("plugins"),
+        sources: resources.join("sources.json"),
+    })
+}
+
+struct RotatingLog {
+    path: PathBuf,
+}
+
+impl RotatingLog {
+    fn event(&mut self, stream: &str, byte_count: usize) {
+        let _ = self.write_line(&format!("sidecar {stream} redacted bytes={byte_count}"));
+    }
+
+    fn state(&mut self, code: &str) {
+        let _ = self.write_line(&format!("sidecar state code={code}"));
+    }
+
+    fn write_line(&mut self, line: &str) -> Result<(), String> {
+        if let Ok(metadata) = fs::metadata(&self.path) {
+            if metadata.len() >= LOG_MAX_BYTES {
+                let rotated = self.path.with_extension("log.1");
+                let _ = fs::remove_file(&rotated);
+                fs::rename(&self.path, rotated).map_err(|_| "DESKTOP_LOG_ROTATE_FAILED")?;
+            }
+        }
+        let mut options = OpenOptions::new();
+        options.append(true).create(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options
+            .open(&self.path)
+            .map_err(|_| "DESKTOP_LOG_WRITE_FAILED")?;
+        // Child text is never copied: it may contain task content, paths, or credentials.
+        writeln!(file, "{line}").map_err(|_| "DESKTOP_LOG_WRITE_FAILED")?;
+        Ok(())
+    }
+}
+
+fn log_state(paths: &DesktopRuntimePaths, code: &str) {
+    if ensure_log_directory(paths).is_err() {
+        return;
+    }
+    RotatingLog {
+        path: paths.log.clone(),
+    }
+    .state(code);
+}
+
+fn drain_redacted<R: Read + Send + 'static>(
+    mut input: R,
+    log: Arc<Mutex<RotatingLog>>,
+    stream: &'static str,
+) {
+    thread::spawn(move || {
+        let mut buffer = [0_u8; LOG_CHUNK_BYTES];
+        loop {
+            match input.read(&mut buffer) {
+                Ok(0) | Err(_) => return,
+                Ok(count) => {
+                    if let Ok(mut log) = log.lock() {
+                        log.event(stream, count);
+                    }
+                }
+            }
+        }
+    });
+}
+
+fn read_protocol_line<R: Read>(input: &mut R) -> Result<String, DesktopRuntimeError> {
+    let mut bytes = Vec::new();
+    let mut byte = [0_u8; 1];
+    loop {
+        let count = input.read(&mut byte).map_err(|_| {
+            DesktopRuntimeError::new(
+                "DESKTOP_SIDECAR_PROTOCOL_INVALID",
+                "The desktop server readiness channel closed unexpectedly",
+            )
+        })?;
+        if count == 0 {
+            return Err(DesktopRuntimeError::new(
+                "DESKTOP_SIDECAR_EXITED",
+                "The desktop server exited before readiness",
+            ));
+        }
+        if byte[0] == b'\n' {
+            break;
+        }
+        bytes.push(byte[0]);
+        if bytes.len() > PROTOCOL_MAX_BYTES {
+            return Err(DesktopRuntimeError::new(
+                "DESKTOP_SIDECAR_PROTOCOL_TOO_LARGE",
+                "The desktop server readiness message was oversized",
+            ));
+        }
+    }
+    String::from_utf8(bytes).map_err(|_| {
+        DesktopRuntimeError::new(
+            "DESKTOP_SIDECAR_PROTOCOL_INVALID",
+            "The desktop server readiness message was not UTF-8",
+        )
+    })
+}
+
+fn port_is_available(port: u16) -> bool {
+    TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port)).is_ok()
+}
+
+fn http_probe(port: u16, path: &str, token: Option<&str>) -> Result<(), DesktopRuntimeError> {
+    let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
+    let mut stream = TcpStream::connect_timeout(&address.into(), HTTP_TIMEOUT).map_err(|_| {
+        DesktopRuntimeError::new(
+            "DESKTOP_SIDECAR_HEALTH_FAILED",
+            "The desktop server did not accept a loopback health check",
+        )
+    })?;
+    stream.set_read_timeout(Some(HTTP_TIMEOUT)).ok();
+    stream.set_write_timeout(Some(HTTP_TIMEOUT)).ok();
+    let authorization = token
+        .map(|value| format!("Authorization: Bearer {value}\r\n"))
+        .unwrap_or_default();
+    let request = format!(
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{authorization}Connection: close\r\n\r\n"
+    );
+    stream.write_all(request.as_bytes()).map_err(|_| {
+        DesktopRuntimeError::new(
+            "DESKTOP_SIDECAR_HEALTH_FAILED",
+            "The desktop server health check could not be sent",
+        )
+    })?;
+    let mut response = Vec::new();
+    stream
+        .take(64 * 1024)
+        .read_to_end(&mut response)
+        .map_err(|_| {
+            DesktopRuntimeError::new(
+                "DESKTOP_SIDECAR_HEALTH_FAILED",
+                "The desktop server health response could not be read",
+            )
+        })?;
+    if !response.starts_with(b"HTTP/1.1 200 ") {
+        return Err(DesktopRuntimeError::new(
+            "DESKTOP_SIDECAR_HEALTH_FAILED",
+            "The desktop server health response was not successful",
+        ));
+    }
+    Ok(())
+}
+
+fn command_for(spec: &SidecarLaunchSpec) -> Command {
+    let mut command = Command::new(&spec.artifact.node);
+    let resources = spec
+        .artifact
+        .server
+        .parent()
+        .expect("server resource parent");
+    let database = spec.server_directory.join("junban.db");
+    command
+        .arg(&spec.artifact.server)
+        .current_dir(resources)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for name in [
+        "NODE_OPTIONS",
+        "NODE_PATH",
+        "JUNBAN_PROFILE",
+        "DB_PATH",
+        "STORAGE_MODE",
+        "MARKDOWN_PATH",
+        "PORT",
+        "API_HOST",
+        "API_PORT",
+        "API_ALLOWED_ORIGINS",
+        "API_ALLOWED_HOSTS",
+        "API_TOKEN",
+        "API_SERVE_FRONTEND",
+        "FRONTEND_DIST_PATH",
+        "PLUGIN_DIR",
+        "PLUGIN_REGISTRY_URL",
+        "JUNBAN_DESKTOP_SIDECAR",
+        "JUNBAN_DESKTOP_SIDECAR_PROTOCOL",
+        "JUNBAN_DESKTOP_SIDECAR_BUILD_VERSION",
+        "JUNBAN_DESKTOP_LEGACY_DB_DIR",
+        "JUNBAN_DESKTOP_SERVER_DB_DIR",
+        "JUNBAN_DESKTOP_OWNER_LOCK",
+    ] {
+        command.env_remove(name);
+    }
+    command.envs([
+        ("JUNBAN_DESKTOP_SIDECAR", "1".into()),
+        (
+            "JUNBAN_DESKTOP_SIDECAR_PROTOCOL",
+            DESKTOP_SERVER_PROTOCOL_VERSION.to_string(),
+        ),
+        (
+            "JUNBAN_DESKTOP_SIDECAR_BUILD_VERSION",
+            env!("CARGO_PKG_VERSION").to_string(),
+        ),
+        ("JUNBAN_PROFILE", "daily".into()),
+        ("DB_PATH", database.to_string_lossy().into_owned()),
+        ("STORAGE_MODE", "sqlite".into()),
+        (
+            "MARKDOWN_PATH",
+            spec.server_directory
+                .join("markdown-unused")
+                .to_string_lossy()
+                .into_owned(),
+        ),
+        ("API_HOST", "127.0.0.1".into()),
+        ("API_PORT", spec.config.port.to_string()),
+        (
+            "API_ALLOWED_ORIGINS",
+            "tauri://localhost,http://tauri.localhost,https://tauri.localhost".into(),
+        ),
+        ("API_ALLOWED_HOSTS", "127.0.0.1,localhost".into()),
+        ("API_TOKEN", spec.config.api_token.clone()),
+        ("API_SERVE_FRONTEND", "true".into()),
+        (
+            "FRONTEND_DIST_PATH",
+            spec.artifact.frontend.to_string_lossy().into_owned(),
+        ),
+        (
+            "PLUGIN_DIR",
+            spec.artifact.plugins.to_string_lossy().into_owned(),
+        ),
+        (
+            "PLUGIN_REGISTRY_URL",
+            spec.artifact.sources.to_string_lossy().into_owned(),
+        ),
+        (
+            "JUNBAN_DESKTOP_LEGACY_DB_DIR",
+            spec.legacy_directory.to_string_lossy().into_owned(),
+        ),
+        (
+            "JUNBAN_DESKTOP_SERVER_DB_DIR",
+            spec.server_directory.to_string_lossy().into_owned(),
+        ),
+        (
+            "JUNBAN_DESKTOP_OWNER_LOCK",
+            spec.server_directory
+                .join("desktop-owner.lock")
+                .to_string_lossy()
+                .into_owned(),
+        ),
+    ]);
+    command
+}
+
+fn terminate_child(child: &mut Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+fn launch_once(spec: &SidecarLaunchSpec) -> Result<RunningChild, DesktopRuntimeError> {
+    if !port_is_available(spec.config.port) {
+        return Err(DesktopRuntimeError::new(
+            "DESKTOP_PORT_OCCUPIED",
+            "The configured desktop server port is already in use",
+        ));
+    }
+    ensure_log_directory(&spec.runtime_paths).map_err(DesktopRuntimeError::from)?;
+    let log = Arc::new(Mutex::new(RotatingLog {
+        path: spec.runtime_paths.log.clone(),
+    }));
+    let mut child = command_for(spec).spawn().map_err(|_| {
+        DesktopRuntimeError::new(
+            "DESKTOP_SIDECAR_SPAWN_FAILED",
+            "The packaged desktop server process could not be created",
+        )
+    })?;
+    let stdin = child.stdin.take().ok_or_else(|| {
+        DesktopRuntimeError::new(
+            "DESKTOP_SIDECAR_SPAWN_FAILED",
+            "The desktop server parent-liveness pipe is unavailable",
+        )
+    })?;
+    let mut stdout = child.stdout.take().ok_or_else(|| {
+        DesktopRuntimeError::new(
+            "DESKTOP_SIDECAR_SPAWN_FAILED",
+            "The desktop server readiness pipe is unavailable",
+        )
+    })?;
+    if let Some(stderr) = child.stderr.take() {
+        drain_redacted(stderr, log.clone(), "stderr");
+    }
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    let stdout_log = log.clone();
+    thread::spawn(move || {
+        let line = read_protocol_line(&mut stdout);
+        let _ = sender.send(line);
+        drain_redacted(stdout, stdout_log, "unexpected-stdout");
+    });
+    let line = match receiver.recv_timeout(STARTUP_TIMEOUT) {
+        Ok(Ok(line)) => line,
+        Ok(Err(error)) => {
+            terminate_child(&mut child);
+            return Err(error);
+        }
+        Err(_) => {
+            terminate_child(&mut child);
+            return Err(DesktopRuntimeError::new(
+                "DESKTOP_SIDECAR_STARTUP_TIMEOUT",
+                "The desktop server did not report readiness in time",
+            ));
+        }
+    };
+    let message: ProtocolMessage = serde_json::from_str(&line).map_err(|_| {
+        DesktopRuntimeError::new(
+            "DESKTOP_SIDECAR_PROTOCOL_INVALID",
+            "The desktop server returned an invalid readiness message",
+        )
+    })?;
+    match message {
+        ProtocolMessage::Ready {
+            protocol,
+            build_version,
+            port,
+        } if protocol == DESKTOP_SERVER_PROTOCOL_VERSION
+            && build_version == env!("CARGO_PKG_VERSION")
+            && port == spec.config.port => {}
+        ProtocolMessage::Error {
+            protocol,
+            build_version,
+            code,
+        } => {
+            terminate_child(&mut child);
+            let compatible = protocol == DESKTOP_SERVER_PROTOCOL_VERSION
+                && build_version == env!("CARGO_PKG_VERSION");
+            let known_code = [
+                "PROTOCOL_MISMATCH",
+                "BUILD_VERSION_MISMATCH",
+                "CONTROL_INVALID",
+                "CONTROL_TOO_LARGE",
+                "OWNER_ACTIVE",
+                "STORAGE_AUTHORITY_FAILED",
+                "STARTUP_FAILED",
+            ]
+            .contains(&code.as_str());
+            return Err(DesktopRuntimeError::new(
+                if compatible && known_code {
+                    format!("DESKTOP_SIDECAR_{code}")
+                } else {
+                    "DESKTOP_SIDECAR_INCOMPATIBLE".into()
+                },
+                "The desktop server rejected its startup contract",
+            ));
+        }
+        _ => {
+            terminate_child(&mut child);
+            return Err(DesktopRuntimeError::new(
+                "DESKTOP_SIDECAR_INCOMPATIBLE",
+                "The desktop server readiness contract does not match this application",
+            ));
+        }
+    }
+    if let Err(error) = http_probe(spec.config.port, "/health", None).and_then(|_| {
+        http_probe(
+            spec.config.port,
+            "/api/settings/storage",
+            Some(&spec.config.api_token),
+        )
+    }) {
+        terminate_child(&mut child);
+        return Err(error);
+    }
+    Ok(RunningChild {
+        child,
+        stdin,
+        started_at: Instant::now(),
+    })
+}
+
+fn launch_with_retry(spec: &SidecarLaunchSpec) -> Result<RunningChild, DesktopRuntimeError> {
+    let mut last_error = None;
+    for attempt in 0..MAX_START_ATTEMPTS {
+        match launch_once(spec) {
+            Ok(child) => return Ok(child),
+            Err(error) if error.code == "DESKTOP_PORT_OCCUPIED" => return Err(error),
+            Err(error) => {
+                last_error = Some(error);
+                if attempt + 1 < MAX_START_ATTEMPTS {
+                    thread::sleep(Duration::from_millis(100 * (1_u64 << attempt)));
+                }
+            }
+        }
+    }
+    Err(last_error.unwrap_or_else(|| {
+        DesktopRuntimeError::new(
+            "DESKTOP_SIDECAR_STARTUP_FAILED",
+            "The desktop server could not be started",
+        )
+    }))
+}
+
+impl DesktopSidecarManager {
+    pub(crate) fn ensure_started(
+        self: &Arc<Self>,
+        spec: SidecarLaunchSpec,
+    ) -> Result<(), DesktopRuntimeError> {
+        let mut inner = self.inner.lock().map_err(|_| {
+            DesktopRuntimeError::new(
+                "DESKTOP_SIDECAR_STATE_INVALID",
+                "The desktop server process state is unavailable",
+            )
+        })?;
+        if let Some(running) = inner.child.as_mut() {
+            match running.child.try_wait() {
+                Ok(None) => return Ok(()),
+                Ok(Some(_)) | Err(_) => inner.child = None,
+            }
+        }
+        inner.intentional_stop = false;
+        inner.crash_restarts = 0;
+        inner.spec = Some(spec.clone());
+        match launch_with_retry(&spec) {
+            Ok(child) => {
+                inner.child = Some(child);
+                inner.last_error = None;
+                drop(inner);
+                self.start_monitor();
+                Ok(())
+            }
+            Err(error) => {
+                log_state(&spec.runtime_paths, &error.code);
+                inner.last_error = Some(error.clone());
+                Err(error)
+            }
+        }
+    }
+
+    fn start_monitor(self: &Arc<Self>) {
+        if self.monitor_started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let weak = Arc::downgrade(self);
+        thread::spawn(move || monitor_loop(weak));
+    }
+
+    pub(crate) fn stop(&self) -> Result<(), DesktopRuntimeError> {
+        let mut inner = self.inner.lock().map_err(|_| {
+            DesktopRuntimeError::new(
+                "DESKTOP_SIDECAR_STATE_INVALID",
+                "The desktop server process state is unavailable",
+            )
+        })?;
+        inner.intentional_stop = true;
+        let Some(mut running) = inner.child.take() else {
+            return Ok(());
+        };
+        let message = format!(
+            "{{\"kind\":\"shutdown\",\"protocol\":{}}}\n",
+            DESKTOP_SERVER_PROTOCOL_VERSION
+        );
+        let _ = running.stdin.write_all(message.as_bytes());
+        let _ = running.stdin.flush();
+        drop(running.stdin);
+        let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
+        while Instant::now() < deadline {
+            match running.child.try_wait() {
+                Ok(Some(_)) => return Ok(()),
+                Ok(None) => thread::sleep(Duration::from_millis(25)),
+                Err(_) => break,
+            }
+        }
+        terminate_child(&mut running.child);
+        Ok(())
+    }
+
+    #[cfg(test)]
+    fn has_child(&self) -> bool {
+        self.inner.lock().unwrap().child.is_some()
+    }
+}
+
+fn monitor_loop(manager: Weak<DesktopSidecarManager>) {
+    loop {
+        thread::sleep(Duration::from_millis(250));
+        let Some(manager) = manager.upgrade() else {
+            return;
+        };
+        let restart = {
+            let Ok(mut inner) = manager.inner.lock() else {
+                return;
+            };
+            let Some(running) = inner.child.as_mut() else {
+                continue;
+            };
+            let exited = match running.child.try_wait() {
+                Ok(Some(_)) | Err(_) => true,
+                Ok(None) => false,
+            };
+            if !exited {
+                continue;
+            }
+            let stable = running.started_at.elapsed() >= Duration::from_secs(30);
+            inner.child = None;
+            if stable {
+                inner.crash_restarts = 0;
+            }
+            if inner.intentional_stop || inner.crash_restarts >= MAX_START_ATTEMPTS {
+                None
+            } else {
+                inner.crash_restarts += 1;
+                inner.spec.clone().map(|spec| (spec, inner.crash_restarts))
+            }
+        };
+        let Some((spec, attempt)) = restart else {
+            continue;
+        };
+        thread::sleep(Duration::from_millis(
+            100 * (1_u64 << u32::from(attempt.saturating_sub(1))),
+        ));
+        let Ok(mut inner) = manager.inner.lock() else {
+            return;
+        };
+        if inner.intentional_stop || inner.child.is_some() {
+            continue;
+        }
+        match launch_with_retry(&spec) {
+            Ok(child) => {
+                inner.child = Some(child);
+                inner.last_error = None;
+            }
+            Err(error) => {
+                log_state(&spec.runtime_paths, &error.code);
+                inner.last_error = Some(error);
+            }
+        }
+    }
+}
+
+fn ensure_owned_directory(path: &Path) -> Result<(), DesktopRuntimeError> {
+    fs::create_dir_all(path).map_err(|_| {
+        DesktopRuntimeError::new(
+            "DESKTOP_APP_DATA_UNAVAILABLE",
+            "The desktop server data directory could not be created",
+        )
+    })?;
+    let metadata = fs::symlink_metadata(path).map_err(|_| {
+        DesktopRuntimeError::new(
+            "DESKTOP_APP_DATA_UNAVAILABLE",
+            "The desktop server data directory could not be inspected",
+        )
+    })?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err(DesktopRuntimeError::new(
+            "DESKTOP_APP_DATA_PATH_INVALID",
+            "The desktop server data namespace contains an unsafe entry",
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).map_err(|_| {
+            DesktopRuntimeError::new(
+                "DESKTOP_APP_DATA_UNAVAILABLE",
+                "The desktop server data directory permissions could not be restricted",
+            )
+        })?;
+    }
+    Ok(())
+}
+
+pub(crate) fn launch_spec(
+    app: &AppHandle,
+    artifact: VerifiedDesktopArtifact,
+    config: PersistedDesktopRuntimeConfig,
+    runtime_paths: DesktopRuntimePaths,
+) -> Result<SidecarLaunchSpec, DesktopRuntimeError> {
+    let app_data = app.path().app_data_dir().map_err(|_| {
+        DesktopRuntimeError::new(
+            "DESKTOP_APP_DATA_UNAVAILABLE",
+            "The desktop application data directory is unavailable",
+        )
+    })?;
+    let legacy_directory = app_data.join("ASF Junban");
+    let server_directory = legacy_directory.join("server");
+    ensure_owned_directory(&legacy_directory)?;
+    ensure_owned_directory(&server_directory)?;
+    Ok(SidecarLaunchSpec {
+        artifact,
+        legacy_directory,
+        server_directory,
+        runtime_paths,
+        config,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn protocol_parser_rejects_unknown_fields_and_mismatches() {
+        let ready: ProtocolMessage = serde_json::from_str(
+            r#"{"kind":"ready","protocol":1,"buildVersion":"1.0.19","port":4822}"#,
+        )
+        .expect("ready");
+        assert!(matches!(ready, ProtocolMessage::Ready { port: 4822, .. }));
+        assert!(serde_json::from_str::<ProtocolMessage>(
+            r#"{"kind":"ready","protocol":1,"buildVersion":"1.0.19","port":4822,"token":"secret"}"#
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn port_probe_detects_an_occupied_port() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("listener");
+        let port = listener.local_addr().unwrap().port();
+        assert!(!port_is_available(port));
+        drop(listener);
+        assert!(port_is_available(port));
+    }
+
+    #[test]
+    fn manager_starts_without_a_phantom_child() {
+        let manager = DesktopSidecarManager::default();
+        assert!(!manager.has_child());
+    }
+}

@@ -8,7 +8,7 @@ The architecture is organized around a few stable ideas:
 
 - Core rules live in services, not in UI or transport layers.
 - Persistence is abstracted behind a storage interface.
-- Browser/Tauri and Node runtimes have different bootstrap paths.
+- Active frontend transports use fetch, while Node owns service bootstrap and persistence.
 - AI, voice, plugins, and MCP are first-class subsystems, but they all integrate through the same app data model.
 
 ## Top-Level Shape
@@ -21,8 +21,8 @@ src/
   server-runtime.ts           Owned Node service lifecycle handle
   server-lifecycle.ts         Process handlers and shutdown budgets
   bootstrap.ts                Node service graph
-  bootstrap-web.ts            Browser/Tauri service graph
-  bootstrap-web-ai-runtime.ts Lazy browser AI runtime
+  bootstrap-web.ts            Internal direct-service/sql.js characterization graph
+  bootstrap-web-ai-runtime.ts Lazy AI runtime for that internal graph
 
   core/                       Business logic services
   storage/                    Storage abstraction and backends
@@ -58,11 +58,13 @@ This path can use either:
 
 depending on environment configuration.
 
-### Browser and Tauri WebView mode
+### Active frontend transports
 
-Retained as an internal direct-services characterization graph through `src/bootstrap-web.ts`; it uses SQLite via `sql.js`, while Markdown remains Node-only. No active packaged or browser transport selects this graph.
+Browser/source clients fetch through Vite inline routes by default or the standalone Hono server when configured. Packaged Tauri and packaged hosted access use authenticated fetch to one verified bundled Node 22/Hono/better-sqlite3 owner for AppData `ASF Junban/server/junban.db`. Rust starts that owner, waits for exact readiness, and returns an in-memory loopback URL/token only to the trusted renderer. Hosted access uses the same owner and database; it expands only the validated Host/origin allowlist while the listener remains loopback-bound.
 
-Packaged Tauri does not build this service graph. Rust verifies and starts one bundled Node 22/Hono owner for AppData `ASF Junban/server/junban.db`, waits for exact readiness, and returns an in-memory loopback URL/token only to a trusted renderer. Before readiness, Node reads the strict staged Drizzle metadata and exact SQL inventory once into a bounded immutable migration snapshot. It validates the standard schemas and every row of both `__junban_web_migrations` and `__drizzle_migrations` as canonical prefixes. A published legacy sql.js image may recover an absent or empty native journal only from a valid web prefix; a healthy native prefix may extend an older web prefix. After a validated backup, `BEGIN IMMEDIATE` precedes a fresh journal read, and only that transaction-local state authorizes bound handoff rows and the remaining suffix from the same in-memory snapshot. Node never re-reads migration resources during execution or infers applied status from application tables; malformed, unknown, future, duplicate, out-of-order, gapped, or conflicting authority fails closed on the published generation without touching the legacy source or cutover backup. Healthy current Drizzle and empty databases remain valid and idempotent.
+Before packaged readiness, Node reads the strict staged Drizzle metadata and exact SQL inventory once into a bounded immutable migration snapshot. It validates the standard schemas and every row of both `__junban_web_migrations` and `__drizzle_migrations` as canonical prefixes. A published legacy sql.js image may recover an absent or empty native journal only from a valid web prefix; a healthy native prefix may extend an older web prefix. After a validated backup, `BEGIN IMMEDIATE` precedes a fresh journal read, and only that transaction-local state authorizes bound handoff rows and the remaining suffix from the same in-memory snapshot. Node never re-reads migration resources during execution or infers applied status from application tables; malformed, unknown, future, duplicate, out-of-order, gapped, or conflicting authority fails closed on the published generation without touching the legacy source or cutover backup. Healthy current Drizzle and empty databases remain valid and idempotent.
+
+### Packaged desktop authority and lifecycle
 
 Main receives the full native runtime authority; Quick Capture has a separate command and exact smaller connection response with no hosting metadata. Before main admits that response, `src/ui/main.tsx` installs a storage-free native shutdown bridge and requires native's positive readiness acknowledgement before runtime admission or graph import. If that invoke has an ambiguous failure, the installed listener is retained while Retry confirms readiness before retrying sidecar admission; native treats an unready bridge as unavailable and safely stops the sidecar itself for explicit Quit/Restart rather than waiting for an event acknowledgement. Thus a failed sidecar/config/migration/readiness admission stays on the recovery shell; API module constants cannot initialize with a relative `/api` base. The packaged API adapters therefore use authenticated fetch and `useDirectServices()` remains false. Quick Capture still loads a separate event-only graph; its capability admits only that limited read-only connection command, not full config, retry, port/hosting changes, token rotation, restore, restart, autostart, filesystem, or other main-window operations. Config failure renders a focused accessible instruction to open the main recovery window and never imports direct storage.
 
@@ -70,15 +72,19 @@ Rust owns strict native runtime config v2: loopback port, hosted-access state, a
 
 The bundled executable also exposes one exact `recover-pre-cutover` operation. Rust starts it without API credentials under the same parent containment as the HTTP child. It acquires the shared SQLite process guard, resolves or creates a hash-bound recovery transition, emits one bounded completion/error message, and exits without composing services or listening. Normal sidecar and served startup resolve any pending transition while holding that guard and before storage bootstrap.
 
-The internal direct-services path lazy-loads AI runtime code through `src/bootstrap-web-ai-runtime.ts` so the base UI does not pay that startup cost until needed. `src/application-lifecycle.ts` owns sql.js dirty revisions, quiescing, flush, and disposal, while `src/ui/native-lifecycle.ts` owns the renderer-shell handshake. A mutation-tracked `IStorage` decorator performs a non-mutating lifecycle reservation before every low-level write and outer transaction, including direct plugin, AI/chat, settings, and tool writes. It classifies dirty state only after a successful write or outer commit, so rejected work never reaches SQLite. Explicit host-only capabilities permit final plugin storage/settings writes during `onUnload()` and restored `onLoad()`; the latter expires when the hook settles, and neither authorizes ordinary UI/API or domain writes. Revision-based debouncing serializes AppData writes, preserves mutations made during older writes, and retains failed revisions for bounded retry. The legacy fixed native durability commands remain for source-browser/sql.js compatibility and explicit legacy recovery, but packaged production never imports that persistence graph or writes the active server database through renderer bytes. Browser/source persistence preserves logical temp/marker ordering and remains explicitly best effort under power loss. Both direct and fetch-mode native preparation first dispatch a joined renderer event. This lets reminder delivery pause, drain, and durably release its lease before direct storage quiesces. Joined runtime preparation then snapshots active plugins, runs each unload once, final-flushes cleanup writes, and leaves sql.js open. A failed flush or native completion joins asynchronous cancellation, reloads exactly that snapshot, and only then dispatches/join renderer cancellation so reminder ownership can resume. Acceptance resumes only after complete restoration; partial reload failure keeps the snapshot and quiescence for an explicit cancellation retry. `disposeServices()` performs irreversible closure only after successful preparation.
+### Internal web/sql.js characterization graph
+
+`src/bootstrap-web.ts` retains the direct-services/sql.js graph for focused characterization, one-time legacy cutover, and recovery coverage. Markdown remains Node-only. No active browser, packaged Tauri, or hosted transport selects this graph.
+
+The internal direct-services path lazy-loads AI runtime code through `src/bootstrap-web-ai-runtime.ts` so the internal graph does not pay that startup cost until needed. `src/application-lifecycle.ts` owns sql.js dirty revisions, quiescing, flush, and disposal, while `src/ui/native-lifecycle.ts` owns the renderer-shell handshake. A mutation-tracked `IStorage` decorator performs a non-mutating lifecycle reservation before every low-level write and outer transaction, including direct plugin, AI/chat, settings, and tool writes. It classifies dirty state only after a successful write or outer commit, so rejected work never reaches SQLite. Explicit host-only capabilities permit final plugin storage/settings writes during `onUnload()` and restored `onLoad()`; the latter expires when the hook settles, and neither authorizes ordinary UI/API or domain writes. Revision-based debouncing serializes internal sql.js writes, preserves mutations made during older writes, and retains failed revisions for bounded retry. The legacy fixed native durability commands remain for internal sql.js characterization and explicit legacy recovery, but packaged production never imports that persistence graph or writes the active server database through renderer bytes. Internal persistence preserves logical temp/marker ordering and remains explicitly best effort under power loss. Both direct and fetch-mode native preparation first dispatch a joined renderer event. This lets reminder delivery pause, drain, and durably release its lease before direct storage quiesces. Joined runtime preparation then snapshots active plugins, runs each unload once, final-flushes cleanup writes, and leaves sql.js open. A failed flush or native completion joins asynchronous cancellation, reloads exactly that snapshot, and only then dispatches/join renderer cancellation so reminder ownership can resume. Acceptance resumes only after complete restoration; partial reload failure keeps the snapshot and quiescence for an explicit cancellation retry. `disposeServices()` performs irreversible closure only after successful preparation.
 
 ### Desktop shell behavior
 
-The Tauri shell in `src-tauri/` owns OS-level desktop behavior that does not belong in React. The native tray/menu-bar icon embeds a transparent template icon, left-click restores the main window, and the tray context menu provides Show, Hide, and Quit actions. The initial main window is native-hidden and normal setup explicitly reveals it, avoiding a login-start flash. The independently optional Tauri autostart integration uses macOS LaunchAgent semantics and the exact `--hidden` argument; login starts still initialize the ordinary app/server in the tray, while a manual single-instance launch reveals and focuses an existing hidden process. Explicit Quit remains the server lifetime boundary. On all desktop platforms, closing the main window hides it in the background instead of exiting; on macOS, reopening from the Dock also restores focus. Explicit tray/OS quit and updater restart requests use the typed `{ action: "quit" | "restart" }` native-to-renderer contract. Native exit is prevented; `main.tsx` owns one idempotent main-renderer listener before packaged runtime admission, so the recovery shell acknowledges Quit without importing the application, API, direct-service, or sql.js graph. The same bridge is installed before normal main application startup in fetch-mode `tauri dev`; Quick Capture remains excluded. Rust records whether the bridge is positively ready: before that acknowledgement, explicit Quit/Restart stops the managed sidecar and exits/restarts natively instead of waiting for a nonexistent renderer event. An ambiguous readiness failure retains the installed listener and blocks packaged admission until Recovery Retry receives a positive acknowledgement; no duplicate listener is installed. Repeated prepare and cancel requests join their in-flight operation. The internal direct-runtime characterization delegates to its active-plugin snapshot/unload/final flush; packaged fetch mode explicitly waits for registered renderer-local teardown, then Rust drains/stops the server before process quit or restart. Only then does the renderer acknowledge. A failed acknowledgment first waits for complete snapshot reload, then cancels native shutdown and restores the main window. If restoration fails, the shell retains the direct runtime for retry and both shell/direct mutation owners remain quiesced; the lifecycle alert reports the degraded state rather than claiming acceptance was restored. The renderer has no general Tauri process restart capability. Browser unload remains best effort and is not described as an acknowledged durability boundary. The quick-capture webview is created lazily when the global quick-capture shortcut is used so startup only creates the main webview. Rust intercepts native close for this auxiliary window and hides it rather than destroying the webview, preserving unresolved draft/request/timer/listener state across Alt+F4, Cmd+W, or the window close control. Quick Capture never installs the main shutdown listener or service bootstrap and has a separate least-privilege capability limited to targeted events, self-hide, and read-only packaged runtime admission; filesystem, updater, global-shortcut, runtime mutation/recovery, native durability, and shutdown commands remain main-only. Its lightweight versioned IPC handshake is targeted between `quick-capture` and `main`: the capture window retains one stable logical request ID and draft until the main window reports a typed task mutation outcome. Only durable acknowledgement clears the draft automatically; a known applied/persistence-pending outcome disables domain resubmit, permits an explicit exact-identity/payload persistence replay check, and otherwise directs recovery to the main application's existing **Retry save** path. The ID is also the task application idempotency key, so timeout or lost-ack replay cannot duplicate domain mutation, changed-payload reuse conflicts before task creation, and terminally unverifiable identities never fall back to a replacement key.
+The Tauri shell in `src-tauri/` owns OS-level desktop behavior that does not belong in React. The native tray/menu-bar icon embeds a transparent template icon, left-click restores the main window, and the tray context menu provides Show, Hide, and Quit actions. The initial main window is native-hidden and normal setup explicitly reveals it, avoiding a login-start flash. The independently optional Tauri autostart integration uses macOS LaunchAgent semantics and the exact `--hidden` argument; login starts still initialize the ordinary app/server in the tray, while a manual single-instance launch reveals and focuses an existing hidden process. Explicit Quit remains the server lifetime boundary. On all desktop platforms, closing the main window hides it in the background instead of exiting; on macOS, reopening from the Dock also restores focus. Explicit tray/OS quit and updater restart requests use the typed `{ action: "quit" | "restart" }` native-to-renderer contract. Native exit is prevented; `main.tsx` owns one idempotent main-renderer listener before packaged runtime admission, so the recovery shell acknowledges Quit without importing the application, API, direct-service, or sql.js graph. The same bridge is installed before normal main application startup in fetch-mode `tauri dev`; Quick Capture remains excluded. Rust records whether the bridge is positively ready: before that acknowledgement, explicit Quit/Restart stops the managed sidecar and exits/restarts natively instead of waiting for a nonexistent renderer event. An ambiguous readiness failure retains the installed listener and blocks packaged admission until Recovery Retry receives a positive acknowledgement; no duplicate listener is installed. Repeated prepare and cancel requests join their in-flight operation. The internal direct-runtime characterization delegates to its active-plugin snapshot/unload/final flush; packaged fetch mode explicitly waits for registered renderer-local teardown, then Rust drains/stops the server before process quit or restart. Only then does the renderer acknowledge. For the internal graph, a failed acknowledgment first waits for complete snapshot reload, then cancels native shutdown and restores the main window. If restoration fails, that shell retains the direct runtime for retry and both shell/direct mutation owners remain quiesced; the lifecycle alert reports the degraded state rather than claiming acceptance was restored. The renderer has no general Tauri process restart capability. Browser unload remains best effort and is not described as an acknowledged durability boundary. The quick-capture webview is created lazily when the global quick-capture shortcut is used so startup only creates the main webview. Rust intercepts native close for this auxiliary window and hides it rather than destroying the webview, preserving unresolved draft/request/timer/listener state across Alt+F4, Cmd+W, or the window close control. Quick Capture never installs the main shutdown listener or service bootstrap and has a separate least-privilege capability limited to targeted events, self-hide, and read-only packaged runtime admission; filesystem, updater, global-shortcut, runtime mutation/recovery, native durability, and shutdown commands remain main-only. Its lightweight versioned IPC handshake is targeted between `quick-capture` and `main`: the capture window retains one stable logical request ID and draft until the main window reports a typed task mutation outcome. Only durable acknowledgement clears the draft automatically; a known applied/persistence-pending outcome disables domain resubmit, permits an explicit exact-identity/payload persistence replay check, and otherwise directs recovery to the main application's existing **Retry save** path. The ID is also the task application idempotency key, so timeout or lost-ack replay cannot duplicate domain mutation, changed-payload reuse conflicts before task creation, and terminally unverifiable identities never fall back to a replacement key.
 
 ## Service Graph
 
-`src/bootstrap.ts` and `src/bootstrap-web.ts` are the main composition roots.
+`src/bootstrap.ts` is the active Node composition root. `src/bootstrap-web.ts` is retained as the composition root for the explicitly internal direct-service/sql.js characterization graph.
 
 They assemble:
 
@@ -120,15 +126,15 @@ The purpose of the interface is to let the rest of the application work in terms
 
 ### SQLite path
 
-SQLite is the default path and the only storage mode available in browser-side execution.
+SQLite is the default active path. Node and the packaged Hono owner use better-sqlite3; the internal browser-side characterization graph uses sql.js.
 
 Supporting files live in `src/db/`:
 
 - `schema.ts` for the Drizzle schema
 - `client.ts` for Node SQLite access
-- `client-web.ts` for `sql.js`
-- `migrate.ts` and `migrate-web.ts` for migrations
-- `persistence.ts` for browser/Tauri persistence helpers
+- `client-web.ts` for the internal `sql.js` characterization graph
+- `migrate.ts` and `migrate-web.ts` for active and internal-characterization migration parity
+- `persistence.ts` for internal web/sql.js persistence and legacy recovery helpers
 
 ### Markdown path
 
@@ -152,12 +158,12 @@ Main areas:
 
 ### Frontend data access
 
-The UI can talk to data in two ways:
+Active UI data access is fetch-based:
 
-- Through the standalone Hono backend
-- Through direct service access via `src/ui/api/direct-services.ts`
+- Browser/source clients use Vite inline routes or the standalone Hono backend.
+- Packaged Tauri and hosted access use the bundled Hono/better-sqlite3 owner at AppData `ASF Junban/server/junban.db`.
 
-That means frontend changes should verify which execution path is active before making assumptions.
+`src/ui/api/direct-services.ts` remains only for the internal direct-service/sql.js characterization graph. Frontend changes should identify the active fetch transport; direct services matter only to that internal harness.
 
 ### Frontend composition
 
@@ -314,7 +320,7 @@ User input -> parser -> core task service -> storage backend -> event bus -> UI 
 ### Frontend request path
 
 ```text
-React component -> src/ui/api/ -> Hono route or direct service -> core service -> storage
+React component -> src/ui/api/ -> fetch -> Vite inline route or Hono route -> core service -> storage
 ```
 
 ### AI action path

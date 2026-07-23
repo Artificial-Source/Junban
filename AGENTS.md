@@ -18,6 +18,7 @@ Junban is a local-first task manager with:
 - A React 19 + Tailwind 4 frontend in `src/ui/`
 - A Hono API composed in `src/server-app.ts`, executed by `src/server.ts`, with routes in `src/api/`
 - A Vite inline API dev middleware in `vite-api-plugin.ts` and `vite-api-routes/`
+- Fetch-based active frontend transports: Vite inline routes or standalone Hono for browser/source runs, and one bundled Hono/better-sqlite3 owner for packaged desktop and hosted access
 - Core business logic in `src/core/`
 - SQLite and Markdown storage backends behind `src/storage/interface.ts`
 - AI chat, tool calling, and provider abstractions in `src/ai/`
@@ -78,8 +79,8 @@ sources.json         Community plugin registry seed
 - `src/server-app.ts`: testable standalone Hono application composition
 - `src/server.ts`: standalone listen, signal, and fatal-process lifecycle
 - `src/bootstrap.ts`: Node service wiring
-- `src/bootstrap-web.ts`: web/Tauri browser-side service wiring with sql.js persistence
-- `src/bootstrap-web-ai-runtime.ts`: lazy browser AI runtime wiring
+- `src/bootstrap-web.ts`: internal direct-service/sql.js characterization wiring (not an active browser or packaged transport)
+- `src/bootstrap-web-ai-runtime.ts`: lazy AI runtime for that internal graph
 - `vite-api-plugin.ts`: Vite dev server middleware for inline `/api` routes when `VITE_USE_BACKEND` is not enabled
 - `src/ui/main.tsx`: React entry
 - `src/cli/index.ts`: CLI entry
@@ -90,14 +91,17 @@ sources.json         Community plugin registry seed
 ### App flow
 
 ```text
-React UI -> src/ui/api/ -> Hono routes, Vite inline routes, or direct services -> src/core/ -> src/storage/ -> SQLite or Markdown
+Browser/source React UI -> src/ui/api/ -> fetch -> Vite inline routes or standalone Hono -> src/core/ -> src/storage/ -> SQLite or Markdown
+Packaged React UI / hosted clients -> authenticated fetch -> verified bundled Hono -> src/core/ -> better-sqlite3 -> AppData ASF Junban/server/junban.db
 ```
 
-### Web/Tauri flow
+### Internal web/sql.js characterization flow
 
 ```text
 src/bootstrap-web.ts -> sql.js database -> debounced persistence -> local app storage
 ```
+
+This graph is retained for focused characterization, cutover, and recovery coverage; it is never an active browser, packaged Tauri, or hosted transport.
 
 ### AI flow
 
@@ -209,9 +213,9 @@ Always verify against `docs/README.md` before deciding no doc update is needed.
 ## Practical Agent Notes
 
 - Prefer exploring relevant code before proposing architectural changes.
-- Check whether the current task runs through the direct-service path, the Hono API path, or both.
+- For active frontend work, trace fetch through Vite inline routes or Hono; direct services are an internal characterization harness only.
 - Browser/web code cannot use Node-only modules.
-- Markdown storage is Node-only; web bootstrap always uses SQLite/sql.js.
+- Markdown storage is Node-only; the internal web bootstrap uses SQLite/sql.js.
 - Repo-run development commands use the `dev` profile by default. Assume the active dev SQLite DB is `./data/dev/junban.db` and the dev Markdown path is `./tasks/dev/` unless the task explicitly overrides `DB_PATH` or `MARKDOWN_PATH`.
 - Packaged desktop installs use Tauri AppData, not the repo-local dev database.
 - MCP uses stdio, so avoid noisy stdout behavior in MCP-specific code.

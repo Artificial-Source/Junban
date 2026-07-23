@@ -62,6 +62,7 @@ Observed baseline:
 - [ ] Implement a reproducible, isolated screenshot capture workflow or document why manual native capture is required for a surface.
 - [ ] Replace/add the curated screenshot set and inspect every final image.
 - [ ] Refresh README, community files, package metadata, and affected canonical docs.
+- [x] Resolved DOC-ARCH-003 and DOC-PLUGIN-006: active-transport documentation now names the fetch/Hono owner and the Daily Digest example uses supported async reads with synchronous cached rendering.
 - [ ] Validate docs, links, images, security/privacy, build/tests, and repository hygiene.
 - [ ] Run a final docs-specialist review and close all material findings.
 
@@ -244,10 +245,10 @@ Finding ledger:
 | RDOC-002 | fixed-in-plan; policy checkpoint pending | Plan could invent a Code of Conduct owner/contact and relied on disabled Discussions | Added maintainer approval checkpoint; prohibited mailbox/channel invention and unauthorized repository-setting mutations |
 | DOC-REL-001 | open | `install.sh --desktop` copies a bare Tauri binary without mandatory server resources | Install and verify resource-complete AppImage/package; add regression/smoke coverage |
 | DOC-INSTALL-002 | open | `install.sh --web` does not serve `dist` and has no usable explicit token path | Generate private config/token, serve frontend on loopback, test UI/health/auth |
-| DOC-ARCH-003 | open | Contributor docs contradict the one-Hono-owner active architecture | Normalize exact stale locations and amend/supersede ADR 0002 |
+| DOC-ARCH-003 | fixed | Contributor docs contradicted the one-Hono-owner active architecture | Normalized the audited contributor, architecture, frontend, performance, and ADR locations; retained sql.js only as explicitly internal characterization/cutover/recovery coverage |
 | DOC-RELEASE-004 | open | README/current release omit unsigned macOS/Windows OS-trust caveat | Add truthful stable-channel warning; external release-body change remains authorization-dependent |
 | DOC-SUPPORT-005 | open | Issue chooser points to disabled Discussions | Replace with an active support route unless enablement is separately authorized |
-| DOC-PLUGIN-006 | open | Daily Digest plugin tutorial does not implement its stated behavior | Make tutorial code/permissions/count truthful and portable |
+| DOC-PLUGIN-006 | fixed | Daily Digest plugin tutorial did not implement its stated behavior | Replaced static text with supported async task/project reads, a synchronous text-panel cache, command refresh, required permissions, and the correct example count |
 | SCREEN-001 | open | Eleven June screenshots are redundant and predate current UI/runtime work | Add isolated capture tooling and replace with curated current set; packaged-only capture must be real |
 
 ## Artifacts and Notes

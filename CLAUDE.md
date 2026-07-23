@@ -104,15 +104,15 @@ The frontend lives in `src/ui/` and is split into:
 - `views/` for screen-level composition
 - `context/` for shared state and feature facades
 - `hooks/` for reusable behavior
-- `api/` for frontend access to backend or direct-service calls
+- `api/` for frontend fetch access to Vite inline routes or Hono; the direct-service adapter is retained only for internal characterization
 - `themes/` for design tokens and theme loading
 
-The frontend can run in multiple modes, so always confirm whether a feature is using:
+Active frontend transports are fetch-based. Confirm whether a feature is using:
 
-- Direct service access in browser/Tauri mode
+- Vite inline API middleware via `vite-api-plugin.ts` and `vite-api-routes/` in default browser/source development
 - The Hono backend composed in `src/server-app.ts` and executed by `src/server.ts`
-- Vite inline API middleware via `vite-api-plugin.ts` and `vite-api-routes/` in default Vite dev mode
-- A code path that must support both
+- The verified bundled Hono/better-sqlite3 owner used by packaged Tauri and packaged hosted access at AppData `ASF Junban/server/junban.db`
+- The internal `bootstrap-web.ts` direct-service/sql.js characterization graph, which is not selected by an active browser or packaged transport
 
 ### AI model
 
@@ -154,7 +154,7 @@ Important constraint:
 | File                                               | Why it matters                                     |
 | -------------------------------------------------- | -------------------------------------------------- |
 | `src/bootstrap.ts`                                 | Builds the Node service graph                      |
-| `src/bootstrap-web.ts`                             | Builds the browser/Tauri service graph             |
+| `src/bootstrap-web.ts`                             | Builds the internal direct-service/sql.js characterization graph |
 | `src/server-app.ts`                                | Hono API composition without process side effects  |
 | `src/server.ts`                                    | Standalone listen and process lifecycle            |
 | `vite-api-plugin.ts`                               | Vite dev middleware for inline `/api` routes       |
@@ -171,7 +171,7 @@ Important constraint:
 | `src/plugins/sandbox.ts`                           | Plugin isolation                                   |
 | `sources.json`                                     | Community plugin registry seed                     |
 | `src/ui/App.tsx`                                   | App shell and view composition                     |
-| `src/ui/api/direct-services.ts`                    | Frontend direct-service bridge for non-server mode |
+| `src/ui/api/direct-services.ts`                    | Internal direct-service characterization bridge    |
 | `src/mcp/server.ts`                                | MCP entry point                                    |
 | `src/cli/index.ts`                                 | CLI entry point                                    |
 
@@ -276,7 +276,7 @@ Run `pnpm check` before considering a change complete unless the task explicitly
 
 1. Identify the owning view and shared components.
 2. Confirm whether state belongs in local component state, a hook, or a context.
-3. Check whether data comes through `src/ui/api/` or direct services.
+3. Trace the active fetch path through `src/ui/api/` to Vite inline routes or Hono; use direct services only when working on the internal characterization harness.
 4. Update keyboard/mobile behavior if relevant.
 5. Update frontend docs when behavior or structure changes.
 
@@ -317,7 +317,7 @@ Avoid brittle documentation that depends on exact file counts or tool counts unl
 ## Pitfalls
 
 - Do not assume browser code can import Node-only modules.
-- Do not assume Markdown storage works in web bootstrap paths.
+- Do not assume Markdown storage works in the internal web/sql.js characterization graph.
 - Do not assume repo-run dev commands share data with packaged installs; dev defaults to `./data/dev/junban.db` and `./tasks/dev/`, while packaged Tauri's bundled server exclusively owns AppData `ASF Junban/server/junban.db`.
 - Do not import an application or Quick Capture graph before packaged native runtime admission; a startup failure must stay on the storage-free recovery surface.
 - Do not bypass core services with duplicated business rules.
@@ -329,7 +329,7 @@ Avoid brittle documentation that depends on exact file counts or tool counts unl
 
 1. Read `AGENTS.md` and `docs/README.md`.
 2. Explore the relevant slice of the repo before editing.
-3. Trace the full path of the feature: UI, API/direct service, core, storage, docs, tests.
+3. Trace the full path of the feature: UI, fetch transport (Vite/Hono), core, storage, docs, tests; include direct services only for internal characterization work.
 4. Make the smallest correct change.
 5. Run the narrowest useful verification first, then broader checks if needed.
 6. Update docs in the same change when behavior or structure moved.

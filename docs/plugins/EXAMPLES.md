@@ -12,7 +12,7 @@ sha256sum plugin.tar.gz
 Use a versioned immutable `downloadUrl` and copy the 64-character output into the external `sources.json` entry's `sha256` field. Do not add the package digest to the archived `manifest.json`; changing the manifest changes the archive and makes a self-digest recursive. Junban verifies the external digest before bounded extraction. This integrity field is not a publisher signature.
 
 
-Five progressively complex examples showing how to build Junban plugins.
+Seven progressively complex examples showing how to build Junban plugins.
 
 > **Sandbox runtime note (community plugins):**
 > - Use JavaScript runtime entry files (`.js`, `.mjs`, `.cjs`) in `manifest.json` (for example: `"main": "index.mjs"`).
@@ -188,48 +188,87 @@ A sidebar panel that lists today's tasks, grouped by priority.
 
 ```javascript
 export default class DailyDigestPlugin {
+  digest = "Loading today's digest…";
+
   async onLoad() {
-    // Sidebar panel with structured text content
+    await this.refreshDigest();
+
+    // Text-panel render functions are synchronous, so they return the cache.
     this.app.ui.addSidebarPanel({
       id: "daily-digest",
       title: "Today's Digest",
       icon: "calendar",
       contentType: "text",
-      render: () => this.buildDigest(),
+      render: () => this.digest,
     });
 
-    // Command to refresh the digest
     this.app.commands.register({
       id: "refresh",
       name: "Daily Digest: Refresh",
-      callback: () => {
-        // The panel re-renders automatically since render() is called each time
-        console.log("[DailyDigest] Refreshed");
+      callback: async () => {
+        await this.refreshDigest();
+        // Junban refreshes panel data after a command settles.
       },
     });
   }
 
   async onUnload() {}
 
-  buildDigest() {
-    // Note: render() is synchronous, so we can't await here.
-    // For async data, use a React component (contentType: "react") instead.
-    const today = new Date().toLocaleDateString();
-    return `Daily Digest for ${today}\n\nOpen the command palette (Ctrl+K) and run "Daily Digest: Refresh" to update.`;
+  async refreshDigest() {
+    const [tasks, projects] = await Promise.all([
+      this.app.tasks.list({ status: "pending" }),
+      this.app.projects.list(),
+    ]);
+    const projectNames = new Map(projects.map((project) => [project.id, project.name]));
+    const today = this.localDay(new Date());
+    const groups = new Map([
+      ["P1", []],
+      ["P2", []],
+      ["P3", []],
+      ["P4", []],
+      ["No priority", []],
+    ]);
+
+    for (const task of tasks) {
+      if (!task.dueDate || this.taskDay(task.dueDate) !== today) continue;
+      const priority = task.priority === null ? "No priority" : `P${task.priority}`;
+      const project = task.projectId ? projectNames.get(task.projectId) : null;
+      groups.get(priority).push(`- ${task.title}${project ? ` (${project})` : ""}`);
+    }
+
+    const sections = Array.from(groups, ([priority, entries]) =>
+      entries.length ? `${priority}\n${entries.join("\n")}` : null,
+    ).filter(Boolean);
+    this.digest = sections.length
+      ? `Daily Digest for ${today}\n\n${sections.join("\n\n")}`
+      : `Daily Digest for ${today}\n\nNo pending tasks due today.`;
+  }
+
+  taskDay(dueDate) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) return dueDate;
+    const date = new Date(dueDate);
+    return Number.isNaN(date.getTime()) ? "" : this.localDay(date);
+  }
+
+  localDay(date) {
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+    return `${date.getFullYear()}-${month}-${day}`;
   }
 }
 ```
 
 **What this teaches:**
-- Adding sidebar panels with text content
-- Combining commands and UI panels
-- Using `project:read` to access project data
+- Loading tasks and projects asynchronously with supported plugin reads
+- Keeping a text-panel cache because `render()` is synchronous
+- Refreshing the cache through an awaited command; Junban refreshes panel data after the command settles
+- Grouping tasks by priority and showing their project names
 
 **Permissions needed:**
-- `task:read` -- to list and filter tasks
-- `project:read` -- to look up project names
+- `task:read` -- to list pending tasks due today
+- `project:read` -- to resolve project names
 - `ui:panel` -- to add a sidebar panel
-- `commands` -- to register a refresh command
+- `commands` -- to register the refresh command
 
 ---
 

@@ -19,7 +19,7 @@
 ### Defer Optional Features
 
 - `AIProvider` and `VoiceProvider` are feature-scoped, not app-global.
-- Web AI runtime creation is behind `bootstrap-web-ai-runtime.ts`, which is loaded only when AI features are actually used.
+- The internal web/sql.js characterization graph lazily loads `bootstrap-web-ai-runtime.ts` only when its AI features are exercised; it is not an active frontend startup path.
 - Voice provider registries and local voice providers load on demand.
 - `TaskList` starts with a lightweight base list and upgrades to the enhanced drag/drop + virtualized list later.
 - Sidebar drag-and-drop is lazy and interaction-driven.
@@ -27,7 +27,7 @@
 ### Keep Shared Startup Helpers Small
 
 - `src/ui/api/helpers.ts` only contains lightweight shared API helpers.
-- `src/ui/api/direct-services.ts` owns lazy in-process service bootstrap for Tauri mode.
+- `src/ui/api/direct-services.ts` owns lazy in-process bootstrap only for the internal direct-service/sql.js characterization harness, not Tauri production.
 - `src/ui/api/index.ts` is intentionally non-AI so common UI codepaths do not pull AI modules into the default graph.
 
 ## Startup Priorities
@@ -206,7 +206,7 @@ Vite's default 500 kB chunk warning is treated as an investigation trigger, not 
 - AI and voice provider chunks may exceed 500 kB when users explicitly open/configure those features
 - `pnpm build` warnings must be recorded here or fixed before a 9+ closure/release claim
 
-The web SQLite/sql.js loader is dynamically imported from `bootstrap-web.ts` so persistence helpers can validate recovered database bytes without pulling the browser database client into unrelated chunks. Current production builds still report browser-externalized Node modules for optional AI/voice provider code, plugin network validation, crypto key-file support, and the diagnostics helper's Node persistence path; the local TTS dependency also leaves an ONNX Runtime WASM `new URL(...)` reference for runtime resolution. Those chunks are not on the default Inbox interaction path and are accepted warnings for the trusted local-first target. If future build output reports `INEFFECTIVE_DYNAMIC_IMPORT`, either restore the lazy boundary or document why the eager import is intentional.
+The internal web/sql.js loader is dynamically imported from `bootstrap-web.ts` so characterization and recovery helpers can validate recovered database bytes without pulling that client into unrelated internal graphs. It is not an active browser or packaged startup dependency. Current production builds still report browser-externalized Node modules for optional AI/voice provider code, plugin network validation, crypto key-file support, and the diagnostics helper's Node persistence path; the local TTS dependency also leaves an ONNX Runtime WASM `new URL(...)` reference for runtime resolution. Those chunks are not on the default Inbox interaction path and are accepted warnings for the trusted local-first target. If future build output reports `INEFFECTIVE_DYNAMIC_IMPORT`, either restore the lazy boundary or document why the eager import is intentional.
 
 ## Recent Results
 

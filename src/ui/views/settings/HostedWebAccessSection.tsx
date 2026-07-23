@@ -51,17 +51,56 @@ const HOSTED_NOT_APPLIED_MESSAGE =
 const HOSTED_RECOVER_NOT_APPLIED_MESSAGE =
   "Recovery confirmed the requested settings are not live. Your entries are retained so you can retry. The current configuration has been reconciled.";
 
+/** Test whether a string contains only ASCII characters (code points 0-127).
+ * Matches Rust's `str::is_ascii()` so non-ASCII hostname tokens are rejected
+ * before any normalization, exactly as native does. */
+function isAscii(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    if (value.charCodeAt(i) > 127) return false;
+  }
+  return true;
+}
+
+/** Lowercase only ASCII A-Z to a-z, leaving all other characters unchanged.
+ * This matches Rust's `to_ascii_lowercase()` and never Unicode-folds
+ * characters like the Kelvin sign (U+212A) that native would reject. */
+function asciiToLower(value: string): string {
+  let result = "";
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    result += code >= 65 && code <= 90 ? String.fromCharCode(code + 32) : value[i];
+  }
+  return result;
+}
+
+/** Return the first non-ASCII hostname token in the input, or null when all
+ * tokens are ASCII. Detection happens before any normalization so non-ASCII
+ * values native would reject are surfaced inline and never dispatched. */
+function findNonAsciiHostnameToken(input: string): string | null {
+  for (const part of input.split(/[,\s]+/)) {
+    if (part.length === 0) continue;
+    if (!isAscii(part)) return part.trim();
+  }
+  return null;
+}
+
 /** Canonicalize parsed hostname drafts to match native BTreeSet
- * normalization: lowercase/trim, deduplicate, and sort lexically. This ensures
- * that an applied request with unsorted or duplicate hostnames recovers
- * sorted/deduped and is correctly recognized as live. Native strict validation
- * remains the authority for what is accepted. */
+ * normalization: ASCII-only lowercase/trim, deduplicate, and sort lexically.
+ * Non-ASCII tokens are rejected before normalization — native does the same
+ * — and are surfaced separately as inline guidance. This ensures that an
+ * applied request with unsorted or duplicate hostnames recovers sorted/deduped
+ * and is correctly recognized as live. Native strict validation remains the
+ * authority for what is accepted. */
 function parseHostnames(input: string): string[] {
   const seen = new Set<string>();
   const result: string[] = [];
   for (const part of input.split(/[,\s]+/)) {
-    const normalized = part.trim().toLowerCase();
-    if (normalized.length === 0) continue;
+    const trimmed = part.trim();
+    if (trimmed.length === 0) continue;
+    // Reject non-ASCII tokens before any normalization — native rejects them
+    // with DESKTOP_RUNTIME_HOSTNAMES_INVALID.
+    if (!isAscii(trimmed)) continue;
+    const normalized = asciiToLower(trimmed);
     if (seen.has(normalized)) continue;
     seen.add(normalized);
     result.push(normalized);
@@ -225,6 +264,8 @@ function HostedAccessForm({
   }, [initialFocus, onInitialFocusApplied]);
 
   const parsedDraftHostnames = parseHostnames(hostnameDraft);
+  const nonAsciiToken = findNonAsciiHostnameToken(hostnameDraft);
+  const hasNonAsciiError = nonAsciiToken !== null;
   const draftChanged =
     hostedDraft !== authority.hostedAccess ||
     !hostnamesEqual(parsedDraftHostnames, authority.hostnames);
@@ -232,7 +273,7 @@ function HostedAccessForm({
   const recovering = applyPhase === "recovering";
   const unknown = applyPhase === "unknown";
   const busy = applying || recovering;
-  const missingHostname = hostedDraft && parsedDraftHostnames.length === 0;
+  const missingHostname = hostedDraft && parsedDraftHostnames.length === 0 && !hasNonAsciiError;
 
   const handleToggle = () => {
     if (busy) return;
@@ -408,6 +449,13 @@ function HostedAccessForm({
         </p>
       )}
 
+      {hasNonAsciiError && (
+        <p role="alert" className="text-xs text-error">
+          Hostnames must contain only ASCII characters (a-z, 0-9, hyphens, and dots). Non-ASCII
+          characters are not valid DNS names and were not applied.
+        </p>
+      )}
+
       {applying && (
         <p
           role="status"
@@ -486,7 +534,7 @@ function HostedAccessForm({
         <button
           type="button"
           onClick={handleApply}
-          disabled={busy || unknown || !draftChanged || missingHostname}
+          disabled={busy || unknown || !draftChanged || missingHostname || hasNonAsciiError}
           className="min-h-[40px] rounded-lg bg-on-surface px-4 py-2 text-sm text-surface transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {applying ? "Applying…" : "Apply"}
@@ -573,6 +621,13 @@ function TokenControls({
   const [rotationNote, setRotationNote] = useState<"recovered" | null>(null);
   const mountedRef = useRef(true);
   const rotationGenerationRef = useRef(0);
+  // Retains the exact token held when an explicit rotation began, preserved
+  // across ambiguous failure/unknown/status-only retry. HostedAccessForm can
+  // update the parent authority (and therefore authority.apiToken) while token
+  // status remains unknown, so recovery comparisons must use this retained
+  // value rather than the current shared authority token. Cleared only after
+  // settled dismissal or replaced by a new explicit rotation.
+  const preActionTokenRef = useRef<string | null>(null);
 
   // Focus management refs.
   const rotateButtonRef = useRef<HTMLButtonElement>(null);
@@ -642,7 +697,11 @@ function TokenControls({
   };
 
   const handleRotateConfirm = async () => {
-    const preActionToken = authority.apiToken;
+    // Store the pre-rotation token in a ref at the start of each explicit
+    // rotation so it persists across ambiguous failure/unknown/status-only
+    // retry and is not affected by intervening authority updates.
+    preActionTokenRef.current = authority.apiToken;
+    const preActionToken = preActionTokenRef.current;
     setRotationPhase("rotating");
     setRotationError(null);
     setRotationNote(null);
@@ -694,9 +753,12 @@ function TokenControls({
 
   const handleRecoverTokenStatus = async () => {
     if (rotationPhase !== "unknown") return;
-    // Retain the pre-action token only in memory to truthfully compare the
-    // recovered token against it.
-    const preActionToken = authority.apiToken;
+    // Compare against the exact token retained when rotation began, not the
+    // current shared authority.apiToken, because HostedAccessForm can update
+    // the parent authority while token status remains unknown. If the
+    // retained token is unavailable, remain fail-closed unknown.
+    const preActionToken = preActionTokenRef.current;
+    if (preActionToken === null) return;
     setRotationPhase("recovering");
     setRotationError(null);
     setRotationNote(null);
@@ -725,6 +787,7 @@ function TokenControls({
 
   const handleRotationDismiss = () => {
     restoreFocusToRotateRef.current = true;
+    preActionTokenRef.current = null;
     setRotationPhase("idle");
     setRotationError(null);
     setRotationNote(null);

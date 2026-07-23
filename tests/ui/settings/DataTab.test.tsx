@@ -1022,6 +1022,27 @@ describe("DataTab hosted web access section (packaged desktop)", () => {
     expect(desktopRuntimeMock.setHostedAccess).toHaveBeenCalledTimes(1);
   });
 
+  it("rejects non-ASCII hostname tokens before normalization and blocks dispatch (UDS-UI-001-R2)", async () => {
+    desktopRuntimeMock.authority = makeAuthority({ hostedAccess: false, hostnames: [] });
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await user.click(screen.getByRole("checkbox", { name: "Enable hosted web access" }));
+    // Kelvin sign (U+212A) — must NOT be Unicode-folded to ASCII 'k'.
+    await user.type(screen.getByLabelText("Tailnet or MagicDNS hostname"), "\u212A.example.ts.net");
+
+    // Inline role=alert guidance is shown.
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("ASCII");
+    // Apply is disabled.
+    expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+
+    // No dispatch occurs with the non-ASCII token.
+    await fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(desktopRuntimeMock.setHostedAccess).not.toHaveBeenCalled();
+  });
+
   it("does not present Tailscale command or served URLs as live when hosted access is off (UDS-UI-004)", async () => {
     desktopRuntimeMock.authority = makeAuthority({
       hostedAccess: false,
@@ -1375,6 +1396,68 @@ describe("DataTab token controls", () => {
     await waitFor(() => expect(screen.getByLabelText("API token")).toHaveValue(newToken));
     // Focus is preserved through unknown -> recovery -> settlement.
     await waitFor(() => expect(screen.getByRole("button", { name: "Dismiss" })).toHaveFocus());
+  });
+
+  it("recovers changed token from unknown using retained pre-rotation token after intervening authority update (UDS-UI-001-R1)", async () => {
+    const oldToken = "a".repeat(64);
+    const newToken = "b".repeat(64);
+    desktopRuntimeMock.authority = makeAuthority({
+      apiToken: oldToken,
+      hostedAccess: false,
+      hostnames: [],
+    });
+    // Rotation fails, first recovery fails → unknown.
+    desktopRuntimeMock.rotateToken.mockRejectedValue(new Error("Restart failed"));
+    desktopRuntimeMock.retryConfig
+      .mockRejectedValueOnce(new Error("recovery failed"))
+      // Second recovery (explicit status recovery) confirms the new token.
+      .mockResolvedValue(
+        makeAuthority({
+          apiToken: newToken,
+          hostedAccess: true,
+          hostnames: ["junban.tailnet.ts.net"],
+        }),
+      );
+    // Intervening hosted-access apply returns the new token — the rotation
+    // succeeded on the native side but the response was lost. HostedAccessForm
+    // updates the shared parent authority while token status is unknown.
+    desktopRuntimeMock.setHostedAccess.mockResolvedValue(
+      makeAuthority({
+        apiToken: newToken,
+        hostedAccess: true,
+        hostnames: ["junban.tailnet.ts.net"],
+      }),
+    );
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    // Start token rotation → enters unknown.
+    await user.click(screen.getByRole("button", { name: "Rotate token" }));
+    await user.click(screen.getByRole("button", { name: "Confirm rotation" }));
+    await waitFor(() =>
+      expect(screen.getByText(/Could not confirm whether the token was rotated/i)).toBeDefined(),
+    );
+
+    // Intervening hosted-access authority update contains the new token.
+    await user.click(screen.getByRole("checkbox", { name: "Enable hosted web access" }));
+    await user.type(screen.getByLabelText("Tailnet or MagicDNS hostname"), "junban.tailnet.ts.net");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(desktopRuntimeMock.setHostedAccess).toHaveBeenCalledTimes(1));
+
+    // Recover token status — must compare against the retained pre-rotation
+    // token (oldToken), not the current authority.apiToken (newToken).
+    await user.click(screen.getByRole("button", { name: /Recover token status/i }));
+    await waitFor(() => expect(desktopRuntimeMock.retryConfig).toHaveBeenCalledTimes(2));
+    expect(desktopRuntimeMock.rotateToken).toHaveBeenCalledTimes(1);
+
+    // The recovered new token differs from the original → success, never
+    // duplicate rotation (no Retry rotation button).
+    await waitFor(() =>
+      expect(screen.getByText(/Token was rotated during the server restart/i)).toBeDefined(),
+    );
+    await waitFor(() => expect(screen.getByLabelText("API token")).toHaveValue(newToken));
+    expect(screen.queryByRole("button", { name: /Retry rotation/i })).toBeNull();
   });
 
   it("confirms token unchanged from unknown recovery as not applied (UDS-UI-001)", async () => {

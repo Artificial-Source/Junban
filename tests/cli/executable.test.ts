@@ -1,4 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
+import Database from "better-sqlite3";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const root = path.resolve(".");
 const cliEntry = path.join(root, "dist-node", "cli", "index.js");
+const dashedTaskId = "-yFg1FF13oTia_WZvH52j";
 const temporaryRoots: string[] = [];
 
 function temporaryRoot(): string {
@@ -30,6 +32,15 @@ function runCli(args: string[], rootDirectory: string, extraEnv: NodeJS.ProcessE
 function expectSingleJsonDocument(stdout: string): unknown {
   expect(stdout).not.toBe("");
   return JSON.parse(stdout);
+}
+
+function insertDashedTask(rootDirectory: string): void {
+  const database = new Database(path.join(rootDirectory, "junban.db"));
+  const now = new Date().toISOString();
+  database
+    .prepare("INSERT INTO tasks (id, title, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)")
+    .run(dashedTaskId, "dashed task ID", "pending", now, now);
+  database.close();
 }
 
 beforeAll(() => {
@@ -82,6 +93,51 @@ describe("built CLI --json stdio contract", () => {
       deleted: true,
       id: taskId,
       title: "washed car",
+    });
+  }, 30_000);
+
+  it("accepts dashed generated task IDs for done, edit, and delete", () => {
+    const rootDirectory = temporaryRoot();
+
+    const initialize = runCli(["list", "--json"], rootDirectory);
+    expect(initialize.status, initialize.stderr).toBe(0);
+    expect(expectSingleJsonDocument(initialize.stdout)).toEqual([]);
+    insertDashedTask(rootDirectory);
+
+    const done = runCli(["done", dashedTaskId, "--json"], rootDirectory);
+    expect(done.status, done.stderr).toBe(0);
+    expect(expectSingleJsonDocument(done.stdout)).toMatchObject({
+      id: dashedTaskId,
+      status: "completed",
+    });
+
+    const edit = runCli(
+      ["edit", dashedTaskId, "--title", "edited dashed task", "--json"],
+      rootDirectory,
+    );
+    expect(edit.status, edit.stderr).toBe(0);
+    expect(expectSingleJsonDocument(edit.stdout)).toMatchObject({
+      id: dashedTaskId,
+      title: "edited dashed task",
+    });
+
+    const deleted = runCli(["delete", dashedTaskId, "--json"], rootDirectory);
+    expect(deleted.status, deleted.stderr).toBe(0);
+    expect(expectSingleJsonDocument(deleted.stdout)).toMatchObject({
+      deleted: true,
+      id: dashedTaskId,
+      title: "edited dashed task",
+    });
+  }, 30_000);
+
+  it("rejects unknown options after a normal task ID", () => {
+    const rootDirectory = temporaryRoot();
+
+    const result = runCli(["done", "normal-task-id", "--jsno", "--json"], rootDirectory);
+    expect(result.status).not.toBe(0);
+    expect(expectSingleJsonDocument(result.stdout)).toEqual({
+      error: expect.stringContaining("too many arguments"),
+      code: "VALIDATION_ERROR",
     });
   }, 30_000);
 

@@ -5,6 +5,13 @@ import { APP_VERSION } from "../config/defaults.js";
 import { NotFoundError } from "../core/errors.js";
 
 const program = new Command();
+program.exitOverride((error) => {
+  if (error.code === "commander.helpDisplayed" || error.code === "commander.version") {
+    process.exit(error.exitCode);
+  }
+  throw error;
+});
+
 let services: AppServices | null = null;
 
 function getServices(): AppServices {
@@ -45,6 +52,7 @@ program
 
 program
   .command("done <id>")
+  .allowUnknownOption()
   .description("Mark a task as completed")
   .option("--json", "Output as JSON")
   .action(async (id: string, options) => {
@@ -54,6 +62,7 @@ program
 
 program
   .command("edit <id>")
+  .allowUnknownOption()
   .description("Edit a task")
   .option("--title <title>", "New title")
   .option("--priority <p>", "New priority (1-4)")
@@ -67,19 +76,13 @@ program
 
 program
   .command("delete <id>")
+  .allowUnknownOption()
   .description("Delete a task")
   .option("--json", "Output as JSON")
   .action(async (id: string, options) => {
     const { deleteTask } = await import("./commands/delete.js");
     await deleteTask(id, getServices(), options);
   });
-
-program.exitOverride((error) => {
-  if (error.code === "commander.helpDisplayed" || error.code === "commander.version") {
-    process.exit(error.exitCode);
-  }
-  throw error;
-});
 
 const storage = program.command("storage").description("Inspect or migrate storage backends");
 

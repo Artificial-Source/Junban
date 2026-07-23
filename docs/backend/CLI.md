@@ -39,6 +39,9 @@ CLI Entry (index.ts)
 - `junban done <id>` -- complete a task
 - `junban edit <id>` -- edit a task
 - `junban delete <id>` -- delete a task
+
+`done`, `edit`, and `delete` accept generated URL-safe task IDs beginning with `-` directly as `<id>`; their documented options, excess-argument validation, and `--json` behavior are unchanged.
+
 - `junban storage status [--json]` -- report the active backend's current count and ceiling; Markdown output points only to the dedicated migration command
 - `junban storage migrate --source <vault> (--destination <new.db> | --profile <daily|dev>) [--dry-run] [--json]` -- read an explicit Markdown source without modification and migrate every representable record to absent/new SQLite; after `PUBLISHED_DURABILITY_UNCONFIRMED`, omit `--source` and add `--verify` to validate retained publication state and retry directory fsync
 - `junban recovery list [--db <path>] [--json]` -- list retained SQLite migration snapshots plus any restore marker, ownership lock, and live/stale connection leases without bootstrapping application storage

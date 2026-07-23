@@ -40,6 +40,8 @@ function writeStageFixture(input: string): void {
     `Junban_${VERSION}_x64.app.tar.gz`,
     `Junban_${VERSION}_x64_en-US.msi`,
     `Junban_${VERSION}_x64-setup.exe`,
+    `Junban_${VERSION}_arm64_en-US.msi`,
+    `Junban_${VERSION}_arm64-setup.exe`,
   ]) {
     writeSignedArtifact(input, name);
   }
@@ -111,14 +113,15 @@ describe("release asset collection", () => {
     const output = path.join(root, "output");
     const msi = `Junban_${VERSION}_x64_en-US.msi`;
     const nsis = `Junban_${VERSION}_x64-setup.exe`;
-    writeSignedArtifact(path.join(target, "release", "bundle", "msi"), msi);
-    writeSignedArtifact(path.join(target, "release", "bundle", "nsis"), nsis);
+    const bundle = path.join(target, "x86_64-pc-windows-msvc", "release", "bundle");
+    writeSignedArtifact(path.join(bundle, "msi"), msi);
+    writeSignedArtifact(path.join(bundle, "nsis"), nsis);
 
-    writeFile(path.join(target, "release", "asf-junban.exe"), "cargo binary decoy\n");
-    writeFile(path.join(target, "release", "examples", "example.exe"), "example decoy\n");
-    writeFile(path.join(target, "release", "bundle", "nsis", "helper.exe"), "bundle decoy\n");
+    writeFile(path.join(bundle, "..", "asf-junban.exe"), "cargo binary decoy\n");
+    writeFile(path.join(bundle, "..", "examples", "example.exe"), "example decoy\n");
+    writeFile(path.join(bundle, "nsis", "helper.exe"), "bundle decoy\n");
     writeFile(
-      path.join(target, "release", "bundle", "nsis", `Junban_${VERSION}_x64-setup.nsis.zip`),
+      path.join(bundle, "nsis", `Junban_${VERSION}_x64-setup.nsis.zip`),
       "legacy updater decoy\n",
     );
 
@@ -148,8 +151,9 @@ describe("release asset collection", () => {
       [`rpm`, `Junban-${VERSION}-1.x86_64.rpm`],
     ];
     for (const [bundle, name] of expected) {
-      writeSignedArtifact(path.join(target, "release", "bundle", bundle), name);
-      writeSignedArtifact(path.join(target, "release", "bundle", bundle), `${name}.tar.gz`);
+      const directory = path.join(target, "x86_64-unknown-linux-gnu", "release", "bundle", bundle);
+      writeSignedArtifact(directory, name);
+      writeSignedArtifact(directory, `${name}.tar.gz`);
     }
 
     const result = run([
@@ -175,8 +179,9 @@ describe("release asset collection", () => {
     const output = path.join(root, "output");
     const msi = `Junban_${VERSION}_x64_en-US.msi`;
     const nsis = `Junban_${VERSION}_x64-setup.exe`;
-    writeSignedArtifact(path.join(target, "release", "bundle", "msi"), msi);
-    writeSignedArtifact(path.join(target, "release", "bundle", "nsis"), nsis);
+    const bundle = path.join(target, "x86_64-pc-windows-msvc", "release", "bundle");
+    writeSignedArtifact(path.join(bundle, "msi"), msi);
+    writeSignedArtifact(path.join(bundle, "nsis"), nsis);
 
     expect(
       run([
@@ -261,6 +266,8 @@ describe("release asset staging", () => {
       "linux-x86_64-rpm": `Junban-${VERSION}-1.x86_64.rpm`,
       "windows-x86_64-msi": `Junban_${VERSION}_x64_en-US.msi`,
       "windows-x86_64-nsis": `Junban_${VERSION}_x64-setup.exe`,
+      "windows-aarch64-msi": `Junban_${VERSION}_arm64_en-US.msi`,
+      "windows-aarch64-nsis": `Junban_${VERSION}_arm64-setup.exe`,
     };
     expect(Object.keys(latest.platforms).sort()).toEqual(Object.keys(expectedTargetAssets).sort());
     expect(latest.platforms).not.toHaveProperty("linux-x86_64");

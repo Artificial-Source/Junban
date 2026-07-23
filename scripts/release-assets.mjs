@@ -42,8 +42,18 @@ const UPDATER_TARGETS = [
     key: "windows-x86_64-nsis",
     artifact: (version) => `${PRODUCT_NAME}_${version}_x64-setup.exe`,
   },
+  {
+    key: "windows-aarch64-msi",
+    artifact: (version) => `${PRODUCT_NAME}_${version}_arm64_en-US.msi`,
+  },
+  {
+    key: "windows-aarch64-nsis",
+    artifact: (version) => `${PRODUCT_NAME}_${version}_arm64-setup.exe`,
+  },
 ];
-const STATIC_UPDATER_PLATFORMS = UPDATER_TARGETS.map(({ key }) => key);
+const STATIC_UPDATER_PLATFORMS = UPDATER_TARGETS.map(({ key }) => key).sort((left, right) =>
+  Buffer.from(left).compare(Buffer.from(right)),
+);
 
 function fail(message) {
   throw new Error(message);
@@ -90,6 +100,8 @@ function releaseAssetNames(version) {
     `${PRODUCT_NAME}_${version}_x64.app.tar.gz`,
     `${PRODUCT_NAME}_${version}_x64_en-US.msi`,
     `${PRODUCT_NAME}_${version}_x64-setup.exe`,
+    `${PRODUCT_NAME}_${version}_arm64_en-US.msi`,
+    `${PRODUCT_NAME}_${version}_arm64-setup.exe`,
   ];
   return [
     ...updaterArtifacts,
@@ -112,22 +124,28 @@ function collectionSpec(input, platform, version, includeSignatures = true) {
   ];
 
   if (platform === "linux-x86_64") {
+    const bundle = root("x86_64-unknown-linux-gnu", "release", "bundle");
     const appImage = `${PRODUCT_NAME}_${version}_amd64.AppImage`;
     const deb = `${PRODUCT_NAME}_${version}_amd64.deb`;
     const rpm = `${PRODUCT_NAME}-${version}-1.x86_64.rpm`;
     return [
-      ...signedItem(root("release", "bundle", "appimage", appImage)),
-      ...signedItem(root("release", "bundle", "deb", deb)),
-      ...signedItem(root("release", "bundle", "rpm", rpm)),
+      ...signedItem(path.join(bundle, "appimage", appImage)),
+      ...signedItem(path.join(bundle, "deb", deb)),
+      ...signedItem(path.join(bundle, "rpm", rpm)),
     ];
   }
 
-  if (platform === "windows-x86_64") {
-    const msi = `${PRODUCT_NAME}_${version}_x64_en-US.msi`;
-    const nsis = `${PRODUCT_NAME}_${version}_x64-setup.exe`;
+  const windows = {
+    "windows-x86_64": { triple: "x86_64-pc-windows-msvc", arch: "x64" },
+    "windows-aarch64": { triple: "aarch64-pc-windows-msvc", arch: "arm64" },
+  }[platform];
+  if (windows) {
+    const bundle = root(windows.triple, "release", "bundle");
+    const msi = `${PRODUCT_NAME}_${version}_${windows.arch}_en-US.msi`;
+    const nsis = `${PRODUCT_NAME}_${version}_${windows.arch}-setup.exe`;
     return [
-      ...signedItem(root("release", "bundle", "msi", msi)),
-      ...signedItem(root("release", "bundle", "nsis", nsis)),
+      ...signedItem(path.join(bundle, "msi", msi)),
+      ...signedItem(path.join(bundle, "nsis", nsis)),
     ];
   }
 
@@ -189,8 +207,8 @@ function isStagedInput(name) {
     /^Junban-\d+\.\d+\.\d+-1\.x86_64\.rpm(?:\.sig)?$/.test(name) ||
     /^Junban_\d+\.\d+\.\d+_(?:aarch64|x64)\.dmg$/.test(name) ||
     /^Junban_\d+\.\d+\.\d+_(?:aarch64|x64)\.app\.tar\.gz(?:\.sig)?$/.test(name) ||
-    /^Junban_\d+\.\d+\.\d+_x64_en-US\.msi(?:\.sig)?$/.test(name) ||
-    /^Junban_\d+\.\d+\.\d+_x64-setup\.exe(?:\.sig)?$/.test(name) ||
+    /^Junban_\d+\.\d+\.\d+_(?:x64|arm64)_en-US\.msi(?:\.sig)?$/.test(name) ||
+    /^Junban_\d+\.\d+\.\d+_(?:x64|arm64)-setup\.exe(?:\.sig)?$/.test(name) ||
     name === "junban-cli.tgz" ||
     name === "junban.spdx.json"
   );

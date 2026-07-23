@@ -250,6 +250,63 @@ function jobBlock(name) {
 
 const unsignedBuild = jobBlock("build-desktop-unsigned");
 const signingJob = jobBlock("sign-desktop");
+const releaseMatrixRows = [
+  ["ubuntu-24.04", "linux-x86_64", "x86_64-unknown-linux-gnu"],
+  ["macos-15-intel", "macos-x86_64", "x86_64-apple-darwin"],
+  ["macos-15", "macos-aarch64", "aarch64-apple-darwin"],
+  ["windows-2025", "windows-x86_64", "x86_64-pc-windows-msvc"],
+  ["windows-11-arm", "windows-aarch64", "aarch64-pc-windows-msvc"],
+];
+for (const [platform, artifact, target] of releaseMatrixRows) {
+  const row = `- platform: ${platform}\n            artifact: ${artifact}\n            node_arch: ${artifact.endsWith("aarch64") ? "arm64" : "x64"}\n            rust_target: ${target}`;
+  if (!unsignedBuild.includes(row)) {
+    failures.push(`release.yml: missing required native unsigned-build matrix row ${artifact}`);
+  }
+  if (!signingJob.includes(`- platform: ${platform}\n            artifact: ${artifact}`)) {
+    failures.push(`release.yml: missing required native signing matrix row ${artifact}`);
+  }
+}
+for (const gate of [
+  "pnpm test:desktop-server",
+  "pnpm test:unified-desktop-runtime",
+  "pnpm test:packaged-runtime",
+  'cargo test --locked --target "${{ matrix.rust_target }}"',
+  "pnpm verify:tauri-bundle-resources",
+]) {
+  if (!unsignedBuild.includes(gate)) {
+    failures.push(`release.yml: unsigned native build is missing required gate ${gate}`);
+  }
+}
+const packageIndex = unsignedBuild.indexOf("pnpm exec tauri build --ci --no-sign");
+const finalBundleVerificationIndex = unsignedBuild.indexOf("pnpm verify:tauri-bundle-resources");
+for (const [gate, index] of [
+  ["staged desktop-server smoke", unsignedBuild.indexOf("pnpm test:desktop-server")],
+  ["unified desktop runtime", unsignedBuild.indexOf("pnpm test:unified-desktop-runtime")],
+  ["packaged runtime", unsignedBuild.indexOf("pnpm test:packaged-runtime")],
+  [
+    "target-native Rust test",
+    unsignedBuild.indexOf('cargo test --locked --target "${{ matrix.rust_target }}"'),
+  ],
+]) {
+  if (index === -1 || packageIndex === -1 || index > packageIndex) {
+    failures.push(`release.yml: ${gate} must run before Tauri packaging`);
+  }
+}
+if (
+  finalBundleVerificationIndex === -1 ||
+  packageIndex === -1 ||
+  finalBundleVerificationIndex < packageIndex
+) {
+  failures.push("release.yml: final package resource verification must run after Tauri packaging");
+}
+if (
+  !unsignedBuild.includes('--target "${{ matrix.rust_target }}"') ||
+  !unsignedBuild.includes('--bundle "src-tauri/target/${{ matrix.rust_target }}/release/bundle"')
+) {
+  failures.push(
+    "release.yml: final package verifier must receive the exact target and deterministic bundle path",
+  );
+}
 const stagingJob = jobBlock("stage-draft");
 const publicationJob = jobBlock("publish");
 if (!unsignedBuild) failures.push("release.yml: missing secretless build-desktop-unsigned job");

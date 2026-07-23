@@ -1,5 +1,7 @@
 /// <reference types="vite/client" />
 
+declare const __JUNBAN_APP_VERSION__: string;
+
 interface ImportMetaEnv {
   /** When "true", the frontend uses the Hono API server instead of in-process WASM. */
   readonly VITE_USE_BACKEND?: string;

@@ -1,5 +1,12 @@
+mod desktop_runtime;
+mod desktop_runtime_config;
+mod desktop_sidecar;
 mod durable_persistence;
 
+use desktop_runtime::{
+    desktop_restore_pre_cutover_backup, desktop_runtime_config, desktop_runtime_retry,
+    desktop_runtime_set_port, DesktopRuntimeState,
+};
 use durable_persistence::{
     durable_ensure_database_directory, durable_remove_database_artifact,
     durable_rename_database_artifact, durable_write_database_temp,
@@ -368,7 +375,7 @@ fn complete_shutdown(
 
     let state = app.state::<Mutex<ShutdownHandshake>>();
     {
-        let mut handshake = state
+        let handshake = state
             .lock()
             .map_err(|_| "shutdown handshake lock poisoned")?;
         if let Some(requested) = handshake.requested {
@@ -376,6 +383,16 @@ fn complete_shutdown(
                 return Err("Renderer shutdown action did not match the native request".into());
             }
         }
+    }
+
+    app.state::<DesktopRuntimeState>()
+        .stop()
+        .map_err(|error| format!("{}: {}", error.code, error.message))?;
+
+    {
+        let mut handshake = state
+            .lock()
+            .map_err(|_| "shutdown handshake lock poisoned")?;
         handshake.requested = None;
         handshake.approved = true;
     }
@@ -384,6 +401,18 @@ fn complete_shutdown(
         ShutdownAction::Quit => app.exit(0),
         ShutdownAction::Restart => app.restart(),
     }
+    Ok(())
+}
+
+#[tauri::command]
+fn desktop_runtime_request_restart(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    if window.label() != MAIN_WINDOW_LABEL {
+        return Err("Only the main window may request a desktop runtime restart".into());
+    }
+    request_shutdown(&app, ShutdownAction::Restart);
     Ok(())
 }
 
@@ -431,8 +460,12 @@ fn cancel_shutdown(window: tauri::WebviewWindow, app: tauri::AppHandle) -> Resul
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main_window(app);
+        }))
         .manage(Mutex::new(ShutdownHandshake::default()))
         .manage(ReminderHeartbeat::default())
+        .manage(DesktopRuntimeState::default())
         .invoke_handler(tauri::generate_handler![
             complete_shutdown,
             cancel_shutdown,
@@ -445,7 +478,12 @@ pub fn run() {
             durable_write_save_marker_temp,
             durable_write_migration_backup_temp,
             durable_rename_database_artifact,
-            durable_remove_database_artifact
+            durable_remove_database_artifact,
+            desktop_runtime_config,
+            desktop_runtime_retry,
+            desktop_runtime_set_port,
+            desktop_restore_pre_cutover_backup,
+            desktop_runtime_request_restart
         ])
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -496,6 +534,7 @@ pub fn run() {
         .run(|app, event| match event {
             tauri::RunEvent::Exit => {
                 app.state::<ReminderHeartbeat>().stop();
+                let _ = app.state::<DesktopRuntimeState>().stop();
             }
             tauri::RunEvent::WindowEvent {
                 label,

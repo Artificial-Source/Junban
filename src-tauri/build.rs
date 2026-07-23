@@ -28,6 +28,7 @@ const APP_COMMANDS: &[&str] = &[
     "desktop_runtime_retry",
     "desktop_runtime_set_port",
     "desktop_restore_pre_cutover_backup",
+    "desktop_runtime_request_restart",
 ];
 
 #[derive(Deserialize)]
@@ -152,11 +153,18 @@ fn verify_desktop_artifact() -> Result<(), String> {
         }
         let absolute = root.join(relative);
         let metadata = fs::symlink_metadata(&absolute).map_err(|error| error.to_string())?;
-        if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() != entry.size {
-            return Err(format!("packaged desktop-server file metadata mismatch: {}", entry.path));
+        if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() != entry.size
+        {
+            return Err(format!(
+                "packaged desktop-server file metadata mismatch: {}",
+                entry.path
+            ));
         }
         if entry.sha256.len() != 64 || sha256(&absolute)? != entry.sha256 {
-            return Err(format!("packaged desktop-server checksum mismatch: {}", entry.path));
+            return Err(format!(
+                "packaged desktop-server checksum mismatch: {}",
+                entry.path
+            ));
         }
     }
     let mut actual = BTreeSet::new();

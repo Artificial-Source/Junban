@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   useDirectServices: false,
   restoreCompleteBackup: vi.fn(),
   directState: { phase: "idle" as string, identity: null as string | null, result: null },
+  requestPackagedDesktopRestartAfterRestore: vi.fn(),
 }));
 
 vi.mock("../../../src/ui/api/complete-backup.js", () => ({
@@ -13,6 +14,9 @@ vi.mock("../../../src/ui/api/complete-backup.js", () => ({
 }));
 vi.mock("../../../src/ui/api/helpers.js", () => ({
   useDirectServices: () => mocks.useDirectServices,
+}));
+vi.mock("../../../src/ui/desktop-runtime-config.js", () => ({
+  requestPackagedDesktopRestartAfterRestore: mocks.requestPackagedDesktopRestartAfterRestore,
 }));
 
 import {
@@ -92,8 +96,10 @@ describe("complete-backup restore operation coordinator", () => {
     expect(state.error).toBeNull();
     expect(canCancelRestore()).toBe(false);
     expect(canRetryRestore()).toBe(false);
-    // Bytes are cleared after terminal success
+    // Bytes are cleared after terminal success and packaged desktop requests
+    // the native renderer-preparation/sidecar restart handshake.
     expect(mocks.restoreCompleteBackup).toHaveBeenCalledTimes(1);
+    expect(mocks.requestPackagedDesktopRestartAfterRestore).toHaveBeenCalledTimes(1);
   });
 
   it("retains the same identity and exact bytes across retries after a retryable committed:false error", async () => {

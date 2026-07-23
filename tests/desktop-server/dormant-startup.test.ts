@@ -1,20 +1,9 @@
-import { readFile, readdir } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { isStandaloneMigrationEntrypoint } from "../../src/db/migrate.js";
 
-async function sourceFiles(directory: string): Promise<string[]> {
-  const result: string[] = [];
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    if (entry.isDirectory() && (entry.name === "target" || entry.name === "gen")) continue;
-    const absolute = path.join(directory, entry.name);
-    if (entry.isDirectory()) result.push(...(await sourceFiles(absolute)));
-    else if (/\.(?:rs|json|ts|tsx)$/.test(entry.name)) result.push(absolute);
-  }
-  return result;
-}
-
-describe("Phase 1 desktop-server dormancy", () => {
+describe("desktop-server packaged activation", () => {
   it("does not activate the migration CLI main block from a bundled server entry", () => {
     expect(
       isStandaloneMigrationEntrypoint(
@@ -30,17 +19,26 @@ describe("Phase 1 desktop-server dormancy", () => {
     ).toBe(true);
   });
 
-  it("has no Tauri or packaged-renderer startup reference to the staged sidecar", async () => {
-    const files = [
-      ...(await sourceFiles(path.resolve("src-tauri"))),
-      path.resolve("src/ui/api/helpers.ts"),
-      path.resolve("src/ui/main.tsx"),
-    ];
-    for (const file of files) {
-      const contents = await readFile(file, "utf8");
-      expect(contents, path.relative(process.cwd(), file)).not.toMatch(
-        /JUNBAN_DESKTOP_SIDECAR|desktop-server|build:desktop-server/,
-      );
-    }
+  it("activates one verified sidecar authority only through the packaged renderer gate", async () => {
+    const [rust, runtime, ordinaryConfig, releaseConfig, main, helpers] = await Promise.all([
+      readFile(path.resolve("src-tauri/src/desktop_sidecar.rs"), "utf8"),
+      readFile(path.resolve("src-tauri/src/desktop_runtime.rs"), "utf8"),
+      readFile(path.resolve("src-tauri/tauri.conf.json"), "utf8"),
+      readFile(path.resolve("src-tauri/tauri.release.conf.json"), "utf8"),
+      readFile(path.resolve("src/ui/main.tsx"), "utf8"),
+      readFile(path.resolve("src/ui/api/helpers.ts"), "utf8"),
+    ]);
+    expect(rust).toContain('"JUNBAN_DESKTOP_SIDECAR", "1"');
+    expect(rust).toContain("pub(crate) fn verify_desktop_artifact");
+    expect(runtime).toContain("verify_desktop_artifact(app)?");
+    expect(JSON.parse(ordinaryConfig).build.beforeBuildCommand).toBe(
+      "node scripts/build-tauri-hook.mjs",
+    );
+    expect(JSON.parse(releaseConfig).build.beforeBuildCommand).toBe(
+      "node scripts/build-tauri-hook.mjs",
+    );
+    expect(main).toContain("await loadPackagedDesktopRuntimeConfig()");
+    expect(main).toContain('await import("./start-application.js")');
+    expect(helpers).toContain("if (isPackagedTauriRuntime()) return false");
   });
 });

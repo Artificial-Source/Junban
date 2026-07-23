@@ -1,0 +1,242 @@
+# Unified Desktop Storage and Hosted Access ExecPlan
+
+## Purpose / Big Picture
+
+Junban's packaged Tauri app and its hosted Hono server must stop behaving like two unrelated products with separate default databases. Packaged desktop, the local API, and Tailnet browsers will use one AppData SQLite database with one authoritative writer: a Junban-owned local server process bundled with the desktop app. The desktop webview becomes a client of that local server. Closing the window to the tray keeps the server available; a true Quit drains and stops it. Hosted web access and launch-at-login remain explicit, off-by-default Settings choices.
+
+Source browser development may retain isolated development profiles and Vite-inline services. Those are test/development environments, not competing production owners of packaged AppData.
+
+## Current Baseline and Evidence
+
+Baseline commit: `80682b5` with a clean working tree. The last broad gate passed 4,517 tests with 5 skipped, browser smoke 36/36, backup/accessibility E2E 23/23, packaged persistence 4/4, production build, Rust checks, audits, and specialist review.
+
+Current split:
+
+- `src/ui/api/helpers.ts` forces packaged Tauri to direct sql.js services.
+- `src/bootstrap-web.ts` loads the SQLite image into sql.js and `src/db/persistence.ts` publishes whole-file images under `AppData/ASF Junban/junban.db`.
+- `src/server.ts` and `src/bootstrap.ts` use Hono and better-sqlite3, with source defaults such as `./data/junban.db`.
+- `src-tauri/tauri.conf.json` bundles frontend assets only; no local server runtime exists.
+- `src-tauri/src/lib.rs` already owns tray lifetime and the durable renderer shutdown handshake.
+- `scripts/share-remote-server.mjs` securely serves one frontend/API port for source-run Tailnet hosting but is not packaged-desktop hosting.
+
+A local prototype bundled `src/server.ts` with esbuild (2.4 MiB plus better-sqlite3), launched it under Node 22 against a private disposable SQLite path, and verified `/api/health`, authenticated `/api/tasks`, and frontend serving. This proves the TypeScript/Hono service graph can run as a desktop child; production packaging, migration, lifecycle, and cross-platform evidence remain required.
+
+## Target Acceptance Contract
+
+1. **One packaged data authority.** A packaged desktop process never initializes sql.js against AppData. Its bundled local server is the sole AppData database owner for normal application work and hosted clients.
+2. **Existing data survives.** An upgrade first resolves any legacy sql.js save marker/temp/backup state with behavior equivalent to `loadDbFile()`, validates SQLite, creates a durable pre-cutover backup, records authority migration, and only then opens better-sqlite3. Ambiguous state fails closed with exact recovery guidance.
+3. **No silent fallback.** Sidecar startup, protocol, token, migration, port, or health failure opens a bounded native recovery screen. It never silently opens the database through sql.js.
+4. **Bundled and version-locked.** Windows x86_64, Linux x86_64, macOS arm64, and macOS x86_64 bundles carry a matching Node runtime, bundled server code, migrations, frontend assets, built-ins, and ABI-compatible better-sqlite3 binary. No packaged installation requires a checkout, pnpm, or system Node.
+5. **Lifecycle correctness.** Startup verifies an authenticated protocol/version handshake. Tray close keeps the child alive. Quit/restart uses renderer preparation followed by a parent-child stdin drain request and bounded wait; force termination is a visible fallback only after the shutdown deadline.
+6. **Hosted access is explicit.** Off by default. Enabling it serves the packaged frontend through the loopback server, admits only configured Host values, preserves bearer-token authentication, and provides a copyable `tailscale serve --bg` command. Junban does not install Tailscale or mutate Tailscale Serve automatically.
+7. **Login start is explicit.** An independent off-by-default setting launches Junban hidden at OS login. Its app-lifetime server then starts normally. Explicit Quit stops hosting.
+8. **Token safety.** A cryptographically random full-admin token is held in a private native file, passed to the local renderer only through a main-window command, never logged, and explicitly revealed/rotated in Settings. Rotation is restart-bound and invalidates old clients.
+9. **Recovery and updates.** Desktop/server protocol mismatch, occupied port, crashed child, failed migration, and interrupted authority transition are recoverable without two writers. Desktop and child resources update as one signed bundle.
+10. **Parity.** Existing Hono API, backup/restore, reminders, AI, plugins, idempotency, task mutation, and accessibility behavior remain covered. Any intentional packaged-only behavior change is documented.
+
+## Progress
+
+- [x] Confirm Shikin's actual lifecycle and distinguish it from OS-login autostart.
+- [x] Reproduce the architecture split and reject concurrent sql.js/better-sqlite3 ownership.
+- [x] Prototype a bundled Hono server under Node 22.
+- [x] Approve this plan through planning review; implementation architecture review remains a later integrated gate.
+- [ ] Build deterministic desktop-server resources, dormant against packaged AppData.
+- [ ] Atomically land native ownership, legacy recovery, protocol handshake, and packaged renderer cutover so no intermediate build can activate both drivers.
+- [ ] Add hosted-access and login-start Settings controls.
+- [ ] Add migration, lifecycle, release, UI, security, and recovery coverage.
+- [ ] Complete broad validation, specialist review, and native/Tailnet dogfood.
+
+## Surprises & Discoveries
+
+- Both paths use the SQLite file format; the defect is separate drivers, paths, and ownership. sql.js rewrites whole images while better-sqlite3 uses live WAL connections, so sharing one file concurrently is unsafe.
+- A bundled ESM server needs a `createRequire(import.meta.url)` banner for CommonJS dependencies such as `yaml` and must keep `better-sqlite3` external with its matching native addon.
+- Built-in plugin entry points are dynamically loaded from disk and therefore need explicit compiled/bundled resources in addition to the main server bundle.
+- The existing native shutdown handshake is reusable, but child drainage must happen before `app.exit()`/`app.restart()`, not in `RunEvent::Exit`.
+
+## Decision Log
+
+### D1 — Server authority rather than concurrent access
+
+Accepted: packaged desktop always talks to a local Hono server that exclusively owns AppData SQLite.
+
+Rejected: opening the same file through packaged sql.js and better-sqlite3. Whole-image publication can overwrite WAL-era changes and cannot provide safe shared ownership.
+
+### D2 — App-lifetime child rather than an independent OS service
+
+Accepted initially: Tauri owns the child. Tray close keeps it running; true Quit stops it. Optional OS-login launch starts Junban hidden.
+
+Deferred: an independent service that survives explicit Quit. It adds install/uninstall privilege, updater ordering, stale-version, and orphan ownership risks. It can be reconsidered only after the bundled authority is stable.
+
+### D3 — Bundled runtime rather than system Node
+
+Accepted: stage one target-native Node runtime and ABI-matched better-sqlite3 addon in each desktop artifact. Bundle JS dependencies with esbuild and retain only the native package surface required at runtime.
+
+Rejected: repository paths, pnpm, or system Node in packaged production.
+
+### D4 — Fixed loopback API with explicit recovery
+
+Accepted: configurable native port, default `4822`, bound only to loopback. Occupation fails closed into recovery rather than silently selecting a port that would break persistent Tailscale Serve configuration.
+
+### D5 — Manual Tailscale Serve ownership
+
+Accepted: Junban displays/copies a command targeting its loopback port and exact allowed hostname. Tailscale installation, login, ACLs, daemon startup, and Serve configuration remain user-owned.
+
+Rejected: shelling out automatically and possibly overwriting unrelated Serve configuration.
+
+### D6 — Restart-bound native configuration authority
+
+Accepted: a versioned, native-owned `desktop-runtime.v1.json` outside SQLite is the sole authority for the port, hosted-enabled state, exact Host/origin allowlist, and configuration generation. A separate private native token file is the sole token authority. Both use atomic publication, private permissions, main-window-only commands, and immutable child-start snapshots. Complete backup never transfers or changes either file or OS autostart state. Corrupt native configuration fails closed into native recovery rather than importing defaults that could change exposure.
+
+Authority, port, hosted Host allowlist, frontend serving, and token rotation apply through the existing durable restart handshake. No live handoff between drivers or partially updated authorization state.
+
+### D7 — New authoritative path and downgrade guard
+
+Accepted: cutover moves the validated legacy image into a new server-owned AppData namespace such as `ASF Junban/server/junban.db`; the legacy sql.js pathname is removed and protected by a valid fail-closed interrupted-save guard that old packaged versions already refuse to bypass. Before server readiness, rollback may restore the pre-cutover image and remove the guard. Once authority is committed before the first ready state, automatic downgrade is prohibited even if no user mutation is observed: recovery archives/checkpoints the current database and WAL, offers complete-backup export when the server can run, and requires explicit acknowledgement before restoring the older image. This conservative boundary prevents post-cutover writes from being silently discarded and prevents an old binary from opening a live WAL database.
+
+### D8 — Parent liveness is part of server admission
+
+Accepted: the child receives a dedicated piped stdin liveness channel. EOF or an explicit parent command immediately stops new admission and begins bounded graceful shutdown. Linux additionally uses a parent-death signal where supported; Windows uses kill-on-job-close containment; macOS relies on the non-inherited liveness pipe plus bounded relaunch cleanup. Abrupt-parent tests are release evidence on every target.
+
+## Context and Orientation
+
+Primary files:
+
+- `src/server.ts`, `src/server-lifecycle.ts`, `src/server-app.ts`: child entry, drain behavior, API/static composition.
+- `src/bootstrap.ts`, `src/db/client.ts`, `src/db/migrate.ts`: Node storage authority.
+- `src/db/persistence.ts`, `src-tauri/src/durable_persistence.rs`: legacy sql.js publication/recovery semantics to preserve at cutover.
+- `src/ui/main.tsx`, `src/ui/api/helpers.ts`, `src/ui/api/direct-services.ts`: transport initialization and packaged direct mode.
+- `src/ui/views/settings/DataTab.tsx`: Server Connection, backup, and future hosted controls.
+- `src-tauri/src/lib.rs`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, capabilities: child lifecycle, commands, resources, startup, tray, and autostart.
+- `scripts/build-cli.mjs`, new desktop-runtime build scripts, `.github/workflows/release.yml`: target-native resource staging and release evidence.
+- `docs/guides/{ARCHITECTURE,SETUP,SECURITY,RELEASES,TROUBLESHOOTING}.md`, `docs/frontend/{API_LAYER,VIEWS}.md`, `docs/backend/{DATABASE,STORAGE}.md`, `CLAUDE.md`, roadmap, changelog.
+
+## Full Plan of Work
+
+### Phase 1 — Deterministic desktop-server artifact, dormant for production data
+
+1. Add a dedicated build script and sidecar protocol/version module.
+2. Bundle `src/server.ts` for Node 22 with esbuild; stage migrations, frontend `dist`, registry seed, and separately built built-in extensions.
+3. Stage a target-native Node executable and minimal better-sqlite3 runtime files. Verify target triple, Node ABI, native addon architecture, checksums, executable mode, and a real disposable startup before Tauri bundling.
+4. Configure Tauri resources and update the release matrix so each target builds and tests its own runtime. Include all resources in immutable unsigned-artifact checksums and later platform signing.
+5. Add a machine-readable ready handshake plus a dedicated parent-liveness stdin protocol. Explicit shutdown or pipe EOF stops admission and invokes bounded server drainage without polluting ordinary server/CLI stdout contracts.
+6. Keep this artifact unreachable from packaged AppData in every Phase 1 build. All launch tests use disposable paths. Add a guard test proving no production startup branch can spawn it yet.
+
+### Phase 2 — Atomic native authority and packaged renderer cutover
+
+This phase is one activation milestone. Native AppData child startup and packaged `useDirectServices() === false` must land together. No intermediate commit or distributable build may spawn better-sqlite3 against AppData while packaged imports can initialize `bootstrapWeb()`.
+
+1. Add a Rust `DesktopServerManager` with explicit `starting`, `running`, `failed`, `stopping`, and `stopped` states; one child generation; redacted bounded diagnostics; main-window-only commands; and a versioned native configuration snapshot.
+2. Resolve the existing AppData database path exactly. Add Node-side legacy sql.js recovery with parity tests for marker/temp/backup combinations, SQLite validation, quarantine behavior, and fail-closed guidance.
+3. On first cutover, acquire an authority transition marker, recover legacy state, create and validate a durable immutable backup, fsync publication into the new server-owned database namespace, install the old-version downgrade guard, and commit authority before any ready response. Interrupted steps resume idempotently.
+4. Initialize native runtime configuration before importing or rendering any application module. Startup blocks at a minimal native bootstrap/recovery shell until authenticated child readiness; failure never imports packaged direct services.
+5. Make packaged production use fixed native-managed fetch mode in the same activation commit. Keep arbitrary packaged remote URLs disabled. Tauri dev remains pinned to its development Hono server. Add static/intermediate-build tests proving no packaged execution path can open both drivers.
+6. Spawn the bundled runtime with private environment, piped parent-liveness stdin, captured bounded diagnostics, loopback bind, server-owned AppData DB/plugin paths, resource paths, API token, and protocol expectations. Verify authenticated health and protocol before reporting ready.
+7. Extend CSP and CORS narrowly for the loopback endpoint and known Tauri origins. Keep the token in memory; never persist it to renderer localStorage.
+8. On renderer-approved Quit/restart, stop admission, write the drain command, wait through the server deadline, and only then exit/restart. Pipe EOF handles abrupt parent death. Add Linux parent-death and Windows job containment where available; relaunch verifies and cleans no stale generation before starting.
+9. Replace packaged direct persistence tests with server-authority tests. Retain sql.js only for browser/Vite development and explicit non-packaged direct tests.
+10. Add a native startup/recovery view for sidecar health, protocol mismatch, occupied port, missing resources, migration ambiguity, corrupt native config, child crash, and interrupted cutover. Provide Retry, safe configuration repair, open-log-folder, archive/export where available, explicit rollback acknowledgement, and Quit; never expose secrets.
+11. Reconcile complete-backup restore and restart barriers so packaged restore restarts the app/child while leaving native runtime configuration, token, Host authority, and OS autostart unchanged.
+12. Add single-instance behavior so a second launch focuses the existing process rather than starting another child.
+
+### Phase 3 — Settings and startup UX
+
+1. Replace the packaged local-only explanatory block with a Hosted Web Access card showing local-server status, database path, port, and ownership.
+2. Add off-by-default hosted frontend enablement and exact Tailnet/MagicDNS hostname validation. Apply via restart and configure Host/origin admission without wildcard binding.
+3. Add copy/reveal/rotate controls for the full-admin token with accessible confirmation and warnings.
+4. Display a copyable `tailscale serve --bg http://127.0.0.1:<port>` command, served URL guidance, and explicit notes that Tailscale install/login/ACL/Serve state are external.
+5. Add Tauri autostart integration and an off-by-default “Launch Junban at login” switch. Login launches hidden/trayed; normal launches remain visible.
+6. Ensure status, pending restart, errors, keyboard focus, announcements, and target sizes meet existing accessibility conventions.
+
+### Phase 4 — Tests, documentation, and rollout
+
+1. Unit-test config parsing, token generation/redaction, protocol, child state machine, legacy recovery matrix, authority marker, path permissions, shutdown joining, and restart idempotence.
+2. Integration-test a staged child against a disposable copy of a real sql.js database; compare complete-backup inventories/checksums before and after cutover; exercise mutations from desktop and a second HTTP client.
+3. Test lost startup response, child crash, occupied port, protocol mismatch, interrupted cutover, corrupt marker, corrupt native config, restore restart, token rotation, stale token recovery, tray lifetime, explicit Quit, and login setting. Complete-backup restore must leave native hosting/token/autostart authority byte-for-byte unchanged.
+4. Kill the parent abruptly and prove stdin EOF/platform containment removes the listener, child, and SQLite lease before a clean relaunch. Run this on Linux x86_64, Windows x86_64, macOS arm64, and macOS x86_64.
+5. Exercise pre-commit rollback and post-commit upgrade–mutate–rollback–relaunch fixtures, proving post-cutover work is archived and never silently replaced.
+6. Build and smoke-test Linux locally. Require CI matrix evidence for Windows and both macOS architectures before release.
+7. Update canonical architecture, storage, database, API, Settings, setup, security, troubleshooting, release, roadmap, changelog, and development guide documentation.
+8. Run the sequential review gates in this plan, track every material finding by stable ID, and resume the same reviewer after material fixes where possible.
+
+## Concrete Steps
+
+Representative commands (use the repository's Node 22/pnpm 10 wrapper):
+
+```bash
+pnpm build
+pnpm build:desktop-server
+pnpm test:desktop-server
+pnpm test:packaged-runtime
+cargo test --manifest-path src-tauri/Cargo.toml
+pnpm check
+pnpm test:coverage
+pnpm test:e2e:smoke
+pnpm audit --prod --audit-level low
+pnpm audit --audit-level low
+pnpm tauri:build
+```
+
+Native dogfood must use a disposable copied AppData directory first. Never point an experimental child at the user's live packaged database until migration and rollback evidence pass.
+
+## Validation and Acceptance
+
+Required evidence:
+
+- Clean fresh install creates exactly one AppData SQLite database and no sql.js save artifacts.
+- Upgrade fixture inventories and complete-backup checksums match before/after authority cutover.
+- Desktop mutation is immediately visible through the hosted endpoint and remote mutation is visible after UI reconciliation; both reference the same task IDs and operation receipts.
+- No packaged call reaches `bootstrapWeb()` or `saveDbFile()`.
+- Legacy recovery matrix matches prior eligibility rules and rejects ambiguous states without writes.
+- Sidecar resources start without system Node or repository files.
+- Each release target loads its native addon and passes authenticated health/API smoke.
+- Tray-close retains the child; Quit/restart drains it; crash produces recovery UI.
+- Hosted-disabled rejects unapproved Host values and does not serve the remote frontend. Hosted-enabled admits only configured hostnames and still requires the token.
+- Autostart enable/disable is reflected by the OS integration on supported platforms.
+- Broad gates and required specialist reviews pass with no open material finding.
+
+## Idempotence and Recovery
+
+- Every cutover step is marker-driven and repeatable: recovery, backup publication, new-path publication, downgrade-guard installation, authority commit, and child startup.
+- Before authority commit/ready, rollback may restore the validated legacy image automatically. Authority is conservatively committed before the first server-ready state. After that boundary, rollback is never automatic: prove child death, checkpoint and archive the current database plus WAL/SHM, validate it, offer complete-backup export when possible, and require explicit acknowledgement that restoring the pre-cutover image discards all later work.
+- The old sql.js path remains guarded while server authority is active, so a downgraded binary fails closed instead of opening stale or WAL-incomplete data.
+- Parent and child protocol versions are checked before database-serving readiness; mismatches do not open storage.
+- Parent pipe EOF stops admission and starts bounded child shutdown. Platform containment and relaunch cleanup ensure abrupt parent loss cannot leave a listener or SQLite lease.
+- Child restarts join one generation. Token and config changes publish atomically and become active only after restart.
+- A second desktop instance cannot start a second storage owner.
+- Failed hosted configuration leaves local loopback API authority intact and returns to Settings recovery; it never changes database ownership.
+
+## Reviewers and Checkpoints
+
+Run required checkpoints sequentially against integrated, testable milestones—one reviewer at a time, never a simultaneous reviewer stack:
+
+1. **Plan gate:** planning reviewer for scope, authority, rollback, and cross-platform verifiability; resume the same reviewer after amendments.
+2. **Architecture gate:** architecture reviewer after integrated packaged-server transport and migration tests.
+3. **Database gate:** database reviewer for legacy recovery parity, cutover atomicity, WAL/checkpoint behavior, downgrade guard, backup, restore, and rollback.
+4. **Reliability gate:** reviewer focused on child lifecycle, parent death, crash/relaunch, port conflict, update ordering, and cross-platform evidence.
+5. **Security gate:** security auditor for token/config permissions, command/environment handling, local IPC, Host/origin exposure, logging, and Tailscale guidance.
+6. **Red-team gate:** red-team reviewer for hostile backup/config/Host inputs, local-process attacks within the documented threat model, downgrade attempts, and orphan authority.
+7. **API/integration gate:** API contract reviewer if Hono response/route contracts change; otherwise integrated contract tests plus the architecture gate must prove the transport-only cutover preserves public contracts.
+8. **Frontend/accessibility gate:** frontend/accessibility review of bootstrap recovery and Settings UX after axe, keyboard, focus, status, and target-size coverage.
+9. **Docs/test-CI gate:** docs auditor and test/CI review sequentially after the release matrix and canonical docs are complete.
+
+Record every material finding and its `open`, `fixed`, `rejected`, or `deferred` resolution in the ledger. Resume the same reviewer for named material fixes where possible.
+
+Findings ledger format:
+
+| ID | Status | Evidence / resolution |
+| --- | --- | --- |
+| UDS-PLAN-001 | fixed | Phase 2 activates AppData sidecar authority and packaged fetch transport atomically; native readiness blocks application imports. |
+| UDS-PLAN-002 | fixed | Parent stdin EOF plus platform containment and four-target abrupt-parent tests are required. |
+| UDS-PLAN-003 | fixed | Versioned native config/token files are sole non-transferable runtime authority. |
+| UDS-PLAN-004 | fixed | New server DB path, old-version guard, and conservative post-ready rollback boundary prevent silent loss. |
+| UDS-PLAN-005 | fixed | Required reviews now run sequentially, one specialist at a time, with a stable ledger. |
+
+## Artifacts and Notes
+
+- Prototype only: `$HOME/.cache/junban-sidecar-proto` (disposable; never production data).
+- Plan: `goals/unified-desktop-storage/execplan.md`.
+- Future retained dogfood: `dogfood-output/<timestamp>-unified-desktop-storage/` with redacted logs and checksums.
+
+## Outcomes & Retrospective
+
+Pending implementation and validation.

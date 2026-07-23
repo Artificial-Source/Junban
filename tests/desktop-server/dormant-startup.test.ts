@@ -6,6 +6,7 @@ import { isStandaloneMigrationEntrypoint } from "../../src/db/migrate.js";
 async function sourceFiles(directory: string): Promise<string[]> {
   const result: string[] = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
+    if (entry.isDirectory() && (entry.name === "target" || entry.name === "gen")) continue;
     const absolute = path.join(directory, entry.name);
     if (entry.isDirectory()) result.push(...(await sourceFiles(absolute)));
     else if (/\.(?:rs|json|ts|tsx)$/.test(entry.name)) result.push(absolute);

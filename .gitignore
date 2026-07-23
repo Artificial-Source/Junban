@@ -9,6 +9,8 @@ dist-node/
 # Tauri build
 src-tauri/target/
 src-tauri/gen/
+src-tauri/resources/desktop-server/*
+!src-tauri/resources/desktop-server/placeholder.json
 
 # Tauri signing keys (private key must never be committed)
 src-tauri/keys/update.key

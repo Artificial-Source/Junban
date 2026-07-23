@@ -37,7 +37,7 @@ describe("Tauri desktop-server preparation", () => {
     expect(ordinary.build.beforeBundleCommand).toBe("node scripts/verify-tauri-desktop-server.mjs");
     expect(release.build.beforeBuildCommand).toBe("");
     expect(release.build.beforeBundleCommand).toBe("");
-    expect(ordinary.bundle.resources).toContain("resources/desktop-server/*");
+    expect(ordinary.bundle.resources).toContain("resources/desktop-server/");
     const releaseWorkflow = await readFile(
       path.join(root, ".github/workflows/release.yml"),
       "utf8",

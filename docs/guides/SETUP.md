@@ -194,6 +194,8 @@ pnpm share:host      # Write Remote Server host env with API_TOKEN and allowed h
 pnpm share:host:start  # Start the configured one-port Remote Server host
 pnpm share:client    # Write source-run client env pointing at a Remote Server URL
 pnpm build           # Build for production and verify emitted semantic-theme CSS fallbacks
+pnpm build:desktop-server # Stage the host-target Node 22/Hono runtime after pnpm build
+pnpm test:desktop-server  # Smoke-test only the staged runtime with disposable private data
 pnpm start           # Preview production build
 pnpm lint            # Run ESLint
 pnpm lint:fix        # Fix lint issues
@@ -227,6 +229,12 @@ pnpm plugin:create   # Scaffold a plugin
 The standalone `server` commands run the executable `src/server.ts`; reusable tests and integrations should import `createServerApplication()` or `createServerApp()` from `src/server-app.ts` instead. Injected services are borrowed and neither factory tears down the shared plugin/event runtime; both forms retain an idempotent app-local `dispose()` handle. Code that bootstraps services must retain the separate owned handle from `createServerRuntime()` and dispose it exactly once. Importing the application factory never opens a port, installs signal/fatal handlers, or exits the process.
 
 On `SIGINT` or `SIGTERM`, repeated signals join one shutdown. The executable first stops accepting work and gives active requests up to 5 seconds to drain. Only a successful drain callback permits runtime/plugin disposal, which has its own 11-second budget (longer than the configured 10-second plugin unload timeout). If request drain times out or fails, the executable logs the failed phase and forces a failure exit without unloading plugins or clearing shared events, because an active handler may still be borrowing those services. A 17-second final deadline guards the normal drain-and-disposal sequence. Structured logs identify `request-drain`, `runtime-disposal`, or `final-deadline` failures and include each applicable budget; disposal errors after a confirmed drain also exit with failure.
+
+### Dormant desktop-server artifact
+
+After `pnpm build`, `pnpm build:desktop-server` stages `.desktop-server/<rust-target>/` with a target-suffixed Node 22 executable, bundled server and built-ins, frontend, migrations, registry seed, minimal `better-sqlite3` runtime, and a bytewise-sorted SHA-256 manifest. The builder defaults to the native host target. Cross-target CI must provide `--target`, `--node`, `--addon`, `--node-version`, `--node-abi`, `--addon-abi`, `--node-platform`, and `--node-arch` after the package script's `--` separator; mismatches fail rather than silently packaging host binaries. `pnpm test:desktop-server` starts only those staged files against mode-`0700` disposable cache data and verifies readiness, HTTP/API/frontend behavior, SQLite migrations, explicit drain, parent-EOF drain, and pre-storage protocol rejection.
+
+This is a Phase 1 developer/release harness only. It is intentionally absent from Tauri resources and startup, never resolves packaged AppData, and does not change packaged direct storage. The `JUNBAN_DESKTOP_SIDECAR*` environment names are private parent/child protocol inputs, not supported operator configuration; do not add them to `.env` or normal server launch commands.
 
 Vite dependency pre-bundling intentionally overrides only the incompatible edge of Vite 6's default target set: `safari14` becomes `safari14.1`, while `chrome87`, `edge88`, `es2020`, and `firefox78` remain unchanged. With the pinned esbuild 0.28, removing the override reproducibly stops `pnpm dev:full` before startup with `Transforming destructuring ... (safari14) is not supported yet`; direct esbuild probes and a clean Vite cache show Safari 14 fails while Safari 14.1 starts successfully. Do not broaden this back to `esnext`.
 

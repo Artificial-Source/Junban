@@ -195,6 +195,8 @@ Signing secrets are referenced only by narrowly named steps in the post-build `s
 
 ## Release Preparation
 
+The dormant Phase 1 desktop-server artifact is currently a developer/release test harness, not a Tauri bundle resource. On each native target under evaluation, run `pnpm build`, `pnpm build:desktop-server`, and `pnpm test:desktop-server`; retain the manifest as evidence. A local run proves only that host target. Do not add the staged tree to Tauri resources or claim Windows/macOS coverage until the later native-ownership phase and release matrix activate and verify it.
+
 1. Merge release work into `developer`.
 2. Run `pnpm release:prepare <version>` and update `CHANGELOG.md`.
 3. Run `pnpm check:ci`, `pnpm rust:audit`, and `cargo check --locked` in `src-tauri` where platform dependencies are available.

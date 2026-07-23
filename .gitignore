@@ -4,6 +4,7 @@ node_modules/
 # Build output
 dist/
 dist-node/
+.desktop-server/
 
 # Tauri build
 src-tauri/target/

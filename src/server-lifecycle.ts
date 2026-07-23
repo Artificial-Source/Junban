@@ -39,7 +39,7 @@ export interface ServerProcessLifecycleOptions {
 export interface ServerProcessLifecycle {
   install: () => void;
   disposeHandlers: () => void;
-  shutdown: (signal: string) => Promise<void>;
+  shutdown: (signal: string, requestedExitCode?: 0 | 1) => Promise<void>;
 }
 
 class ShutdownPhaseTimeoutError extends Error {
@@ -137,7 +137,7 @@ export function createServerProcessLifecycle({
     processTarget.exit(code);
   };
 
-  const shutdown = (signal: string): Promise<void> => {
+  const shutdown = (signal: string, requestedExitCode: 0 | 1 = 0): Promise<void> => {
     if (shutdownPromise) {
       logger.info(`${signal} received; joining shutdown already in progress`);
       return shutdownPromise;
@@ -201,7 +201,7 @@ export function createServerProcessLifecycle({
       }
 
       logger.info("Server closed");
-      requestExit(0);
+      requestExit(requestedExitCode);
     })();
 
     return shutdownPromise;

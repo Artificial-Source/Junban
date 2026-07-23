@@ -1,0 +1,83 @@
+import { describe, expect, it } from "vitest";
+import {
+  createErrorMessage,
+  createReadyMessage,
+  DESKTOP_SERVER_ENV,
+  DESKTOP_SERVER_PROTOCOL_MAX_LINE_BYTES,
+  DESKTOP_SERVER_PROTOCOL_VERSION,
+  parseDesktopServerControl,
+  parseDesktopServerMessage,
+  serializeDesktopServerMessage,
+  validateDesktopServerContract,
+} from "../../src/desktop-server/protocol.js";
+
+const buildVersion = "1.2.3";
+
+function sidecarEnvironment(overrides: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  return {
+    [DESKTOP_SERVER_ENV.mode]: "1",
+    [DESKTOP_SERVER_ENV.protocol]: String(DESKTOP_SERVER_PROTOCOL_VERSION),
+    [DESKTOP_SERVER_ENV.expectedBuildVersion]: buildVersion,
+    ...overrides,
+  };
+}
+
+describe("desktop-server protocol", () => {
+  it("is dormant unless the explicit sidecar mode variable is present", () => {
+    expect(validateDesktopServerContract({}, buildVersion)).toBeNull();
+  });
+
+  it("requires exact protocol and build compatibility before startup", () => {
+    expect(validateDesktopServerContract(sidecarEnvironment(), buildVersion)).toEqual({
+      protocol: DESKTOP_SERVER_PROTOCOL_VERSION,
+      buildVersion,
+    });
+    expect(() =>
+      validateDesktopServerContract(
+        sidecarEnvironment({ [DESKTOP_SERVER_ENV.protocol]: "2" }),
+        buildVersion,
+      ),
+    ).toThrowError("PROTOCOL_MISMATCH");
+    expect(() =>
+      validateDesktopServerContract(
+        sidecarEnvironment({ [DESKTOP_SERVER_ENV.expectedBuildVersion]: "1.2.4" }),
+        buildVersion,
+      ),
+    ).toThrowError("BUILD_VERSION_MISMATCH");
+  });
+
+  it("round-trips bounded ready and error messages without extensible secret fields", () => {
+    const ready = createReadyMessage(buildVersion, 4822);
+    const line = serializeDesktopServerMessage(ready);
+    expect(Buffer.byteLength(line)).toBeLessThanOrEqual(DESKTOP_SERVER_PROTOCOL_MAX_LINE_BYTES);
+    expect(parseDesktopServerMessage(line.trimEnd())).toEqual(ready);
+
+    const error = createErrorMessage(buildVersion, "STARTUP_FAILED");
+    expect(parseDesktopServerMessage(serializeDesktopServerMessage(error).trimEnd())).toEqual(
+      error,
+    );
+    expect(() =>
+      parseDesktopServerMessage(
+        JSON.stringify({ ...ready, apiToken: "must-not-be-admitted", databasePath: "/private" }),
+      ),
+    ).toThrowError("CONTROL_INVALID");
+  });
+
+  it("accepts only one exact shutdown control shape", () => {
+    expect(
+      parseDesktopServerControl(
+        JSON.stringify({ kind: "shutdown", protocol: DESKTOP_SERVER_PROTOCOL_VERSION }),
+      ),
+    ).toEqual({ kind: "shutdown", protocol: DESKTOP_SERVER_PROTOCOL_VERSION });
+    expect(() =>
+      parseDesktopServerControl(
+        JSON.stringify({
+          kind: "shutdown",
+          protocol: DESKTOP_SERVER_PROTOCOL_VERSION,
+          token: "not-allowed",
+        }),
+      ),
+    ).toThrowError("CONTROL_INVALID");
+    expect(() => parseDesktopServerControl("x".repeat(1_025))).toThrowError("CONTROL_TOO_LARGE");
+  });
+});

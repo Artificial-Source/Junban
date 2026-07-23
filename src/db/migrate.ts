@@ -4,7 +4,7 @@ import { readMigrationFiles } from "drizzle-orm/migrator";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import type Database from "better-sqlite3";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { createLogger } from "../utils/logger.js";
 import { recordDiagnostic } from "../utils/diagnostics.js";
 import {
@@ -189,9 +189,19 @@ function argumentValue(args: string[], flag: string): string | undefined {
   return index >= 0 ? args[index + 1] : undefined;
 }
 
-// Standalone execution: pnpm db:migrate
-const isMain = process.argv[1] && import.meta.url === `file://${process.argv[1]}`;
-if (isMain) {
+export function isStandaloneMigrationEntrypoint(
+  moduleUrl = import.meta.url,
+  argvEntry = process.argv[1],
+): boolean {
+  if (!argvEntry || !/^migrate\.(?:[cm]?js|ts)$/.test(path.basename(fileURLToPath(moduleUrl)))) {
+    return false;
+  }
+  return moduleUrl === pathToFileURL(path.resolve(argvEntry)).href;
+}
+
+// Standalone execution: pnpm db:migrate. The basename guard prevents a
+// bundled server entry from inheriting this module's import.meta main check.
+if (isStandaloneMigrationEntrypoint()) {
   const { loadEnv } = await import("../config/env.js");
   const args = process.argv.slice(2);
   const env = loadEnv();

@@ -159,6 +159,23 @@ describe("server process lifecycle", () => {
     );
   });
 
+  it("honors a requested failure exit after graceful sidecar control drainage", async () => {
+    const processTarget = new FakeProcessTarget();
+    const disposeRuntime = vi.fn(async () => undefined);
+    const lifecycle = createServerProcessLifecycle({
+      server: { close: (callback) => callback() },
+      disposeRuntime,
+      logger: createLogger(),
+      processTarget,
+    });
+
+    await lifecycle.shutdown("CONTROL_INVALID", 1);
+
+    expect(disposeRuntime).toHaveBeenCalledOnce();
+    expect(processTarget.exit).toHaveBeenCalledOnce();
+    expect(processTarget.exit).toHaveBeenCalledWith(1);
+  });
+
   it("installs idempotently and removes only its own process handlers", () => {
     const processTarget = new FakeProcessTarget();
     const externalSignalHandler = vi.fn();

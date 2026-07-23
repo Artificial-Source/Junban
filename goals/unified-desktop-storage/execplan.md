@@ -40,7 +40,7 @@ A local prototype bundled `src/server.ts` with esbuild (2.4 MiB plus better-sqli
 - [x] Reproduce the architecture split and reject concurrent sql.js/better-sqlite3 ownership.
 - [x] Prototype a bundled Hono server under Node 22.
 - [x] Approve this plan through planning review; implementation architecture review remains a later integrated gate.
-- [ ] Build deterministic desktop-server resources, dormant against packaged AppData.
+- [x] Build deterministic desktop-server resources, dormant against packaged AppData (Phase 1, Linux x86_64 host evidence only; native matrix and Tauri activation remain deferred).
 - [ ] Atomically land native ownership, legacy recovery, protocol handshake, and packaged renderer cutover so no intermediate build can activate both drivers.
 - [ ] Add hosted-access and login-start Settings controls.
 - [ ] Add migration, lifecycle, release, UI, security, and recovery coverage.
@@ -50,8 +50,11 @@ A local prototype bundled `src/server.ts` with esbuild (2.4 MiB plus better-sqli
 
 - Both paths use the SQLite file format; the defect is separate drivers, paths, and ownership. sql.js rewrites whole images while better-sqlite3 uses live WAL connections, so sharing one file concurrently is unsafe.
 - A bundled ESM server needs a `createRequire(import.meta.url)` banner for CommonJS dependencies such as `yaml` and must keep `better-sqlite3` external with its matching native addon.
-- Built-in plugin entry points are dynamically loaded from disk and therefore need explicit compiled/bundled resources in addition to the main server bundle.
+- Built-in plugin entry points are dynamically loaded from disk and therefore need explicit compiled/bundled resources in addition to the main server bundle. The staged smoke imports every separately bundled entry under the staged Node runtime.
+- Bundling changes `import.meta.url` for every included module. The migration CLI's former URL-only main check therefore ran during the first server prototype and created the mismatch-test database before protocol validation. A basename-plus-URL main guard now keeps bundled server startup dormant until `startServer()` validates the contract; focused coverage preserves direct `migrate.ts` execution.
+- The bundled migration module resolves its default migration folder beside `server.mjs`, so migrations are staged at the resource root rather than under the source-only `db/` topology.
 - The existing native shutdown handshake is reusable, but child drainage must happen before `app.exit()`/`app.restart()`, not in `RunEvent::Exit`.
+- Phase 1 was built and smoked only on Linux x86_64 with Node 22.22.0/module ABI 127. Cross-target inputs and rejection checks exist, but Windows and macOS proof remains release-matrix work.
 
 ## Decision Log
 
@@ -239,4 +242,17 @@ Findings ledger format:
 
 ## Outcomes & Retrospective
 
-Pending implementation and validation.
+### Phase 1 — 2026-07-23
+
+Implemented the dormant target-native artifact and parent-liveness harness without changing Tauri configuration/startup, `useDirectServices`, or packaged database paths. `.desktop-server/<target>/` remains ignored and unreachable from production startup. The Linux x86_64 artifact contains the target-suffixed Node runtime, Node 22 ESM server, native `better-sqlite3` runtime, migrations, built frontend, registry seed, and separately importable built-in entries/manifests. Its sorted manifest records target, Node version/ABI, application/protocol compatibility, mode, size, and SHA-256 for every payload file.
+
+Recorded local evidence (Node 22.22.0, pnpm 10.29.1):
+
+- `pnpm build` — passed; Vite production frontend and theme CSS verification completed.
+- Focused Vitest (`tests/desktop-server`, build-script tests, lifecycle tests, and migration tests) — 6 files / 44 tests passed.
+- `pnpm lint`, `pnpm typecheck`, and `pnpm format:check` — passed.
+- `pnpm build:desktop-server` — passed for `x86_64-unknown-linux-gnu` and verified native ELF x86-64 runtime/addon plus the complete manifest.
+- A second `pnpm build:desktop-server` produced the same manifest SHA-256, `dbb6cd48fd729043e2c12ba936846899f025a55f5d8c07ac2587a604d4c228b9`.
+- `pnpm test:desktop-server` — passed public health, protected API authorization, built frontend, real SQLite migration inspection, every staged built-in import, explicit stdin shutdown, post-readiness and pre-bootstrap stdin-EOF shutdown, closed-listener checks, and protocol mismatch rejection before database creation.
+
+This is not cross-platform evidence and is not a production-storage cutover. Phase 2 still owns native AppData authority/migration and rollback, Tauri child management/containment, authenticated renderer handoff, packaged fetch-mode activation, recovery UI, and release-matrix proof.

@@ -5,7 +5,6 @@ import {
 } from "../application-lifecycle.js";
 import { createLogger } from "../utils/logger.js";
 import { isTauri } from "../utils/tauri.js";
-import { useDirectServices } from "./api/helpers.js";
 
 const logger = createLogger("native-lifecycle");
 
@@ -40,6 +39,9 @@ async function dispatchRendererLifecycleJoin(
 }
 
 async function prepareRendererShutdown(action: ApplicationShutdownAction): Promise<void> {
+  // This module is loaded before packaged runtime admission. Keep API/direct
+  // service imports behind shutdown handling so recovery remains storage-free.
+  const { useDirectServices } = await import("./api/helpers.js");
   if (useDirectServices()) {
     const { getPrivilegedServices } = await import("./api/direct-services.js");
     const services = await getPrivilegedServices();
@@ -104,8 +106,10 @@ export async function requestNativeApplicationShutdown(
 }
 
 /** Start early without turning a bridge import failure into an unhandled rejection. */
-export function installNativeLifecycleEarly(): void {
-  void installNativeLifecycle().catch((error: unknown) => {
+export async function installNativeLifecycleEarly(): Promise<void> {
+  try {
+    await installNativeLifecycle();
+  } catch (error) {
     logger.error("Failed to install native shutdown lifecycle", { error: String(error) });
     if (typeof window !== "undefined") {
       window.dispatchEvent(
@@ -116,5 +120,5 @@ export function installNativeLifecycleEarly(): void {
         }),
       );
     }
-  });
+  }
 }

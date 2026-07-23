@@ -1,0 +1,206 @@
+# Release Audit Remediation ExecPlan
+
+This is a living ExecPlan governed by `PLANS.md`. Update it as implementation, validation, review, and GitHub state change.
+
+## Purpose / Big Picture
+
+Restore the protected `developer` CI pipeline after a newly published transitive npm advisory, close that advisory without weakening audit policy, and reconcile the remaining inherited Rust alert with Junban's existing bounded-risk policy. The release candidate must have a passing CI graph, no open npm Dependabot alert, and an explicit, reviewable status for the upstream-blocked Linux GTK/glib alert.
+
+## Current Baseline and Evidence
+
+- Baseline commit: `de35afdce4327aa2837d47539ccf875c575960cb`, pushed to `origin/developer` on 2026-07-23.
+- GitHub CI run `30053411457` failed only at `pnpm audit --prod --audit-level low`; Rust policy passed and all downstream jobs were skipped by the failed prerequisite.
+- `GHSA-frvp-7c67-39w9` affects `@hono/node-server <2.0.5`. The graph is `@modelcontextprotocol/sdk@1.29.0 -> @hono/node-server@1.19.14`; Junban's direct server dependency is already `@hono/node-server@2.0.11`.
+- Junban's MCP server imports `McpServer` and `StdioServerTransport`; the SDK's optional Node streamable-HTTP wrapper imports `getRequestListener`, which `@hono/node-server@2.0.11` still exports.
+- `GHSA-wrw7-89jp-8q8g` / `RUSTSEC-2024-0429` affects `glib@0.18.5`. The locked path is Tauri 2.11.5 -> GTK 0.18.2 -> glib 0.18.5. GTK requires `glib ^0.18`; the patched glib line starts at 0.20. Tauri 2.11.5 remains current.
+- `src-tauri/audit-allowlist.json` already records the glib issue as Linux-desktop, affected-but-not-known-reachable, reviewed on a fixed cadence, and expiring 2026-10-12.
+- GitHub currently reports two open Dependabot alerts: npm alert 83 and Rust alert 42.
+
+## Target Acceptance Contract
+
+1. `pnpm-lock.yaml` contains no vulnerable `@hono/node-server@1.19.14` resolution.
+2. A version-scoped parent override forces only `@modelcontextprotocol/sdk@1.29.0` to use `@hono/node-server@2.0.11`.
+3. A real ephemeral HTTP integration test proves the SDK's `StreamableHTTPServerTransport` works through the forced v2 adapter, while existing MCP stdio tests remain green.
+4. Production and full pnpm audits pass at `--audit-level low`; GitHub npm alert 83 closes after merge.
+5. Rust audit policy and `cargo check --locked` pass. The glib alert is not called fixed or unused; it is dismissed as `tolerable_risk` with the exact upstream block, review date, expiry, and upgrade trigger.
+6. Changelog and release/Rust audit documentation accurately describe both decisions and the future review trigger.
+7. Work is delivered through a feature branch and pull request. Required CI jobs pass before merge; no direct protected-branch bypass is used for this remediation.
+8. Before merge, the active `developer` protection is snapshotted and reconciled: stale required contexts `Lint, Typecheck & Test` and `Build Web App` are replaced by the exact current CI job names, while strict freshness, one approving review, stale-review dismissal, conversation resolution, force-push denial, and deletion denial remain unchanged. The snapshot is the rollback authority.
+9. The PR head SHA, successful checks bound to that SHA, merge commit SHA, and successful post-merge `developer` CI bound to the merge SHA are recorded.
+10. No application behavior, public API, stored data, or trust boundary changes.
+
+## Progress
+
+- [x] Reproduced and diagnosed CI run 30053411457.
+- [x] Enumerated both current Dependabot alerts and traced exact dependency paths.
+- [x] Verified the direct Hono adapter is patched and v2 retains the SDK-required export.
+- [x] Verified Tauri remains current and GTK 0.18 constrains glib to the vulnerable major line.
+- [x] Snapshotted active `developer` protection and found its two required contexts stale relative to the current CI job names; strict checks, one approval, stale-review dismissal, and conversation resolution are active, while admin enforcement is disabled.
+- [ ] Implement scoped npm override and compatibility regression test.
+- [ ] Refresh Rust risk-review evidence and owning documentation.
+- [ ] Run targeted and broad validation.
+- [ ] Complete specialist review and close findings.
+- [ ] Open PR, obtain required checks, merge, and verify alert state.
+
+## Surprises & Discoveries
+
+- `GHSA-frvp-7c67-39w9` was published on 2026-07-21 after the prior dependency closure evidence. The pushed branch correctly failed closed because CI audits at low severity.
+- The current MCP SDK release remains 1.29.0 and still declares `@hono/node-server ^1.19.9`; upgrading the SDK alone cannot remove the advisory.
+- GitHub's push banner reported five vulnerabilities before recalculating the newly pushed default branch. The current Dependabot API returns two open alerts.
+- The glib issue is already modeled in Junban's machine-checked Rust warning policy; GitHub alert state had not been reconciled with that explicit policy decision.
+
+## Decision Log
+
+### D1: Use a version-scoped parent override
+
+Use:
+
+```json
+"@modelcontextprotocol/sdk@1.29.0>@hono/node-server": "2.0.11"
+```
+
+This is narrower than a global adapter override and expires naturally when the MCP SDK version changes. It removes known-vulnerable code while containing the risk of crossing the SDK's declared dependency major.
+
+Rejected alternatives:
+
+- Ignore the GHSA in pnpm audit: leaves vulnerable bytes in the production graph and keeps GitHub alert 83 open.
+- Wait for a future MCP SDK: keeps CI and release blocked without an upstream timeline.
+- Globally override every adapter edge: unnecessarily changes unrelated future consumers.
+
+### D2: Prove compatibility through behavior
+
+Exercise the SDK's public Node streamable-HTTP transport over an ephemeral listener and MCP initialize request. A lockfile assertion or export-existence check alone would not prove the wrapper works.
+
+### D3: Accept, bound, and disclose the inherited glib risk
+
+Dismiss GitHub alert 42 as `tolerable_risk`, not `not_used` or `inaccurate`. The affected code ships in Linux desktop framework dependencies, and transitive runtime reachability cannot be disproven. Keep the existing 2026-10-12 expiry and require re-review on every Tauri update or as soon as a patched upstream path exists.
+
+Rejected alternatives:
+
+- Claim the issue is unreachable: unsupported by evidence.
+- Force glib 0.20 into GTK 0.18: resolver-incompatible and unsafe.
+- Vendor and version-disguise a private glib fork: high maintenance/supply-chain cost and would obscure alert semantics.
+
+### D4: Repair and use protected delivery
+
+Create a focused feature branch and PR to `developer`. Do not repeat the direct-push rule bypass used to publish the large pre-release baseline.
+
+The administrator-authorized pre-merge inspection on 2026-07-23 found branch protection active but stale: required contexts are `Lint, Typecheck & Test` and `Build Web App`, while the workflow now emits `Lint, Format, Docs, Workflow Trust, Typecheck & Unit Tests` and five downstream job names. Before merge, save the full protection response as rollback evidence and update only required contexts to the exact current six jobs:
+
+- `Lint, Format, Docs, Workflow Trust, Typecheck & Unit Tests`
+- `Rust Check & Advisory Policy`
+- `Playwright E2E Smoke`
+- `Coverage Gate`
+- `Browser & Markdown Storage Performance Budgets`
+- `Build Web App`
+
+Preserve strict freshness, one approving review, stale-review dismissal, conversation resolution, force-push denial, deletion denial, and the existing admin-enforcement setting. Verify the effective protection after mutation. A second organization maintainer must approve the PR so the merge does not use the available administrator bypass.
+
+## Outcomes & Retrospective
+
+Pending implementation and GitHub closure.
+
+## Context and Orientation
+
+- Dependency policy: `package.json`, `pnpm-lock.yaml`
+- MCP runtime/tests: `src/mcp/`, `tests/mcp/`
+- Rust policy: `src-tauri/audit-allowlist.json`, `scripts/check-rust-audit.mjs`, `docs/guides/RUST_AUDIT.md`
+- Release policy: `docs/guides/RELEASES.md`
+- Public release record: `CHANGELOG.md`
+- CI workflow: `.github/workflows/ci.yml`
+
+## Full Plan of Work
+
+### Phase 1: npm graph remediation
+
+Add the version-scoped pnpm override, regenerate the lockfile with pnpm 10.29.1, and add one integration test for the SDK wrapper using the resolved adapter. Confirm no vulnerable adapter resolution remains.
+
+### Phase 2: Rust risk reconciliation
+
+Refresh the audit allowlist's review date and exact dependency evidence without extending its expiry. Update Rust audit and release documentation. Dismiss GitHub alert 42 only after the repository evidence is committed and reviewed.
+
+### Phase 3: validation and review
+
+Run targeted MCP tests and both audits first, then the broad code, coverage, E2E smoke, build, Rust audit, and cargo checks required by `PLANS.md`. Use one integrated specialist review artifact explicitly covering all required perspectives: security and adversarial abuse; MCP API-contract and runtime integration; documentation accuracy; and CI/test/release correctness. Inspect any material finding and track it below. If that specialist cannot support one of those perspectives with evidence, stop and add the missing specialist checkpoint rather than treating the gate as complete.
+
+### Phase 4: protected publication
+
+Push a feature branch and open a PR against `developer`. Record the PR head SHA and bind every successful required check to it. Snapshot and repair the stale required-check contexts while preserving all other protection fields, then obtain one non-author approval and merge without administrator bypass. Record the merge commit SHA, verify the completed post-merge `developer` CI has that exact head SHA, and query Dependabot state. Do not dismiss npm alert 83 manually; the graph change must close it.
+
+## Concrete Steps
+
+From repository root:
+
+```bash
+pnpm install
+pnpm why @hono/node-server
+pnpm exec vitest run tests/mcp/sdk-hono-override.test.ts tests/mcp
+pnpm audit --prod --audit-level low
+pnpm audit --audit-level low
+pnpm check
+pnpm test:coverage
+pnpm test:e2e:smoke
+pnpm build
+pnpm rust:audit
+(cd src-tauri && cargo check --locked)
+```
+
+GitHub verification:
+
+```bash
+gh api repos/Artificial-Source/Junban/branches/developer/protection
+gh pr view <PR> --json headRefOid,mergeCommit,statusCheckRollup,reviews
+gh pr checks <PR> --watch
+gh run list --branch developer --commit <merge-sha>
+gh api repos/Artificial-Source/Junban/dependabot/alerts/83
+gh api repos/Artificial-Source/Junban/dependabot/alerts/42
+```
+
+## Validation and Acceptance
+
+Required local evidence:
+
+- frozen install succeeds;
+- dependency graph contains only adapter 2.0.11 for the relevant direct and SDK paths;
+- focused compatibility and existing MCP tests pass;
+- production and full pnpm audits return zero findings at low threshold;
+- `pnpm check`, coverage, smoke, and build pass;
+- Rust policy and locked cargo check pass;
+- docs, formatting, workflow trust, and clean-tree checks pass.
+
+Required GitHub evidence:
+
+- pre-change and post-change branch-protection snapshots show only the intentional required-context repair;
+- PR head SHA is recorded and every exact current required check succeeds on that SHA;
+- one non-author organization maintainer approves and the PR merges without bypass;
+- merge commit SHA is recorded and the completed default-branch CI run has that exact `headSha`;
+- npm alert 83 is fixed/closed;
+- Rust alert 42 is dismissed as tolerable risk with exact rationale and remains represented in the machine-checked allowlist.
+
+## Idempotence and Recovery
+
+- The scoped override and lockfile generation are deterministic under pnpm 10.29.1.
+- If compatibility fails, revert the override and keep release blocked; do not add an audit ignore.
+- If the PR fails, fix on the feature branch and rerun checks rather than bypassing protection.
+- If GitHub alert state lags after merge, re-query after the completed default-branch dependency scan; do not manually dismiss the npm alert.
+- The glib dismissal can be reopened immediately if upstream support, reachability, dependency path, or policy evidence changes.
+
+## Reviewers and Checkpoints
+
+- Planning checkpoint: independent implementation-plan review before code changes. Initial result: NOT APPROVED with RA-DELIVERY-001 and RA-REVIEW-001; both plan defects were corrected before re-review.
+- Final gate: one integrated specialist artifact must explicitly cover (1) security and adversarial/red-team analysis, (2) MCP API-contract and runtime integration, (3) documentation accuracy, and (4) CI/test/release correctness. Any unsupported perspective requires an additional named checkpoint before completion.
+- Finding ledger:
+
+| ID | Status | Finding | Resolution |
+| --- | --- | --- | --- |
+| CI-AUDIT-001 | open | CI fails on vulnerable transitive Hono adapter | Scoped override plus integration test and clean audits |
+| DEP-GLIB-001 | open | Open inherited glib alert is upstream-blocked but unreconciled in GitHub | Refresh evidence and dismiss as bounded tolerable risk |
+| RA-DELIVERY-001 | fixed | Plan did not verify effective protection or bind checks/runs to immutable SHAs | Added pre/post protection snapshots, exact current contexts, non-bypass approval, and SHA-bound PR/merge evidence |
+| RA-REVIEW-001 | fixed | Plan's single review gate did not name required risk perspectives | Required one explicit integrated artifact covering security/adversarial, MCP contract/integration, docs, and CI/test/release, with fallback specialist gates |
+
+## Artifacts and Notes
+
+- Failed CI: https://github.com/Artificial-Source/Junban/actions/runs/30053411457
+- npm alert: https://github.com/Artificial-Source/Junban/security/dependabot/83
+- Rust alert: https://github.com/Artificial-Source/Junban/security/dependabot/42
+- Advisory identities: `GHSA-frvp-7c67-39w9`, `GHSA-wrw7-89jp-8q8g`, `RUSTSEC-2024-0429`

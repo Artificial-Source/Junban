@@ -11,11 +11,15 @@ set -euo pipefail
 #   Web      — Standalone web server (Node.js only, no Rust needed)
 #
 # Files installed (all in $HOME, no sudo for the app itself):
-#   ~/.local/bin/junban                                    (desktop binary)
+#   ~/.local/bin/junban                                    (verified AppImage)
+#   ~/.local/bin/junban-web                                (source-web launcher)
+#   ~/.config/junban/source-web.json                       (private web config)
+#   ~/.local/share/junban/source-web/junban.db             (source-web data)
 #   ~/.local/share/applications/junban.desktop             (desktop entry)
 #   ~/.local/share/icons/hicolor/128x128/apps/junban.png   (icon)
 #
-# To uninstall: ./uninstall.sh
+# XDG_CONFIG_HOME and XDG_DATA_HOME replace the shown config/data roots when set.
+# To uninstall launchers while preserving data: ./uninstall.sh
 # ============================================================================
 
 VERSION="1.0.19"
@@ -44,6 +48,20 @@ DRY_RUN=false
 INSTALL_DESKTOP=false
 INSTALL_WEB=false
 NON_INTERACTIVE=false
+WEB_INSTALLED=false
+DESKTOP_INSTALLED=false
+WEB_FAILED=false
+DESKTOP_FAILED=false
+WEB_LAUNCHER_TEMP=""
+DESKTOP_ENTRY_TEMP=""
+STAGED_APPIMAGE=""
+
+cleanup_install_temps() {
+    [[ -z "${WEB_LAUNCHER_TEMP:-}" ]] || rm -f -- "$WEB_LAUNCHER_TEMP"
+    [[ -z "${DESKTOP_ENTRY_TEMP:-}" ]] || rm -f -- "$DESKTOP_ENTRY_TEMP"
+    [[ -z "${STAGED_APPIMAGE:-}" ]] || rm -f -- "$STAGED_APPIMAGE"
+}
+trap cleanup_install_temps EXIT
 
 # ============================================================================
 # Help
@@ -70,8 +88,8 @@ ${BOLD}EXAMPLES:${NC}
     ./install.sh --dry-run        # Preview what would happen
 
 ${BOLD}COMPONENTS:${NC}
-    Desktop    Tauri app (React + Rust) — needs pnpm, Node.js, cargo
-    Web        Standalone server — needs pnpm, Node.js only (no Rust)
+    Desktop    Verified Tauri AppImage (React + Rust) — needs pnpm, Node.js, cargo
+    Web        Built UI + token-protected loopback server — needs pnpm and Node.js
 
 ${BOLD}PLATFORM:${NC}
     This installer currently supports Linux only.
@@ -153,6 +171,67 @@ confirm() {
     echo -ne "${YELLOW}?${NC} ${prompt} ${DIM}[Y/n]${NC} "
     read -r reply
     [[ -z "$reply" || "$reply" =~ ^[Yy]$ ]]
+}
+
+assert_no_vite_api_token() {
+    local env_file
+    if [[ "${VITE_API_TOKEN+x}" == "x" ]]; then
+        print_error "Refusing to build source web assets while VITE_API_TOKEN is set in the shell."
+        print_info "Unset it and rebuild; full-admin tokens must never enter static assets."
+        return 1
+    fi
+
+    for env_file in \
+        "$SCRIPT_DIR/.env" \
+        "$SCRIPT_DIR/.env.local" \
+        "$SCRIPT_DIR/.env.production" \
+        "$SCRIPT_DIR/.env.production.local"; do
+        if [[ ( -f "$env_file" || -L "$env_file" ) ]] && \
+            grep -Eq '^[[:space:]]*(export[[:space:]]+)?VITE_API_TOKEN[[:space:]]*=' "$env_file"; then
+            print_error "Refusing to build source web assets: $(basename "$env_file") defines VITE_API_TOKEN."
+            print_info "Remove it and rebuild; enter API_TOKEN at runtime in Settings instead."
+            return 1
+        fi
+    done
+}
+
+resolve_native_rust_target() {
+    local rust_host
+    local -a rust_hosts=()
+    mapfile -t rust_hosts < <(rustc -vV | sed -n 's/^host: //p')
+    if [[ ${#rust_hosts[@]} -ne 1 || ! "${rust_hosts[0]}" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+        print_error "Could not determine the native Rust target safely from rustc -vV."
+        return 1
+    fi
+    rust_host="${rust_hosts[0]}"
+    if [[ "$rust_host" != *-linux-* ]]; then
+        print_error "The native Rust target is not Linux: $rust_host"
+        return 1
+    fi
+    if [[ -n "${CARGO_BUILD_TARGET:-}" && "$CARGO_BUILD_TARGET" != "$rust_host" ]]; then
+        print_error "CARGO_BUILD_TARGET=$CARGO_BUILD_TARGET is not the native target $rust_host."
+        print_info "Source AppImage installation is target-native; unset the cross target and retry."
+        return 1
+    fi
+    RUST_TARGET="$rust_host"
+}
+
+atomic_install_file() {
+    local source_path="$1"
+    local destination="$2"
+    local mode="$3"
+    local destination_dir temporary
+    destination_dir="$(dirname "$destination")"
+    mkdir -p "$destination_dir"
+    temporary="$(mktemp "$destination_dir/.junban-install.XXXXXX")"
+    if ! cp -- "$source_path" "$temporary" || ! chmod "$mode" "$temporary"; then
+        rm -f -- "$temporary"
+        return 1
+    fi
+    if ! mv -f -- "$temporary" "$destination"; then
+        rm -f -- "$temporary"
+        return 1
+    fi
 }
 
 DISTRO=$(detect_distro)
@@ -239,7 +318,7 @@ else
 fi
 
 if [[ "$INSTALL_DESKTOP" == "true" ]]; then
-    if ! command -v cargo &> /dev/null; then
+    if ! command -v cargo &> /dev/null || ! command -v rustc &> /dev/null; then
         MISSING_DEPS+=("rust/cargo")
     fi
 fi
@@ -414,41 +493,75 @@ print_success "Dependencies ready"
 # ============================================================================
 if [[ "$INSTALL_WEB" == "true" ]]; then
     echo ""
-    print_step "Building Junban web server..."
+    print_step "Building Junban source web server..."
 
-    if [[ "$DRY_RUN" == "true" ]]; then
-        print_dry "Would run: pnpm build"
+    WEB_BUILD_OK=true
+    if ! assert_no_vite_api_token; then
+        WEB_BUILD_OK=false
+    elif [[ "$DRY_RUN" == "true" ]]; then
+        print_dry "Would run: pnpm build (with no VITE_API_TOKEN source)"
     else
         cd "$SCRIPT_DIR"
         set +e
         pnpm build 2>&1 | tail -5
         BUILD_STATUS=${PIPESTATUS[0]}
         set -e
-
         if [[ "$BUILD_STATUS" -ne 0 ]]; then
             print_error "Web build failed"
-            exit "$BUILD_STATUS"
+            WEB_BUILD_OK=false
         fi
     fi
-    print_success "Web build complete"
 
-    echo ""
-    print_step "Installing web server launcher to ~/.local/bin..."
-    print_info "Launcher: ~/.local/bin/junban-web"
+    if [[ "$WEB_BUILD_OK" == "true" ]]; then
+        print_success "Web build complete"
+        WEB_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+        WEB_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+        WEB_CONFIG="$WEB_CONFIG_HOME/junban/source-web.json"
+        WEB_DATA_DIR="$WEB_DATA_HOME/junban/source-web"
+        WEB_LAUNCHER="$HOME/.local/bin/junban-web"
 
-    if [[ "$DRY_RUN" == "true" ]]; then
-        print_dry "Would create launcher script at ~/.local/bin/junban-web"
+        echo ""
+        print_step "Installing private source-web config and launcher..."
+        print_info "Launcher: $WEB_LAUNCHER"
+        print_info "Config:   $WEB_CONFIG"
+        print_info "Data:     $WEB_DATA_DIR/junban.db"
+
+        if [[ "$DRY_RUN" == "true" ]]; then
+            print_dry "Would create or reuse a mode-0600 config with a random 256-bit API token"
+            print_dry "Would create a launcher that serves dist and the API on 127.0.0.1:4822"
+            WEB_INSTALLED=true
+        else
+            if /usr/bin/env node "$SCRIPT_DIR/scripts/source-web-runtime.mjs" init \
+                --config "$WEB_CONFIG" --root "$SCRIPT_DIR" --data "$WEB_DATA_DIR"; then
+                mkdir -p "$HOME/.local/bin"
+                WEB_LAUNCHER_TEMP="$(mktemp "$HOME/.local/bin/.junban-web.XXXXXX")"
+                printf '%s\n' \
+                    '#!/usr/bin/env bash' \
+                    'set -euo pipefail' \
+                    "JUNBAN_SOURCE_ROOT=$(printf '%q' "$SCRIPT_DIR")" \
+                    "JUNBAN_SOURCE_CONFIG=$(printf '%q' "$WEB_CONFIG")" \
+                    "JUNBAN_SOURCE_DATA=$(printf '%q' "$WEB_DATA_DIR")" \
+                    'cd -- "$JUNBAN_SOURCE_ROOT"' \
+                    'exec /usr/bin/env node --import tsx "$JUNBAN_SOURCE_ROOT/scripts/source-web-runtime.mjs" --config "$JUNBAN_SOURCE_CONFIG" --root "$JUNBAN_SOURCE_ROOT" --data "$JUNBAN_SOURCE_DATA" "$@"' \
+                    > "$WEB_LAUNCHER_TEMP"
+                chmod 0755 "$WEB_LAUNCHER_TEMP"
+                mv -f -- "$WEB_LAUNCHER_TEMP" "$WEB_LAUNCHER"
+                WEB_LAUNCHER_TEMP=""
+                WEB_INSTALLED=true
+                print_success "Source-web launcher installed"
+                print_info "Run: junban-web"
+                print_info "Show the first-run token: junban-web token"
+            else
+                print_error "Source-web config validation or installation failed"
+                WEB_FAILED=true
+            fi
+        fi
     else
-        mkdir -p "$HOME/.local/bin"
-        cat > "$HOME/.local/bin/junban-web" << LAUNCHER
-#!/usr/bin/env bash
-# Junban Web Server launcher
-cd "$SCRIPT_DIR"
-exec node --import tsx src/server.ts "\$@"
-LAUNCHER
-        chmod +x "$HOME/.local/bin/junban-web"
-        print_success "Web server launcher installed"
-        print_info "Run: junban-web (starts on port 4822)"
+        WEB_FAILED=true
+    fi
+
+    if [[ "$WEB_FAILED" == "true" && "$INSTALL_DESKTOP" != "true" ]]; then
+        exit 1
     fi
 fi
 
@@ -457,14 +570,26 @@ fi
 # ============================================================================
 if [[ "$INSTALL_DESKTOP" == "true" ]]; then
     echo ""
-    print_step "Building Junban desktop app (this may take a few minutes)..."
+    print_step "Building a target-native Junban AppImage (this may take a few minutes)..."
 
-    if [[ "$DRY_RUN" == "true" ]]; then
-        print_dry "Would run: pnpm tauri build"
+    DESKTOP_BUILD_OK=true
+    RUST_TARGET=""
+    if ! resolve_native_rust_target; then
+        DESKTOP_BUILD_OK=false
     else
+        print_info "Rust target: $RUST_TARGET"
+    fi
+
+    if [[ "$DESKTOP_BUILD_OK" == "true" && "$DRY_RUN" == "true" ]]; then
+        print_dry "Would run: pnpm exec tauri build --target $RUST_TARGET"
+        print_dry "Would locate exactly one Junban_${VERSION}_*.AppImage for that target"
+        print_dry "Would verify the AppImage's exact bundled desktop-server manifest before replacement"
+        DESKTOP_INSTALLED=true
+    elif [[ "$DESKTOP_BUILD_OK" == "true" ]]; then
         cd "$SCRIPT_DIR"
         set +e
-        pnpm tauri build 2>&1 | while IFS= read -r line; do
+        TAURI_ENV_TARGET_TRIPLE="$RUST_TARGET" CARGO_BUILD_TARGET="$RUST_TARGET" \
+            pnpm exec tauri build --target "$RUST_TARGET" 2>&1 | while IFS= read -r line; do
             if [[ "$line" =~ Compiling[[:space:]]+([^ ]+)[[:space:]]+(.+) ]]; then
                 printf "  ${DIM}Compiling %s %s${NC}\n" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
             elif [[ "$line" =~ Bundling[[:space:]]+(.+) ]]; then
@@ -481,69 +606,90 @@ if [[ "$INSTALL_DESKTOP" == "true" ]]; then
         set -e
 
         if [[ "$BUILD_STATUS" -ne 0 ]]; then
-            echo ""
             print_error "Desktop build failed"
-            print_info "Check the build output above for errors."
-            if [[ "$INSTALL_WEB" != "true" ]]; then
-                exit "$BUILD_STATUS"
-            fi
+            DESKTOP_BUILD_OK=false
         else
-            RELEASE_DIR="$SCRIPT_DIR/src-tauri/target/release"
-            BINARY_NAME=""
-            for name in asf-junban junban "ASF Junban"; do
-                if [[ -f "$RELEASE_DIR/$name" ]]; then
-                    BINARY_NAME="$name"
-                    break
+            if [[ -n "${CARGO_TARGET_DIR:-}" ]]; then
+                if [[ "$CARGO_TARGET_DIR" == /* ]]; then
+                    TARGET_ROOT="$CARGO_TARGET_DIR"
+                else
+                    TARGET_ROOT="$SCRIPT_DIR/$CARGO_TARGET_DIR"
                 fi
-            done
-
-            if [[ -z "$BINARY_NAME" ]]; then
-                echo ""
-                print_error "Desktop build failed — no binary found in $RELEASE_DIR"
-                print_info "Check the build output above for errors."
-                # Don't exit if web was also selected — that part succeeded
-                if [[ "$INSTALL_WEB" != "true" ]]; then
-                    exit 1
-                fi
+            else
+                TARGET_ROOT="$SCRIPT_DIR/src-tauri/target"
+            fi
+            APPIMAGE_DIR="$TARGET_ROOT/$RUST_TARGET/release/bundle/appimage"
+            shopt -s nullglob
+            APPIMAGE_CANDIDATES=("$APPIMAGE_DIR"/Junban_"$VERSION"_*.AppImage)
+            shopt -u nullglob
+            if [[ ${#APPIMAGE_CANDIDATES[@]} -ne 1 ]]; then
+                print_error "Expected exactly one Junban_${VERSION}_*.AppImage in $APPIMAGE_DIR; found ${#APPIMAGE_CANDIDATES[@]}"
+                DESKTOP_BUILD_OK=false
+            elif [[ -L "${APPIMAGE_CANDIDATES[0]}" || ! -f "${APPIMAGE_CANDIDATES[0]}" ]]; then
+                print_error "The AppImage candidate is not a plain file."
+                DESKTOP_BUILD_OK=false
+            else
+                APPIMAGE_PATH="${APPIMAGE_CANDIDATES[0]}"
             fi
         fi
     fi
 
-    if [[ -n "${BINARY_NAME:-}" || "$DRY_RUN" == "true" ]]; then
-        print_success "Desktop build complete"
+    if [[ "$DESKTOP_BUILD_OK" == "true" && "$DRY_RUN" != "true" ]]; then
+        mkdir -p "$HOME/.local/bin"
+        STAGED_APPIMAGE="$(mktemp --suffix=.AppImage "$HOME/.local/bin/.Junban_${VERSION}.XXXXXX")"
+        if ! cp -- "$APPIMAGE_PATH" "$STAGED_APPIMAGE" || ! chmod 0755 "$STAGED_APPIMAGE"; then
+            print_error "Could not stage the AppImage; the previous install was not replaced."
+            DESKTOP_BUILD_OK=false
+        fi
+    fi
 
+    if [[ "$DESKTOP_BUILD_OK" == "true" && "$DRY_RUN" != "true" ]]; then
+        print_step "Verifying exact bundled desktop-server resources..."
+        VERIFY_TEMP_PARENT="${XDG_CACHE_HOME:-$HOME/.cache}/junban"
+        mkdir -p "$VERIFY_TEMP_PARENT"
+        if [[ -L "$VERIFY_TEMP_PARENT" || ! -d "$VERIFY_TEMP_PARENT" ]]; then
+            print_error "AppImage verification cache is not a plain directory: $VERIFY_TEMP_PARENT"
+            DESKTOP_BUILD_OK=false
+        else
+            chmod 0700 "$VERIFY_TEMP_PARENT"
+        fi
+        if [[ "$DESKTOP_BUILD_OK" == "true" ]] && ! /usr/bin/env node "$SCRIPT_DIR/scripts/verify-source-appimage.mjs" \
+            --target "$RUST_TARGET" --bundle "$STAGED_APPIMAGE" \
+            --temporary-parent "$VERIFY_TEMP_PARENT"; then
+            print_error "AppImage resource verification failed; the previous install was not replaced."
+            DESKTOP_BUILD_OK=false
+        fi
+    fi
+
+    if [[ "$DESKTOP_BUILD_OK" == "true" ]]; then
+        print_success "Desktop AppImage build and verification complete"
         ICON_SRC="$SCRIPT_DIR/src-tauri/icons/128x128.png"
-
         echo ""
-        print_step "Installing desktop app to ~/.local (no sudo needed)..."
-        print_info "Binary:  ~/.local/bin/junban"
-        print_info "Desktop: ~/.local/share/applications/junban.desktop"
-        print_info "Icon:    ~/.local/share/icons/hicolor/128x128/apps/junban.png"
+        print_step "Installing desktop AppImage to ~/.local (no sudo needed)..."
+        print_info "AppImage: ~/.local/bin/junban"
+        print_info "Desktop:  ~/.local/share/applications/junban.desktop"
+        print_info "Icon:     ~/.local/share/icons/hicolor/128x128/apps/junban.png"
 
         if [[ "$DRY_RUN" == "true" ]]; then
-            print_dry "Would copy binary to ~/.local/bin/junban"
-            print_dry "Would create desktop entry"
-            print_dry "Would install icon"
+            print_dry "Would atomically replace ~/.local/bin/junban only after verification"
+            print_dry "Would create the desktop entry and install the icon"
         else
-            # Binary
-            mkdir -p "$HOME/.local/bin"
-            cp "$RELEASE_DIR/$BINARY_NAME" "$HOME/.local/bin/junban"
-            chmod +x "$HOME/.local/bin/junban"
-            print_success "Binary installed"
+            if mv -f -- "$STAGED_APPIMAGE" "$HOME/.local/bin/junban"; then
+                STAGED_APPIMAGE=""
+                print_success "Verified AppImage installed"
 
-            # Icon
-            if [[ -f "$ICON_SRC" ]]; then
-                ICON_DIR="$HOME/.local/share/icons/hicolor/128x128/apps"
-                mkdir -p "$ICON_DIR"
-                cp "$ICON_SRC" "$ICON_DIR/junban.png"
-                print_success "Icon installed"
-            else
-                print_warning "Icon not found — skipping"
-            fi
+                if [[ -f "$ICON_SRC" && ! -L "$ICON_SRC" ]]; then
+                    ICON_DIR="$HOME/.local/share/icons/hicolor/128x128/apps"
+                    mkdir -p "$ICON_DIR"
+                    atomic_install_file "$ICON_SRC" "$ICON_DIR/junban.png" 0644
+                    print_success "Icon installed"
+                else
+                    print_warning "Icon not found — skipping"
+                fi
 
-            # Desktop entry
-            mkdir -p "$HOME/.local/share/applications"
-            cat > "$HOME/.local/share/applications/junban.desktop" << EOF
+                mkdir -p "$HOME/.local/share/applications"
+                DESKTOP_ENTRY_TEMP="$(mktemp "$HOME/.local/share/applications/.junban.XXXXXX")"
+                cat > "$DESKTOP_ENTRY_TEMP" << EOF
 [Desktop Entry]
 Name=Junban
 Comment=A local-first task manager with AI and plugins
@@ -553,17 +699,29 @@ Terminal=false
 Type=Application
 Categories=Office;ProjectManagement;
 EOF
-            print_success "Desktop entry created"
+                chmod 0644 "$DESKTOP_ENTRY_TEMP"
+                mv -f -- "$DESKTOP_ENTRY_TEMP" "$HOME/.local/share/applications/junban.desktop"
+                DESKTOP_ENTRY_TEMP=""
+                print_success "Desktop entry created"
+                DESKTOP_INSTALLED=true
 
-            if command -v update-desktop-database &>/dev/null; then
-                update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
-            fi
-
-            # Update icon cache if available
-            if command -v gtk-update-icon-cache &>/dev/null; then
-                gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
+                if command -v update-desktop-database &>/dev/null; then
+                    update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
+                fi
+                if command -v gtk-update-icon-cache &>/dev/null; then
+                    gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
+                fi
+            else
+                print_error "Could not install the verified AppImage; the previous install was preserved."
+                DESKTOP_FAILED=true
             fi
         fi
+    else
+        DESKTOP_FAILED=true
+    fi
+
+    if [[ "$DESKTOP_FAILED" == "true" && "$INSTALL_WEB" != "true" ]]; then
+        exit 1
     fi
 fi
 
@@ -581,25 +739,33 @@ fi
 # Done!
 # ============================================================================
 echo ""
-echo -e "${GREEN}${BOLD}╔═══════════════════════════════════════════════════════════╗${NC}"
-if [[ "$DRY_RUN" == "true" ]]; then
-    echo -e "${GREEN}${BOLD}║              Dry Run Complete!                            ║${NC}"
+if [[ "$WEB_FAILED" == "true" || "$DESKTOP_FAILED" == "true" ]]; then
+    echo -e "${YELLOW}${BOLD}Installation finished with errors.${NC}"
+elif [[ "$DRY_RUN" == "true" ]]; then
+    echo -e "${GREEN}${BOLD}Dry run complete. No changes were made.${NC}"
 else
-    echo -e "${GREEN}${BOLD}║              Installation Complete!                       ║${NC}"
+    echo -e "${GREEN}${BOLD}Installation complete.${NC}"
 fi
-echo -e "${GREEN}${BOLD}╚═══════════════════════════════════════════════════════════╝${NC}"
 echo ""
 
-if [[ "$INSTALL_DESKTOP" == "true" && -n "${BINARY_NAME:-}" ]]; then
-    echo -e "  ${GREEN}✓${NC} Junban Desktop App"
-    if [[ "$DRY_RUN" == "false" ]]; then
-        echo -e "    ${DIM}Launch from your app menu or run: junban${NC}"
+if [[ "$INSTALL_DESKTOP" == "true" ]]; then
+    if [[ "$DESKTOP_INSTALLED" == "true" ]]; then
+        echo -e "  ${GREEN}✓${NC} Junban Desktop AppImage"
+        if [[ "$DRY_RUN" == "false" ]]; then
+            echo -e "    ${DIM}Launch from your app menu or run: junban${NC}"
+        fi
+    else
+        echo -e "  ${RED}✗${NC} Junban Desktop AppImage was not installed"
     fi
 fi
 if [[ "$INSTALL_WEB" == "true" ]]; then
-    echo -e "  ${GREEN}✓${NC} Junban Web Server"
-    if [[ "$DRY_RUN" == "false" ]]; then
-        echo -e "    ${DIM}Run: junban-web (starts on port 4822)${NC}"
+    if [[ "$WEB_INSTALLED" == "true" ]]; then
+        echo -e "  ${GREEN}✓${NC} Junban Source Web Server"
+        if [[ "$DRY_RUN" == "false" ]]; then
+            echo -e "    ${DIM}Run: junban-web; retrieve the token with: junban-web token${NC}"
+        fi
+    else
+        echo -e "  ${RED}✗${NC} Junban Source Web Server was not installed"
     fi
 fi
 
@@ -607,6 +773,10 @@ echo ""
 if [[ "$DRY_RUN" == "true" ]]; then
     echo "Run without --dry-run to actually install."
 else
-    echo "To uninstall: ./uninstall.sh"
+    echo "To remove launchers while preserving source-web data: ./uninstall.sh"
 fi
 echo ""
+
+if [[ "$WEB_FAILED" == "true" || "$DESKTOP_FAILED" == "true" ]]; then
+    exit 1
+fi

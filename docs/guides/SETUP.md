@@ -57,6 +57,46 @@ git clone https://github.com/Artificial-Source/Junban.git
 cd Junban
 ```
 
+### Linux source installer
+
+After cloning the repository, Linux users can build and install either source surface without `sudo`:
+
+```bash
+./install.sh --desktop  # verified target-native AppImage
+./install.sh --web      # built frontend plus loopback API
+./install.sh --all      # attempt both; reports either partial failure and exits nonzero
+./install.sh --all --dry-run
+```
+
+The desktop path determines the native target from `rustc -vV`, invokes Tauri with that target explicitly, requires exactly one `Junban_<version>_*.AppImage`, extracts and validates its exact desktop-server manifest/resources, and only then atomically replaces `~/.local/bin/junban`. It does not install the bare Tauri executable. The desktop entry and icon also remain under `~/.local`, so installation itself needs no `sudo`; distro build libraries may still require a one-time system package install. A source-built AppImage is a packaged desktop runtime and uses the same OS AppData namespace and server-owned SQLite database as another packaged Junban desktop installation.
+
+The web path retains and serves the checkout's built `dist/` and `src/server.ts`; keep that checkout, its `node_modules`, and its build after installing. It creates or reuses:
+
+- launcher: `~/.local/bin/junban-web`
+- private config/token: `${XDG_CONFIG_HOME:-$HOME/.config}/junban/source-web.json` (`0600`, with a `0700` parent)
+- private SQLite data: `${XDG_DATA_HOME:-$HOME/.local/share}/junban/source-web/junban.db` (under a `0700` directory)
+
+This source-web database is deliberately separate from both repository dev-profile data and packaged AppData. Reinstalling from the same or a newer retained checkout replaces the launcher but reuses the valid config, token, and data. A symlinked, wrong-owner, wrong-mode, malformed, or noncanonical config fails closed instead of being sourced as shell code. The launcher owns the loopback host, port `4822`, exact local Host/origin defaults, frontend serving, SQLite path, and API token from that validated config; an ordinary shell `LOG_LEVEL` remains available, but shell attempts to override those authority fields are ignored. The build refuses any shell or Vite production env-stack definition of `VITE_API_TOKEN`, and neither the generated config nor static frontend receives `VITE_API_TOKEN`.
+
+First source-web run:
+
+```bash
+junban-web status
+junban-web token   # intentionally reveals the private full-admin token
+junban-web
+```
+
+Open `http://127.0.0.1:4822`, then open **Settings > Data > Server Connection**, choose **Remote server**, enter `http://127.0.0.1:4822`, paste the output of `junban-web token`, and save. The browser stores that token at runtime; do not append it to a URL or add it to a Vite environment file. Treat it as full-admin access.
+
+`./uninstall.sh` removes the launchers, desktop entry, and icon but preserves source-web config and data. After stopping `junban-web`, explicit destructive cleanup is:
+
+```bash
+rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/junban/source-web.json"
+rm -rf "${XDG_DATA_HOME:-$HOME/.local/share}/junban/source-web"
+```
+
+Review both expanded paths before running those commands. Removing the config loses the retained token; removing the data directory deletes source-web tasks and settings. Neither command affects packaged AppData.
+
 ### 2. Install Dependencies
 
 ```bash
@@ -240,7 +280,7 @@ pnpm cli -- storage migrate --source /vault --destination /new/junban.db --dry-r
 pnpm cli -- recovery list --db /path/to/junban.db  # List snapshots without bootstrapping app storage
 pnpm mcp             # Start MCP server against the dev-profile database
 pnpm tauri:dev       # Run desktop app in dev mode with isolated dev-profile data
-pnpm tauri:build     # Build desktop app binary (requires Rust)
+pnpm tauri:build     # Build resource-complete desktop packages (requires Rust)
 pnpm plugin:create   # Scaffold a plugin
 ```
 
@@ -322,9 +362,9 @@ pnpm tauri:dev
 pnpm tauri:build
 ```
 
-Produces platform-specific installers in `src-tauri/target/release/bundle/`.
+Produces platform-specific installers in `src-tauri/target/release/bundle/` when no explicit target is supplied; explicit-target output is under `src-tauri/target/<rust-target>/release/bundle/`. On Linux, run `./install.sh --desktop` rather than copying `target/.../release/asf-junban`: the bare executable omits required bundled desktop-server resources.
 
-Packaged installers use Tauri AppData rather than the repo's dev-profile paths, so you can keep a stable daily-use install alongside active development.
+Packaged installers and the source-built AppImage use Tauri AppData rather than the repo's dev-profile or source-web paths, so you can keep a stable daily-use install alongside active development or source-web data.
 
 If you want to override the defaults in `.env`, leave `DB_PATH` and `MARKDOWN_PATH` commented out unless you intentionally want a custom location. Use a dedicated per-user directory: on POSIX Junban repairs Node-owned storage roots to `0700`, while on Windows ACL inheritance remains OS-managed. For a cross-account shared Markdown vault only, set `JUNBAN_MARKDOWN_PRIVATE=false` and configure group permissions/ACLs yourself.
 

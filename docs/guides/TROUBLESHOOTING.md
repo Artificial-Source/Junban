@@ -105,12 +105,33 @@ First open **Settings > Advanced > Notifications** and read the runtime-specific
 
 If a channel throws, Junban records a privacy-safe `reminders` diagnostic and releases the occurrence through bounded backend retry. Settings > About > Error Logs should show status/runtime categories but never task titles or reminder IDs. Do not delete or edit reminder audit rows to force a retry; bring Junban online/running and let lease/claim expiry reconcile it. See [Reminder Notification Delivery](NOTIFICATIONS.md) for the matrix.
 
+## Linux source installation and source-web startup
+
+`./install.sh --desktop` installs a verified AppImage, not `src-tauri/target/.../release/asf-junban`. If a manually copied bare executable reports `DESKTOP_ARTIFACT_MISSING`, remove that copy and rerun the installer from a complete retained checkout. The installer determines and passes the native Rust target explicitly, requires exactly one versioned AppImage, and verifies its extracted desktop-server manifest before replacing `~/.local/bin/junban`. A build, ambiguous output, symlink, or verification failure leaves the previous executable in place. With `--all`, a successful source-web install is retained even if desktop fails (and vice versa), but the command reports each component and exits nonzero.
+
+For source web, inspect the validated configuration without starting the server:
+
+```bash
+junban-web status
+junban-web token
+```
+
+The default URL is `http://127.0.0.1:4822`. Enter that URL and the exact `junban-web token` output under **Settings > Data > Server Connection**; the health endpoint can load without a token, but protected API requests correctly return `401` until the browser has the token. Do not put the token in the URL, `VITE_API_TOKEN`, static assets, or a client environment file.
+
+The launcher serves `dist/` and the API from the checkout where `./install.sh --web` ran. If it reports that the built frontend or retained source is missing, restore that checkout and dependencies or rerun the installer from the checkout you intend to retain. Do not point it at packaged AppData: source-web SQLite is intentionally isolated at `${XDG_DATA_HOME:-$HOME/.local/share}/junban/source-web/junban.db`.
+
+A source-web config error mentioning a symbolic link, ownership, `0600`, `0700`, JSON, missing fields, or unsafe Host/origin defaults is fail-closed protection for the full-admin token. Do not source or loosen that file. Stop `junban-web`, inspect `${XDG_CONFIG_HOME:-$HOME/.config}/junban/source-web.json` and its parent, restore the exact private ownership/modes if the content is trusted, or move the suspect config aside and rerun `./install.sh --web` to generate a new token. Moving/removing the config does not delete the separate SQLite data, but every browser must be updated with the new token.
+
+`./uninstall.sh` intentionally preserves both the source-web config and data and prints their resolved locations. Only after stopping the server and confirming the paths should you explicitly remove them with the cleanup commands in [Setup](SETUP.md#linux-source-installer). Source-built desktop/AppImage data remains in packaged AppData and is also not deleted by the source uninstaller.
+
 ## Port already in use
 
 ```bash
 lsof -i :5173 | grep LISTEN
 kill <PID>
 ```
+
+For source web, inspect port `4822` instead. Its generated loopback port is config-owned rather than a shell override. Change a conflicting packaged desktop port through its recovery/settings flow; do not edit source-web authority fields ad hoc.
 
 Change the configured port only after identifying the process; avoid killing unrelated services.
 

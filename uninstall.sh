@@ -20,7 +20,12 @@ Removes:
   ~/.local/share/applications/junban.desktop
   ~/.local/share/icons/hicolor/128x128/apps/junban.png
 
-User data is not removed.
+Preserved by default:
+  ${XDG_CONFIG_HOME:-$HOME/.config}/junban/source-web.json
+  ${XDG_DATA_HOME:-$HOME/.local/share}/junban/source-web/
+
+After stopping junban-web, remove both preserved paths manually only if you
+intentionally want to delete the source-web token, settings, and task data.
 EOF
     exit 0
 elif [[ $# -gt 0 ]]; then
@@ -54,8 +59,13 @@ if [[ "$DRY_RUN" != "true" && -d "$HOME/.local/share/icons/hicolor" ]] && comman
     gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" >/dev/null 2>&1 || true
 fi
 
+SOURCE_WEB_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/junban/source-web.json"
+SOURCE_WEB_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/junban/source-web"
+
 if [[ "$DRY_RUN" == "true" ]]; then
     echo "Dry run complete. No source install files were removed. User data was not changed."
 else
     echo "Junban source install files removed. User data was not changed."
 fi
+echo "Preserved source-web config: $SOURCE_WEB_CONFIG"
+echo "Preserved source-web data:   $SOURCE_WEB_DATA"

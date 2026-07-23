@@ -42,8 +42,10 @@ Observed baseline:
    - Security reporting, issue forms, PR template, license, support guidance, branch target, setup, and release policy agree. GitHub Discussions is currently disabled, so no public doc may direct users there unless an authorized administrator separately enables it and records evidence.
    - `package.json` carries accurate open-source metadata used by the CLI package/release artifacts.
 
-4. **Documentation integrity**
+4. **Documentation and advertised-install integrity**
    - Canonical docs affected by the unified desktop architecture and release workflow are reviewed against code.
+   - The advertised Linux source desktop installer installs the verified AppImage/resource-complete package rather than a bare Tauri executable, and the advertised source web launcher serves the built UI with an explicit private token/config and usable onboarding path.
+   - Installer regression/smoke coverage proves the generated launchers and resource layout without mutating installed desktop or developer data.
    - Local links/images and important external links resolve.
    - `pnpm docs:check`, formatting, lint/typecheck as applicable, screenshot capture, image inspection, secret scan, and `pnpm check` pass.
 
@@ -55,7 +57,7 @@ Observed baseline:
 - [x] Preserved a clean implementation baseline at `552f04d`.
 - [x] Read project instructions, documentation index, README, release guide, and screenshot assets.
 - [x] Recorded initial GitHub community-profile and repository-metadata evidence.
-- [ ] Complete the independent documentation and screenshot-workflow audits.
+- [x] Completed independent documentation and screenshot-workflow audits; material findings DOC-REL-001 through DOC-PLUGIN-006 are tracked below.
 - [x] Gated the revised plan: planning recheck approved; RDOC-001 and RDOC-002 are resolved in-plan.
 - [ ] Implement a reproducible, isolated screenshot capture workflow or document why manual native capture is required for a surface.
 - [ ] Replace/add the curated screenshot set and inspect every final image.
@@ -68,6 +70,12 @@ Observed baseline:
 - GitHub does not currently recognize the detailed `docs/guides/CONTRIBUTING.md` as the repository's standard contribution file, even though it is linked from the README.
 - Current screenshot files are already compact (roughly 48–92 KiB each), so visual currency and coverage—not raw size—are the primary reason to refresh them.
 - The repository's external description/topics are empty despite a substantial README. Source documentation can recommend and record the desired values, but changing GitHub settings is a separate external action.
+- `install.sh --desktop` currently copies the bare `target/release/asf-junban` binary and omits mandatory Tauri `desktop-server` resources, so the documented source desktop install fails packaged admission.
+- `install.sh --web` builds `dist` but launches `src/server.ts` without `API_SERVE_FRONTEND=true` or an explicit token, so it neither serves the UI nor admits protected API calls.
+- Several contributor docs retained pre-cutover Tauri/browser direct-service and historical AppData wording even though the canonical active architecture is fetch to one Hono/better-sqlite3 owner; ADR 0002 also needs an explicit supersession/addendum.
+- The current release channel is unsigned for Apple/Windows OS trust even though README install prose does not warn users about expected Gatekeeper/SmartScreen behavior.
+- The plugin `Daily Digest` example promises task/project reads but only renders static text and logs refresh; its permissions and example count also drifted.
+- A concise five-to-six-image gallery is more readable than the current eleven-image set. Today, task detail, project board, populated calendar, productivity, and optionally Matrix cover the product better; hosted access needs a real packaged capture and must never be simulated in Vite/Tauri dev.
 
 ## Decision Log
 
@@ -150,7 +158,14 @@ The capture workflow must use Node 22 and pnpm 10.29.1. On this host, invoke `/u
 5. For packaged-only desktop-hosting controls, either capture the actual packaged UI with redacted synthetic config or use a different truthful public surface. Never fake packaged capability in a browser screenshot.
 6. Optimize images losslessly or with visually inspected high quality, review each image, and scan visible/textual evidence for secrets and host-specific values.
 
-### Phase 3 — Public documentation and community health
+### Phase 3 — Repair advertised source installers
+
+1. Change Linux desktop source installation to install a resource-complete verified AppImage/package, never the bare Tauri executable.
+2. Change source web installation to generate/reuse a private explicit token/config, serve the built frontend on loopback, use a stable source-web data path, and give the user an intentional way to retrieve the token for first-run connection.
+3. Update uninstall/data-retention behavior and setup/troubleshooting guidance without deleting user data implicitly.
+4. Add isolated installer contract/smoke tests for dry-run paths, generated launchers, frontend serving/auth, and resource verification.
+
+### Phase 4 — Public documentation and community health
 
 1. Reorder/refine README around: product value, current hero/gallery, install, first run, core features, local data/backup/hosted access, interfaces, development, docs, contributing, security, license.
 2. Add or repair GitHub-recognized contribution/conduct/support entry points while keeping one canonical detailed guide.
@@ -160,7 +175,7 @@ The capture workflow must use Node 22 and pnpm 10.29.1. On this host, invoke `/u
 6. Add a Code of Conduct only after the maintainer-policy checkpoint is satisfied. Remove or replace the disabled Discussions contact link unless enablement receives separate administrator approval.
 7. Record recommended external GitHub description/topics/homepage/social-preview; keep mutations recommendation-only unless separately authorized, and record before/after evidence if applied.
 
-### Phase 4 — Validation and final review
+### Phase 5 — Validation and final review
 
 1. Run the capture workflow from a clean/disposable environment and prove it does not mutate developer or packaged data.
 2. Verify every README image exists, decodes, has expected dimensions, and is referenced exactly as intended.
@@ -219,7 +234,7 @@ External release blockers remain governed by `docs/guides/RELEASES.md`, especial
 
 - Planning gate: initial review blocked on RDOC-001/RDOC-002; the revised release-state and policy-authority rules received APPROVE with no remaining blocker.
 - Implementation review: docs auditor focused on truthfulness, onboarding, links, contribution health, and screenshot claims.
-- Test/CI checkpoint: inspect capture isolation and ensure it is excluded from the ordinary test suite unless deliberately invoked.
+- Test/CI checkpoint: inspect capture isolation and ensure it is excluded from the ordinary test suite unless deliberately invoked; inspect source-installer fixtures/smokes for private disposable paths and no destructive user-data behavior.
 
 Finding ledger:
 
@@ -227,7 +242,13 @@ Finding ledger:
 | --- | --- | --- | --- |
 | RDOC-001 | fixed-in-plan | Default-branch next-release screenshots/claims could be mistaken for features in `releases/latest` v1.0.19 | Added explicit release-state ownership, visible README labeling, and activation sequencing tied to tagged/external evidence |
 | RDOC-002 | fixed-in-plan; policy checkpoint pending | Plan could invent a Code of Conduct owner/contact and relied on disabled Discussions | Added maintainer approval checkpoint; prohibited mailbox/channel invention and unauthorized repository-setting mutations |
-| pending | open | Independent documentation and screenshot audits in progress | Populate before implementation |
+| DOC-REL-001 | open | `install.sh --desktop` copies a bare Tauri binary without mandatory server resources | Install and verify resource-complete AppImage/package; add regression/smoke coverage |
+| DOC-INSTALL-002 | open | `install.sh --web` does not serve `dist` and has no usable explicit token path | Generate private config/token, serve frontend on loopback, test UI/health/auth |
+| DOC-ARCH-003 | open | Contributor docs contradict the one-Hono-owner active architecture | Normalize exact stale locations and amend/supersede ADR 0002 |
+| DOC-RELEASE-004 | open | README/current release omit unsigned macOS/Windows OS-trust caveat | Add truthful stable-channel warning; external release-body change remains authorization-dependent |
+| DOC-SUPPORT-005 | open | Issue chooser points to disabled Discussions | Replace with an active support route unless enablement is separately authorized |
+| DOC-PLUGIN-006 | open | Daily Digest plugin tutorial does not implement its stated behavior | Make tutorial code/permissions/count truthful and portable |
+| SCREEN-001 | open | Eleven June screenshots are redundant and predate current UI/runtime work | Add isolated capture tooling and replace with curated current set; packaged-only capture must be real |
 
 ## Artifacts and Notes
 

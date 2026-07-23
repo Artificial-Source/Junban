@@ -27,7 +27,7 @@ describe("Tauri hardening configuration", () => {
     expect(allowedPaths.join("\n")).not.toMatch(/\$DOCUMENT|\$DOWNLOAD/);
   });
 
-  it("isolates quick capture to event and self-hide capabilities", () => {
+  it("isolates quick capture to event, self-hide, and read-only runtime admission", () => {
     const mainCapability = readJson<{ windows: string[]; permissions: Array<string | object> }>(
       "src-tauri/capabilities/default.json",
     );
@@ -44,7 +44,11 @@ describe("Tauri hardening configuration", () => {
 
     expect(mainCapability.windows).toEqual(["main"]);
     expect(captureCapability.windows).toEqual(["quick-capture"]);
-    expect(captureCapability.permissions).toEqual(["core:window:allow-hide", "core:event:default"]);
+    expect(captureCapability.permissions).toEqual([
+      "core:window:allow-hide",
+      "core:event:default",
+      "allow-desktop-runtime-config",
+    ]);
     expect(rustEntry).toContain('const QUICK_CAPTURE_WINDOW_LABEL: &str = "quick-capture"');
     expect(rustEntry).toContain("hides_instead_of_closing(&label)");
     expect(rustEntry).toContain("api.prevent_close()");
@@ -52,7 +56,7 @@ describe("Tauri hardening configuration", () => {
     expect(applicationEntry).toContain("installNativeLifecycleEarly()");
   });
 
-  it("grants desktop server credentials and recovery commands only to the main window", () => {
+  it("grants Quick Capture read-only runtime config while keeping runtime mutations main-only", () => {
     const nativeCapability = readJson<{
       windows: string[];
       permissions: Array<string | object>;
@@ -64,8 +68,8 @@ describe("Tauri hardening configuration", () => {
       path.join(process.cwd(), "src-tauri/src/desktop_sidecar.rs"),
       "utf-8",
     );
-    const runtimePermissions = [
-      "allow-desktop-runtime-config",
+    const readOnlyRuntimePermission = "allow-desktop-runtime-config";
+    const mutatingRuntimePermissions = [
       "allow-desktop-runtime-retry",
       "allow-desktop-runtime-set-port",
       "allow-desktop-restore-pre-cutover-backup",
@@ -73,8 +77,11 @@ describe("Tauri hardening configuration", () => {
     ];
 
     expect(nativeCapability.windows).toEqual(["main"]);
-    expect(nativeCapability.permissions).toEqual(expect.arrayContaining(runtimePermissions));
-    for (const permission of runtimePermissions) {
+    expect(nativeCapability.permissions).toEqual(
+      expect.arrayContaining([readOnlyRuntimePermission, ...mutatingRuntimePermissions]),
+    );
+    expect(quickCapability.permissions).toContain(readOnlyRuntimePermission);
+    for (const permission of mutatingRuntimePermissions) {
       expect(quickCapability.permissions).not.toContain(permission);
     }
     expect(sidecarSource).toContain("JUNBAN_DESKTOP_OWNER_LOCK");

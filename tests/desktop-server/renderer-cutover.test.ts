@@ -52,7 +52,10 @@ describe("packaged renderer authority gate", () => {
     const graph = await collectStaticGraph("src/ui/start-quick-capture.tsx");
     const relative = [...graph].map((file) => path.relative(ROOT, file).replaceAll("\\", "/"));
     const packagedGate = main.indexOf("if (!isPackagedDesktopRenderer())");
-    const quickAdmission = main.indexOf("await loadPackagedDesktopRuntimeConfig()", packagedGate);
+    const quickAdmission = main.indexOf(
+      "await loadPackagedQuickCaptureRuntimeConfig()",
+      packagedGate,
+    );
     const quickImport = main.indexOf("await startQuickCaptureGraph()", quickAdmission);
     expect(packagedGate).toBeGreaterThan(-1);
     expect(quickAdmission).toBeGreaterThan(packagedGate);
@@ -76,27 +79,39 @@ describe("packaged renderer authority gate", () => {
       await readFile(path.join(ROOT, "src-tauri/capabilities/quick-capture.json"), "utf8"),
     ) as { windows: string[]; permissions: string[] };
     expect(capability.windows).toEqual(["quick-capture"]);
-    expect(capability.permissions).toContain("allow-desktop-runtime-config");
+    expect(capability.permissions).toContain("allow-desktop-runtime-connection-config");
+    expect(capability.permissions).not.toContain("allow-desktop-runtime-config");
     expect(capability.permissions).not.toContain("allow-desktop-runtime-retry");
     expect(capability.permissions).not.toContain("allow-desktop-runtime-set-port");
+    expect(capability.permissions).not.toContain("allow-desktop-runtime-set-hosted-access");
+    expect(capability.permissions).not.toContain("allow-desktop-runtime-rotate-token");
     expect(capability.permissions).not.toContain("allow-desktop-restore-pre-cutover-backup");
     expect(capability.permissions).not.toContain("allow-desktop-runtime-request-restart");
 
     const rust = await readFile(path.join(ROOT, "src-tauri/src/desktop_runtime.rs"), "utf8");
+    const mainConfigStart = rust.indexOf("pub(crate) fn desktop_runtime_config(");
+    const mainConfigCommand = rust.slice(
+      mainConfigStart,
+      rust.indexOf("\n}\n", mainConfigStart) + 3,
+    );
+    expect(mainConfigCommand).toContain("require_main_window(&window)?");
+
     const configCommand = rust.slice(
-      rust.indexOf("pub(crate) fn desktop_runtime_config("),
+      rust.indexOf("pub(crate) fn desktop_runtime_connection_config("),
       rust.indexOf("pub(crate) fn desktop_runtime_retry("),
     );
-    expect(configCommand).toContain("require_runtime_config_window(&window)?");
+    expect(configCommand).toContain("require_quick_capture_window(&window)?");
     for (const mutatingCommand of [
       "desktop_runtime_retry",
       "desktop_runtime_set_port",
+      "desktop_runtime_set_hosted_access",
+      "desktop_runtime_rotate_token",
       "desktop_restore_pre_cutover_backup",
     ]) {
       const start = rust.indexOf(`pub(crate) fn ${mutatingCommand}(`);
       const body = rust.slice(start, rust.indexOf("\n}\n", start) + 3);
       expect(body).toContain("require_main_window(&window)?");
-      expect(body).not.toContain("require_runtime_config_window");
+      expect(body).not.toContain("require_quick_capture_window");
     }
   });
 

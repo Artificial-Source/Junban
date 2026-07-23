@@ -25,8 +25,11 @@ const APP_COMMANDS: &[&str] = &[
     "durable_rename_database_artifact",
     "durable_remove_database_artifact",
     "desktop_runtime_config",
+    "desktop_runtime_connection_config",
     "desktop_runtime_retry",
     "desktop_runtime_set_port",
+    "desktop_runtime_set_hosted_access",
+    "desktop_runtime_rotate_token",
     "desktop_restore_pre_cutover_backup",
     "desktop_runtime_request_restart",
 ];

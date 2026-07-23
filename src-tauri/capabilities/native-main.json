@@ -19,6 +19,8 @@
     "allow-desktop-runtime-config",
     "allow-desktop-runtime-retry",
     "allow-desktop-runtime-set-port",
+    "allow-desktop-runtime-set-hosted-access",
+    "allow-desktop-runtime-rotate-token",
     "allow-desktop-restore-pre-cutover-backup",
     "allow-desktop-runtime-request-restart"
   ]

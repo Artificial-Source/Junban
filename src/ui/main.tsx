@@ -2,6 +2,7 @@ import {
   isPackagedDesktopRenderer,
   listenForPackagedDesktopRuntimeFailure,
   loadPackagedDesktopRuntimeConfig,
+  loadPackagedQuickCaptureRuntimeConfig,
   normalizeDesktopRuntimeError,
   restorePackagedDesktopPreCutoverBackup,
   retryPackagedDesktopRuntimeConfig,
@@ -176,7 +177,7 @@ async function main(): Promise<void> {
 
   if (quickCapture) {
     try {
-      await loadPackagedDesktopRuntimeConfig();
+      await loadPackagedQuickCaptureRuntimeConfig();
       await startQuickCaptureGraph();
     } catch {
       renderQuickCaptureDesktopFailure();

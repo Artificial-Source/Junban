@@ -43,8 +43,9 @@ A local prototype bundled `src/server.ts` with esbuild (2.4 MiB plus better-sqli
 - [x] Atomically land native ownership, legacy recovery, protocol handshake, and packaged renderer cutover so no intermediate build can activate both drivers.
 - [x] Harden Phase 2 Quick Capture admission, existing-authority validation, downgrade-guard preservation, Windows-safe interrupted publication, and recursive Linux bundle evidence.
 - [x] Close verified Phase 2 database-review findings UDS-DB-001 through UDS-DB-003 with guarded one-shot recovery, crash-resumable publication, and SQLite-authoritative owner reclamation.
-- [ ] Add hosted-access and login-start Settings controls (Phase 3; not implemented or claimed here).
-- [ ] Complete the remaining cross-platform migration/lifecycle/recovery matrix, broad validation, sequential specialist review, and real native/Tailnet dogfood.
+- [x] Add Phase 3 native/backend hosted-access authority, restart-bound token/config mutation, exact Host/origin/static policy, and hidden OS-login autostart, plus typed frontend helpers.
+- [ ] Build and accessibility-review the visual Hosted Web Access / login-start Settings card; run real packaged Tailnet dogfood.
+- [ ] Complete the remaining cross-platform migration/lifecycle/recovery matrix, broad validation, and sequential specialist review.
 
 ## Surprises & Discoveries
 
@@ -61,6 +62,8 @@ A local prototype bundled `src/server.ts` with esbuild (2.4 MiB plus better-sqli
 - Staged-resource manifest verification alone cannot prove installer inclusion. Tauri must receive the recursive `resources/desktop-server/` directory, and the Linux release job now inventories the actual DEB for the nested manifest, runtime, server, frontend, and native addon.
 - The owner guard was already stronger than its diagnostic JSON: successful SQLite `BEGIN EXCLUSIVE` proves no conforming owner remains. Consulting marker PID liveness after that proof created only false permanent blocks (PID reuse and partial publication), so the marker is now atomically replaceable diagnostics under the guard.
 - Keeping explicit restore in Rust would have duplicated ownership and recovery semantics. The bundled server entry can admit a token-free exact one-shot operation before environment loading/service composition, allowing normal packaged and served startup to replay the same transition under the same Node guard.
+- Quick Capture needs the bearer token for its loopback fetch transport but does not need hosting authority. A separate exact connection command/response keeps full config, hostname guidance, mutation authority, token reveal, and autostart permissions main-only without weakening Quick Capture startup admission.
+- Initial native window visibility must be false for a flash-free login start. Normal setup explicitly reveals it, while exact `--hidden` leaves the renderer alive to start the ordinary sidecar in the tray; the single-instance callback reveals only launches without that exact argument.
 
 ## Decision Log
 
@@ -112,7 +115,7 @@ Accepted: first-cutover code may remove generation-bound legacy candidates only 
 
 ### D10 — Quick Capture receives read-only admission, not runtime ownership
 
-Accepted: packaged Quick Capture must install the same fixed loopback URL/token before importing even its event-only graph, preventing future API imports from freezing `BASE` at `/api`. Its capability and Rust label check expose only `desktop_runtime_config`; failed admission renders a focused instruction to use main-window recovery. Retry, repair, restore, restart, Settings, sql.js, and direct services remain unreachable.
+Accepted: packaged Quick Capture must install the same fixed loopback URL/token before importing even its event-only graph, preventing future API imports from freezing `BASE` at `/api`. Its capability and Rust label check expose only `desktop_runtime_connection_config`; failed admission renders a focused instruction to use main-window recovery. Full runtime config, retry, repair, hosting/token mutation, restore, restart, autostart, Settings, sql.js, and direct services remain unreachable.
 
 ### D11 — Actual installer inventory is release evidence
 
@@ -125,6 +128,14 @@ Accepted: Rust stops only its managed child, then invokes `recover-pre-cutover` 
 The SQLite exclusive transaction is ownership authority. `owner.lock` remains atomic bounded diagnostics; once the guard is acquired, bounded plain stale/partial/reused-PID state can be removed without interpreting PID liveness. Unsafe marker/guard entries remain fail-closed.
 
 Rejected: duplicating SQLite lock semantics and crash recovery in Rust, or relying on recovery-button visibility while leaving the command boundary able to mutate a database owned by `share:host:start`.
+
+### D13 — Split renderer admission and native-owned hosted config
+
+Accepted: strict native config v2 owns port, hosted state, maximum-eight normalized exact ASCII DNS names, and generation; token authority remains a separate private atomic file. Main receives full authority and mutation/retry/autostart capability. Quick Capture receives one smaller exact connection response. Every mutation stops the child before atomic publication and authenticated restart; retry may explicitly replace stale renderer state after a post-write startup failure.
+
+Accepted: hosted mode remains a loopback-only server behind user-managed Tailscale Serve. Off means no packaged static frontend route; on adds only exact configured Hosts and `https://hostname` origins. Junban returns display-only command/URL guidance and never executes Tailscale.
+
+Rejected: wildcard binding/origins, deriving hostnames from requests, passing full hosting metadata to Quick Capture, reverting a newly written token after startup uncertainty, coupling login start to hosted access, or building the visual card in this backend wave.
 
 ## Context and Orientation
 
@@ -320,6 +331,22 @@ Recorded local evidence (Node 22.22.0/module ABI 127, pnpm 10.29.1, Rust 1.93.0,
 - `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, and `cargo test --locked` — passed; 21 Rust tests passed.
 - Rebuilt `x86_64-unknown-linux-gnu` target-native resources, prepared and manifest-verified the Tauri artifact, and passed `pnpm test:desktop-server`. The staged smoke ran recovery without an API token while its configured HTTP port was occupied, verified exact backup publication and DB/WAL/SHM archive bytes, received only the bounded completion message, and observed clean process exit.
 - Broad `pnpm test` ran 4,580 tests: 4,573 passed and 5 skipped; two assertions in `tests/config/tauri-hardening.test.ts` failed because baseline `6a44075` already grants Quick Capture the read-only `allow-desktop-runtime-config` permission while those unchanged assertions still require it absent. Neither file is changed by this remediation; the scoped packaged-runtime, renderer-cutover, and Quick Capture tests pass. Per scope, this unrelated baseline inconsistency is reported rather than changed.
+
+### Phase 3 native/backend authority — 2026-07-23
+
+Implemented native runtime config v2 migration and validation, exact hostname authority, hosted-off/on child environment, restart-bound port/hosting mutation and token rotation, split main/Quick Capture runtime responses, static Host validation, typed frontend helper APIs, and Tauri autostart 2.5.1 with exact hidden-login behavior. Native config/token/autostart remain outside complete backup. The main window starts native-hidden and normal setup explicitly shows it; manual second-instance launch reveals a hidden app. No code invokes or configures Tailscale.
+
+The visual Settings card and real Tailnet dogfood remain explicitly pending.
+
+Recorded local evidence (Node 22.23.1, pnpm 10.29.1, Linux x86_64):
+
+- Full Vitest run — 376 files passed; 4,592 tests passed and 5 skipped.
+- Focused hosted/runtime/config/API suite — 5 files / 35 tests passed.
+- `cargo test` — 28 Rust tests passed; `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check` passed.
+- `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm docs:check`, `pnpm workflow:check`, and `pnpm db:check` passed.
+- `pnpm build` passed, including the production theme-CSS check.
+- Target-native resources were prepared and manifest-verified; `pnpm test:desktop-server` passed its staged smoke.
+- `pnpm rust:audit` passed with zero vulnerabilities and the existing individually reviewed warning policy.
 
 ### UDS-DB-002 partial-temporary replay follow-up
 

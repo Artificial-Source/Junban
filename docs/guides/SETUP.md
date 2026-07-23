@@ -25,6 +25,10 @@ Junban depends on native Node packages such as `better-sqlite3`. Prebuilt binari
 
 Rust and Tauri system libraries are only needed if you want to build the desktop app. The web UI runs without them. You do not need to install a global Tauri CLI; the repo uses the local `@tauri-apps/cli` package through `pnpm` scripts.
 
+Packaged desktop also pins Tauri autostart 2.5.1. Login start is off until the main-window setting enables it, is independent from hosted access and complete backup, and launches the ordinary app/server with exact `--hidden` tray behavior. A normal/manual launch remains visible; launching a second instance manually reveals the already-running hidden app.
+
+Packaged hosted-web authority is also off by default. When the later main-window Settings control enables it with at least one exact Tailnet/MagicDNS hostname, Junban continues to bind only `127.0.0.1`, serves the packaged frontend through that same AppData server/database, and admits only exact configured Hosts and HTTPS origins. Junban displays `tailscale serve --bg http://127.0.0.1:<port>` but does not install, invoke, log into, or configure Tailscale. Tailscale installation, ACLs, certificates, hostname choice, and Serve state remain operator-owned. The native/backend API and typed frontend helpers are present; this wave does not yet claim the visual Settings card or real Tailnet dogfood.
+
 Desktop reminder banners use the pinned Rust `tauri-plugin-notification` implementation. On Windows, install Junban through its installer before testing notifications; a development or portable executable may not have the app identity/Start-menu registration Windows expects. The native API submits immediate notifications only. Scheduled notifications, actions, and notification-click task routing are not part of the current desktop contract; the in-app toast **View** action opens the task while Junban is running. See [Reminder Notification Delivery](NOTIFICATIONS.md).
 
 ### Web and desktop runtime requirements

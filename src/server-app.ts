@@ -320,11 +320,11 @@ export function createServerApplication({
     return limit(c, next);
   });
 
-  app.use("/api/*", async (c, next) => {
-    if (!isAllowedHostHeader(c.req.header("Host"), env)) {
-      logger.warn(
-        `Rejected API request with disallowed Host header: ${c.req.header("Host") ?? "<missing>"}`,
-      );
+  app.use("*", async (c, next) => {
+    const requiresAllowedHost =
+      env.API_SERVE_FRONTEND || c.req.path === "/api" || c.req.path.startsWith("/api/");
+    if (requiresAllowedHost && !isAllowedHostHeader(c.req.header("Host"), env)) {
+      logger.warn("Rejected request with a disallowed Host header");
       return c.json({ error: "Invalid Host header" }, 403);
     }
     await next();

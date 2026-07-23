@@ -627,6 +627,39 @@ fn http_probe(port: u16, path: &str, token: Option<&str>) -> Result<(), DesktopR
     Ok(())
 }
 
+fn allowed_api_hosts(config: &DesktopRuntimeLaunchConfig) -> String {
+    let mut hosts = vec!["127.0.0.1", "localhost", "tauri.localhost"];
+    if config.hosted_access {
+        hosts.extend(config.hostnames.iter().map(String::as_str));
+    }
+    hosts.join(",")
+}
+
+fn serve_frontend(config: &DesktopRuntimeLaunchConfig) -> &'static str {
+    if config.hosted_access {
+        "true"
+    } else {
+        "false"
+    }
+}
+
+fn allowed_api_origins(config: &DesktopRuntimeLaunchConfig) -> String {
+    let mut origins = vec![
+        "tauri://localhost".to_string(),
+        "http://tauri.localhost".to_string(),
+        "https://tauri.localhost".to_string(),
+    ];
+    if config.hosted_access {
+        origins.extend(
+            config
+                .hostnames
+                .iter()
+                .map(|hostname| format!("https://{hostname}")),
+        );
+    }
+    origins.join(",")
+}
+
 fn command_for(spec: &SidecarLaunchSpec) -> Command {
     let mut command = Command::new(&spec.artifact.node);
     let resources = spec
@@ -662,6 +695,9 @@ fn command_for(spec: &SidecarLaunchSpec) -> Command {
         "JUNBAN_DESKTOP_SIDECAR_PROTOCOL",
         "JUNBAN_DESKTOP_SIDECAR_BUILD_VERSION",
         "JUNBAN_DESKTOP_SIDECAR_OPERATION",
+        "JUNBAN_DESKTOP_RUNTIME_HOSTED_ACCESS",
+        "JUNBAN_DESKTOP_RUNTIME_HOSTNAMES",
+        "JUNBAN_DESKTOP_RUNTIME_CONFIG_GENERATION",
         "JUNBAN_DESKTOP_LEGACY_DB_DIR",
         "JUNBAN_DESKTOP_SERVER_DB_DIR",
         "JUNBAN_DESKTOP_OWNER_LOCK",
@@ -690,13 +726,22 @@ fn command_for(spec: &SidecarLaunchSpec) -> Command {
         ),
         ("API_HOST", "127.0.0.1".into()),
         ("API_PORT", spec.config.port.to_string()),
-        (
-            "API_ALLOWED_ORIGINS",
-            "tauri://localhost,http://tauri.localhost,https://tauri.localhost".into(),
-        ),
-        ("API_ALLOWED_HOSTS", "127.0.0.1,localhost".into()),
+        ("API_ALLOWED_ORIGINS", allowed_api_origins(&spec.config)),
+        ("API_ALLOWED_HOSTS", allowed_api_hosts(&spec.config)),
         ("API_TOKEN", spec.config.api_token.clone()),
-        ("API_SERVE_FRONTEND", "true".into()),
+        ("API_SERVE_FRONTEND", serve_frontend(&spec.config).into()),
+        (
+            "JUNBAN_DESKTOP_RUNTIME_HOSTED_ACCESS",
+            spec.config.hosted_access.to_string(),
+        ),
+        (
+            "JUNBAN_DESKTOP_RUNTIME_HOSTNAMES",
+            spec.config.hostnames.join(","),
+        ),
+        (
+            "JUNBAN_DESKTOP_RUNTIME_CONFIG_GENERATION",
+            spec.config.config_generation.to_string(),
+        ),
         (
             "FRONTEND_DIST_PATH",
             spec.artifact.frontend.to_string_lossy().into_owned(),
@@ -1461,12 +1506,47 @@ mod tests {
         assert_eq!(manager.snapshot(), (ManagerPhase::Stopped, false));
     }
 
+    fn launch_config(hosted_access: bool) -> DesktopRuntimeLaunchConfig {
+        DesktopRuntimeLaunchConfig {
+            port: 4822,
+            hosted_access,
+            // Disabled config may retain an exact hostname for the next enable.
+            hostnames: vec!["device.tailnet.ts.net".into()],
+            config_generation: 3,
+            api_token: "a".repeat(64),
+        }
+    }
+
+    #[test]
+    fn hosted_environment_is_exact_and_never_changes_the_loopback_bind() {
+        let off = launch_config(false);
+        assert_eq!(serve_frontend(&off), "false");
+        assert_eq!(
+            allowed_api_hosts(&off),
+            "127.0.0.1,localhost,tauri.localhost"
+        );
+        assert_eq!(
+            allowed_api_origins(&off),
+            "tauri://localhost,http://tauri.localhost,https://tauri.localhost"
+        );
+
+        let on = launch_config(true);
+        assert_eq!(serve_frontend(&on), "true");
+        assert_eq!(
+            allowed_api_hosts(&on),
+            "127.0.0.1,localhost,tauri.localhost,device.tailnet.ts.net"
+        );
+        assert_eq!(
+            allowed_api_origins(&on),
+            "tauri://localhost,http://tauri.localhost,https://tauri.localhost,https://device.tailnet.ts.net"
+        );
+        assert!(!allowed_api_hosts(&on).contains('*'));
+        assert!(!allowed_api_origins(&on).contains('*'));
+    }
+
     #[test]
     fn redacted_launch_config_debug_never_contains_the_token() {
-        let config = DesktopRuntimeLaunchConfig {
-            port: 4822,
-            api_token: "a".repeat(64),
-        };
+        let config = launch_config(true);
         let debug = format!("{config:?}");
         assert!(debug.contains("[REDACTED]"));
         assert!(!debug.contains(&config.api_token));

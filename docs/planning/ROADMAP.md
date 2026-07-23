@@ -196,7 +196,7 @@ Full browser-based client (requires Junban Sync).
 - Motivation engine: Eat the Frog, Dopamine Menu, Task Jar, Framer Motion animations
 - MCP server with tool, resource, and prompt support for external agent integration
 - CLI companion with core task commands
-- Tauri desktop app + verified server-owned AppData SQLite + auto-updater + global quick capture
+- Tauri desktop app + verified server-owned AppData SQLite + native hosted-access/login-start authority + auto-updater + global quick capture (visual hosted-access Settings UX remains pending)
 - CI/CD pipeline (GitHub Actions) + Husky pre-commit hooks + Dependabot
 - DevOps: graceful shutdown, uncaught exception handlers, `.nvmrc`, security policy
 - API key encryption at rest (AES-256-GCM)

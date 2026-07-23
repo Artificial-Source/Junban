@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-desktop-runtime-set-hosted-access"
+description = "Enables the desktop_runtime_set_hosted_access command without any pre-configured scope."
+commands.allow = ["desktop_runtime_set_hosted_access"]
+
+[[permission]]
+identifier = "deny-desktop-runtime-set-hosted-access"
+description = "Denies the desktop_runtime_set_hosted_access command without any pre-configured scope."
+commands.deny = ["desktop_runtime_set_hosted_access"]

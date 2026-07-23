@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-desktop-runtime-rotate-token"
+description = "Enables the desktop_runtime_rotate_token command without any pre-configured scope."
+commands.allow = ["desktop_runtime_rotate_token"]
+
+[[permission]]
+identifier = "deny-desktop-runtime-rotate-token"
+description = "Denies the desktop_runtime_rotate_token command without any pre-configured scope."
+commands.deny = ["desktop_runtime_rotate_token"]

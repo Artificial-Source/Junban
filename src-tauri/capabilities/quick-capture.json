@@ -6,6 +6,6 @@
   "permissions": [
     "core:window:allow-hide",
     "core:event:default",
-    "allow-desktop-runtime-config"
+    "allow-desktop-runtime-connection-config"
   ]
 }

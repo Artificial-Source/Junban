@@ -93,6 +93,30 @@ describe("server application composition", () => {
     }
   });
 
+  it("accepts only the newly launched token after native-style token rotation", async () => {
+    const beforeRotation = createServerApp({ env, services, logger });
+    const afterRotation = createServerApp({
+      env: createEnv({ API_TOKEN: "rotated-server-app-token" }),
+      services,
+      logger,
+    });
+    fetchApps.push(beforeRotation, afterRotation);
+
+    const acceptedBefore = await beforeRotation.request("http://localhost/api/tasks", {
+      headers: { Authorization: "Bearer server-app-token", Host: "localhost" },
+    });
+    expect(acceptedBefore.status).toBe(200);
+
+    const rejectedOld = await afterRotation.request("http://localhost/api/tasks", {
+      headers: { Authorization: "Bearer server-app-token", Host: "localhost" },
+    });
+    expect(rejectedOld.status).toBe(401);
+    const acceptedNew = await afterRotation.request("http://localhost/api/tasks", {
+      headers: { Authorization: "Bearer rotated-server-app-token", Host: "localhost" },
+    });
+    expect(acceptedNew.status).toBe(200);
+  });
+
   it("keeps authentication rate limits local to each application instance", async () => {
     const limited = createServerApp({ env, services, logger });
     const fresh = createServerApp({ env, services, logger });
@@ -260,6 +284,30 @@ describe("server application composition", () => {
     expect(preflight.headers.get("access-control-allow-origin")).toBe("https://app.example");
     expect(preflight.headers.get("access-control-allow-headers")).toContain("Authorization");
     expect(preflight.headers.get("access-control-allow-headers")).toContain("Idempotency-Key");
+
+    const rejectedOrigin = await app.request("http://localhost/api/tasks", {
+      method: "OPTIONS",
+      headers: {
+        Host: "localhost",
+        Origin: "https://evil.example",
+        "Access-Control-Request-Method": "GET",
+      },
+    });
+    expect(rejectedOrigin.headers.get("access-control-allow-origin")).toBeNull();
+  });
+
+  it("keeps the packaged frontend unreachable when serving is disabled", async () => {
+    const app = createServerApp({
+      env: createEnv({ API_SERVE_FRONTEND: "false", FRONTEND_DIST_PATH: undefined }),
+      services,
+      logger,
+    });
+    fetchApps.push(app);
+
+    const response = await app.request("http://localhost/today", {
+      headers: { Host: "localhost" },
+    });
+    expect(response.status).toBe(404);
   });
 
   it("preserves static frontend assets and SPA fallback outside /api", async () => {
@@ -275,11 +323,18 @@ describe("server application composition", () => {
       const app = createServerApp({ env: staticEnv, services, logger });
       fetchApps.push(app);
 
-      const asset = await app.request("http://localhost/app.js", {
-        headers: { Host: "localhost" },
+      const rejectedAsset = await app.request("http://evil.example/app.js", {
+        headers: { Host: "evil.example" },
+      });
+      expect(rejectedAsset.status).toBe(403);
+      await expect(rejectedAsset.json()).resolves.toEqual({ error: "Invalid Host header" });
+
+      const asset = await app.request("http://proxy.example/app.js", {
+        headers: { Host: "proxy.example", Origin: "https://app.example" },
       });
       expect(asset.status).toBe(200);
       expect(asset.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
+      expect(asset.headers.get("access-control-allow-origin")).toBe("https://app.example");
       await expect(asset.text()).resolves.toBe("console.log('junban');");
 
       const fallback = await app.request("http://localhost/today", {

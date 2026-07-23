@@ -4,7 +4,8 @@ mod desktop_sidecar;
 mod durable_persistence;
 
 use desktop_runtime::{
-    desktop_restore_pre_cutover_backup, desktop_runtime_config, desktop_runtime_retry,
+    desktop_restore_pre_cutover_backup, desktop_runtime_config, desktop_runtime_connection_config,
+    desktop_runtime_retry, desktop_runtime_rotate_token, desktop_runtime_set_hosted_access,
     desktop_runtime_set_port, DesktopRuntimeState,
 };
 use durable_persistence::{
@@ -313,7 +314,21 @@ fn deliver_native_reminder(
     Ok(NativeReminderDeliveryOutcome { accepted: true })
 }
 
+fn launch_args_request_hidden<I, S>(args: I) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<std::ffi::OsStr>,
+{
+    args.into_iter()
+        .any(|argument| argument.as_ref() == std::ffi::OsStr::new("--hidden"))
+}
+
 fn show_main_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+        let _ = app.set_dock_visibility(true);
+    }
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         let _ = window.show();
         let _ = window.set_focus();
@@ -460,9 +475,15 @@ fn cancel_shutdown(window: tauri::WebviewWindow, app: tauri::AppHandle) -> Resul
 
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            show_main_window(app);
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !launch_args_request_hidden(args) {
+                show_main_window(app);
+            }
         }))
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec!["--hidden"]),
+        ))
         .manage(Mutex::new(ShutdownHandshake::default()))
         .manage(ReminderHeartbeat::default())
         .manage(DesktopRuntimeState::default())
@@ -480,8 +501,11 @@ pub fn run() {
             durable_rename_database_artifact,
             durable_remove_database_artifact,
             desktop_runtime_config,
+            desktop_runtime_connection_config,
             desktop_runtime_retry,
             desktop_runtime_set_port,
+            desktop_runtime_set_hosted_access,
+            desktop_runtime_rotate_token,
             desktop_restore_pre_cutover_backup,
             desktop_runtime_request_restart
         ])
@@ -490,11 +514,12 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
+            let hidden_launch = launch_args_request_hidden(std::env::args_os());
             #[cfg(target_os = "macos")]
-            {
+            if hidden_launch {
                 app.handle()
-                    .set_activation_policy(tauri::ActivationPolicy::Regular)?;
-                app.handle().set_dock_visibility(true)?;
+                    .set_activation_policy(tauri::ActivationPolicy::Accessory)?;
+                app.handle().set_dock_visibility(false)?;
             }
 
             let menu = tauri::menu::MenuBuilder::new(app)
@@ -526,6 +551,9 @@ pub fn run() {
                 .build(app)?;
 
             app.state::<ReminderHeartbeat>().start(app.handle().clone());
+            if !hidden_launch {
+                show_main_window(app.handle());
+            }
 
             Ok(())
         })
@@ -582,10 +610,19 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        hides_instead_of_closing, native_notification_body, validate_native_reminder_payload,
-        NativeReminderPayload, ReminderHeartbeatState, ShutdownAction, ShutdownRequestPayload,
-        REMINDER_OCCURRENCE_ID_MAX_CHARS, REMINDER_TASK_ID_MAX_CHARS, REMINDER_TITLE_MAX_CHARS,
+        hides_instead_of_closing, launch_args_request_hidden, native_notification_body,
+        validate_native_reminder_payload, NativeReminderPayload, ReminderHeartbeatState,
+        ShutdownAction, ShutdownRequestPayload, REMINDER_OCCURRENCE_ID_MAX_CHARS,
+        REMINDER_TASK_ID_MAX_CHARS, REMINDER_TITLE_MAX_CHARS,
     };
+
+    #[test]
+    fn only_the_exact_autostart_argument_requests_hidden_launch() {
+        assert!(launch_args_request_hidden(["junban", "--hidden"]));
+        assert!(!launch_args_request_hidden(["junban"]));
+        assert!(!launch_args_request_hidden(["junban", "--hidden=true"]));
+        assert!(!launch_args_request_hidden(["junban", "--Hidden"]));
+    }
 
     #[test]
     fn main_and_quick_capture_hide_instead_of_destroying_on_window_close() {

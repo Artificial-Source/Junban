@@ -233,7 +233,7 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 | `API_PORT` | number | `4822` | Standalone Hono API server port |
 | `API_HOST` | string | `127.0.0.1` | Standalone API bind host |
 | `API_ALLOWED_ORIGINS` | string | optional | Comma-separated extra browser origins allowed by API CORS |
-| `API_ALLOWED_HOSTS` | string | optional | Comma-separated Host header names allowed for LAN/Tailnet/reverse-proxy API access |
+| `API_ALLOWED_HOSTS` | string | optional | Comma-separated Host header names allowed for standalone API and frontend requests |
 | `API_TOKEN` | string | optional | Explicit shared bearer token required for protected standalone/Vite-inline `/api` routes |
 | `API_SERVE_FRONTEND` | boolean | `false` | Serve the built frontend from the Hono API server |
 | `FRONTEND_DIST_PATH` | string | `./dist` | Built frontend directory when `API_SERVE_FRONTEND=true` |
@@ -305,7 +305,7 @@ Vite keeps shell values above `.env.<mode>.local`, `.env.<mode>`, `.env.local`, 
 
 ## 9+ remediation notes
 
-- API exposure config distinguishes CORS origins from Host-header validation. Use `API_ALLOWED_HOSTS` for accepted LAN/Tailnet/reverse-proxy hostnames and `API_ALLOWED_ORIGINS` for browser origins; neither is authentication.
+- API exposure config distinguishes CORS origins from Host-header validation. Every standalone request is Host-validated, including non-API paths when frontend serving is disabled. Use `API_ALLOWED_HOSTS` for accepted LAN/Tailnet/reverse-proxy hostnames and `API_ALLOWED_ORIGINS` for browser origins; neither is authentication.
 - Runtime auth never follows from loopback binding or request metadata. `/api/session-token`, cookie bootstrap, `API_LOCAL_DEV_SESSION`, and `API_ALLOW_UNAUTHENTICATED_LAN` are removed; protected routes require an explicit `API_TOKEN`.
 - Security-relevant boolean environment variables accept only trim/case-normalized `true` or `false`; malformed values fail configuration loading.
 - Public `/api/health` routes return only `{ ok: true }`; saved diagnostics stay in authenticated UI/support flows.

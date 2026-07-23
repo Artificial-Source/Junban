@@ -304,6 +304,12 @@ describe("server application composition", () => {
     });
     fetchApps.push(app);
 
+    const rejectedHost = await app.request("http://evil.example/", {
+      headers: { Host: "evil.example" },
+    });
+    expect(rejectedHost.status).toBe(403);
+    await expect(rejectedHost.json()).resolves.toEqual({ error: "Invalid Host header" });
+
     const response = await app.request("http://localhost/today", {
       headers: { Host: "localhost" },
     });

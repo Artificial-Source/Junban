@@ -321,9 +321,7 @@ export function createServerApplication({
   });
 
   app.use("*", async (c, next) => {
-    const requiresAllowedHost =
-      env.API_SERVE_FRONTEND || c.req.path === "/api" || c.req.path.startsWith("/api/");
-    if (requiresAllowedHost && !isAllowedHostHeader(c.req.header("Host"), env)) {
+    if (!isAllowedHostHeader(c.req.header("Host"), env)) {
       logger.warn("Rejected request with a disallowed Host header");
       return c.json({ error: "Invalid Host header" }, 403);
     }

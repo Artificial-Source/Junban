@@ -6,6 +6,8 @@ export const DESKTOP_SERVER_ENV = Object.freeze({
   mode: "JUNBAN_DESKTOP_SIDECAR",
   protocol: "JUNBAN_DESKTOP_SIDECAR_PROTOCOL",
   expectedBuildVersion: "JUNBAN_DESKTOP_SIDECAR_BUILD_VERSION",
+  legacyDatabaseDirectory: "JUNBAN_DESKTOP_LEGACY_DB_DIR",
+  serverDatabaseDirectory: "JUNBAN_DESKTOP_SERVER_DB_DIR",
 } as const);
 
 export const DESKTOP_SERVER_BUILD_COMPATIBILITY = Object.freeze({

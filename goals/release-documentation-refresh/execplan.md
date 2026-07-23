@@ -64,7 +64,7 @@ Observed baseline:
 - [x] Repaired the advertised Linux source desktop and source-web installers, with isolated contract coverage and canonical setup/troubleshooting guidance.
 - [x] Refreshed README, community files, package metadata, screenshot ownership notes, and affected canonical docs; preserved explicit external maintainer/policy follow-ups.
 - [x] Resolved DOC-ARCH-003 and DOC-PLUGIN-006: active-transport documentation now names the fetch/Hono owner and the Daily Digest example uses supported async reads with synchronous cached rendering.
-- [x] Validated docs, links, images, privacy, package metadata, and repository hygiene with the scoped commands recorded below.
+- [x] Validated docs, links, images, privacy, package metadata, installers, exact AppImage contents, production build, full unit/integration suite, browser smoke/accessibility suite, audits, and repository hygiene with the commands recorded below.
 - [ ] Run a final docs-specialist review and close all material findings.
 
 ## Surprises & Discoveries
@@ -78,6 +78,8 @@ Observed baseline:
 - A concise generated gallery is more readable than the current eleven-image set. Today, task detail, project board, populated calendar, productivity, and Matrix cover the product; hosted access was captured from a real isolated packaged runtime and was never simulated in Vite/Tauri dev.
 - The first generated pass retained a 2025-06-18 clock. Because these are pre-release current-state assets, the canonical frozen workspace now uses Thursday 2026-07-23; rerunning the capture produced consistent populated views at that date.
 - The host shell currently resolves Node 24 first while Junban's native addon is built for Node 22 ABI 127. Documentation validation and screenshot commands must run with `/usr/bin` first in `PATH` on this machine, per the existing project constraint.
+- A fresh explicit-target AppImage exposed a packaging-specific integrity defect after the source-installer fix: Tauri/linuxdeploy added `$ORIGIN` RPATH metadata to the already manifest-checked Node SEA, changing its exact bytes after the pre-bundle gate. Custom AppImage files are copied too early to repair this. Linux source and release builds now restore the already verified artifact into the completed AppDir, repack with the original bounded AppImage runtime, and exact-verify the candidate before atomic replacement or signing.
+- The first broad Vitest invocation uncovered a legitimate randomized CLI boundary rather than an installer regression: Junban's URL-safe generated task IDs can begin with `-`, and Commander interpreted those IDs as options for `done`, `edit`, and `delete`. Those commands now admit dashed generated IDs while preserving known-option and excess-argument validation; deterministic built-CLI coverage replaced reliance on chance.
 
 ## Decision Log
 
@@ -196,8 +198,8 @@ The capture workflow must use Node 22 and pnpm 10.29.1. On this host, invoke `/u
 Commands will be refined after the audit. Expected baseline:
 
 ```bash
-export PATH="$HOME/.nvm/versions/node/v22.22.0/bin:$PATH"
-pnpm <readme-screenshot-command>
+export PATH="/usr/bin:$PATH"
+pnpm screenshots:readme
 pnpm docs:check
 pnpm format:check
 pnpm check
@@ -248,8 +250,10 @@ Finding ledger:
 | --- | --- | --- | --- |
 | RDOC-001 | fixed-in-plan | Default-branch next-release screenshots/claims could be mistaken for features in `releases/latest` v1.0.19 | Added explicit release-state ownership, visible README labeling, and activation sequencing tied to tagged/external evidence |
 | RDOC-002 | fixed-in-plan; policy checkpoint pending | Plan could invent a Code of Conduct owner/contact and relied on disabled Discussions | Added maintainer approval checkpoint; prohibited mailbox/channel invention and unauthorized repository-setting mutations |
-| DOC-REL-001 | fixed | `install.sh --desktop` copied a bare Tauri binary without mandatory server resources | Installer now builds exactly one native AppImage, extracts and verifies the exact bundled desktop-server manifest/resources, and atomically replaces the previous executable only after verification; isolated installer tests cover rejection paths |
+| DOC-REL-001 | fixed | `install.sh --desktop` copied a bare Tauri binary without mandatory server resources | Installer now builds exactly one native AppImage, finalizes and exact-verifies its bundled desktop-server manifest/resources, and atomically replaces the previous executable only after verification; isolated installer tests cover rejection paths |
 | DOC-INSTALL-002 | fixed | `install.sh --web` did not serve `dist` and had no usable explicit token path | Source-web install now generates/reuses a private validated config and token, serves built UI plus protected API on loopback, preserves data on uninstall, and has contract/smoke coverage |
+| DOC-APPIMAGE-007 | fixed | Tauri/linuxdeploy changed the manifest-checked Node SEA after the pre-bundle gate by adding `$ORIGIN` RPATH metadata | Linux source/release packaging now restores the prepared artifact into the completed AppDir, repacks with the original bounded runtime, exact-verifies the candidate, and only then atomically replaces or signs it; focused tests and a real x86_64 AppImage passed |
+| CLI-REL-008 | fixed | Generated task IDs beginning with `-` were parsed as unknown options by built CLI mutation commands | Scoped dashed positional admission to `done`, `edit`, and `delete`, retained parser validation, documented the contract, and added deterministic executable coverage |
 | DOC-ARCH-003 | fixed | Contributor docs contradicted the one-Hono-owner active architecture | Normalized the audited contributor, architecture, frontend, performance, and ADR locations; retained sql.js only as explicitly internal characterization/cutover/recovery coverage |
 | DOC-RELEASE-004 | fixed (source docs) | README/current release omit unsigned macOS/Windows OS-trust caveat | README now identifies v1.0.19 as unsigned on macOS/Windows, describes expected Gatekeeper/SmartScreen prompts without bypass guidance, and does not claim checksums/trust labels for that release. The existing GitHub release-body mutation remains unperformed and requires maintainer authorization/evidence. |
 | DOC-SUPPORT-005 | fixed | Issue chooser points to disabled Discussions | Added active `question.yml` using the existing `question` label, root `.github/SUPPORT.md`, privacy/redaction guidance, and a config link to the form; blank issues are disabled and no Discussions link remains. |
@@ -276,5 +280,13 @@ Validation evidence:
 - `PATH=/usr/bin:$PATH pnpm format:check`, `pnpm lint`, `pnpm typecheck`, and `git diff --check` passed.
 - Image inspection decoded all eight retained PNGs: seven are 1440×900 and the isolated packaged hosted-access capture is 1251×887. README image targets and nonempty alt text were checked; no removed screenshot filename remains referenced.
 - A changed-text privacy scan found no suspected credentials or personal paths. `PATH=/usr/bin:$PATH pnpm pack --dry-run` completed and reported valid package metadata.
+- The actual source-web installer completed in a private disposable HOME; its generated launcher started the built frontend and token-protected loopback API, unauthenticated API access returned 401, authenticated access returned 200, the SPA returned 200, token retrieval stayed private, and uninstall removed launchers/runtime files while retaining data.
+- A fresh explicit-target Linux x86_64 AppImage build reproduced linuxdeploy's post-manifest ELF mutation. After integrating the finalizer, the real 181 MiB candidate was restored, repacked, and accepted by `verify-source-appimage.mjs` with exact desktop-server manifest bytes.
+- Focused release-validation coverage passed with 25 tests across the source installer, AppImage finalizer, and built CLI executable, including deterministic dashed task IDs.
+- `PATH=/usr/bin:$PATH pnpm check` passed after the CLI correction: 380 test files, 4,716 passed tests, and 5 skipped tests, plus lint, formatting, documentation, workflow, migration-chain, and type checks.
+- `PATH=/usr/bin:$PATH pnpm build` passed; existing Vite browser-externalization and large-chunk notices remain warnings, and the built theme CSS gate passed.
+- `PATH=/usr/bin:$PATH pnpm test:e2e:smoke` passed 36/36 Chromium smoke and accessibility scenarios, including the Settings tab matrix and mobile/zoom/focus coverage.
+- Production and full dependency audits reported no high or critical vulnerability. One moderate transitive advisory remains in `@modelcontextprotocol/sdk`'s unused `@hono/node-server@1.19.14` static-file helper; Junban's MCP transport is stdio, and Junban's direct Hono server dependency is 2.0.11. `pnpm rust:audit` reported zero vulnerabilities and 17 individually reviewed warnings under policy through 2026-10-12.
+- All important public GitHub URLs returned HTTP 200. Public-text and PNG-string privacy scans passed, all eight PNGs decoded at the documented dimensions, and no validation listener/process remained.
 
 `pnpm screenshots:readme` is intentionally not rerun for this prose/community change because the current base already passed it; its isolation and package script are unchanged.

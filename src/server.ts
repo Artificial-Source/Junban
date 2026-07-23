@@ -16,6 +16,7 @@ import {
   validateDesktopServerContract,
   type DesktopServerContract,
 } from "./desktop-server/protocol.js";
+import { prepareDesktopStorageAuthorityFromEnvironment } from "./desktop-server/storage-authority.js";
 import { createServerApplication } from "./server-app.js";
 import { createServerProcessLifecycle } from "./server-lifecycle.js";
 import { createServerRuntime } from "./server-runtime.js";
@@ -60,6 +61,10 @@ async function startServer(): Promise<void> {
       process.exitCode = desktopShutdownExitCode(desktopControl.shutdownReason);
       return;
     }
+  }
+
+  if (desktopContract) {
+    await prepareDesktopStorageAuthorityFromEnvironment(process.env, desktopContract.buildVersion);
   }
 
   const env = loadEnv();

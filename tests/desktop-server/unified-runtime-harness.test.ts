@@ -1,6 +1,7 @@
 import http from "node:http";
 import { describe, expect, it } from "vitest";
 import {
+  exactFlatRecord,
   isPrivateTempPath,
   preparedArtifactPath,
   request,
@@ -38,6 +39,12 @@ describe("unified desktop runtime harness helpers", () => {
     expect(isPrivateTempPath("/tmp/junban-runtime")).toBe(false);
     expect(isPrivateTempPath("/tmp")).toBe(false);
     expect(isPrivateTempPath("/home/test/.cache/junban-runtime")).toBe(true);
+  });
+
+  it("compares exact inventories independently of JSON object key order", () => {
+    expect(exactFlatRecord({ tasks: 1, projects: 2 }, { projects: 2, tasks: 1 })).toBe(true);
+    expect(exactFlatRecord({ tasks: 1 }, { tasks: 2 })).toBe(false);
+    expect(exactFlatRecord({ tasks: 1 }, { tasks: 1, projects: 0 })).toBe(false);
   });
 
   it("connects to loopback while sending the configured Host and exposes a bounded response", async () => {

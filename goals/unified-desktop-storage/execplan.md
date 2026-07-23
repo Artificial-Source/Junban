@@ -45,6 +45,7 @@ A local prototype bundled `src/server.ts` with esbuild (2.4 MiB plus better-sqli
 - [x] Close verified Phase 2 database-review findings UDS-DB-001 through UDS-DB-003 with guarded one-shot recovery, crash-resumable publication, and SQLite-authoritative owner reclamation.
 - [x] Add Phase 3 native/backend hosted-access authority, restart-bound token/config mutation, exact Host/origin/static policy, and hidden OS-login autostart, plus typed frontend helpers.
 - [x] Build the visual Hosted Web Access / login-start Settings card (jsdom coverage + production build; real packaged Tailnet dogfood and cross-platform accessibility review remain pending).
+- [x] Repair the packaged sql.js-to-Drizzle migration-journal handoff and pass the real Node 22 Linux unified-runtime cutover/rollback acceptance harness.
 - [ ] Complete the remaining cross-platform migration/lifecycle/recovery matrix, broad validation, and sequential specialist review.
 
 ## Surprises & Discoveries
@@ -64,6 +65,8 @@ A local prototype bundled `src/server.ts` with esbuild (2.4 MiB plus better-sqli
 - Keeping explicit restore in Rust would have duplicated ownership and recovery semantics. The bundled server entry can admit a token-free exact one-shot operation before environment loading/service composition, allowing normal packaged and served startup to replay the same transition under the same Node guard.
 - Quick Capture needs the bearer token for its loopback fetch transport but does not need hosting authority. A separate exact connection command/response keeps full config, hostname guidance, mutation authority, token reveal, and autostart permissions main-only without weakening Quick Capture startup admission.
 - Initial native window visibility must be false for a flash-free login start. Normal setup explicitly reveals it, while exact `--hidden` leaves the renderer alive to start the ordinary sidecar in the tray; the single-instance callback reveals only launches without that exact argument.
+- The authority cutover copied a valid full sql.js image, but migration authority did not cross drivers: `migrate-web.ts` records `__junban_web_migrations`, while Drizzle reads only `__drizzle_migrations`. The real unified harness therefore reached Node migration `0000` and failed on existing `app_settings`. Table existence cannot safely repair this because it cannot prove data migrations. The staged SQL/meta chain now authorizes an exact transactional journal handoff after backup.
+- Once that defect was fixed, the unified harness exposed a representation-only inventory comparison: the canonical complete-backup checksum and all inventory values matched, but Node's parsed response used a different object-key insertion order than the sql.js fixture. The harness now compares the exact flat key/value shape independently of insertion order while retaining the checksum assertion; no data-parity assertion was removed.
 
 ## Decision Log
 
@@ -136,6 +139,12 @@ Accepted: strict native config v2 owns port, hosted state, maximum-eight normali
 Accepted: hosted mode remains a loopback-only server behind user-managed Tailscale Serve. Off means no packaged static frontend route; on adds only exact configured Hosts and `https://hostname` origins. Junban returns display-only command/URL guidance and never executes Tailscale.
 
 Rejected: wildcard binding/origins, deriving hostnames from requests, passing full hosting metadata to Quick Capture, reverting a newly written token after startup uncertainty, coupling login start to hosted access, or building the visual card in this backend wave.
+
+### D14 — Migration authority crosses drivers by exact journal handoff
+
+Accepted: only a populated database with no Drizzle journal and an existing valid web journal is eligible. The migration SQL files plus staged `meta/_journal.json` define canonical order, SQL hash, and `folderMillis`; web IDs must be unique and exactly the non-empty contiguous prefix in original application order. After the ordinary pre-mutation backup, Node creates and populates Drizzle's standard journal in one transaction with bound hash/timestamp values, then invokes Drizzle for only the suffix. Full prefixes execute no DDL twice, partial prefixes execute only remaining migrations, and reruns follow the true Drizzle path without another handoff backup.
+
+Rejected: inferring applied migrations from table/column presence, replaying `0000`, accepting unknown/gapped/out-of-order IDs, importing browser-only sql.js/raw modules into Node, mutating the retained legacy source/cutover backup, or creating a journal without a recoverable pre-mutation snapshot. A populated database without verifiable migration authority fails closed with explicit recovery guidance.
 
 ## Context and Orientation
 
@@ -412,3 +421,19 @@ Recorded local evidence (Node 22, pnpm 10.29.1, Linux x86_64):
 - Full UI project (`pnpm exec vitest run --project ui`) — 165 files / 1,741 tests passed.
 - `pnpm typecheck`, `pnpm lint`, `pnpm format:check` — passed.
 - `pnpm build` — production Vite build and theme CSS verification passed.
+
+### Packaged sql.js-to-Drizzle journal handoff repair — 2026-07-25
+
+The real unified-runtime fixture proved that authority publication and schema migration were not yet joined across drivers. The retained historical image correctly carried all application tables and the complete `__junban_web_migrations` prefix, but the published better-sqlite3 process saw no `__drizzle_migrations`, retried `0000_cool_spencer_smythe`, and failed at `table app_settings already exists`. `runMigrations()` now treats the staged SQL files and `meta/_journal.json` as the only cross-driver migration authority. It validates the exact web-journal schema, timestamps, unique known IDs, and original-order non-empty contiguous prefix before mutation; requires the ordinary on-disk backup; transactionally creates Drizzle's standard journal with bound exact hashes/`folderMillis`; and applies only the suffix. Handoff injection proves rollback leaves the original database bytes unchanged, and an idempotent rerun neither hands off nor rotates another backup. The retained legacy source and cutover backup remain untouched because migration still runs only after server-generation publication.
+
+The acceptance harness then reached its next assertion: canonical backup checksums and every inventory key/value matched, while JSON object insertion order differed between the fixture result and parsed HTTP artifact. Its flat-record equality now sorts keys before exact shape/value comparison and retains the canonical checksum assertion; focused coverage proves reordered equality and rejects value or key-set divergence.
+
+Recorded local evidence (Node 22.22.0/module ABI 127, pnpm 10.29.1, Linux x86_64):
+
+- `tests/db/migrations.test.ts` plus `tests/db/migrate-web.test.ts` — 2 files / 44 tests passed, including full and partial web prefixes, exact hash/timestamp rows, unknown/gapped/out-of-order/duplicate/missing/malformed rejection, backup ordering, injected rollback with exact original bytes, idempotence, and native/empty controls.
+- Focused migration/storage-authority/harness selection — 4 files / 64 tests passed.
+- `pnpm test:packaged-runtime` — 8 files / 70 tests passed.
+- `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm docs:check`, and `pnpm db:check` — passed.
+- `pnpm build`, `pnpm build:desktop-server`, `pnpm prepare:tauri-desktop-server --target x86_64-unknown-linux-gnu`, and `pnpm verify:tauri-sidecar` — passed with the rebuilt and prepared Node 22.22.0/ABI 127 artifact.
+- `pnpm test:desktop-server` — passed the staged target-native smoke.
+- `pnpm test:unified-desktop-runtime` — passed the real sql.js fixture cutover, exact complete-backup parity, API mutation, abrupt child loss, DB/WAL/SHM archival, explicit rollback, restored relaunch, hosted-client/token behavior, and listener/owner closure checks.

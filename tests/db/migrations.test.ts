@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
+import { readMigrationFiles } from "drizzle-orm/migrator";
 import { describe, expect, it, vi } from "vitest";
 import * as schema from "../../src/db/schema.js";
 import { runMigrations } from "../../src/db/migrate.js";
@@ -62,39 +63,81 @@ function indexExists(sqlite: Database.Database, indexName: string): boolean {
   return Boolean(row);
 }
 
-function copyMigrationsThrough0009(): string {
+interface MigrationJournal {
+  entries: Array<{ idx: number; tag: string; when: number }>;
+}
+
+function canonicalJournal(): MigrationJournal {
+  return JSON.parse(
+    fs.readFileSync(path.join(migrationsFolder, "meta", "_journal.json"), "utf8"),
+  ) as MigrationJournal;
+}
+
+function copyMigrationsThrough(lastIndex: number): string {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-migrations-"));
   fs.mkdirSync(path.join(tempDir, "meta"), { recursive: true });
   for (const entry of fs.readdirSync(migrationsFolder)) {
-    if (/^001[0-8]_/.test(entry)) continue;
-    const source = path.join(migrationsFolder, entry);
-    const dest = path.join(tempDir, entry);
-    if (fs.statSync(source).isFile()) fs.copyFileSync(source, dest);
+    const match = entry.match(/^(\d{4})_.*\.sql$/);
+    if (!match || Number(match[1]) > lastIndex) continue;
+    fs.copyFileSync(path.join(migrationsFolder, entry), path.join(tempDir, entry));
   }
   for (const entry of fs.readdirSync(path.join(migrationsFolder, "meta"))) {
-    if (/^001[0-8]_/.test(entry)) continue;
     if (entry === "_journal.json") {
-      const journal = JSON.parse(
-        fs.readFileSync(path.join(migrationsFolder, "meta", entry), "utf-8"),
-      ) as { entries: Array<{ tag: string }> };
-      journal.entries = journal.entries.filter(
-        (migration) =>
-          migration.tag !== "0010_equal_the_call" &&
-          migration.tag !== "0011_recurring_occurrence_identity" &&
-          migration.tag !== "0012_durable_reminder_delivery" &&
-          migration.tag !== "0013_reminder_retention_indexes" &&
-          migration.tag !== "0014_task_creation_identity" &&
-          migration.tag !== "0015_operation_receipts" &&
-          migration.tag !== "0016_receipt_reservations" &&
-          migration.tag !== "0017_retryable_receipt_reservations" &&
-          migration.tag !== "0018_receipt_physical_accounting",
-      );
+      const journal = canonicalJournal();
+      journal.entries = journal.entries.filter((migration) => migration.idx <= lastIndex);
       fs.writeFileSync(path.join(tempDir, "meta", entry), JSON.stringify(journal, null, 2));
       continue;
     }
-    fs.copyFileSync(path.join(migrationsFolder, "meta", entry), path.join(tempDir, "meta", entry));
+    const match = entry.match(/^(\d{4})_snapshot\.json$/);
+    if (match && Number(match[1]) <= lastIndex) {
+      fs.copyFileSync(
+        path.join(migrationsFolder, "meta", entry),
+        path.join(tempDir, "meta", entry),
+      );
+    }
   }
   return tempDir;
+}
+
+function copyMigrationsThrough0009(): string {
+  return copyMigrationsThrough(9);
+}
+
+function createLegacyWebDatabase(sqlite: Database.Database, migrationCount: number): void {
+  const journal = canonicalJournal();
+  if (migrationCount < 1 || migrationCount > journal.entries.length) {
+    throw new Error("Legacy fixture migration count is out of range");
+  }
+  const temporaryMigrations =
+    migrationCount === journal.entries.length ? null : copyMigrationsThrough(migrationCount - 1);
+  try {
+    migrate(drizzle(sqlite, { schema }), {
+      migrationsFolder: temporaryMigrations ?? migrationsFolder,
+    });
+  } finally {
+    if (temporaryMigrations) {
+      fs.rmSync(temporaryMigrations, { recursive: true, force: true });
+    }
+  }
+  sqlite.exec(`
+    DROP TABLE __drizzle_migrations;
+    CREATE TABLE __junban_web_migrations (
+      id text PRIMARY KEY NOT NULL,
+      applied_at text NOT NULL
+    );
+  `);
+  const insert = sqlite.prepare(
+    "INSERT INTO __junban_web_migrations (id, applied_at) VALUES (?, ?)",
+  );
+  for (const migration of journal.entries.slice(0, migrationCount)) {
+    insert.run(migration.tag, new Date(migration.when).toISOString());
+  }
+}
+
+function drizzleJournal(sqlite: Database.Database): Array<{ hash: string; createdAt: number }> {
+  return sqlite
+    .prepare("SELECT hash, created_at AS createdAt FROM __drizzle_migrations ORDER BY created_at")
+    .all() as Array<{ hash: string; createdAt: number }>;
 }
 
 describe("SQLite migrations", () => {
@@ -154,6 +197,267 @@ describe("SQLite migrations", () => {
       ).toThrow(/CHECK constraint failed/);
     } finally {
       sqlite.close();
+    }
+  });
+
+  it("hands a full valid legacy web journal to the exact Drizzle journal without replaying DDL", () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-web-handoff-full-"));
+    const dbPath = path.join(tempDir, "junban.db");
+    const sqlite = new Database(dbPath);
+    try {
+      const journal = canonicalJournal();
+      createLegacyWebDatabase(sqlite, journal.entries.length);
+      sqlite
+        .prepare(
+          "INSERT INTO tasks (id, title, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+        )
+        .run("legacy-task", "Preserved legacy task", "pending", "2026-01-01", "2026-01-01");
+
+      const result = runMigrations(drizzle(sqlite, { schema }), { databasePath: dbPath });
+      const expected = readMigrationFiles({ migrationsFolder }).map((migration) => ({
+        hash: migration.hash,
+        createdAt: migration.folderMillis,
+      }));
+
+      expect(result.backupPath).toBeTruthy();
+      expect(drizzleJournal(sqlite)).toEqual(expected);
+      expect(sqlite.prepare("SELECT title FROM tasks WHERE id = ?").get("legacy-task")).toEqual({
+        title: "Preserved legacy task",
+      });
+      expect(listNodeMigrationBackups(dbPath)).toEqual([result.backupPath]);
+    } finally {
+      sqlite.close();
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("hands off a valid web prefix and applies only the native migration suffix", () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-web-handoff-prefix-"));
+    const dbPath = path.join(tempDir, "junban.db");
+    const sqlite = new Database(dbPath);
+    try {
+      createLegacyWebDatabase(sqlite, 10);
+      expect(indexExists(sqlite, "idx_tasks_project_id")).toBe(false);
+
+      runMigrations(drizzle(sqlite, { schema }), { databasePath: dbPath });
+
+      expect(indexExists(sqlite, "idx_tasks_project_id")).toBe(true);
+      expect(
+        sqlite.prepare("SELECT recurrence_source_id FROM tasks LIMIT 1").columns()[0]?.name,
+      ).toBe("recurrence_source_id");
+      expect(drizzleJournal(sqlite)).toEqual(
+        readMigrationFiles({ migrationsFolder }).map((migration) => ({
+          hash: migration.hash,
+          createdAt: migration.folderMillis,
+        })),
+      );
+    } finally {
+      sqlite.close();
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    {
+      name: "unknown",
+      change: (sqlite: Database.Database) =>
+        sqlite
+          .prepare("INSERT INTO __junban_web_migrations (id, applied_at) VALUES (?, ?)")
+          .run("9999_unknown", "2026-01-01T00:00:00.000Z"),
+      error: /unknown migration ID/i,
+    },
+    {
+      name: "gapped",
+      change: (sqlite: Database.Database) =>
+        sqlite.prepare("DELETE FROM __junban_web_migrations WHERE id = ?").run("0001_cool_rictor"),
+      error: /not an exact contiguous prefix/i,
+    },
+    {
+      name: "out-of-order",
+      change: (sqlite: Database.Database) => {
+        sqlite
+          .prepare("DELETE FROM __junban_web_migrations WHERE id = ?")
+          .run("0000_cool_spencer_smythe");
+        sqlite
+          .prepare("INSERT INTO __junban_web_migrations (id, applied_at) VALUES (?, ?)")
+          .run("0000_cool_spencer_smythe", "2026-01-01T00:00:00.000Z");
+      },
+      error: /not an exact contiguous prefix/i,
+    },
+    {
+      name: "duplicate/malformed",
+      change: (sqlite: Database.Database) =>
+        sqlite.exec(`
+          ALTER TABLE __junban_web_migrations RENAME TO old_web_migrations;
+          CREATE TABLE __junban_web_migrations (id text NOT NULL, applied_at text NOT NULL);
+          INSERT INTO __junban_web_migrations SELECT id, applied_at FROM old_web_migrations;
+          INSERT INTO __junban_web_migrations SELECT id, applied_at FROM old_web_migrations WHERE id = '0000_cool_spencer_smythe';
+          DROP TABLE old_web_migrations;
+        `),
+      error: /unexpected schema/i,
+    },
+    {
+      name: "missing",
+      change: (sqlite: Database.Database) => sqlite.exec("DROP TABLE __junban_web_migrations"),
+      error: /populated database has neither __drizzle_migrations nor __junban_web_migrations/i,
+    },
+    {
+      name: "malformed",
+      change: (sqlite: Database.Database) =>
+        sqlite.exec(
+          "UPDATE __junban_web_migrations SET applied_at = 'not-a-timestamp' WHERE id = '0000_cool_spencer_smythe'",
+        ),
+      error: /row 1 is malformed/i,
+    },
+  ])(
+    "rejects a $name populated legacy web journal before schema migration",
+    ({ change, error }) => {
+      const sqlite = new Database(":memory:");
+      try {
+        createLegacyWebDatabase(sqlite, 3);
+        change(sqlite);
+        const applyMigrations = vi.fn();
+
+        expect(() => runMigrations(drizzle(sqlite, { schema }), { applyMigrations })).toThrow(
+          error,
+        );
+        expect(applyMigrations).not.toHaveBeenCalled();
+        expect(
+          sqlite
+            .prepare(
+              "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '__drizzle_migrations'",
+            )
+            .get(),
+        ).toBeUndefined();
+        expect(sqlite.prepare("SELECT parent_id FROM tasks LIMIT 1").columns()[0]?.name).toBe(
+          "parent_id",
+        );
+        expect(() => sqlite.prepare("SELECT recurrence_source_id FROM tasks LIMIT 1")).toThrow();
+      } finally {
+        sqlite.close();
+      }
+    },
+  );
+
+  it("rolls back an injected journal handoff failure and retains the original database bytes", () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-web-handoff-rollback-"));
+    const dbPath = path.join(tempDir, "junban.db");
+    let sqlite = new Database(dbPath);
+    createLegacyWebDatabase(sqlite, canonicalJournal().entries.length);
+    sqlite.close();
+    const original = fs.readFileSync(dbPath);
+    sqlite = new Database(dbPath);
+    try {
+      expect(() =>
+        runMigrations(drizzle(sqlite, { schema }), {
+          databasePath: dbPath,
+          beforeWebJournalHandoffEntry: (_migrationId, index) => {
+            if (index === 2) throw new Error("injected handoff failure");
+          },
+        }),
+      ).toThrow(/transactional.*injected handoff failure.*backup is retained/i);
+      expect(
+        sqlite
+          .prepare(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '__drizzle_migrations'",
+          )
+          .get(),
+      ).toBeUndefined();
+      expect(listNodeMigrationBackups(dbPath)).toHaveLength(1);
+    } finally {
+      sqlite.close();
+    }
+    try {
+      expect(fs.readFileSync(dbPath)).toEqual(original);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("creates the migration backup before beginning a web journal handoff", () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-web-handoff-backup-"));
+    const dbPath = path.join(tempDir, "junban.db");
+    const sqlite = new Database(dbPath);
+    const events: string[] = [];
+    try {
+      createLegacyWebDatabase(sqlite, canonicalJournal().entries.length);
+      runMigrations(drizzle(sqlite, { schema }), {
+        databasePath: dbPath,
+        createBackup: (client, target) => {
+          events.push("backup");
+          return createNodeMigrationBackup(client, target);
+        },
+        beforeWebJournalHandoffEntry: () => events.push("handoff"),
+      });
+      expect(events[0]).toBe("backup");
+      expect(events.slice(1)).toHaveLength(canonicalJournal().entries.length);
+      expect(new Set(events.slice(1))).toEqual(new Set(["handoff"]));
+    } finally {
+      sqlite.close();
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("is idempotent after a completed web journal handoff", () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-web-handoff-idempotent-"));
+    const dbPath = path.join(tempDir, "junban.db");
+    const sqlite = new Database(dbPath);
+    try {
+      createLegacyWebDatabase(sqlite, canonicalJournal().entries.length);
+      const db = drizzle(sqlite, { schema });
+      runMigrations(db, { databasePath: dbPath });
+      const before = drizzleJournal(sqlite);
+      const createBackup = vi.fn(() => "unexpected-backup");
+      const beforeWebJournalHandoffEntry = vi.fn();
+
+      const result = runMigrations(db, {
+        databasePath: dbPath,
+        createBackup,
+        beforeWebJournalHandoffEntry,
+      });
+
+      expect(result.backupPath).toBeNull();
+      expect(createBackup).not.toHaveBeenCalled();
+      expect(beforeWebJournalHandoffEntry).not.toHaveBeenCalled();
+      expect(drizzleJournal(sqlite)).toEqual(before);
+      expect(listNodeMigrationBackups(dbPath)).toHaveLength(1);
+    } finally {
+      sqlite.close();
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves empty and true Drizzle databases on the native migration path", () => {
+    const empty = new Database(":memory:");
+    const existing = new Database(":memory:");
+    try {
+      const emptyHandoff = vi.fn();
+      runMigrations(drizzle(empty, { schema }), {
+        beforeWebJournalHandoffEntry: emptyHandoff,
+      });
+      expect(emptyHandoff).not.toHaveBeenCalled();
+      expect(empty.prepare("SELECT COUNT(*) AS count FROM __drizzle_migrations").get()).toEqual({
+        count: canonicalJournal().entries.length,
+      });
+      expect(
+        empty
+          .prepare(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '__junban_web_migrations'",
+          )
+          .get(),
+      ).toBeUndefined();
+
+      migrate(drizzle(existing, { schema }), { migrationsFolder });
+      const before = drizzleJournal(existing);
+      const existingHandoff = vi.fn();
+      runMigrations(drizzle(existing, { schema }), {
+        beforeWebJournalHandoffEntry: existingHandoff,
+      });
+      expect(existingHandoff).not.toHaveBeenCalled();
+      expect(drizzleJournal(existing)).toEqual(before);
+    } finally {
+      empty.close();
+      existing.close();
     }
   });
 

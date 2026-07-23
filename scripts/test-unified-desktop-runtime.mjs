@@ -336,6 +336,13 @@ async function json(response, expectedStatus) {
   return response.json();
 }
 
+export function exactFlatRecord(left, right) {
+  if (!left || !right || typeof left !== "object" || typeof right !== "object") return false;
+  const leftEntries = Object.entries(left).sort(([a], [b]) => a.localeCompare(b));
+  const rightEntries = Object.entries(right).sort(([a], [b]) => a.localeCompare(b));
+  return JSON.stringify(leftEntries) === JSON.stringify(rightEntries);
+}
+
 async function assertClosed(port) {
   await poll("sidecar listener closure", async () => {
     try {
@@ -570,10 +577,7 @@ async function exerciseCutoverAndRollback(artifact, rootDirectory) {
   try {
     const artifactText = await (await request(port, apiToken, "/api/backup/complete")).text();
     const backup = JSON.parse(artifactText);
-    if (
-      backup.checksum !== before.checksum ||
-      JSON.stringify(backup.inventory) !== JSON.stringify(before.inventory)
-    )
+    if (backup.checksum !== before.checksum || !exactFlatRecord(backup.inventory, before.inventory))
       throw new Error("sql.js cutover inventory did not match complete backup projection");
     const task = await json(await request(port, apiToken, "/api/tasks/legacy-task"), 200);
     await json(

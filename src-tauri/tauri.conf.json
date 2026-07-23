@@ -5,7 +5,8 @@
   "identifier": "com.asf.junban",
   "build": {
     "beforeDevCommand": "pnpm dev:tauri",
-    "beforeBuildCommand": "pnpm build",
+    "beforeBuildCommand": "pnpm build:tauri-hook",
+    "beforeBundleCommand": "pnpm verify:tauri-sidecar",
     "devUrl": "http://localhost:5173",
     "frontendDist": "../dist"
   },
@@ -21,12 +22,13 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://api.openai.com https://api.anthropic.com https://openrouter.ai https://api.groq.com https://api.inworld.ai https://*.inworld.ai"
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:* https://api.openai.com https://api.anthropic.com https://openrouter.ai https://api.groq.com https://api.inworld.ai https://*.inworld.ai"
     }
   },
   "bundle": {
     "active": true,
     "targets": "all",
+    "resources": ["resources/desktop-server/*"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

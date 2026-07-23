@@ -218,6 +218,184 @@ describe("desktop storage authority cutover", () => {
         buildVersion: BUILD_VERSION,
       }),
     ).rejects.toThrow("DESKTOP_STORAGE_AUTHORITY_INVALID");
+
+    const third = await fixture();
+    await mkdir(third.server, { recursive: true });
+    await writeFile(
+      path.join(third.server, "storage-authority.json"),
+      `${JSON.stringify({
+        format: "junban-desktop-storage-authority",
+        version: 1,
+        protocol: 1,
+        createdByBuildVersion: BUILD_VERSION,
+        source: "legacy-final",
+        sourceSha256: "a".repeat(64),
+        backup: null,
+      })}\n`,
+    );
+    await expect(
+      prepareDesktopStorageAuthority({
+        legacyDirectory: third.legacy,
+        serverDirectory: third.server,
+        buildVersion: BUILD_VERSION,
+      }),
+    ).rejects.toThrow("DESKTOP_STORAGE_AUTHORITY_INVALID");
+  });
+
+  it("finishes only an exact leftover final-authority publication", async () => {
+    const { legacy, server } = await fixture();
+    createRichLegacyDatabase(path.join(legacy, "junban.db"));
+    await prepareDesktopStorageAuthority({
+      legacyDirectory: legacy,
+      serverDirectory: server,
+      buildVersion: BUILD_VERSION,
+    });
+    const marker = await readFile(path.join(server, "storage-authority.json"));
+    await writeFile(path.join(server, "storage-authority.json.tmp"), marker);
+    await expect(
+      prepareDesktopStorageAuthority({
+        legacyDirectory: legacy,
+        serverDirectory: server,
+        buildVersion: "1.0.20",
+      }),
+    ).resolves.toMatchObject({ status: "existing" });
+    await expect(readFile(path.join(server, "storage-authority.json.tmp"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+
+    await writeFile(path.join(server, "storage-authority.json.tmp"), "tampered transition");
+    await expect(
+      prepareDesktopStorageAuthority({
+        legacyDirectory: legacy,
+        serverDirectory: server,
+        buildVersion: "1.0.20",
+      }),
+    ).rejects.toThrow("DESKTOP_STORAGE_AUTHORITY_TRANSITION_INVALID");
+    expect(await readFile(path.join(server, "storage-authority.json.tmp"), "utf8")).toBe(
+      "tampered transition",
+    );
+  });
+
+  it("accepts an exact intact guard without rewriting it or retained evidence", async () => {
+    const { legacy, server } = await fixture();
+    createRichLegacyDatabase(path.join(legacy, "junban.db"));
+    await writeFile(path.join(legacy, "junban.db.corrupt"), "retained corrupt evidence");
+    await prepareDesktopStorageAuthority({
+      legacyDirectory: legacy,
+      serverDirectory: server,
+      buildVersion: BUILD_VERSION,
+    });
+    const guardBefore = await readFile(path.join(legacy, "junban.db.tmp"));
+    const markerBefore = await readFile(path.join(legacy, "junban.db.save-in-progress.json"));
+    const backupBefore = await readFile(
+      path.join(legacy, "backups", "desktop-authority-v1", "junban.db.pre-cutover.db"),
+    );
+
+    await expect(
+      prepareDesktopStorageAuthority({
+        legacyDirectory: legacy,
+        serverDirectory: server,
+        buildVersion: "1.0.20",
+      }),
+    ).resolves.toMatchObject({ status: "existing" });
+
+    expect(await readFile(path.join(legacy, "junban.db.tmp"))).toEqual(guardBefore);
+    expect(await readFile(path.join(legacy, "junban.db.save-in-progress.json"))).toEqual(
+      markerBefore,
+    );
+    expect(
+      await readFile(
+        path.join(legacy, "backups", "desktop-authority-v1", "junban.db.pre-cutover.db"),
+      ),
+    ).toEqual(backupBefore);
+    expect(await readFile(path.join(legacy, "junban.db.corrupt"), "utf8")).toBe(
+      "retained corrupt evidence",
+    );
+  });
+
+  it("recreates a missing guard only when the whole legacy write namespace is clean", async () => {
+    const { legacy, server } = await fixture();
+    createRichLegacyDatabase(path.join(legacy, "junban.db"));
+    await prepareDesktopStorageAuthority({
+      legacyDirectory: legacy,
+      serverDirectory: server,
+      buildVersion: BUILD_VERSION,
+    });
+    await rm(path.join(legacy, "junban.db.tmp"));
+    await rm(path.join(legacy, "junban.db.save-in-progress.json"));
+
+    await expect(
+      prepareDesktopStorageAuthority({
+        legacyDirectory: legacy,
+        serverDirectory: server,
+        buildVersion: "1.0.20",
+      }),
+    ).resolves.toMatchObject({ status: "existing" });
+    expect(await readFile(path.join(legacy, "junban.db.tmp"), "utf8")).toContain(
+      "DO NOT OPEN AS SQLITE",
+    );
+    expect(
+      JSON.parse(await readFile(path.join(legacy, "junban.db.save-in-progress.json"), "utf8")),
+    ).toEqual({
+      version: 1,
+      stagedSha256: "0".repeat(64),
+      stagedSize: 0,
+      hadFinal: false,
+    });
+  });
+
+  it("fails closed without changing a tampered or mixed existing-authority guard", async () => {
+    const { legacy, server } = await fixture();
+    createRichLegacyDatabase(path.join(legacy, "junban.db"));
+    await prepareDesktopStorageAuthority({
+      legacyDirectory: legacy,
+      serverDirectory: server,
+      buildVersion: BUILD_VERSION,
+    });
+    await writeFile(path.join(legacy, "junban.db.tmp"), "tampered guard");
+    await writeFile(path.join(legacy, "junban.db.bak"), "downgrade backup evidence");
+    const markerBefore = await readFile(path.join(legacy, "junban.db.save-in-progress.json"));
+
+    await expect(
+      prepareDesktopStorageAuthority({
+        legacyDirectory: legacy,
+        serverDirectory: server,
+        buildVersion: "1.0.20",
+      }),
+    ).rejects.toThrow("LEGACY_DOWNGRADE_ARTIFACTS_PRESENT");
+    expect(await readFile(path.join(legacy, "junban.db.tmp"), "utf8")).toBe("tampered guard");
+    expect(await readFile(path.join(legacy, "junban.db.bak"), "utf8")).toBe(
+      "downgrade backup evidence",
+    );
+    expect(await readFile(path.join(legacy, "junban.db.save-in-progress.json"))).toEqual(
+      markerBefore,
+    );
+
+    const markerTamper = await fixture();
+    createRichLegacyDatabase(path.join(markerTamper.legacy, "junban.db"));
+    await prepareDesktopStorageAuthority({
+      legacyDirectory: markerTamper.legacy,
+      serverDirectory: markerTamper.server,
+      buildVersion: BUILD_VERSION,
+    });
+    const semanticMarker = JSON.parse(
+      await readFile(path.join(markerTamper.legacy, "junban.db.save-in-progress.json"), "utf8"),
+    );
+    const reformattedMarker = `${JSON.stringify(semanticMarker, null, 2)}\n`;
+    await writeFile(
+      path.join(markerTamper.legacy, "junban.db.save-in-progress.json"),
+      reformattedMarker,
+    );
+    await expect(
+      prepareDesktopStorageAuthority({
+        legacyDirectory: markerTamper.legacy,
+        serverDirectory: markerTamper.server,
+        buildVersion: "1.0.20",
+      }),
+    ).rejects.toThrow("LEGACY_DOWNGRADE_ARTIFACTS_PRESENT");
+    expect(
+      await readFile(path.join(markerTamper.legacy, "junban.db.save-in-progress.json"), "utf8"),
+    ).toBe(reformattedMarker);
   });
 
   it("commits fresh-install authority with a durable pristine database and reruns idempotently", async () => {
@@ -279,6 +457,71 @@ describe("desktop storage authority cutover", () => {
       const database = new Database(path.join(server, "junban.db"), { readonly: true });
       expect(database.pragma("quick_check", { simple: true })).toBe("ok");
       database.close();
+    }
+  });
+
+  it("reuses matching published databases and rejects mismatches without replacing them", async () => {
+    for (const boundary of ["backup-published", "server-database-published"] as const) {
+      const matching = await fixture();
+      createRichLegacyDatabase(path.join(matching.legacy, "junban.db"));
+      await expect(
+        prepareDesktopStorageAuthority({
+          legacyDirectory: matching.legacy,
+          serverDirectory: matching.server,
+          buildVersion: BUILD_VERSION,
+          onBoundary: (current) => {
+            if (current === boundary) throw new Error(`CRASH:${boundary}`);
+          },
+        }),
+      ).rejects.toThrow(`CRASH:${boundary}`);
+      await expect(
+        prepareDesktopStorageAuthority({
+          legacyDirectory: matching.legacy,
+          serverDirectory: matching.server,
+          buildVersion: BUILD_VERSION,
+        }),
+      ).resolves.toMatchObject({ status: "migrated" });
+
+      const conflicting = await fixture();
+      createRichLegacyDatabase(path.join(conflicting.legacy, "junban.db"));
+      await expect(
+        prepareDesktopStorageAuthority({
+          legacyDirectory: conflicting.legacy,
+          serverDirectory: conflicting.server,
+          buildVersion: BUILD_VERSION,
+          onBoundary: (current) => {
+            if (current === boundary) throw new Error(`CRASH:${boundary}`);
+          },
+        }),
+      ).rejects.toThrow(`CRASH:${boundary}`);
+      const published =
+        boundary === "backup-published"
+          ? path.join(
+              conflicting.legacy,
+              "backups",
+              "desktop-authority-v1",
+              "junban.db.pre-cutover.db",
+            )
+          : path.join(conflicting.server, "junban.db");
+      const changed = new Database(published);
+      changed
+        .prepare("UPDATE tasks SET title = 'conflicting publication' WHERE id = 'task-1'")
+        .run();
+      changed.close();
+      const conflictingBytes = await readFile(published);
+
+      await expect(
+        prepareDesktopStorageAuthority({
+          legacyDirectory: conflicting.legacy,
+          serverDirectory: conflicting.server,
+          buildVersion: BUILD_VERSION,
+        }),
+      ).rejects.toThrow(
+        boundary === "backup-published"
+          ? "DESKTOP_STORAGE_BACKUP_CONFLICT"
+          : "DESKTOP_STORAGE_DATABASE_CONFLICT",
+      );
+      expect(await readFile(published)).toEqual(conflictingBytes);
     }
   });
 
@@ -356,7 +599,7 @@ describe("desktop storage authority cutover", () => {
     ).toEqual(retainedBackup);
   });
 
-  it("rejects an attempted downgrade through the durable legacy interruption guard", async () => {
+  it("preserves every artifact from an attempted old-version write and fails closed", async () => {
     const { legacy, server } = await fixture();
     createRichLegacyDatabase(path.join(legacy, "junban.db"));
     await prepareDesktopStorageAuthority({
@@ -365,17 +608,24 @@ describe("desktop storage authority cutover", () => {
       buildVersion: BUILD_VERSION,
     });
 
-    const marker = JSON.parse(
-      await readFile(path.join(legacy, "junban.db.save-in-progress.json"), "utf8"),
-    ) as { stagedSha256: string; stagedSize: number };
-    const guardedTemp = await readFile(path.join(legacy, "junban.db.tmp"));
-    expect(guardedTemp.byteLength).not.toBe(marker.stagedSize);
-    expect(await sha256(guardedTemp)).not.toBe(marker.stagedSha256);
-    await expect(readFile(path.join(legacy, "junban.db"))).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+    createRichLegacyDatabase(path.join(legacy, "junban.db"));
+    await rm(path.join(legacy, "junban.db.tmp"));
+    createRichLegacyDatabase(path.join(legacy, "junban.db.tmp"));
+    const attemptedTemp = await readFile(path.join(legacy, "junban.db.tmp"));
+    await writeSaveMarker(legacy, attemptedTemp, true);
+    await writeFile(path.join(legacy, "junban.db.bak"), attemptedTemp);
+    await writeFile(path.join(legacy, "junban.db.save-in-progress.json.tmp"), "old marker temp");
+    const evidence = new Map<string, Buffer>();
+    for (const name of [
+      "junban.db",
+      "junban.db.tmp",
+      "junban.db.bak",
+      "junban.db.save-in-progress.json",
+      "junban.db.save-in-progress.json.tmp",
+    ]) {
+      evidence.set(name, await readFile(path.join(legacy, name)));
+    }
 
-    await writeFile(path.join(legacy, "junban.db-shm"), "downgrade artifact");
     await expect(
       prepareDesktopStorageAuthority({
         legacyDirectory: legacy,
@@ -383,5 +633,8 @@ describe("desktop storage authority cutover", () => {
         buildVersion: "1.0.20",
       }),
     ).rejects.toThrow("LEGACY_DOWNGRADE_ARTIFACTS_PRESENT");
+    for (const [name, bytes] of evidence) {
+      expect(await readFile(path.join(legacy, name))).toEqual(bytes);
+    }
   });
 });

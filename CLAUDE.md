@@ -27,7 +27,7 @@ The product goal is consistent across the codebase:
 | Frontend        | React 19, Tailwind CSS 4, Vite 6                                                                    |
 | Desktop         | Tauri v2                                                                                            |
 | API server      | Hono                                                                                                |
-| Database        | SQLite via better-sqlite3 on Node, sql.js in web/Tauri browser context                              |
+| Database        | SQLite via better-sqlite3 for active Node/packaged paths; sql.js in an internal characterization graph |
 | ORM             | Drizzle ORM                                                                                         |
 | Validation      | Zod                                                                                                 |
 | AI              | Provider abstraction for OpenAI, Anthropic, OpenRouter, Ollama, LM Studio, and compatible providers |
@@ -45,8 +45,8 @@ src/
   server.ts                   Hono executable/process lifecycle
   server-app.ts               Testable Hono application composition
   bootstrap.ts                Node service graph
-  bootstrap-web.ts            Browser/Tauri service graph
-  bootstrap-web-ai-runtime.ts Lazy AI runtime for browser/Tauri
+  bootstrap-web.ts            Internal sql.js direct-service characterization graph
+  bootstrap-web-ai-runtime.ts Lazy AI runtime for that internal graph
   ui/                         React app, contexts, hooks, views, components
   api/                        Hono route modules
   core/                       Business logic services
@@ -90,10 +90,11 @@ There are two persistence modes:
 
 Both sit behind `src/storage/interface.ts`.
 
-Important constraint:
+Important constraints:
 
-- `src/bootstrap.ts` can use SQLite or Markdown depending on env
-- `src/bootstrap-web.ts` always uses SQLite/sql.js because browser environments do not have the Node file APIs required for Markdown storage
+- `src/bootstrap.ts` can use SQLite or Markdown depending on env.
+- Active browser/source runs use fetch through Vite inline routes or Hono; packaged Tauri uses authenticated fetch to one native-managed bundled Hono owner at AppData `ASF Junban/server/junban.db`.
+- `src/bootstrap-web.ts` is retained only for focused direct-service/sql.js characterization. Packaged main and Quick Capture renderers must install native runtime configuration before importing their graphs and must never fall back to it.
 
 ### Frontend model
 
@@ -227,7 +228,7 @@ Common environment knobs:
 - `LOG_LEVEL`
 - `VITE_USE_BACKEND=true` when the frontend should call the standalone Hono server in development
 
-Source-run dev commands use `scripts/run-with-profile.mjs` to isolate dev data via a profile-specific path. Node commands load root `.env` below true shell values; Vite children retain native shell > local/mode env files > root `.env` precedence, and coordinated backend/Vite dev graphs resolve the same development env stack. `pnpm tauri:dev` also stays on that Hono dev profile; only production packaged Tauri uses direct services/AppData. Source clients enter `API_TOKEN` at runtime under Settings > Data; never add a client build-time token. A `VITE_API_URL` client is environment-managed/read-only in Settings and returns local only after removing the env setting and restarting Vite. Do not assume source runs and packaged desktop installs use the same storage location.
+Source-run dev commands use `scripts/run-with-profile.mjs` to isolate dev data via a profile-specific path. Node commands load root `.env` below true shell values; Vite children retain native shell > local/mode env files > root `.env` precedence, and coordinated backend/Vite dev graphs resolve the same development env stack. `pnpm tauri:dev` also stays on that isolated Hono dev profile. Production packaged Tauri instead starts its verified bundled Hono runtime and gives only trusted renderers an in-memory loopback URL/token; it never opens AppData through direct sql.js services. Source clients enter `API_TOKEN` at runtime under Settings > Data; never add a client build-time token. A `VITE_API_URL` client is environment-managed/read-only in Settings and returns local only after removing the env setting and restarting Vite. Do not assume source runs and packaged desktop installs use the same storage location.
 
 ## Code Conventions
 
@@ -317,7 +318,8 @@ Avoid brittle documentation that depends on exact file counts or tool counts unl
 
 - Do not assume browser code can import Node-only modules.
 - Do not assume Markdown storage works in web bootstrap paths.
-- Do not assume repo-run dev commands share data with packaged installs; dev defaults to `./data/dev/junban.db` and `./tasks/dev/`, while packaged Tauri builds use AppData.
+- Do not assume repo-run dev commands share data with packaged installs; dev defaults to `./data/dev/junban.db` and `./tasks/dev/`, while packaged Tauri's bundled server exclusively owns AppData `ASF Junban/server/junban.db`.
+- Do not import an application or Quick Capture graph before packaged native runtime admission; a startup failure must stay on the storage-free recovery surface.
 - Do not bypass core services with duplicated business rules.
 - Do not weaken plugin isolation for convenience.
 - Do not print stray stdout in MCP paths.

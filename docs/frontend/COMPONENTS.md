@@ -6,18 +6,18 @@
 
 ## Task Components
 
-### TaskInput.tsx
+### TaskInput.tsx and TaskInputCore.tsx
 
-- **Path:** `src/ui/components/TaskInput.tsx` (106 lines)
-- **Purpose:** Natural language task input field. Parses free-text into structured task data in real time using the NLP parser.
-- **Key Exports:** `TaskInput`
-- **Props:**
+- **Paths:** `src/ui/components/TaskInput.tsx`, `src/ui/components/TaskInputCore.tsx`
+- **Purpose:** `TaskInputCore` owns the reusable natural-language field, lazy parser, preview, retained mutation identity, and accessible retry behavior. `TaskInput` is the application wrapper that injects the persisted `default_priority` from `SettingsContext`.
+- **Key Exports:** `TaskInput`, `TaskInputCore`, `TaskInputCoreProps`
+- **Core props:**
   - `onSubmit: (input: ParsedTask, submittedValue: string, mutation?: { idempotencyKey }) => Promise<TaskMutationOutcome<Task>>` -- callback receives the exact raw draft and a retained create identity
-  - `defaultDueDate?: Date` -- supplies a due date when parsing found none
+  - `defaultDueDate?: Date`, `defaultPriority?: string` -- supply defaults only when parsing found none
   - `value?`, `onValueChange?` -- optional controlled-input pair for owners that must retain a draft until an external acknowledgement
   - `disabled?`, `inputAriaDescribedBy?` -- unresolved-state and feedback association controls
-- **Key Dependencies:** lazy `parseTask` from `../../parser/task-parser.js`, `SettingsContext` task defaults
-- **Used By:** `Inbox.tsx`, `Today.tsx`, `Upcoming.tsx`, `Project.tsx`, and `QuickCapture.tsx`
+- **Key Dependencies:** lazy `parseTask` from `../../parser/task-parser.js`; the wrapper alone depends on `SettingsContext`
+- **Used By:** ordinary application views use `TaskInput`; the context-free packaged Quick Capture graph uses `TaskInputCore` so importing it cannot pull the main settings/API graph across the native startup gate.
 - **Notes:** Shows a live preview line below the input displaying every parsed state. Create activation is awaited and duplicate submission is disabled. A failed or commit-unknown outcome retains the draft, focus, stable idempotency key, accessible error, and explicit safe retry; both durable and committed-persistence-pending outcomes clear the draft without repeating the create. Controlled owners still decide when clearing is safe; Quick Capture keeps its separate acknowledgement protocol. Preview labels and boundaries use contrast-safe semantic surface/accent tokens; priority, tag, date, project, recurrence, and duration colors remain only on `aria-hidden` decorative icons.
 
 ---

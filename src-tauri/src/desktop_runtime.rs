@@ -15,6 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager, WebviewWindow};
 
 const MAIN_WINDOW_LABEL: &str = "main";
+const QUICK_CAPTURE_WINDOW_LABEL: &str = "quick-capture";
 const PRE_CUTOVER_BACKUP: &str = "backups/desktop-authority-v1/junban.db.pre-cutover.db";
 const SERVER_DATABASE: &str = "server/junban.db";
 const SERVER_DATABASE_RECOVERY_TEMP: &str = "server/junban.db.explicit-recovery.tmp";
@@ -65,7 +66,21 @@ fn require_main_window(window: &WebviewWindow) -> Result<(), DesktopRuntimeError
     if window.label() != MAIN_WINDOW_LABEL {
         return Err(DesktopRuntimeError::new(
             "DESKTOP_RUNTIME_FORBIDDEN",
-            "Only the main application renderer may access desktop server credentials",
+            "Only the main application renderer may mutate desktop runtime state",
+        ));
+    }
+    Ok(())
+}
+
+fn runtime_config_window_allowed(label: &str) -> bool {
+    label == MAIN_WINDOW_LABEL || label == QUICK_CAPTURE_WINDOW_LABEL
+}
+
+fn require_runtime_config_window(window: &WebviewWindow) -> Result<(), DesktopRuntimeError> {
+    if !runtime_config_window_allowed(window.label()) {
+        return Err(DesktopRuntimeError::new(
+            "DESKTOP_RUNTIME_FORBIDDEN",
+            "Only a trusted application renderer may access desktop server credentials",
         ));
     }
     Ok(())
@@ -611,7 +626,7 @@ pub(crate) fn desktop_runtime_config(
     app: AppHandle,
     state: tauri::State<'_, DesktopRuntimeState>,
 ) -> Result<DesktopRuntimeConfigResponse, DesktopRuntimeError> {
-    require_main_window(&window)?;
+    require_runtime_config_window(&window)?;
     state.runtime_config(&app)
 }
 
@@ -668,6 +683,14 @@ mod tests {
         fs::create_dir_all(legacy.join("server")).expect("server fixture");
         fs::create_dir_all(legacy.join("backups/desktop-authority-v1")).expect("backup fixture");
         legacy
+    }
+
+    #[test]
+    fn only_trusted_renderer_labels_may_read_runtime_config() {
+        assert!(runtime_config_window_allowed(MAIN_WINDOW_LABEL));
+        assert!(runtime_config_window_allowed(QUICK_CAPTURE_WINDOW_LABEL));
+        assert!(!runtime_config_window_allowed("untrusted-window"));
+        assert!(!runtime_config_window_allowed("quick-capture-preview"));
     }
 
     #[test]

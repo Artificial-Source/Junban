@@ -48,6 +48,7 @@
     "prepare:tauri-desktop-server": "node scripts/prepare-tauri-desktop-server.mjs",
     "build:tauri-hook": "node scripts/build-tauri-hook.mjs",
     "verify:tauri-sidecar": "node scripts/verify-tauri-desktop-server.mjs",
+    "verify:tauri-bundle-resources": "node scripts/verify-tauri-bundle-resources.mjs",
     "test:desktop-server": "node scripts/test-desktop-server.mjs",
     "start": "vite preview",
     "lint": "eslint src/ tests/",

@@ -253,12 +253,12 @@ One row coordinates the global delivery owner. `scope` is constrained to the lit
 ### `client-web.ts`
 
 **Path:** `src/db/client-web.ts`
-**Purpose:** Creates an in-browser SQLite database using sql.js (WebAssembly). Used in web/Tauri WebView mode, resolves the sql.js WASM file through Vite's bundled asset URL, and runs `PRAGMA integrity_check` before accepting persisted bytes so corrupt databases fail closed instead of being overwritten by an empty replacement.
+**Purpose:** Creates an in-browser SQLite database using sql.js (WebAssembly) for the internal direct-service characterization graph. It resolves the bundled WASM asset and runs `PRAGMA integrity_check` before accepting persisted bytes so corrupt fixtures fail closed instead of being overwritten by an empty replacement.
 **Key Exports:** `createWebDb(existingData?: Uint8Array): Promise<{ db, sqlite }>`
 **Key Dependencies:** `sql.js`, `drizzle-orm/sql-js`
 **Used By:** `src/bootstrap-web.ts`
 
-The packaged-runtime characterization uses this sql.js/Drizzle database path. Vitest supplies only a Node-compatible location for the installed WASM asset; it does not substitute Hono or better-sqlite3.
+Focused direct-runtime characterization uses this sql.js/Drizzle path. No active browser or packaged renderer selects it; packaged storage is owned by the bundled Hono/better-sqlite3 process. Vitest supplies only a Node-compatible location for the installed WASM asset.
 
 ---
 
@@ -296,7 +296,7 @@ The packaged-runtime characterization uses this sql.js/Drizzle database path. Vi
 ### `migrate-web.ts`
 
 **Path:** `src/db/migrate-web.ts`
-**Purpose:** Runs sql.js migrations in the browser/Tauri path by importing raw SQL strings (via Vite `?raw` imports), recording applied migrations in `__junban_web_migrations`, and applying only missing migrations. Existing current-schema databases without a journal are detected and recorded instead of rerunning DDL only after required tables, columns, and indexes are present; missing expected indexes keep the migration pending. Duplicate table/index/column DDL from a partially applied migration is skipped only when the target object already exists.
+**Purpose:** Runs sql.js migrations in the internal browser-compatible characterization path by importing raw SQL strings (via Vite `?raw` imports), recording applied migrations in `__junban_web_migrations`, and applying only missing migrations. Existing current-schema databases without a journal are detected and recorded instead of rerunning DDL only after required tables, columns, and indexes are present; missing expected indexes keep the migration pending. Duplicate table/index/column DDL from a partially applied migration is skipped only when the target object already exists.
 **Key Exports:**
 
 - `hasPendingWebMigrations(sqlite)` -- non-mutating pending-migration check used before taking a persisted backup.
@@ -311,7 +311,7 @@ The packaged-runtime characterization uses this sql.js/Drizzle database path. Vi
 ### `persistence.ts`
 
 **Path:** `src/db/persistence.ts`
-**Purpose:** Tauri-specific file persistence for the sql.js database. Loads and saves the database binary to the Tauri AppData directory (`ASF Junban/junban.db`), distinguishes missing first-run files from read/corruption errors, and ties temp/ordinary-backup files to the interrupted current save with `junban.db.save-in-progress.json`. Automatic recovery accepts only candidates proven eligible by that generation marker. Before pending migrations it atomically retains one validated image at `ASF Junban/backups/junban.db.pre-migration.db`, but that older snapshot is available only through explicit restore and is never selected for generic corruption. Startup checks the database file path directly to avoid bare-directory scope failures on packaged desktop builds.
+**Purpose:** Legacy Tauri file persistence retained for direct sql.js characterization and one-time cutover compatibility. It defines the historical AppData image (`ASF Junban/junban.db`) and its generation-bound temp/ordinary-backup/save-marker protocol. The packaged renderer no longer invokes these functions: `src/desktop-server/storage-authority.ts` recovers an eligible historical generation once, then guards this namespace while the bundled server owns `ASF Junban/server/junban.db`. The old pre-migration snapshot remains explicit-recovery-only and is never selected for generic corruption.
 **Key Exports:**
 
 - `loadDbFile(): Promise<Uint8Array | null>`
@@ -321,9 +321,9 @@ The packaged-runtime characterization uses this sql.js/Drizzle database path. Vi
 **Key Dependencies:** `@tauri-apps/plugin-fs`
 **Used By:** `src/bootstrap-web.ts`
 
-`src/application-lifecycle.ts` owns the browser/Tauri sql.js dirty revision and exposes mutation reservation, `flush()`, quiesce/resume, host-only plugin lifecycle capabilities, and `dispose()`. `src/storage/mutation-tracked.ts` decorates the direct runtime's `SQLiteBackend`: every write and outer transaction performs a non-mutating acceptance reservation before invoking the backend, then classifies successful changed/command writes dirty after return or outer commit. A rejected reservation therefore never reaches SQLite. Quiescence exceptions are explicit capabilities wired only to supported plugin `onUnload()` storage/settings writes and cancellation-owned `onLoad()` storage/settings writes; neither is available through ordinary UI/API storage or other plugin operations. The reactivation capability expires as soon as `onLoad()` settles. Debounced and explicit writes share one serialized tail; a flush includes mutations that arrive during an older export, retries failures up to a bounded limit, and times out rather than claiming durability indefinitely. Failed revisions remain dirty for retry.
+`src/application-lifecycle.ts` owns the internal direct-runtime sql.js dirty revision and exposes mutation reservation, `flush()`, quiesce/resume, host-only plugin lifecycle capabilities, and `dispose()`. `src/storage/mutation-tracked.ts` decorates the direct runtime's `SQLiteBackend`: every write and outer transaction performs a non-mutating acceptance reservation before invoking the backend, then classifies successful changed/command writes dirty after return or outer commit. A rejected reservation therefore never reaches SQLite. Quiescence exceptions are explicit capabilities wired only to supported plugin `onUnload()` storage/settings writes and cancellation-owned `onLoad()` storage/settings writes; neither is available through ordinary UI/API storage or other plugin operations. The reactivation capability expires as soon as `onLoad()` settles. Debounced and explicit writes share one serialized tail; a flush includes mutations that arrive during an older export, retries failures up to a bounded limit, and times out rather than claiming durability indefinitely. Failed revisions remain dirty for retry.
 
-Tauri tray/OS quit and updater restart use a shell-owned joined preparation: synchronously block new work, snapshot active plugins, run each unload once, and final-flush unload writes before acknowledgment. If preparation, the final flush, or native `complete_shutdown` fails, cancellation reloads the exact active snapshot while ordinary mutations remain quiesced. Mutation/transition acceptance resumes only after every required reactivation settles successfully. Reload failures are aggregated and surfaced, the runtime remains quiesced, and the retained snapshot can be retried by cancellation rather than pretending restoration completed. Preparation never closes sql.js; only committed `disposeServices()` does so after the same durable boundary. Fetch-mode Tauri dev installs the same native bridge and explicitly acknowledges after renderer-local teardown, while its separate Hono process handles its own signal disposal. Browser visibility/unload hooks remain best effort. `tests/ui/api/packaged-runtime.persistence.test.ts` calls the real `createWebDb()` with only the WASM asset URL replaced and uses disposable mocked AppData to prove mutation, acknowledged quit/cancellation, recreation, and restore; corruption and tmp/backup promotion stay in `tests/db/persistence.test.ts`.
+The internal direct runtime retains its joined sql.js preparation/disposal contract for focused tests. Active packaged quit/restart instead waits for renderer-local teardown, then Rust drains and stops the bundled server before process exit or restart; no renderer image flush participates. Fetch-mode Tauri dev uses its isolated source Hono process. Browser unload remains best effort. `tests/ui/api/direct-runtime.persistence.test.ts` characterizes the real `createWebDb()` path with a test WASM location, while corruption and historical temp/backup promotion remain in `tests/db/persistence.test.ts`; packaged authority has separate cutover, renderer-gate, sidecar, and Rust lifecycle suites.
 
 ---
 
@@ -412,14 +412,14 @@ Tauri tray/OS quit and updater restart use a shell-owned joined preparation: syn
 
 Migrations are stored as SQL files in `src/db/migrations/`. Two migration approaches exist:
 
-1. **Node.js (desktop/CLI):** `migrate.ts` uses Drizzle's built-in migrator to scan the `migrations/` folder.
-2. **Browser (web/Tauri):** `migrate-web.ts` imports the SQL files as raw strings via Vite, tracks applied IDs in `__junban_web_migrations`, and applies only unapplied migrations against sql.js.
+1. **Node.js (server/CLI/MCP and packaged desktop sidecar):** `migrate.ts` uses Drizzle's built-in migrator to scan the `migrations/` folder.
+2. **Internal browser-compatible characterization:** `migrate-web.ts` imports the SQL files as raw strings via Vite, tracks applied IDs in `__junban_web_migrations`, and applies only unapplied migrations against sql.js.
 
 Both approaches apply the same SQL migrations to maintain schema consistency across environments. When adding a file under `src/db/migrations/*.sql`, also import and list it in `src/db/migrate-web.ts` so the sql.js path remains in lockstep with the Node/Drizzle path. `tests/db/migrate-web.test.ts` compares the sorted SQL migration filenames with the exported `webMigrationIds` derived from the web migrator's migration array, so the targeted migration tests fail if a SQL migration is added without the matching web import/list entry.
 
-The web migrator also recognizes legacy current-schema databases and journals those migrations without rerunning already-applied DDL only when expected tables, columns, and indexes exist. If a browser/Tauri database was interrupted mid-migration before its journal row was written, duplicate table/index/column creation is treated as already applied only after verifying the target object exists, then the remaining statements continue. Each web migration is run in a transaction, with migration-declared `PRAGMA foreign_key_check` statements inspected before commit and full integrity/FK health checked before journaling success.
+The web migrator also recognizes legacy current-schema databases and journals those migrations without rerunning already-applied DDL only when expected tables, columns, and indexes exist. If a characterized sql.js database was interrupted mid-migration before its journal row was written, duplicate table/index/column creation is treated as already applied only after verifying the target object exists, then the remaining statements continue. Each web migration is run in a transaction, with migration-declared `PRAGMA foreign_key_check` statements inspected before commit and full integrity/FK health checked before journaling success.
 
-Packaged Tauri startup treats schema migration as an immediate durability boundary. When persisted bytes have pending migrations, it first atomically writes the retained pre-migration image, migrates the in-memory sql.js database, then immediately persists the exported migrated image through the normal `junban.db.tmp` / `junban.db.bak` promotion. Backup, migration, or promotion failure closes that sql.js instance and aborts startup. It is not caught as a best-effort lifecycle flush, so later app writes cannot accidentally publish a partly migrated image.
+Packaged Tauri first commits or resumes the one-way historical-image authority cutover, then its bundled Node owner applies the ordinary better-sqlite3 migration/backup contract before authenticated readiness. Migration or backup failure aborts sidecar startup and leaves the renderer on native recovery; it never imports sql.js or publishes an empty replacement.
 
 ---
 

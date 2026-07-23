@@ -26,6 +26,7 @@ const BACKUP_FILE = `${DATABASE_FILE}.bak`;
 const CORRUPT_FILE = `${DATABASE_FILE}.corrupt`;
 const SAVE_MARKER_FILE = `${DATABASE_FILE}.save-in-progress.json`;
 const SAVE_MARKER_TEMP_FILE = `${SAVE_MARKER_FILE}.tmp`;
+const LEGACY_GUARD_MARKER_TEMP_FILE = `${SAVE_MARKER_FILE}.authority.tmp`;
 const LEGACY_WAL_FILE = `${DATABASE_FILE}-wal`;
 const LEGACY_SHM_FILE = `${DATABASE_FILE}-shm`;
 const AUTHORITY_MARKER_FILE = "storage-authority.json";
@@ -96,6 +97,7 @@ interface AuthorityPaths {
   corrupt: string;
   saveMarker: string;
   saveMarkerTemp: string;
+  legacyGuardMarkerTemp: string;
   legacyWal: string;
   legacyShm: string;
   serverDatabase: string;
@@ -157,6 +159,7 @@ function authorityPaths(options: DesktopStorageAuthorityOptions): AuthorityPaths
     corrupt: path.join(legacyDirectory, CORRUPT_FILE),
     saveMarker: path.join(legacyDirectory, SAVE_MARKER_FILE),
     saveMarkerTemp: path.join(legacyDirectory, SAVE_MARKER_TEMP_FILE),
+    legacyGuardMarkerTemp: path.join(legacyDirectory, LEGACY_GUARD_MARKER_TEMP_FILE),
     legacyWal: path.join(legacyDirectory, LEGACY_WAL_FILE),
     legacyShm: path.join(legacyDirectory, LEGACY_SHM_FILE),
     serverDatabase: path.join(serverDirectory, DATABASE_FILE),
@@ -379,7 +382,12 @@ function parseAuthorityMarker(value: unknown): DesktopStorageAuthorityMarker {
     throw new Error("DESKTOP_STORAGE_AUTHORITY_INVALID");
   }
   const marker = value as unknown as DesktopStorageAuthorityMarker;
-  if ((marker.source === "fresh") !== (marker.sourceSha256 === null && marker.backup === null)) {
+  const hasFreshShape = marker.sourceSha256 === null && marker.backup === null;
+  const hasMigratedShape = marker.sourceSha256 !== null && marker.backup === CUTOVER_BACKUP_FILE;
+  if (
+    (marker.source === "fresh" && !hasFreshShape) ||
+    (marker.source !== "fresh" && !hasMigratedShape)
+  ) {
     throw new Error("DESKTOP_STORAGE_AUTHORITY_INVALID");
   }
   return marker;
@@ -432,44 +440,165 @@ async function copyVerifiedDatabase(
   }
 }
 
+async function publishVerifiedDatabase(
+  tempPath: string,
+  finalPath: string,
+  expectedSha256: string,
+  conflictCode: string,
+): Promise<void> {
+  if (await exists(finalPath)) {
+    if ((await validSqliteCandidate(finalPath)) !== expectedSha256) throw new Error(conflictCode);
+    await removeIfPresent(tempPath);
+    return;
+  }
+  try {
+    await publishRename(tempPath, finalPath);
+  } catch (error) {
+    if (!(await exists(finalPath)) || (await validSqliteCandidate(finalPath)) !== expectedSha256) {
+      throw error;
+    }
+    await removeIfPresent(tempPath);
+  }
+}
+
 async function writeSynced(filePath: string, data: Uint8Array): Promise<void> {
   await rm(filePath, { force: true });
   await writeFile(filePath, data, { mode: 0o600, flag: "wx" });
   await syncFile(filePath);
 }
 
-async function publishJson(tempPath: string, finalPath: string, value: unknown): Promise<void> {
+function jsonBytes(value: unknown): Buffer {
   const data = Buffer.from(`${JSON.stringify(value)}\n`);
   if (data.byteLength > DESKTOP_STORAGE_AUTHORITY_MAX_MARKER_BYTES) {
     throw new Error("Desktop storage authority marker is oversized");
   }
-  await writeSynced(tempPath, data);
-  await publishRename(tempPath, finalPath);
+  return data;
 }
 
-async function ensureLegacyGuard(
+async function exactPlainFile(filePath: string, expected: Uint8Array): Promise<boolean> {
+  if (!(await exists(filePath))) return false;
+  try {
+    const details = await lstat(filePath);
+    if (details.isSymbolicLink() || !details.isFile() || details.size !== expected.byteLength) {
+      return false;
+    }
+    return Buffer.from(await readFile(filePath)).equals(Buffer.from(expected));
+  } catch {
+    return false;
+  }
+}
+
+async function publishImmutableFile(
+  tempPath: string,
+  finalPath: string,
+  expected: Uint8Array,
+  conflictCode: string,
+): Promise<void> {
+  if (await exists(finalPath)) {
+    if (!(await exactPlainFile(finalPath, expected))) throw new Error(conflictCode);
+    await removeIfPresent(tempPath);
+    return;
+  }
+  try {
+    await publishRename(tempPath, finalPath);
+  } catch (error) {
+    if (!(await exactPlainFile(finalPath, expected))) throw error;
+    await removeIfPresent(tempPath);
+  }
+}
+
+const LEGACY_GUARD_MARKER: LegacySaveMarker = {
+  version: 1,
+  stagedSha256: LEGACY_GUARD_STAGED_SHA256,
+  stagedSize: 0,
+  hadFinal: false,
+};
+const LEGACY_GUARD_MARKER_BYTES = jsonBytes(LEGACY_GUARD_MARKER);
+
+/** First-cutover-only cleanup. Existing authority must never call this destructive path. */
+async function publishFirstCutoverLegacyGuard(
   paths: AuthorityPaths,
   onBoundary: DesktopStorageAuthorityOptions["onBoundary"],
 ): Promise<void> {
-  const guardMarker: LegacySaveMarker = {
-    version: 1,
-    stagedSha256: LEGACY_GUARD_STAGED_SHA256,
-    stagedSize: 0,
-    hadFinal: false,
-  };
   await writeSynced(paths.temp, LEGACY_GUARD_BYTES);
   await onBoundary?.("legacy-guard-temp-synced");
-  await publishJson(`${paths.saveMarker}.authority.tmp`, paths.saveMarker, guardMarker);
-  await onBoundary?.("legacy-guard-marker-published");
-  if (await exists(paths.final)) {
-    await removeIfPresent(paths.final);
-    await onBoundary?.("legacy-final-removed");
-  }
-  if (await exists(paths.backup)) {
-    await removeIfPresent(paths.backup);
-    await onBoundary?.("legacy-backup-removed");
-  }
+
+  if (await exists(paths.final)) await removeIfPresent(paths.final);
+  await onBoundary?.("legacy-final-removed");
+  if (await exists(paths.backup)) await removeIfPresent(paths.backup);
+  await onBoundary?.("legacy-backup-removed");
   if (await exists(paths.saveMarkerTemp)) await removeIfPresent(paths.saveMarkerTemp);
+
+  // Removing/replacing an old save marker is safe only after every SQLite
+  // candidate is gone. If Windows stops between these operations, the synced
+  // guard marker temp plus authority transition marker make replay deterministic.
+  await writeSynced(paths.legacyGuardMarkerTemp, LEGACY_GUARD_MARKER_BYTES);
+  if (await exists(paths.saveMarker)) await removeIfPresent(paths.saveMarker);
+  await publishRename(paths.legacyGuardMarkerTemp, paths.saveMarker);
+  await onBoundary?.("legacy-guard-marker-published");
+}
+
+async function publishGuardIntoCleanNamespace(
+  paths: AuthorityPaths,
+  onBoundary: DesktopStorageAuthorityOptions["onBoundary"],
+): Promise<void> {
+  if (!(await exactPlainFile(paths.temp, LEGACY_GUARD_BYTES))) {
+    await writeSynced(paths.temp, LEGACY_GUARD_BYTES);
+    await onBoundary?.("legacy-guard-temp-synced");
+  }
+  if (!(await exactPlainFile(paths.legacyGuardMarkerTemp, LEGACY_GUARD_MARKER_BYTES))) {
+    await writeSynced(paths.legacyGuardMarkerTemp, LEGACY_GUARD_MARKER_BYTES);
+  }
+  await publishRename(paths.legacyGuardMarkerTemp, paths.saveMarker);
+  await onBoundary?.("legacy-guard-marker-published");
+}
+
+async function validateOrRecreateExistingLegacyGuard(
+  paths: AuthorityPaths,
+  onBoundary: DesktopStorageAuthorityOptions["onBoundary"],
+): Promise<void> {
+  try {
+    const [final, temp, backup, saveMarker, saveMarkerTemp, guardMarkerTemp, wal, shm] =
+      await Promise.all([
+        exists(paths.final),
+        exists(paths.temp),
+        exists(paths.backup),
+        exists(paths.saveMarker),
+        exists(paths.saveMarkerTemp),
+        exists(paths.legacyGuardMarkerTemp),
+        exists(paths.legacyWal),
+        exists(paths.legacyShm),
+      ]);
+    const tempIsGuard = temp && (await exactPlainFile(paths.temp, LEGACY_GUARD_BYTES));
+    const markerIsGuard =
+      saveMarker && (await exactPlainFile(paths.saveMarker, LEGACY_GUARD_MARKER_BYTES));
+    const stagedMarkerIsGuard =
+      guardMarkerTemp &&
+      (await exactPlainFile(paths.legacyGuardMarkerTemp, LEGACY_GUARD_MARKER_BYTES));
+    const hasUnsafeExtra = final || backup || saveMarkerTemp || wal || shm;
+
+    if (tempIsGuard && markerIsGuard && !guardMarkerTemp && !hasUnsafeExtra) return;
+
+    const namespaceMissing =
+      !final &&
+      !temp &&
+      !backup &&
+      !saveMarker &&
+      !saveMarkerTemp &&
+      !guardMarkerTemp &&
+      !wal &&
+      !shm;
+    const cleanGuardPublicationInterrupted =
+      tempIsGuard && !saveMarker && !hasUnsafeExtra && (!guardMarkerTemp || stagedMarkerIsGuard);
+    if (namespaceMissing || cleanGuardPublicationInterrupted) {
+      await publishGuardIntoCleanNamespace(paths, onBoundary);
+      return;
+    }
+  } catch {
+    // Every malformed, non-plain, or unreadable legacy artifact is the same
+    // stable fail-closed downgrade signal once server authority exists.
+  }
+  throw new Error("LEGACY_DOWNGRADE_ARTIFACTS_PRESENT");
 }
 
 async function validateExistingAuthority(
@@ -477,25 +606,66 @@ async function validateExistingAuthority(
   marker: DesktopStorageAuthorityMarker,
   onBoundary: DesktopStorageAuthorityOptions["onBoundary"],
 ): Promise<DesktopStorageAuthorityResult> {
-  if ((await exists(paths.legacyWal)) || (await exists(paths.legacyShm))) {
-    throw new Error("LEGACY_DOWNGRADE_ARTIFACTS_PRESENT");
+  if (!(await validSqliteCandidate(paths.serverDatabase))) {
+    throw new Error("DESKTOP_STORAGE_DATABASE_MISSING");
   }
-  if (marker.source === "fresh") {
-    if (!(await validSqliteCandidate(paths.serverDatabase))) {
-      throw new Error("DESKTOP_STORAGE_DATABASE_MISSING");
-    }
-  } else {
-    if (!(await validSqliteCandidate(paths.serverDatabase))) {
-      throw new Error("DESKTOP_STORAGE_DATABASE_MISSING");
-    }
+  if (marker.source !== "fresh") {
     const backupSha = await validSqliteCandidate(paths.cutoverBackup);
     if (!backupSha || backupSha !== marker.sourceSha256) {
       throw new Error("DESKTOP_STORAGE_BACKUP_INVALID");
     }
   }
-  await ensureLegacyGuard(paths, onBoundary);
+  await validateOrRecreateExistingLegacyGuard(paths, onBoundary);
   return {
     status: "existing",
+    databasePath: paths.serverDatabase,
+    backupPath: marker.backup ? paths.cutoverBackup : null,
+  };
+}
+
+async function readAuthorityMarkerFile(filePath: string): Promise<DesktopStorageAuthorityMarker> {
+  try {
+    return parseAuthorityMarker(
+      await readBoundedJson(filePath, DESKTOP_STORAGE_AUTHORITY_MAX_MARKER_BYTES),
+    );
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith("DESKTOP_STORAGE_")) throw error;
+    throw new Error("DESKTOP_STORAGE_AUTHORITY_INVALID");
+  }
+}
+
+async function resumeInterruptedAuthorityPublication(
+  paths: AuthorityPaths,
+  marker: DesktopStorageAuthorityMarker,
+  onBoundary: DesktopStorageAuthorityOptions["onBoundary"],
+): Promise<DesktopStorageAuthorityResult> {
+  const serverSha = await validSqliteCandidate(paths.serverDatabase);
+  if (
+    (marker.source === "fresh" && !(await isPristineEmptyDatabase(paths.serverDatabase))) ||
+    (marker.source !== "fresh" && serverSha !== marker.sourceSha256)
+  ) {
+    throw new Error("DESKTOP_STORAGE_DATABASE_CONFLICT");
+  }
+  if (marker.source === "fresh") {
+    if (await exists(paths.cutoverBackup)) throw new Error("DESKTOP_STORAGE_BACKUP_CONFLICT");
+  } else if ((await validSqliteCandidate(paths.cutoverBackup)) !== marker.sourceSha256) {
+    throw new Error("DESKTOP_STORAGE_BACKUP_CONFLICT");
+  }
+
+  const markerBytes = jsonBytes(marker);
+  if (!(await exactPlainFile(paths.authorityMarkerTemp, markerBytes))) {
+    throw new Error("DESKTOP_STORAGE_AUTHORITY_TRANSITION_INVALID");
+  }
+  await publishFirstCutoverLegacyGuard(paths, onBoundary);
+  await publishImmutableFile(
+    paths.authorityMarkerTemp,
+    paths.authorityMarker,
+    markerBytes,
+    "DESKTOP_STORAGE_AUTHORITY_CONFLICT",
+  );
+  await onBoundary?.("authority-published");
+  return {
+    status: marker.source === "fresh" ? "fresh" : "migrated",
     databasePath: paths.serverDatabase,
     backupPath: marker.backup ? paths.cutoverBackup : null,
   };
@@ -525,16 +695,23 @@ export async function prepareDesktopStorageAuthority(
   await ensureDesktopStorageNamespace(paths.legacyDirectory, paths.serverDirectory);
 
   if (await exists(paths.authorityMarker)) {
-    let marker: DesktopStorageAuthorityMarker;
-    try {
-      marker = parseAuthorityMarker(
-        await readBoundedJson(paths.authorityMarker, DESKTOP_STORAGE_AUTHORITY_MAX_MARKER_BYTES),
-      );
-    } catch (error) {
-      if (error instanceof Error && error.message.startsWith("DESKTOP_STORAGE_")) throw error;
-      throw new Error("DESKTOP_STORAGE_AUTHORITY_INVALID");
+    const marker = await readAuthorityMarkerFile(paths.authorityMarker);
+    if (await exists(paths.authorityMarkerTemp)) {
+      if (!(await exactPlainFile(paths.authorityMarkerTemp, jsonBytes(marker)))) {
+        throw new Error("DESKTOP_STORAGE_AUTHORITY_TRANSITION_INVALID");
+      }
+      await removeIfPresent(paths.authorityMarkerTemp);
     }
     return validateExistingAuthority(paths, marker, options.onBoundary);
+  }
+  if (await exists(paths.authorityMarkerTemp)) {
+    let marker: DesktopStorageAuthorityMarker;
+    try {
+      marker = await readAuthorityMarkerFile(paths.authorityMarkerTemp);
+    } catch {
+      throw new Error("DESKTOP_STORAGE_AUTHORITY_TRANSITION_INVALID");
+    }
+    return resumeInterruptedAuthorityPublication(paths, marker, options.onBoundary);
   }
 
   const candidate = await selectLegacyCandidate(paths);
@@ -547,7 +724,12 @@ export async function prepareDesktopStorageAuthority(
     await ensurePrivateDirectory(paths.cutoverBackupDirectory);
     await copyVerifiedDatabase(candidate.path, paths.cutoverBackupTemp, candidate.sha256);
     await options.onBoundary?.("backup-temp-synced");
-    await publishRename(paths.cutoverBackupTemp, paths.cutoverBackup);
+    await publishVerifiedDatabase(
+      paths.cutoverBackupTemp,
+      paths.cutoverBackup,
+      candidate.sha256,
+      "DESKTOP_STORAGE_BACKUP_CONFLICT",
+    );
     await options.onBoundary?.("backup-published");
 
     if (candidate.source !== "legacy-final" && (await exists(paths.final))) {
@@ -557,16 +739,26 @@ export async function prepareDesktopStorageAuthority(
 
     await copyVerifiedDatabase(candidate.path, paths.serverTemp, candidate.sha256);
     await options.onBoundary?.("server-temp-synced");
-    await publishRename(paths.serverTemp, paths.serverDatabase);
+    await publishVerifiedDatabase(
+      paths.serverTemp,
+      paths.serverDatabase,
+      candidate.sha256,
+      "DESKTOP_STORAGE_DATABASE_CONFLICT",
+    );
     await options.onBoundary?.("server-database-published");
   } else if (resumeFreshPublication) {
     await options.onBoundary?.("server-database-published");
   } else if (await exists(paths.serverDatabase)) {
     throw new Error("DESKTOP_STORAGE_AUTHORITY_MISSING");
   } else {
-    await createPristineDatabase(paths.serverTemp);
+    const pristineSha = await createPristineDatabase(paths.serverTemp);
     await options.onBoundary?.("server-temp-synced");
-    await publishRename(paths.serverTemp, paths.serverDatabase);
+    await publishVerifiedDatabase(
+      paths.serverTemp,
+      paths.serverDatabase,
+      pristineSha,
+      "DESKTOP_STORAGE_DATABASE_CONFLICT",
+    );
     await options.onBoundary?.("server-database-published");
   }
 
@@ -579,13 +771,19 @@ export async function prepareDesktopStorageAuthority(
     sourceSha256: candidate?.sha256 ?? null,
     backup: candidate ? CUTOVER_BACKUP_FILE : null,
   };
-  const markerBytes = Buffer.from(`${JSON.stringify(marker)}\n`);
+  const markerBytes = jsonBytes(marker);
   await writeSynced(paths.authorityMarkerTemp, markerBytes);
+  await syncDirectory(path.dirname(paths.authorityMarkerTemp));
   await options.onBoundary?.("authority-temp-synced");
-  await publishRename(paths.authorityMarkerTemp, paths.authorityMarker);
-  await options.onBoundary?.("authority-published");
 
-  await ensureLegacyGuard(paths, options.onBoundary);
+  await publishFirstCutoverLegacyGuard(paths, options.onBoundary);
+  await publishImmutableFile(
+    paths.authorityMarkerTemp,
+    paths.authorityMarker,
+    markerBytes,
+    "DESKTOP_STORAGE_AUTHORITY_CONFLICT",
+  );
+  await options.onBoundary?.("authority-published");
   return {
     status: candidate ? "migrated" : "fresh",
     databasePath: paths.serverDatabase,

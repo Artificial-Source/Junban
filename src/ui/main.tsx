@@ -1,5 +1,5 @@
 import {
-  isPackagedDesktopMainRenderer,
+  isPackagedDesktopRenderer,
   listenForPackagedDesktopRuntimeFailure,
   loadPackagedDesktopRuntimeConfig,
   normalizeDesktopRuntimeError,
@@ -33,6 +33,28 @@ async function startApplicationGraph(expectedGeneration = runtimeFailureGenerati
 async function startQuickCaptureGraph(): Promise<void> {
   const { startQuickCapture } = await import("./start-quick-capture.js");
   startQuickCapture();
+}
+
+function renderQuickCaptureDesktopFailure(): void {
+  const root = document.getElementById("root");
+  if (!root) return;
+  root.replaceChildren();
+
+  const main = document.createElement("main");
+  main.setAttribute("aria-labelledby", "quick-capture-startup-title");
+  main.style.cssText =
+    "max-width:32rem;margin:10vh auto;padding:2rem;font:16px/1.5 system-ui,sans-serif;color:#202124;background:#fff";
+  const heading = document.createElement("h1");
+  heading.id = "quick-capture-startup-title";
+  heading.tabIndex = -1;
+  heading.textContent = "Quick Capture is unavailable";
+  const alert = document.createElement("p");
+  alert.setAttribute("role", "alert");
+  alert.textContent =
+    "Junban could not safely connect Quick Capture to desktop storage. Open the main Junban window to review startup recovery, then reopen Quick Capture.";
+  main.append(heading, alert);
+  root.append(main);
+  heading.focus();
 }
 
 function renderDesktopRecovery(initialError: unknown): void {
@@ -146,12 +168,19 @@ function renderDesktopRecovery(initialError: unknown): void {
 }
 
 async function main(): Promise<void> {
-  if (window.location.pathname === "/quick-capture") {
-    await startQuickCaptureGraph();
+  const quickCapture = window.location.pathname === "/quick-capture";
+  if (!isPackagedDesktopRenderer()) {
+    await (quickCapture ? startQuickCaptureGraph() : startApplicationGraph());
     return;
   }
-  if (!isPackagedDesktopMainRenderer()) {
-    await startApplicationGraph();
+
+  if (quickCapture) {
+    try {
+      await loadPackagedDesktopRuntimeConfig();
+      await startQuickCaptureGraph();
+    } catch {
+      renderQuickCaptureDesktopFailure();
+    }
     return;
   }
 

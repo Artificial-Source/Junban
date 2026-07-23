@@ -1,7 +1,11 @@
 {
   "$schema": "https://raw.githubusercontent.com/tauri-apps/tauri/dev/crates/tauri-utils/schema/capability.json",
   "identifier": "quick-capture",
-  "description": "Minimal event and hide capabilities for the Quick Capture renderer",
+  "description": "Minimal event, hide, and read-only desktop runtime admission for Quick Capture",
   "windows": ["quick-capture"],
-  "permissions": ["core:window:allow-hide", "core:event:default"]
+  "permissions": [
+    "core:window:allow-hide",
+    "core:event:default",
+    "allow-desktop-runtime-config"
+  ]
 }

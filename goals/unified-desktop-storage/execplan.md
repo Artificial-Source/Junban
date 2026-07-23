@@ -8,16 +8,15 @@ Source browser development may retain isolated development profiles and Vite-inl
 
 ## Current Baseline and Evidence
 
-Baseline commit: `80682b5` with a clean working tree. The last broad gate passed 4,517 tests with 5 skipped, browser smoke 36/36, backup/accessibility E2E 23/23, packaged persistence 4/4, production build, Rust checks, audits, and specialist review.
+Historical pre-cutover baseline commit: `80682b5` with a clean working tree. Its last broad gate passed 4,517 tests with 5 skipped, browser smoke 36/36, backup/accessibility E2E 23/23, packaged persistence 4/4, production build, Rust checks, audits, and specialist review. Reviewed Phase 2 implementation and resource-fix commits through `52460ae` replaced that split; this worktree hardens that integrated state.
 
-Current split:
+Current integrated state:
 
-- `src/ui/api/helpers.ts` forces packaged Tauri to direct sql.js services.
-- `src/bootstrap-web.ts` loads the SQLite image into sql.js and `src/db/persistence.ts` publishes whole-file images under `AppData/ASF Junban/junban.db`.
-- `src/server.ts` and `src/bootstrap.ts` use Hono and better-sqlite3, with source defaults such as `./data/junban.db`.
-- `src-tauri/tauri.conf.json` bundles frontend assets only; no local server runtime exists.
-- `src-tauri/src/lib.rs` already owns tray lifetime and the durable renderer shutdown handshake.
-- `scripts/share-remote-server.mjs` securely serves one frontend/API port for source-run Tailnet hosting but is not packaged-desktop hosting.
+- Packaged main and Quick Capture renderers install native runtime configuration before dynamically importing their respective graphs; packaged `useDirectServices()` is false.
+- `src/bootstrap-web.ts` and `src/db/persistence.ts` remain internal/legacy sql.js characterization and cutover compatibility surfaces, not active packaged persistence.
+- A bundled target-native Node 22/Hono process owns `AppData/ASF Junban/server/junban.db`; the explicitly started served-web host borrows the same authority under an exclusive owner lock.
+- Rust owns sidecar startup, authenticated readiness, bounded restart/crash handling, tray/quit lifetime, native recovery, and controlled pre-cutover restore.
+- The first startup validates and copies one eligible historical sql.js generation, retains a pre-cutover backup, installs a fail-closed legacy guard, then commits durable server authority.
 
 A local prototype bundled `src/server.ts` with esbuild (2.4 MiB plus better-sqlite3), launched it under Node 22 against a private disposable SQLite path, and verified `/api/health`, authenticated `/api/tasks`, and frontend serving. This proves the TypeScript/Hono service graph can run as a desktop child; production packaging, migration, lifecycle, and cross-platform evidence remain required.
 
@@ -30,7 +29,7 @@ A local prototype bundled `src/server.ts` with esbuild (2.4 MiB plus better-sqli
 5. **Lifecycle correctness.** Startup verifies an authenticated protocol/version handshake. Tray close keeps the child alive. Quit/restart uses renderer preparation followed by a parent-child stdin drain request and bounded wait; force termination is a visible fallback only after the shutdown deadline.
 6. **Hosted access is explicit.** Off by default. Enabling it serves the packaged frontend through the loopback server, admits only configured Host values, preserves bearer-token authentication, and provides a copyable `tailscale serve --bg` command. Junban does not install Tailscale or mutate Tailscale Serve automatically.
 7. **Login start is explicit.** An independent off-by-default setting launches Junban hidden at OS login. Its app-lifetime server then starts normally. Explicit Quit stops hosting.
-8. **Token safety.** A cryptographically random full-admin token is held in a private native file, passed to the local renderer only through a main-window command, never logged, and explicitly revealed/rotated in Settings. Rotation is restart-bound and invalidates old clients.
+8. **Token safety.** A cryptographically random full-admin token is held in a private native file and passed in memory only after native admission to the trusted main or Quick Capture renderer. It is never placed in assets, URLs, localStorage, logs, or renderer-to-renderer messages. Runtime mutation, recovery, reveal, and rotation remain main-only; rotation is restart-bound and invalidates old clients.
 9. **Recovery and updates.** Desktop/server protocol mismatch, occupied port, crashed child, failed migration, and interrupted authority transition are recoverable without two writers. Desktop and child resources update as one signed bundle.
 10. **Parity.** Existing Hono API, backup/restore, reminders, AI, plugins, idempotency, task mutation, and accessibility behavior remain covered. Any intentional packaged-only behavior change is documented.
 
@@ -41,10 +40,10 @@ A local prototype bundled `src/server.ts` with esbuild (2.4 MiB plus better-sqli
 - [x] Prototype a bundled Hono server under Node 22.
 - [x] Approve this plan through planning review; implementation architecture review remains a later integrated gate.
 - [x] Build deterministic desktop-server resources, dormant against packaged AppData (Phase 1, Linux x86_64 host evidence only; native matrix and Tauri activation remain deferred).
-- [ ] Atomically land native ownership, legacy recovery, protocol handshake, and packaged renderer cutover so no intermediate build can activate both drivers.
-- [ ] Add hosted-access and login-start Settings controls.
-- [ ] Add migration, lifecycle, release, UI, security, and recovery coverage.
-- [ ] Complete broad validation, specialist review, and native/Tailnet dogfood.
+- [x] Atomically land native ownership, legacy recovery, protocol handshake, and packaged renderer cutover so no intermediate build can activate both drivers.
+- [x] Harden Phase 2 Quick Capture admission, existing-authority validation, downgrade-guard preservation, Windows-safe interrupted publication, and recursive Linux bundle evidence.
+- [ ] Add hosted-access and login-start Settings controls (Phase 3; not implemented or claimed here).
+- [ ] Complete the remaining cross-platform migration/lifecycle/recovery matrix, broad validation, sequential specialist review, and real native/Tailnet dogfood.
 
 ## Surprises & Discoveries
 
@@ -55,6 +54,10 @@ A local prototype bundled `src/server.ts` with esbuild (2.4 MiB plus better-sqli
 - The bundled migration module resolves its default migration folder beside `server.mjs`, so migrations are staged at the resource root rather than under the source-only `db/` topology.
 - The existing native shutdown handshake is reusable, but child drainage must happen before `app.exit()`/`app.restart()`, not in `RunEvent::Exit`.
 - Phase 1 was built and smoked only on Linux x86_64 with Node 22.22.0/module ABI 127. Cross-target inputs and rejection checks exist, but Windows and macOS proof remains release-matrix work.
+- Quick Capture intentionally has no Settings provider or application service graph. Reusing `TaskInput` after packaged fetch admission therefore required separating settings-free `TaskInputCore` from the application settings wrapper rather than importing `SettingsContext` into the capture graph.
+- Runtime credential authorization must be per command, not per capability file alone: trusted `main` and `quick-capture` labels may call the read-only config command, while every retry/repair/restore/restart command still checks `main` in Rust.
+- Windows cannot replace an existing destination with the same rename assumptions as POSIX. Interrupted cutover now treats already-published database/backup files as immutable claims, resumes only on an exact validated hash match, and preserves conflicting files.
+- Staged-resource manifest verification alone cannot prove installer inclusion. Tauri must receive the recursive `resources/desktop-server/` directory, and the Linux release job now inventories the actual DEB for the nested manifest, runtime, server, frontend, and native addon.
 
 ## Decision Log
 
@@ -88,7 +91,7 @@ Rejected: shelling out automatically and possibly overwriting unrelated Serve co
 
 ### D6 — Restart-bound native configuration authority
 
-Accepted: a versioned, native-owned `desktop-runtime.v1.json` outside SQLite is the sole authority for the port, hosted-enabled state, exact Host/origin allowlist, and configuration generation. A separate private native token file is the sole token authority. Both use atomic publication, private permissions, main-window-only commands, and immutable child-start snapshots. Complete backup never transfers or changes either file or OS autostart state. Corrupt native configuration fails closed into native recovery rather than importing defaults that could change exposure.
+Accepted: a versioned, native-owned `desktop-runtime.v1.json` outside SQLite is the sole authority for the port, hosted-enabled state, exact Host/origin allowlist, and configuration generation. A separate private native token file is the sole token authority. Both use atomic publication, private permissions, and immutable child-start snapshots. Trusted main and Quick Capture labels may read the in-memory loopback config only after Rust admission; all mutation/recovery/restart commands remain main-window-only. Complete backup never transfers or changes either file or OS autostart state. Corrupt native configuration fails closed into native recovery rather than importing defaults that could change exposure.
 
 Authority, port, hosted Host allowlist, frontend serving, and token rotation apply through the existing durable restart handshake. No live handoff between drivers or partially updated authorization state.
 
@@ -99,6 +102,18 @@ Accepted: cutover moves the validated legacy image into a new server-owned AppDa
 ### D8 — Parent liveness is part of server admission
 
 Accepted: the child receives a dedicated piped stdin liveness channel. EOF or an explicit parent command immediately stops new admission and begins bounded graceful shutdown. Linux additionally uses a parent-death signal where supported; Windows uses kill-on-job-close containment; macOS relies on the non-inherited liveness pipe plus bounded relaunch cleanup. Abrupt-parent tests are release evidence on every target.
+
+### D9 — Existing authority validates; it does not clean up evidence
+
+Accepted: first-cutover code may remove generation-bound legacy candidates only after their data is durably represented in the retained backup/server database and a synced transition marker exists. Once final authority exists, startup accepts the exact guard unchanged, recreates it only from a wholly clean/missing namespace, and otherwise returns one stable downgrade-artifact error without removing final/temp/backup/marker/WAL/SHM or expected `.corrupt` evidence.
+
+### D10 — Quick Capture receives read-only admission, not runtime ownership
+
+Accepted: packaged Quick Capture must install the same fixed loopback URL/token before importing even its event-only graph, preventing future API imports from freezing `BASE` at `/api`. Its capability and Rust label check expose only `desktop_runtime_config`; failed admission renders a focused instruction to use main-window recovery. Retry, repair, restore, restart, Settings, sql.js, and direct services remain unreachable.
+
+### D11 — Actual installer inventory is release evidence
+
+Accepted: recursive staged resources remain manifest-verified before Tauri runs, and Linux additionally verifies the actual generated DEB. The bundle check is intentionally independent of the staging manifest and fails if nested runtime/server/frontend/addon files are absent.
 
 ## Context and Orientation
 
@@ -136,7 +151,7 @@ This phase is one activation milestone. Native AppData child startup and package
 6. Spawn the bundled runtime with private environment, piped parent-liveness stdin, captured bounded diagnostics, loopback bind, server-owned AppData DB/plugin paths, resource paths, API token, and protocol expectations. Verify authenticated health and protocol before reporting ready.
 7. Extend CSP and CORS narrowly for the loopback endpoint and known Tauri origins. Keep the token in memory; never persist it to renderer localStorage.
 8. On renderer-approved Quit/restart, stop admission, write the drain command, wait through the server deadline, and only then exit/restart. Pipe EOF handles abrupt parent death. Add Linux parent-death and Windows job containment where available; relaunch verifies and cleans no stale generation before starting.
-9. Replace packaged direct persistence tests with server-authority tests. Retain sql.js only for browser/Vite development and explicit non-packaged direct tests.
+9. Replace packaged direct persistence tests with server-authority tests. Retain sql.js only for internal browser-compatible characterization and explicit legacy recovery/cutover tests.
 10. Add a native startup/recovery view for sidecar health, protocol mismatch, occupied port, missing resources, migration ambiguity, corrupt native config, child crash, and interrupted cutover. Provide Retry, safe configuration repair, open-log-folder, archive/export where available, explicit rollback acknowledgement, and Quit; never expose secrets.
 11. Reconcile complete-backup restore and restart barriers so packaged restore restarts the app/child while leaving native runtime configuration, token, Host authority, and OS autostart unchanged.
 12. Add single-instance behavior so a second launch focuses the existing process rather than starting another child.
@@ -185,7 +200,7 @@ Native dogfood must use a disposable copied AppData directory first. Never point
 
 Required evidence:
 
-- Clean fresh install creates exactly one AppData SQLite database and no sql.js save artifacts.
+- Clean fresh install creates exactly one active AppData SQLite database plus only the exact non-SQLite temp/save-marker downgrade-guard pair in the historical namespace.
 - Upgrade fixture inventories and complete-backup checksums match before/after authority cutover.
 - Desktop mutation is immediately visible through the hosted endpoint and remote mutation is visible after UI reconciliation; both reference the same task IDs and operation receipts.
 - No packaged call reaches `bootstrapWeb()` or `saveDbFile()`.
@@ -256,3 +271,24 @@ Recorded local evidence (Node 22.22.0, pnpm 10.29.1):
 - `pnpm test:desktop-server` — passed public health, protected API authorization, built frontend, real SQLite migration inspection, every staged built-in import, explicit stdin shutdown, post-readiness and pre-bootstrap stdin-EOF shutdown, closed-listener checks, and protocol mismatch rejection before database creation.
 
 This is not cross-platform evidence and is not a production-storage cutover. Phase 2 still owns native AppData authority/migration and rollback, Tauri child management/containment, authenticated renderer handoff, packaged fetch-mode activation, recovery UI, and release-matrix proof.
+
+### Phase 2 integrated cutover and hardening — 2026-07-23
+
+Integrated implementation through `52460ae` activates one Rust-managed packaged Node/Hono owner for `ASF Junban/server/junban.db`, authenticated packaged fetch transport, durable historical-image cutover/backup/guard authority, owner locking, joined shutdown, bounded restart/crash behavior, native recovery, controlled restore, served-web authority borrowing, and recursive target-native resources. This hardening closes the remaining reviewed gaps:
+
+- Packaged Quick Capture now performs the same native runtime admission before its graph import. Its settings-free `TaskInputCore` keeps the graph event-only, the read-only command is authorized only for exact trusted renderer labels, and all runtime mutations remain main-only.
+- Existing authority no longer rewrites or cleans suspicious legacy state. Exact guard validation, clean missing-guard recreation, stable fail-closed downgrade evidence, strict migrated-marker shapes, and preservation tests cover intact, absent, mixed, malformed, WAL/SHM, and `.corrupt` states.
+- A durable authority transition marker and immutable hash-matched publication make interrupted backup/server/guard/authority replay safe when destination replacement is unavailable on Windows; conflicting destinations are preserved and rejected.
+- Linux release packaging is checked after Tauri bundling by inventorying the actual DEB for the nested desktop-server manifest, target runtime, `server.mjs`, frontend `index.html`, and `better_sqlite3.node`.
+- Canonical architecture, storage/database, API/component, recovery, release, and development documentation now describe server authority and retained sql.js characterization consistently.
+
+Recorded local evidence (Node 22.22.0/module ABI 127, pnpm 10.29.1, Linux x86_64):
+
+- `pnpm test:packaged-runtime` — 7 files / 45 tests passed; the broader focused desktop authority/artifact, runtime-config, Quick Capture protocol/UI/settings/receiver, and bundle-verification selection passed 15 files / 81 tests.
+- `cargo test --locked --manifest-path src-tauri/Cargo.toml` — 22 Rust tests passed; `cargo fmt --check` passed.
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`, `pnpm docs:check`, and `pnpm workflow:check` — passed.
+- `pnpm build` — production Vite build and theme CSS verification passed.
+- `pnpm prepare:tauri-desktop-server --target x86_64-unknown-linux-gnu`, `TAURI_ENV_TARGET_TRIPLE=... pnpm verify:tauri-sidecar`, and `pnpm test:desktop-server` — passed with the target-native Node 22 runtime/addon and disposable staged smoke.
+- Unsigned `tauri build --ci --no-sign --config src-tauri/tauri.release.conf.json` produced Linux DEB, RPM, and AppImage bundles; `pnpm verify:tauri-bundle-resources --bundle-root src-tauri/target/release/bundle` passed against the generated DEB.
+
+This is complete local Linux evidence for the scoped Phase 2 hardening, not Phase 3 completion or release-matrix proof. Full broad application/E2E/audit gates, Windows and both macOS native bundles and interruption behavior, real packaged upgrade/restore dogfood, real Tailnet access, hosted-access Settings, and login-start Settings remain pending.

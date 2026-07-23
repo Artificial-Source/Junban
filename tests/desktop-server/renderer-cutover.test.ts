@@ -47,13 +47,18 @@ describe("packaged renderer authority gate", () => {
     }
   });
 
-  it("routes Quick Capture to its complete event-only graph before requesting credentials", async () => {
+  it("admits packaged Quick Capture before importing its graph or initializing API modules", async () => {
     const main = await readFile(path.join(ROOT, "src/ui/main.tsx"), "utf8");
     const graph = await collectStaticGraph("src/ui/start-quick-capture.tsx");
     const relative = [...graph].map((file) => path.relative(ROOT, file).replaceAll("\\", "/"));
-    expect(main.indexOf('pathname === "/quick-capture"')).toBeLessThan(
-      main.indexOf("isPackagedDesktopMainRenderer()"),
-    );
+    const packagedGate = main.indexOf("if (!isPackagedDesktopRenderer())");
+    const quickAdmission = main.indexOf("await loadPackagedDesktopRuntimeConfig()", packagedGate);
+    const quickImport = main.indexOf("await startQuickCaptureGraph()", quickAdmission);
+    expect(packagedGate).toBeGreaterThan(-1);
+    expect(quickAdmission).toBeGreaterThan(packagedGate);
+    expect(quickImport).toBeGreaterThan(quickAdmission);
+    expect(main).toContain("renderQuickCaptureDesktopFailure()");
+    expect(main).toContain("Open the main Junban window to review startup recovery");
     expect(relative).toContain("src/ui/views/QuickCapture.tsx");
     for (const forbidden of [
       "src/ui/desktop-runtime-config.ts",
@@ -63,6 +68,35 @@ describe("packaged renderer authority gate", () => {
       "src/db/persistence.ts",
     ]) {
       expect(relative).not.toContain(forbidden);
+    }
+  });
+
+  it("grants Quick Capture only the read-only runtime config command", async () => {
+    const capability = JSON.parse(
+      await readFile(path.join(ROOT, "src-tauri/capabilities/quick-capture.json"), "utf8"),
+    ) as { windows: string[]; permissions: string[] };
+    expect(capability.windows).toEqual(["quick-capture"]);
+    expect(capability.permissions).toContain("allow-desktop-runtime-config");
+    expect(capability.permissions).not.toContain("allow-desktop-runtime-retry");
+    expect(capability.permissions).not.toContain("allow-desktop-runtime-set-port");
+    expect(capability.permissions).not.toContain("allow-desktop-restore-pre-cutover-backup");
+    expect(capability.permissions).not.toContain("allow-desktop-runtime-request-restart");
+
+    const rust = await readFile(path.join(ROOT, "src-tauri/src/desktop_runtime.rs"), "utf8");
+    const configCommand = rust.slice(
+      rust.indexOf("pub(crate) fn desktop_runtime_config("),
+      rust.indexOf("pub(crate) fn desktop_runtime_retry("),
+    );
+    expect(configCommand).toContain("require_runtime_config_window(&window)?");
+    for (const mutatingCommand of [
+      "desktop_runtime_retry",
+      "desktop_runtime_set_port",
+      "desktop_restore_pre_cutover_backup",
+    ]) {
+      const start = rust.indexOf(`pub(crate) fn ${mutatingCommand}(`);
+      const body = rust.slice(start, rust.indexOf("\n}\n", start) + 3);
+      expect(body).toContain("require_main_window(&window)?");
+      expect(body).not.toContain("require_runtime_config_window");
     }
   });
 

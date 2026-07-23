@@ -44,6 +44,8 @@ describe("Tauri desktop-server preparation", () => {
     );
     expect(releaseWorkflow).toContain("pnpm prepare:tauri-desktop-server --target");
     expect(releaseWorkflow).toContain("pnpm verify:tauri-sidecar");
+    expect(releaseWorkflow).toContain("pnpm verify:tauri-bundle-resources");
+    expect(releaseWorkflow).toContain("if: matrix.platform == 'ubuntu-22.04'");
 
     const buildScript = await readFile(path.join(root, "src-tauri", "build.rs"), "utf8");
     expect(buildScript).toContain('env::var("PROFILE").as_deref() == Ok("release")');

@@ -53,7 +53,11 @@ describe("Tauri hardening configuration", () => {
     expect(rustEntry).toContain("hides_instead_of_closing(&label)");
     expect(rustEntry).toContain("api.prevent_close()");
     expect(rendererEntry).toContain('await import("./start-application.js")');
-    expect(applicationEntry).toContain("installNativeLifecycleEarly()");
+    expect(rendererEntry).toContain('await import("./native-lifecycle.js")');
+    expect(rendererEntry.indexOf("await installMainNativeLifecycle()")).toBeLessThan(
+      rendererEntry.indexOf("await loadPackagedDesktopRuntimeConfig()"),
+    );
+    expect(applicationEntry).not.toContain("installNativeLifecycleEarly()");
   });
 
   it("grants Quick Capture read-only runtime config while keeping runtime mutations main-only", () => {

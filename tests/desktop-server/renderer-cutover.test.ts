@@ -115,11 +115,19 @@ describe("packaged renderer authority gate", () => {
     }
   });
 
-  it("restores existing theme, diagnostics, performance, and native lifecycle startup after the gate", async () => {
+  it("installs a storage-free native lifecycle bridge before admission and preserves application startup work", async () => {
+    const main = await readFile(path.join(ROOT, "src/ui/main.tsx"), "utf8");
+    const lifecycle = await readFile(path.join(ROOT, "src/ui/native-lifecycle.ts"), "utf8");
     const start = await readFile(path.join(ROOT, "src/ui/start-application.tsx"), "utf8");
+    expect(main).toContain('await import("./native-lifecycle.js")');
+    expect(main.indexOf("await installMainNativeLifecycle()")).toBeLessThan(
+      main.indexOf("await loadPackagedDesktopRuntimeConfig()"),
+    );
+    expect(lifecycle).not.toContain('from "./api/helpers.js"');
+    expect(lifecycle).not.toContain('from "./api/direct-services.js"');
     expect(start).toContain('import "./themes/manager.js"');
     expect(start).toContain("installGlobalErrorHandlers()");
     expect(start).toContain('beginNamedPerfSpan("junban:startup")');
-    expect(start).toContain("installNativeLifecycleEarly()");
+    expect(start).not.toContain("installNativeLifecycleEarly()");
   });
 });

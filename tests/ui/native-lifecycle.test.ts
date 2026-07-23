@@ -62,6 +62,16 @@ describe("renderer native lifecycle shell", () => {
     expect(state.handler).toBeNull();
   });
 
+  it("joins repeated early installation behind one native listener", async () => {
+    const { installNativeLifecycleEarly } = await import("../../src/ui/native-lifecycle.js");
+
+    await Promise.all([installNativeLifecycleEarly(), installNativeLifecycleEarly()]);
+
+    expect(state.listen).toHaveBeenCalledTimes(1);
+    expect(state.invoke).toHaveBeenCalledTimes(1);
+    expect(state.invoke).toHaveBeenLastCalledWith("renderer_ready_for_shutdown");
+  });
+
   it("unlistens when native readiness acknowledgement fails", async () => {
     const unlisten = vi.fn(() => {
       state.handler = null;

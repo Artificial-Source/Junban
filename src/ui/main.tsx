@@ -24,6 +24,14 @@ async function ensureRuntimeFailureListener(): Promise<void> {
   runtimeFailureListenerInstalled = true;
 }
 
+async function installMainNativeLifecycle(): Promise<void> {
+  // This bridge is deliberately loaded before packaged runtime admission. It
+  // contains no application or storage graph imports, so recovery can still
+  // acknowledge native Quit when the sidecar never becomes ready.
+  const { installNativeLifecycleEarly } = await import("./native-lifecycle.js");
+  await installNativeLifecycleEarly();
+}
+
 async function startApplicationGraph(expectedGeneration = runtimeFailureGeneration): Promise<void> {
   const { startApplication } = await import("./start-application.js");
   if (expectedGeneration !== runtimeFailureGeneration) return;
@@ -170,6 +178,8 @@ function renderDesktopRecovery(initialError: unknown): void {
 
 async function main(): Promise<void> {
   const quickCapture = window.location.pathname === "/quick-capture";
+  if (!quickCapture) await installMainNativeLifecycle();
+
   if (!isPackagedDesktopRenderer()) {
     await (quickCapture ? startQuickCaptureGraph() : startApplicationGraph());
     return;

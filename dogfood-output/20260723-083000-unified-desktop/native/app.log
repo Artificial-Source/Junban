@@ -1,0 +1,4 @@
+
+(asf-junban:3515777): Gtk-CRITICAL **: 08:36:59.000: gtk_widget_get_scale_factor: assertion 'GTK_IS_WIDGET (widget)' failed
+
+(asf-junban:3515777): Gtk-CRITICAL **: 08:36:59.000: gtk_widget_get_scale_factor: assertion 'GTK_IS_WIDGET (widget)' failed

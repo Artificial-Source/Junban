@@ -1,0 +1,27 @@
+600 cache/gstreamer-1.0/registry.x86_64.bin
+600 data/com.asf.junban/ASF Junban/backups/desktop-authority-v1/junban.db.pre-cutover.db
+600 data/com.asf.junban/ASF Junban/junban.db.save-in-progress.json
+600 data/com.asf.junban/ASF Junban/junban.db.tmp
+600 data/com.asf.junban/ASF Junban/server/backups/junban.db.pre-migration.20260723T155448762Z.db
+600 data/com.asf.junban/ASF Junban/server/junban.db
+600 data/com.asf.junban/ASF Junban/server/junban.db.live-connections/be40df7e8a31284ffd4f6490e62d97c1.lease.json
+600 data/com.asf.junban/ASF Junban/server/junban.db-shm
+600 data/com.asf.junban/ASF Junban/server/junban.db-wal
+600 data/com.asf.junban/ASF Junban/server/owner.lock
+600 data/com.asf.junban/ASF Junban/server/owner.lock.sqlite
+600 data/com.asf.junban/ASF Junban/server/storage-authority.json
+600 data/com.asf.junban/CacheStorage/salt
+600 data/com.asf.junban/desktop-runtime/api-token.json
+600 data/com.asf.junban/desktop-runtime/logs/sidecar.log
+600 data/com.asf.junban/desktop-runtime/runtime-config.json
+600 data/com.asf.junban/mediakeys/v1/salt
+600 data/com.asf.junban/storage/salt
+600 data/com.asf.junban/WebKitCache/Version 17/salt
+644 data/com.asf.junban/hsts-storage.sqlite
+644 data/com.asf.junban/localstorage/tauri_localhost_0.localstorage
+644 data/com.asf.junban/localstorage/tauri_localhost_0.localstorage-shm
+644 data/com.asf.junban/localstorage/tauri_localhost_0.localstorage-wal
+664 app.log
+664 app.pid
+664 data/com.asf.junban/ASF Junban/error-log.json
+664 legacy-inventory.json

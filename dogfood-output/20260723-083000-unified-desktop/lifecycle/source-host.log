@@ -1,0 +1,50 @@
+{"level":"info","time":"2026-07-23T15:21:10.224Z","module":"server","msg":"Bootstrapping services..."}
+{"level":"info","time":"2026-07-23T15:21:10.224Z","module":"bootstrap","msg":"Initializing storage","mode":"sqlite"}
+{"level":"info","time":"2026-07-23T15:21:10.238Z","module":"migrate","msg":"Running database migrations"}
+{"level":"info","time":"2026-07-23T15:21:10.241Z","module":"migrate","msg":"Migrations applied successfully","backupPath":null}
+{"level":"info","time":"2026-07-23T15:21:10.243Z","module":"bootstrap","msg":"SQLite backend initialized","path":"/home/xn3/.cache/junban-dogfood/unified-20260723-083000/data/com.asf.junban/ASF Junban/server/junban.db"}
+{"level":"info","time":"2026-07-23T15:21:10.244Z","module":"ai-provider","msg":"LLM provider registry initialized","providers":12}
+{"level":"info","time":"2026-07-23T15:21:10.245Z","module":"ai-tool-registry","msg":"Tool registry initialized","tools":38}
+{"level":"info","time":"2026-07-23T15:21:10.246Z","module":"plugin-loader","msg":"Scanning for built-in extensions in /home/xn3/Projects/Personal/ASF/Junban/src/plugins/builtin"}
+{"level":"info","time":"2026-07-23T15:21:10.247Z","module":"plugin-loader","msg":"Discovered built-in extension: Calendar v1.0.0"}
+{"level":"info","time":"2026-07-23T15:21:10.247Z","module":"plugin-loader","msg":"Discovered built-in extension: Cancelled v1.0.0"}
+{"level":"info","time":"2026-07-23T15:21:10.247Z","module":"plugin-loader","msg":"Discovered built-in extension: Completed v1.0.0"}
+{"level":"info","time":"2026-07-23T15:21:10.247Z","module":"plugin-loader","msg":"Discovered built-in extension: Quick Wins v1.0.0"}
+{"level":"info","time":"2026-07-23T15:21:10.247Z","module":"plugin-loader","msg":"Discovered built-in extension: Matrix v1.0.0"}
+{"level":"info","time":"2026-07-23T15:21:10.248Z","module":"plugin-loader","msg":"Discovered built-in extension: Pomodoro Timer v1.0.0"}
+{"level":"info","time":"2026-07-23T15:21:10.248Z","module":"plugin-loader","msg":"Discovered built-in extension: Someday / Maybe v1.0.0"}
+{"level":"info","time":"2026-07-23T15:21:10.248Z","module":"plugin-loader","msg":"Discovered built-in extension: Stats v1.0.0"}
+{"level":"info","time":"2026-07-23T15:21:10.248Z","module":"plugin-loader","msg":"Discovered built-in extension: Timeblocking v1.0.0"}
+{"level":"info","time":"2026-07-23T15:21:10.248Z","module":"plugin-loader","msg":"Discovered 9 built-in extension(s)"}
+{"level":"info","time":"2026-07-23T15:21:10.248Z","module":"plugin-loader","msg":"Scanning for plugins in /home/xn3/Projects/Personal/ASF/Junban/plugins"}
+{"level":"info","time":"2026-07-23T15:21:10.249Z","module":"plugin-loader","msg":"Discovered plugin: Example Plugin v2.0.0"}
+{"level":"info","time":"2026-07-23T15:21:10.249Z","module":"plugin-loader","msg":"Discovered 1 plugin(s)"}
+{"level":"info","time":"2026-07-23T15:21:10.249Z","module":"plugin-loader","msg":"Loading plugin: calendar"}
+{"level":"info","time":"2026-07-23T15:21:10.250Z","module":"plugin-loader","msg":"Built-in extension \"calendar\" not activated, skipping load"}
+{"level":"info","time":"2026-07-23T15:21:10.251Z","module":"plugin-loader","msg":"Loading plugin: cancelled"}
+{"level":"info","time":"2026-07-23T15:21:10.251Z","module":"plugin-loader","msg":"Built-in extension \"cancelled\" not activated, skipping load"}
+{"level":"info","time":"2026-07-23T15:21:10.251Z","module":"plugin-loader","msg":"Loading plugin: completed"}
+{"level":"info","time":"2026-07-23T15:21:10.251Z","module":"plugin-loader","msg":"Built-in extension \"completed\" not activated, skipping load"}
+{"level":"info","time":"2026-07-23T15:21:10.251Z","module":"plugin-loader","msg":"Loading plugin: dopamine-menu"}
+{"level":"info","time":"2026-07-23T15:21:10.251Z","module":"plugin-loader","msg":"Built-in extension \"dopamine-menu\" not activated, skipping load"}
+{"level":"info","time":"2026-07-23T15:21:10.251Z","module":"plugin-loader","msg":"Loading plugin: matrix"}
+{"level":"info","time":"2026-07-23T15:21:10.252Z","module":"plugin-loader","msg":"Built-in extension \"matrix\" not activated, skipping load"}
+{"level":"info","time":"2026-07-23T15:21:10.252Z","module":"plugin-loader","msg":"Loading plugin: pomodoro"}
+{"level":"info","time":"2026-07-23T15:21:10.252Z","module":"plugin-loader","msg":"Built-in extension \"pomodoro\" not activated, skipping load"}
+{"level":"info","time":"2026-07-23T15:21:10.252Z","module":"plugin-loader","msg":"Loading plugin: someday"}
+{"level":"info","time":"2026-07-23T15:21:10.252Z","module":"plugin-loader","msg":"Built-in extension \"someday\" not activated, skipping load"}
+{"level":"info","time":"2026-07-23T15:21:10.252Z","module":"plugin-loader","msg":"Loading plugin: stats"}
+{"level":"info","time":"2026-07-23T15:21:10.252Z","module":"plugin-loader","msg":"Built-in extension \"stats\" not activated, skipping load"}
+{"level":"info","time":"2026-07-23T15:21:10.252Z","module":"plugin-loader","msg":"Loading plugin: timeblocking"}
+{"level":"info","time":"2026-07-23T15:21:10.252Z","module":"plugin-loader","msg":"Built-in extension \"timeblocking\" not activated, skipping load"}
+{"level":"info","time":"2026-07-23T15:21:10.253Z","module":"plugin-loader","msg":"Loading plugin: example-plugin"}
+{"level":"info","time":"2026-07-23T15:21:10.253Z","module":"plugin-loader","msg":"Trusted community plugins disabled, skipping \"example-plugin\""}
+{"level":"info","time":"2026-07-23T15:21:10.253Z","module":"server","msg":"Plugins loaded: 0"}
+{"level":"info","time":"2026-07-23T15:21:10.259Z","module":"server","msg":"Serving frontend build","path":"./dist"}
+{"level":"info","time":"2026-07-23T15:21:10.264Z","module":"server","msg":"API server listening on 0.0.0.0:49333"}
+{"level":"info","time":"2026-07-23T15:21:30.791Z","module":"server","msg":"SIGTERM received, shutting down...","requestDrainTimeoutMs":5000,"runtimeDisposalTimeoutMs":11000,"finalDeadlineMs":17000}
+{"level":"info","time":"2026-07-23T15:21:30.791Z","module":"server","msg":"Server shutdown request-drain started","timeoutMs":5000}
+{"level":"info","time":"2026-07-23T15:21:30.792Z","module":"server","msg":"Server shutdown request-drain completed"}
+{"level":"info","time":"2026-07-23T15:21:30.792Z","module":"server","msg":"Server shutdown runtime-disposal started","timeoutMs":11000}
+{"level":"info","time":"2026-07-23T15:21:30.796Z","module":"server","msg":"Server shutdown runtime-disposal completed"}
+{"level":"info","time":"2026-07-23T15:21:30.797Z","module":"server","msg":"Server closed"}

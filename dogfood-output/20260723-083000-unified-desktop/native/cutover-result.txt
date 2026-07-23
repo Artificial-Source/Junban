@@ -1,0 +1,7 @@
+legacy_task=preserved
+inventory=exact
+server_db=present
+pre_cutover_backup=present
+cutover_marker=present
+health=ok
+shutdown=clean

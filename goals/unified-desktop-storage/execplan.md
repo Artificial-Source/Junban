@@ -46,7 +46,8 @@ A local prototype bundled `src/server.ts` with esbuild (2.4 MiB plus better-sqli
 - [x] Add Phase 3 native/backend hosted-access authority, restart-bound token/config mutation, exact Host/origin/static policy, and hidden OS-login autostart, plus typed frontend helpers.
 - [x] Build the visual Hosted Web Access / login-start Settings card (jsdom coverage + production build; real packaged Tailnet dogfood and cross-platform accessibility review remain pending).
 - [x] Repair the packaged sql.js-to-Drizzle migration-journal handoff and pass the real Node 22 Linux unified-runtime cutover/rollback acceptance harness.
-- [ ] Complete the remaining cross-platform migration/lifecycle/recovery matrix, broad validation, and sequential specialist review. Phase 4 release workflow and final-package verifier are implemented; all five native GitHub matrix runs remain pending.
+- [x] Complete Linux x64 broad validation, packaged legacy cutover, sequential local specialist review, and real Tailnet native dogfood.
+- [ ] Obtain the first pushed target-native GitHub matrix run for macOS Intel/ARM64 and Windows x64/ARM64 preview; keep release publication disabled until every required row is green.
 
 ## Surprises & Discoveries
 
@@ -470,3 +471,24 @@ Recorded local Linux evidence (Node 22.22.0/module ABI 127, pnpm 10.29.1, Rust 1
 - `pnpm build`, target-native preparation/manifest verification, `pnpm test:desktop-server`, `pnpm test:unified-desktop-runtime`, and `pnpm test:packaged-runtime` passed (70 packaged-runtime tests).
 - `cargo fmt --check`, target-native `cargo check`, `cargo clippy -- -D warnings`, and `cargo test` passed (28 Rust tests).
 - A hook-disabled unsigned Tauri Linux target build produced DEB/RPM/AppImage, and the portable verifier passed against the final generated DEB at `src-tauri/target/x86_64-unknown-linux-gnu/release/bundle`.
+
+### Phase 5 native Linux/Tailnet acceptance — 2026-07-23
+
+The release Tauri binary was exercised against private isolated XDG roots with the real target-native Node 22/ABI 127 sidecar. A real historical sql.js image created through the browser migration path cut over to `AppData/ASF Junban/server/junban.db` with exact complete-backup inventory, a retained pre-cutover backup, a durable authority marker, and clean shutdown. Fresh packaged state then exercised Settings-driven hosted enable/disable, exact MagicDNS admission, the independent `--hidden` Linux autostart registration, close-to-tray lifetime, two-way desktop/remote task visibility, and token rotation through a real Tailscale Serve route. The operator-owned Serve mapping, processes, browser session, and isolated roots were removed after the pass.
+
+The pass found one packaged-startup defect, `NATIVE-001`: Rust waited on `/health` even though the canonical Hono readiness route is `/api/health`. This exhausted the native restart budget after a truthful sidecar ready message. `src-tauri/src/desktop_sidecar.rs` now probes `/api/health`, the static hardening suite pins that contract, and the changelog records the correction. The complete native/Tailnet pass succeeded after the fix; no other material local finding remained. Evidence is retained under `dogfood-output/20260723-083000-unified-desktop/`.
+
+Validation after integration:
+
+- `pnpm check`: 377 files, 4,690 passed, 5 skipped.
+- `pnpm test:coverage`: the same 4,690 passed/5 skipped; 77.42% statements, 68.04% branches, 78.11% functions, 79.61% lines.
+- `pnpm test:e2e:smoke`: 36/36 passed, including 20 accessibility scenarios.
+- Desktop-server build/preparation/manifest verification, staged smoke, packaged-runtime, and unified-runtime acceptance: passed.
+- Rust fmt/check/clippy/tests: passed; 68 Rust tests.
+- `pnpm tauri:build --bundles deb` and exact final DEB resource verification: passed.
+- `pnpm rust:audit`: zero vulnerabilities and 17 individually reviewed warning entries under policy through 2026-10-12.
+- Production/full pnpm audits retain the already accepted moderate MCP SDK transitive Hono static-file advisory; Junban's MCP transport is stdio-only and never imports or exposes that handler.
+
+The Playwright launcher now creates its private default E2E directory before web-server startup, uses an isolated per-run backend port, and addresses Vite over explicit IPv4. The unified-runtime fixture silences Vite's one-time dependency-optimization log so its stdout remains one parseable JSON document. These harness corrections keep the canonical acceptance commands deterministic even while an installed packaged Junban owns its normal loopback port.
+
+The only remaining acceptance item is external: a pushed commit must run the five target-native GitHub jobs. This Linux host cannot execute the native macOS or Windows runtime/addon/installer rows, and this plan does not claim those rows passed before their Actions evidence exists.

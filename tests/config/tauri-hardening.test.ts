@@ -250,6 +250,8 @@ describe("Tauri hardening configuration", () => {
     expect(runtime).toContain('"tailscale serve --bg http://127.0.0.1:{}"');
     expect(runtime).not.toMatch(/Command::new\([^)]*tailscale/i);
     expect(sidecar).toContain('("API_HOST", "127.0.0.1".into())');
+    expect(sidecar).toContain('http_probe(spec.config.port, "/api/health", None)');
+    expect(sidecar).not.toContain('http_probe(spec.config.port, "/health", None)');
     expect(sidecar).not.toMatch(/Command::new\([^)]*tailscale/i);
     expect(sidecar).not.toContain('("API_HOST", "0.0.0.0".into())');
   });

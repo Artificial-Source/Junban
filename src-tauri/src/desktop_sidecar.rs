@@ -944,7 +944,7 @@ fn launch_once(spec: &SidecarLaunchSpec) -> Result<RunningChild, DesktopRuntimeE
             ));
         }
     }
-    if let Err(error) = http_probe(spec.config.port, "/health", None).and_then(|_| {
+    if let Err(error) = http_probe(spec.config.port, "/api/health", None).and_then(|_| {
         http_probe(
             spec.config.port,
             "/api/settings/storage",

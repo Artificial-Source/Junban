@@ -1,0 +1,47 @@
+{
+  "format": "junban-dogfood-validation-summary",
+  "version": 1,
+  "date": "2026-07-23",
+  "platform": "linux-x64",
+  "verdict": "passed-after-fix",
+  "findings": {
+    "fixed": ["NATIVE-001"],
+    "open": []
+  },
+  "tests": {
+    "vitestFilesPassed": 377,
+    "vitestTestsPassed": 4690,
+    "vitestTestsSkipped": 5,
+    "playwrightSmokePassed": 36,
+    "rustTestsPassed": 68,
+    "rustVulnerabilities": 0
+  },
+  "coverage": {
+    "statementsPercent": 77.42,
+    "branchesPercent": 68.04,
+    "functionsPercent": 78.11,
+    "linesPercent": 79.61
+  },
+  "native": {
+    "target": "x86_64-unknown-linux-gnu",
+    "tauriDebBuilt": true,
+    "finalBundleVerified": true,
+    "legacySqlJsCutover": true,
+    "singleDatabaseCrossClient": true,
+    "closeToTrayHostedLifetime": true,
+    "tokenRotation": true,
+    "hostedDisableEnable": true,
+    "autostartHiddenRegistration": true,
+    "realTailscaleServe": true
+  },
+  "externalMatrix": {
+    "status": "pending-pushed-github-run",
+    "targets": [
+      "x86_64-unknown-linux-gnu",
+      "x86_64-apple-darwin",
+      "aarch64-apple-darwin",
+      "x86_64-pc-windows-msvc",
+      "aarch64-pc-windows-msvc"
+    ]
+  }
+}

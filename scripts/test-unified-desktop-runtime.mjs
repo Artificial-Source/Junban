@@ -544,7 +544,7 @@ async function runFixture(method, filePath) {
   const modulePath = path.join(root, "tests", "desktop-server", "unified-runtime-fixture.ts");
   // The fixture deliberately creates a historical sql.js image through the
   // browser migration module, whose SQL imports use Vite's ?raw transform.
-  const program = `import { createServer } from "vite"; const vite = await createServer({ server: { middlewareMode: true }, appType: "custom" }); try { const fixture = await vite.ssrLoadModule(${JSON.stringify(modulePath)}); const value = await fixture.${method}(process.argv[1]); process.stdout.write(JSON.stringify(value)); } finally { await vite.close(); }`;
+  const program = `import { createServer } from "vite"; const vite = await createServer({ logLevel: "silent", server: { middlewareMode: true }, appType: "custom" }); try { const fixture = await vite.ssrLoadModule(${JSON.stringify(modulePath)}); const value = await fixture.${method}(process.argv[1]); process.stdout.write(JSON.stringify(value)); } finally { await vite.close(); }`;
   const child = spawn(process.execPath, ["--input-type=module", "-e", program, filePath], {
     cwd: root,
     stdio: ["ignore", "pipe", "pipe"],

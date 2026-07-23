@@ -1,0 +1,91 @@
+{
+  "format": "junban-dogfood-artifacts",
+  "version": 1,
+  "artifacts": [
+    {
+      "path": "lifecycle/final-hidden-start.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "lifecycle/hidden-start.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "lifecycle/owner-refusal-app.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "lifecycle/source-host.log",
+      "bytes": 6488,
+      "sha256": "8cb6d6be51a39e73d99fb961363258ef359b8e67fcbff00c923084c4a2a24c79"
+    },
+    {
+      "path": "native/app.log",
+      "bytes": 250,
+      "sha256": "0e9b6bb873575d019bf084519779fb0250a68e8fe090bb1f227e3a1c4a0a2a92"
+    },
+    {
+      "path": "native/cutover-files.txt",
+      "bytes": 1502,
+      "sha256": "629f8c7405e252ca1c553a69103108064b8b7a4149a37a069f426b4570d90947"
+    },
+    {
+      "path": "native/cutover-result.txt",
+      "bytes": 131,
+      "sha256": "6562ebe76af3ae5ee6d24dd26b9c29ca4b1eee24fe608ab6931cdbf26a911b07"
+    },
+    {
+      "path": "native/runtime-root.txt",
+      "bytes": 56,
+      "sha256": "a8bbc948908f68c5377f285f93f5ce15c9b70b450a0d6f5c4d197e5d445e608e"
+    },
+    {
+      "path": "report.md",
+      "bytes": 6069,
+      "sha256": "7cbe56c97a7c79ab6a7910943e7b1b01edf54580cdbfec3c20b7d828320cea58"
+    },
+    {
+      "path": "tailnet/authenticated.png",
+      "bytes": 76375,
+      "sha256": "0853dcdf7f66655f11791dc08571bdc0ff41f576419fdfa65bdd5cb571733c7c"
+    },
+    {
+      "path": "tailnet/browser-session.txt",
+      "bytes": 36,
+      "sha256": "15c2a0ce476985650fa63401f742b3f4c47d5c710902dbf487dda5a27c824912"
+    },
+    {
+      "path": "tailnet/initial.png",
+      "bytes": 74358,
+      "sha256": "3bae4888156d9a55817a60ce73c202447eb6e8f34c306d5ef64d9c04a3b2948c"
+    },
+    {
+      "path": "tailnet/remote-create.png",
+      "bytes": 32173,
+      "sha256": "a5e9eebf38252635b97f1c53c8aeafdd8647cd2ff795d83497c44b4946c5162d"
+    },
+    {
+      "path": "tailnet/server-connection.png",
+      "bytes": 68598,
+      "sha256": "87216b8c4438ffe33a61f75c0dbab5527d1af2f04fa9f7f63c5a0c95ca988930"
+    },
+    {
+      "path": "tailnet/shared-task.png",
+      "bytes": 29534,
+      "sha256": "c51060fc64a3acd03aa7e6b632688dfea64af03390a79486e54aba30dae5815a"
+    },
+    {
+      "path": "tailnet/token-rotation-recovery.png",
+      "bytes": 74374,
+      "sha256": "43780853bf93114993e0ce7cc46d907b0505e4be31663dfd8ec891186557d6ce"
+    },
+    {
+      "path": "validation-summary.json",
+      "bytes": 1167,
+      "sha256": "ebc3547a3686fbe832b9e9a851d19ad9dd0cbc00c35cd4ab5900850fa6915250"
+    }
+  ]
+}

@@ -138,6 +138,10 @@ function renderDesktopRecovery(initialError: unknown): void {
     port.disabled = true;
     alert.setAttribute("aria-busy", "true");
     try {
+      // A failed readiness invoke may have reached native code but lost its
+      // response. Retry it before sidecar admission; the retained bridge
+      // listener is reused rather than installed again.
+      await installMainNativeLifecycle();
       await ensureRuntimeFailureListener();
       const expectedGeneration = runtimeFailureGeneration;
       await operation();
@@ -178,9 +182,22 @@ function renderDesktopRecovery(initialError: unknown): void {
 
 async function main(): Promise<void> {
   const quickCapture = window.location.pathname === "/quick-capture";
-  if (!quickCapture) await installMainNativeLifecycle();
+  const packagedDesktop = isPackagedDesktopRenderer();
+  if (!quickCapture) {
+    try {
+      await installMainNativeLifecycle();
+    } catch (error) {
+      // Tauri development retains its existing app startup behavior. A
+      // packaged renderer must not admit its sidecar or application graph
+      // until native readiness has been positively confirmed.
+      if (packagedDesktop) {
+        renderDesktopRecovery(error);
+        return;
+      }
+    }
+  }
 
-  if (!isPackagedDesktopRenderer()) {
+  if (!packagedDesktop) {
     await (quickCapture ? startQuickCaptureGraph() : startApplicationGraph());
     return;
   }

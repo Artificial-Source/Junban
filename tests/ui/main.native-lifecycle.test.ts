@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
     };
   }),
   loadRuntime: vi.fn(),
+  retryRuntime: vi.fn(),
   startApplication: vi.fn(() => () => undefined),
 }));
 
@@ -25,7 +26,7 @@ vi.mock("../../src/ui/desktop-runtime-config.js", () => ({
     logLocation: "AppData/desktop-runtime/logs/sidecar.log",
   }),
   restorePackagedDesktopPreCutoverBackup: vi.fn(),
-  retryPackagedDesktopRuntimeConfig: vi.fn(),
+  retryPackagedDesktopRuntimeConfig: state.retryRuntime,
   setPackagedDesktopRuntimePort: vi.fn(),
 }));
 vi.mock("../../src/ui/start-application.js", () => ({
@@ -46,9 +47,38 @@ describe("packaged recovery native lifecycle", () => {
     state.invoke.mockResolvedValue(undefined);
     state.listen.mockClear();
     state.loadRuntime.mockReset();
+    state.retryRuntime.mockReset();
     state.startApplication.mockClear();
     document.body.innerHTML = '<div id="root"></div>';
     window.history.replaceState(null, "", "/");
+  });
+
+  it("blocks packaged runtime admission until an ambiguous native readiness invoke is retried", async () => {
+    state.invoke.mockRejectedValueOnce(new Error("native readiness response lost"));
+    state.retryRuntime.mockResolvedValue({});
+
+    await import("../../src/ui/main.js");
+
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("Junban could not open desktop storage");
+    });
+    expect(state.loadRuntime).not.toHaveBeenCalled();
+    expect(state.startApplication).not.toHaveBeenCalled();
+    expect(state.listen).toHaveBeenCalledTimes(1);
+    expect(state.handler).not.toBeNull();
+
+    const retry = [...document.querySelectorAll("button")].find(
+      (button) => button.textContent === "Retry",
+    );
+    expect(retry).toBeDefined();
+    retry?.click();
+
+    await vi.waitFor(() => expect(state.startApplication).toHaveBeenCalledTimes(1));
+    expect(state.retryRuntime).toHaveBeenCalledTimes(1);
+    expect(state.listen).toHaveBeenCalledTimes(1);
+    expect(
+      state.invoke.mock.calls.filter(([command]) => command === "renderer_ready_for_shutdown"),
+    ).toHaveLength(2);
   });
 
   it("acknowledges Quit after runtime admission fails without starting the application graph", async () => {

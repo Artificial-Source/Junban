@@ -16,6 +16,16 @@ export interface ApplicationShutdownRequestPayload {
 
 type Unlisten = () => void;
 
+type NativeShutdownBridge = Pick<
+  Required<ApplicationLifecycleOptions>,
+  "listenForNativeShutdown" | "completeNativeShutdown" | "cancelNativeShutdown"
+> & {
+  /** Confirms native delivery only after the listener is installed. */
+  confirmRendererReady?: () => Promise<void>;
+  /** Keep the installed listener through an ambiguous readiness invocation. */
+  retainListenerOnReadinessFailure?: boolean;
+};
+
 export interface ApplicationLifecycleOptions {
   write: () => Promise<void>;
   debounceMs?: number;
@@ -90,12 +100,7 @@ export function parseApplicationShutdownRequest(
   return action === "quit" || action === "restart" ? { action } : null;
 }
 
-async function createDefaultNativeBridge(): Promise<
-  Pick<
-    Required<ApplicationLifecycleOptions>,
-    "listenForNativeShutdown" | "completeNativeShutdown" | "cancelNativeShutdown"
-  >
-> {
+async function createDefaultNativeBridge(): Promise<NativeShutdownBridge> {
   const [{ listen }, { invoke }] = await Promise.all([
     import("@tauri-apps/api/event"),
     import("@tauri-apps/api/core"),
@@ -123,23 +128,13 @@ async function createDefaultNativeBridge(): Promise<
           });
         },
       );
-      try {
-        // Re-emit a native request that arrived during renderer bootstrap.
-        await invoke("renderer_ready_for_shutdown");
-        return unlisten;
-      } catch (error) {
-        // A failed readiness command must not strand a listener owned by a
-        // start attempt that callers correctly observe as rejected.
-        try {
-          unlisten();
-        } catch (unlistenError) {
-          logger.error("Failed to clean up native shutdown listener after readiness failure", {
-            error: String(unlistenError),
-          });
-        }
-        throw error;
-      }
+      return unlisten;
     },
+    // The listener stays installed if this invoke rejects. The command may
+    // have reached native code and lost only its response, so removing that
+    // listener could strand a later native shutdown request.
+    confirmRendererReady: () => invoke("renderer_ready_for_shutdown"),
+    retainListenerOnReadinessFailure: true,
     completeNativeShutdown: (action) => invoke("complete_shutdown", { action }),
     cancelNativeShutdown: () => invoke("cancel_shutdown"),
   };
@@ -164,10 +159,7 @@ export function createApplicationLifecycle(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let writeTail: Promise<void> = Promise.resolve();
   let unlistenNative: Unlisten | undefined;
-  let nativeBridge: Pick<
-    Required<ApplicationLifecycleOptions>,
-    "listenForNativeShutdown" | "completeNativeShutdown" | "cancelNativeShutdown"
-  > | null = null;
+  let nativeBridge: NativeShutdownBridge | null = null;
 
   const cancelTimer = (): void => {
     if (timer) clearTimeout(timer);
@@ -308,7 +300,7 @@ export function createApplicationLifecycle(
       }
 
       if (tauri) {
-        nativeBridge = options.listenForNativeShutdown
+        nativeBridge ??= options.listenForNativeShutdown
           ? {
               listenForNativeShutdown: options.listenForNativeShutdown,
               completeNativeShutdown:
@@ -317,9 +309,12 @@ export function createApplicationLifecycle(
               cancelNativeShutdown: options.cancelNativeShutdown ?? (() => Promise.resolve()),
             }
           : await createDefaultNativeBridge();
-        unlistenNative = await nativeBridge.listenForNativeShutdown((action) => {
-          void requestShutdown(action).catch(() => undefined);
-        });
+        if (!unlistenNative) {
+          unlistenNative = await nativeBridge.listenForNativeShutdown((action) => {
+            void requestShutdown(action).catch(() => undefined);
+          });
+        }
+        await nativeBridge.confirmRendererReady?.();
       }
     })();
     started = attempt;
@@ -327,9 +322,11 @@ export function createApplicationLifecycle(
       if (started !== attempt) return;
       unlistenBrowser?.();
       unlistenBrowser = undefined;
-      unlistenNative?.();
-      unlistenNative = undefined;
-      nativeBridge = null;
+      if (!nativeBridge?.retainListenerOnReadinessFailure) {
+        unlistenNative?.();
+        unlistenNative = undefined;
+        nativeBridge = null;
+      }
       started = null;
     });
     return attempt;

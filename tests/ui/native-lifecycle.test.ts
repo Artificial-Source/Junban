@@ -72,7 +72,7 @@ describe("renderer native lifecycle shell", () => {
     expect(state.invoke).toHaveBeenLastCalledWith("renderer_ready_for_shutdown");
   });
 
-  it("unlistens when native readiness acknowledgement fails", async () => {
+  it("retains one listener when native readiness acknowledgement is ambiguous and retries it", async () => {
     const unlisten = vi.fn(() => {
       state.handler = null;
     });
@@ -87,12 +87,15 @@ describe("renderer native lifecycle shell", () => {
 
     await expect(installNativeLifecycle()).rejects.toThrow("readiness unavailable");
 
-    expect(unlisten).toHaveBeenCalledTimes(1);
-    expect(state.handler).toBeNull();
+    // The readiness command may have reached native code while its response
+    // was lost, so this installed listener remains usable for a native event.
+    expect(unlisten).not.toHaveBeenCalled();
+    expect(state.handler).not.toBeNull();
 
     state.invoke.mockResolvedValue(undefined);
     await installNativeLifecycle();
-    expect(state.listen).toHaveBeenCalledTimes(2);
+    expect(state.listen).toHaveBeenCalledTimes(1);
+    expect(state.invoke).toHaveBeenCalledTimes(2);
     expect(state.invoke).toHaveBeenLastCalledWith("renderer_ready_for_shutdown");
   });
 

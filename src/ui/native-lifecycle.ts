@@ -105,7 +105,13 @@ export async function requestNativeApplicationShutdown(
   await lifecycle.requestShutdown(action);
 }
 
-/** Start early without turning a bridge import failure into an unhandled rejection. */
+/**
+ * Start the storage-free bridge before packaged admission.
+ *
+ * A failed native readiness invoke is ambiguous: native may have accepted it
+ * while the response was lost. The lifecycle retains its listener, but callers
+ * must treat this promise as rejected until a later positive acknowledgement.
+ */
 export async function installNativeLifecycleEarly(): Promise<void> {
   try {
     await installNativeLifecycle();
@@ -114,11 +120,12 @@ export async function installNativeLifecycleEarly(): Promise<void> {
     if (typeof window !== "undefined") {
       window.dispatchEvent(
         new CustomEvent("junban:lifecycle-error", {
-          detail: `Junban could not install the native shutdown bridge: ${
+          detail: `Junban could not confirm the native shutdown bridge: ${
             error instanceof Error ? error.message : String(error)
-          }. Native quit was canceled; Junban is still running.`,
+          }. Desktop storage startup remains blocked until retry succeeds.`,
         }),
       );
     }
+    throw error;
   }
 }

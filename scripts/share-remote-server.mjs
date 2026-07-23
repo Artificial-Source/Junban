@@ -45,7 +45,7 @@ Host options:
   --origin <origin>       Extra browser origin for separate frontend clients. Repeat or comma-separate.
   --url <url>             Client-facing root URL to print.
   --port <port>           API port. Default: ${DEFAULT_API_PORT}.
-  --profile <daily|dev>   Storage profile for the host. Default: daily.
+  --profile <daily|dev>   Runtime profile; SQLite stays in packaged AppData. Default: daily.
   --token <token>         Explicit API_TOKEN. Otherwise generated or reused.
   --reset-token           Rotate the generated token.
   --no-serve-frontend     Do not set API_SERVE_FRONTEND=true.
@@ -336,6 +336,20 @@ function generateToken() {
   return `jbn_${crypto.randomBytes(32).toString("base64url")}`;
 }
 
+function packagedDesktopLegacyDirectory() {
+  const home = process.env.HOME || process.env.USERPROFILE;
+  let appDataRoot;
+  if (process.platform === "win32") {
+    appDataRoot = process.env.APPDATA || (home ? path.join(home, "AppData", "Roaming") : "");
+  } else if (process.platform === "darwin") {
+    appDataRoot = home ? path.join(home, "Library", "Application Support") : "";
+  } else {
+    appDataRoot = process.env.XDG_DATA_HOME || (home ? path.join(home, ".local", "share") : "");
+  }
+  if (!appDataRoot) fail("Unable to resolve the packaged Junban application-data directory.");
+  return path.join(appDataRoot, "com.asf.junban", "ASF Junban");
+}
+
 function validatePort(port) {
   const numeric = Number(port);
   if (!Number.isInteger(numeric) || numeric < 1 || numeric > 65535) {
@@ -347,6 +361,7 @@ function validatePort(port) {
 function printRemoteServerWarnings() {
   console.log("\nImportant security model:");
   console.log("- Remote Server mode is centralized single-owner remote access, not offline sync.");
+  console.log("- It owns the packaged AppData database; close the desktop app before starting it.");
   console.log("- The API token is shared full-admin access, including plugin/admin API actions.");
   console.log(
     "- Prefer Tailscale/WireGuard/private HTTPS; raw HTTP LAN exposes data and token to that network.",
@@ -381,8 +396,12 @@ function runHost(options) {
         : "false";
   if (serveFrontend === "true") assertNoBuildTimeViteApiToken();
 
+  const legacyDirectory = packagedDesktopLegacyDirectory();
   const values = {
     JUNBAN_PROFILE: profile,
+    JUNBAN_SHARED_DESKTOP_AUTHORITY: "true",
+    STORAGE_MODE: "sqlite",
+    DB_PATH: path.join(legacyDirectory, "server", "junban.db"),
     API_HOST: "0.0.0.0",
     API_PORT: port,
     API_TOKEN: token,
@@ -444,6 +463,16 @@ function runStartHost(options) {
 
   const childEnv = { ...process.env, ...envValues };
   delete childEnv.VITE_API_TOKEN;
+  for (const name of [
+    "JUNBAN_DESKTOP_SIDECAR",
+    "JUNBAN_DESKTOP_SIDECAR_PROTOCOL",
+    "JUNBAN_DESKTOP_SIDECAR_BUILD_VERSION",
+    "JUNBAN_DESKTOP_LEGACY_DB_DIR",
+    "JUNBAN_DESKTOP_SERVER_DB_DIR",
+    "JUNBAN_DESKTOP_OWNER_LOCK",
+  ]) {
+    delete childEnv[name];
+  }
 
   if (options.dryRun) {
     console.log(`Would start Junban API with ${path.relative(ROOT, envFile)}.`);

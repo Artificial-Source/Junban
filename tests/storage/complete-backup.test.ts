@@ -39,10 +39,7 @@ import {
 } from "../../src/application/complete-backup.js";
 import { CompleteBackupRuntimeBarrier } from "../../src/application/complete-backup-runtime.js";
 import { createCompleteBackupBarrierStorage } from "../../src/storage/restore-barrier.js";
-import {
-  generateOperationIdentity,
-  OPERATION_IDENTITY_MAX_FUTURE_SKEW_MS,
-} from "../../src/utils/ids.js";
+import { generateId, OPERATION_IDENTITY_MAX_FUTURE_SKEW_MS } from "../../src/utils/ids.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const migrationsFolder = path.resolve(__dirname, "../../src/db/migrations");
@@ -51,6 +48,10 @@ const REMINDER_AT = "2026-07-22T12:30:00.000Z";
 const CURRENT_AI_CIPHERTEXT = `enc:v2:${Buffer.alloc(32, 7).toString("base64")}`;
 const temporaryDirectories: string[] = [];
 let SQL: Awaited<ReturnType<typeof initSqlJs>>;
+
+function restoreIdentity(): string {
+  return `junban-1.${Date.parse(NOW).toString(36)}.${generateId()}`;
+}
 
 beforeAll(async () => {
   SQL = await initSqlJs({
@@ -852,7 +853,7 @@ describe("complete backup application restore authority", () => {
     let reopened: BackendHarness | undefined;
     try {
       const { envelope, serialized } = await richArtifact(source);
-      const identity = generateOperationIdentity();
+      const identity = restoreIdentity();
       const service = new CompleteBackupApplicationService(target.storage, {
         now: () => NOW,
       });
@@ -909,9 +910,10 @@ describe("complete backup application restore authority", () => {
       await expect(
         recreated.restoreArtifact(serializeCompleteBackup(different), identity),
       ).rejects.toMatchObject({ code: "CONFLICT", committed: false });
-      await expect(
-        recreated.restoreArtifact(serialized, generateOperationIdentity()),
-      ).rejects.toMatchObject({ code: "BACKUP_TARGET_NOT_EMPTY", committed: false });
+      await expect(recreated.restoreArtifact(serialized, restoreIdentity())).rejects.toMatchObject({
+        code: "BACKUP_TARGET_NOT_EMPTY",
+        committed: false,
+      });
 
       const mismatchedAuthority = structuredClone(
         parseCompleteBackupRestoreAuthority(
@@ -955,9 +957,10 @@ describe("complete backup application restore authority", () => {
           },
         });
 
-        await expect(
-          service.restoreArtifact(serialized, generateOperationIdentity()),
-        ).rejects.toMatchObject({ code: "BACKUP_RESTORE_FAILED", committed: false });
+        await expect(service.restoreArtifact(serialized, restoreIdentity())).rejects.toMatchObject({
+          code: "BACKUP_RESTORE_FAILED",
+          committed: false,
+        });
         expectBytesEqual(target.state(), before);
         expect(target.storage.isCompleteBackupRestoreReady()).toBe(true);
         expect(service.runtime.currentState).toBe("accepting");
@@ -982,7 +985,7 @@ describe("complete backup application restore authority", () => {
         await createCompleteBackupEnvelope(futureCutoff, { createdAt: NOW }),
       );
       await expect(
-        service.restoreArtifact(cutoffArtifact, generateOperationIdentity()),
+        service.restoreArtifact(cutoffArtifact, restoreIdentity()),
       ).rejects.toMatchObject({ code: "BACKUP_SCHEMA_INVALID", committed: false });
       expect(target.storage.isCompleteBackupRestoreReady()).toBe(true);
       expect(service.runtime.currentState).toBe("accepting");
@@ -1005,7 +1008,7 @@ describe("complete backup application restore authority", () => {
         await createCompleteBackupEnvelope(futureReceipt, { createdAt: NOW }),
       );
       await expect(
-        service.restoreArtifact(receiptArtifact, generateOperationIdentity()),
+        service.restoreArtifact(receiptArtifact, restoreIdentity()),
       ).rejects.toMatchObject({ code: "BACKUP_SCHEMA_INVALID", committed: false });
       expect(target.storage.isCompleteBackupRestoreReady()).toBe(true);
       expect(service.runtime.currentState).toBe("accepting");
@@ -1025,10 +1028,11 @@ describe("complete backup application restore authority", () => {
       const artifact = serializeCompleteBackup(envelope);
       const service = new CompleteBackupApplicationService(target.storage, { now: () => NOW });
 
-      await expect(
-        service.restoreArtifact(artifact, generateOperationIdentity()),
-      ).rejects.toMatchObject({ code: "BACKUP_AUTHORITY_UNVERIFIABLE", committed: false });
-      await expect(service.restoreArtifact("", generateOperationIdentity())).rejects.toMatchObject({
+      await expect(service.restoreArtifact(artifact, restoreIdentity())).rejects.toMatchObject({
+        code: "BACKUP_AUTHORITY_UNVERIFIABLE",
+        committed: false,
+      });
+      await expect(service.restoreArtifact("", restoreIdentity())).rejects.toMatchObject({
         code: "BACKUP_SIZE_INVALID",
         committed: false,
       });
@@ -1089,7 +1093,7 @@ describe("complete backup application restore authority", () => {
         runtime,
         now: () => NOW,
       });
-      const identity = generateOperationIdentity();
+      const identity = restoreIdentity();
 
       await service.restoreArtifact(serialized, identity);
       expect(() => staleStorage.setAppSetting("font_size", "18")).toThrowError(

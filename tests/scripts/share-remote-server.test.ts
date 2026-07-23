@@ -87,6 +87,10 @@ describe("Remote Server helper", () => {
     const firstToken = readApiToken(firstContent);
     expect(firstToken).toMatch(/^jbn_/);
     expect(firstContent).toContain("API_ALLOWED_HOSTS=mac.tailnet.ts.net");
+    expect(firstContent).toContain("JUNBAN_SHARED_DESKTOP_AUTHORITY=true");
+    expect(firstContent).toMatch(
+      /^DB_PATH="?.*[\\/]com\.asf\.junban[\\/]ASF Junban[\\/]server[\\/]junban\.db"?$/m,
+    );
     expect(firstContent).not.toMatch(/^VITE_API_TOKEN=/m);
     if (process.platform !== "win32") {
       expect(fs.statSync(configFile).mode & 0o777).toBe(0o600);

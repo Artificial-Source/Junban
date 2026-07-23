@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import { createHash } from "node:crypto";
 import {
+  chmod,
   copyFile,
   lstat,
   mkdir,
@@ -24,6 +25,9 @@ const TEMP_FILE = `${DATABASE_FILE}.tmp`;
 const BACKUP_FILE = `${DATABASE_FILE}.bak`;
 const CORRUPT_FILE = `${DATABASE_FILE}.corrupt`;
 const SAVE_MARKER_FILE = `${DATABASE_FILE}.save-in-progress.json`;
+const SAVE_MARKER_TEMP_FILE = `${SAVE_MARKER_FILE}.tmp`;
+const LEGACY_WAL_FILE = `${DATABASE_FILE}-wal`;
+const LEGACY_SHM_FILE = `${DATABASE_FILE}-shm`;
 const AUTHORITY_MARKER_FILE = "storage-authority.json";
 const AUTHORITY_MARKER_TEMP_FILE = `${AUTHORITY_MARKER_FILE}.tmp`;
 const SERVER_DATABASE_TEMP_FILE = `${DATABASE_FILE}.authority.tmp`;
@@ -91,6 +95,9 @@ interface AuthorityPaths {
   backup: string;
   corrupt: string;
   saveMarker: string;
+  saveMarkerTemp: string;
+  legacyWal: string;
+  legacyShm: string;
   serverDatabase: string;
   serverTemp: string;
   authorityMarker: string;
@@ -149,6 +156,9 @@ function authorityPaths(options: DesktopStorageAuthorityOptions): AuthorityPaths
     backup: path.join(legacyDirectory, BACKUP_FILE),
     corrupt: path.join(legacyDirectory, CORRUPT_FILE),
     saveMarker: path.join(legacyDirectory, SAVE_MARKER_FILE),
+    saveMarkerTemp: path.join(legacyDirectory, SAVE_MARKER_TEMP_FILE),
+    legacyWal: path.join(legacyDirectory, LEGACY_WAL_FILE),
+    legacyShm: path.join(legacyDirectory, LEGACY_SHM_FILE),
     serverDatabase: path.join(serverDirectory, DATABASE_FILE),
     serverTemp: path.join(serverDirectory, SERVER_DATABASE_TEMP_FILE),
     authorityMarker: path.join(serverDirectory, AUTHORITY_MARKER_FILE),
@@ -181,8 +191,20 @@ async function assertPlainEntry(filePath: string, type: "file" | "directory"): P
 }
 
 async function ensurePrivateDirectory(directory: string): Promise<void> {
+  const existed = await exists(directory);
+  const parent = path.dirname(directory);
+  const parentExisted = await exists(parent);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   await assertPlainEntry(directory, "directory");
+  if (process.platform !== "win32") await chmod(directory, 0o700);
+  await syncDirectory(directory);
+  if (!existed) {
+    await syncDirectory(parent);
+    if (!parentExisted) {
+      const grandparent = path.dirname(parent);
+      if (grandparent !== parent) await syncDirectory(grandparent);
+    }
+  }
 }
 
 async function syncFile(filePath: string): Promise<void> {
@@ -257,9 +279,9 @@ async function validSqliteCandidate(filePath: string): Promise<Candidate["sha256
 }
 
 async function readBoundedJson(filePath: string, maximumBytes: number): Promise<unknown> {
-  const details = await stat(filePath);
-  if (!details.isFile() || details.size > maximumBytes)
-    throw new Error("Authority marker is oversized");
+  const details = await lstat(filePath);
+  if (details.isSymbolicLink() || !details.isFile() || details.size > maximumBytes)
+    throw new Error("Authority marker is invalid or oversized");
   return JSON.parse(await readFile(filePath, "utf8")) as unknown;
 }
 
@@ -287,11 +309,15 @@ async function readLegacySaveMarker(filePath: string): Promise<LegacySaveMarker 
 }
 
 async function matchesMarker(filePath: string, marker: LegacySaveMarker): Promise<boolean> {
-  const details = await stat(filePath);
+  const details = await lstat(filePath);
+  if (details.isSymbolicLink() || !details.isFile()) return false;
   return details.size === marker.stagedSize && (await sha256File(filePath)) === marker.stagedSha256;
 }
 
 async function selectLegacyCandidate(paths: AuthorityPaths): Promise<Candidate | null> {
+  if ((await exists(paths.legacyWal)) || (await exists(paths.legacyShm))) {
+    throw new Error("LEGACY_DATABASE_WAL_RECOVERY_REQUIRED");
+  }
   const [hadFinal, hadTemp, hadBackup, marker] = await Promise.all([
     exists(paths.final),
     exists(paths.temp),
@@ -359,6 +385,53 @@ function parseAuthorityMarker(value: unknown): DesktopStorageAuthorityMarker {
   return marker;
 }
 
+async function isPristineEmptyDatabase(filePath: string): Promise<boolean> {
+  if (!(await validSqliteCandidate(filePath))) return false;
+  let database: Database.Database | null = null;
+  try {
+    database = new Database(filePath, { readonly: true, fileMustExist: true });
+    const count = database
+      .prepare("SELECT COUNT(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")
+      .pluck()
+      .get();
+    return count === 0;
+  } catch {
+    return false;
+  } finally {
+    database?.close();
+  }
+}
+
+async function createPristineDatabase(destination: string): Promise<string> {
+  await rm(destination, { force: true });
+  const database = new Database(destination);
+  try {
+    database.pragma("journal_mode = DELETE");
+    database.exec("VACUUM");
+  } finally {
+    database.close();
+  }
+  if (process.platform !== "win32") await chmod(destination, 0o600);
+  await syncFile(destination);
+  const sha256 = await validSqliteCandidate(destination);
+  if (!sha256) throw new Error("DESKTOP_STORAGE_FRESH_DATABASE_INVALID");
+  return sha256;
+}
+
+async function copyVerifiedDatabase(
+  source: string,
+  destination: string,
+  expectedSha256: string,
+): Promise<void> {
+  await rm(destination, { force: true });
+  await copyFile(source, destination);
+  await syncFile(destination);
+  const actualSha256 = await validSqliteCandidate(destination);
+  if (actualSha256 !== expectedSha256) {
+    throw new Error("DESKTOP_STORAGE_COPY_VERIFICATION_FAILED");
+  }
+}
+
 async function writeSynced(filePath: string, data: Uint8Array): Promise<void> {
   await rm(filePath, { force: true });
   await writeFile(filePath, data, { mode: 0o600, flag: "wx" });
@@ -396,6 +469,7 @@ async function ensureLegacyGuard(
     await removeIfPresent(paths.backup);
     await onBoundary?.("legacy-backup-removed");
   }
+  if (await exists(paths.saveMarkerTemp)) await removeIfPresent(paths.saveMarkerTemp);
 }
 
 async function validateExistingAuthority(
@@ -403,12 +477,12 @@ async function validateExistingAuthority(
   marker: DesktopStorageAuthorityMarker,
   onBoundary: DesktopStorageAuthorityOptions["onBoundary"],
 ): Promise<DesktopStorageAuthorityResult> {
+  if ((await exists(paths.legacyWal)) || (await exists(paths.legacyShm))) {
+    throw new Error("LEGACY_DOWNGRADE_ARTIFACTS_PRESENT");
+  }
   if (marker.source === "fresh") {
-    if (
-      (await exists(paths.serverDatabase)) &&
-      !(await validSqliteCandidate(paths.serverDatabase))
-    ) {
-      throw new Error("DESKTOP_STORAGE_DATABASE_INVALID");
+    if (!(await validSqliteCandidate(paths.serverDatabase))) {
+      throw new Error("DESKTOP_STORAGE_DATABASE_MISSING");
     }
   } else {
     if (!(await validSqliteCandidate(paths.serverDatabase))) {
@@ -427,6 +501,18 @@ async function validateExistingAuthority(
   };
 }
 
+export async function ensureDesktopStorageNamespace(
+  legacyDirectory: string,
+  serverDirectory: string,
+): Promise<void> {
+  const paths = authorityPaths({ legacyDirectory, serverDirectory, buildVersion: "0.0.0" });
+  if (path.basename(paths.legacyDirectory) === "ASF Junban") {
+    await ensurePrivateDirectory(path.dirname(paths.legacyDirectory));
+  }
+  await ensurePrivateDirectory(paths.legacyDirectory);
+  await ensurePrivateDirectory(paths.serverDirectory);
+}
+
 /**
  * Recover the legacy sql.js whole-file namespace and commit one-way server
  * authority before better-sqlite3 opens the live database.
@@ -436,8 +522,7 @@ export async function prepareDesktopStorageAuthority(
 ): Promise<DesktopStorageAuthorityResult> {
   if (!isBuildVersion(options.buildVersion)) throw new Error("Desktop build version is invalid");
   const paths = authorityPaths(options);
-  await ensurePrivateDirectory(paths.legacyDirectory);
-  await ensurePrivateDirectory(paths.serverDirectory);
+  await ensureDesktopStorageNamespace(paths.legacyDirectory, paths.serverDirectory);
 
   if (await exists(paths.authorityMarker)) {
     let marker: DesktopStorageAuthorityMarker;
@@ -453,11 +538,14 @@ export async function prepareDesktopStorageAuthority(
   }
 
   const candidate = await selectLegacyCandidate(paths);
+  const resumeFreshPublication =
+    !candidate &&
+    (await exists(paths.serverDatabase)) &&
+    (await isPristineEmptyDatabase(paths.serverDatabase));
   if (candidate) {
+    await ensurePrivateDirectory(path.dirname(paths.cutoverBackupDirectory));
     await ensurePrivateDirectory(paths.cutoverBackupDirectory);
-    await rm(paths.cutoverBackupTemp, { force: true });
-    await copyFile(candidate.path, paths.cutoverBackupTemp);
-    await syncFile(paths.cutoverBackupTemp);
+    await copyVerifiedDatabase(candidate.path, paths.cutoverBackupTemp, candidate.sha256);
     await options.onBoundary?.("backup-temp-synced");
     await publishRename(paths.cutoverBackupTemp, paths.cutoverBackup);
     await options.onBoundary?.("backup-published");
@@ -467,14 +555,19 @@ export async function prepareDesktopStorageAuthority(
       await publishRename(paths.final, paths.corrupt);
     }
 
-    await rm(paths.serverTemp, { force: true });
-    await copyFile(candidate.path, paths.serverTemp);
-    await syncFile(paths.serverTemp);
+    await copyVerifiedDatabase(candidate.path, paths.serverTemp, candidate.sha256);
     await options.onBoundary?.("server-temp-synced");
     await publishRename(paths.serverTemp, paths.serverDatabase);
     await options.onBoundary?.("server-database-published");
+  } else if (resumeFreshPublication) {
+    await options.onBoundary?.("server-database-published");
   } else if (await exists(paths.serverDatabase)) {
     throw new Error("DESKTOP_STORAGE_AUTHORITY_MISSING");
+  } else {
+    await createPristineDatabase(paths.serverTemp);
+    await options.onBoundary?.("server-temp-synced");
+    await publishRename(paths.serverTemp, paths.serverDatabase);
+    await options.onBoundary?.("server-database-published");
   }
 
   const marker: DesktopStorageAuthorityMarker = {

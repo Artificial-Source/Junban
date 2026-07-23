@@ -34,9 +34,8 @@ describe("desktop-server packaged activation", () => {
     expect(JSON.parse(ordinaryConfig).build.beforeBuildCommand).toBe(
       "node scripts/build-tauri-hook.mjs",
     );
-    expect(JSON.parse(releaseConfig).build.beforeBuildCommand).toBe(
-      "node scripts/build-tauri-hook.mjs",
-    );
+    expect(JSON.parse(releaseConfig).build.beforeBuildCommand).toBe("");
+    expect(JSON.parse(releaseConfig).build.beforeBundleCommand).toBe("");
     expect(main).toContain("await loadPackagedDesktopRuntimeConfig()");
     expect(main).toContain('await import("./start-application.js")');
     expect(helpers).toContain("if (isPackagedTauriRuntime()) return false");

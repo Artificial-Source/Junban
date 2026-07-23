@@ -40,6 +40,22 @@ describe("packaged desktop runtime config", () => {
     }
   });
 
+  it("joins repeated equivalent native config responses but rejects implicit replacement", () => {
+    const first = validateDesktopRuntimeConfig(VALID, "1.0.19");
+    const equivalent = validateDesktopRuntimeConfig({ ...VALID }, "1.0.19");
+    installDesktopRuntimeConfig(first);
+    expect(() => installDesktopRuntimeConfig(equivalent)).not.toThrow();
+    expect(getDesktopRuntimeConfig()).toBe(first);
+    expect(() =>
+      installDesktopRuntimeConfig(
+        validateDesktopRuntimeConfig(
+          { ...VALID, port: 4933, apiBase: "http://127.0.0.1:4933/api" },
+          "1.0.19",
+        ),
+      ),
+    ).toThrow("DESKTOP_RUNTIME_ALREADY_INSTALLED");
+  });
+
   it("keeps the credential in memory and redacts untrusted native errors", () => {
     const config = validateDesktopRuntimeConfig(VALID, "1.0.19");
     installDesktopRuntimeConfig(config);

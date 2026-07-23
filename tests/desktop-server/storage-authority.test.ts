@@ -174,6 +174,26 @@ describe("desktop storage authority cutover", () => {
     expect(await readFile(path.join(legacy, "junban.db.corrupt"), "utf8")).toBe("invalid final");
   });
 
+  it("fails closed before publication when legacy WAL sidecars make ownership ambiguous", async () => {
+    const { legacy, server } = await fixture();
+    createRichLegacyDatabase(path.join(legacy, "junban.db"));
+    await writeFile(path.join(legacy, "junban.db-wal"), "untrusted wal");
+
+    await expect(
+      prepareDesktopStorageAuthority({
+        legacyDirectory: legacy,
+        serverDirectory: server,
+        buildVersion: BUILD_VERSION,
+      }),
+    ).rejects.toThrow("LEGACY_DATABASE_WAL_RECOVERY_REQUIRED");
+    await expect(readFile(path.join(server, "storage-authority.json"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    await expect(readFile(path.join(server, "junban.db"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
   it("fails closed for tampered candidates and corrupt authority markers", async () => {
     const first = await fixture();
     await writeFile(path.join(first.legacy, "junban.db"), "not sqlite");
@@ -200,7 +220,7 @@ describe("desktop storage authority cutover", () => {
     ).rejects.toThrow("DESKTOP_STORAGE_AUTHORITY_INVALID");
   });
 
-  it("commits fresh-install authority before database creation and reruns idempotently", async () => {
+  it("commits fresh-install authority with a durable pristine database and reruns idempotently", async () => {
     const { legacy, server } = await fixture();
     const first = await prepareDesktopStorageAuthority({
       legacyDirectory: legacy,
@@ -208,9 +228,14 @@ describe("desktop storage authority cutover", () => {
       buildVersion: BUILD_VERSION,
     });
     expect(first).toMatchObject({ status: "fresh", backupPath: null });
-    await expect(readFile(path.join(server, "junban.db"))).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+    const pristine = new Database(path.join(server, "junban.db"), { readonly: true });
+    expect(
+      pristine
+        .prepare("SELECT COUNT(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")
+        .pluck()
+        .get(),
+    ).toBe(0);
+    pristine.close();
 
     createRichLegacyDatabase(path.join(server, "junban.db"));
     const second = await prepareDesktopStorageAuthority({
@@ -219,6 +244,42 @@ describe("desktop storage authority cutover", () => {
       buildVersion: "1.0.20",
     });
     expect(second).toMatchObject({ status: "existing", backupPath: null });
+  });
+
+  it("resumes a fresh install after each database and authority publication boundary", async () => {
+    const boundaries: DesktopStorageAuthorityBoundary[] = [
+      "server-temp-synced",
+      "server-database-published",
+      "authority-temp-synced",
+      "authority-published",
+    ];
+
+    for (const boundary of boundaries) {
+      const { legacy, server } = await fixture();
+      await expect(
+        prepareDesktopStorageAuthority({
+          legacyDirectory: legacy,
+          serverDirectory: server,
+          buildVersion: BUILD_VERSION,
+          onBoundary: (current) => {
+            if (current === boundary) throw new Error(`CRASH:${boundary}`);
+          },
+        }),
+        boundary,
+      ).rejects.toThrow(`CRASH:${boundary}`);
+
+      await expect(
+        prepareDesktopStorageAuthority({
+          legacyDirectory: legacy,
+          serverDirectory: server,
+          buildVersion: BUILD_VERSION,
+        }),
+        boundary,
+      ).resolves.toMatchObject({ databasePath: path.join(server, "junban.db") });
+      const database = new Database(path.join(server, "junban.db"), { readonly: true });
+      expect(database.pragma("quick_check", { simple: true })).toBe("ok");
+      database.close();
+    }
   });
 
   it("reruns safely after every durable publication boundary", async () => {
@@ -265,6 +326,36 @@ describe("desktop storage authority cutover", () => {
     }
   });
 
+  it("never automatically rolls a damaged authoritative database back to its valid backup", async () => {
+    const { legacy, server } = await fixture();
+    createRichLegacyDatabase(path.join(legacy, "junban.db"));
+    await prepareDesktopStorageAuthority({
+      legacyDirectory: legacy,
+      serverDirectory: server,
+      buildVersion: BUILD_VERSION,
+    });
+    const retainedBackup = await readFile(
+      path.join(legacy, "backups", "desktop-authority-v1", "junban.db.pre-cutover.db"),
+    );
+    await writeFile(path.join(server, "junban.db"), "damaged authoritative database");
+
+    await expect(
+      prepareDesktopStorageAuthority({
+        legacyDirectory: legacy,
+        serverDirectory: server,
+        buildVersion: "1.0.20",
+      }),
+    ).rejects.toThrow("DESKTOP_STORAGE_DATABASE_MISSING");
+    expect(await readFile(path.join(server, "junban.db"), "utf8")).toBe(
+      "damaged authoritative database",
+    );
+    expect(
+      await readFile(
+        path.join(legacy, "backups", "desktop-authority-v1", "junban.db.pre-cutover.db"),
+      ),
+    ).toEqual(retainedBackup);
+  });
+
   it("rejects an attempted downgrade through the durable legacy interruption guard", async () => {
     const { legacy, server } = await fixture();
     createRichLegacyDatabase(path.join(legacy, "junban.db"));
@@ -283,5 +374,14 @@ describe("desktop storage authority cutover", () => {
     await expect(readFile(path.join(legacy, "junban.db"))).rejects.toMatchObject({
       code: "ENOENT",
     });
+
+    await writeFile(path.join(legacy, "junban.db-shm"), "downgrade artifact");
+    await expect(
+      prepareDesktopStorageAuthority({
+        legacyDirectory: legacy,
+        serverDirectory: server,
+        buildVersion: "1.0.20",
+      }),
+    ).rejects.toThrow("LEGACY_DOWNGRADE_ARTIFACTS_PRESENT");
   });
 });

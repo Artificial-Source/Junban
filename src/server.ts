@@ -1,4 +1,5 @@
 import { serve } from "@hono/node-server";
+import path from "node:path";
 import { bootstrap } from "./bootstrap.js";
 import { validateApiExposure } from "./config/api-exposure.js";
 import { loadEnv } from "./config/env.js";
@@ -16,8 +17,16 @@ import {
   validateDesktopServerContract,
   type DesktopServerContract,
 } from "./desktop-server/protocol.js";
-import { acquireDesktopOwnerLock } from "./desktop-server/owner-lock.js";
-import { prepareDesktopStorageAuthorityFromEnvironment } from "./desktop-server/storage-authority.js";
+import {
+  acquireDesktopOwnerLock,
+  acquireDesktopOwnerLockAtPath,
+  type DesktopOwnerLock,
+} from "./desktop-server/owner-lock.js";
+import {
+  ensureDesktopStorageNamespace,
+  prepareDesktopStorageAuthority,
+  prepareDesktopStorageAuthorityFromEnvironment,
+} from "./desktop-server/storage-authority.js";
 import { createServerApplication } from "./server-app.js";
 import { createServerProcessLifecycle } from "./server-lifecycle.js";
 import { createServerRuntime } from "./server-runtime.js";
@@ -35,6 +44,36 @@ function desktopShutdownExitCode(reason: string | undefined): 0 | 1 {
 
 async function yieldForParentControl(): Promise<void> {
   await new Promise<void>((resolve) => setImmediate(resolve));
+}
+
+function sharedDesktopStoragePaths(): {
+  legacyDirectory: string;
+  serverDirectory: string;
+  databasePath: string;
+  ownerLockPath: string;
+} | null {
+  if (process.env.JUNBAN_SHARED_DESKTOP_AUTHORITY !== "true") return null;
+  const configured = process.env.DB_PATH;
+  if (!configured || !path.isAbsolute(configured) || configured.includes("\0")) {
+    throw new Error("Shared desktop storage requires an absolute DB_PATH");
+  }
+  const databasePath = path.resolve(configured);
+  const serverDirectory = path.dirname(databasePath);
+  const legacyDirectory = path.dirname(serverDirectory);
+  if (
+    path.basename(databasePath) !== "junban.db" ||
+    path.basename(serverDirectory) !== "server" ||
+    path.basename(legacyDirectory) !== "ASF Junban" ||
+    (process.env.STORAGE_MODE !== undefined && process.env.STORAGE_MODE !== "sqlite")
+  ) {
+    throw new Error("Shared desktop storage path contract is invalid");
+  }
+  return {
+    legacyDirectory,
+    serverDirectory,
+    databasePath,
+    ownerLockPath: path.join(serverDirectory, "owner.lock"),
+  };
 }
 
 async function startServer(): Promise<void> {
@@ -64,9 +103,11 @@ async function startServer(): Promise<void> {
     }
   }
 
+  const sharedDesktopStorage = desktopContract ? null : sharedDesktopStoragePaths();
+  let desktopOwnerLock: DesktopOwnerLock | null = null;
   if (desktopContract) {
     try {
-      await acquireDesktopOwnerLock(process.env, desktopContract.buildVersion);
+      desktopOwnerLock = await acquireDesktopOwnerLock(process.env, desktopContract.buildVersion);
     } catch (error) {
       if (error instanceof Error && error.message === "DESKTOP_OWNER_ACTIVE") {
         throw new DesktopServerProtocolError("OWNER_ACTIVE");
@@ -81,9 +122,26 @@ async function startServer(): Promise<void> {
     } catch {
       throw new DesktopServerProtocolError("STORAGE_AUTHORITY_FAILED");
     }
+  } else if (sharedDesktopStorage) {
+    await ensureDesktopStorageNamespace(
+      sharedDesktopStorage.legacyDirectory,
+      sharedDesktopStorage.serverDirectory,
+    );
+    desktopOwnerLock = await acquireDesktopOwnerLockAtPath(
+      sharedDesktopStorage.ownerLockPath,
+      desktopServerBuildVersion,
+    );
+    await prepareDesktopStorageAuthority({
+      legacyDirectory: sharedDesktopStorage.legacyDirectory,
+      serverDirectory: sharedDesktopStorage.serverDirectory,
+      buildVersion: desktopServerBuildVersion,
+    });
   }
 
   const env = loadEnv();
+  if (sharedDesktopStorage && path.resolve(env.DB_PATH) !== sharedDesktopStorage.databasePath) {
+    throw new Error("Shared desktop storage DB_PATH changed during startup");
+  }
   setDefaultLogLevel(env.LOG_LEVEL);
   const logger = createLogger("server");
 
@@ -105,6 +163,7 @@ async function startServer(): Promise<void> {
 
   if (desktopControl?.shutdownRequested) {
     await runtime.dispose();
+    await desktopOwnerLock?.release();
     process.exitCode = desktopShutdownExitCode(desktopControl.shutdownReason);
     return;
   }
@@ -144,6 +203,7 @@ async function startServer(): Promise<void> {
       // App-local state is released independently from the service graph.
       await application.dispose();
       await runtime.dispose();
+      await desktopOwnerLock?.release();
     },
     logger,
   });

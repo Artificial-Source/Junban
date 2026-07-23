@@ -37,8 +37,8 @@ vi.mock("@tauri-apps/api/event", () => ({
   listen: (...args: unknown[]) => mocks.listen(...args),
 }));
 
-vi.mock("../../../src/ui/components/TaskInput.js", () => ({
-  TaskInput: ({
+vi.mock("../../../src/ui/components/TaskInputCore.js", () => ({
+  TaskInputCore: ({
     onSubmit,
     placeholder,
     autoFocusTrigger,

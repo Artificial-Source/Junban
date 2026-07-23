@@ -2,7 +2,7 @@
 
 The voice subsystem (`src/ai/voice/`) implements Junban's speech-to-text (STT) and text-to-speech (TTS) capabilities. It follows the same provider-plugin pattern as the LLM subsystem: a registry holds provider plugins, each implementing a common interface. Providers range from free browser-native APIs to cloud services (Groq, Inworld AI) and fully local WASM-based models (Whisper, Kokoro, Piper).
 
-Remote Groq/Inworld providers now use an injectable voice transport. Fetch/server mode uses the existing `/api/voice/*` proxy routes, while packaged Tauri/direct-services mode injects a direct cloud transport so the self-contained desktop path does not depend on a missing local REST sidecar. Both paths use the same request sanitization and size limits documented below.
+Remote Groq/Inworld providers use an injectable voice transport. Fetch/server mode—including packaged Tauri's verified loopback Hono server—uses the existing `/api/voice/*` proxy routes. The internal direct-services harness may inject the direct cloud transport. Both paths use the same request sanitization and size limits documented below.
 
 ---
 
@@ -119,7 +119,7 @@ Local Model Flow (Whisper/Kokoro):
 ### `transport.ts`
 
 **Path:** `src/ai/voice/transport.ts`
-**Purpose:** Shared remote voice transport contract plus the direct cloud transport used by packaged Tauri/direct-services mode.
+**Purpose:** Shared remote voice transport contract plus the direct cloud transport used by the internal direct-services adapter.
 **Key Exports:**
 
 - `RemoteVoiceTransport` — methods for Groq transcription, Groq synthesis, Inworld synthesis, and Inworld voice listing.

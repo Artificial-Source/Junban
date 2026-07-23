@@ -174,7 +174,8 @@ All PRs require at least one review. Reviewers will check:
 ```bash
 pnpm check             # Lint, format check, docs check, typecheck, and Vitest
 pnpm test              # Run all Vitest projects
-pnpm test:packaged-runtime  # Packaged Tauri direct-services/sql.js persistence proof
+pnpm test:packaged-runtime  # Packaged desktop authority/renderer/restart integration
+pnpm test:direct-runtime # Direct-service/sql.js persistence harness
 pnpm test:watch        # Watch mode
 pnpm test:coverage     # Coverage report and thresholds
 pnpm test:e2e:accessibility # Focused axe + semantic gate for critical workflows
@@ -190,7 +191,7 @@ E2E strategy:
 - `pnpm test:e2e:accessibility` runs the WCAG-tagged axe, keyboard/focus (including both revealed subtask-title editors), zoom, reduced-motion, and full theme/accent contrast checks for critical app-shell, task, toast, Focus Mode, Task Jar, Filters & Labels, and Settings states. The gate has no rule disables or active axe exceptions; its evidence policy is documented in [ACCESSIBILITY.md](ACCESSIBILITY.md).
 - `pnpm test:e2e:smoke` is the PR/release smoke subset and currently runs `inbox`, `today`, `closure-smoke`, and the accessibility gate.
 - `pnpm test:e2e` runs the full Playwright suite and is the manual/pre-release or future nightly candidate when broader browser coverage is needed.
-- Playwright runs against the server-backed `dev:full` graph. Use `pnpm test:packaged-runtime` when a change affects the packaged Tauri direct-service/sql.js bootstrap or persistence boundary; its AppData filesystem is an in-memory mock and its explicit flush/dispose/recreate sequence complements, rather than duplicates, database recovery tests.
+- Playwright runs against the server-backed `dev:full` graph. Use `pnpm test:packaged-runtime` for packaged authority cutover, exclusive owner, renderer startup gate, runtime credential, and restart integration; use `pnpm test:direct-runtime` for the separate direct-service sql.js flush/dispose/recreate harness. Native manager/recovery changes additionally require `cargo test --manifest-path src-tauri/Cargo.toml`.
 - Date-sensitive E2E specs that call `setupPage(page)` freeze browser time to `E2E_TEST_NOW` in `tests/e2e/helpers.ts` (`2025-06-18T10:30:00`, a normal mid-month weekday). Use `localDateKey()`, `localDateKeyOffset(days)`, and `e2eTestDateOffset(days)` for due-date and ISO timestamp test data instead of ambient `new Date()` arithmetic so seeded tasks and the app's browser-side “today” agree. The Node API server clock is not frozen; `completeTaskViaApi()` patches `completedAt` to `E2E_TEST_NOW`, so reuse it or explicitly patch server-generated timestamps when a spec asserts timestamp determinism.
 
 `cargo audit` is intentionally separate from `check:ci`/`check:full` because it requires the Rust toolchain and the `cargo-audit` subcommand, but CI runs the same Rust advisory gate for `src-tauri`.

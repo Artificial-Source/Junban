@@ -1,7 +1,7 @@
 {
   "build": {
-    "beforeBuildCommand": "node scripts/build-tauri-hook.mjs",
-    "beforeBundleCommand": "node scripts/verify-tauri-desktop-server.mjs"
+    "beforeBuildCommand": "",
+    "beforeBundleCommand": ""
   },
   "bundle": {
     "createUpdaterArtifacts": true

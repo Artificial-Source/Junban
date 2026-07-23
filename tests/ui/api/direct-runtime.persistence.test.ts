@@ -64,7 +64,12 @@ vi.mock("../../../src/utils/tauri.js", () => ({
   isTauri: () => true,
 }));
 
-// Vite turns this import into the packaged asset URL. Vitest runs in Node, so
+vi.mock("../../../src/ui/api/helpers.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../src/ui/api/helpers.js")>();
+  return { ...actual, useDirectServices: () => true };
+});
+
+// Vite turns this import into the runtime WASM asset URL. Vitest runs in Node, so
 // substitute only that URL and exercise the production createWebDb factory.
 vi.mock("sql.js/dist/sql-wasm.wasm?url", () => ({
   default: `${process.cwd()}/node_modules/sql.js/dist/sql-wasm.wasm`,
@@ -168,7 +173,7 @@ function createExecutor(response: string): LLMExecutor {
   };
 }
 
-describe("packaged Tauri direct-service persistence", () => {
+describe("direct-service persistence harness", () => {
   beforeEach(() => {
     installNativeInvokeImplementation();
   });
@@ -207,7 +212,7 @@ describe("packaged Tauri direct-service persistence", () => {
     expect((await listTasks()).some((candidate) => candidate.id === task.id)).toBe(true);
   });
 
-  it("replays task creation and imports after packaged runtime recreation", async () => {
+  it("replays task creation and imports after direct runtime recreation", async () => {
     const createIdentity = generateOperationIdentity();
     const importIdentity = generateOperationIdentity();
     const firstServices = await getServices();

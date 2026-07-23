@@ -10,7 +10,9 @@ This is the canonical documentation entry point for Junban contributors and AI a
 | Find the right doc quickly  | [`../AGENTS.md`](../AGENTS.md)                           |
 | Set up local development    | [`guides/SETUP.md`](guides/SETUP.md)                     |
 | Recover from storage errors | [`guides/TROUBLESHOOTING.md`](guides/TROUBLESHOOTING.md) |
+| Start contributing publicly | [`../CONTRIBUTING.md`](../CONTRIBUTING.md)               |
 | Contribute safely           | [`guides/CONTRIBUTING.md`](guides/CONTRIBUTING.md)       |
+| Find support routes         | [`../.github/SUPPORT.md`](../.github/SUPPORT.md)         |
 | Understand architecture     | [`guides/ARCHITECTURE.md`](guides/ARCHITECTURE.md)       |
 | Understand reminder delivery | [`guides/NOTIFICATIONS.md`](guides/NOTIFICATIONS.md)     |
 | Review architecture records | [`adr/README.md`](adr/README.md)                         |
@@ -71,6 +73,7 @@ Lightweight ADRs live in [`adr/README.md`](adr/README.md). Use them for durable 
 | `src/plugins/**` internals                      | `docs/backend/PLUGINS.md`                                                       |
 | Plugin author API surface                       | `docs/plugins/README.md`, `docs/plugins/API.md`, and `docs/plugins/EXAMPLES.md` |
 | `sources.json` community plugin registry seed   | `docs/backend/PLUGINS.md`, `docs/guides/CONTRIBUTING.md`                        |
+| `screenshots/` public README assets             | `../screenshots/README.md`, `README.md`, `guides/CONTRIBUTING.md`               |
 | `src/cli/**`                                    | `docs/backend/CLI.md`                                                           |
 | Accessibility tests or gate configuration       | `guides/ACCESSIBILITY.md`, `guides/CONTRIBUTING.md`                             |
 | High-level structure, startup, deployment shape | `guides/ARCHITECTURE.md`, `planning/ROADMAP.md`, `../CLAUDE.md`                 |
@@ -102,6 +105,8 @@ Before opening a PR:
 For external readers:
 
 - Product overview and downloads live in [`../README.md`](../README.md)
+- Public contribution entry point lives in [`../CONTRIBUTING.md`](../CONTRIBUTING.md)
+- Public support routes live in [`../.github/SUPPORT.md`](../.github/SUPPORT.md)
 - Security reporting policy lives in [`../.github/SECURITY.md`](../.github/SECURITY.md)
 - Full security model lives in [`guides/SECURITY.md`](guides/SECURITY.md)
 - Release process lives in [`guides/RELEASES.md`](guides/RELEASES.md)

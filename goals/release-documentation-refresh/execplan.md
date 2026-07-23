@@ -10,12 +10,12 @@ This work does not publish a release. It makes the checked-in public documentati
 
 ## Current Baseline and Evidence
 
-Baseline commit: `552f04d` (`test(desktop): close unified runtime acceptance`), clean working tree.
+Baseline commit: `1901c79`, clean working tree after unified packaged-desktop architecture, source-installer repair, current screenshots, and architecture-document corrections.
 
 Observed baseline:
 
 - `README.md` has a strong project introduction, install guidance, a screenshot gallery, core feature summaries, development setup, and documentation links.
-- Eleven tracked README screenshots are 1440×900 PNGs, mostly last refreshed on 2026-06-14. They predate the final packaged one-database, hosted-access, autostart, complete-backup, and recent recovery UX.
+- The base contains seven visually inspected synthetic 1440×900 current-candidate images plus one real isolated packaged hosted-access capture (1251×887), while the README still references five stale assets scheduled for removal in this phase.
 - GitHub's community profile API currently reports 50% health: it recognizes the README, MIT license, and pull-request template, but not a standard-location Code of Conduct or Contributing file.
 - The public GitHub repository currently has no description, homepage, or topics configured. These are external repository settings and cannot be made true by a source commit alone.
 - Local Markdown/image link scan found no missing checked-in target.
@@ -54,7 +54,7 @@ Observed baseline:
 
 ## Progress
 
-- [x] Preserved a clean implementation baseline at `552f04d`.
+- [x] Preserved a clean implementation baseline at `1901c79`.
 - [x] Read project instructions, documentation index, README, release guide, and screenshot assets.
 - [x] Recorded initial GitHub community-profile and repository-metadata evidence.
 - [x] Completed independent documentation and screenshot-workflow audits; material findings DOC-REL-001 through DOC-PLUGIN-006 are tracked below.
@@ -62,9 +62,9 @@ Observed baseline:
 - [x] Implemented a reproducible isolated Playwright capture workflow for browser-visible product surfaces and a real packaged-native capture for hosted access.
 - [x] Replaced the generated screenshot set, moved the frozen demo workspace to 2026-07-23, and visually inspected every final candidate image.
 - [x] Repaired the advertised Linux source desktop and source-web installers, with isolated contract coverage and canonical setup/troubleshooting guidance.
-- [ ] Refresh README, community files, package metadata, and remaining affected canonical docs.
+- [x] Refreshed README, community files, package metadata, screenshot ownership notes, and affected canonical docs; preserved explicit external maintainer/policy follow-ups.
 - [x] Resolved DOC-ARCH-003 and DOC-PLUGIN-006: active-transport documentation now names the fetch/Hono owner and the Daily Digest example uses supported async reads with synchronous cached rendering.
-- [ ] Validate docs, links, images, security/privacy, build/tests, and repository hygiene.
+- [x] Validated docs, links, images, privacy, package metadata, and repository hygiene with the scoped commands recorded below.
 - [ ] Run a final docs-specialist review and close all material findings.
 
 ## Surprises & Discoveries
@@ -72,9 +72,7 @@ Observed baseline:
 - GitHub does not currently recognize the detailed `docs/guides/CONTRIBUTING.md` as the repository's standard contribution file, even though it is linked from the README.
 - Current screenshot files are already compact (roughly 48–92 KiB each), so visual currency and coverage—not raw size—are the primary reason to refresh them.
 - The repository's external description/topics are empty despite a substantial README. Source documentation can recommend and record the desired values, but changing GitHub settings is a separate external action.
-- `install.sh --desktop` currently copies the bare `target/release/asf-junban` binary and omits mandatory Tauri `desktop-server` resources, so the documented source desktop install fails packaged admission.
-- `install.sh --web` builds `dist` but launches `src/server.ts` without `API_SERVE_FRONTEND=true` or an explicit token, so it neither serves the UI nor admits protected API calls.
-- Several contributor docs retained pre-cutover Tauri/browser direct-service and historical AppData wording even though the canonical active architecture is fetch to one Hono/better-sqlite3 owner; ADR 0002 also needs an explicit supersession/addendum.
+- The source-installer defects and active-architecture documentation drift identified in the initial audit are fixed in the current base; this phase must summarize their user-facing contract accurately rather than duplicate it.
 - The current release channel is unsigned for Apple/Windows OS trust even though README install prose does not warn users about expected Gatekeeper/SmartScreen behavior.
 - The plugin `Daily Digest` example promises task/project reads but only renders static text and logs refresh; its permissions and example count also drifted.
 - A concise generated gallery is more readable than the current eleven-image set. Today, task detail, project board, populated calendar, productivity, and Matrix cover the product; hosted access was captured from a real isolated packaged runtime and was never simulated in Vite/Tauri dev.
@@ -112,6 +110,10 @@ Accepted. `developer` is both the default integration branch and release source,
 ### D6 — Community policy requires maintainer authority
 
 Accepted. A thin root `CONTRIBUTING.md` can be added from the existing approved contributor guide. A Code of Conduct cannot be invented by an implementation worker: record the maintainer-approved standard/version, attribution, policy owner, enforcement contact, and support channel first. Until then, mark it externally blocked rather than silently assigning `security@asfgroup.org`. GitHub Discussions is disabled at baseline, so `.github/ISSUE_TEMPLATE/config.yml` must not point there unless enablement is separately authorized and verified.
+
+### D7 — Screenshot ownership stays explicit
+
+Accepted. `pnpm screenshots:readme` remains the sole owner of the seven generated synthetic README images; it is not rerun merely for prose work. The hosted-access screen remains a separately reviewed capture from a real isolated packaged runtime, never a Vite simulation. Stale assets are deleted rather than retained as undocumented alternates.
 
 ## Context and Orientation
 
@@ -249,8 +251,8 @@ Finding ledger:
 | DOC-REL-001 | fixed | `install.sh --desktop` copied a bare Tauri binary without mandatory server resources | Installer now builds exactly one native AppImage, extracts and verifies the exact bundled desktop-server manifest/resources, and atomically replaces the previous executable only after verification; isolated installer tests cover rejection paths |
 | DOC-INSTALL-002 | fixed | `install.sh --web` did not serve `dist` and had no usable explicit token path | Source-web install now generates/reuses a private validated config and token, serves built UI plus protected API on loopback, preserves data on uninstall, and has contract/smoke coverage |
 | DOC-ARCH-003 | fixed | Contributor docs contradicted the one-Hono-owner active architecture | Normalized the audited contributor, architecture, frontend, performance, and ADR locations; retained sql.js only as explicitly internal characterization/cutover/recovery coverage |
-| DOC-RELEASE-004 | open | README/current release omit unsigned macOS/Windows OS-trust caveat | Add truthful stable-channel warning; external release-body change remains authorization-dependent |
-| DOC-SUPPORT-005 | open | Issue chooser points to disabled Discussions | Replace with an active support route unless enablement is separately authorized |
+| DOC-RELEASE-004 | fixed (source docs) | README/current release omit unsigned macOS/Windows OS-trust caveat | README now identifies v1.0.19 as unsigned on macOS/Windows, describes expected Gatekeeper/SmartScreen prompts without bypass guidance, and does not claim checksums/trust labels for that release. The existing GitHub release-body mutation remains unperformed and requires maintainer authorization/evidence. |
+| DOC-SUPPORT-005 | fixed | Issue chooser points to disabled Discussions | Added active `question.yml` using the existing `question` label, root `.github/SUPPORT.md`, privacy/redaction guidance, and a config link to the form; blank issues are disabled and no Discussions link remains. |
 | DOC-PLUGIN-006 | fixed | Daily Digest plugin tutorial did not implement its stated behavior | Replaced static text with supported async task/project reads, a synchronous text-panel cache, command refresh, required permissions, and the correct example count |
 | SCREEN-001 | fixed | Eleven June screenshots were redundant and predated current UI/runtime work | Added isolated `pnpm screenshots:readme`, regenerated seven populated 1440x900 views at the fixed 2026-07-23 clock, visually inspected them, and captured hosted access from a real isolated packaged runtime with a masked token and synthetic `.example` hostname |
 
@@ -262,4 +264,17 @@ Finding ledger:
 
 ## Outcomes & Retrospective
 
-Pending implementation and validation.
+Implementation outcome: the public README now leads with local-first value, clearly distinguishes stable `v1.0.19` from next-release `developer` content, links a current visual tour, and summarizes official installation, source installer boundaries, packaged one-database hosted access, privacy/backup, interfaces, and community/security routes without duplicating internal transport contracts. The five stale images were removed; the retained generated set and the isolated real packaged hosted-access capture have explicit ownership/privacy rules.
+
+Community outcome: root `CONTRIBUTING.md`, `.github/SUPPORT.md`, an active Question or Support form, and privacy-aware bug/feature forms provide standard public paths without directing visitors to disabled Discussions. No Code of Conduct was added: policy owner, enforcement contact, and text/version remain a maintainer follow-up. Repository description, homepage, topics, social preview, community-profile configuration, and any release-body edit are also external maintainer actions, not source-commit claims.
+
+Validation evidence:
+
+- `PATH=/usr/bin:$PATH pnpm install --frozen-lockfile` completed with the locked dependency graph.
+- `PATH=/usr/bin:$PATH pnpm docs:check` passed for 46 Markdown files; it now validates local Markdown links plus local HTML `href`, `src`, and `srcset` targets in the README, gallery, root contribution entry point, and `.github` Markdown files without a network check.
+- An isolated archived fixture with deliberately missing README HTML link/image targets failed `docs-check` with both expected diagnostics.
+- `PATH=/usr/bin:$PATH pnpm format:check`, `pnpm lint`, `pnpm typecheck`, and `git diff --check` passed.
+- Image inspection decoded all eight retained PNGs: seven are 1440×900 and the isolated packaged hosted-access capture is 1251×887. README image targets and nonempty alt text were checked; no removed screenshot filename remains referenced.
+- A changed-text privacy scan found no suspected credentials or personal paths. `PATH=/usr/bin:$PATH pnpm pack --dry-run` completed and reported valid package metadata.
+
+`pnpm screenshots:readme` is intentionally not rerun for this prose/community change because the current base already passed it; its isolation and package script are unchanged.

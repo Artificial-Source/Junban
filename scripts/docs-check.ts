@@ -70,29 +70,60 @@ function validateOwnershipDocs(): string[] {
   return errors;
 }
 
+function normalizeTarget(rawTarget: string): string {
+  const trimmed = rawTarget.trim().replace(/^<|>$/g, "");
+  return trimmed.split(/[?#]/, 1)[0];
+}
+
 function shouldValidateLink(target: string): boolean {
-  if (!target || target.startsWith("http://") || target.startsWith("https://")) return false;
-  if (target.startsWith("mailto:")) return false;
-  if (target.startsWith("#")) return false;
-  return true;
+  if (!target || target.startsWith("#") || target.startsWith("//")) return false;
+  return !/^[a-z][a-z\d+.-]*:/i.test(target);
+}
+
+function validateLocalTarget(
+  filePath: string,
+  relativeSource: string,
+  rawTarget: string,
+  kind: "markdown link" | "HTML target",
+): string | null {
+  const target = normalizeTarget(rawTarget);
+  if (!shouldValidateLink(target)) return null;
+
+  const resolved = path.resolve(path.dirname(filePath), target);
+  if (!fs.existsSync(resolved)) {
+    return `Broken ${kind} in ${relativeSource}: ${rawTarget}`;
+  }
+
+  return null;
 }
 
 function validateMarkdownLinks(markdownFiles: string[]): string[] {
   const errors: string[] = [];
   const linkRegex = /\[[^\]]+\]\(([^)]+)\)/g;
+  const htmlTargetRegex = /\b(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
+  const srcsetRegex = /\bsrcset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
 
   for (const filePath of markdownFiles) {
     const contents = readFile(filePath);
     const relativeSource = normalizePath(path.relative(ROOT, filePath));
 
     for (const match of contents.matchAll(linkRegex)) {
-      const rawTarget = match[1].trim();
-      const target = rawTarget.split("#")[0];
-      if (!shouldValidateLink(target)) continue;
+      const error = validateLocalTarget(filePath, relativeSource, match[1], "markdown link");
+      if (error) errors.push(error);
+    }
 
-      const resolved = path.resolve(path.dirname(filePath), target);
-      if (!fs.existsSync(resolved)) {
-        errors.push(`Broken markdown link in ${relativeSource}: ${rawTarget}`);
+    for (const match of contents.matchAll(htmlTargetRegex)) {
+      const rawTarget = match[1] ?? match[2] ?? match[3];
+      const error = validateLocalTarget(filePath, relativeSource, rawTarget, "HTML target");
+      if (error) errors.push(error);
+    }
+
+    for (const match of contents.matchAll(srcsetRegex)) {
+      const srcset = match[1] ?? match[2] ?? match[3];
+      for (const candidate of srcset.split(",")) {
+        const rawTarget = candidate.trim().split(/\s+/, 1)[0];
+        const error = validateLocalTarget(filePath, relativeSource, rawTarget, "HTML target");
+        if (error) errors.push(error);
       }
     }
   }
@@ -108,10 +139,11 @@ function main() {
 
   const markdownFiles = [
     ...collectMarkdownFiles(path.join(ROOT, "docs")),
+    ...collectMarkdownFiles(path.join(ROOT, ".github")),
     path.join(ROOT, "README.md"),
+    path.join(ROOT, "CONTRIBUTING.md"),
     path.join(ROOT, "AGENTS.md"),
     path.join(ROOT, "CLAUDE.md"),
-    path.join(ROOT, ".github", "SECURITY.md"),
   ].filter((filePath, index, all) => all.indexOf(filePath) === index && fs.existsSync(filePath));
 
   const errors = [...validateOwnershipDocs(), ...validateMarkdownLinks(markdownFiles)];

@@ -583,6 +583,7 @@ if [[ "$INSTALL_DESKTOP" == "true" ]]; then
     if [[ "$DESKTOP_BUILD_OK" == "true" && "$DRY_RUN" == "true" ]]; then
         print_dry "Would run: pnpm exec tauri build --target $RUST_TARGET"
         print_dry "Would locate exactly one Junban_${VERSION}_*.AppImage for that target"
+        print_dry "Would restore the prepared sidecar after linuxdeploy and repack the AppImage"
         print_dry "Would verify the AppImage's exact bundled desktop-server manifest before replacement"
         DESKTOP_INSTALLED=true
     elif [[ "$DESKTOP_BUILD_OK" == "true" ]]; then
@@ -631,6 +632,15 @@ if [[ "$INSTALL_DESKTOP" == "true" ]]; then
             else
                 APPIMAGE_PATH="${APPIMAGE_CANDIDATES[0]}"
             fi
+        fi
+    fi
+
+    if [[ "$DESKTOP_BUILD_OK" == "true" && "$DRY_RUN" != "true" ]]; then
+        print_step "Restoring exact sidecar bytes after Linux packaging..."
+        if ! /usr/bin/env node "$SCRIPT_DIR/scripts/finalize-source-appimage.mjs" \
+            --target "$RUST_TARGET" --bundle "$APPIMAGE_PATH"; then
+            print_error "AppImage finalization failed; the previous install was not replaced."
+            DESKTOP_BUILD_OK=false
         fi
     fi
 

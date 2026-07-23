@@ -188,6 +188,24 @@ jobs:
           pnpm exec tauri build --ci --no-sign \
             --config src-tauri/tauri.release.conf.json \
             --target "${{ matrix.rust_target }}"
+      - name: Restore and verify exact Linux AppImage sidecar bytes
+        if: matrix.artifact == 'linux-x86_64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          appimages=(src-tauri/target/${{ matrix.rust_target }}/release/bundle/appimage/*.AppImage)
+          if [[ ${#appimages[@]} -ne 1 ]]; then
+            echo "Expected exactly one Linux AppImage; found ${#appimages[@]}" >&2
+            exit 1
+          fi
+          node scripts/finalize-source-appimage.mjs \
+            --target "${{ matrix.rust_target }}" \
+            --bundle "${appimages[0]}"
+          node scripts/verify-source-appimage.mjs \
+            --target "${{ matrix.rust_target }}" \
+            --bundle "${appimages[0]}"
+
       - name: Verify final target-native desktop package resources
         shell: bash
         run: |

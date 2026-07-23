@@ -271,6 +271,8 @@ for (const gate of [
   "pnpm test:unified-desktop-runtime",
   "pnpm test:packaged-runtime",
   'cargo test --locked --target "${{ matrix.rust_target }}"',
+  "node scripts/finalize-source-appimage.mjs",
+  "node scripts/verify-source-appimage.mjs",
   "pnpm verify:tauri-bundle-resources",
 ]) {
   if (!unsignedBuild.includes(gate)) {
@@ -278,7 +280,14 @@ for (const gate of [
   }
 }
 const packageIndex = unsignedBuild.indexOf("pnpm exec tauri build --ci --no-sign");
+const appImageFinalizationIndex = unsignedBuild.indexOf(
+  "node scripts/finalize-source-appimage.mjs",
+);
+const appImageVerificationIndex = unsignedBuild.indexOf("node scripts/verify-source-appimage.mjs");
 const finalBundleVerificationIndex = unsignedBuild.indexOf("pnpm verify:tauri-bundle-resources");
+const unsignedCollectionIndex = unsignedBuild.indexOf(
+  "node scripts/release-assets.mjs collect-unsigned",
+);
 for (const [gate, index] of [
   ["staged desktop-server smoke", unsignedBuild.indexOf("pnpm test:desktop-server")],
   ["unified desktop runtime", unsignedBuild.indexOf("pnpm test:unified-desktop-runtime")],
@@ -291,6 +300,17 @@ for (const [gate, index] of [
   if (index === -1 || packageIndex === -1 || index > packageIndex) {
     failures.push(`release.yml: ${gate} must run before Tauri packaging`);
   }
+}
+if (
+  appImageFinalizationIndex === -1 ||
+  appImageVerificationIndex < appImageFinalizationIndex ||
+  unsignedCollectionIndex < appImageVerificationIndex ||
+  packageIndex === -1 ||
+  appImageFinalizationIndex < packageIndex
+) {
+  failures.push(
+    "release.yml: exact AppImage finalization and verification must run after Tauri packaging",
+  );
 }
 if (
   finalBundleVerificationIndex === -1 ||

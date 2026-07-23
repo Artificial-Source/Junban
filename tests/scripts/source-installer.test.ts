@@ -46,6 +46,13 @@ function installerFixture(): InstallerFixture {
     path.join(bin, "node"),
     `#!/usr/bin/env bash
 set -euo pipefail
+if [[ "\${1:-}" == *finalize-source-appimage.mjs ]]; then
+  printf '%s\\n' "$*" >> "$JUNBAN_TEST_VERIFIER_LOG"
+  if [[ "\${JUNBAN_TEST_FINALIZE_FAIL:-false}" == "true" ]]; then
+    exit 1
+  fi
+  exit 0
+fi
 if [[ "\${1:-}" == *verify-source-appimage.mjs ]]; then
   printf '%s\\n' "$*" >> "$JUNBAN_TEST_VERIFIER_LOG"
   if [[ "\${JUNBAN_TEST_VERIFY_FAIL:-false}" == "true" ]]; then
@@ -192,6 +199,7 @@ describe.skipIf(process.platform === "win32")("Linux source installer", () => {
     expect(result.status).toBe(0);
     expect(result.stdout).toContain("pnpm build (with no VITE_API_TOKEN source)");
     expect(result.stdout).toContain(`tauri build --target ${RUST_TARGET}`);
+    expect(result.stdout).toContain("restore the prepared sidecar after linuxdeploy");
     expect(result.stdout).toContain("exact bundled desktop-server manifest");
     expect(result.stdout).toContain("random 256-bit API token");
     expect(fs.existsSync(path.join(fixture.home, ".local"))).toBe(false);
@@ -381,6 +389,8 @@ fs.writeFileSync(process.env.JUNBAN_TEST_ENV_CAPTURE!, JSON.stringify({
       fs.readdirSync(path.dirname(installed)).filter((name) => name.startsWith(".Junban_")),
     ).toEqual([]);
     const verifierLog = fs.readFileSync(fixture.env.JUNBAN_TEST_VERIFIER_LOG as string, "utf8");
+    expect(verifierLog).toContain("finalize-source-appimage.mjs");
+    expect(verifierLog).toContain("verify-source-appimage.mjs");
     expect(verifierLog).toContain(`--target ${RUST_TARGET}`);
     expect(verifierLog).toMatch(/--bundle .*\.Junban_1\.0\.19\.[A-Za-z0-9]+\.AppImage/);
     expect(
@@ -389,6 +399,22 @@ fs.writeFileSync(process.env.JUNBAN_TEST_ENV_CAPTURE!, JSON.stringify({
         "utf8",
       ),
     ).toContain(`Exec=${installed}`);
+  });
+
+  it("preserves the prior desktop install when post-linuxdeploy finalization fails", () => {
+    const fixture = installerFixture();
+    const installed = path.join(fixture.home, ".local", "bin", "junban");
+    fs.mkdirSync(path.dirname(installed), { recursive: true });
+    fs.writeFileSync(installed, "previous-install", { mode: 0o755 });
+    const env = { ...fixture.env, JUNBAN_TEST_FINALIZE_FAIL: "true" };
+
+    const result = run(INSTALLER, ["--desktop"], env);
+    expect(result.status).toBe(1);
+    expect(fs.readFileSync(installed, "utf8")).toBe("previous-install");
+    expect(result.stdout).toContain("AppImage finalization failed");
+    const verifierLog = fs.readFileSync(fixture.env.JUNBAN_TEST_VERIFIER_LOG as string, "utf8");
+    expect(verifierLog).toContain("finalize-source-appimage.mjs");
+    expect(verifierLog).not.toContain("verify-source-appimage.mjs");
   });
 
   it("preserves the prior desktop install on verification failure and reports web partial success", () => {

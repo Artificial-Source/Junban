@@ -71,6 +71,7 @@
     "test:e2e": "pnpm exec playwright test",
     "test:e2e:accessibility": "pnpm exec playwright test tests/e2e/accessibility.spec.ts",
     "test:e2e:smoke": "pnpm exec playwright test tests/e2e/inbox.spec.ts tests/e2e/today.spec.ts tests/e2e/closure-smoke.spec.ts tests/e2e/accessibility.spec.ts",
+    "screenshots:readme": "pnpm exec playwright test --config=playwright.screenshots.config.ts",
     "test:perf": "pnpm exec playwright test tests/e2e/performance.spec.ts",
     "measure:markdown-transactions": "tsx scripts/measure-markdown-transaction-amplification.ts",
     "measure:task-completion-undo": "tsx scripts/measure-task-completion-undo.ts",

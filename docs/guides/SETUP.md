@@ -27,7 +27,18 @@ Rust and Tauri system libraries are only needed if you want to build the desktop
 
 Packaged desktop also pins Tauri autostart 2.5.1. Login start is off until the main-window setting enables it, is independent from hosted access and complete backup, and launches the ordinary app/server with exact `--hidden` tray behavior. A normal/manual launch remains visible; launching a second instance manually reveals the already-running hidden app.
 
-Packaged hosted-web authority is also off by default. When the later main-window Settings control enables it with at least one exact Tailnet/MagicDNS hostname, Junban continues to bind only `127.0.0.1`, serves the packaged frontend through that same AppData server/database, and admits only exact configured Hosts and HTTPS origins. Junban displays `tailscale serve --bg http://127.0.0.1:<port>` but does not install, invoke, log into, or configure Tailscale. Tailscale installation, ACLs, certificates, hostname choice, and Serve state remain operator-owned. The native/backend API and typed frontend helpers are present; this wave does not yet claim the visual Settings card or real Tailnet dogfood.
+Packaged hosted-web authority is also off by default. When the main-window Settings control enables it with at least one exact Tailnet/MagicDNS hostname, Junban continues to bind only `127.0.0.1`, serves the packaged frontend through that same AppData server/database, and admits only exact configured Hosts and HTTPS origins. Junban displays `tailscale serve --bg http://127.0.0.1:<port>` but does not install, invoke, log into, or configure Tailscale. Tailscale installation, ACLs, certificates, hostname choice, and Serve state remain operator-owned.
+
+To enable hosted web access on a packaged desktop install:
+
+1. Open **Settings > Data > Hosted web access**.
+2. Turn on the hosted web access toggle.
+3. Enter your exact Tailscale MagicDNS hostname (for example `junban.tailnet.ts.net`).
+4. Click **Apply**. Junban restarts its local server with the new configuration.
+5. After Tailscale is connected on this machine, run the displayed `tailscale serve --bg http://127.0.0.1:<port>` command once in a terminal.
+6. Open the served `https://<hostname>` URL from any device on your Tailnet.
+
+Hosted access stays active while Junban is running (including in the tray) and stops when you explicitly quit the app. The full-admin API token can be revealed, copied, or rotated from the same section; rotation disconnects all remote clients and invalidates the old token. **Launch Junban at login** is an independent toggle that starts Junban hidden in the tray at OS login.
 
 Desktop reminder banners use the pinned Rust `tauri-plugin-notification` implementation. On Windows, install Junban through its installer before testing notifications; a development or portable executable may not have the app identity/Start-menu registration Windows expects. The native API submits immediate notifications only. Scheduled notifications, actions, and notification-click task routing are not part of the current desktop contract; the in-app toast **View** action opens the task while Junban is running. See [Reminder Notification Delivery](NOTIFICATIONS.md).
 

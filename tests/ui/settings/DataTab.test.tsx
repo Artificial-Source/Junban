@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, waitFor, fireEvent, cleanup } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 const tauriMock = vi.hoisted(() => ({ isTauri: false }));
@@ -13,6 +13,27 @@ const operationMocks = vi.hoisted(() => ({
   canCancelRestore: vi.fn(() => true),
 }));
 
+const desktopRuntimeMock = vi.hoisted(() => ({
+  authority: null as null | {
+    protocol: 1;
+    buildVersion: string;
+    port: number;
+    apiBase: string;
+    apiToken: string;
+    logLocation: string;
+    hostedAccess: boolean;
+    hostnames: string[];
+    configGeneration: number;
+    databaseLocation: string;
+    tailscaleServeCommand: string;
+    servedUrls: string[];
+  },
+  setHostedAccess: vi.fn(),
+  rotateToken: vi.fn(),
+  getAutostart: vi.fn(),
+  setAutostart: vi.fn(),
+}));
+
 vi.mock("../../../src/utils/tauri.js", () => ({
   isTauri: () => tauriMock.isTauri,
 }));
@@ -20,6 +41,27 @@ vi.mock("../../../src/utils/tauri.js", () => ({
 vi.mock("lucide-react", () => ({
   ChevronDown: (props: any) => <svg data-testid="chevron-down" {...props} />,
   ChevronUp: (props: any) => <svg data-testid="chevron-up" {...props} />,
+  Globe: (props: any) => <svg data-testid="globe" {...props} />,
+  Copy: (props: any) => <svg data-testid="copy" {...props} />,
+  Check: (props: any) => <svg data-testid="check" {...props} />,
+  Eye: (props: any) => <svg data-testid="eye" {...props} />,
+  EyeOff: (props: any) => <svg data-testid="eye-off" {...props} />,
+  KeyRound: (props: any) => <svg data-testid="key-round" {...props} />,
+  RotateCw: (props: any) => <svg data-testid="rotate-cw" {...props} />,
+  Loader2: (props: any) => <svg data-testid="loader-2" {...props} />,
+  ExternalLink: (props: any) => <svg data-testid="external-link" {...props} />,
+  Terminal: (props: any) => <svg data-testid="terminal" {...props} />,
+  CircleCheck: (props: any) => <svg data-testid="circle-check" {...props} />,
+  CircleAlert: (props: any) => <svg data-testid="circle-alert" {...props} />,
+}));
+
+vi.mock("../../../src/ui/desktop-runtime-config.js", () => ({
+  getDesktopRuntimeAuthorityConfig: () => desktopRuntimeMock.authority,
+  getDesktopRuntimeConfig: () => null,
+  setPackagedDesktopHostedAccess: (...args: any[]) => desktopRuntimeMock.setHostedAccess(...args),
+  rotatePackagedDesktopApiToken: (...args: any[]) => desktopRuntimeMock.rotateToken(...args),
+  getPackagedDesktopAutostartEnabled: (...args: any[]) => desktopRuntimeMock.getAutostart(...args),
+  setPackagedDesktopAutostartEnabled: (...args: any[]) => desktopRuntimeMock.setAutostart(...args),
 }));
 
 const mockGetStorageInfo = vi.fn();
@@ -89,12 +131,21 @@ describe("DataTab", () => {
     vi.unstubAllEnvs();
     localStorage.clear();
     tauriMock.isTauri = false;
+    desktopRuntimeMock.authority = null;
+    desktopRuntimeMock.setHostedAccess.mockReset();
+    desktopRuntimeMock.rotateToken.mockReset();
+    desktopRuntimeMock.getAutostart.mockReset();
+    desktopRuntimeMock.setAutostart.mockReset();
     mockGetStorageInfo.mockResolvedValue({ mode: "sqlite", path: "/data/junban.db" });
     mockExportAllData.mockResolvedValue({ tasks: [], projects: [], tags: [] });
     mockListProjects.mockResolvedValue([]);
     operationMocks.state = { phase: "idle", identity: null, result: null, error: null };
     operationMocks.canRetryRestore = vi.fn(() => false);
     operationMocks.canCancelRestore = vi.fn(() => true);
+  });
+
+  afterEach(() => {
+    cleanup();
   });
 
   it("renders storage info section", async () => {
@@ -160,14 +211,14 @@ describe("DataTab", () => {
     await waitFor(() => expect(screen.getByLabelText("Local development API token")).toHaveFocus());
   });
 
-  it("hides arbitrary Remote Server configuration in every desktop runtime", async () => {
+  it("hides arbitrary Remote Server configuration and shows no Server Connection in a packaged Quick Capture renderer without authority", async () => {
     tauriMock.isTauri = true;
 
     render(<DataTab />);
 
     expect(screen.queryByText("Remote server")).toBeNull();
     expect(screen.queryByLabelText("Server URL")).toBeNull();
-    expect(screen.getByText(/Packaged desktop builds use direct local data/)).toBeDefined();
+    expect(screen.queryByText("Hosted web access")).toBeNull();
   });
 
   it("shows token-only local backend credentials in Tauri dev", async () => {
@@ -469,5 +520,620 @@ describe("DataTab complete backup section", () => {
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Restore complete backup" })).toHaveFocus(),
     );
+  });
+});
+
+function makeAuthority(
+  overrides: Partial<{
+    hostedAccess: boolean;
+    hostnames: string[];
+    apiToken: string;
+    port: number;
+  }> = {},
+) {
+  const port = overrides.port ?? 4822;
+  const hostnames = overrides.hostnames ?? [];
+  return {
+    protocol: 1 as const,
+    buildVersion: "1.0.19",
+    port,
+    apiBase: `http://127.0.0.1:${port}/api`,
+    apiToken: overrides.apiToken ?? "a".repeat(64),
+    logLocation: "AppData/desktop-runtime/logs/sidecar.log",
+    hostedAccess: overrides.hostedAccess ?? false,
+    hostnames,
+    configGeneration: 1,
+    databaseLocation: "AppData/ASF Junban/server/junban.db",
+    tailscaleServeCommand: `tailscale serve --bg http://127.0.0.1:${port}`,
+    servedUrls: hostnames.map((h) => `https://${h}`),
+  };
+}
+
+describe("DataTab hosted web access section (packaged desktop)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.unstubAllEnvs();
+    localStorage.clear();
+    tauriMock.isTauri = true;
+    desktopRuntimeMock.getAutostart.mockResolvedValue(false);
+    desktopRuntimeMock.setAutostart.mockResolvedValue(false);
+    desktopRuntimeMock.setHostedAccess.mockResolvedValue(makeAuthority());
+    desktopRuntimeMock.rotateToken.mockResolvedValue(makeAuthority());
+    mockGetStorageInfo.mockResolvedValue({ mode: "sqlite", path: "/data/junban.db" });
+    mockExportAllData.mockResolvedValue({ tasks: [], projects: [], tags: [] });
+    mockListProjects.mockResolvedValue([]);
+    operationMocks.state = { phase: "idle", identity: null, result: null, error: null };
+    operationMocks.canRetryRestore = vi.fn(() => false);
+    operationMocks.canCancelRestore = vi.fn(() => true);
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("renders the hosted web access section with server status, port, and shared-database note when authority is present", async () => {
+    desktopRuntimeMock.authority = makeAuthority();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+    expect(screen.getByRole("heading", { name: "Hosted web access" })).toBeDefined();
+    expect(screen.getByText("Local server running")).toBeDefined();
+    expect(screen.getByText("AppData/ASF Junban/server/junban.db")).toBeDefined();
+    expect(screen.getByText("4822")).toBeDefined();
+    expect(
+      screen.getByText(/Desktop and hosted web clients share this one database/i),
+    ).toBeDefined();
+  });
+
+  it("never shows an absolute filesystem path, only the logical database location", async () => {
+    desktopRuntimeMock.authority = makeAuthority();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+    const dbText = screen.getByText("AppData/ASF Junban/server/junban.db");
+    // The logical location does not start with a path separator or drive letter.
+    expect(dbText.textContent).not.toMatch(/^[/\\]/);
+    expect(dbText.textContent).not.toMatch(/^[A-Z]:/);
+  });
+
+  it("does not render the hosted section when authority is absent (browser/source path)", async () => {
+    tauriMock.isTauri = false;
+    desktopRuntimeMock.authority = null;
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+    expect(screen.queryByRole("heading", { name: "Hosted web access" })).toBeNull();
+  });
+
+  it("shows hosted access off by default with no served URLs", async () => {
+    desktopRuntimeMock.authority = makeAuthority({ hostedAccess: false, hostnames: [] });
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+    expect(screen.getByRole("checkbox", { name: "Enable hosted web access" })).not.toBeChecked();
+    expect(screen.getByText(/Served URLs appear here after/i)).toBeDefined();
+  });
+
+  it("shows served URLs when hosting is already enabled with hostnames", async () => {
+    desktopRuntimeMock.authority = makeAuthority({
+      hostedAccess: true,
+      hostnames: ["junban.tailnet.ts.net"],
+    });
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+    expect(screen.getByRole("checkbox", { name: "Enable hosted web access" })).toBeChecked();
+    expect(screen.getByText("https://junban.tailnet.ts.net")).toBeDefined();
+  });
+
+  it("focuses the hosted toggle on server-connection initial focus", async () => {
+    desktopRuntimeMock.authority = makeAuthority();
+    render(<DataTab initialFocus="server-connection" />);
+    await screen.findByText("SQLite");
+    await waitFor(() =>
+      expect(screen.getByRole("checkbox", { name: "Enable hosted web access" })).toHaveFocus(),
+    );
+  });
+
+  it("shows inline role=alert guidance when enabling without a hostname and blocks Apply", async () => {
+    desktopRuntimeMock.authority = makeAuthority({ hostedAccess: false, hostnames: [] });
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await user.click(screen.getByRole("checkbox", { name: "Enable hosted web access" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Enter at least one hostname");
+    expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+  });
+
+  it("enables Apply when draft differs from current config", async () => {
+    desktopRuntimeMock.authority = makeAuthority({ hostedAccess: false, hostnames: [] });
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    const toggle = screen.getByRole("checkbox", { name: "Enable hosted web access" });
+    await user.click(toggle);
+    await user.type(screen.getByLabelText("Tailnet or MagicDNS hostname"), "junban.tailnet.ts.net");
+    expect(screen.getByRole("button", { name: "Apply" })).toBeEnabled();
+  });
+
+  it("applies hosted access and updates displayed config without reload", async () => {
+    const initial = makeAuthority({ hostedAccess: false, hostnames: [] });
+    desktopRuntimeMock.authority = initial;
+    const updated = makeAuthority({
+      hostedAccess: true,
+      hostnames: ["junban.tailnet.ts.net"],
+    });
+    desktopRuntimeMock.setHostedAccess.mockResolvedValue(updated);
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await user.click(screen.getByRole("checkbox", { name: "Enable hosted web access" }));
+    await user.type(screen.getByLabelText("Tailnet or MagicDNS hostname"), "junban.tailnet.ts.net");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+
+    await waitFor(() =>
+      expect(desktopRuntimeMock.setHostedAccess).toHaveBeenCalledWith(true, [
+        "junban.tailnet.ts.net",
+      ]),
+    );
+    // The served URL now appears without reload.
+    await waitFor(() => expect(screen.getByText("https://junban.tailnet.ts.net")).toBeDefined());
+    await waitFor(() => expect(screen.getByText(/Settings applied/)).toBeDefined());
+  });
+
+  it("disables controls and shows pending status while applying, blocking repeat activation", async () => {
+    desktopRuntimeMock.authority = makeAuthority({ hostedAccess: false, hostnames: [] });
+    let resolveApply!: (value: unknown) => void;
+    desktopRuntimeMock.setHostedAccess.mockReturnValue(
+      new Promise((resolve) => {
+        resolveApply = resolve;
+      }),
+    );
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await user.click(screen.getByRole("checkbox", { name: "Enable hosted web access" }));
+    await user.type(screen.getByLabelText("Tailnet or MagicDNS hostname"), "junban.tailnet.ts.net");
+    const applyButton = screen.getByRole("button", { name: "Apply" });
+    await user.click(applyButton);
+
+    await waitFor(() => expect(applyButton).toBeDisabled());
+    expect(screen.getByRole("checkbox", { name: "Enable hosted web access" })).toBeDisabled();
+    expect(screen.getByText(/Applying changes/i)).toBeDefined();
+
+    // Repeat activation is blocked — a second click does not create another call.
+    await fireEvent.click(applyButton);
+    expect(desktopRuntimeMock.setHostedAccess).toHaveBeenCalledTimes(1);
+
+    resolveApply(makeAuthority({ hostedAccess: true, hostnames: ["junban.tailnet.ts.net"] }));
+    await waitFor(() => expect(screen.getByText(/Settings applied/)).toBeDefined());
+  });
+
+  it("preserves drafts and exposes retryable inline alert on apply failure", async () => {
+    desktopRuntimeMock.authority = makeAuthority({ hostedAccess: false, hostnames: [] });
+    desktopRuntimeMock.setHostedAccess.mockRejectedValue(new Error("Restart failed"));
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    const toggle = screen.getByRole("checkbox", { name: "Enable hosted web access" });
+    await user.click(toggle);
+    const hostnameInput = screen.getByLabelText("Tailnet or MagicDNS hostname");
+    await user.type(hostnameInput, "junban.tailnet.ts.net");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Could not apply");
+    expect(screen.getByRole("button", { name: "Retry" })).toBeDefined();
+    // Drafts preserved: toggle still checked, hostname still entered.
+    expect(toggle).toBeChecked();
+    expect(hostnameInput).toHaveValue("junban.tailnet.ts.net");
+  });
+
+  it("shows the exact tailscale serve command and a copy button", async () => {
+    desktopRuntimeMock.authority = makeAuthority({ port: 4822 });
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+    expect(screen.getByText("tailscale serve --bg http://127.0.0.1:4822")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Copy Tailscale Serve command" })).toBeDefined();
+  });
+
+  it("explains Junban does not install or configure Tailscale", async () => {
+    desktopRuntimeMock.authority = makeAuthority();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+    expect(screen.getByText(/does not install, log in to, or configure Tailscale/i)).toBeDefined();
+  });
+
+  it("explains hosted access stops on explicit quit", async () => {
+    desktopRuntimeMock.authority = makeAuthority();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+    expect(screen.getByText(/stops when you explicitly quit/i)).toBeDefined();
+  });
+
+  it("copies the tailscale serve command with role=status success", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+      writable: true,
+    });
+    desktopRuntimeMock.authority = makeAuthority();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await fireEvent.click(screen.getByRole("button", { name: "Copy Tailscale Serve command" }));
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith("tailscale serve --bg http://127.0.0.1:4822"),
+    );
+    expect(screen.getByRole("status")).toBeDefined();
+  });
+
+  it("copies a served URL with role=status success", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+      writable: true,
+    });
+    desktopRuntimeMock.authority = makeAuthority({
+      hostedAccess: true,
+      hostnames: ["junban.tailnet.ts.net"],
+    });
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Copy https://junban.tailnet.ts.net" }),
+    );
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("https://junban.tailnet.ts.net"));
+    expect(screen.getByRole("status")).toBeDefined();
+  });
+
+  it("shows role=alert on clipboard copy failure", async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error("Clipboard denied"));
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+      writable: true,
+    });
+    desktopRuntimeMock.authority = makeAuthority();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await fireEvent.click(screen.getByRole("button", { name: "Copy Tailscale Serve command" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toBeDefined());
+  });
+});
+
+describe("DataTab token controls", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.unstubAllEnvs();
+    localStorage.clear();
+    tauriMock.isTauri = true;
+    desktopRuntimeMock.getAutostart.mockResolvedValue(false);
+    desktopRuntimeMock.setAutostart.mockResolvedValue(false);
+    desktopRuntimeMock.setHostedAccess.mockResolvedValue(makeAuthority());
+    desktopRuntimeMock.rotateToken.mockResolvedValue(makeAuthority());
+    mockGetStorageInfo.mockResolvedValue({ mode: "sqlite", path: "/data/junban.db" });
+    mockExportAllData.mockResolvedValue({ tasks: [], projects: [], tags: [] });
+    mockListProjects.mockResolvedValue([]);
+    operationMocks.state = { phase: "idle", identity: null, result: null, error: null };
+    operationMocks.canRetryRestore = vi.fn(() => false);
+    operationMocks.canCancelRestore = vi.fn(() => true);
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("masks the token by default", async () => {
+    desktopRuntimeMock.authority = makeAuthority({ apiToken: "abcdef0123456789".repeat(4) });
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+    const tokenInput = screen.getByLabelText("API token");
+    expect(tokenInput).toHaveAttribute("type", "password");
+  });
+
+  it("reveals and hides the token with accessible controls", async () => {
+    desktopRuntimeMock.authority = makeAuthority({ apiToken: "abcdef0123456789".repeat(4) });
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    const tokenInput = screen.getByLabelText("API token");
+    const revealBtn = screen.getByRole("button", { name: "Reveal token" });
+    await user.click(revealBtn);
+    expect(tokenInput).toHaveAttribute("type", "text");
+    expect(screen.getByRole("button", { name: "Hide token" })).toBeDefined();
+
+    await user.click(screen.getByRole("button", { name: "Hide token" }));
+    expect(tokenInput).toHaveAttribute("type", "password");
+  });
+
+  it("copies the token to clipboard", async () => {
+    const token = "abcdef0123456789".repeat(4);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+      writable: true,
+    });
+    desktopRuntimeMock.authority = makeAuthority({ apiToken: token });
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await fireEvent.click(screen.getByRole("button", { name: "Copy API token" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(token));
+    expect(screen.getByRole("status")).toBeDefined();
+  });
+
+  it("shows a two-step rotation confirmation dialog (not window.confirm)", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm");
+    desktopRuntimeMock.authority = makeAuthority();
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await user.click(screen.getByRole("button", { name: "Rotate token" }));
+    expect(confirmSpy).not.toHaveBeenCalled();
+    const dialog = screen.getByRole("alertdialog", { name: "Confirm token rotation" });
+    expect(dialog).toBeDefined();
+    expect(dialog.textContent).toContain("disconnects all remote clients");
+  });
+
+  it("cancels rotation from the confirmation dialog", async () => {
+    desktopRuntimeMock.authority = makeAuthority();
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await user.click(screen.getByRole("button", { name: "Rotate token" }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(desktopRuntimeMock.rotateToken).not.toHaveBeenCalled();
+  });
+
+  it("awaits single-flight rotation and updates the token only from returned config", async () => {
+    const oldToken = "a".repeat(64);
+    const newToken = "b".repeat(64);
+    desktopRuntimeMock.authority = makeAuthority({ apiToken: oldToken });
+    const updated = makeAuthority({ apiToken: newToken });
+    desktopRuntimeMock.rotateToken.mockResolvedValue(updated);
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await user.click(screen.getByRole("button", { name: "Rotate token" }));
+    await user.click(screen.getByRole("button", { name: "Confirm rotation" }));
+
+    await waitFor(() => expect(desktopRuntimeMock.rotateToken).toHaveBeenCalledTimes(1));
+    // Token updated from the returned config, not fabricated.
+    await waitFor(() => expect(screen.getByLabelText("API token")).toHaveValue(newToken));
+    expect(screen.getByText(/Token rotated successfully/i)).toBeDefined();
+  });
+
+  it("shows pending status while rotating and blocks repeat activation", async () => {
+    desktopRuntimeMock.authority = makeAuthority();
+    let resolveRotation!: (value: unknown) => void;
+    desktopRuntimeMock.rotateToken.mockReturnValue(
+      new Promise((resolve) => {
+        resolveRotation = resolve;
+      }),
+    );
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await user.click(screen.getByRole("button", { name: "Rotate token" }));
+    const confirmBtn = screen.getByRole("button", { name: "Confirm rotation" });
+    await user.click(confirmBtn);
+
+    await waitFor(() => expect(screen.getByText(/Rotating token/i)).toBeDefined());
+    // Repeat activation blocked — Rotate token button is not present during rotating phase.
+    expect(screen.queryByRole("button", { name: "Rotate token" })).toBeNull();
+
+    resolveRotation(makeAuthority({ apiToken: "c".repeat(64) }));
+    await waitFor(() => expect(screen.getByText(/Token rotated successfully/i)).toBeDefined());
+  });
+
+  it("preserves safe state and exposes retry on rotation failure", async () => {
+    const oldToken = "a".repeat(64);
+    desktopRuntimeMock.authority = makeAuthority({ apiToken: oldToken });
+    desktopRuntimeMock.rotateToken.mockRejectedValue(new Error("Restart failed"));
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await user.click(screen.getByRole("button", { name: "Rotate token" }));
+    await user.click(screen.getByRole("button", { name: "Confirm rotation" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("rotation failed");
+    expect(alert.textContent).toContain("previous token is still active");
+    // Old token preserved.
+    expect(screen.getByLabelText("API token")).toHaveValue(oldToken);
+    expect(screen.getByRole("button", { name: /Retry rotation/i })).toBeDefined();
+  });
+
+  it("does not log or persist the token to localStorage", async () => {
+    const token = "abcdef0123456789".repeat(4);
+    const consoleSpy = vi.spyOn(console, "log");
+    desktopRuntimeMock.authority = makeAuthority({ apiToken: token });
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    // The token is never in localStorage.
+    expect(localStorage.getItem("junban.remoteApiToken")).toBeNull();
+    // Console.log is not called with the token.
+    for (const call of consoleSpy.mock.calls) {
+      const args = call.join(" ");
+      expect(args).not.toContain(token);
+    }
+    consoleSpy.mockRestore();
+  });
+
+  it("does not expose the token in accessible status or error text", async () => {
+    const token = "abcdef0123456789".repeat(4);
+    desktopRuntimeMock.authority = makeAuthority({ apiToken: token });
+    desktopRuntimeMock.rotateToken.mockRejectedValue(new Error("fail"));
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await user.click(screen.getByRole("button", { name: "Rotate token" }));
+    await user.click(screen.getByRole("button", { name: "Confirm rotation" }));
+    await screen.findByRole("alert");
+
+    // No status or alert text contains the token.
+    const statuses = screen.queryAllByRole("status");
+    const alerts = screen.queryAllByRole("alert");
+    for (const el of [...statuses, ...alerts]) {
+      expect(el.textContent).not.toContain(token);
+    }
+  });
+});
+
+describe("DataTab autostart toggle", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.unstubAllEnvs();
+    localStorage.clear();
+    tauriMock.isTauri = true;
+    desktopRuntimeMock.getAutostart.mockResolvedValue(false);
+    desktopRuntimeMock.setAutostart.mockResolvedValue(false);
+    desktopRuntimeMock.setHostedAccess.mockResolvedValue(makeAuthority());
+    desktopRuntimeMock.rotateToken.mockResolvedValue(makeAuthority());
+    mockGetStorageInfo.mockResolvedValue({ mode: "sqlite", path: "/data/junban.db" });
+    mockExportAllData.mockResolvedValue({ tasks: [], projects: [], tags: [] });
+    mockListProjects.mockResolvedValue([]);
+    operationMocks.state = { phase: "idle", identity: null, result: null, error: null };
+    operationMocks.canRetryRestore = vi.fn(() => false);
+    operationMocks.canCancelRestore = vi.fn(() => true);
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("shows a layout-stable loading skeleton while checking autostart status", async () => {
+    desktopRuntimeMock.authority = makeAuthority();
+    desktopRuntimeMock.getAutostart.mockReturnValue(new Promise(() => {}));
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+    expect(screen.getByText("Checking system setting…")).toBeDefined();
+  });
+
+  it("loads and displays the autostart toggle reflecting OS state", async () => {
+    desktopRuntimeMock.authority = makeAuthority();
+    desktopRuntimeMock.getAutostart.mockResolvedValue(false);
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+    await waitFor(() =>
+      expect(screen.getByRole("checkbox", { name: "Launch Junban at login" })).not.toBeChecked(),
+    );
+  });
+
+  it("awaits actual returned OS state on toggle", async () => {
+    desktopRuntimeMock.authority = makeAuthority();
+    desktopRuntimeMock.getAutostart.mockResolvedValue(false);
+    desktopRuntimeMock.setAutostart.mockResolvedValue(true);
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await waitFor(() =>
+      expect(screen.getByRole("checkbox", { name: "Launch Junban at login" })).not.toBeChecked(),
+    );
+    await user.click(screen.getByRole("checkbox", { name: "Launch Junban at login" }));
+    await waitFor(() => expect(desktopRuntimeMock.setAutostart).toHaveBeenCalledWith(true));
+    await waitFor(() =>
+      expect(screen.getByRole("checkbox", { name: "Launch Junban at login" })).toBeChecked(),
+    );
+  });
+
+  it("retains previous state and shows retryable alert on toggle failure", async () => {
+    desktopRuntimeMock.authority = makeAuthority();
+    desktopRuntimeMock.getAutostart.mockResolvedValue(true);
+    desktopRuntimeMock.setAutostart.mockRejectedValue(new Error("OS error"));
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await waitFor(() =>
+      expect(screen.getByRole("checkbox", { name: "Launch Junban at login" })).toBeChecked(),
+    );
+    await user.click(screen.getByRole("checkbox", { name: "Launch Junban at login" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toBeDefined());
+    // Previous state retained: still checked.
+    expect(screen.getByRole("checkbox", { name: "Launch Junban at login" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeDefined();
+  });
+
+  it("explains login starts hidden in the tray and quit stops it", async () => {
+    desktopRuntimeMock.authority = makeAuthority();
+    desktopRuntimeMock.getAutostart.mockResolvedValue(false);
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+    await waitFor(() =>
+      expect(screen.getByText(/Starts Junban hidden in the tray at OS login/i)).toBeDefined(),
+    );
+    expect(screen.getByText(/explicit Quit stops everything/i)).toBeDefined();
+  });
+});
+
+describe("DataTab hosted access accessible roles and names", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.unstubAllEnvs();
+    localStorage.clear();
+    tauriMock.isTauri = true;
+    desktopRuntimeMock.getAutostart.mockResolvedValue(false);
+    desktopRuntimeMock.setAutostart.mockResolvedValue(false);
+    desktopRuntimeMock.setHostedAccess.mockResolvedValue(makeAuthority());
+    desktopRuntimeMock.rotateToken.mockResolvedValue(makeAuthority());
+    mockGetStorageInfo.mockResolvedValue({ mode: "sqlite", path: "/data/junban.db" });
+    mockExportAllData.mockResolvedValue({ tasks: [], projects: [], tags: [] });
+    mockListProjects.mockResolvedValue([]);
+    operationMocks.state = { phase: "idle", identity: null, result: null, error: null };
+    operationMocks.canRetryRestore = vi.fn(() => false);
+    operationMocks.canCancelRestore = vi.fn(() => true);
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("labels all interactive controls with accessible names", async () => {
+    desktopRuntimeMock.authority = makeAuthority();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+    // All controls are keyboard reachable and named.
+    expect(screen.getByRole("checkbox", { name: "Enable hosted web access" })).toBeDefined();
+    expect(screen.getByLabelText("Tailnet or MagicDNS hostname")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Apply" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Copy Tailscale Serve command" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Reveal token" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Copy API token" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Rotate token" })).toBeDefined();
+    expect(screen.getByRole("checkbox", { name: "Launch Junban at login" })).toBeDefined();
+  });
+
+  it("uses aria-busy on the hosted form container while applying", async () => {
+    desktopRuntimeMock.authority = makeAuthority({ hostedAccess: false, hostnames: [] });
+    desktopRuntimeMock.setHostedAccess.mockReturnValue(new Promise(() => {}));
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await user.click(screen.getByRole("checkbox", { name: "Enable hosted web access" }));
+    await user.type(screen.getByLabelText("Tailnet or MagicDNS hostname"), "junban.tailnet.ts.net");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+
+    // The form container has aria-busy=true.
+    const busyContainer = document.querySelector('[aria-busy="true"]');
+    expect(busyContainer).not.toBeNull();
   });
 });

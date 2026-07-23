@@ -44,7 +44,7 @@ A local prototype bundled `src/server.ts` with esbuild (2.4 MiB plus better-sqli
 - [x] Harden Phase 2 Quick Capture admission, existing-authority validation, downgrade-guard preservation, Windows-safe interrupted publication, and recursive Linux bundle evidence.
 - [x] Close verified Phase 2 database-review findings UDS-DB-001 through UDS-DB-003 with guarded one-shot recovery, crash-resumable publication, and SQLite-authoritative owner reclamation.
 - [x] Add Phase 3 native/backend hosted-access authority, restart-bound token/config mutation, exact Host/origin/static policy, and hidden OS-login autostart, plus typed frontend helpers.
-- [ ] Build and accessibility-review the visual Hosted Web Access / login-start Settings card; run real packaged Tailnet dogfood.
+- [x] Build the visual Hosted Web Access / login-start Settings card (jsdom coverage + production build; real packaged Tailnet dogfood and cross-platform accessibility review remain pending).
 - [ ] Complete the remaining cross-platform migration/lifecycle/recovery matrix, broad validation, and sequential specialist review.
 
 ## Surprises & Discoveries
@@ -358,3 +358,17 @@ Recorded local evidence (Node 22.22.0, pnpm 10.29.1, Linux x86_64):
 - `pnpm test:packaged-runtime` — 8 files / 67 tests passed.
 - `pnpm lint`, `pnpm typecheck`, `pnpm format:check`, and `pnpm docs:check` — passed.
 - `pnpm build`, `pnpm build:desktop-server`, and `pnpm test:desktop-server` — passed; the manifest-verified staged target-native smoke completed.
+
+### Phase 3 visual Settings UX — 2026-07-24
+
+Implemented the visual, accessible Hosted Web Access Settings card that replaces the stale packaged-desktop Server Connection placeholder. The new `HostedWebAccessSection` component renders only when `getDesktopRuntimeAuthorityConfig()` is present (main-window authority); Quick Capture and other non-authority renderers show nothing. Browser/source and Tauri-dev Server Connection behavior is unchanged.
+
+The section displays local-server running status, the logical database location (never an absolute filesystem path), loopback port, and that desktop and hosted clients share one database. An off-by-default hosted toggle and exact Tailnet/MagicDNS hostname input use staged edits with an explicit Apply button; enabling without a hostname yields inline `role=alert` guidance; applying/restarting disables controls with `aria-busy` pending status and blocks repeat activation; success updates the displayed config and served URLs without reload; failure preserves drafts with a retryable inline alert. Copyable `tailscale serve` command and served URL guidance come from `tailscaleServeCommand`/`servedUrls` with `role=status`/`role=alert` copy feedback. Full-admin token controls are masked by default with accessible reveal/hide, copy, and an inline two-step rotation confirmation (not `window.confirm`); rotation is awaited/single-flight, preserves safe state on failure, updates the token only from the returned native config, and never logs or persists the token. An independent Launch Junban at login toggle loads with a layout-stable skeleton, awaits actual returned OS state, retains previous state with a retryable alert on failure, and explains login starts hidden in the tray while explicit Quit stops it. The `initialFocus="server-connection"` handoff focuses the hosted-access toggle after the lazy modal trap settles.
+
+Recorded local evidence (Node 24.13.1, pnpm 10.29.1, Linux x86_64):
+
+- `tests/ui/settings/DataTab.test.tsx` — 63/63 passed, including packaged vs browser/dev routing, initial focus, hosted enable validation, pending/single-flight/success/failure, exact command/URL copy, clipboard failure, token mask/reveal/copy/rotation confirm/success/failure, autostart loading/success/failure, no secret persistence/logging, and accessible roles/names.
+- `pnpm typecheck`, `pnpm lint`, `pnpm format:check` — passed.
+- `pnpm build` — production Vite build and theme CSS verification passed.
+
+Real packaged Tailnet dogfood, cross-platform accessibility review with axe/keyboard/target-size, and sequential specialist review remain pending.

@@ -1,0 +1,739 @@
+import { useState, useEffect, useRef } from "react";
+import {
+  Globe,
+  Copy,
+  Check,
+  Eye,
+  EyeOff,
+  KeyRound,
+  RotateCw,
+  Loader2,
+  ExternalLink,
+  Terminal,
+  CircleCheck,
+  CircleAlert,
+} from "lucide-react";
+import { SettingRow, Toggle } from "./components.js";
+import {
+  type DesktopRuntimeConfig,
+  setPackagedDesktopHostedAccess,
+  rotatePackagedDesktopApiToken,
+  getPackagedDesktopAutostartEnabled,
+  setPackagedDesktopAutostartEnabled,
+} from "../../desktop-runtime-config.js";
+import type { SettingsInitialFocus } from "./types.js";
+
+type ClipboardStatus = "idle" | "success" | "error";
+type ApplyPhase = "idle" | "applying";
+type RotationPhase = "idle" | "confirming" | "rotating" | "success" | "error";
+type AutostartPhase = "loading" | "ready" | "toggling" | "error";
+
+const COPY_RESET_MS = 2000;
+const SUCCESS_RESET_MS = 5000;
+
+function parseHostnames(input: string): string[] {
+  return input
+    .split(/[,\s]+/)
+    .map((s) => s.trim().toLowerCase())
+    .filter((s) => s.length > 0);
+}
+
+function hostnamesEqual(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((h, i) => h === b[i]);
+}
+
+async function copyToClipboard(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Reusable copy button with visible role=status success / role=alert failure.
+ * Manages its own transient status and async-unmount safety.
+ */
+function CopyButton({
+  text,
+  label,
+  disabled,
+}: {
+  text: string;
+  label: string;
+  disabled?: boolean;
+}) {
+  const [status, setStatus] = useState<ClipboardStatus>("idle");
+  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (timeoutRef.current) clearTimeout(timeoutRef.current);
+    };
+  }, []);
+
+  const handleCopy = async () => {
+    if (timeoutRef.current) {
+      clearTimeout(timeoutRef.current);
+      timeoutRef.current = null;
+    }
+    const success = await copyToClipboard(text);
+    if (!mountedRef.current) return;
+    setStatus(success ? "success" : "error");
+    timeoutRef.current = setTimeout(() => {
+      if (mountedRef.current) setStatus("idle");
+    }, COPY_RESET_MS);
+  };
+
+  return (
+    <span className="inline-flex items-center gap-2">
+      <button
+        type="button"
+        onClick={handleCopy}
+        disabled={disabled}
+        aria-label={label}
+        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs text-on-surface-secondary transition-colors hover:bg-surface-secondary hover:text-on-surface focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        {status === "success" ? (
+          <Check size={14} aria-hidden="true" />
+        ) : (
+          <Copy size={14} aria-hidden="true" />
+        )}
+        Copy
+      </button>
+      {status === "success" && (
+        <span role="status" className="text-xs text-success">
+          Copied
+        </span>
+      )}
+      {status === "error" && (
+        <span role="alert" className="text-xs text-error">
+          Copy failed
+        </span>
+      )}
+    </span>
+  );
+}
+
+function ServerStatusInfo({ authority }: { authority: DesktopRuntimeConfig }) {
+  return (
+    <div className="space-y-2 rounded-lg border border-border bg-surface-secondary p-4 text-sm">
+      <div className="flex items-center gap-2">
+        <span className="inline-flex h-2 w-2 flex-shrink-0 rounded-full bg-success" aria-hidden="true" />
+        <span className="font-medium text-on-surface">Local server running</span>
+      </div>
+      <dl className="space-y-1 text-on-surface-secondary">
+        <div className="flex items-center gap-2">
+          <dt className="text-xs text-on-surface-muted">Database:</dt>
+          <dd className="font-mono text-xs text-on-surface-secondary">{authority.databaseLocation}</dd>
+        </div>
+        <div className="flex items-center gap-2">
+          <dt className="text-xs text-on-surface-muted">Loopback port:</dt>
+          <dd className="font-mono text-xs text-on-surface-secondary">{authority.port}</dd>
+        </div>
+      </dl>
+      <p className="text-xs text-on-surface-muted">
+        Desktop and hosted web clients share this one database through the local server.
+      </p>
+    </div>
+  );
+}
+
+function HostedAccessForm({
+  authority,
+  onAuthorityChange,
+  initialFocus,
+  onInitialFocusApplied,
+}: {
+  authority: DesktopRuntimeConfig;
+  onAuthorityChange: (config: DesktopRuntimeConfig) => void;
+  initialFocus?: SettingsInitialFocus;
+  onInitialFocusApplied?: () => void;
+}) {
+  const [hostedDraft, setHostedDraft] = useState(authority.hostedAccess);
+  const [hostnameDraft, setHostnameDraft] = useState(authority.hostnames.join(", "));
+  const [applyPhase, setApplyPhase] = useState<ApplyPhase>("idle");
+  const [applyError, setApplyError] = useState<string | null>(null);
+  const [applySuccess, setApplySuccess] = useState(false);
+  const mountedRef = useRef(true);
+  const applyGenerationRef = useRef(0);
+  const successTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toggleWrapperRef = useRef<HTMLDivElement>(null);
+  const initialFocusAppliedRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (successTimeoutRef.current) clearTimeout(successTimeoutRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (initialFocus !== "server-connection" || initialFocusAppliedRef.current) return;
+    queueMicrotask(() => {
+      if (initialFocusAppliedRef.current) return;
+      const checkbox = toggleWrapperRef.current?.querySelector<HTMLInputElement>(
+        'input[type="checkbox"]',
+      );
+      if (!checkbox?.isConnected) return;
+      initialFocusAppliedRef.current = true;
+      checkbox.focus({ preventScroll: true });
+      onInitialFocusApplied?.();
+    });
+  }, [initialFocus, onInitialFocusApplied]);
+
+  const parsedDraftHostnames = parseHostnames(hostnameDraft);
+  const draftChanged =
+    hostedDraft !== authority.hostedAccess ||
+    !hostnamesEqual(parsedDraftHostnames, authority.hostnames);
+  const applying = applyPhase === "applying";
+  const missingHostname = hostedDraft && parsedDraftHostnames.length === 0;
+
+  const handleToggle = () => {
+    if (applying) return;
+    setHostedDraft(!hostedDraft);
+    setApplyError(null);
+    setApplySuccess(false);
+  };
+
+  const handleHostnameChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    setHostnameDraft(event.target.value);
+    setApplyError(null);
+    setApplySuccess(false);
+  };
+
+  const handleApply = async () => {
+    if (applying || missingHostname) return;
+    setApplyPhase("applying");
+    setApplyError(null);
+    setApplySuccess(false);
+    if (successTimeoutRef.current) {
+      clearTimeout(successTimeoutRef.current);
+      successTimeoutRef.current = null;
+    }
+    const generation = ++applyGenerationRef.current;
+    try {
+      const config = await setPackagedDesktopHostedAccess(hostedDraft, parsedDraftHostnames);
+      if (!mountedRef.current || generation !== applyGenerationRef.current) return;
+      onAuthorityChange(config);
+      setHostedDraft(config.hostedAccess);
+      setHostnameDraft(config.hostnames.join(", "));
+      setApplyPhase("idle");
+      setApplySuccess(true);
+      successTimeoutRef.current = setTimeout(() => {
+        if (mountedRef.current) setApplySuccess(false);
+      }, SUCCESS_RESET_MS);
+    } catch (err) {
+      if (!mountedRef.current || generation !== applyGenerationRef.current) return;
+      setApplyPhase("idle");
+      setApplyError(
+        err instanceof Error
+          ? "Could not apply hosted access settings. The previous configuration is unchanged."
+          : "Could not apply hosted access settings. The previous configuration is unchanged.",
+      );
+    }
+  };
+
+  const handleRetry = () => {
+    setApplyError(null);
+  };
+
+  return (
+    <div className="space-y-3 rounded-lg border border-border bg-surface-secondary p-4" aria-busy={applying || undefined}>
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <p className="text-sm font-medium text-on-surface">Hosted web access</p>
+          <p className="text-xs text-on-surface-muted">
+            Serve the Junban web interface to other devices on your Tailnet or MagicDNS network.
+            Off by default.
+          </p>
+        </div>
+        <div ref={toggleWrapperRef}>
+          <Toggle
+            enabled={hostedDraft}
+            onToggle={handleToggle}
+            disabled={applying}
+            label="Enable hosted web access"
+          />
+        </div>
+      </div>
+
+      <label className="block">
+        <span className="block text-sm font-medium text-on-surface-secondary mb-1">
+          Tailnet or MagicDNS hostname
+        </span>
+        <input
+          type="text"
+          value={hostnameDraft}
+          onChange={handleHostnameChange}
+          disabled={applying}
+          placeholder="junban.tailnet.ts.net"
+          aria-label="Tailnet or MagicDNS hostname"
+          aria-describedby="hosted-hostname-hint"
+          className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface disabled:cursor-not-allowed disabled:opacity-50"
+        />
+        <span id="hosted-hostname-hint" className="block mt-1 text-xs text-on-surface-muted">
+          Enter your exact Tailscale hostname. Separate multiple hostnames with commas. Required
+          when hosting is enabled.
+        </span>
+      </label>
+
+      {missingHostname && (
+        <p role="alert" className="text-xs text-error">
+          Enter at least one hostname before enabling hosted web access.
+        </p>
+      )}
+
+      {applying && (
+        <p role="status" aria-live="polite" className="flex items-center gap-1.5 text-xs text-on-surface-muted">
+          <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+          Applying changes. Junban will restart its local server.
+        </p>
+      )}
+
+      {applySuccess && !applying && (
+        <p role="status" className="flex items-center gap-1.5 text-xs text-success">
+          <CircleCheck size={14} aria-hidden="true" />
+          Settings applied. The displayed configuration is now live.
+        </p>
+      )}
+
+      {applyError && !applying && (
+        <div role="alert" className="space-y-1.5">
+          <p className="flex items-start gap-1.5 text-xs text-error">
+            <CircleAlert size={14} className="mt-0.5 flex-shrink-0" aria-hidden="true" />
+            {applyError}
+          </p>
+          <button
+            type="button"
+            onClick={handleRetry}
+            className="text-xs font-medium text-accent-foreground underline hover:opacity-80"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      <div className="flex flex-wrap gap-3">
+        <button
+          type="button"
+          onClick={handleApply}
+          disabled={applying || !draftChanged || missingHostname}
+          className="min-h-[40px] rounded-lg bg-on-surface px-4 py-2 text-sm text-surface transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {applying ? "Applying…" : "Apply"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function TailscaleGuidance({ authority }: { authority: DesktopRuntimeConfig }) {
+  return (
+    <div className="space-y-3 rounded-lg border border-border bg-surface-secondary p-4">
+      <p className="text-sm font-medium text-on-surface">Tailscale Serve</p>
+      <p className="text-xs text-on-surface-muted">
+        Run this command once on this machine after Tailscale is connected. Junban does not install,
+        log in to, or configure Tailscale — it only displays the command for you to run.
+      </p>
+      <div className="space-y-2">
+        <div className="flex items-center gap-2">
+          <Terminal size={14} className="flex-shrink-0 text-on-surface-muted" aria-hidden="true" />
+          <code className="flex-1 overflow-x-auto rounded-md bg-surface-tertiary px-2 py-1.5 text-xs font-mono text-on-surface">
+            {authority.tailscaleServeCommand}
+          </code>
+          <CopyButton text={authority.tailscaleServeCommand} label="Copy Tailscale Serve command" />
+        </div>
+
+        {authority.servedUrls.length > 0 ? (
+          authority.servedUrls.map((url) => (
+            <div key={url} className="flex items-center gap-2">
+              <ExternalLink size={14} className="flex-shrink-0 text-on-surface-muted" aria-hidden="true" />
+              <code className="flex-1 overflow-x-auto rounded-md bg-surface-tertiary px-2 py-1.5 text-xs font-mono text-on-surface">
+                {url}
+              </code>
+              <CopyButton text={url} label={`Copy ${url}`} />
+            </div>
+          ))
+        ) : (
+          <p className="text-xs text-on-surface-muted">
+            Served URLs appear here after you enable hosting with a hostname.
+          </p>
+        )}
+      </div>
+      <p className="text-xs text-on-surface-muted">
+        Hosted access stays active while Junban is running (including in the tray) and stops when
+        you explicitly quit the app.
+      </p>
+    </div>
+  );
+}
+
+function TokenControls({
+  authority,
+  onAuthorityChange,
+}: {
+  authority: DesktopRuntimeConfig;
+  onAuthorityChange: (config: DesktopRuntimeConfig) => void;
+}) {
+  const [tokenRevealed, setTokenRevealed] = useState(false);
+  const [rotationPhase, setRotationPhase] = useState<RotationPhase>("idle");
+  const [rotationError, setRotationError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  const rotationGenerationRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // Mask the token whenever it changes (e.g. after rotation).
+  useEffect(() => {
+    setTokenRevealed(false);
+  }, [authority.apiToken]);
+
+  const rotating = rotationPhase === "rotating";
+
+  const handleRotateClick = () => {
+    setRotationPhase("confirming");
+    setRotationError(null);
+  };
+
+  const handleRotateCancel = () => {
+    setRotationPhase("idle");
+    setRotationError(null);
+  };
+
+  const handleRotateConfirm = async () => {
+    setRotationPhase("rotating");
+    setRotationError(null);
+    const generation = ++rotationGenerationRef.current;
+    try {
+      const config = await rotatePackagedDesktopApiToken();
+      if (!mountedRef.current || generation !== rotationGenerationRef.current) return;
+      onAuthorityChange(config);
+      setRotationPhase("success");
+    } catch {
+      if (!mountedRef.current || generation !== rotationGenerationRef.current) return;
+      // Preserve safe state: the old token remains active.
+      setRotationPhase("error");
+      setRotationError(
+        "Token rotation failed. The previous token is still active and remote clients are unaffected.",
+      );
+    }
+  };
+
+  const handleRotationDismiss = () => {
+    setRotationPhase("idle");
+    setRotationError(null);
+  };
+
+  const showRotationControls =
+    rotationPhase === "idle" || rotationPhase === "success" || rotationPhase === "error";
+
+  return (
+    <div className="space-y-3 rounded-lg border border-border bg-surface-secondary p-4">
+      <div className="flex items-center gap-2">
+        <KeyRound size={16} className="flex-shrink-0 text-on-surface-muted" aria-hidden="true" />
+        <p className="text-sm font-medium text-on-surface">Full-admin access token</p>
+      </div>
+      <p className="text-xs text-on-surface-muted">
+        This token grants full administrator access to the local Junban API. Anyone with it can read
+        and modify all data.
+      </p>
+
+      <div className="space-y-2">
+        <label className="block">
+          <span className="block text-sm font-medium text-on-surface-secondary mb-1">
+            API token
+          </span>
+          <div className="flex items-stretch gap-2">
+            <input
+              type={tokenRevealed ? "text" : "password"}
+              value={authority.apiToken}
+              readOnly
+              aria-label="API token"
+              className="flex-1 px-3 py-2 text-sm font-mono border border-border rounded-lg bg-surface text-on-surface"
+            />
+            <button
+              type="button"
+              onClick={() => setTokenRevealed(!tokenRevealed)}
+              disabled={rotating}
+              aria-label={tokenRevealed ? "Hide token" : "Reveal token"}
+              aria-pressed={tokenRevealed}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-xs text-on-surface-secondary transition-colors hover:bg-surface-tertiary hover:text-on-surface focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {tokenRevealed ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
+              {tokenRevealed ? "Hide" : "Reveal"}
+            </button>
+          </div>
+        </label>
+
+        <div className="flex items-center gap-2">
+          <CopyButton
+            text={authority.apiToken}
+            label="Copy API token"
+            disabled={rotating}
+          />
+        </div>
+      </div>
+
+      {showRotationControls && (
+        <div className="space-y-2 border-t border-border pt-3">
+          <p className="text-xs text-on-surface-muted">
+            Rotating the token disconnects all remote clients and invalidates the old token. Reconnect
+            each client with the new token after rotation.
+          </p>
+
+          {rotationPhase === "idle" && (
+            <button
+              type="button"
+              onClick={handleRotateClick}
+              disabled={rotating}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-border px-4 py-2 text-sm text-on-surface-secondary transition-colors hover:bg-surface-tertiary hover:text-on-surface focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <RotateCw size={14} aria-hidden="true" />
+              Rotate token
+            </button>
+          )}
+
+          {rotationPhase === "success" && (
+            <div role="status" className="space-y-2">
+              <p className="flex items-center gap-1.5 text-xs text-success">
+                <CircleCheck size={14} aria-hidden="true" />
+                Token rotated successfully. Reconnect remote clients with the new token.
+              </p>
+              <button
+                type="button"
+                onClick={handleRotationDismiss}
+                className="text-xs font-medium text-on-surface-secondary underline hover:text-on-surface"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {rotationPhase === "error" && (
+            <div role="alert" className="space-y-2">
+              <p className="flex items-start gap-1.5 text-xs text-error">
+                <CircleAlert size={14} className="mt-0.5 flex-shrink-0" aria-hidden="true" />
+                {rotationError}
+              </p>
+              <button
+                type="button"
+                onClick={handleRotateConfirm}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-border px-4 py-2 text-sm text-on-surface-secondary transition-colors hover:bg-surface-tertiary hover:text-on-surface focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus"
+              >
+                <RotateCw size={14} aria-hidden="true" />
+                Retry rotation
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {rotationPhase === "confirming" && (
+        <div
+          role="alertdialog"
+          aria-labelledby="token-rotation-confirm-title"
+          aria-describedby="token-rotation-confirm-desc"
+          className="space-y-3 border-t border-border pt-3"
+        >
+          <h4 id="token-rotation-confirm-title" className="text-sm font-medium text-on-surface">
+            Confirm token rotation
+          </h4>
+          <p id="token-rotation-confirm-desc" className="text-xs text-on-surface-secondary">
+            This disconnects all remote clients and invalidates the old token. The local server will
+            restart with a new token.
+          </p>
+          <div className="flex flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={handleRotateConfirm}
+              className="min-h-[40px] rounded-lg bg-on-surface px-4 py-2 text-sm text-surface transition-opacity hover:opacity-90"
+            >
+              Confirm rotation
+            </button>
+            <button
+              type="button"
+              onClick={handleRotateCancel}
+              className="min-h-[40px] px-4 py-2 text-sm border border-border rounded-lg hover:bg-surface-tertiary focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {rotationPhase === "rotating" && (
+        <div className="space-y-2 border-t border-border pt-3">
+          <p role="status" aria-live="polite" className="flex items-center gap-1.5 text-xs text-on-surface-muted">
+            <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+            Rotating token. The local server is restarting.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AutostartToggle() {
+  const [phase, setPhase] = useState<AutostartPhase>("loading");
+  const [enabled, setEnabled] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  const toggleGenerationRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    let active = true;
+    getPackagedDesktopAutostartEnabled()
+      .then((result) => {
+        if (!active || !mountedRef.current) return;
+        setEnabled(result);
+        setPhase("ready");
+      })
+      .catch(() => {
+        if (!active || !mountedRef.current) return;
+        setPhase("error");
+        setError("Could not check login-start status.");
+      });
+    return () => {
+      active = false;
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const toggling = phase === "toggling";
+
+  const handleToggle = async () => {
+    if (toggling) return;
+    const previousEnabled = enabled;
+    setPhase("toggling");
+    setError(null);
+    const generation = ++toggleGenerationRef.current;
+    try {
+      const result = await setPackagedDesktopAutostartEnabled(!previousEnabled);
+      if (!mountedRef.current || generation !== toggleGenerationRef.current) return;
+      setEnabled(result);
+      setPhase("ready");
+    } catch {
+      if (!mountedRef.current || generation !== toggleGenerationRef.current) return;
+      setEnabled(previousEnabled);
+      setPhase("error");
+      setError("Could not change the login-start setting. The previous setting is unchanged.");
+    }
+  };
+
+  const handleRetry = () => {
+    setError(null);
+    setPhase("loading");
+    let active = true;
+    getPackagedDesktopAutostartEnabled()
+      .then((result) => {
+        if (!active || !mountedRef.current) return;
+        setEnabled(result);
+        setPhase("ready");
+      })
+      .catch(() => {
+        if (!active || !mountedRef.current) return;
+        setPhase("error");
+        setError("Could not check login-start status.");
+      });
+    mountedRef.current = true;
+    return () => {
+      active = false;
+    };
+  };
+
+  return (
+    <div className="rounded-lg border border-border bg-surface-secondary p-4">
+      {phase === "loading" ? (
+        <div className="flex items-center justify-between gap-4">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-on-surface">Launch Junban at login</p>
+            <p className="text-xs text-on-surface-muted">Checking system setting…</p>
+          </div>
+          <div className="h-5 w-9 animate-pulse rounded-full bg-surface-tertiary" aria-hidden="true" />
+        </div>
+      ) : (
+        <>
+          <SettingRow
+            label="Launch Junban at login"
+            description="Starts Junban hidden in the tray at OS login. The local server starts normally; an explicit Quit stops everything including hosted access."
+          >
+            <Toggle
+              enabled={enabled}
+              onToggle={handleToggle}
+              disabled={toggling}
+              label="Launch Junban at login"
+            />
+          </SettingRow>
+          {toggling && (
+            <p role="status" aria-live="polite" className="mt-2 flex items-center gap-1.5 text-xs text-on-surface-muted">
+              <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+              Applying…
+            </p>
+          )}
+          {phase === "error" && error && (
+            <div role="alert" className="mt-2 space-y-1.5">
+              <p className="flex items-start gap-1.5 text-xs text-error">
+                <CircleAlert size={14} className="mt-0.5 flex-shrink-0" aria-hidden="true" />
+                {error}
+              </p>
+              <button
+                type="button"
+                onClick={handleRetry}
+                className="text-xs font-medium text-accent-foreground underline hover:opacity-80"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+export function HostedWebAccessSection({
+  authority: initialAuthority,
+  initialFocus,
+  onInitialFocusApplied,
+}: {
+  authority: DesktopRuntimeConfig;
+  initialFocus?: SettingsInitialFocus;
+  onInitialFocusApplied?: () => void;
+}) {
+  const [authority, setAuthority] = useState(initialAuthority);
+
+  return (
+    <section className="mb-8" aria-labelledby="hosted-web-access-heading">
+      <div className="mb-3 flex items-center gap-2">
+        <Globe size={18} className="text-on-surface-muted" aria-hidden="true" />
+        <h2 id="hosted-web-access-heading" className="text-lg font-semibold text-on-surface">
+          Hosted web access
+        </h2>
+      </div>
+      <div className="space-y-4 max-w-xl">
+        <ServerStatusInfo authority={authority} />
+        <HostedAccessForm
+          authority={authority}
+          onAuthorityChange={setAuthority}
+          initialFocus={initialFocus}
+          onInitialFocusApplied={onInitialFocusApplied}
+        />
+        <TailscaleGuidance authority={authority} />
+        <TokenControls authority={authority} onAuthorityChange={setAuthority} />
+        <AutostartToggle />
+      </div>
+    </section>
+  );
+}

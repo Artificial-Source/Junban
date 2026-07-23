@@ -25,6 +25,8 @@ import { exportJSON, exportCSV, exportMarkdown, type ExportData } from "../../..
 import { parseImport, type ImportPreview } from "../../../core/import.js";
 import { COMPLETE_BACKUP_MAX_UTF8_BYTES } from "../../../storage/complete-backup.js";
 import { SegmentedControl } from "./components.js";
+import { getDesktopRuntimeAuthorityConfig } from "../../desktop-runtime-config.js";
+import { HostedWebAccessSection } from "./HostedWebAccessSection.js";
 import type { Project, Task } from "../../../core/types.js";
 import type { SettingsInitialFocus } from "./types.js";
 import { generateOperationIdentity } from "../../../utils/ids.js";
@@ -135,17 +137,20 @@ function RemoteServerSection({ initialFocus, onInitialFocusApplied }: DataTabPro
     );
   }
 
-  return (
-    <section className="mb-8">
-      <h2 className="text-lg font-semibold mb-3 text-on-surface">Server Connection</h2>
-      <div className="max-w-xl rounded-lg border border-border bg-surface-secondary p-4">
-        <p className="text-sm text-on-surface-secondary">
-          Packaged desktop builds use direct local data and do not accept arbitrary Remote Server
-          endpoints. Remote Server clients are supported in browser and source-run builds.
-        </p>
-      </div>
-    </section>
-  );
+  const authority = getDesktopRuntimeAuthorityConfig();
+  if (authority) {
+    return (
+      <HostedWebAccessSection
+        authority={authority}
+        initialFocus={initialFocus}
+        onInitialFocusApplied={onInitialFocusApplied}
+      />
+    );
+  }
+
+  // Quick Capture or a packaged renderer without main-window authority renders
+  // no Server Connection controls.
+  return null;
 }
 
 function LocalDevBackendSection({ initialFocus, onInitialFocusApplied }: DataTabProps) {

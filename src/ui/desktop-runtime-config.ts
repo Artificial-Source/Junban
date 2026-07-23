@@ -330,11 +330,16 @@ export async function getPackagedDesktopAutostartEnabled(): Promise<boolean> {
   return isEnabled();
 }
 
-export async function setPackagedDesktopAutostartEnabled(enabled: boolean): Promise<boolean> {
-  const { disable, enable, isEnabled } = await import("@tauri-apps/plugin-autostart");
+/**
+ * Mutation only — enables or disables OS-login autostart without a verification read.
+ * The caller reconciles actual OS state via {@link getPackagedDesktopAutostartEnabled}
+ * after every mutation outcome so a verification failure surfaces as unknown
+ * rather than a stale or assumed value.
+ */
+export async function mutatePackagedDesktopAutostartEnabled(enabled: boolean): Promise<void> {
+  const { disable, enable } = await import("@tauri-apps/plugin-autostart");
   if (enabled) await enable();
   else await disable();
-  return isEnabled();
 }
 
 export async function restorePackagedDesktopPreCutoverBackup(): Promise<DesktopRuntimeConfig> {

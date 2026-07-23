@@ -30,8 +30,9 @@ const desktopRuntimeMock = vi.hoisted(() => ({
   },
   setHostedAccess: vi.fn(),
   rotateToken: vi.fn(),
+  retryConfig: vi.fn(),
   getAutostart: vi.fn(),
-  setAutostart: vi.fn(),
+  mutateAutostart: vi.fn(),
 }));
 
 vi.mock("../../../src/utils/tauri.js", () => ({
@@ -53,6 +54,7 @@ vi.mock("lucide-react", () => ({
   Terminal: (props: any) => <svg data-testid="terminal" {...props} />,
   CircleCheck: (props: any) => <svg data-testid="circle-check" {...props} />,
   CircleAlert: (props: any) => <svg data-testid="circle-alert" {...props} />,
+  LifeBuoy: (props: any) => <svg data-testid="life-buoy" {...props} />,
 }));
 
 vi.mock("../../../src/ui/desktop-runtime-config.js", () => ({
@@ -60,8 +62,10 @@ vi.mock("../../../src/ui/desktop-runtime-config.js", () => ({
   getDesktopRuntimeConfig: () => null,
   setPackagedDesktopHostedAccess: (...args: any[]) => desktopRuntimeMock.setHostedAccess(...args),
   rotatePackagedDesktopApiToken: (...args: any[]) => desktopRuntimeMock.rotateToken(...args),
+  retryPackagedDesktopRuntimeConfig: (...args: any[]) => desktopRuntimeMock.retryConfig(...args),
   getPackagedDesktopAutostartEnabled: (...args: any[]) => desktopRuntimeMock.getAutostart(...args),
-  setPackagedDesktopAutostartEnabled: (...args: any[]) => desktopRuntimeMock.setAutostart(...args),
+  mutatePackagedDesktopAutostartEnabled: (...args: any[]) =>
+    desktopRuntimeMock.mutateAutostart(...args),
 }));
 
 const mockGetStorageInfo = vi.fn();
@@ -134,8 +138,9 @@ describe("DataTab", () => {
     desktopRuntimeMock.authority = null;
     desktopRuntimeMock.setHostedAccess.mockReset();
     desktopRuntimeMock.rotateToken.mockReset();
+    desktopRuntimeMock.retryConfig.mockReset();
     desktopRuntimeMock.getAutostart.mockReset();
-    desktopRuntimeMock.setAutostart.mockReset();
+    desktopRuntimeMock.mutateAutostart.mockReset();
     mockGetStorageInfo.mockResolvedValue({ mode: "sqlite", path: "/data/junban.db" });
     mockExportAllData.mockResolvedValue({ tasks: [], projects: [], tags: [] });
     mockListProjects.mockResolvedValue([]);
@@ -556,9 +561,10 @@ describe("DataTab hosted web access section (packaged desktop)", () => {
     localStorage.clear();
     tauriMock.isTauri = true;
     desktopRuntimeMock.getAutostart.mockResolvedValue(false);
-    desktopRuntimeMock.setAutostart.mockResolvedValue(false);
+    desktopRuntimeMock.mutateAutostart.mockResolvedValue(undefined);
     desktopRuntimeMock.setHostedAccess.mockResolvedValue(makeAuthority());
     desktopRuntimeMock.rotateToken.mockResolvedValue(makeAuthority());
+    desktopRuntimeMock.retryConfig.mockResolvedValue(makeAuthority());
     mockGetStorageInfo.mockResolvedValue({ mode: "sqlite", path: "/data/junban.db" });
     mockExportAllData.mockResolvedValue({ tasks: [], projects: [], tags: [] });
     mockListProjects.mockResolvedValue([]);
@@ -607,7 +613,8 @@ describe("DataTab hosted web access section (packaged desktop)", () => {
     render(<DataTab />);
     await screen.findByText("SQLite");
     expect(screen.getByRole("checkbox", { name: "Enable hosted web access" })).not.toBeChecked();
-    expect(screen.getByText(/Served URLs appear here after/i)).toBeDefined();
+    // Tailscale guidance explains hosting is off, not that URLs will appear.
+    expect(screen.getByText(/Hosted access is off/i)).toBeDefined();
   });
 
   it("shows served URLs when hosting is already enabled with hostnames", async () => {
@@ -731,7 +738,11 @@ describe("DataTab hosted web access section (packaged desktop)", () => {
   });
 
   it("shows the exact tailscale serve command and a copy button", async () => {
-    desktopRuntimeMock.authority = makeAuthority({ port: 4822 });
+    desktopRuntimeMock.authority = makeAuthority({
+      hostedAccess: true,
+      hostnames: ["junban.tailnet.ts.net"],
+      port: 4822,
+    });
     render(<DataTab />);
     await screen.findByText("SQLite");
     expect(screen.getByText("tailscale serve --bg http://127.0.0.1:4822")).toBeDefined();
@@ -739,14 +750,20 @@ describe("DataTab hosted web access section (packaged desktop)", () => {
   });
 
   it("explains Junban does not install or configure Tailscale", async () => {
-    desktopRuntimeMock.authority = makeAuthority();
+    desktopRuntimeMock.authority = makeAuthority({
+      hostedAccess: true,
+      hostnames: ["junban.tailnet.ts.net"],
+    });
     render(<DataTab />);
     await screen.findByText("SQLite");
     expect(screen.getByText(/does not install, log in to, or configure Tailscale/i)).toBeDefined();
   });
 
   it("explains hosted access stops on explicit quit", async () => {
-    desktopRuntimeMock.authority = makeAuthority();
+    desktopRuntimeMock.authority = makeAuthority({
+      hostedAccess: true,
+      hostnames: ["junban.tailnet.ts.net"],
+    });
     render(<DataTab />);
     await screen.findByText("SQLite");
     expect(screen.getByText(/stops when you explicitly quit/i)).toBeDefined();
@@ -759,7 +776,10 @@ describe("DataTab hosted web access section (packaged desktop)", () => {
       configurable: true,
       writable: true,
     });
-    desktopRuntimeMock.authority = makeAuthority();
+    desktopRuntimeMock.authority = makeAuthority({
+      hostedAccess: true,
+      hostnames: ["junban.tailnet.ts.net"],
+    });
     render(<DataTab />);
     await screen.findByText("SQLite");
 
@@ -798,12 +818,89 @@ describe("DataTab hosted web access section (packaged desktop)", () => {
       configurable: true,
       writable: true,
     });
-    desktopRuntimeMock.authority = makeAuthority();
+    desktopRuntimeMock.authority = makeAuthority({
+      hostedAccess: true,
+      hostnames: ["junban.tailnet.ts.net"],
+    });
     render(<DataTab />);
     await screen.findByText("SQLite");
 
     await fireEvent.click(screen.getByRole("button", { name: "Copy Tailscale Serve command" }));
     await waitFor(() => expect(screen.getByRole("alert")).toBeDefined());
+  });
+
+  it("recovers and reports applied when the restart rejects post-write (UDS-UI-001)", async () => {
+    const initial = makeAuthority({ hostedAccess: false, hostnames: [] });
+    desktopRuntimeMock.authority = initial;
+    // Mutation rejects after the config is already written.
+    desktopRuntimeMock.setHostedAccess.mockRejectedValue(
+      new Error("DESKTOP_SIDECAR_STARTUP_FAILED"),
+    );
+    // Recovery confirms the desired config is live.
+    desktopRuntimeMock.retryConfig.mockResolvedValue(
+      makeAuthority({ hostedAccess: true, hostnames: ["junban.tailnet.ts.net"] }),
+    );
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await user.click(screen.getByRole("checkbox", { name: "Enable hosted web access" }));
+    await user.type(screen.getByLabelText("Tailnet or MagicDNS hostname"), "junban.tailnet.ts.net");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+
+    // Recovery is attempted (not a re-run of the mutation).
+    await waitFor(() => expect(desktopRuntimeMock.retryConfig).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(screen.getByText(/were applied during the server restart/i)).toBeDefined(),
+    );
+    await waitFor(() => expect(screen.getByText("https://junban.tailnet.ts.net")).toBeDefined());
+  });
+
+  it("enters unknown state and offers recovery when recovery also fails (UDS-UI-001)", async () => {
+    desktopRuntimeMock.authority = makeAuthority({ hostedAccess: false, hostnames: [] });
+    desktopRuntimeMock.setHostedAccess.mockRejectedValue(new Error("Restart failed"));
+    desktopRuntimeMock.retryConfig.mockRejectedValue(new Error("recovery failed"));
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await user.click(screen.getByRole("checkbox", { name: "Enable hosted web access" }));
+    await user.type(screen.getByLabelText("Tailnet or MagicDNS hostname"), "junban.tailnet.ts.net");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+
+    await waitFor(() => expect(desktopRuntimeMock.retryConfig).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(
+        screen.getByText(/Could not confirm whether the hosted access settings/i),
+      ).toBeDefined(),
+    );
+    expect(screen.getByRole("button", { name: /Recover configuration/i })).toBeDefined();
+    // Apply is blocked in the unknown state.
+    expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+  });
+
+  it("does not present Tailscale command or served URLs as live when hosted access is off (UDS-UI-004)", async () => {
+    desktopRuntimeMock.authority = makeAuthority({
+      hostedAccess: false,
+      hostnames: ["junban.tailnet.ts.net"],
+    });
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+    // Retained hostnames are called inactive.
+    expect(
+      screen.getByText(/Hosted access is off\. Retained hostname settings are inactive/i),
+    ).toBeDefined();
+    // No copyable command or served URL CTA is presented as live.
+    expect(screen.queryByRole("button", { name: "Copy Tailscale Serve command" })).toBeNull();
+    expect(screen.queryByText("https://junban.tailnet.ts.net")).toBeNull();
+  });
+
+  it("does not instruct the user to run Tailscale Serve when hosted access is off without hostnames (UDS-UI-004)", async () => {
+    desktopRuntimeMock.authority = makeAuthority({ hostedAccess: false, hostnames: [] });
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+    expect(screen.getByText(/Enable and apply hosted access with a hostname/i)).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Copy Tailscale Serve command" })).toBeNull();
   });
 });
 
@@ -814,9 +911,10 @@ describe("DataTab token controls", () => {
     localStorage.clear();
     tauriMock.isTauri = true;
     desktopRuntimeMock.getAutostart.mockResolvedValue(false);
-    desktopRuntimeMock.setAutostart.mockResolvedValue(false);
+    desktopRuntimeMock.mutateAutostart.mockResolvedValue(undefined);
     desktopRuntimeMock.setHostedAccess.mockResolvedValue(makeAuthority());
     desktopRuntimeMock.rotateToken.mockResolvedValue(makeAuthority());
+    desktopRuntimeMock.retryConfig.mockResolvedValue(makeAuthority());
     mockGetStorageInfo.mockResolvedValue({ mode: "sqlite", path: "/data/junban.db" });
     mockExportAllData.mockResolvedValue({ tasks: [], projects: [], tags: [] });
     mockListProjects.mockResolvedValue([]);
@@ -879,7 +977,7 @@ describe("DataTab token controls", () => {
 
     await user.click(screen.getByRole("button", { name: "Rotate token" }));
     expect(confirmSpy).not.toHaveBeenCalled();
-    const dialog = screen.getByRole("alertdialog", { name: "Confirm token rotation" });
+    const dialog = screen.getByRole("group", { name: "Confirm token rotation" });
     expect(dialog).toBeDefined();
     expect(dialog.textContent).toContain("disconnects all remote clients");
   });
@@ -892,7 +990,7 @@ describe("DataTab token controls", () => {
 
     await user.click(screen.getByRole("button", { name: "Rotate token" }));
     await user.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Confirm token rotation" })).toBeNull();
     expect(desktopRuntimeMock.rotateToken).not.toHaveBeenCalled();
   });
 
@@ -939,10 +1037,12 @@ describe("DataTab token controls", () => {
     await waitFor(() => expect(screen.getByText(/Token rotated successfully/i)).toBeDefined());
   });
 
-  it("preserves safe state and exposes retry on rotation failure", async () => {
+  it("recovers authority and reports previous token active when rotation fails pre-write", async () => {
     const oldToken = "a".repeat(64);
     desktopRuntimeMock.authority = makeAuthority({ apiToken: oldToken });
     desktopRuntimeMock.rotateToken.mockRejectedValue(new Error("Restart failed"));
+    // Recovery confirms the old token is still active.
+    desktopRuntimeMock.retryConfig.mockResolvedValue(makeAuthority({ apiToken: oldToken }));
     const user = userEvent.setup();
     render(<DataTab />);
     await screen.findByText("SQLite");
@@ -950,8 +1050,10 @@ describe("DataTab token controls", () => {
     await user.click(screen.getByRole("button", { name: "Rotate token" }));
     await user.click(screen.getByRole("button", { name: "Confirm rotation" }));
 
+    // Recovery is attempted without generating another token.
+    await waitFor(() => expect(desktopRuntimeMock.retryConfig).toHaveBeenCalledTimes(1));
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("rotation failed");
+    expect(alert.textContent).toContain("did not apply");
     expect(alert.textContent).toContain("previous token is still active");
     // Old token preserved.
     expect(screen.getByLabelText("API token")).toHaveValue(oldToken);
@@ -979,6 +1081,8 @@ describe("DataTab token controls", () => {
     const token = "abcdef0123456789".repeat(4);
     desktopRuntimeMock.authority = makeAuthority({ apiToken: token });
     desktopRuntimeMock.rotateToken.mockRejectedValue(new Error("fail"));
+    // Recovery confirms the same token so the error path renders.
+    desktopRuntimeMock.retryConfig.mockResolvedValue(makeAuthority({ apiToken: token }));
     const user = userEvent.setup();
     render(<DataTab />);
     await screen.findByText("SQLite");
@@ -994,6 +1098,92 @@ describe("DataTab token controls", () => {
       expect(el.textContent).not.toContain(token);
     }
   });
+
+  it("recovers and reports token rotated when the restart rejects post-write (UDS-UI-001)", async () => {
+    const oldToken = "a".repeat(64);
+    const newToken = "b".repeat(64);
+    desktopRuntimeMock.authority = makeAuthority({ apiToken: oldToken });
+    desktopRuntimeMock.rotateToken.mockRejectedValue(new Error("Restart failed"));
+    // Recovery confirms the new token is active (post-write rotation).
+    desktopRuntimeMock.retryConfig.mockResolvedValue(makeAuthority({ apiToken: newToken }));
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await user.click(screen.getByRole("button", { name: "Rotate token" }));
+    await user.click(screen.getByRole("button", { name: "Confirm rotation" }));
+
+    await waitFor(() => expect(desktopRuntimeMock.retryConfig).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(screen.getByText(/Token was rotated during the server restart/i)).toBeDefined(),
+    );
+    await waitFor(() => expect(screen.getByLabelText("API token")).toHaveValue(newToken));
+  });
+
+  it("enters unknown state when token rotation recovery also fails (UDS-UI-001)", async () => {
+    const oldToken = "a".repeat(64);
+    desktopRuntimeMock.authority = makeAuthority({ apiToken: oldToken });
+    desktopRuntimeMock.rotateToken.mockRejectedValue(new Error("Restart failed"));
+    desktopRuntimeMock.retryConfig.mockRejectedValue(new Error("recovery failed"));
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await user.click(screen.getByRole("button", { name: "Rotate token" }));
+    await user.click(screen.getByRole("button", { name: "Confirm rotation" }));
+
+    await waitFor(() => expect(desktopRuntimeMock.retryConfig).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(screen.getByText(/Could not confirm whether the token was rotated/i)).toBeDefined(),
+    );
+    // No token is revealed in the unknown message.
+    const alerts = screen.queryAllByRole("alert");
+    for (const el of alerts) {
+      expect(el.textContent).not.toContain(oldToken);
+    }
+  });
+
+  it("focuses Confirm when the rotation confirmation opens (UDS-UI-002)", async () => {
+    desktopRuntimeMock.authority = makeAuthority();
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await user.click(screen.getByRole("button", { name: "Rotate token" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Confirm rotation" })).toHaveFocus(),
+    );
+  });
+
+  it("restores focus to Rotate token on cancel (UDS-UI-002)", async () => {
+    desktopRuntimeMock.authority = makeAuthority();
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await user.click(screen.getByRole("button", { name: "Rotate token" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Confirm rotation" })).toHaveFocus(),
+    );
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Rotate token" })).toHaveFocus());
+  });
+
+  it("restores focus to Rotate token after dismissing success (UDS-UI-002)", async () => {
+    const oldToken = "a".repeat(64);
+    const newToken = "b".repeat(64);
+    desktopRuntimeMock.authority = makeAuthority({ apiToken: oldToken });
+    desktopRuntimeMock.rotateToken.mockResolvedValue(makeAuthority({ apiToken: newToken }));
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await user.click(screen.getByRole("button", { name: "Rotate token" }));
+    await user.click(screen.getByRole("button", { name: "Confirm rotation" }));
+    await waitFor(() => expect(screen.getByText(/Token rotated successfully/i)).toBeDefined());
+    await user.click(screen.getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Rotate token" })).toHaveFocus());
+  });
 });
 
 describe("DataTab autostart toggle", () => {
@@ -1003,9 +1193,10 @@ describe("DataTab autostart toggle", () => {
     localStorage.clear();
     tauriMock.isTauri = true;
     desktopRuntimeMock.getAutostart.mockResolvedValue(false);
-    desktopRuntimeMock.setAutostart.mockResolvedValue(false);
+    desktopRuntimeMock.mutateAutostart.mockResolvedValue(undefined);
     desktopRuntimeMock.setHostedAccess.mockResolvedValue(makeAuthority());
     desktopRuntimeMock.rotateToken.mockResolvedValue(makeAuthority());
+    desktopRuntimeMock.retryConfig.mockResolvedValue(makeAuthority());
     mockGetStorageInfo.mockResolvedValue({ mode: "sqlite", path: "/data/junban.db" });
     mockExportAllData.mockResolvedValue({ tasks: [], projects: [], tags: [] });
     mockListProjects.mockResolvedValue([]);
@@ -1038,8 +1229,8 @@ describe("DataTab autostart toggle", () => {
 
   it("awaits actual returned OS state on toggle", async () => {
     desktopRuntimeMock.authority = makeAuthority();
-    desktopRuntimeMock.getAutostart.mockResolvedValue(false);
-    desktopRuntimeMock.setAutostart.mockResolvedValue(true);
+    desktopRuntimeMock.getAutostart.mockResolvedValueOnce(false).mockResolvedValue(true);
+    desktopRuntimeMock.mutateAutostart.mockResolvedValue(undefined);
     const user = userEvent.setup();
     render(<DataTab />);
     await screen.findByText("SQLite");
@@ -1048,16 +1239,16 @@ describe("DataTab autostart toggle", () => {
       expect(screen.getByRole("checkbox", { name: "Launch Junban at login" })).not.toBeChecked(),
     );
     await user.click(screen.getByRole("checkbox", { name: "Launch Junban at login" }));
-    await waitFor(() => expect(desktopRuntimeMock.setAutostart).toHaveBeenCalledWith(true));
+    await waitFor(() => expect(desktopRuntimeMock.mutateAutostart).toHaveBeenCalledWith(true));
     await waitFor(() =>
       expect(screen.getByRole("checkbox", { name: "Launch Junban at login" })).toBeChecked(),
     );
   });
 
-  it("retains previous state and shows retryable alert on toggle failure", async () => {
+  it("reconciles actual OS state when mutation rejects, without showing stale state", async () => {
     desktopRuntimeMock.authority = makeAuthority();
     desktopRuntimeMock.getAutostart.mockResolvedValue(true);
-    desktopRuntimeMock.setAutostart.mockRejectedValue(new Error("OS error"));
+    desktopRuntimeMock.mutateAutostart.mockRejectedValue(new Error("OS error"));
     const user = userEvent.setup();
     render(<DataTab />);
     await screen.findByText("SQLite");
@@ -1066,10 +1257,66 @@ describe("DataTab autostart toggle", () => {
       expect(screen.getByRole("checkbox", { name: "Launch Junban at login" })).toBeChecked(),
     );
     await user.click(screen.getByRole("checkbox", { name: "Launch Junban at login" }));
-    await waitFor(() => expect(screen.getByRole("alert")).toBeDefined());
-    // Previous state retained: still checked.
+    // Mutation was attempted then status is reconciled.
+    await waitFor(() => expect(desktopRuntimeMock.mutateAutostart).toHaveBeenCalledWith(false));
+    await waitFor(() => expect(desktopRuntimeMock.getAutostart).toHaveBeenCalledTimes(2));
+    // Actual state reflected, not a stale error.
     expect(screen.getByRole("checkbox", { name: "Launch Junban at login" })).toBeChecked();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows unknown state and status-only retry when verification fails after mutation", async () => {
+    desktopRuntimeMock.authority = makeAuthority();
+    desktopRuntimeMock.getAutostart
+      .mockResolvedValueOnce(false)
+      .mockRejectedValue(new Error("read failed"));
+    desktopRuntimeMock.mutateAutostart.mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await waitFor(() =>
+      expect(screen.getByRole("checkbox", { name: "Launch Junban at login" })).not.toBeChecked(),
+    );
+    await user.click(screen.getByRole("checkbox", { name: "Launch Junban at login" }));
+    await waitFor(() => expect(desktopRuntimeMock.mutateAutostart).toHaveBeenCalledWith(true));
+    // Verification failed → unknown state.
+    await waitFor(() =>
+      expect(screen.getByText(/Could not confirm the login-start status/i)).toBeDefined(),
+    );
     expect(screen.getByRole("button", { name: "Retry" })).toBeDefined();
+    // No toggle is shown in unknown state.
+    expect(screen.queryByRole("checkbox", { name: "Launch Junban at login" })).toBeNull();
+  });
+
+  it("status retry reads status only and never repeats enable/disable", async () => {
+    desktopRuntimeMock.authority = makeAuthority();
+    desktopRuntimeMock.getAutostart
+      .mockResolvedValueOnce(false)
+      .mockRejectedValueOnce(new Error("read failed"))
+      .mockResolvedValue(true);
+    desktopRuntimeMock.mutateAutostart.mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await waitFor(() =>
+      expect(screen.getByRole("checkbox", { name: "Launch Junban at login" })).not.toBeChecked(),
+    );
+    await user.click(screen.getByRole("checkbox", { name: "Launch Junban at login" }));
+    await waitFor(() =>
+      expect(screen.getByText(/Could not confirm the login-start status/i)).toBeDefined(),
+    );
+
+    const mutateCallCount = desktopRuntimeMock.mutateAutostart.mock.calls.length;
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    // Retry reads status; it does not repeat the mutation.
+    await waitFor(() => expect(desktopRuntimeMock.getAutostart).toHaveBeenCalledTimes(3));
+    expect(desktopRuntimeMock.mutateAutostart.mock.calls.length).toBe(mutateCallCount);
+    // Status recovered → toggle reappears reflecting actual state.
+    await waitFor(() =>
+      expect(screen.getByRole("checkbox", { name: "Launch Junban at login" })).toBeChecked(),
+    );
   });
 
   it("explains login starts hidden in the tray and quit stops it", async () => {
@@ -1091,9 +1338,10 @@ describe("DataTab hosted access accessible roles and names", () => {
     localStorage.clear();
     tauriMock.isTauri = true;
     desktopRuntimeMock.getAutostart.mockResolvedValue(false);
-    desktopRuntimeMock.setAutostart.mockResolvedValue(false);
+    desktopRuntimeMock.mutateAutostart.mockResolvedValue(undefined);
     desktopRuntimeMock.setHostedAccess.mockResolvedValue(makeAuthority());
     desktopRuntimeMock.rotateToken.mockResolvedValue(makeAuthority());
+    desktopRuntimeMock.retryConfig.mockResolvedValue(makeAuthority());
     mockGetStorageInfo.mockResolvedValue({ mode: "sqlite", path: "/data/junban.db" });
     mockExportAllData.mockResolvedValue({ tasks: [], projects: [], tags: [] });
     mockListProjects.mockResolvedValue([]);
@@ -1107,7 +1355,10 @@ describe("DataTab hosted access accessible roles and names", () => {
   });
 
   it("labels all interactive controls with accessible names", async () => {
-    desktopRuntimeMock.authority = makeAuthority();
+    desktopRuntimeMock.authority = makeAuthority({
+      hostedAccess: true,
+      hostnames: ["junban.tailnet.ts.net"],
+    });
     render(<DataTab />);
     await screen.findByText("SQLite");
     // All controls are keyboard reachable and named.

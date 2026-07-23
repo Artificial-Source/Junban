@@ -10,8 +10,8 @@ import {
   normalizeDesktopRuntimeError,
   resetDesktopRuntimeConfigForTests,
   retryPackagedDesktopRuntimeConfig,
+  mutatePackagedDesktopAutostartEnabled,
   rotatePackagedDesktopApiToken,
-  setPackagedDesktopAutostartEnabled,
   setPackagedDesktopHostedAccess,
   validateDesktopRuntimeConfig,
   validateDesktopRuntimeConnectionConfig,
@@ -177,12 +177,18 @@ describe("packaged desktop runtime config", () => {
     ]);
   });
 
-  it("wraps exact autostart status, enable, and disable operations", async () => {
+  it("splits autostart mutation from status read so verification is distinct", async () => {
+    // Status read is independent and does not mutate.
     await expect(getPackagedDesktopAutostartEnabled()).resolves.toBe(false);
-    await expect(setPackagedDesktopAutostartEnabled(true)).resolves.toBe(true);
+    expect(autostart.enable).not.toHaveBeenCalled();
+    expect(autostart.disable).not.toHaveBeenCalled();
+
+    // Mutation performs only enable/disable and does not verify.
+    await expect(mutatePackagedDesktopAutostartEnabled(true)).resolves.toBeUndefined();
     expect(autostart.enable).toHaveBeenCalledOnce();
     expect(autostart.disable).not.toHaveBeenCalled();
-    await expect(setPackagedDesktopAutostartEnabled(false)).resolves.toBe(false);
+
+    await expect(mutatePackagedDesktopAutostartEnabled(false)).resolves.toBeUndefined();
     expect(autostart.disable).toHaveBeenCalledOnce();
   });
 

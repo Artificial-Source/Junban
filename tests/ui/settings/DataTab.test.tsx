@@ -956,6 +956,72 @@ describe("DataTab hosted web access section (packaged desktop)", () => {
     expect(screen.getByRole("button", { name: "Retry" })).toBeDefined();
   });
 
+  it("recognizes unsorted hostname draft as live after recovery (UDS-UI-001)", async () => {
+    desktopRuntimeMock.authority = makeAuthority({ hostedAccess: false, hostnames: [] });
+    desktopRuntimeMock.setHostedAccess.mockRejectedValue(new Error("Restart failed"));
+    // Recovery returns the native-normalized (sorted) hostnames.
+    desktopRuntimeMock.retryConfig.mockResolvedValue(
+      makeAuthority({ hostedAccess: true, hostnames: ["alpha.ts.net", "zeta.ts.net"] }),
+    );
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await user.click(screen.getByRole("checkbox", { name: "Enable hosted web access" }));
+    // Enter hostnames in unsorted order — the draft canonicalizes before dispatch.
+    await user.type(
+      screen.getByLabelText("Tailnet or MagicDNS hostname"),
+      "zeta.ts.net, alpha.ts.net",
+    );
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+
+    // The dispatch sends canonicalized (sorted) hostnames.
+    await waitFor(() =>
+      expect(desktopRuntimeMock.setHostedAccess).toHaveBeenCalledWith(true, [
+        "alpha.ts.net",
+        "zeta.ts.net",
+      ]),
+    );
+    // Recovery is attempted (not a re-run of the mutation).
+    await waitFor(() => expect(desktopRuntimeMock.retryConfig).toHaveBeenCalledTimes(1));
+    // The sorted recovery is recognized as live — not falsely unapplied.
+    await waitFor(() =>
+      expect(screen.getByText(/were applied during the server restart/i)).toBeDefined(),
+    );
+    expect(desktopRuntimeMock.setHostedAccess).toHaveBeenCalledTimes(1);
+  });
+
+  it("recognizes duplicate hostname draft as live after recovery (UDS-UI-001)", async () => {
+    desktopRuntimeMock.authority = makeAuthority({ hostedAccess: false, hostnames: [] });
+    desktopRuntimeMock.setHostedAccess.mockRejectedValue(new Error("Restart failed"));
+    // Recovery returns the native-normalized (deduped) hostnames.
+    desktopRuntimeMock.retryConfig.mockResolvedValue(
+      makeAuthority({ hostedAccess: true, hostnames: ["alpha.ts.net"] }),
+    );
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await user.click(screen.getByRole("checkbox", { name: "Enable hosted web access" }));
+    // Enter a duplicate hostname — the draft deduplicates before dispatch.
+    await user.type(
+      screen.getByLabelText("Tailnet or MagicDNS hostname"),
+      "alpha.ts.net, alpha.ts.net",
+    );
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+
+    // The dispatch sends canonicalized (deduped) hostnames.
+    await waitFor(() =>
+      expect(desktopRuntimeMock.setHostedAccess).toHaveBeenCalledWith(true, ["alpha.ts.net"]),
+    );
+    await waitFor(() => expect(desktopRuntimeMock.retryConfig).toHaveBeenCalledTimes(1));
+    // The deduped recovery is recognized as live — not falsely unapplied.
+    await waitFor(() =>
+      expect(screen.getByText(/were applied during the server restart/i)).toBeDefined(),
+    );
+    expect(desktopRuntimeMock.setHostedAccess).toHaveBeenCalledTimes(1);
+  });
+
   it("does not present Tailscale command or served URLs as live when hosted access is off (UDS-UI-004)", async () => {
     desktopRuntimeMock.authority = makeAuthority({
       hostedAccess: false,
@@ -1241,6 +1307,140 @@ describe("DataTab token controls", () => {
     for (const el of alerts) {
       expect(el.textContent).not.toContain(oldToken);
     }
+  });
+
+  it("masks revealed token and disables reveal and copy when rotation recovery fails (UDS-UI-001)", async () => {
+    const oldToken = "a".repeat(64);
+    desktopRuntimeMock.authority = makeAuthority({ apiToken: oldToken });
+    desktopRuntimeMock.rotateToken.mockRejectedValue(new Error("Restart failed"));
+    desktopRuntimeMock.retryConfig.mockRejectedValue(new Error("recovery failed"));
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    // Reveal the token before rotation.
+    await user.click(screen.getByRole("button", { name: "Reveal token" }));
+    expect(screen.getByLabelText("API token")).toHaveAttribute("type", "text");
+
+    await user.click(screen.getByRole("button", { name: "Rotate token" }));
+    await user.click(screen.getByRole("button", { name: "Confirm rotation" }));
+
+    await waitFor(() => expect(desktopRuntimeMock.retryConfig).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(screen.getByText(/Could not confirm whether the token was rotated/i)).toBeDefined(),
+    );
+    // Token is immediately masked.
+    expect(screen.getByLabelText("API token")).toHaveAttribute("type", "password");
+    // Reveal and copy are disabled.
+    expect(screen.getByRole("button", { name: "Reveal token" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Copy API token" })).toBeDisabled();
+    // No token in alert/status.
+    const alerts = screen.queryAllByRole("alert");
+    for (const el of alerts) {
+      expect(el.textContent).not.toContain(oldToken);
+    }
+  });
+
+  it("recovers changed token from unknown without rotating (UDS-UI-001)", async () => {
+    const oldToken = "a".repeat(64);
+    const newToken = "b".repeat(64);
+    desktopRuntimeMock.authority = makeAuthority({ apiToken: oldToken });
+    desktopRuntimeMock.rotateToken.mockRejectedValue(new Error("Restart failed"));
+    // First recovery (during rotation) fails → unknown.
+    // Second recovery (explicit status recovery) confirms the token was rotated.
+    desktopRuntimeMock.retryConfig
+      .mockRejectedValueOnce(new Error("recovery failed"))
+      .mockResolvedValue(makeAuthority({ apiToken: newToken }));
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await user.click(screen.getByRole("button", { name: "Rotate token" }));
+    await user.click(screen.getByRole("button", { name: "Confirm rotation" }));
+
+    // Enter unknown state.
+    await waitFor(() =>
+      expect(screen.getByText(/Could not confirm whether the token was rotated/i)).toBeDefined(),
+    );
+
+    // Recover token status — calls retry, not rotate.
+    await user.click(screen.getByRole("button", { name: /Recover token status/i }));
+    await waitFor(() => expect(desktopRuntimeMock.retryConfig).toHaveBeenCalledTimes(2));
+    expect(desktopRuntimeMock.rotateToken).toHaveBeenCalledTimes(1);
+
+    // Changed token → success.
+    await waitFor(() =>
+      expect(screen.getByText(/Token was rotated during the server restart/i)).toBeDefined(),
+    );
+    await waitFor(() => expect(screen.getByLabelText("API token")).toHaveValue(newToken));
+    // Focus is preserved through unknown -> recovery -> settlement.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Dismiss" })).toHaveFocus());
+  });
+
+  it("confirms token unchanged from unknown recovery as not applied (UDS-UI-001)", async () => {
+    const token = "a".repeat(64);
+    desktopRuntimeMock.authority = makeAuthority({ apiToken: token });
+    desktopRuntimeMock.rotateToken.mockRejectedValue(new Error("Restart failed"));
+    // First recovery fails → unknown. Second recovery confirms same token.
+    desktopRuntimeMock.retryConfig
+      .mockRejectedValueOnce(new Error("recovery failed"))
+      .mockResolvedValue(makeAuthority({ apiToken: token }));
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await user.click(screen.getByRole("button", { name: "Rotate token" }));
+    await user.click(screen.getByRole("button", { name: "Confirm rotation" }));
+
+    await waitFor(() =>
+      expect(screen.getByText(/Could not confirm whether the token was rotated/i)).toBeDefined(),
+    );
+
+    await user.click(screen.getByRole("button", { name: /Recover token status/i }));
+    await waitFor(() => expect(desktopRuntimeMock.retryConfig).toHaveBeenCalledTimes(2));
+
+    // Same token → not applied (error), not success.
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("did not apply");
+    expect(alert.textContent).toContain("previous token is still active");
+    expect(screen.queryByText(/Token rotated successfully|Token was rotated/i)).toBeNull();
+    expect(screen.getByRole("button", { name: /Retry rotation/i })).toBeDefined();
+    expect(screen.getByLabelText("API token")).toHaveValue(token);
+    // Focus is preserved through unknown -> recovery -> settlement.
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Retry rotation/i })).toHaveFocus(),
+    );
+  });
+
+  it("remains unknown when token status recovery also fails (UDS-UI-001)", async () => {
+    const oldToken = "a".repeat(64);
+    desktopRuntimeMock.authority = makeAuthority({ apiToken: oldToken });
+    desktopRuntimeMock.rotateToken.mockRejectedValue(new Error("Restart failed"));
+    // All recovery attempts fail.
+    desktopRuntimeMock.retryConfig.mockRejectedValue(new Error("recovery failed"));
+    const user = userEvent.setup();
+    render(<DataTab />);
+    await screen.findByText("SQLite");
+
+    await user.click(screen.getByRole("button", { name: "Rotate token" }));
+    await user.click(screen.getByRole("button", { name: "Confirm rotation" }));
+
+    await waitFor(() =>
+      expect(screen.getByText(/Could not confirm whether the token was rotated/i)).toBeDefined(),
+    );
+
+    await user.click(screen.getByRole("button", { name: /Recover token status/i }));
+    await waitFor(() => expect(desktopRuntimeMock.retryConfig).toHaveBeenCalledTimes(2));
+
+    // Still unknown.
+    await waitFor(() =>
+      expect(screen.getByText(/Could not confirm whether the token was rotated/i)).toBeDefined(),
+    );
+    expect(screen.getByRole("button", { name: /Recover token status/i })).toBeDefined();
+    // Token remains masked and reveal/copy disabled.
+    expect(screen.getByLabelText("API token")).toHaveAttribute("type", "password");
+    expect(screen.getByRole("button", { name: "Reveal token" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Copy API token" })).toBeDisabled();
   });
 
   it("focuses Confirm when the rotation confirmation opens (UDS-UI-002)", async () => {

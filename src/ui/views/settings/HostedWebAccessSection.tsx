@@ -51,11 +51,23 @@ const HOSTED_NOT_APPLIED_MESSAGE =
 const HOSTED_RECOVER_NOT_APPLIED_MESSAGE =
   "Recovery confirmed the requested settings are not live. Your entries are retained so you can retry. The current configuration has been reconciled.";
 
+/** Canonicalize parsed hostname drafts to match native BTreeSet
+ * normalization: lowercase/trim, deduplicate, and sort lexically. This ensures
+ * that an applied request with unsorted or duplicate hostnames recovers
+ * sorted/deduped and is correctly recognized as live. Native strict validation
+ * remains the authority for what is accepted. */
 function parseHostnames(input: string): string[] {
-  return input
-    .split(/[,\s]+/)
-    .map((s) => s.trim().toLowerCase())
-    .filter((s) => s.length > 0);
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const part of input.split(/[,\s]+/)) {
+    const normalized = part.trim().toLowerCase();
+    if (normalized.length === 0) continue;
+    if (seen.has(normalized)) continue;
+    seen.add(normalized);
+    result.push(normalized);
+  }
+  result.sort();
+  return result;
 }
 
 function hostnamesEqual(a: string[], b: string[]): boolean {
@@ -613,6 +625,7 @@ function TokenControls({
 
   const rotating = rotationPhase === "rotating";
   const recovering = rotationPhase === "recovering";
+  const unknown = rotationPhase === "unknown";
   const busy = rotating || recovering;
 
   const handleRotateClick = () => {
@@ -670,8 +683,43 @@ function TokenControls({
         }
       } catch {
         if (!mountedRef.current || generation !== rotationGenerationRef.current) return;
+        // Immediately mask the token on entering unknown — an already-revealed
+        // stale token must not stay visible, and reveal/copy stay disabled until
+        // status is reconciled.
+        setTokenRevealed(false);
         setRotationPhase("unknown");
       }
+    }
+  };
+
+  const handleRecoverTokenStatus = async () => {
+    if (rotationPhase !== "unknown") return;
+    // Retain the pre-action token only in memory to truthfully compare the
+    // recovered token against it.
+    const preActionToken = authority.apiToken;
+    setRotationPhase("recovering");
+    setRotationError(null);
+    setRotationNote(null);
+    const generation = ++rotationGenerationRef.current;
+    try {
+      const recovered = await retryPackagedDesktopRuntimeConfig();
+      if (!mountedRef.current || generation !== rotationGenerationRef.current) return;
+      onAuthorityChange(recovered);
+      if (recovered.apiToken !== preActionToken) {
+        // The token was rotated during the failed restart.
+        setRotationPhase("success");
+        setRotationNote("recovered");
+      } else {
+        // Recovery confirmed the previous token is still active — not applied.
+        setRotationPhase("error");
+        setRotationError(
+          "Token rotation did not apply. The previous token is still active and remote clients are unaffected.",
+        );
+      }
+    } catch {
+      if (!mountedRef.current || generation !== rotationGenerationRef.current) return;
+      setTokenRevealed(false);
+      setRotationPhase("unknown");
     }
   };
 
@@ -714,7 +762,7 @@ function TokenControls({
             <button
               type="button"
               onClick={() => setTokenRevealed(!tokenRevealed)}
-              disabled={busy}
+              disabled={busy || unknown}
               aria-label={tokenRevealed ? "Hide token" : "Reveal token"}
               aria-pressed={tokenRevealed}
               className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-xs text-on-surface-secondary transition-colors hover:bg-surface-tertiary hover:text-on-surface focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50"
@@ -730,7 +778,7 @@ function TokenControls({
         </label>
 
         <div className="flex items-center gap-2">
-          <CopyButton text={authority.apiToken} label="Copy API token" disabled={busy} />
+          <CopyButton text={authority.apiToken} label="Copy API token" disabled={busy || unknown} />
         </div>
       </div>
 
@@ -870,6 +918,15 @@ function TokenControls({
             Could not confirm whether the token was rotated. Use desktop server recovery to
             reconcile. Do not reconnect remote clients until the token is confirmed.
           </p>
+          <button
+            type="button"
+            onClick={handleRecoverTokenStatus}
+            disabled={recovering}
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs text-on-surface-secondary transition-colors hover:bg-surface-tertiary hover:text-on-surface focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <LifeBuoy size={14} aria-hidden="true" />
+            Recover token status
+          </button>
         </div>
       )}
     </div>

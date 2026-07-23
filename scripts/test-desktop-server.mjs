@@ -4,6 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import {
   access,
   chmod,
+  copyFile,
   lstat,
   mkdir,
   mkdtemp,
@@ -11,6 +12,7 @@ import {
   readdir,
   rm,
   stat,
+  writeFile,
 } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
@@ -407,6 +409,117 @@ async function exerciseEarlyEof(executable, resources, manifest, dataDirectory) 
   await assertListenerClosed(port);
 }
 
+async function exerciseRecovery(executable, resources, manifest, dataDirectory, sourceDatabase) {
+  const legacy = path.join(dataDirectory, "ASF Junban");
+  const server = path.join(legacy, "server");
+  const backupDirectory = path.join(legacy, "backups", "desktop-authority-v1");
+  const backup = path.join(backupDirectory, "junban.db.pre-cutover.db");
+  await mkdir(server, { recursive: true, mode: 0o700 });
+  await mkdir(backupDirectory, { recursive: true, mode: 0o700 });
+  await copyFile(sourceDatabase, backup);
+  const backupBytes = await readFile(backup);
+  const backupSha256 = createHash("sha256").update(backupBytes).digest("hex");
+  await writeFile(
+    path.join(server, "storage-authority.json"),
+    `${JSON.stringify({
+      format: "junban-desktop-storage-authority",
+      version: 1,
+      protocol: manifest.protocol,
+      createdByBuildVersion: manifest.appVersion,
+      source: "legacy-final",
+      sourceSha256: backupSha256,
+      backup: "junban.db.pre-cutover.db",
+    })}\n`,
+    { mode: 0o600 },
+  );
+  const current = new Map([
+    ["junban.db", Buffer.from("post-cutover main")],
+    ["junban.db-wal", Buffer.from("post-cutover wal")],
+    ["junban.db-shm", Buffer.from("post-cutover shm")],
+  ]);
+  for (const [name, bytes] of current) {
+    await writeFile(path.join(server, name), bytes, { mode: 0o600 });
+  }
+
+  const occupiedListener = net.createServer();
+  await new Promise((resolve, reject) => {
+    occupiedListener.once("error", reject);
+    occupiedListener.listen(0, "127.0.0.1", resolve);
+  });
+  const occupiedAddress = occupiedListener.address();
+  if (!occupiedAddress || typeof occupiedAddress === "string") {
+    occupiedListener.close();
+    throw new Error("Could not occupy a recovery smoke-test port");
+  }
+
+  const recoveryEnvironment = { ...process.env };
+  for (const name of ["API_TOKEN", "FRONTEND_DIST_PATH", "PLUGIN_DIR", "PLUGIN_REGISTRY_URL"]) {
+    delete recoveryEnvironment[name];
+  }
+  const child = spawn(executable, [path.join(resources, "server.mjs")], {
+    cwd: resources,
+    stdio: ["pipe", "pipe", "pipe"],
+    env: {
+      ...recoveryEnvironment,
+      NODE_ENV: "production",
+      JUNBAN_DESKTOP_SIDECAR: "1",
+      JUNBAN_DESKTOP_SIDECAR_PROTOCOL: String(manifest.protocol),
+      JUNBAN_DESKTOP_SIDECAR_BUILD_VERSION: manifest.appVersion,
+      JUNBAN_DESKTOP_SIDECAR_OPERATION: "recover-pre-cutover",
+      JUNBAN_DESKTOP_LEGACY_DB_DIR: legacy,
+      JUNBAN_DESKTOP_SERVER_DB_DIR: server,
+      JUNBAN_DESKTOP_OWNER_LOCK: path.join(server, "owner.lock"),
+      STORAGE_MODE: "sqlite",
+      DB_PATH: path.join(server, "junban.db"),
+      API_PORT: String(occupiedAddress.port),
+    },
+  });
+  let stderr = "";
+  child.stderr.setEncoding("utf8").on("data", (chunk) => {
+    stderr = `${stderr}${chunk}`.slice(-8_192);
+  });
+  const exitPromise = boundedExit(child, "one-shot desktop recovery");
+  try {
+    const message = await waitForMessage(child, manifest);
+    if (
+      message.kind !== "recovery-complete" ||
+      Object.keys(message).sort().join(",") !== "buildVersion,kind,protocol"
+    ) {
+      throw new Error("Invalid one-shot recovery response");
+    }
+    const exit = await exitPromise;
+    if (exit.code !== 0 || exit.signal !== null) {
+      throw new Error(`One-shot recovery failed (code ${exit.code}, signal ${exit.signal})`);
+    }
+    if (!(await readFile(path.join(server, "junban.db"))).equals(backupBytes)) {
+      throw new Error("One-shot recovery did not publish the verified backup bytes");
+    }
+    for (const name of ["junban.db-wal", "junban.db-shm", "explicit-recovery.json"]) {
+      try {
+        await access(path.join(server, name));
+        throw new Error(`One-shot recovery retained ${name}`);
+      } catch (error) {
+        if (error instanceof Error && error.message.includes("retained")) throw error;
+      }
+    }
+    const archiveRoot = path.join(backupDirectory, "explicit-recovery");
+    const archives = await readdir(archiveRoot);
+    if (archives.length !== 1) throw new Error("One-shot recovery archive count is invalid");
+    for (const [name, bytes] of current) {
+      if (!(await readFile(path.join(archiveRoot, archives[0], name))).equals(bytes)) {
+        throw new Error(`One-shot recovery archive mismatch: ${name}`);
+      }
+    }
+  } catch (error) {
+    child.kill("SIGKILL");
+    throw new Error(`${error instanceof Error ? error.message : String(error)}\n${stderr}`.trim());
+  } finally {
+    await new Promise((resolve, reject) => {
+      occupiedListener.close((error) => (error ? reject(error) : resolve()));
+    });
+  }
+}
+
 async function exerciseProtocolMismatch(executable, resources, manifest, dataDirectory) {
   await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
   const port = await unusedPort();
@@ -457,6 +570,13 @@ try {
   );
   await exerciseHealthyServer(executable, resources, manifest, path.join(disposable, "eof"), "EOF");
   await exerciseEarlyEof(executable, resources, manifest, path.join(disposable, "early-eof"));
+  await exerciseRecovery(
+    executable,
+    resources,
+    manifest,
+    path.join(disposable, "recovery"),
+    path.join(disposable, "explicit", "junban.db"),
+  );
   await exerciseProtocolMismatch(
     executable,
     resources,

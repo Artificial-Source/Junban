@@ -58,7 +58,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:direct-runtime": "vitest run --project ui tests/ui/api/direct-runtime.persistence.test.ts",
-    "test:packaged-runtime": "vitest run tests/desktop-server/storage-authority.test.ts tests/desktop-server/owner-lock.test.ts tests/desktop-server/renderer-cutover.test.ts tests/desktop-server/shared-served-authority.test.ts tests/ui/desktop-runtime-config.test.ts tests/ui/api/helpers.desktop-runtime.test.ts tests/ui/api/complete-backup-operation.test.ts",
+    "test:packaged-runtime": "vitest run tests/desktop-server/storage-authority.test.ts tests/desktop-server/explicit-recovery.test.ts tests/desktop-server/owner-lock.test.ts tests/desktop-server/renderer-cutover.test.ts tests/desktop-server/shared-served-authority.test.ts tests/ui/desktop-runtime-config.test.ts tests/ui/api/helpers.desktop-runtime.test.ts tests/ui/api/complete-backup-operation.test.ts",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "db:generate": "drizzle-kit generate",

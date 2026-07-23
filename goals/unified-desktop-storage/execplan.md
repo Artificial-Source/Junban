@@ -42,6 +42,7 @@ A local prototype bundled `src/server.ts` with esbuild (2.4 MiB plus better-sqli
 - [x] Build deterministic desktop-server resources, dormant against packaged AppData (Phase 1, Linux x86_64 host evidence only; native matrix and Tauri activation remain deferred).
 - [x] Atomically land native ownership, legacy recovery, protocol handshake, and packaged renderer cutover so no intermediate build can activate both drivers.
 - [x] Harden Phase 2 Quick Capture admission, existing-authority validation, downgrade-guard preservation, Windows-safe interrupted publication, and recursive Linux bundle evidence.
+- [x] Close verified Phase 2 database-review findings UDS-DB-001 through UDS-DB-003 with guarded one-shot recovery, crash-resumable publication, and SQLite-authoritative owner reclamation.
 - [ ] Add hosted-access and login-start Settings controls (Phase 3; not implemented or claimed here).
 - [ ] Complete the remaining cross-platform migration/lifecycle/recovery matrix, broad validation, sequential specialist review, and real native/Tailnet dogfood.
 
@@ -58,6 +59,8 @@ A local prototype bundled `src/server.ts` with esbuild (2.4 MiB plus better-sqli
 - Runtime credential authorization must be per command, not per capability file alone: trusted `main` and `quick-capture` labels may call the read-only config command, while every retry/repair/restore/restart command still checks `main` in Rust.
 - Windows cannot replace an existing destination with the same rename assumptions as POSIX. Interrupted cutover now treats already-published database/backup files as immutable claims, resumes only on an exact validated hash match, and preserves conflicting files.
 - Staged-resource manifest verification alone cannot prove installer inclusion. Tauri must receive the recursive `resources/desktop-server/` directory, and the Linux release job now inventories the actual DEB for the nested manifest, runtime, server, frontend, and native addon.
+- The owner guard was already stronger than its diagnostic JSON: successful SQLite `BEGIN EXCLUSIVE` proves no conforming owner remains. Consulting marker PID liveness after that proof created only false permanent blocks (PID reuse and partial publication), so the marker is now atomically replaceable diagnostics under the guard.
+- Keeping explicit restore in Rust would have duplicated ownership and recovery semantics. The bundled server entry can admit a token-free exact one-shot operation before environment loading/service composition, allowing normal packaged and served startup to replay the same transition under the same Node guard.
 
 ## Decision Log
 
@@ -114,6 +117,14 @@ Accepted: packaged Quick Capture must install the same fixed loopback URL/token 
 ### D11 — Actual installer inventory is release evidence
 
 Accepted: recursive staged resources remain manifest-verified before Tauri runs, and Linux additionally verifies the actual generated DEB. The bundle check is intentionally independent of the staging manifest and fails if nested runtime/server/frontend/addon files are absent.
+
+### D12 — Guarded Node one-shot owns explicit recovery
+
+Accepted: Rust stops only its managed child, then invokes `recover-pre-cutover` from the already verified target-native artifact. The one-shot validates exact protocol/build/path contracts, receives no API token, uses parent containment, acquires `owner.lock.sqlite`, writes a synced hash-bound transition before destructive work, and emits one bounded code-only result without opening the HTTP listener or service graph. Both normal packaged and served startup resolve pending recovery after acquiring that same guard and before bootstrap.
+
+The SQLite exclusive transaction is ownership authority. `owner.lock` remains atomic bounded diagnostics; once the guard is acquired, bounded plain stale/partial/reused-PID state can be removed without interpreting PID liveness. Unsafe marker/guard entries remain fail-closed.
+
+Rejected: duplicating SQLite lock semantics and crash recovery in Rust, or relying on recovery-button visibility while leaving the command boundary able to mutate a database owned by `share:host:start`.
 
 ## Context and Orientation
 
@@ -248,6 +259,9 @@ Findings ledger format:
 | UDS-PLAN-003 | fixed | Versioned native config/token files are sole non-transferable runtime authority. |
 | UDS-PLAN-004 | fixed | New server DB path, old-version guard, and conservative post-ready rollback boundary prevent silent loss. |
 | UDS-PLAN-005 | fixed | Required reviews now run sequentially, one specialist at a time, with a stable ledger. |
+| UDS-DB-001 | fixed | The recovery command now launches the bundled one-shot, which acquires the shared SQLite owner guard before filesystem mutation. A real competing owner returns protocol code `OWNER_ACTIVE`; `explicit-recovery.test.ts` hashes backup/authority/main/WAL/SHM before and after and proves no archive or transition marker was created. |
+| UDS-DB-002 | fixed | `explicit-recovery.json` is synced and hash-binds the authorized backup plus exact current main/WAL/SHM generation before mutation. Boundary-injection tests replay marker/archive/WAL-removal/main-publication/cleanup crashes, and a corrupted backup restores the complete archive. Normal startup resolves pending state under the guard before service bootstrap. |
+| UDS-DB-003 | fixed | `BEGIN EXCLUSIVE` is authoritative; bounded plain stale, empty, partial, live-reused-PID, and atomic-temp diagnostics are reclaimed only afterward and replaced atomically. Focused tests preserve active-guard exclusion and fail closed for symlink, directory, and oversized marker entries. |
 
 ## Artifacts and Notes
 
@@ -292,3 +306,16 @@ Recorded local evidence (Node 22.22.0/module ABI 127, pnpm 10.29.1, Linux x86_64
 - Unsigned `tauri build --ci --no-sign --config src-tauri/tauri.release.conf.json` produced Linux DEB, RPM, and AppImage bundles; `pnpm verify:tauri-bundle-resources --bundle-root src-tauri/target/release/bundle` passed against the generated DEB.
 
 This is complete local Linux evidence for the scoped Phase 2 hardening, not Phase 3 completion or release-matrix proof. Full broad application/E2E/audit gates, Windows and both macOS native bundles and interruption behavior, real packaged upgrade/restore dogfood, real Tailnet access, hosted-access Settings, and login-start Settings remain pending.
+
+### Phase 2 database-review remediation — 2026-07-23
+
+Closed only UDS-DB-001 through UDS-DB-003. Explicit recovery moved from duplicated unguarded Rust filesystem mutation into an exact bundled Node one-shot. Rust still owns trusted UI admission, verified-artifact selection, managed-child stop/restart, parent containment, timeout, and bounded protocol handling. Node now owns the shared SQLite guard, atomic diagnostics, authority/backup validation, durable transition/archive/publication replay, and fail-closed rollback. Phase 3 Settings/login-start work remains untouched.
+
+Recorded local evidence (Node 22.22.0/module ABI 127, pnpm 10.29.1, Rust 1.93.0, Linux x86_64):
+
+- `pnpm test:packaged-runtime` — 8 files / 58 tests passed, including a real competing guard owner with byte-for-byte protected-file comparison, reused-live-PID/partial diagnostic reclamation, unsafe diagnostic rejection, every explicit-recovery boundary, complete post-publication rollback, malformed-transition rejection, normal-startup replay, and exact one-shot protocol.
+- Focused protocol/served-host tests — 2 files / 15 tests passed.
+- `pnpm build`, `pnpm lint`, `pnpm typecheck`, `pnpm format:check`, `pnpm docs:check`, and `pnpm workflow:check` — passed.
+- `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, and `cargo test --locked` — passed; 21 Rust tests passed.
+- Rebuilt `x86_64-unknown-linux-gnu` target-native resources, prepared and manifest-verified the Tauri artifact, and passed `pnpm test:desktop-server`. The staged smoke ran recovery without an API token while its configured HTTP port was occupied, verified exact backup publication and DB/WAL/SHM archive bytes, received only the bounded completion message, and observed clean process exit.
+- Broad `pnpm test` ran 4,580 tests: 4,573 passed and 5 skipped; two assertions in `tests/config/tauri-hardening.test.ts` failed because baseline `6a44075` already grants Quick Capture the read-only `allow-desktop-runtime-config` permission while those unchanged assertions still require it absent. Neither file is changed by this remediation; the scoped packaged-runtime, renderer-cutover, and Quick Capture tests pass. Per scope, this unrelated baseline inconsistency is reported rather than changed.

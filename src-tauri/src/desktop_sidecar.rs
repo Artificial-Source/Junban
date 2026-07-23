@@ -19,6 +19,8 @@ pub(crate) const DESKTOP_SERVER_PROTOCOL_VERSION: u8 = 1;
 const MANIFEST_MAX_BYTES: u64 = 4 * 1024 * 1024;
 const PROTOCOL_MAX_BYTES: usize = 1024;
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(15);
+const RECOVERY_TIMEOUT: Duration = Duration::from_secs(120);
+const RECOVERY_EXIT_TIMEOUT: Duration = Duration::from_secs(5);
 // The child owns a 17-second final shutdown deadline (5-second request drain,
 // 11-second runtime disposal, plus margin). The parent waits beyond that full
 // contract before using force termination.
@@ -115,6 +117,12 @@ enum ProtocolMessage {
         #[serde(rename = "buildVersion")]
         build_version: String,
         code: String,
+    },
+    #[serde(rename = "recovery-complete")]
+    RecoveryComplete {
+        protocol: u8,
+        #[serde(rename = "buildVersion")]
+        build_version: String,
     },
 }
 
@@ -653,6 +661,7 @@ fn command_for(spec: &SidecarLaunchSpec) -> Command {
         "JUNBAN_DESKTOP_SIDECAR",
         "JUNBAN_DESKTOP_SIDECAR_PROTOCOL",
         "JUNBAN_DESKTOP_SIDECAR_BUILD_VERSION",
+        "JUNBAN_DESKTOP_SIDECAR_OPERATION",
         "JUNBAN_DESKTOP_LEGACY_DB_DIR",
         "JUNBAN_DESKTOP_SERVER_DB_DIR",
         "JUNBAN_DESKTOP_OWNER_LOCK",
@@ -739,6 +748,26 @@ fn command_for(spec: &SidecarLaunchSpec) -> Command {
             });
         }
     }
+    command
+}
+
+fn recovery_command_for(spec: &SidecarLaunchSpec) -> Command {
+    let mut command = command_for(spec);
+    for name in [
+        "MARKDOWN_PATH",
+        "API_HOST",
+        "API_PORT",
+        "API_ALLOWED_ORIGINS",
+        "API_ALLOWED_HOSTS",
+        "API_TOKEN",
+        "API_SERVE_FRONTEND",
+        "FRONTEND_DIST_PATH",
+        "PLUGIN_DIR",
+        "PLUGIN_REGISTRY_URL",
+    ] {
+        command.env_remove(name);
+    }
+    command.env("JUNBAN_DESKTOP_SIDECAR_OPERATION", "recover-pre-cutover");
     command
 }
 
@@ -847,6 +876,8 @@ fn launch_once(spec: &SidecarLaunchSpec) -> Result<RunningChild, DesktopRuntimeE
                 "CONTROL_INVALID",
                 "CONTROL_TOO_LARGE",
                 "OWNER_ACTIVE",
+                "RECOVERY_FAILED",
+                "RECOVERY_ROLLED_BACK",
                 "STORAGE_AUTHORITY_FAILED",
                 "STARTUP_FAILED",
             ]
@@ -884,6 +915,152 @@ fn launch_once(spec: &SidecarLaunchSpec) -> Result<RunningChild, DesktopRuntimeE
         started_at: Instant::now(),
         _containment: containment,
     })
+}
+
+pub(crate) fn recover_pre_cutover_backup(
+    spec: &SidecarLaunchSpec,
+) -> Result<(), DesktopRuntimeError> {
+    ensure_log_directory(&spec.runtime_paths).map_err(DesktopRuntimeError::from)?;
+    let log = Arc::new(Mutex::new(RotatingLog {
+        path: spec.runtime_paths.log.clone(),
+    }));
+    let mut child = recovery_command_for(spec).spawn().map_err(|_| {
+        DesktopRuntimeError::new(
+            "DESKTOP_RECOVERY_SPAWN_FAILED",
+            "The packaged recovery process could not be created",
+        )
+    })?;
+    let _containment = match contain_child(&child) {
+        Ok(containment) => containment,
+        Err(error) => {
+            terminate_child(&mut child);
+            return Err(error);
+        }
+    };
+    let stdin = match child.stdin.take() {
+        Some(stdin) => stdin,
+        None => {
+            terminate_child(&mut child);
+            return Err(DesktopRuntimeError::new(
+                "DESKTOP_RECOVERY_SPAWN_FAILED",
+                "The recovery parent-liveness pipe is unavailable",
+            ));
+        }
+    };
+    let mut stdout = match child.stdout.take() {
+        Some(stdout) => stdout,
+        None => {
+            terminate_child(&mut child);
+            return Err(DesktopRuntimeError::new(
+                "DESKTOP_RECOVERY_SPAWN_FAILED",
+                "The recovery protocol pipe is unavailable",
+            ));
+        }
+    };
+    if let Some(stderr) = child.stderr.take() {
+        drain_redacted(stderr, log.clone(), "recovery-stderr");
+    }
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    let stdout_log = log.clone();
+    thread::spawn(move || {
+        let line = read_protocol_line(&mut stdout);
+        let _ = sender.send(line);
+        drain_redacted(stdout, stdout_log, "unexpected-recovery-stdout");
+    });
+    let line = match receiver.recv_timeout(RECOVERY_TIMEOUT) {
+        Ok(Ok(line)) => line,
+        Ok(Err(error)) => {
+            terminate_child(&mut child);
+            return Err(error);
+        }
+        Err(_) => {
+            terminate_child(&mut child);
+            return Err(DesktopRuntimeError::new(
+                "DESKTOP_RECOVERY_TIMEOUT",
+                "The packaged recovery operation did not finish in time",
+            ));
+        }
+    };
+    let message: ProtocolMessage = match serde_json::from_str(&line) {
+        Ok(message) => message,
+        Err(_) => {
+            terminate_child(&mut child);
+            return Err(DesktopRuntimeError::new(
+                "DESKTOP_RECOVERY_PROTOCOL_INVALID",
+                "The recovery process returned an invalid bounded response",
+            ));
+        }
+    };
+    match message {
+        ProtocolMessage::RecoveryComplete {
+            protocol,
+            build_version,
+        } if protocol == DESKTOP_SERVER_PROTOCOL_VERSION
+            && build_version == env!("CARGO_PKG_VERSION") => {}
+        ProtocolMessage::Error {
+            protocol,
+            build_version,
+            code,
+        } => {
+            terminate_child(&mut child);
+            if protocol != DESKTOP_SERVER_PROTOCOL_VERSION
+                || build_version != env!("CARGO_PKG_VERSION")
+            {
+                return Err(DesktopRuntimeError::new(
+                    "DESKTOP_RECOVERY_INCOMPATIBLE",
+                    "The recovery process does not match this application",
+                ));
+            }
+            return Err(match code.as_str() {
+                "OWNER_ACTIVE" => DesktopRuntimeError::new(
+                    "OWNER_ACTIVE",
+                    "Another Junban process owns the desktop database",
+                ),
+                "RECOVERY_ROLLED_BACK" => DesktopRuntimeError::new(
+                    "DESKTOP_RECOVERY_ROLLED_BACK",
+                    "Interrupted recovery restored the archived database generation and stopped",
+                ),
+                "RECOVERY_FAILED" => DesktopRuntimeError::new(
+                    "DESKTOP_RECOVERY_FAILED",
+                    "The packaged recovery operation could not be completed safely",
+                ),
+                _ => DesktopRuntimeError::new(
+                    "DESKTOP_RECOVERY_INCOMPATIBLE",
+                    "The recovery process rejected its exact operation contract",
+                ),
+            });
+        }
+        _ => {
+            terminate_child(&mut child);
+            return Err(DesktopRuntimeError::new(
+                "DESKTOP_RECOVERY_INCOMPATIBLE",
+                "The recovery process returned the wrong operation response",
+            ));
+        }
+    }
+
+    drop(stdin);
+    let deadline = Instant::now() + RECOVERY_EXIT_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) | Err(_) => {
+                return Err(DesktopRuntimeError::new(
+                    "DESKTOP_RECOVERY_EXIT_FAILED",
+                    "The recovery process did not exit successfully",
+                ));
+            }
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(25)),
+            Ok(None) => {
+                terminate_child(&mut child);
+                return Err(DesktopRuntimeError::new(
+                    "DESKTOP_RECOVERY_EXIT_TIMEOUT",
+                    "The recovery process did not close after completion",
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn launch_with_retry(spec: &SidecarLaunchSpec) -> Result<RunningChild, DesktopRuntimeError> {
@@ -1255,6 +1432,14 @@ mod tests {
         )
         .expect("ready");
         assert!(matches!(ready, ProtocolMessage::Ready { port: 4822, .. }));
+        let recovered: ProtocolMessage = serde_json::from_str(
+            r#"{"kind":"recovery-complete","protocol":1,"buildVersion":"1.0.19"}"#,
+        )
+        .expect("recovery complete");
+        assert!(matches!(
+            recovered,
+            ProtocolMessage::RecoveryComplete { .. }
+        ));
         assert!(serde_json::from_str::<ProtocolMessage>(
             r#"{"kind":"ready","protocol":1,"buildVersion":"1.0.19","port":4822,"token":"secret"}"#
         )

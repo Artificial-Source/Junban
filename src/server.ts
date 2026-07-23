@@ -11,6 +11,8 @@ import {
 import {
   createErrorMessage,
   createReadyMessage,
+  createRecoveryCompleteMessage,
+  desktopServerOperation,
   DesktopServerProtocolError,
   isDesktopSidecarEnvironment,
   serializeDesktopServerMessage,
@@ -22,6 +24,11 @@ import {
   acquireDesktopOwnerLockAtPath,
   type DesktopOwnerLock,
 } from "./desktop-server/owner-lock.js";
+import {
+  desktopExplicitRecoveryOptionsFromEnvironment,
+  resolvePendingDesktopExplicitRecovery,
+  restoreDesktopPreCutoverBackup,
+} from "./desktop-server/explicit-recovery.js";
 import {
   ensureDesktopStorageNamespace,
   prepareDesktopStorageAuthority,
@@ -83,6 +90,12 @@ async function startServer(): Promise<void> {
     desktopServerBuildVersion,
   );
 
+  const operation = desktopContract ? desktopServerOperation(process.env) : "serve";
+  const recoveryOptions =
+    desktopContract && operation === "recover-pre-cutover"
+      ? desktopExplicitRecoveryOptionsFromEnvironment(process.env, desktopContract.buildVersion)
+      : null;
+
   const desktopShutdown = createDeferredDesktopShutdown();
   const desktopControl = desktopContract
     ? createDesktopServerControlChannel({
@@ -114,12 +127,50 @@ async function startServer(): Promise<void> {
       }
       throw new DesktopServerProtocolError("STARTUP_FAILED");
     }
+    if (recoveryOptions) {
+      const recoveryOwnerLock = desktopOwnerLock;
+      if (!recoveryOwnerLock) throw new DesktopServerProtocolError("STARTUP_FAILED");
+      try {
+        recoveryOptions.shouldAbort = () => desktopControl?.shutdownRequested === true;
+        const result = await restoreDesktopPreCutoverBackup(recoveryOptions);
+        if (result === "rolled-back") {
+          throw new DesktopServerProtocolError("RECOVERY_ROLLED_BACK");
+        }
+        desktopControl?.close();
+        await recoveryOwnerLock.release();
+        desktopOwnerLock = null;
+        writeDesktopMessage(createRecoveryCompleteMessage(desktopContract.buildVersion));
+        return;
+      } catch (error) {
+        await recoveryOwnerLock.release();
+        desktopOwnerLock = null;
+        if (error instanceof DesktopServerProtocolError) throw error;
+        throw new DesktopServerProtocolError("RECOVERY_FAILED");
+      }
+    }
     try {
+      const legacyDirectory = process.env.JUNBAN_DESKTOP_LEGACY_DB_DIR;
+      const serverDirectory = process.env.JUNBAN_DESKTOP_SERVER_DB_DIR;
+      if (legacyDirectory !== undefined || serverDirectory !== undefined) {
+        if (!legacyDirectory || !serverDirectory || !desktopOwnerLock) {
+          throw new DesktopServerProtocolError("STORAGE_AUTHORITY_FAILED");
+        }
+        const recovery = await resolvePendingDesktopExplicitRecovery({
+          legacyDirectory,
+          serverDirectory,
+          buildVersion: desktopContract.buildVersion,
+          shouldAbort: () => desktopControl?.shutdownRequested === true,
+        });
+        if (recovery === "rolled-back") {
+          throw new DesktopServerProtocolError("RECOVERY_ROLLED_BACK");
+        }
+      }
       await prepareDesktopStorageAuthorityFromEnvironment(
         process.env,
         desktopContract.buildVersion,
       );
-    } catch {
+    } catch (error) {
+      if (error instanceof DesktopServerProtocolError) throw error;
       throw new DesktopServerProtocolError("STORAGE_AUTHORITY_FAILED");
     }
   } else if (sharedDesktopStorage) {
@@ -131,6 +182,12 @@ async function startServer(): Promise<void> {
       sharedDesktopStorage.ownerLockPath,
       desktopServerBuildVersion,
     );
+    const recovery = await resolvePendingDesktopExplicitRecovery({
+      legacyDirectory: sharedDesktopStorage.legacyDirectory,
+      serverDirectory: sharedDesktopStorage.serverDirectory,
+      buildVersion: desktopServerBuildVersion,
+    });
+    if (recovery === "rolled-back") throw new Error("DESKTOP_RECOVERY_ROLLED_BACK");
     await prepareDesktopStorageAuthority({
       legacyDirectory: sharedDesktopStorage.legacyDirectory,
       serverDirectory: sharedDesktopStorage.serverDirectory,

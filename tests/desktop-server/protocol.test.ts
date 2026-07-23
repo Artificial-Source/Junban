@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   createErrorMessage,
   createReadyMessage,
+  createRecoveryCompleteMessage,
+  desktopServerOperation,
+  DESKTOP_RECOVERY_OPERATION,
   DESKTOP_SERVER_ENV,
   DESKTOP_SERVER_PROTOCOL_MAX_LINE_BYTES,
   DESKTOP_SERVER_PROTOCOL_VERSION,
@@ -27,11 +30,22 @@ describe("desktop-server protocol", () => {
     expect(validateDesktopServerContract({}, buildVersion)).toBeNull();
   });
 
-  it("requires exact protocol and build compatibility before startup", () => {
+  it("requires exact protocol, build, and one-shot operation compatibility before startup", () => {
     expect(validateDesktopServerContract(sidecarEnvironment(), buildVersion)).toEqual({
       protocol: DESKTOP_SERVER_PROTOCOL_VERSION,
       buildVersion,
     });
+    expect(desktopServerOperation(sidecarEnvironment())).toBe("serve");
+    expect(
+      desktopServerOperation(
+        sidecarEnvironment({ [DESKTOP_SERVER_ENV.operation]: DESKTOP_RECOVERY_OPERATION }),
+      ),
+    ).toBe(DESKTOP_RECOVERY_OPERATION);
+    expect(() =>
+      desktopServerOperation(
+        sidecarEnvironment({ [DESKTOP_SERVER_ENV.operation]: "unknown-operation" }),
+      ),
+    ).toThrowError("PROTOCOL_MISMATCH");
     expect(() =>
       validateDesktopServerContract(
         sidecarEnvironment({ [DESKTOP_SERVER_ENV.protocol]: "2" }),
@@ -52,7 +66,12 @@ describe("desktop-server protocol", () => {
     expect(Buffer.byteLength(line)).toBeLessThanOrEqual(DESKTOP_SERVER_PROTOCOL_MAX_LINE_BYTES);
     expect(parseDesktopServerMessage(line.trimEnd())).toEqual(ready);
 
-    const error = createErrorMessage(buildVersion, "STARTUP_FAILED");
+    const recovered = createRecoveryCompleteMessage(buildVersion);
+    expect(parseDesktopServerMessage(serializeDesktopServerMessage(recovered).trimEnd())).toEqual(
+      recovered,
+    );
+
+    const error = createErrorMessage(buildVersion, "RECOVERY_FAILED");
     expect(parseDesktopServerMessage(serializeDesktopServerMessage(error).trimEnd())).toEqual(
       error,
     );

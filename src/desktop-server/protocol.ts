@@ -8,7 +8,11 @@ export const DESKTOP_SERVER_ENV = Object.freeze({
   expectedBuildVersion: "JUNBAN_DESKTOP_SIDECAR_BUILD_VERSION",
   legacyDatabaseDirectory: "JUNBAN_DESKTOP_LEGACY_DB_DIR",
   serverDatabaseDirectory: "JUNBAN_DESKTOP_SERVER_DB_DIR",
+  operation: "JUNBAN_DESKTOP_SIDECAR_OPERATION",
 } as const);
+
+export const DESKTOP_RECOVERY_OPERATION = "recover-pre-cutover" as const;
+export type DesktopServerOperation = "serve" | typeof DESKTOP_RECOVERY_OPERATION;
 
 export const DESKTOP_SERVER_BUILD_COMPATIBILITY = Object.freeze({
   strategy: "exact-app-version",
@@ -21,6 +25,8 @@ export type DesktopServerErrorCode =
   | "CONTROL_INVALID"
   | "CONTROL_TOO_LARGE"
   | "OWNER_ACTIVE"
+  | "RECOVERY_FAILED"
+  | "RECOVERY_ROLLED_BACK"
   | "STORAGE_AUTHORITY_FAILED"
   | "STARTUP_FAILED";
 
@@ -38,12 +44,21 @@ export interface DesktopServerErrorMessage {
   code: DesktopServerErrorCode;
 }
 
+export interface DesktopServerRecoveryCompleteMessage {
+  kind: "recovery-complete";
+  protocol: typeof DESKTOP_SERVER_PROTOCOL_VERSION;
+  buildVersion: string;
+}
+
 export interface DesktopServerShutdownControl {
   kind: "shutdown";
   protocol: typeof DESKTOP_SERVER_PROTOCOL_VERSION;
 }
 
-export type DesktopServerMessage = DesktopServerReadyMessage | DesktopServerErrorMessage;
+export type DesktopServerMessage =
+  | DesktopServerReadyMessage
+  | DesktopServerErrorMessage
+  | DesktopServerRecoveryCompleteMessage;
 
 export interface DesktopServerContract {
   protocol: typeof DESKTOP_SERVER_PROTOCOL_VERSION;
@@ -112,6 +127,13 @@ export function validateDesktopServerContract(
   return { protocol: DESKTOP_SERVER_PROTOCOL_VERSION, buildVersion };
 }
 
+export function desktopServerOperation(source: NodeJS.ProcessEnv): DesktopServerOperation {
+  const operation = source[DESKTOP_SERVER_ENV.operation];
+  if (operation === undefined) return "serve";
+  if (operation === DESKTOP_RECOVERY_OPERATION) return operation;
+  throw new DesktopServerProtocolError("PROTOCOL_MISMATCH");
+}
+
 export function createReadyMessage(buildVersion: string, port: number): DesktopServerReadyMessage {
   if (!isBuildVersion(buildVersion) || !Number.isInteger(port) || port < 1 || port > 65_535) {
     throw new DesktopServerProtocolError("STARTUP_FAILED");
@@ -121,6 +143,17 @@ export function createReadyMessage(buildVersion: string, port: number): DesktopS
     protocol: DESKTOP_SERVER_PROTOCOL_VERSION,
     buildVersion,
     port,
+  };
+}
+
+export function createRecoveryCompleteMessage(
+  buildVersion: string,
+): DesktopServerRecoveryCompleteMessage {
+  if (!isBuildVersion(buildVersion)) throw new DesktopServerProtocolError("STARTUP_FAILED");
+  return {
+    kind: "recovery-complete",
+    protocol: DESKTOP_SERVER_PROTOCOL_VERSION,
+    buildVersion,
   };
 }
 
@@ -170,12 +203,22 @@ export function parseDesktopServerMessage(line: string): DesktopServerMessage {
     return value as unknown as DesktopServerReadyMessage;
   }
 
+  if (
+    value.kind === "recovery-complete" &&
+    hasExactKeys(value, ["kind", "protocol", "buildVersion"]) &&
+    isBuildVersion(value.buildVersion)
+  ) {
+    return value as unknown as DesktopServerRecoveryCompleteMessage;
+  }
+
   const errorCodes: readonly DesktopServerErrorCode[] = [
     "PROTOCOL_MISMATCH",
     "BUILD_VERSION_MISMATCH",
     "CONTROL_INVALID",
     "CONTROL_TOO_LARGE",
     "OWNER_ACTIVE",
+    "RECOVERY_FAILED",
+    "RECOVERY_ROLLED_BACK",
     "STORAGE_AUTHORITY_FAILED",
     "STARTUP_FAILED",
   ];

@@ -1,0 +1,48 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { activeRustTarget } from "../../scripts/prepare-tauri-desktop-server.mjs";
+
+const root = process.cwd();
+
+describe("Tauri desktop-server preparation", () => {
+  it("derives the active Rust target without silently substituting the host", () => {
+    expect(
+      activeRustTarget("aarch64-apple-darwin", {
+        TAURI_ENV_TARGET_TRIPLE: "x86_64-pc-windows-msvc",
+      }),
+    ).toBe("aarch64-apple-darwin");
+    expect(
+      activeRustTarget(undefined, {
+        TAURI_ENV_TARGET_TRIPLE: "x86_64-pc-windows-msvc",
+        CARGO_BUILD_TARGET: "x86_64-unknown-linux-gnu",
+      }),
+    ).toBe("x86_64-pc-windows-msvc");
+    expect(activeRustTarget(undefined, { CARGO_BUILD_TARGET: "aarch64-apple-darwin" })).toBe(
+      "aarch64-apple-darwin",
+    );
+  });
+
+  it("requires verified sidecar preparation in ordinary and release Tauri builds", async () => {
+    const ordinary = JSON.parse(
+      await readFile(path.join(root, "src-tauri", "tauri.conf.json"), "utf8"),
+    ) as {
+      build: { beforeBuildCommand: string; beforeBundleCommand: string };
+      bundle: { resources: string[] };
+    };
+    const release = JSON.parse(
+      await readFile(path.join(root, "src-tauri", "tauri.release.conf.json"), "utf8"),
+    ) as { build: { beforeBuildCommand: string; beforeBundleCommand: string } };
+    for (const config of [ordinary, release]) {
+      expect(config.build.beforeBuildCommand).toBe("pnpm build:tauri-hook");
+      expect(config.build.beforeBundleCommand).toBe("pnpm verify:tauri-sidecar");
+    }
+    expect(ordinary.bundle.resources).toContain("resources/desktop-server/*");
+
+    const buildScript = await readFile(path.join(root, "src-tauri", "build.rs"), "utf8");
+    expect(buildScript).toContain('env::var("PROFILE").as_deref() == Ok("release")');
+    expect(buildScript).toContain("verify_desktop_artifact()");
+    expect(buildScript).toContain("manifest.target != target");
+    expect(buildScript).toContain("sha256(&absolute)? != entry.sha256");
+  });
+});

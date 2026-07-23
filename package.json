@@ -45,6 +45,8 @@
     "build": "tsc && vite build && node scripts/check-built-theme-css.mjs",
     "build:cli": "node scripts/build-cli.mjs",
     "build:desktop-server": "node scripts/build-desktop-server.mjs",
+    "build:tauri-hook": "node scripts/build-tauri-hook.mjs",
+    "verify:tauri-sidecar": "node scripts/verify-tauri-desktop-server.mjs",
     "test:desktop-server": "node scripts/test-desktop-server.mjs",
     "start": "vite preview",
     "lint": "eslint src/ tests/",

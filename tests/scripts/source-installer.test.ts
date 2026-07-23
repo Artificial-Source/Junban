@@ -4,7 +4,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { verifySourceAppImage } from "../../scripts/verify-source-appimage.mjs";
+import {
+  scanBoundedAppImageTree,
+  verifySourceAppImage,
+} from "../../scripts/verify-source-appimage.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const INSTALLER = path.join(ROOT, "install.sh");
@@ -434,6 +437,94 @@ fs.writeFileSync(process.env.JUNBAN_TEST_ENV_CAPTURE!, JSON.stringify({
 });
 
 describe.skipIf(process.platform === "win32")("source AppImage verifier", () => {
+  function appImageTree(): string {
+    return temporaryDirectory("junban-appimage-tree-");
+  }
+
+  it("accepts bounded internal file, directory, and chained symbolic links", async () => {
+    const root = appImageTree();
+    fs.mkdirSync(path.join(root, "real", "assets"), { recursive: true });
+    fs.writeFileSync(path.join(root, "real", "assets", "icon.png"), "icon");
+    fs.symlinkSync("real", path.join(root, "directory-link"));
+    fs.symlinkSync("directory-link/assets/icon.png", path.join(root, "icon-link"));
+    fs.symlinkSync("icon-link", path.join(root, "chained-link"));
+
+    await expect(scanBoundedAppImageTree(root)).resolves.toMatchObject({ files: 6 });
+  });
+
+  it("rejects relative symbolic links that escape the extracted root", async () => {
+    const root = appImageTree();
+    fs.symlinkSync("../outside", path.join(root, "escape"));
+
+    await expect(scanBoundedAppImageTree(root)).rejects.toThrow(/escapes the extracted root/);
+  });
+
+  it("rejects arbitrary absolute symbolic links", async () => {
+    const root = appImageTree();
+    fs.symlinkSync("/etc/passwd", path.join(root, "absolute"));
+
+    await expect(scanBoundedAppImageTree(root)).rejects.toThrow(/absolute symbolic link/);
+  });
+
+  it("allows only the conventional root .DirIcon absolute build-time link", async () => {
+    const valid = appImageTree();
+    fs.symlinkSync(
+      "/build/tauri/target/release/bundle/appimage/Junban.AppDir/Junban.png",
+      path.join(valid, ".DirIcon"),
+    );
+    await expect(scanBoundedAppImageTree(valid)).resolves.toMatchObject({ files: 1 });
+
+    for (const [entry, target] of [
+      [".DirIcon", "/build/Junban.AppDir/Other.png"],
+      ["other", "/build/Junban.AppDir/Junban.png"],
+    ]) {
+      const invalid = appImageTree();
+      fs.symlinkSync(target, path.join(invalid, entry));
+      await expect(scanBoundedAppImageTree(invalid)).rejects.toThrow(/absolute symbolic link/);
+    }
+
+    const nested = appImageTree();
+    fs.mkdirSync(path.join(nested, "icons"));
+    fs.symlinkSync("/build/Junban.AppDir/Junban.png", path.join(nested, "icons", ".DirIcon"));
+    await expect(scanBoundedAppImageTree(nested)).rejects.toThrow(/absolute symbolic link/);
+  });
+
+  it("rejects broken, cyclic, and escaping internal symbolic-link chains", async () => {
+    const broken = appImageTree();
+    fs.symlinkSync("missing", path.join(broken, "broken"));
+    await expect(scanBoundedAppImageTree(broken)).rejects.toThrow(/is broken/);
+
+    const cyclic = appImageTree();
+    fs.symlinkSync("second", path.join(cyclic, "first"));
+    fs.symlinkSync("first", path.join(cyclic, "second"));
+    await expect(scanBoundedAppImageTree(cyclic)).rejects.toThrow(/cycle detected/);
+
+    const escapingChain = appImageTree();
+    fs.symlinkSync("../outside", path.join(escapingChain, "second"));
+    fs.symlinkSync("second", path.join(escapingChain, "first"));
+    await expect(scanBoundedAppImageTree(escapingChain)).rejects.toThrow(
+      /escapes the extracted root/,
+    );
+  });
+
+  it("rejects special nodes and counts symbolic-link bytes and nodes against bounds", async () => {
+    const special = appImageTree();
+    const fifo = path.join(special, "named-pipe");
+    const mkfifo = spawnSync("mkfifo", [fifo], { encoding: "utf8" });
+    expect(mkfifo.status, mkfifo.stderr).toBe(0);
+    await expect(scanBoundedAppImageTree(special)).rejects.toThrow(/unsupported special entry/);
+
+    const bounded = appImageTree();
+    fs.writeFileSync(path.join(bounded, "target"), "x");
+    fs.symlinkSync("target", path.join(bounded, "link"));
+    await expect(
+      scanBoundedAppImageTree(bounded, { maxFiles: 1, maxExtractedBytes: 100 }),
+    ).rejects.toThrow(/file or byte limit/);
+    await expect(
+      scanBoundedAppImageTree(bounded, { maxFiles: 10, maxExtractedBytes: 6 }),
+    ).rejects.toThrow(/file or byte limit/);
+  });
+
   it("extracts the exact candidate and applies the existing manifest verifier", async () => {
     const root = temporaryDirectory("junban-source-appimage-verifier-");
     const payload = path.join(root, "payload");

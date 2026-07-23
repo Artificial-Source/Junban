@@ -1,8 +1,30 @@
+import http from "node:http";
 import { describe, expect, it } from "vitest";
 import {
   isPrivateTempPath,
   preparedArtifactPath,
+  request,
 } from "../../scripts/test-unified-desktop-runtime.mjs";
+
+async function withLoopbackServer(
+  handler: http.RequestListener,
+  exercise: (port: number) => Promise<void>,
+) {
+  const server = http.createServer(handler);
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Missing loopback address");
+  try {
+    await exercise(address.port);
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
+}
 
 describe("unified desktop runtime harness helpers", () => {
   it("uses the prepared Tauri artifact by default and permits an explicit CI override", () => {
@@ -16,5 +38,36 @@ describe("unified desktop runtime harness helpers", () => {
     expect(isPrivateTempPath("/tmp/junban-runtime")).toBe(false);
     expect(isPrivateTempPath("/tmp")).toBe(false);
     expect(isPrivateTempPath("/home/test/.cache/junban-runtime")).toBe(true);
+  });
+
+  it("connects to loopback while sending the configured Host and exposes a bounded response", async () => {
+    await withLoopbackServer(
+      (incoming, outgoing) => {
+        expect(incoming.headers.host).toBe("hosted.runtime.test");
+        expect(incoming.headers.authorization).toBe("Bearer fixture-token");
+        outgoing.setHeader("X-Fixture", "present");
+        outgoing.end(JSON.stringify({ observedHost: incoming.headers.host }));
+      },
+      async (port) => {
+        const response = await request(port, "fixture-token", "/fixture", {
+          host: "hosted.runtime.test",
+        });
+        expect(response.status).toBe(200);
+        expect(response.headers.get("x-fixture")).toBe("present");
+        await expect(response.text()).resolves.toBe('{"observedHost":"hosted.runtime.test"}');
+        await expect(response.json()).resolves.toEqual({ observedHost: "hosted.runtime.test" });
+      },
+    );
+  });
+
+  it("rejects a response exceeding the configured harness bound", async () => {
+    await withLoopbackServer(
+      (_incoming, outgoing) => outgoing.end("oversized"),
+      async (port) => {
+        await expect(request(port, "", "/fixture", { maxResponseBytes: 4 })).rejects.toThrow(
+          "HTTP response exceeded the acceptance-harness bound",
+        );
+      },
+    );
   });
 });

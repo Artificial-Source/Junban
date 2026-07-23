@@ -5,6 +5,7 @@ import initSqlJs from "sql.js";
 import * as schema from "../../src/db/schema.js";
 import { runWebMigrations } from "../../src/db/migrate-web.js";
 import { captureCompleteBackup } from "../../src/storage/complete-backup.js";
+import { reminderOccurrenceId } from "../../src/storage/interface.js";
 import { SQLiteBackend } from "../../src/storage/sqlite-backend.js";
 
 const NOW = "2026-07-25T12:00:00.000Z";
@@ -72,10 +73,10 @@ function seed(storage: SQLiteBackend): void {
   storage.insertTaskRelation({
     taskId: "legacy-task",
     relatedTaskId: "legacy-task",
-    type: "related",
+    type: "blocks",
   });
   storage.insertReminderOccurrence({
-    id: "legacy-task:2026-07-26T09:00:00.000Z",
+    id: reminderOccurrenceId("legacy-task", "2026-07-26T09:00:00.000Z"),
     taskId: "legacy-task",
     scheduledAt: "2026-07-26T09:00:00.000Z",
     status: "pending",
@@ -98,7 +99,7 @@ function seed(storage: SQLiteBackend): void {
     fingerprint: "a".repeat(64),
     state: "committed",
     resultJson: '{"version":1,"hasValue":true,"value":{"id":"legacy-task"}}',
-    resultBytes: 62,
+    resultBytes: 58,
     reservedResultBytes: 0,
     createdAt: NOW,
     updatedAt: NOW,

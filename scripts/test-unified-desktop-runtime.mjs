@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
+import http from "node:http";
 import {
   access,
   chmod,
@@ -23,6 +24,8 @@ const READY_TIMEOUT_MS = 15_000;
 const EXIT_TIMEOUT_MS = 20_000;
 const POLL_TIMEOUT_MS = 12_000;
 const MAX_PROTOCOL_BYTES = 1_024;
+const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+const REQUEST_TIMEOUT_MS = 12_000;
 
 export function preparedArtifactPath(source = process.env) {
   return path.resolve(
@@ -121,14 +124,21 @@ function waitForProtocol(child, expected) {
         if (
           !message ||
           message.protocol !== expected.protocol ||
-          message.buildVersion !== expected.buildVersion ||
-          (message.kind !== "ready" && message.kind !== "recovery-complete")
+          message.buildVersion !== expected.buildVersion
         ) {
           throw new Error("Unexpected staged sidecar protocol response");
         }
+        if (message.kind === "error" && typeof message.code === "string") {
+          throw new Error(`Staged sidecar rejected startup: ${message.code}`);
+        }
+        if (message.kind !== "ready" && message.kind !== "recovery-complete") {
+          throw new Error("Unexpected staged sidecar protocol response");
+        }
         done(null, message);
-      } catch {
-        done(new Error("Invalid staged sidecar protocol response"));
+      } catch (error) {
+        done(
+          error instanceof Error ? error : new Error("Invalid staged sidecar protocol response"),
+        );
       }
     };
     const onExit = () => done(new Error("Staged sidecar exited before readiness"));
@@ -261,16 +271,63 @@ async function stop(run, protocol) {
     throw new Error("Staged sidecar did not shut down cleanly");
 }
 
-async function request(port, apiToken, pathname, options = {}) {
-  const response = await fetch(`http://127.0.0.1:${port}${pathname}`, {
-    ...options,
-    headers: {
-      Host: options.host ?? "localhost",
-      ...(apiToken ? { Authorization: `Bearer ${apiToken}` } : {}),
-      ...(options.headers ?? {}),
-    },
+export async function request(port, apiToken, pathname, options = {}) {
+  const headers = new Headers(options.headers);
+  headers.set("Host", options.host ?? "localhost");
+  if (apiToken && !headers.has("authorization")) {
+    headers.set("Authorization", `Bearer ${apiToken}`);
+  }
+
+  const body = options.body;
+  const maxResponseBytes = options.maxResponseBytes ?? MAX_RESPONSE_BYTES;
+  const timeout = options.timeout ?? REQUEST_TIMEOUT_MS;
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const done = (error, response) => {
+      if (settled) return;
+      settled = true;
+      error ? reject(error) : resolve(response);
+    };
+    const client = http.request(
+      {
+        hostname: "127.0.0.1",
+        port,
+        path: pathname,
+        method: options.method ?? "GET",
+        headers: Object.fromEntries(headers),
+      },
+      (response) => {
+        const chunks = [];
+        let size = 0;
+        response.on("data", (chunk) => {
+          const bytes = Buffer.from(chunk);
+          size += bytes.byteLength;
+          if (size > maxResponseBytes) {
+            const error = new Error("HTTP response exceeded the acceptance-harness bound");
+            response.destroy(error);
+            done(error);
+            return;
+          }
+          chunks.push(bytes);
+        });
+        response.once("error", (error) => done(error));
+        response.once("end", () => {
+          const payload = Buffer.concat(chunks);
+          done(null, {
+            status: response.statusCode ?? 0,
+            headers: new Headers(response.headers),
+            text: async () => payload.toString("utf8"),
+            json: async () => JSON.parse(payload.toString("utf8")),
+          });
+        });
+      },
+    );
+    client.once("error", (error) => done(error));
+    client.setTimeout(timeout, () => {
+      client.destroy(new Error("HTTP request timed out"));
+    });
+    client.end(body);
   });
-  return response;
 }
 
 async function json(response, expectedStatus) {
@@ -282,7 +339,7 @@ async function json(response, expectedStatus) {
 async function assertClosed(port) {
   await poll("sidecar listener closure", async () => {
     try {
-      await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(250) });
+      await request(port, "", "/api/health", { timeout: 250 });
       return false;
     } catch {
       return true;
@@ -477,15 +534,14 @@ async function exerciseHostedAndClients(artifact, rootDirectory) {
 }
 
 async function runFixture(method, filePath) {
-  const moduleUrl = pathToFileURL(
-    path.join(root, "tests", "desktop-server", "unified-runtime-fixture.ts"),
-  ).href;
-  const program = `const fixture = await import(${JSON.stringify(moduleUrl)}); const value = await fixture.${method}(process.argv[1]); process.stdout.write(JSON.stringify(value));`;
-  const child = spawn(
-    process.execPath,
-    ["--import", "tsx", "--input-type=module", "-e", program, filePath],
-    { cwd: root, stdio: ["ignore", "pipe", "pipe"] },
-  );
+  const modulePath = path.join(root, "tests", "desktop-server", "unified-runtime-fixture.ts");
+  // The fixture deliberately creates a historical sql.js image through the
+  // browser migration module, whose SQL imports use Vite's ?raw transform.
+  const program = `import { createServer } from "vite"; const vite = await createServer({ server: { middlewareMode: true }, appType: "custom" }); try { const fixture = await vite.ssrLoadModule(${JSON.stringify(modulePath)}); const value = await fixture.${method}(process.argv[1]); process.stdout.write(JSON.stringify(value)); } finally { await vite.close(); }`;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", program, filePath], {
+    cwd: root,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   let stdout = "";
   child.stdout.setEncoding("utf8").on("data", (chunk) => (stdout += chunk));
   child.stderr.resume();

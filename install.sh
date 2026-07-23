@@ -339,7 +339,7 @@ if [[ ${#MISSING_DEPS[@]} -gt 0 ]]; then
     echo "  rust:  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"
     echo "  pnpm:  corepack enable && corepack prepare pnpm@10.29.1 --activate"
     if [[ "$INSTALL_DESKTOP" == "true" ]]; then
-        echo "  node:  Install Node.js 22.x exactly for the desktop AppImage (Node 21/24 are incompatible with its Node ABI 127 artifact)."
+        echo "  node:  Install Node.js 22.x exactly for the desktop AppImage (other Node major versions are incompatible with its Node ABI 127 artifact)."
     else
         echo "  node:  Install Node.js 22 or newer: https://nodejs.org/ or your package manager"
     fi

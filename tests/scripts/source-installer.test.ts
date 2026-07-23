@@ -238,7 +238,7 @@ describe.skipIf(process.platform === "win32")("Linux source installer", () => {
       if (testCase.status === 1) {
         expect(result.stdout).toContain(`Node.js 22.x (desktop; found v${testCase.major}.0.0)`);
         expect(result.stdout).toContain(
-          "Node 21/24 are incompatible with its Node ABI 127 artifact",
+          "other Node major versions are incompatible with its Node ABI 127 artifact",
         );
         expect(fs.readFileSync(fixture.env.JUNBAN_TEST_PNPM_LOG as string, "utf8").trim()).toBe(
           "--version",

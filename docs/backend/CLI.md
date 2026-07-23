@@ -26,7 +26,7 @@ To upgrade, download the newer release asset and rerun the same `npm install --g
 npm uninstall --global --prefix "$JUNBAN_CLI_PREFIX" asf-junban
 ```
 
-The released CLI does **not** automatically share a packaged desktop install's AppData database. Point `DB_PATH` deliberately at one database you own; keep the default per-user CLI path above if you want independent terminal data.
+The released CLI does **not** share a packaged desktop install's AppData database. Do not point it at the packaged desktop server database: that database has a single packaged/hosted owner. Keep the independent per-user CLI path above, or choose another dedicated absolute path that no other Junban process owns.
 
 ---
 

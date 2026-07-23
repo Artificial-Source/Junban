@@ -241,8 +241,8 @@ External release blockers remain governed by `docs/guides/RELEASES.md`, especial
 ## Reviewers and Checkpoints
 
 - Planning gate: initial review blocked on RDOC-001/RDOC-002; the revised release-state and policy-authority rules received APPROVE with no remaining blocker.
-- Implementation review: docs auditor focused on truthfulness, onboarding, links, contribution health, and screenshot claims.
-- Test/CI checkpoint: inspect capture isolation and ensure it is excluded from the ordinary test suite unless deliberately invoked; inspect source-installer fixtures/smokes for private disposable paths and no destructive user-data behavior.
+- Implementation review: final docs audit initially blocked on FINAL-DOC-001 through FINAL-DOC-005 (package selection, desktop Node compatibility, released CLI onboarding, roadmap drift, and inaccurate image alternatives). All five were fixed; the narrowed delta re-review marked every ID fixed and returned **APPROVE**.
+- Test/CI checkpoint: capture isolation remains outside the ordinary test suite; source-installer fixtures/smokes use private disposable paths and preserve user data. Final focused checks passed after the review fixes.
 
 Finding ledger:
 
@@ -282,6 +282,7 @@ Validation evidence:
 - Final documentation closure: `PATH=/usr/bin:$PATH pnpm exec vitest run tests/scripts/source-installer.test.ts` passed 19 tests, including deterministic Node 21/22/24 desktop, `--all`, and web-only prerequisite cases; `bash -n install.sh` and `git diff --check` passed.
 - Final documentation/link/style checks: `PATH=/usr/bin:$PATH pnpm docs:check` passed for 46 Markdown files, and `pnpm format:check`, `pnpm lint`, and `pnpm typecheck` passed.
 - A Node 22 `pnpm build:cli` followed by `npm pack --ignore-scripts` installed the locally packed tarball through the documented `npm install --global --prefix ... ./junban-cli.tgz` workflow in a mode-0700 disposable `$XDG_RUNTIME_DIR` home. `STORAGE_MODE=sqlite`, an absolute disposable `DB_PATH`, and `junban list --json` completed successfully; the temporary prefix, database, package, and build output were removed afterward.
+- The narrowed final documentation re-review inspected only FINAL-DOC-001 through FINAL-DOC-005, marked all five fixed with source evidence, and returned **APPROVE**.
 - `PATH=/usr/bin:$PATH pnpm install --frozen-lockfile` completed with the locked dependency graph.
 - `PATH=/usr/bin:$PATH pnpm docs:check` passed for 46 Markdown files; it now validates local Markdown links plus local HTML `href`, `src`, and `srcset` targets in the README, gallery, root contribution entry point, and `.github` Markdown files without a network check.
 - An isolated archived fixture with deliberately missing README HTML link/image targets failed `docs-check` with both expected diagnostics.
@@ -291,7 +292,7 @@ Validation evidence:
 - The actual source-web installer completed in a private disposable HOME; its generated launcher started the built frontend and token-protected loopback API, unauthenticated API access returned 401, authenticated access returned 200, the SPA returned 200, token retrieval stayed private, and uninstall removed launchers/runtime files while retaining data.
 - A fresh explicit-target Linux x86_64 AppImage build reproduced linuxdeploy's post-manifest ELF mutation. After integrating the finalizer, the real 181 MiB candidate was restored, repacked, and accepted by `verify-source-appimage.mjs` with exact desktop-server manifest bytes.
 - Focused release-validation coverage passed with 25 tests across the source installer, AppImage finalizer, and built CLI executable, including deterministic dashed task IDs.
-- `PATH=/usr/bin:$PATH pnpm check` passed after the CLI correction: 380 test files, 4,716 passed tests, and 5 skipped tests, plus lint, formatting, documentation, workflow, migration-chain, and type checks.
+- Final `PATH=/usr/bin:$PATH pnpm check` passed after all review fixes: 380 test files, 4,717 passed tests, and 5 skipped tests, plus lint, formatting, documentation, workflow, migration-chain, and type checks.
 - `PATH=/usr/bin:$PATH pnpm build` passed; existing Vite browser-externalization and large-chunk notices remain warnings, and the built theme CSS gate passed.
 - `PATH=/usr/bin:$PATH pnpm test:e2e:smoke` passed 36/36 Chromium smoke and accessibility scenarios, including the Settings tab matrix and mobile/zoom/focus coverage.
 - Production and full dependency audits reported no high or critical vulnerability. One moderate transitive advisory remains in `@modelcontextprotocol/sdk`'s unused `@hono/node-server@1.19.14` static-file helper; Junban's MCP transport is stdio, and Junban's direct Hono server dependency is 2.0.11. `pnpm rust:audit` reported zero vulnerabilities and 17 individually reviewed warnings under policy through 2026-10-12.

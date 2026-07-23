@@ -59,9 +59,10 @@ Observed baseline:
 - [x] Recorded initial GitHub community-profile and repository-metadata evidence.
 - [x] Completed independent documentation and screenshot-workflow audits; material findings DOC-REL-001 through DOC-PLUGIN-006 are tracked below.
 - [x] Gated the revised plan: planning recheck approved; RDOC-001 and RDOC-002 are resolved in-plan.
-- [ ] Implement a reproducible, isolated screenshot capture workflow or document why manual native capture is required for a surface.
-- [ ] Replace/add the curated screenshot set and inspect every final image.
-- [ ] Refresh README, community files, package metadata, and affected canonical docs.
+- [x] Implemented a reproducible isolated Playwright capture workflow for browser-visible product surfaces and a real packaged-native capture for hosted access.
+- [x] Replaced the generated screenshot set, moved the frozen demo workspace to 2026-07-23, and visually inspected every final candidate image.
+- [x] Repaired the advertised Linux source desktop and source-web installers, with isolated contract coverage and canonical setup/troubleshooting guidance.
+- [ ] Refresh README, community files, package metadata, and remaining affected canonical docs.
 - [x] Resolved DOC-ARCH-003 and DOC-PLUGIN-006: active-transport documentation now names the fetch/Hono owner and the Daily Digest example uses supported async reads with synchronous cached rendering.
 - [ ] Validate docs, links, images, security/privacy, build/tests, and repository hygiene.
 - [ ] Run a final docs-specialist review and close all material findings.
@@ -76,7 +77,9 @@ Observed baseline:
 - Several contributor docs retained pre-cutover Tauri/browser direct-service and historical AppData wording even though the canonical active architecture is fetch to one Hono/better-sqlite3 owner; ADR 0002 also needs an explicit supersession/addendum.
 - The current release channel is unsigned for Apple/Windows OS trust even though README install prose does not warn users about expected Gatekeeper/SmartScreen behavior.
 - The plugin `Daily Digest` example promises task/project reads but only renders static text and logs refresh; its permissions and example count also drifted.
-- A concise five-to-six-image gallery is more readable than the current eleven-image set. Today, task detail, project board, populated calendar, productivity, and optionally Matrix cover the product better; hosted access needs a real packaged capture and must never be simulated in Vite/Tauri dev.
+- A concise generated gallery is more readable than the current eleven-image set. Today, task detail, project board, populated calendar, productivity, and Matrix cover the product; hosted access was captured from a real isolated packaged runtime and was never simulated in Vite/Tauri dev.
+- The first generated pass retained a 2025-06-18 clock. Because these are pre-release current-state assets, the canonical frozen workspace now uses Thursday 2026-07-23; rerunning the capture produced consistent populated views at that date.
+- The host shell currently resolves Node 24 first while Junban's native addon is built for Node 22 ABI 127. Documentation validation and screenshot commands must run with `/usr/bin` first in `PATH` on this machine, per the existing project constraint.
 
 ## Decision Log
 
@@ -243,13 +246,13 @@ Finding ledger:
 | --- | --- | --- | --- |
 | RDOC-001 | fixed-in-plan | Default-branch next-release screenshots/claims could be mistaken for features in `releases/latest` v1.0.19 | Added explicit release-state ownership, visible README labeling, and activation sequencing tied to tagged/external evidence |
 | RDOC-002 | fixed-in-plan; policy checkpoint pending | Plan could invent a Code of Conduct owner/contact and relied on disabled Discussions | Added maintainer approval checkpoint; prohibited mailbox/channel invention and unauthorized repository-setting mutations |
-| DOC-REL-001 | open | `install.sh --desktop` copies a bare Tauri binary without mandatory server resources | Install and verify resource-complete AppImage/package; add regression/smoke coverage |
-| DOC-INSTALL-002 | open | `install.sh --web` does not serve `dist` and has no usable explicit token path | Generate private config/token, serve frontend on loopback, test UI/health/auth |
+| DOC-REL-001 | fixed | `install.sh --desktop` copied a bare Tauri binary without mandatory server resources | Installer now builds exactly one native AppImage, extracts and verifies the exact bundled desktop-server manifest/resources, and atomically replaces the previous executable only after verification; isolated installer tests cover rejection paths |
+| DOC-INSTALL-002 | fixed | `install.sh --web` did not serve `dist` and had no usable explicit token path | Source-web install now generates/reuses a private validated config and token, serves built UI plus protected API on loopback, preserves data on uninstall, and has contract/smoke coverage |
 | DOC-ARCH-003 | fixed | Contributor docs contradicted the one-Hono-owner active architecture | Normalized the audited contributor, architecture, frontend, performance, and ADR locations; retained sql.js only as explicitly internal characterization/cutover/recovery coverage |
 | DOC-RELEASE-004 | open | README/current release omit unsigned macOS/Windows OS-trust caveat | Add truthful stable-channel warning; external release-body change remains authorization-dependent |
 | DOC-SUPPORT-005 | open | Issue chooser points to disabled Discussions | Replace with an active support route unless enablement is separately authorized |
 | DOC-PLUGIN-006 | fixed | Daily Digest plugin tutorial did not implement its stated behavior | Replaced static text with supported async task/project reads, a synchronous text-panel cache, command refresh, required permissions, and the correct example count |
-| SCREEN-001 | open | Eleven June screenshots are redundant and predate current UI/runtime work | Add isolated capture tooling and replace with curated current set; packaged-only capture must be real |
+| SCREEN-001 | fixed | Eleven June screenshots were redundant and predated current UI/runtime work | Added isolated `pnpm screenshots:readme`, regenerated seven populated 1440x900 views at the fixed 2026-07-23 clock, visually inspected them, and captured hosted access from a real isolated packaged runtime with a masked token and synthetic `.example` hostname |
 
 ## Artifacts and Notes
 

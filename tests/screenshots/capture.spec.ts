@@ -143,7 +143,7 @@ async function captureMatrix(page: Page, _seed: SeededWorkspace, theme: "light" 
 
 test("capture README screenshots", async ({ page }) => {
   // Freeze the browser clock so Today/Calendar/Stats classify the same calendar
-  // day on every run (Wednesday, 2025-06-18).
+  // day on every run (Thursday, 2026-07-23).
   await page.clock.setFixedTime(CAPTURE_NOW);
 
   await waitForApi(page.request);

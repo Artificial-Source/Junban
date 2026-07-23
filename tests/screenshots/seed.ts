@@ -11,9 +11,9 @@ import { type APIRequestContext } from "@playwright/test";
  * land on the same local calendar day in the capture runtime.
  */
 
-/** Frozen capture "today": Wednesday, 2025-06-18. Stable across re-runs. */
-export const CAPTURE_NOW = new Date("2025-06-18T10:30:00");
-const TODAY_KEY = "2025-06-18";
+/** Frozen capture "today": Thursday, 2026-07-23. Stable across re-runs. */
+export const CAPTURE_NOW = new Date("2026-07-23T10:30:00");
+const TODAY_KEY = "2026-07-23";
 
 /** Floating calendar-day key offset from the frozen capture date. */
 function dayKey(offset: number): string {
@@ -196,7 +196,7 @@ export async function seedWorkspace(request: APIRequestContext): Promise<SeededW
   const inProgress = await createSection(request, website, "In Progress");
   const done = await createSection(request, website, "Done");
 
-  // ── Today's tasks (due 2025-06-18) ──
+  // ── Today's tasks (due 2026-07-23) ──
   await createTask(request, {
     title: "Review accessibility audit findings",
     projectId: website,

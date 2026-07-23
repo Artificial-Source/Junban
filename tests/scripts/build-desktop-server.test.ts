@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   defaultRustTarget,
+  rustTargetsForRuntime,
   validateAddonAbi,
   validateRuntimeMetadata,
   verifyManifestFiles,
@@ -42,6 +43,11 @@ describe("desktop-server artifact validation", () => {
       verifyNativeBinary(process.execPath, "x86_64-pc-windows-msvc"),
     ).rejects.toThrowError(/architecture mismatch/);
     expect(defaultRustTarget("linux", "x64")).toBe("x86_64-unknown-linux-gnu");
+  });
+
+  it("maps Windows ARM64 deterministically for smoke artifacts and runtime metadata", () => {
+    expect(defaultRustTarget("win32", "arm64")).toBe("aarch64-pc-windows-msvc");
+    expect(rustTargetsForRuntime("win32", "arm64")).toEqual(["aarch64-pc-windows-msvc"]);
   });
 
   it("detects manifest payload tampering and unexpected files", async () => {

@@ -73,13 +73,16 @@ export function targetRuntime(target) {
   return runtime;
 }
 
+export function rustTargetsForRuntime(platform, arch) {
+  return Object.entries(TARGETS)
+    .filter(([, runtime]) => runtime.platform === platform && runtime.arch === arch)
+    .map(([target]) => target);
+}
+
 export function defaultRustTarget(platform = process.platform, arch = process.arch) {
-  const match = Object.entries(TARGETS).find(
-    ([target, runtime]) =>
-      runtime.platform === platform && runtime.arch === arch && !target.endsWith("-musl"),
-  );
-  if (!match) throw new Error(`No supported Rust target for ${platform}/${arch}`);
-  return match[0];
+  const target = rustTargetsForRuntime(platform, arch).find((value) => !value.endsWith("-musl"));
+  if (!target) throw new Error(`No supported Rust target for ${platform}/${arch}`);
+  return target;
 }
 
 function binaryIdentity(buffer) {

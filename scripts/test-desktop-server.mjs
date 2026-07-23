@@ -18,6 +18,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { defaultRustTarget, rustTargetsForRuntime } from "./build-desktop-server.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MAX_PROTOCOL_BYTES = 1_024;
@@ -29,19 +30,7 @@ function artifactDirectory() {
   const directoryIndex = process.argv.indexOf("--artifact");
   if (directoryIndex >= 0) return path.resolve(process.argv[directoryIndex + 1]);
   if (target) return path.join(root, ".desktop-server", target);
-  const hostTarget =
-    process.platform === "linux" && process.arch === "x64"
-      ? "x86_64-unknown-linux-gnu"
-      : process.platform === "darwin" && process.arch === "arm64"
-        ? "aarch64-apple-darwin"
-        : process.platform === "darwin" && process.arch === "x64"
-          ? "x86_64-apple-darwin"
-          : process.platform === "win32" && process.arch === "x64"
-            ? "x86_64-pc-windows-msvc"
-            : null;
-  if (!hostTarget)
-    throw new Error(`Unsupported smoke-test host: ${process.platform}/${process.arch}`);
-  return path.join(root, ".desktop-server", hostTarget);
+  return path.join(root, ".desktop-server", defaultRustTarget());
 }
 
 async function unusedPort() {
@@ -257,16 +246,7 @@ async function inspectRuntime(executable, resources, manifest) {
   if (exit.code !== 0)
     throw new Error(`Staged Node metadata probe failed: ${stderr.slice(-2_000)}`);
   const metadata = JSON.parse(stdout);
-  const expectedTarget =
-    metadata.platform === "linux" && metadata.arch === "x64"
-      ? ["x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl"]
-      : metadata.platform === "darwin" && metadata.arch === "arm64"
-        ? ["aarch64-apple-darwin"]
-        : metadata.platform === "darwin" && metadata.arch === "x64"
-          ? ["x86_64-apple-darwin"]
-          : metadata.platform === "win32" && metadata.arch === "x64"
-            ? ["x86_64-pc-windows-msvc"]
-            : [];
+  const expectedTarget = rustTargetsForRuntime(metadata.platform, metadata.arch);
   if (
     metadata.version !== manifest.node.version ||
     metadata.modules !== manifest.node.moduleAbi ||

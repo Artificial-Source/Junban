@@ -1,14 +1,25 @@
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { chmod, lstat, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  BUNDLE_SUBPROCESS_MAX_BUFFER,
+  BUNDLE_SUBPROCESS_TIMEOUT_MS,
   discoverBundleInput,
   findDesktopServerArtifactRoot,
+  materializeBundle,
+  parse7zListing,
   parseBundleVerifierArgs,
+  scanBoundedTree,
+  bundleSubprocessOptions,
   verifyExactBundleTarget,
+  verifyTauriBundleResources,
 } from "../../scripts/verify-tauri-bundle-resources.mjs";
 
+const execFileAsync = promisify(execFile);
 const temporaryDirectories: string[] = [];
 
 async function fixture() {
@@ -22,6 +33,96 @@ async function writeManifest(root: string, prefix: string) {
   await mkdir(path.dirname(manifest), { recursive: true });
   await writeFile(manifest, "{}\n");
   return manifest;
+}
+
+function fakeNativeBinary(target: "linux" | "windows") {
+  const binary = Buffer.alloc(128);
+  if (target === "linux") {
+    binary.write("\x7fELF", 0, "binary");
+    binary[5] = 1;
+    binary.writeUInt16LE(62, 18);
+  } else {
+    binary.write("MZ", 0, "ascii");
+    binary.writeUInt32LE(64, 0x3c);
+    binary.write("PE\0\0", 64, "binary");
+    binary.writeUInt16LE(0xaa64, 68);
+  }
+  return binary;
+}
+
+async function writeSyntheticArtifact(
+  root: string,
+  target: string,
+  binaryTarget: "linux" | "windows",
+) {
+  const artifact = path.join(root, "resources", "desktop-server", "artifact");
+  const files = [
+    ["bin/junban-desktop-server-test", fakeNativeBinary(binaryTarget)],
+    [
+      "resources/desktop-server/node_modules/better-sqlite3/build/Release/better_sqlite3.node",
+      fakeNativeBinary(binaryTarget),
+    ],
+    ["resources/desktop-server/server.mjs", Buffer.from("export {};\n")],
+  ] as const;
+  for (const [relative, contents] of files) {
+    const file = path.join(artifact, ...relative.split("/"));
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, contents);
+    await chmod(file, 0o755);
+  }
+  const packageJson = JSON.parse(await readFile("package.json", "utf8"));
+  const manifest = {
+    format: "junban-desktop-server-artifact",
+    version: 1,
+    target,
+    node: { version: "22.0.0", moduleAbi: "127" },
+    addon: { moduleAbi: "127" },
+    appVersion: packageJson.version,
+    protocol: 1,
+    compatibility: { strategy: "exact-app-version", protocol: 1 },
+    files: await Promise.all(
+      [...files]
+        .sort(([left], [right]) => Buffer.from(left).compare(Buffer.from(right)))
+        .map(async ([relative, contents]) => ({
+          path: relative,
+          sha256: createHash("sha256").update(contents).digest("hex"),
+          size: contents.length,
+          mode: 0o755,
+        })),
+    ),
+  };
+  await writeFile(path.join(artifact, "manifest.json"), `${JSON.stringify(manifest)}\n`);
+}
+
+async function buildDeb(root: string) {
+  const packageRoot = path.join(root, "deb-root");
+  await mkdir(path.join(packageRoot, "DEBIAN"), { recursive: true });
+  await writeFile(
+    path.join(packageRoot, "DEBIAN", "control"),
+    "Package: junban-test\nVersion: 1\nArchitecture: amd64\nMaintainer: test\nDescription: test\n",
+  );
+  await writeSyntheticArtifact(
+    path.join(packageRoot, "usr", "lib", "Junban"),
+    "x86_64-unknown-linux-gnu",
+    "linux",
+  );
+  const archive = path.join(root, "Junban_1.0.19_amd64.deb");
+  await execFileAsync("dpkg-deb", ["--build", packageRoot, archive]);
+  return archive;
+}
+
+async function buildSetupExe(root: string) {
+  const payload = path.join(root, "payload", "$PLUGINSDIR");
+  await writeSyntheticArtifact(payload, "aarch64-pc-windows-msvc", "windows");
+  const archive = path.join(root, "Junban_1.0.19_arm64-setup.exe");
+  await execFileAsync("7z", ["a", "-tzip", archive, "$PLUGINSDIR"], {
+    cwd: path.dirname(payload),
+  });
+  return archive;
+}
+
+async function temporaryVerifierEntries(parent: string) {
+  return (await readdir(parent)).filter((name) => name.startsWith("junban-bundle-verify-"));
 }
 
 afterEach(async () => {
@@ -94,5 +195,113 @@ describe("Tauri release bundle desktop-server resources", () => {
     expect(() =>
       verifyExactBundleTarget({ target: "x86_64-unknown-linux-gnu" }, "aarch64-pc-windows-msvc"),
     ).toThrow(/target mismatch/);
+  });
+
+  it("fails closed for malformed 7z metadata and configures bounded subprocesses", () => {
+    expect(() => parse7zListing("Path = archive.zip\n")).toThrow(/separator/);
+    expect(() => parse7zListing("----------\nPath = payload\nFolder = -\n\n")).toThrow(/no size/);
+    expect(
+      parse7zListing("----------\nPath = payload\nSize = 1\nAttributes = A -rw-r--r--\n\n"),
+    ).toEqual([{ path: "payload", size: 1, isFile: true }]);
+    expect(() => parse7zListing("----------\nWarnings: 1\nnot metadata\n")).toThrow(
+      /trailing metadata/,
+    );
+    expect(bundleSubprocessOptions()).toMatchObject({
+      maxBuffer: BUNDLE_SUBPROCESS_MAX_BUFFER,
+      timeout: BUNDLE_SUBPROCESS_TIMEOUT_MS,
+      env: { LC_ALL: "C", LANG: "C" },
+    });
+  });
+
+  it("rejects post-extraction file-count and byte-limit breaches", async () => {
+    const root = await fixture();
+    await writeFile(path.join(root, "one"), "1234");
+    await writeFile(path.join(root, "two"), "5678");
+    await expect(scanBoundedTree(root, { maxFiles: 1, maxExtractedBytes: 100 })).rejects.toThrow(
+      /file or byte limit/,
+    );
+    await expect(scanBoundedTree(root, { maxFiles: 10, maxExtractedBytes: 4 })).rejects.toThrow(
+      /file or byte limit/,
+    );
+  });
+
+  it("applies the same bounded scan to macOS app bundles", async () => {
+    const root = await fixture();
+    const app = path.join(root, "Junban.app");
+    await mkdir(path.join(app, "Contents"), { recursive: true });
+    await writeFile(path.join(app, "Contents", "first"), "a");
+    await writeFile(path.join(app, "Contents", "second"), "b");
+    await expect(
+      materializeBundle("aarch64-apple-darwin", app, root, { limits: { maxFiles: 1 } }),
+    ).rejects.toThrow(/file or byte limit/);
+  });
+
+  it("extracts and verifies a real DEB, rejecting declared oversize input and cleaning private roots", async () => {
+    const root = await fixture();
+    const deb = await buildDeb(root);
+    const temporaryParent = path.join(root, "extractions");
+    await mkdir(temporaryParent);
+
+    await expect(
+      verifyTauriBundleResources({
+        target: "x86_64-unknown-linux-gnu",
+        bundle: deb,
+        temporaryParent,
+      }),
+    ).resolves.toMatchObject({ manifest: { target: "x86_64-unknown-linux-gnu" } });
+    expect(await temporaryVerifierEntries(temporaryParent)).toEqual([]);
+
+    await expect(
+      verifyTauriBundleResources({
+        target: "x86_64-unknown-linux-gnu",
+        bundle: deb,
+        temporaryParent,
+        limits: { maxExtractedBytes: 1 },
+      }),
+    ).rejects.toThrow(/extracted file or byte limit/);
+    expect(await temporaryVerifierEntries(temporaryParent)).toEqual([]);
+
+    const malformed = path.join(root, "malformed.deb");
+    await writeFile(malformed, "not a deb");
+    await expect(
+      verifyTauriBundleResources({
+        target: "x86_64-unknown-linux-gnu",
+        bundle: malformed,
+        temporaryParent,
+      }),
+    ).rejects.toThrow();
+    expect(await temporaryVerifierEntries(temporaryParent)).toEqual([]);
+  });
+
+  it("extracts a real zip-backed setup executable and carries one nested archive budget", async () => {
+    const root = await fixture();
+    const setup = await buildSetupExe(root);
+    const temporaryParent = path.join(root, "extractions");
+    await mkdir(temporaryParent);
+    await expect(
+      verifyTauriBundleResources({
+        target: "aarch64-pc-windows-msvc",
+        bundle: setup,
+        temporaryParent,
+      }),
+    ).resolves.toMatchObject({ manifest: { target: "aarch64-pc-windows-msvc" } });
+    expect(await temporaryVerifierEntries(temporaryParent)).toEqual([]);
+
+    const nestedRoot = path.join(root, "nested");
+    await mkdir(nestedRoot);
+    const payload = path.join(nestedRoot, "payload.txt");
+    await writeFile(payload, "x".repeat(128));
+    const inner = path.join(nestedRoot, "inner.zip");
+    await execFileAsync("7z", ["a", "-tzip", inner, "payload.txt"], { cwd: nestedRoot });
+    const outer = path.join(nestedRoot, "Junban_1.0.19_arm64-setup.exe");
+    await execFileAsync("7z", ["a", "-tzip", outer, "inner.zip"], { cwd: nestedRoot });
+    const extractionRoot = path.join(root, "nested-extraction");
+    await mkdir(extractionRoot);
+    const innerSize = (await lstat(inner)).size;
+    await expect(
+      materializeBundle("aarch64-pc-windows-msvc", outer, extractionRoot, {
+        limits: { maxExtractedBytes: innerSize + 1 },
+      }),
+    ).rejects.toThrow(/extracted file or byte limit/);
   });
 });

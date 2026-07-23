@@ -8,9 +8,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   BUNDLE_SUBPROCESS_MAX_BUFFER,
   BUNDLE_SUBPROCESS_TIMEOUT_MS,
+  BUNDLE_VERIFIER_LIMITS,
   discoverBundleInput,
   findDesktopServerArtifactRoot,
   materializeBundle,
+  measure7zExtraction,
   parse7zListing,
   parseBundleVerifierArgs,
   scanBoundedTree,
@@ -203,6 +205,27 @@ describe("Tauri release bundle desktop-server resources", () => {
     expect(
       parse7zListing("----------\nPath = payload\nSize = 1\nAttributes = A -rw-r--r--\n\n"),
     ).toEqual([{ path: "payload", size: 1, isFile: true }]);
+    expect(() =>
+      parse7zListing("----------\nPath = payload\nFolder = -\nSize = 1\nAttributes = \n\n"),
+    ).toThrow(/invalid entry type/);
+    expect(() =>
+      parse7zListing(
+        "----------\nPath = payload\nFolder = +\nSize = 0\nAttributes = A -rw-r--r--\n\n",
+      ),
+    ).toThrow(/ambiguous entry type/);
+    expect(() =>
+      parse7zListing(
+        "----------\nPath = payload\nSize = 1\nAttributes = A -rw-r--r--\n\nPath = payload\nSize = 1\nAttributes = A -rw-r--r--\n\n",
+      ),
+    ).toThrow(/duplicate entry/);
+    expect(() =>
+      parse7zListing("----------\nPath = ../payload\nSize = 1\nAttributes = A -rw-r--r--\n\n"),
+    ).toThrow(/traversal archive path/);
+    expect(() =>
+      parse7zListing(
+        "----------\nPath = payload\nSize = 1\nAttributes = A -rw-r--r--\nSymbolic Link = target\n\n",
+      ),
+    ).toThrow(/link or special entry/);
     expect(() => parse7zListing("----------\nWarnings: 1\nnot metadata\n")).toThrow(
       /trailing metadata/,
     );
@@ -211,6 +234,33 @@ describe("Tauri release bundle desktop-server resources", () => {
       timeout: BUNDLE_SUBPROCESS_TIMEOUT_MS,
       env: { LC_ALL: "C", LANG: "C" },
     });
+  });
+
+  it("classifies real NSIS records with omitted type fields and unknown sizes", async () => {
+    const listing = await readFile("tests/fixtures/nsis-1.0.19-x64-7z-slt.txt", "utf8");
+
+    expect(parse7zListing(listing)).toEqual(
+      expect.arrayContaining([
+        { path: "$PLUGINSDIR/System.dll", size: 12288, isFile: true },
+        { path: "asf-junban.exe", size: undefined, isFile: true },
+      ]),
+    );
+    expect(() => parse7zListing(listing.replace("Type = Nsis", "Type = zip"))).toThrow(
+      /invalid entry type/,
+    );
+  });
+
+  it("streams 7z extraction output within the remaining byte budget", async () => {
+    const root = await fixture();
+    const payload = path.join(root, "payload.txt");
+    const archive = path.join(root, "payload.zip");
+    await writeFile(payload, "x".repeat(128));
+    await execFileAsync("7z", ["a", "-tzip", archive, "payload.txt"], { cwd: root });
+
+    await expect(measure7zExtraction(archive, 128, BUNDLE_VERIFIER_LIMITS)).resolves.toBe(128);
+    await expect(measure7zExtraction(archive, 127, BUNDLE_VERIFIER_LIMITS)).rejects.toThrow(
+      /extracted byte limit/,
+    );
   });
 
   it("rejects post-extraction file-count and byte-limit breaches", async () => {

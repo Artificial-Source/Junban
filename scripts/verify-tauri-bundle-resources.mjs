@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { chmod, lstat, mkdir, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -55,6 +55,61 @@ async function runBundleCommand(command, args, limits) {
   return execFileAsync(command, args, bundleSubprocessOptions(limits));
 }
 
+export async function measure7zExtraction(
+  archive,
+  remainingBytes,
+  limits = BUNDLE_VERIFIER_LIMITS,
+) {
+  if (!Number.isSafeInteger(remainingBytes) || remainingBytes < 0) {
+    throw new Error("7z extraction has an invalid remaining byte limit");
+  }
+  return new Promise((resolve, reject) => {
+    const child = spawn("7z", ["x", "-y", "-so", archive], {
+      env: { ...process.env, LC_ALL: "C", LANG: "C" },
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    let bytes = 0;
+    let stderrBytes = 0;
+    let failure;
+    const timeout = setTimeout(() => {
+      fail(new Error("7z extraction exceeded the subprocess timeout"));
+    }, limits.subprocessTimeoutMs);
+    const fail = (error) => {
+      if (failure) return;
+      failure = error;
+      child.stdout.pause();
+      child.kill("SIGKILL");
+    };
+    child.stdout.on("data", (chunk) => {
+      if (failure) return;
+      if (!Buffer.isBuffer(chunk) || chunk.length > remainingBytes - bytes) {
+        fail(new Error("7z extraction exceeds the remaining extracted byte limit"));
+        return;
+      }
+      bytes += chunk.length;
+    });
+    child.stderr.on("data", (chunk) => {
+      if (failure) return;
+      stderrBytes += chunk.length;
+      if (stderrBytes > limits.subprocessMaxBuffer) {
+        fail(new Error("7z extraction stderr exceeds the subprocess output limit"));
+      }
+    });
+    child.on("error", (error) => fail(error));
+    child.on("close", (code) => {
+      clearTimeout(timeout);
+      if (failure) {
+        reject(failure);
+      } else if (code !== 0) {
+        reject(new Error("7z extraction did not exit cleanly"));
+      } else {
+        resolve(bytes);
+      }
+    });
+  });
+}
+
 function assertArchivePath(value, label) {
   if (typeof value !== "string" || value.length === 0 || value.includes("\0")) {
     throw new Error(`${label} has an invalid archive path`);
@@ -100,44 +155,79 @@ export function parseDebContents(output) {
   return entries;
 }
 
-export function parse7zListing(output) {
+function archiveHeader(lines, separator) {
+  const headerStart = lines.lastIndexOf("--", separator);
+  if (headerStart < 0) return {};
+  const header = {};
+  for (const line of lines.slice(headerStart + 1, separator)) {
+    if (line === "") continue;
+    const match = line.match(/^([^=]+) = ?(.*)$/);
+    if (!match) continue;
+    if (Object.hasOwn(header, match[1])) {
+      throw new Error(`7z archive header is malformed: ${line}`);
+    }
+    header[match[1]] = match[2];
+  }
+  return header;
+}
+
+function archiveEntryKind(record, archivePath, isNsis) {
+  const attributes = record.Attributes;
+  if (
+    Object.hasOwn(record, "Symbolic Link") ||
+    Object.hasOwn(record, "Hard Link") ||
+    Object.hasOwn(record, "Reparse Point") ||
+    (typeof attributes === "string" && /(?:^|\s)l/.test(attributes.trim()))
+  ) {
+    throw new Error(`7z listing contains a link or special entry: ${archivePath}`);
+  }
+  const folder = record.Folder;
+  let folderKind;
+  if (Object.hasOwn(record, "Folder")) {
+    if (folder === "+") folderKind = "directory";
+    else if (folder === "-") folderKind = "file";
+    else throw new Error(`7z listing has an invalid entry type: ${archivePath}`);
+  }
+  const trimmedAttributes = typeof attributes === "string" ? attributes.trim() : undefined;
+  if (!isNsis && Object.hasOwn(record, "Attributes") && trimmedAttributes === "") {
+    throw new Error(`7z listing has an invalid entry type: ${archivePath}`);
+  }
+  let attributesKind;
+  if (trimmedAttributes && /^(?:D(?:\s|$)|d)/.test(trimmedAttributes)) {
+    attributesKind = "directory";
+  } else if (trimmedAttributes && /^(?:A(?:\s|$)|-)/.test(trimmedAttributes)) {
+    attributesKind = "file";
+  } else if (trimmedAttributes) {
+    throw new Error(`7z listing has an invalid entry type: ${archivePath}`);
+  }
+  if (folderKind && attributesKind && folderKind !== attributesKind) {
+    throw new Error(`7z listing has ambiguous entry type: ${archivePath}`);
+  }
+  if (folderKind ?? attributesKind) return folderKind ?? attributesKind;
+  if (isNsis) return "file";
+  throw new Error(`7z listing has an invalid entry type: ${archivePath}`);
+}
+
+function parse7zListingDetails(output) {
   if (typeof output !== "string" || output.length === 0) {
     throw new Error("7z listing is empty or malformed");
   }
   const lines = output.split("\n").map((line) => line.replace(/\r$/, ""));
   const separator = lines.indexOf("----------");
   if (separator < 0) throw new Error("7z listing is missing its entry separator");
+  const isNsis = archiveHeader(lines, separator).Type === "Nsis";
   const entries = [];
+  const paths = new Set();
   let record = {};
   const finishRecord = () => {
     if (Object.keys(record).length === 0) return;
     const archivePath = record.Path;
     if (typeof archivePath !== "string") throw new Error("7z listing has an unparseable entry");
     assertArchivePath(archivePath, "7z listing");
-    const attributes = record.Attributes;
-    if (
-      Object.hasOwn(record, "Symbolic Link") ||
-      Object.hasOwn(record, "Hard Link") ||
-      Object.hasOwn(record, "Reparse Point") ||
-      (typeof attributes === "string" && /(?:^|\s)l/.test(attributes.trim()))
-    ) {
-      throw new Error(`7z listing contains a link or special entry: ${archivePath}`);
-    }
-    const folder = record.Folder;
-    const isDirectory =
-      folder === "+" ||
-      (!Object.hasOwn(record, "Folder") &&
-        typeof attributes === "string" &&
-        /^(?:D(?:\s|$)|d)/.test(attributes.trim()));
-    const isFile =
-      folder === "-" ||
-      (!Object.hasOwn(record, "Folder") &&
-        typeof attributes === "string" &&
-        /^(?:A(?:\s|$)|-)/.test(attributes.trim()));
-    if (!isDirectory && !isFile) {
-      throw new Error(`7z listing has an invalid entry type: ${archivePath}`);
-    }
-    if (isDirectory) {
+    if (paths.has(archivePath)) throw new Error(`7z listing has a duplicate entry: ${archivePath}`);
+    paths.add(archivePath);
+    const kind = archiveEntryKind(record, archivePath, isNsis);
+    if (kind === "directory") {
       if (
         Object.hasOwn(record, "Size") &&
         parseNonnegativeInteger(record.Size, `7z directory ${archivePath} size`) !== 0
@@ -146,12 +236,19 @@ export function parse7zListing(output) {
       }
       entries.push({ path: archivePath, size: 0, isFile: false });
     } else {
-      if (typeof record.Size !== "string") {
+      const size = record.Size;
+      if (typeof size !== "string" && !isNsis) {
+        throw new Error(`7z listing has no size for file: ${archivePath}`);
+      }
+      if (typeof size === "string" && !isNsis && size.length === 0) {
         throw new Error(`7z listing has no size for file: ${archivePath}`);
       }
       entries.push({
         path: archivePath,
-        size: parseNonnegativeInteger(record.Size, `7z entry ${archivePath} size`),
+        size:
+          typeof size !== "string" || size.length === 0
+            ? undefined
+            : parseNonnegativeInteger(size, `7z entry ${archivePath} size`),
         isFile: true,
       });
     }
@@ -170,7 +267,7 @@ export function parse7zListing(output) {
       }
       break;
     }
-    const match = line.match(/^([^=]+) = (.*)$/);
+    const match = line.match(/^([^=]+) = ?(.*)$/);
     if (!match || Object.hasOwn(record, match[1])) {
       throw new Error(`7z listing is malformed: ${line}`);
     }
@@ -178,19 +275,28 @@ export function parse7zListing(output) {
   }
   finishRecord();
   if (entries.length === 0) throw new Error("7z listing has no entries");
-  return entries;
+  return { entries, isNsis };
+}
+
+export function parse7zListing(output) {
+  return parse7zListingDetails(output).entries;
 }
 
 function listingTotals(entries, label) {
   let bytes = 0;
   let files = 0;
+  let hasUnknownSize = false;
   for (const entry of entries) {
     if (!entry.isFile) continue;
-    bytes += entry.size;
     files += 1;
+    if (entry.size === undefined) {
+      hasUnknownSize = true;
+      continue;
+    }
+    bytes += entry.size;
     if (!Number.isSafeInteger(bytes)) throw new Error(`${label} byte total exceeds safe precision`);
   }
-  return { bytes, files };
+  return { bytes, files, hasUnknownSize };
 }
 
 class ExtractionBudget {
@@ -206,6 +312,16 @@ class ExtractionBudget {
     if (this.compressedBytes > this.limits.maxCompressedBytes) {
       throw new Error(`${label} exceeds the compressed input byte limit`);
     }
+  }
+
+  assertFileLimit(files, label) {
+    if (this.files + files > this.limits.maxFiles) {
+      throw new Error(`${label} exceeds the extracted file or byte limit`);
+    }
+  }
+
+  remainingExtractedBytes() {
+    return this.limits.maxExtractedBytes - this.extractedBytes;
   }
 
   admitDeclared(totals, label) {
@@ -392,10 +508,16 @@ async function extractDeb(bundle, destination, limits, budget) {
 async function extractWindowsArchive(archive, destination, limits, budget) {
   await archiveInputSize(archive, budget, "Windows archive");
   const { stdout } = await runBundleCommand("7z", ["l", "-slt", archive], limits);
-  const declared = budget.admitDeclared(
-    listingTotals(parse7zListing(stdout), "7z listing"),
-    "Windows archive",
-  );
+  const listing = parse7zListingDetails(stdout);
+  const totals = listingTotals(listing.entries, "7z listing");
+  budget.assertFileLimit(totals.files, "Windows archive");
+  let declared;
+  if (listing.isNsis || totals.hasUnknownSize) {
+    const bytes = await measure7zExtraction(archive, budget.remainingExtractedBytes(), limits);
+    declared = budget.admitDeclared({ bytes, files: totals.files }, "Windows archive");
+  } else {
+    declared = budget.admitDeclared(totals, "Windows archive");
+  }
   await mkdir(destination, { recursive: true, mode: 0o700 });
   await runBundleCommand("7z", ["x", "-y", `-o${destination}`, archive], limits);
   budget.finalize(await scanBoundedTree(destination, limits), declared, "Windows archive");

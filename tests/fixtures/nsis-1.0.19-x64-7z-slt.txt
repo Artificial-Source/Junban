@@ -1,0 +1,82 @@
+--
+Path = Junban_1.0.19_x64-setup.exe
+Type = Nsis
+Physical Size = 13858438
+Method = LZMA:23
+Solid = +
+Headers Size = 81940
+Embedded Stub Size = 52736
+SubType = NSIS-3 Unicode BadCmd=13
+
+----------
+Path = $PLUGINSDIR/System.dll
+Size = 12288
+Packed Size = 13805698
+Modified =
+Attributes =
+Method = LZMA:23
+Solid = +
+Offset = 0
+
+Path = $PLUGINSDIR/modern-wizard.bmp
+Size = 26494
+Packed Size =
+Modified = 2026-06-29 11:25:48.0000000
+Attributes =
+Method = LZMA:23
+Solid = +
+Offset = 12292
+
+Path = $PLUGINSDIR/nsDialogs.dll
+Size = 9728
+Packed Size =
+Modified =
+Attributes =
+Method = LZMA:23
+Solid = +
+Offset = 38790
+
+Path = $PLUGINSDIR/nsis_tauri_utils.dll
+Size = 34304
+Packed Size =
+Modified =
+Attributes =
+Method = LZMA:23
+Solid = +
+Offset = 48522
+
+Path = $PLUGINSDIR/StartMenu.dll
+Size = 13316
+Packed Size =
+Modified =
+Attributes =
+Method = LZMA:23
+Solid = +
+Offset = 82830
+
+Path = $PLUGINSDIR/UserInfo.dll
+Size = 4096
+Packed Size =
+Modified =
+Attributes =
+Method = LZMA:23
+Solid = +
+Offset = 96150
+
+Path = $PLUGINSDIR/NSISdl.dll
+Size = 15360
+Packed Size =
+Modified =
+Attributes =
+Method = LZMA:23
+Solid = +
+Offset = 100250
+
+Path = asf-junban.exe
+Size =
+Packed Size =
+Modified = 2026-06-29 11:25:48.0000000
+Attributes =
+Method = LZMA:23
+Solid = +
+Offset = 115614

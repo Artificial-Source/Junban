@@ -50,6 +50,7 @@
     "verify:tauri-sidecar": "node scripts/verify-tauri-desktop-server.mjs",
     "verify:tauri-bundle-resources": "node scripts/verify-tauri-bundle-resources.mjs",
     "test:desktop-server": "node scripts/test-desktop-server.mjs",
+    "test:unified-desktop-runtime": "node scripts/test-unified-desktop-runtime.mjs",
     "start": "vite preview",
     "lint": "eslint src/ tests/",
     "lint:fix": "eslint src/ tests/ --fix",

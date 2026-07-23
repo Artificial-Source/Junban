@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { CompleteBackupRestoreResult } from "../../application/complete-backup.js";
+import { requestPackagedDesktopRestartAfterRestore } from "../desktop-runtime-config.js";
 import {
   restoreCompleteBackup,
   getDirectCompleteBackupRestoreOperationState,
@@ -198,6 +199,12 @@ async function executeRestore(): Promise<void> {
       if (result.restartRequired) {
         retainedArtifact = null;
         setState({ phase: "applied-remote-restart", identity, result, error: null });
+        try {
+          await requestPackagedDesktopRestartAfterRestore();
+        } catch {
+          // The restore is confirmed applied and the server restart barrier is
+          // active. Keep the explicit restart state rather than domain-retrying.
+        }
       } else {
         retainedArtifact = null;
         setState(DEFAULT_STATE);

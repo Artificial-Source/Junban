@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { apiPlugin } from "./vite-api-plugin.js";
 import { loadEnv, parseBooleanEnv } from "./src/config/env.js";
+import packageMetadata from "./package.json";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -55,6 +56,9 @@ export default defineConfig(({ command, mode }) => {
   const backendTarget = `http://${backendTargetHost}:${backendPort}`;
 
   return {
+    define: {
+      __JUNBAN_APP_VERSION__: JSON.stringify(packageMetadata.version),
+    },
     plugins: [
       tailwindcss(),
       react(),

@@ -1,4 +1,5 @@
 import { isTauri } from "../../utils/tauri.js";
+import { getDesktopRuntimeConfig } from "../desktop-runtime-config.js";
 import { sanitizeUrlForLogging } from "../../utils/url-sanitizer.js";
 import { recordError } from "../errors/error-log.js";
 
@@ -125,12 +126,16 @@ export function setRemoteApiConfig(config: RemoteApiConfig): void {
 }
 
 function getConfiguredApiBase(): string | null {
+  const desktopRuntime = getDesktopRuntimeConfig();
+  if (desktopRuntime) return desktopRuntime.apiBase;
   if (!supportsRemoteApiConfiguration()) return null;
 
   return getEffectiveRemoteApiConfig().url || null;
 }
 
 function getApiToken(): string | null {
+  const desktopRuntime = getDesktopRuntimeConfig();
+  if (desktopRuntime) return desktopRuntime.apiToken;
   if (!supportsRemoteApiConfiguration() && !supportsLocalDevApiCredentials()) return null;
 
   const remoteToken = getRemoteApiConfig().token;
@@ -147,15 +152,15 @@ function withBearerToken(init: RequestInit | undefined, token: string): RequestI
 
 /**
  * Whether the frontend should use direct in-process service calls (WASM SQLite).
- * Production packaged Tauri always uses direct services. Source/browser and
- * Tauri development use fetch mode; `VITE_USE_BACKEND=true` selects the Hono
+ * Production packaged Tauri uses the native-managed loopback server. Source/browser
+ * and Tauri development retain fetch mode; `VITE_USE_BACKEND=true` selects the Hono
  * server instead of Vite's inline API middleware. Every Tauri runtime ignores
  * arbitrary renderer-configured endpoints.
  */
 export function useDirectServices(): boolean {
-  // Production packaged builds are intentionally local-only. Tauri dev follows
-  // fetch mode, pinned to Vite's local Hono proxy rather than a stored endpoint.
-  if (isPackagedTauriRuntime()) return true;
+  // The packaged main renderer is admitted only after this in-memory config exists.
+  // A missing config is a bootstrap error, never authority to open direct storage.
+  if (isPackagedTauriRuntime()) return false;
   // If explicitly told to use the backend server, never use direct services
   if (getConfiguredApiBase()) return false;
   if (getClientBoolean(import.meta.env?.VITE_USE_BACKEND, "VITE_USE_BACKEND")) return false;
@@ -166,12 +171,11 @@ export function useDirectServices(): boolean {
 /**
  * Base URL for API requests.
  *
- * - In packaged Tauri: `/api` (unused because calls use direct services)
+ * - In packaged Tauri: the native-managed loopback sidecar URL
  * - In browser with `VITE_API_URL`: that URL
  * - Otherwise: `/api` (relative, handled by Vite proxy or inline apiPlugin)
  */
 export const BASE: string = (() => {
-  if (isPackagedTauriRuntime()) return "/api";
   const configuredBase = getConfiguredApiBase();
   if (configuredBase) return configuredBase;
   return "/api";

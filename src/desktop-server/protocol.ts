@@ -20,6 +20,8 @@ export type DesktopServerErrorCode =
   | "BUILD_VERSION_MISMATCH"
   | "CONTROL_INVALID"
   | "CONTROL_TOO_LARGE"
+  | "OWNER_ACTIVE"
+  | "STORAGE_AUTHORITY_FAILED"
   | "STARTUP_FAILED";
 
 export interface DesktopServerReadyMessage {
@@ -173,6 +175,8 @@ export function parseDesktopServerMessage(line: string): DesktopServerMessage {
     "BUILD_VERSION_MISMATCH",
     "CONTROL_INVALID",
     "CONTROL_TOO_LARGE",
+    "OWNER_ACTIVE",
+    "STORAGE_AUTHORITY_FAILED",
     "STARTUP_FAILED",
   ];
   if (

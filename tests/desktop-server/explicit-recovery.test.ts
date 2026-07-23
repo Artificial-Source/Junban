@@ -1,7 +1,7 @@
 import Database from "better-sqlite3";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -85,6 +85,26 @@ async function sha256(filePath: string): Promise<string> {
     .digest("hex");
 }
 
+const RECOVERY_TEMPORARY_FILES = [
+  "explicit-recovery.json.tmp",
+  "junban.db.explicit-recovery.tmp",
+  "junban.db.explicit-recovery.rollback.tmp",
+  "junban.db-wal.explicit-recovery.rollback.tmp",
+  "junban.db-shm.explicit-recovery.rollback.tmp",
+];
+
+async function recoveryMarker(value: Fixture): Promise<{ archiveId: string }> {
+  return JSON.parse(await readFile(path.join(value.server, "explicit-recovery.json"), "utf8")) as {
+    archiveId: string;
+  };
+}
+
+async function assertNoRecoveryTemporaries(value: Fixture): Promise<void> {
+  for (const name of RECOVERY_TEMPORARY_FILES) {
+    await expect(readFile(path.join(value.server, name))).rejects.toMatchObject({ code: "ENOENT" });
+  }
+}
+
 async function assertCompleted(value: Fixture): Promise<void> {
   expect(await readFile(path.join(value.server, "junban.db"))).toEqual(
     await readFile(value.backup),
@@ -98,6 +118,7 @@ async function assertCompleted(value: Fixture): Promise<void> {
   await expect(readFile(path.join(value.server, "explicit-recovery.json"))).rejects.toMatchObject({
     code: "ENOENT",
   });
+  await assertNoRecoveryTemporaries(value);
 
   const archiveRoot = path.join(
     value.legacy,
@@ -110,6 +131,11 @@ async function assertCompleted(value: Fixture): Promise<void> {
   for (const [name, bytes] of value.current) {
     expect(await readFile(path.join(archiveRoot, archives[0], name))).toEqual(bytes);
   }
+  expect(await readdir(path.join(archiveRoot, archives[0]))).toEqual([
+    "junban.db",
+    "junban.db-shm",
+    "junban.db-wal",
+  ]);
 }
 
 function recoveryEnvironment(value: Fixture): NodeJS.ProcessEnv {
@@ -236,6 +262,172 @@ describe("desktop explicit pre-cutover recovery", () => {
       expect(replay).toBe(boundary === "marker-cleared" ? null : "completed");
       await assertCompleted(value);
     }
+  });
+
+  it("discards a bounded partial marker temporary before any recovery boundary is published", async () => {
+    const value = await fixture();
+    const markerTemporary = path.join(value.server, "explicit-recovery.json.tmp");
+    await writeFile(markerTemporary, "{partial", { mode: 0o600 });
+
+    await expect(resolvePendingDesktopExplicitRecovery(options(value))).resolves.toBeNull();
+    await expect(readFile(markerTemporary)).rejects.toMatchObject({ code: "ENOENT" });
+    for (const [name, bytes] of value.current) {
+      expect(await readFile(path.join(value.server, name))).toEqual(bytes);
+    }
+  });
+
+  it.each(["directory", "oversized", "symlink"])(
+    "fails closed without deleting an unsafe unpublished marker temporary: %s",
+    async (kind) => {
+      const value = await fixture();
+      const markerTemporary = path.join(value.server, "explicit-recovery.json.tmp");
+      if (kind === "directory") await mkdir(markerTemporary);
+      else if (kind === "oversized") {
+        await writeFile(markerTemporary, "x".repeat(16 * 1024 + 1), { mode: 0o600 });
+      } else {
+        await symlink(path.join(value.root, "missing-marker"), markerTemporary);
+      }
+
+      await expect(resolvePendingDesktopExplicitRecovery(options(value))).rejects.toThrow(
+        "DESKTOP_RECOVERY_TRANSITION_INVALID",
+      );
+      if (kind === "directory") expect((await lstat(markerTemporary)).isDirectory()).toBe(true);
+      else if (kind === "oversized")
+        expect((await lstat(markerTemporary)).size).toBe(16 * 1024 + 1);
+      else expect((await lstat(markerTemporary)).isSymbolicLink()).toBe(true);
+    },
+  );
+
+  it("recreates a partial archive-copy temporary only from the hash-verified current generation", async () => {
+    const value = await fixture();
+    await expect(
+      restoreDesktopPreCutoverBackup({
+        ...options(value),
+        onBoundary: (boundary) => {
+          if (boundary === "marker-published") throw new Error("CRASH:marker-published");
+        },
+      }),
+    ).rejects.toThrow("CRASH:marker-published");
+    const marker = await recoveryMarker(value);
+    const archive = path.join(
+      value.legacy,
+      "backups",
+      "desktop-authority-v1",
+      "explicit-recovery",
+      marker.archiveId,
+    );
+    await mkdir(archive, { recursive: true });
+    await writeFile(path.join(archive, "junban.db.tmp"), "partial archive copy", { mode: 0o600 });
+
+    await expect(resolvePendingDesktopExplicitRecovery(options(value))).resolves.toBe("completed");
+    await assertCompleted(value);
+  });
+
+  it("recreates a partial backup-to-active stage only from the hash-verified retained backup", async () => {
+    const value = await fixture();
+    await expect(
+      restoreDesktopPreCutoverBackup({
+        ...options(value),
+        onBoundary: (boundary) => {
+          if (boundary === "wal-removed") throw new Error("CRASH:wal-removed");
+        },
+      }),
+    ).rejects.toThrow("CRASH:wal-removed");
+    await writeFile(path.join(value.server, "junban.db.explicit-recovery.tmp"), "partial stage", {
+      mode: 0o600,
+    });
+
+    await expect(resolvePendingDesktopExplicitRecovery(options(value))).resolves.toBe("completed");
+    await assertCompleted(value);
+  });
+
+  it("recreates partial rollback DB, WAL, and SHM stages only from the hash-verified archive", async () => {
+    const value = await fixture();
+    await expect(
+      restoreDesktopPreCutoverBackup({
+        ...options(value),
+        onBoundary: (boundary) => {
+          if (boundary === "database-published") throw new Error("CRASH:database-published");
+        },
+      }),
+    ).rejects.toThrow("CRASH:database-published");
+    await writeFile(value.backup, "corrupted backup");
+    for (const name of [
+      "junban.db.explicit-recovery.rollback.tmp",
+      "junban.db-wal.explicit-recovery.rollback.tmp",
+      "junban.db-shm.explicit-recovery.rollback.tmp",
+    ]) {
+      await writeFile(path.join(value.server, name), `partial ${name}`, { mode: 0o600 });
+    }
+
+    await expect(resolvePendingDesktopExplicitRecovery(options(value))).resolves.toBe(
+      "rolled-back",
+    );
+    for (const [name, bytes] of value.current) {
+      expect(await readFile(path.join(value.server, name))).toEqual(bytes);
+    }
+    await expect(readFile(path.join(value.server, "explicit-recovery.json"))).rejects.toMatchObject(
+      { code: "ENOENT" },
+    );
+    await assertNoRecoveryTemporaries(value);
+  });
+
+  it("fails closed and preserves a partial archive temporary when its current source is tampered", async () => {
+    const value = await fixture();
+    await expect(
+      restoreDesktopPreCutoverBackup({
+        ...options(value),
+        onBoundary: (boundary) => {
+          if (boundary === "marker-published") throw new Error("CRASH:marker-published");
+        },
+      }),
+    ).rejects.toThrow("CRASH:marker-published");
+    const marker = await recoveryMarker(value);
+    const archive = path.join(
+      value.legacy,
+      "backups",
+      "desktop-authority-v1",
+      "explicit-recovery",
+      marker.archiveId,
+    );
+    await mkdir(archive, { recursive: true });
+    const temporary = path.join(archive, "junban.db.tmp");
+    await writeFile(temporary, "partial archive copy", { mode: 0o600 });
+    await writeFile(path.join(value.server, "junban.db"), "tampered current source");
+
+    await expect(resolvePendingDesktopExplicitRecovery(options(value))).rejects.toThrow(
+      "DESKTOP_RECOVERY_CURRENT_DATABASE_CHANGED",
+    );
+    expect(await readFile(temporary, "utf8")).toBe("partial archive copy");
+  });
+
+  it("fails closed and preserves partial rollback stages when their archive source is tampered", async () => {
+    const value = await fixture();
+    await expect(
+      restoreDesktopPreCutoverBackup({
+        ...options(value),
+        onBoundary: (boundary) => {
+          if (boundary === "database-published") throw new Error("CRASH:database-published");
+        },
+      }),
+    ).rejects.toThrow("CRASH:database-published");
+    const marker = await recoveryMarker(value);
+    const archive = path.join(
+      value.legacy,
+      "backups",
+      "desktop-authority-v1",
+      "explicit-recovery",
+      marker.archiveId,
+    );
+    await writeFile(value.backup, "corrupted backup");
+    const temporary = path.join(value.server, "junban.db.explicit-recovery.rollback.tmp");
+    await writeFile(temporary, "partial rollback", { mode: 0o600 });
+    await writeFile(path.join(archive, "junban.db"), "tampered archive source");
+
+    await expect(resolvePendingDesktopExplicitRecovery(options(value))).rejects.toThrow(
+      "DESKTOP_RECOVERY_ARCHIVE_INVALID",
+    );
+    expect(await readFile(temporary, "utf8")).toBe("partial rollback");
   });
 
   it("restores the complete archived generation if the authorized backup becomes unverifiable", async () => {

@@ -226,6 +226,27 @@ async function readBoundedPlainFile(filePath: string, maximumBytes: number): Pro
   return readFile(filePath);
 }
 
+/** Remove only a bounded plain temporary after its authoritative source is verified. */
+async function discardRecognizedTemporary(
+  filePath: string,
+  maximumBytes: number,
+  errorCode: string,
+): Promise<boolean> {
+  let details;
+  try {
+    details = await lstat(filePath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw new Error(errorCode);
+  }
+  if (details.isSymbolicLink() || !details.isFile() || details.size > maximumBytes) {
+    throw new Error(errorCode);
+  }
+  await rm(filePath);
+  await syncDirectory(path.dirname(filePath));
+  return true;
+}
+
 async function sha256File(filePath: string, expectedSize?: number): Promise<string> {
   const details = await stat(filePath);
   if (
@@ -488,10 +509,24 @@ async function pendingRecoveryMarker(paths: RecoveryPaths): Promise<RecoveryMark
     return marker;
   }
 
-  const marker = await readRecoveryMarker(paths.markerTemp);
-  await rename(paths.markerTemp, paths.marker);
-  await syncDirectory(paths.serverDirectory);
-  return marker;
+  try {
+    const marker = await readRecoveryMarker(paths.markerTemp);
+    await rename(paths.markerTemp, paths.marker);
+    await syncDirectory(paths.serverDirectory);
+    return marker;
+  } catch (error) {
+    if (!(error instanceof Error) || error.message !== "DESKTOP_RECOVERY_TRANSITION_INVALID") {
+      throw error;
+    }
+    // No final marker means no destructive boundary could have started. A
+    // bounded plain incomplete publication is therefore stale and disposable.
+    await discardRecognizedTemporary(
+      paths.markerTemp,
+      RECOVERY_MARKER_MAX_BYTES,
+      "DESKTOP_RECOVERY_TRANSITION_INVALID",
+    );
+    return null;
+  }
 }
 
 function abortIfRequested(options: DesktopExplicitRecoveryOptions): void {
@@ -540,20 +575,30 @@ async function ensureArchive(
     }
     if (await exactPlainArtifact(destination, artifact)) {
       if (await exists(temporary)) {
-        if (!(await exactPlainArtifact(temporary, artifact))) {
-          throw new Error("DESKTOP_RECOVERY_ARCHIVE_INVALID");
-        }
-        await rm(temporary);
-        await syncDirectory(archive);
+        // A verified final archive artifact is a complete authoritative copy;
+        // any bounded plain copy temporary is stale after an interrupted sync.
+        await discardRecognizedTemporary(
+          temporary,
+          DESKTOP_STORAGE_DATABASE_MAX_BYTES,
+          "DESKTOP_RECOVERY_ARCHIVE_INVALID",
+        );
       }
       continue;
     }
     if (await exists(destination)) throw new Error("DESKTOP_RECOVERY_ARCHIVE_INVALID");
-    if (await exists(temporary)) {
-      if (!(await exactPlainArtifact(temporary, artifact))) {
-        throw new Error("DESKTOP_RECOVERY_ARCHIVE_INVALID");
+    if ((await exists(temporary)) && !(await exactPlainArtifact(temporary, artifact))) {
+      // The live generation remains authoritative until archive publication.
+      // Do not discard a partial copy unless that exact source still verifies.
+      if (!(await exactPlainArtifact(source, artifact))) {
+        throw new Error("DESKTOP_RECOVERY_CURRENT_DATABASE_CHANGED");
       }
-    } else {
+      await discardRecognizedTemporary(
+        temporary,
+        DESKTOP_STORAGE_DATABASE_MAX_BYTES,
+        "DESKTOP_RECOVERY_ARCHIVE_INVALID",
+      );
+    }
+    if (!(await exists(temporary))) {
       if (!(await exactPlainArtifact(source, artifact))) {
         throw new Error("DESKTOP_RECOVERY_CURRENT_DATABASE_CHANGED");
       }
@@ -594,11 +639,16 @@ async function removeWalSidecars(
 }
 
 async function stageBackup(paths: RecoveryPaths, marker: RecoveryMarker): Promise<void> {
+  if ((await validSqliteSha256(paths.backup)) !== marker.backupSha256) {
+    throw new Error("DESKTOP_RECOVERY_BACKUP_INVALID");
+  }
   if (await exists(paths.databaseStage)) {
-    if ((await validSqliteSha256(paths.databaseStage)) !== marker.backupSha256) {
-      throw new Error("DESKTOP_RECOVERY_STAGE_INVALID");
-    }
-    return;
+    if ((await validSqliteSha256(paths.databaseStage)) === marker.backupSha256) return;
+    await discardRecognizedTemporary(
+      paths.databaseStage,
+      DESKTOP_STORAGE_DATABASE_MAX_BYTES,
+      "DESKTOP_RECOVERY_STAGE_INVALID",
+    );
   }
   await copyFile(paths.backup, paths.databaseStage);
   if (process.platform !== "win32") await chmod(paths.databaseStage, 0o600);
@@ -617,7 +667,11 @@ async function publishBackup(
   await stageBackup(paths, marker);
   const destination = path.join(paths.serverDirectory, "junban.db");
   if ((await validSqliteSha256(destination)) === marker.backupSha256) {
-    await rm(paths.databaseStage, { force: true });
+    await discardRecognizedTemporary(
+      paths.databaseStage,
+      DESKTOP_STORAGE_DATABASE_MAX_BYTES,
+      "DESKTOP_RECOVERY_STAGE_INVALID",
+    );
     await syncDirectory(paths.serverDirectory);
     await options.onBoundary?.("database-published");
     return;
@@ -634,7 +688,11 @@ async function publishBackup(
     await rename(paths.databaseStage, destination);
   } catch (error) {
     if ((await validSqliteSha256(destination)) !== marker.backupSha256) throw error;
-    await rm(paths.databaseStage, { force: true });
+    await discardRecognizedTemporary(
+      paths.databaseStage,
+      DESKTOP_STORAGE_DATABASE_MAX_BYTES,
+      "DESKTOP_RECOVERY_STAGE_INVALID",
+    );
   }
   await syncFile(destination);
   await syncDirectory(paths.serverDirectory);
@@ -670,11 +728,16 @@ async function restoreArchivedGeneration(
       artifact.name === "junban.db"
         ? paths.databaseRollbackStage
         : path.join(paths.serverDirectory, `${artifact.name}.explicit-recovery.rollback.tmp`);
-    if (await exists(temporary)) {
-      if (!(await exactPlainArtifact(temporary, artifact))) {
-        throw new Error("DESKTOP_RECOVERY_ROLLBACK_CONFLICT");
-      }
-    } else {
+    if ((await exists(temporary)) && !(await exactPlainArtifact(temporary, artifact))) {
+      // The archive was verified immediately above and is the only rollback
+      // source, so a bounded partial stage can be safely recreated from it.
+      await discardRecognizedTemporary(
+        temporary,
+        DESKTOP_STORAGE_DATABASE_MAX_BYTES,
+        "DESKTOP_RECOVERY_ROLLBACK_CONFLICT",
+      );
+    }
+    if (!(await exists(temporary))) {
       await copyFile(source, temporary);
       if (process.platform !== "win32") await chmod(temporary, 0o600);
       await syncFile(temporary);

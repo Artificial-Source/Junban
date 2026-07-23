@@ -217,6 +217,7 @@ Required evidence:
 - No packaged call reaches `bootstrapWeb()` or `saveDbFile()`.
 - Legacy recovery matrix matches prior eligibility rules and rejects ambiguous states without writes.
 - Sidecar resources start without system Node or repository files.
+- Explicit-recovery replay discards only bounded plain recognized temporaries after its current generation, retained backup, or archive source has exactly hash-verified; injected partial marker, archive, restore-to-active, and DB/WAL/SHM rollback stages deterministically finish or fully roll back, while invalid sources and symlink/directory/oversized states fail closed without deletion.
 - Each release target loads its native addon and passes authenticated health/API smoke.
 - Tray-close retains the child; Quit/restart drains it; crash produces recovery UI.
 - Hosted-disabled rejects unapproved Host values and does not serve the remote frontend. Hosted-enabled admits only configured hostnames and still requires the token.
@@ -260,7 +261,7 @@ Findings ledger format:
 | UDS-PLAN-004 | fixed | New server DB path, old-version guard, and conservative post-ready rollback boundary prevent silent loss. |
 | UDS-PLAN-005 | fixed | Required reviews now run sequentially, one specialist at a time, with a stable ledger. |
 | UDS-DB-001 | fixed | The recovery command now launches the bundled one-shot, which acquires the shared SQLite owner guard before filesystem mutation. A real competing owner returns protocol code `OWNER_ACTIVE`; `explicit-recovery.test.ts` hashes backup/authority/main/WAL/SHM before and after and proves no archive or transition marker was created. |
-| UDS-DB-002 | fixed | `explicit-recovery.json` is synced and hash-binds the authorized backup plus exact current main/WAL/SHM generation before mutation. Boundary-injection tests replay marker/archive/WAL-removal/main-publication/cleanup crashes, and a corrupted backup restores the complete archive. Normal startup resolves pending state under the guard before service bootstrap. |
+| UDS-DB-002 | fixed | `explicit-recovery.json` is synced and hash-binds the authorized backup plus exact current main/WAL/SHM generation before mutation. Under the acquired authoritative guard, bounded plain partial marker, archive-copy, restore-to-active, and DB/WAL/SHM rollback stages are discarded only after their authoritative source exactly hash-verifies; symlink/directory/oversized and source/archive tampering fail closed without deletion. Boundary-injection tests deterministically replay to completion or exact rollback, and normal startup resolves pending state before service bootstrap. |
 | UDS-DB-003 | fixed | `BEGIN EXCLUSIVE` is authoritative; bounded plain stale, empty, partial, live-reused-PID, and atomic-temp diagnostics are reclaimed only afterward and replaced atomically. Focused tests preserve active-guard exclusion and fail closed for symlink, directory, and oversized marker entries. |
 
 ## Artifacts and Notes
@@ -319,3 +320,14 @@ Recorded local evidence (Node 22.22.0/module ABI 127, pnpm 10.29.1, Rust 1.93.0,
 - `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, and `cargo test --locked` — passed; 21 Rust tests passed.
 - Rebuilt `x86_64-unknown-linux-gnu` target-native resources, prepared and manifest-verified the Tauri artifact, and passed `pnpm test:desktop-server`. The staged smoke ran recovery without an API token while its configured HTTP port was occupied, verified exact backup publication and DB/WAL/SHM archive bytes, received only the bounded completion message, and observed clean process exit.
 - Broad `pnpm test` ran 4,580 tests: 4,573 passed and 5 skipped; two assertions in `tests/config/tauri-hardening.test.ts` failed because baseline `6a44075` already grants Quick Capture the read-only `allow-desktop-runtime-config` permission while those unchanged assertions still require it absent. Neither file is changed by this remediation; the scoped packaged-runtime, renderer-cutover, and Quick Capture tests pass. Per scope, this unrelated baseline inconsistency is reported rather than changed.
+
+### UDS-DB-002 partial-temporary replay follow-up
+
+Closed the final crash-resumption gap without expanding into Phase 3. Under the already-held owner guard, a bounded plain partial temp is discarded only after the exact live source, retained backup, or completed archive source has hash-verified. An unpublished malformed marker temp is discarded only when no final marker exists, before any destructive boundary can begin. Final markers, symlinks, directories, oversized entries, and tampered sources/archive generations remain fail-closed and are not deleted.
+
+Recorded local evidence (Node 22.22.0, pnpm 10.29.1, Linux x86_64):
+
+- `tests/desktop-server/explicit-recovery.test.ts` — 15/15 passed, including deterministic partial marker/archive/restore-to-active/DB-WAL-SHM rollback replay, source/archive tampering, and unsafe marker-temp rejection.
+- `pnpm test:packaged-runtime` — 8 files / 67 tests passed.
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`, and `pnpm docs:check` — passed.
+- `pnpm build`, `pnpm build:desktop-server`, and `pnpm test:desktop-server` — passed; the manifest-verified staged target-native smoke completed.

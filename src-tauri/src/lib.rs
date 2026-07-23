@@ -53,6 +53,38 @@ struct ShutdownRequestPayload {
 struct ShutdownHandshake {
     requested: Option<ShutdownAction>,
     approved: bool,
+    // This becomes true only after the main renderer has installed its event
+    // listener and native has positively accepted its readiness command.
+    renderer_shutdown_bridge_ready: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ShutdownRequestDisposition {
+    Ignore,
+    EmitToRenderer(ShutdownAction),
+    NativeFallback(ShutdownAction),
+}
+
+fn begin_shutdown_request(
+    handshake: &mut ShutdownHandshake,
+    action: ShutdownAction,
+) -> ShutdownRequestDisposition {
+    if handshake.requested.is_some() {
+        return ShutdownRequestDisposition::Ignore;
+    }
+    if handshake.renderer_shutdown_bridge_ready {
+        handshake.requested = Some(action);
+        ShutdownRequestDisposition::EmitToRenderer(action)
+    } else {
+        // No renderer bridge is known to be able to acknowledge this request.
+        // Do not leave a pending request that can wait forever.
+        ShutdownRequestDisposition::NativeFallback(action)
+    }
+}
+
+fn clear_shutdown_request(handshake: &mut ShutdownHandshake) {
+    handshake.requested = None;
+    handshake.approved = false;
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
@@ -349,22 +381,62 @@ fn hides_instead_of_closing(label: &str) -> bool {
     label == MAIN_WINDOW_LABEL || label == QUICK_CAPTURE_WINDOW_LABEL
 }
 
-fn request_shutdown<R: tauri::Runtime>(app: &tauri::AppHandle<R>, action: ShutdownAction) {
-    let state = app.state::<Mutex<ShutdownHandshake>>();
-    {
-        let mut handshake = state.lock().expect("shutdown handshake lock poisoned");
-        if handshake.requested.is_some() {
-            return;
-        }
-        handshake.requested = Some(action);
-    }
+fn finish_native_shutdown<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    action: ShutdownAction,
+) -> Result<(), String> {
+    app.state::<DesktopRuntimeState>()
+        .stop()
+        .map_err(|error| format!("{}: {}", error.code, error.message))?;
 
-    let payload = ShutdownRequestPayload { action };
-    if let Err(error) = app.emit_to(MAIN_WINDOW_LABEL, SHUTDOWN_REQUESTED_EVENT, payload) {
+    let state = app.state::<Mutex<ShutdownHandshake>>();
+    let mut handshake = state
+        .lock()
+        .map_err(|_| "shutdown handshake lock poisoned")?;
+    handshake.requested = None;
+    handshake.approved = true;
+    drop(handshake);
+
+    match action {
+        ShutdownAction::Quit => app.exit(0),
+        ShutdownAction::Restart => app.restart(),
+    }
+    Ok(())
+}
+
+fn request_shutdown<R: tauri::Runtime>(app: &tauri::AppHandle<R>, action: ShutdownAction) {
+    let disposition = {
+        let state = app.state::<Mutex<ShutdownHandshake>>();
         let mut handshake = state.lock().expect("shutdown handshake lock poisoned");
-        handshake.requested = None;
-        eprintln!("Failed to request a durable Junban shutdown: {error}");
-        show_main_window(app);
+        begin_shutdown_request(&mut handshake, action)
+    };
+
+    match disposition {
+        ShutdownRequestDisposition::Ignore => {}
+        ShutdownRequestDisposition::NativeFallback(action) => {
+            // Before native readiness there is no confirmed renderer listener.
+            // Stop the owned runtime first; if that fails, retain authority,
+            // clear the pending state, and reveal the recovery surface.
+            if let Err(error) = finish_native_shutdown(app, action) {
+                let state = app.state::<Mutex<ShutdownHandshake>>();
+                let mut handshake = state.lock().expect("shutdown handshake lock poisoned");
+                clear_shutdown_request(&mut handshake);
+                drop(handshake);
+                eprintln!("Junban could not stop desktop storage before native shutdown: {error}");
+                show_main_window(app);
+            }
+        }
+        ShutdownRequestDisposition::EmitToRenderer(action) => {
+            let payload = ShutdownRequestPayload { action };
+            if let Err(error) = app.emit_to(MAIN_WINDOW_LABEL, SHUTDOWN_REQUESTED_EVENT, payload) {
+                let state = app.state::<Mutex<ShutdownHandshake>>();
+                let mut handshake = state.lock().expect("shutdown handshake lock poisoned");
+                clear_shutdown_request(&mut handshake);
+                drop(handshake);
+                eprintln!("Failed to request a durable Junban shutdown: {error}");
+                show_main_window(app);
+            }
+        }
     }
 }
 
@@ -400,23 +472,7 @@ fn complete_shutdown(
         }
     }
 
-    app.state::<DesktopRuntimeState>()
-        .stop()
-        .map_err(|error| format!("{}: {}", error.code, error.message))?;
-
-    {
-        let mut handshake = state
-            .lock()
-            .map_err(|_| "shutdown handshake lock poisoned")?;
-        handshake.requested = None;
-        handshake.approved = true;
-    }
-
-    match action {
-        ShutdownAction::Quit => app.exit(0),
-        ShutdownAction::Restart => app.restart(),
-    }
-    Ok(())
+    finish_native_shutdown(&app, action)
 }
 
 #[tauri::command]
@@ -440,11 +496,14 @@ fn renderer_ready_for_shutdown(
         return Err("Only the main window may acknowledge shutdown readiness".into());
     }
 
-    let pending = app
-        .state::<Mutex<ShutdownHandshake>>()
-        .lock()
-        .map_err(|_| "shutdown handshake lock poisoned")?
-        .requested;
+    let pending = {
+        let state = app.state::<Mutex<ShutdownHandshake>>();
+        let mut handshake = state
+            .lock()
+            .map_err(|_| "shutdown handshake lock poisoned")?;
+        handshake.renderer_shutdown_bridge_ready = true;
+        handshake.requested
+    };
     if let Some(action) = pending {
         app.emit_to(
             MAIN_WINDOW_LABEL,
@@ -610,9 +669,10 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        hides_instead_of_closing, launch_args_request_hidden, native_notification_body,
-        validate_native_reminder_payload, NativeReminderPayload, ReminderHeartbeatState,
-        ShutdownAction, ShutdownRequestPayload, REMINDER_OCCURRENCE_ID_MAX_CHARS,
+        begin_shutdown_request, clear_shutdown_request, hides_instead_of_closing,
+        launch_args_request_hidden, native_notification_body, validate_native_reminder_payload,
+        NativeReminderPayload, ReminderHeartbeatState, ShutdownAction, ShutdownHandshake,
+        ShutdownRequestDisposition, ShutdownRequestPayload, REMINDER_OCCURRENCE_ID_MAX_CHARS,
         REMINDER_TASK_ID_MAX_CHARS, REMINDER_TITLE_MAX_CHARS,
     };
 
@@ -644,6 +704,47 @@ mod tests {
 
         assert_eq!(quit, serde_json::json!({ "action": "quit" }));
         assert_eq!(restart, serde_json::json!({ "action": "restart" }));
+    }
+
+    #[test]
+    fn pre_readiness_shutdown_uses_native_fallback_without_leaving_a_pending_request() {
+        let mut handshake = ShutdownHandshake::default();
+
+        assert_eq!(
+            begin_shutdown_request(&mut handshake, ShutdownAction::Quit),
+            ShutdownRequestDisposition::NativeFallback(ShutdownAction::Quit)
+        );
+        assert_eq!(handshake.requested, None);
+        assert!(!handshake.approved);
+        assert!(!handshake.renderer_shutdown_bridge_ready);
+
+        // A failed native fallback must leave the next Quit/Restart request
+        // retryable rather than claiming it was approved.
+        clear_shutdown_request(&mut handshake);
+        assert_eq!(
+            begin_shutdown_request(&mut handshake, ShutdownAction::Restart),
+            ShutdownRequestDisposition::NativeFallback(ShutdownAction::Restart)
+        );
+        assert_eq!(handshake.requested, None);
+        assert!(!handshake.approved);
+    }
+
+    #[test]
+    fn ready_renderer_receives_one_pending_shutdown_request() {
+        let mut handshake = ShutdownHandshake {
+            renderer_shutdown_bridge_ready: true,
+            ..ShutdownHandshake::default()
+        };
+
+        assert_eq!(
+            begin_shutdown_request(&mut handshake, ShutdownAction::Quit),
+            ShutdownRequestDisposition::EmitToRenderer(ShutdownAction::Quit)
+        );
+        assert_eq!(handshake.requested, Some(ShutdownAction::Quit));
+        assert_eq!(
+            begin_shutdown_request(&mut handshake, ShutdownAction::Restart),
+            ShutdownRequestDisposition::Ignore
+        );
     }
 
     #[test]

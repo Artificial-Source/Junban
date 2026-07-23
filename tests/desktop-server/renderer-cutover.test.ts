@@ -51,7 +51,7 @@ describe("packaged renderer authority gate", () => {
     const main = await readFile(path.join(ROOT, "src/ui/main.tsx"), "utf8");
     const graph = await collectStaticGraph("src/ui/start-quick-capture.tsx");
     const relative = [...graph].map((file) => path.relative(ROOT, file).replaceAll("\\", "/"));
-    const packagedGate = main.indexOf("if (!isPackagedDesktopRenderer())");
+    const packagedGate = main.indexOf("if (!packagedDesktop)");
     const quickAdmission = main.indexOf(
       "await loadPackagedQuickCaptureRuntimeConfig()",
       packagedGate,

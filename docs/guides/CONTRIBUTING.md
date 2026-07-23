@@ -248,6 +248,18 @@ describe("parseTask", () => {
 });
 ```
 
+## Public Screenshots and Community Entry Points
+
+The root [CONTRIBUTING.md](../../CONTRIBUTING.md) is the short public contribution entry point; this guide remains canonical. Public questions use the repository's **Question or Support** issue form, while private vulnerability reports follow [`.github/SECURITY.md`](../../.github/SECURITY.md). Do not direct contributors to GitHub Discussions: they are disabled for this repository.
+
+README screenshots are curated documentation assets, not general test output. Run the dedicated capture only when intentionally refreshing the generated set:
+
+```bash
+pnpm screenshots:readme
+```
+
+Use Node.js 22 and inspect the result before committing. The command owns only the documented generated PNGs and uses isolated synthetic data at a fixed date; it must not be folded into normal E2E runs. `hosted-access-dark.png` is a separate manual capture from a real isolated packaged runtime, never a Vite simulation. Follow [`screenshots/README.md`](../../screenshots/README.md) for exact filenames, dimensions, privacy/redaction requirements, and ownership. Never commit real task content, API tokens, filesystem paths, credentials, or private hostnames in public assets.
+
 ## Plugin Registry Submission
 
 To add your plugin to the community registry:
@@ -323,6 +335,7 @@ See [ROADMAP.md](../planning/ROADMAP.md) for sprint history and project status.
 
 ## Questions?
 
-- Open a GitHub issue for bugs or feature discussions
-- Check existing issues before creating new ones
-- Be respectful — ASF values constructive discourse
+- Use the **Question or Support** issue form for public setup and usage help; check existing issues first.
+- Use the Bug Report and Feature Request forms for their respective routes.
+- Do not include tokens, filesystem paths, task content, or secrets in public reports.
+- Follow [`.github/SECURITY.md`](../../.github/SECURITY.md) for private vulnerability reporting.

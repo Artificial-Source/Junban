@@ -193,6 +193,21 @@ Activation test path:
 
 Signing secrets are referenced only by narrowly named steps in the post-build `sign-desktop` job, and only after `release-signing` required-reviewer approval. Unsigned desktop builders, verification, CLI, assembly, draft staging, and publication jobs do not receive signing credentials. This YAML boundary is effective only after an administrator has externally activated the required reviewers, prevented self-review/bypass, moved secrets into the Environment, and enabled immutable `v*` tag rules; checked-in workflow text cannot enforce those repository settings.
 
+## Public Repository Release Readiness
+
+Complete this source-controlled checklist for each release candidate before staging a draft. It supplements—not replaces—the protected workflow and external release gates below.
+
+- [ ] Run `pnpm screenshots:readme` with Node.js 22 when README product images change; inspect the generated set, retain only current assets, and confirm the packaged-only hosted-access capture came from a real isolated package.
+- [ ] Review README image alt text, captions, local links, stable-versus-next-release wording, install instructions, and trust-state language. Run `pnpm docs:check` and verify no public asset or document exposes task content, tokens, filesystem paths, private hostnames, or credentials.
+- [ ] Update the changelog and release-facing links. Describe code-signing, notarization, checksums, attestations, and package availability only when evidence for that release exists; label any unsigned channel honestly.
+- [ ] Confirm `git diff --check`, `git status --short`, and the release-artifact inventory/checksum gates leave no unexpected or stale artifact. Do not publish from a dirty or unreviewed tree.
+
+These are maintainer actions outside this repository commit and must be recorded with release evidence rather than checked off by source changes:
+
+- [ ] Review GitHub's community profile: contribution/support/security routes, issue forms, and any maintainer-approved Code of Conduct policy.
+- [ ] Set or review the repository description, homepage, useful topics, and social-preview image in GitHub settings. Suggested description: "Local-first task management for desktop, web, CLI, MCP, and optional AI, voice, and plugins." Suggested topics: `task-management`, `productivity`, `local-first`, `privacy`, `tauri`, `sqlite`, `mcp`, `plugins`.
+- [ ] Review the GitHub release body, package links, and displayed trust-state labels against the final artifacts. Existing release bodies are not changed by this checklist.
+
 ## Release Preparation
 
 The desktop-server artifact is an active recursive Tauri resource (`resources/desktop-server/`, not a shallow wildcard). `node scripts/build-tauri-hook.mjs` derives the effective Cargo/Tauri target, runs the frontend build, builds a Node 22 target-native SEA runtime plus native `better-sqlite3` addon, stages the resource, and verifies its manifest. `node scripts/verify-tauri-desktop-server.mjs` is also the Tauri pre-bundle gate. After packaging, `node scripts/verify-tauri-bundle-resources.mjs --target <rust-target> --bundle <package-or-app>` validates the final Linux DEB, pre-DMG macOS `.app`, or final Windows **NSIS** setup executable. It extracts privately and disposably (including bounded nested NSIS archives), finds exactly one `desktop-server/artifact/manifest.json`, and reuses `verifyDesktopServerArtifact` to reject missing, extra, tampered, wrong-target, wrong-architecture, wrong-ABI, or wrong-version payloads. The verifier fails closed before or during extraction above 512 MiB cumulative archive input, 1 GiB cumulative extracted bytes, 50,000 files, 16 archives, or depth 4; all listing and extraction subprocesses have bounded output and a 30-second timeout. This is deliberately not MSI verification: every Windows row must build NSIS and the verifier checks that NSIS package. Never reuse a host artifact for another target, hand-edit the staged tree, bypass either verifier, or commit generated runtimes/addons. On each release target, retain build, manifest, smoke, installer, startup, authority-cutover, and recovery evidence; a local run proves only that host target.

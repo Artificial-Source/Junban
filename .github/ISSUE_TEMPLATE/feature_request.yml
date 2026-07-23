@@ -1,50 +1,56 @@
 name: Feature Request
-description: Suggest a new feature or improvement
+description: Suggest a focused improvement to Junban
 labels: ["enhancement"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe the user problem, not confidential data. Do not include API tokens, filesystem paths, task content, screenshots with personal information, or other secrets. Security vulnerabilities belong in SECURITY.md, not a feature request.
+
   - type: textarea
     id: problem
     attributes:
-      label: Problem
-      description: What problem does this feature solve? Is it related to a frustration?
+      label: Problem to solve
+      description: Who is affected, and what is difficult today?
     validations:
       required: true
 
   - type: textarea
     id: proposed-solution
     attributes:
-      label: Proposed solution
-      description: Describe the solution you'd like.
+      label: Proposed outcome
+      description: Describe the improvement and why it would help.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Tasks or projects
+        - Desktop app
+        - Hosted browser access
+        - Quick Capture
+        - CLI
+        - MCP
+        - Plugins
+        - AI or voice
+        - Calendar, Matrix, or productivity
+        - Other
     validations:
       required: true
 
   - type: textarea
     id: alternatives-considered
     attributes:
-      label: Alternatives considered
-      description: Any alternative solutions or features you've considered.
+      label: Alternatives or context
+      description: Optional. Share sanitized mockups or prior approaches if useful.
 
-  - type: dropdown
-    id: area
+  - type: checkboxes
+    id: privacy
     attributes:
-      label: Area
-      description: Which area of Junban does this relate to?
+      label: Privacy check
       options:
-        - Tasks
-        - Projects
-        - AI Assistant
-        - Plugins
-        - Voice
-        - Calendar
-        - UI/UX
-        - CLI
-        - MCP
-        - Other
-    validations:
-      required: true
-
-  - type: textarea
-    id: additional-context
-    attributes:
-      label: Additional context
-      description: Any other context, mockups, or screenshots about the feature request.
+        - label: I removed tokens, filesystem paths, task content, and other secrets.
+          required: true

@@ -283,4 +283,37 @@ describe("theme contrast tokens", () => {
 
     expect(contrastRatio(onWarning, warning)).toBeGreaterThanOrEqual(4.5);
   });
+
+  it("keeps the toast-in entrance animation fully opaque so portal moves cannot create transient low contrast", () => {
+    const css = readCss("src/ui/index.css");
+    const name = "@keyframes toast-in";
+    const start = css.indexOf(name);
+    expect(start, "@keyframes toast-in presence").toBeGreaterThanOrEqual(0);
+
+    const openingBrace = css.indexOf("{", start);
+    expect(openingBrace, "@keyframes toast-in opening brace").toBeGreaterThan(start);
+
+    let depth = 1;
+    let cursor = openingBrace + 1;
+    while (cursor < css.length && depth > 0) {
+      if (css[cursor] === "{") depth += 1;
+      if (css[cursor] === "}") depth -= 1;
+      cursor += 1;
+    }
+    expect(depth, "@keyframes toast-in braces balanced").toBe(0);
+
+    const keyframeBody = css.slice(openingBrace + 1, cursor - 1);
+    // Strip comments so an explanatory note cannot be mistaken for a declaration.
+    const declarations = keyframeBody.replace(/\/\*[\s\S]*?\*\//g, "");
+
+    // The entrance must retain slide/translate motion (horizontal centering plus
+    // a vertical slide) so the toast still animates in.
+    expect(declarations, "toast-in keeps translate motion").toMatch(/translate/);
+
+    // Opacity must never animate: a restarted entrance (e.g. when
+    // RecoveryNoticeProvider re-parents the toast host into Focus Mode) would
+    // otherwise composite actionable toast text/background at partial opacity
+    // and produce transient WCAG contrast failures.
+    expect(declarations, "toast-in must not animate opacity").not.toMatch(/opacity/);
+  });
 });

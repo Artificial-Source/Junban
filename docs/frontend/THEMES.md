@@ -185,7 +185,7 @@ Appearance exposes all 19 `DEFAULT_PROJECT_COLORS`; onboarding adds its own opti
   - `slide-up-fade` -- translate Y + fade
   - `scale-fade-in` -- scale 0.95 + fade
   - `drop-fade-in` -- translate Y from above + fade
-  - `toast-in` -- translate X from right + fade (for toast notifications)
+  - `toast-in` -- vertical slide (translateY) with centered translateX held constant; no opacity change so text/background stay fully opaque and contrast-safe even when the host is re-parented (for toast notifications)
   - `pop-in` -- scale 0 to 1 (for FAB)
 
 ## 9+ remediation notes
@@ -194,3 +194,4 @@ Appearance exposes all 19 `DEFAULT_PROJECT_COLORS`; onboarding adds its own opti
 - Decorative and semantic accent roles are separate. Do not use raw `--color-accent` as text, a focus indicator, a control boundary, or a filled action background.
 - Keep each static semantic fallback before its relative-color override, and keep all `oklch(from ...)` declarations inside the exact feature query. Runtime settings may set only `--color-accent`.
 - Runtime browser coverage protects every selectable accent, arbitrary valid persisted hex values, CSS state indicators, and forced-colors roles/focus outlines across all built-in themes.
+- The `toast-in` entrance animation is slide-only and never animates opacity. Re-parenting the toast host (e.g. `RecoveryNoticeProvider` moving an actionable toast into Focus Mode) can restart the animation, so a fading entrance would composite `[data-toast-action]` text at partial opacity and produce transient WCAG contrast failures. `tests/ui/themes/contrast.test.ts` guards that the keyframe keeps translate motion and declares no `opacity`.

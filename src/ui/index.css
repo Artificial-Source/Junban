@@ -178,12 +178,13 @@
 }
 
 @keyframes toast-in {
+  /* Slide only: never animate opacity so re-parenting the toast host
+     (e.g. RecoveryNoticeProvider moving it into Focus Mode) cannot restart
+     the entrance at partial opacity and expose transient low-contrast text. */
   from {
-    opacity: 0;
     transform: translateX(-50%) translateY(12px);
   }
   to {
-    opacity: 1;
     transform: translateX(-50%) translateY(0);
   }
 }

@@ -40,7 +40,7 @@ Restore the protected `developer` CI pipeline after a newly published transitive
 - [x] Refresh Rust risk-review evidence and owning documentation.
 - [x] Run required repository-side validation; remaining PR/CI and publication evidence is not claimed.
 - [x] Stabilize and revalidate the explicit-recovery crash-boundary aggregate under full coverage.
-- [ ] Complete specialist review and close findings.
+- [x] Complete the integrated specialist review, fix RA-MCP-002, and pass focused re-review plus the PostCSS delta review.
 - [ ] Open PR, obtain required checks, merge, and verify alert state.
 
 ## Surprises & Discoveries
@@ -103,7 +103,7 @@ Preserve strict freshness, one approving review, stale-review dismissal, convers
 
 ## Outcomes & Retrospective
 
-Repository-side implementation and local validation for the previously recorded findings are complete; this overnight PostCSS remediation is fixed locally pending commit and publication. GitHub alert reconciliation, PR checks, review, merge, and post-merge verification remain outside this commit and are not claimed.
+Repository-side implementation, local validation, and specialist review are complete, including the overnight PostCSS remediation. GitHub alert reconciliation, PR checks, approval, merge, and post-merge verification remain pending and are not claimed.
 
 ## Context and Orientation
 
@@ -172,8 +172,9 @@ gh api repos/Artificial-Source/Junban/dependabot/alerts/42
 - `pnpm rust:audit` passed with zero vulnerabilities and 17 individually reviewed warnings; `(cd src-tauri && cargo check --locked)` passed.
 - `pnpm lint`, `pnpm docs:check`, `pnpm format:check`, and `pnpm typecheck` passed; `git diff --check` was clean before commit.
 - Final `pnpm check` passed: 381 files, 4,719 tests passed and 5 skipped; the count includes the MCP cleanup regression test added after the prior review.
-- Final serial `pnpm test:coverage` passed over the same 4,719 tests and 5 skips with 77.28% statements, 67.95% branches, 78.09% functions, and 79.45% lines.
+- Final serial `pnpm test:coverage` passed over the same 4,719 tests and 5 skips with 77.27% statements, 67.93% branches, 78.09% functions, and 79.44% lines.
 - `pnpm test:e2e:smoke` passed 36/36 and `pnpm build` passed. The initial parallel coverage attempt's unrelated timeout failures are retained as diagnostic evidence; the serial canonical coverage gate is authoritative.
+- After the overnight PostCSS disclosure, frozen install and both low-threshold audits passed, every PostCSS edge resolved to 8.5.23, and build/typecheck/format/docs checks passed again.
 
 Required local evidence:
 
@@ -205,7 +206,7 @@ Required GitHub evidence:
 ## Reviewers and Checkpoints
 
 - Planning checkpoint: independent implementation-plan review before code changes. Initial result: NOT APPROVED with RA-DELIVERY-001 and RA-REVIEW-001; both plan defects were corrected before re-review.
-- Final gate: one integrated specialist artifact must explicitly cover (1) security and adversarial/red-team analysis, (2) MCP API-contract and runtime integration, (3) documentation accuracy, and (4) CI/test/release correctness. Any unsupported perspective requires an additional named checkpoint before completion.
+- Final gate: the integrated security specialist covered security/adversarial analysis, MCP API-contract/runtime integration, documentation accuracy, and CI/test/release correctness. Initial result was NOT APPROVED for RA-MCP-002; the cleanup was hardened and the focused re-review returned APPROVED with no blocker. The later PostCSS delta review also returned APPROVED.
 - Finding ledger:
 
 | ID | Status | Finding | Resolution |
@@ -216,11 +217,11 @@ Required GitHub evidence:
 | RA-DELIVERY-001 | fixed | Plan did not verify effective protection or bind checks/runs to immutable SHAs | Added pre/post protection snapshots, exact current contexts, non-bypass approval, and SHA-bound PR/merge evidence |
 | RA-REVIEW-001 | fixed | Plan's single review gate did not name required risk perspectives | Required one explicit integrated artifact covering security/adversarial, MCP contract/integration, docs, and CI/test/release, with fallback specialist gates |
 | RA-MCP-002 | fixed | MCP SDK Hono override test could hang on an unexpected active SSE response by clearing its request-abort timer and awaiting listener shutdown before transport cleanup | Cleanup now aborts the request before clearing its timer, closes the MCP transport and server in nested `finally` blocks before listener shutdown, then calls `server.close()` followed by `closeIdleConnections()` and `closeAllConnections()` with a 1-second bounded completion. A loopback-only regression holds an SSE response open, forces an assertion failure, and verifies ordered cleanup and response closure. |
-| CI-AUDIT-POSTCSS-002 | fixed locally | Overnight `GHSA-r28c-9q8g-f849` advisory affects PostCSS <=8.5.17 through source-map auto-loading path traversal/file disclosure; the direct dev/build dependency was locked at 8.5.15 | Raised the direct floor to `postcss: ^8.5.23`, regenerated the pnpm 10.29.1 lockfile, and will verify both low-threshold audits and the resolved graph locally. GitHub alert closure and publication are not claimed. |
+| CI-AUDIT-POSTCSS-002 | fixed locally | Overnight `GHSA-r28c-9q8g-f849` advisory affects PostCSS <=8.5.17 through source-map auto-loading path traversal/file disclosure; the direct dev/build dependency was locked at 8.5.15 | Raised the direct floor to `postcss: ^8.5.23`, regenerated the pnpm 10.29.1 lockfile, verified both low-threshold audits and every resolved PostCSS edge, and passed focused specialist delta review. GitHub closure/publication remain unclaimed. |
 
 ## Artifacts and Notes
 
 - Failed CI: https://github.com/Artificial-Source/Junban/actions/runs/30053411457
 - npm alert: https://github.com/Artificial-Source/Junban/security/dependabot/83
 - Rust alert: https://github.com/Artificial-Source/Junban/security/dependabot/42
-- Advisory identities: `GHSA-frvp-7c67-39w9`, `GHSA-wrw7-89jp-8q8g`, `RUSTSEC-2024-0429`
+- Advisory identities: `GHSA-frvp-7c67-39w9`, `GHSA-r28c-9q8g-f849`, `GHSA-wrw7-89jp-8q8g`, `RUSTSEC-2024-0429`

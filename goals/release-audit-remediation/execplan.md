@@ -14,19 +14,19 @@ Restore the protected `developer` CI pipeline after a newly published transitive
 - Junban's MCP server imports `McpServer` and `StdioServerTransport`; the SDK's optional Node streamable-HTTP wrapper imports `getRequestListener`, which `@hono/node-server@2.0.11` still exports.
 - `GHSA-wrw7-89jp-8q8g` / `RUSTSEC-2024-0429` affects `glib@0.18.5`. The locked path is Tauri 2.11.5 -> GTK 0.18.2 -> glib 0.18.5. GTK requires `glib ^0.18`; the patched glib line starts at 0.20. Tauri 2.11.5 remains current.
 - `src-tauri/audit-allowlist.json` already records the glib issue as Linux-desktop, affected-but-not-known-reachable, reviewed on a fixed cadence, and expiring 2026-10-12.
-- GitHub currently reports two open Dependabot alerts: npm alert 83 and Rust alert 42.
+- GitHub originally reported two open Dependabot alerts: npm alert 83 and Rust alert 42. After delivery, alert 83 is fixed and alert 42 is dismissed as the documented `tolerable_risk`; no Dependabot alert remains open.
 
 ## Target Acceptance Contract
 
 1. `pnpm-lock.yaml` contains no vulnerable `@hono/node-server@1.19.14` resolution.
 2. A version-scoped parent override forces only `@modelcontextprotocol/sdk@1.29.0` to use `@hono/node-server@2.0.11`.
 3. A real ephemeral HTTP integration test proves the SDK's `StreamableHTTPServerTransport` works through the forced v2 adapter, while existing MCP stdio tests remain green.
-4. Production and full pnpm audits pass at `--audit-level low`; GitHub npm alert 83 closes after merge.
+4. Production and full pnpm audits pass at `--audit-level low`; GitHub npm alert 83 closes after delivery.
 5. Rust audit policy and `cargo check --locked` pass. The glib alert is not called fixed or unused; it is dismissed as `tolerable_risk` with the exact upstream block, review date, expiry, and upgrade trigger.
 6. Changelog and release/Rust audit documentation accurately describe both decisions and the future review trigger.
 7. Work is delivered from the reviewed feature branch. After repeated GitHub REST and GraphQL HTTP 500 failures prevented PR creation, the maintainer explicitly authorized an administrator-bypass fast-forward to `developer`; no force push or history rewrite is used.
 8. Before delivery, the active `developer` protection is snapshotted and reconciled: stale required contexts `Lint, Typecheck & Test` and `Build Web App` are replaced by the exact current CI job names, while strict freshness, one approving review, stale-review dismissal, conversation resolution, force-push denial, and deletion denial remain unchanged. The snapshot is the rollback authority.
-9. The delivered commit SHA and successful `developer` CI bound to that exact SHA are recorded.
+9. Corrective code commit `324713cf0703195b2c6cdbf9fcd996ebb55351c8` has successful `developer` CI run `30123008240` bound to that exact SHA.
 10. No application behavior, public API, stored data, or trust boundary changes.
 
 ## Progress
@@ -47,7 +47,7 @@ Restore the protected `developer` CI pipeline after a newly published transitive
 - [x] Fast-forward the reviewed dependency remediation to `developer`; confirm npm alert 83 closes and Rust alert 42 remains dismissed.
 - [x] Diagnose the first complete six-job CI execution: four jobs passed, while both Playwright jobs timed out because Vite bound DNS-resolved `localhost` and Playwright probed IPv4.
 - [x] Bind `dev:full` Vite explicitly to `127.0.0.1`, wait for Hono liveness through Vite before test discovery, add focused configuration regressions, and pass local CI-mode smoke coverage.
-- [ ] Deliver the corrective descendant commit and verify all six CI jobs on the exact final SHA.
+- [x] Deliver corrective commit `324713cf0703195b2c6cdbf9fcd996ebb55351c8` and verify all six CI jobs in run `30123008240` on that exact SHA.
 
 ## Surprises & Discoveries
 
@@ -113,7 +113,7 @@ Preserve strict freshness, one approving review, stale-review dismissal, convers
 
 ## Outcomes & Retrospective
 
-The dependency remediation was delivered to `developer`; npm alert 83 closed automatically and Rust alert 42 remains dismissed under the machine-checked policy. The first full protected six-job run exposed one CI-only listener mismatch: four jobs passed, while both Playwright jobs timed out before test discovery. The focused IPv4 binding correction and regression test pass locally, including 36/36 CI-mode smoke tests. Corrective fast-forward delivery and exact-final-SHA six-job CI remain pending and are not claimed.
+The dependency remediation and CI listener correction are delivered to `developer`. npm alert 83 closed automatically; Rust alert 42 remains dismissed under the machine-checked bounded-risk policy; no Dependabot alert is open. Exact corrective SHA `324713cf0703195b2c6cdbf9fcd996ebb55351c8` passed all six required jobs in run `30123008240`: lint/format/docs/workflow trust/typecheck/unit, Rust policy/check, Playwright smoke, coverage, browser/Markdown performance, and production web build. Branch protection retains those exact six GitHub Actions checks, strict freshness, one approving review, stale-review dismissal, conversation resolution, and force-push/deletion denial. The maintainer-authorized fast-forward exception is recorded without claiming normal PR approval.
 
 ## Context and Orientation
 
@@ -225,19 +225,20 @@ Required GitHub evidence:
 
 | ID | Status | Finding | Resolution |
 | --- | --- | --- | --- |
-| CI-AUDIT-001 | local evidence complete | CI failed on vulnerable transitive Hono adapter | Scoped override, integration test, and clean local audits; GitHub alert state remains unverified until PR/merge |
+| CI-AUDIT-001 | fixed and delivered | CI failed on vulnerable transitive Hono adapter | Scoped override, integration test, clean local/default-branch audits, passing exact-SHA CI, and GitHub alert 83 closed automatically |
 | DEP-GLIB-001 | dismissed as tolerable risk | Inherited glib alert is upstream-blocked and not reachable through Junban's runtime behavior | GitHub alert 42 was dismissed with the bounded Tauri/GTK runtime rationale; `scripts/check-rust-advisories.mjs` continues to pin the exact advisory and fail on drift or any unexpected Rust advisory |
 | CI-FLAKE-001 | fixed | Full-suite coverage contention could exceed the five-second default for the five-boundary explicit-recovery aggregate | Added a test-local 15-second bound after isolated reproduction; full file, normal suite, and serial coverage pass |
 | RA-DELIVERY-001 | accepted process exception | Plan did not verify effective protection or bind checks/runs to immutable SHAs | Pre/post snapshots confirm only the six exact GitHub Actions check contexts changed and all other protection fields were preserved. Repeated PR-creation HTTP 500 failures and explicit maintainer authorization permit a descendant-only administrator-bypass fast-forward; exact delivered-SHA CI evidence remains required. |
 | RA-REVIEW-001 | fixed | Plan's single review gate did not name required risk perspectives | Required one explicit integrated artifact covering security/adversarial, MCP contract/integration, docs, and CI/test/release, with fallback specialist gates |
 | RA-MCP-002 | fixed | MCP SDK Hono override test could hang on an unexpected active SSE response by clearing its request-abort timer and awaiting listener shutdown before transport cleanup | Cleanup now aborts the request before clearing its timer, closes the MCP transport and server in nested `finally` blocks before listener shutdown, then calls `server.close()` followed by `closeIdleConnections()` and `closeAllConnections()` with a 1-second bounded completion. A loopback-only regression holds an SSE response open, forces an assertion failure, and verifies ordered cleanup and response closure. |
 | CI-AUDIT-POSTCSS-002 | fixed and delivered | Overnight `GHSA-r28c-9q8g-f849` advisory affects PostCSS <=8.5.17 through source-map auto-loading path traversal/file disclosure; the direct dev/build dependency was locked at 8.5.15 | Raised the direct floor to `postcss: ^8.5.23`, regenerated the pnpm 10.29.1 lockfile, verified both low-threshold audits and every resolved PostCSS edge, passed focused specialist delta review, and confirmed GitHub alert 83 closed after delivery. |
-| CI-E2E-BIND-003 | fixed locally | Both Playwright CI jobs timed out because the readiness probe used `127.0.0.1` while Vite bound DNS-resolved `localhost`, which can select IPv6 first on GitHub Ubuntu runners; frontend-only readiness could also race Hono startup | Bound only the `dev:full` Vite child to `127.0.0.1`, moved readiness to Hono `/api/health` through Vite, added config regressions, and passed focused plus CI-mode local smoke tests; exact-SHA GitHub rerun remains required. |
+| CI-E2E-BIND-003 | fixed and delivered | Both Playwright CI jobs timed out because the readiness probe used `127.0.0.1` while Vite bound DNS-resolved `localhost`, which can select IPv6 first on GitHub Ubuntu runners; frontend-only readiness could also race Hono startup | Bound only the `dev:full` Vite child to `127.0.0.1`, moved readiness to Hono `/api/health` through Vite, added config regressions, passed focused and CI-mode local smoke tests, and passed both Playwright jobs on exact corrective SHA `324713cf` in run `30123008240`. |
 
 ## Artifacts and Notes
 
 - Initial audit-failure CI: https://github.com/Artificial-Source/Junban/actions/runs/30053411457
 - First complete six-job CI and IPv4-listener evidence: https://github.com/Artificial-Source/Junban/actions/runs/30120961302
+- Successful corrective exact-SHA CI: https://github.com/Artificial-Source/Junban/actions/runs/30123008240
 - Published feature branch: `fix/release-audit-remediation` at the current ExecPlan commit. The temporary fallback branch used to rule out slash-name handling was deleted after reproducing the same GitHub PR-creation failure.
 - GitHub PR-creation failures returned REST request `8C2C:3BD5AF:EFC63F:34D5CDB:6A63BA91` and GraphQL request `8722:24085B:14895EE:49DDEE8:6A63BADE` server errors; no PR was created.
 - npm alert: https://github.com/Artificial-Source/Junban/security/dependabot/83

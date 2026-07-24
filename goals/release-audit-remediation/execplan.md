@@ -24,9 +24,9 @@ Restore the protected `developer` CI pipeline after a newly published transitive
 4. Production and full pnpm audits pass at `--audit-level low`; GitHub npm alert 83 closes after merge.
 5. Rust audit policy and `cargo check --locked` pass. The glib alert is not called fixed or unused; it is dismissed as `tolerable_risk` with the exact upstream block, review date, expiry, and upgrade trigger.
 6. Changelog and release/Rust audit documentation accurately describe both decisions and the future review trigger.
-7. Work is delivered through a feature branch and pull request. Required CI jobs pass before merge; no direct protected-branch bypass is used for this remediation.
-8. Before merge, the active `developer` protection is snapshotted and reconciled: stale required contexts `Lint, Typecheck & Test` and `Build Web App` are replaced by the exact current CI job names, while strict freshness, one approving review, stale-review dismissal, conversation resolution, force-push denial, and deletion denial remain unchanged. The snapshot is the rollback authority.
-9. The PR head SHA, successful checks bound to that SHA, merge commit SHA, and successful post-merge `developer` CI bound to the merge SHA are recorded.
+7. Work is delivered from the reviewed feature branch. After repeated GitHub REST and GraphQL HTTP 500 failures prevented PR creation, the maintainer explicitly authorized an administrator-bypass fast-forward to `developer`; no force push or history rewrite is used.
+8. Before delivery, the active `developer` protection is snapshotted and reconciled: stale required contexts `Lint, Typecheck & Test` and `Build Web App` are replaced by the exact current CI job names, while strict freshness, one approving review, stale-review dismissal, conversation resolution, force-push denial, and deletion denial remain unchanged. The snapshot is the rollback authority.
+9. The delivered commit SHA and successful `developer` CI bound to that exact SHA are recorded.
 10. No application behavior, public API, stored data, or trust boundary changes.
 
 ## Progress
@@ -43,7 +43,8 @@ Restore the protected `developer` CI pipeline after a newly published transitive
 - [x] Complete the integrated specialist review, fix RA-MCP-002, and pass focused re-review plus the PostCSS delta review.
 - [x] Snapshot and repair the stale `developer` required-check contexts while preserving all other protection fields.
 - [x] Dismiss inherited glib alert 42 as `tolerable_risk` with the bounded runtime and machine-enforced allowlist rationale.
-- [ ] Open PR, obtain required checks, merge, and verify alert state.
+- [x] Record the maintainer's explicit authorization to use a non-forced administrator-bypass fast-forward after GitHub PR creation repeatedly returned HTTP 500.
+- [ ] Fast-forward `developer`, verify all six CI jobs on the exact delivered SHA, and verify alert state.
 
 ## Surprises & Discoveries
 
@@ -55,7 +56,7 @@ Restore the protected `developer` CI pipeline after a newly published transitive
 - Overnight, `GHSA-r28c-9q8g-f849` was published for PostCSS source-map auto-loading path traversal/file disclosure affecting vulnerable releases through 8.5.17. PostCSS is a direct development/build dependency; the local fix raises it to 8.5.23 without asserting runtime production exposure.
 - The first broad local coverage attempt was run concurrently with build and browser smoke work and produced six unrelated five-second I/O-heavy test timeouts. A serial rerun narrowed this to the explicit-recovery test that intentionally executes five durable crash boundaries. Isolated repetitions completed correctly, while full-suite coverage contention could exceed its inherited five-second default. An explicit 15-second timeout was added only to that aggregate; the full file, normal suite, and serial full coverage then passed.
 - GitHub's push banner reported five vulnerabilities before recalculating the newly pushed default branch. The current Dependabot API returns two open alerts.
-- On 2026-07-24 the feature branch pushed successfully, but GitHub returned HTTP 500 with an empty body for both REST and GraphQL pull-request creation while the status page reported operational. The branch remains published and no partial PR exists; publication is paused rather than bypassing the required PR.
+- On 2026-07-24 the feature branch pushed successfully, but GitHub returned HTTP 500 with an empty body for both REST and GraphQL pull-request creation while the status page reported operational. No partial PR exists. The maintainer then explicitly authorized the available bypass, so delivery will use a fast-forward-only push to `developer`, followed by exact-SHA CI verification.
 - The pre/post branch-protection snapshots differ only in required checks: stale `Lint, Typecheck & Test` was removed, `Build Web App` was bound to GitHub Actions app 15368, and all six exact current CI job names are now required from that app. Strict freshness, one approval, stale-review dismissal, conversation resolution, admin enforcement, signatures, linear history, force-push/deletion/creation, lock, fork sync, and restrictions remain unchanged.
 
 ## Decision Log
@@ -92,7 +93,7 @@ Rejected alternatives:
 
 ### D4: Repair and use protected delivery
 
-Create a focused feature branch and PR to `developer`. Do not repeat the direct-push rule bypass used to publish the large pre-release baseline.
+Create and review a focused feature branch. Prefer a PR to `developer`; if GitHub repeatedly fails PR creation server-side and the maintainer explicitly authorizes the exception, deliver only through a verified fast-forward push—never a force push or history rewrite.
 
 The administrator-authorized pre-merge inspection on 2026-07-23 found branch protection active but stale: required contexts are `Lint, Typecheck & Test` and `Build Web App`, while the workflow now emits `Lint, Format, Docs, Workflow Trust, Typecheck & Unit Tests` and five downstream job names. Before merge, save the full protection response as rollback evidence and update only required contexts to the exact current six jobs:
 
@@ -103,11 +104,11 @@ The administrator-authorized pre-merge inspection on 2026-07-23 found branch pro
 - `Browser & Markdown Storage Performance Budgets`
 - `Build Web App`
 
-Preserve strict freshness, one approving review, stale-review dismissal, conversation resolution, force-push denial, deletion denial, and the existing admin-enforcement setting. Verify the effective protection after mutation. A second organization maintainer must approve the PR so the merge does not use the available administrator bypass.
+Preserve strict freshness, one approving review, stale-review dismissal, conversation resolution, force-push denial, deletion denial, and the existing admin-enforcement setting. Verify the effective protection after mutation. The normal path requires a second organization maintainer's PR approval; the recorded maintainer authorization permits the fast-forward exception only because GitHub PR creation repeatedly failed server-side.
 
 ## Outcomes & Retrospective
 
-Repository-side implementation, local validation, specialist review, feature-branch publication, required-check protection repair, and inherited glib alert reconciliation are complete. GitHub pull-request creation is temporarily blocked by repeated GitHub HTTP 500 responses; approval, PR checks, merge, npm-alert closure, and post-merge verification remain pending and are not claimed.
+Repository-side implementation, local validation, specialist review, feature-branch publication, required-check protection repair, inherited glib alert reconciliation, and explicit bypass authorization are complete. Fast-forward delivery, exact-SHA default-branch CI, npm-alert closure, and final verification remain pending and are not claimed.
 
 ## Context and Orientation
 
@@ -134,7 +135,7 @@ Run targeted MCP tests and both audits first, then the broad code, coverage, E2E
 
 ### Phase 4: protected publication
 
-Push a feature branch and open a PR against `developer`. Record the PR head SHA and bind every successful required check to it. Snapshot and repair the stale required-check contexts while preserving all other protection fields, then obtain one non-author approval and merge without administrator bypass. Record the merge commit SHA, verify the completed post-merge `developer` CI has that exact head SHA, and query Dependabot state. Do not dismiss npm alert 83 manually; the graph change must close it.
+Push the reviewed feature branch and normally open a PR against `developer`. The PR endpoint remained unavailable with repeated GitHub server errors, so use the maintainer-authorized exception: fetch `origin/developer`, prove the feature head is a descendant, and fast-forward it without `--force`. Verify the completed `developer` CI has that exact delivered SHA and query Dependabot state. Do not dismiss npm alert 83 manually; the graph change must close it.
 
 ## Concrete Steps
 
@@ -158,9 +159,9 @@ GitHub verification:
 
 ```bash
 gh api repos/Artificial-Source/Junban/branches/developer/protection
-gh pr view <PR> --json headRefOid,mergeCommit,statusCheckRollup,reviews
-gh pr checks <PR> --watch
-gh run list --branch developer --commit <merge-sha>
+git merge-base --is-ancestor origin/developer HEAD
+git push origin HEAD:developer
+gh run list --branch developer --commit <delivered-sha>
 gh api repos/Artificial-Source/Junban/dependabot/alerts/83
 gh api repos/Artificial-Source/Junban/dependabot/alerts/42
 ```
@@ -193,9 +194,9 @@ Required local evidence:
 Required GitHub evidence:
 
 - pre-change and post-change branch-protection snapshots show only the intentional required-context repair;
-- PR head SHA is recorded and every exact current required check succeeds on that SHA;
-- one non-author organization maintainer approves and the PR merges without bypass;
-- merge commit SHA is recorded and the completed default-branch CI run has that exact `headSha`;
+- the feature head is proven to be a descendant of current `origin/developer` and delivery is a non-forced fast-forward;
+- the maintainer-authorized PR exception and GitHub server failures are recorded without claiming normal approval;
+- delivered commit SHA is recorded and the completed default-branch CI run has that exact `headSha`;
 - npm alert 83 is fixed/closed;
 - Rust alert 42 is dismissed as tolerable risk with exact rationale and remains represented in the machine-checked allowlist.
 
@@ -203,8 +204,9 @@ Required GitHub evidence:
 
 - The scoped override and lockfile generation are deterministic under pnpm 10.29.1.
 - If compatibility fails, revert the override and keep release blocked; do not add an audit ignore.
-- If the PR fails, fix on the feature branch and rerun checks rather than bypassing protection.
-- If GitHub alert state lags after merge, re-query after the completed default-branch dependency scan; do not manually dismiss the npm alert.
+- If the fast-forward ancestry proof fails, stop without pushing and rebase or merge deliberately; never use `--force`.
+- If default-branch CI fails, fix on the feature branch and deliver another descendant-only fast-forward after validation.
+- If GitHub alert state lags after the completed default-branch dependency scan, re-query it; do not manually dismiss npm alert 83.
 - The glib dismissal can be reopened immediately if upstream support, reachability, dependency path, or policy evidence changes.
 
 ## Reviewers and Checkpoints
@@ -218,7 +220,7 @@ Required GitHub evidence:
 | CI-AUDIT-001 | local evidence complete | CI failed on vulnerable transitive Hono adapter | Scoped override, integration test, and clean local audits; GitHub alert state remains unverified until PR/merge |
 | DEP-GLIB-001 | dismissed as tolerable risk | Inherited glib alert is upstream-blocked and not reachable through Junban's runtime behavior | GitHub alert 42 was dismissed with the bounded Tauri/GTK runtime rationale; `scripts/check-rust-advisories.mjs` continues to pin the exact advisory and fail on drift or any unexpected Rust advisory |
 | CI-FLAKE-001 | fixed | Full-suite coverage contention could exceed the five-second default for the five-boundary explicit-recovery aggregate | Added a test-local 15-second bound after isolated reproduction; full file, normal suite, and serial coverage pass |
-| RA-DELIVERY-001 | partially complete | Plan did not verify effective protection or bind checks/runs to immutable SHAs | Pre/post snapshots confirm only the six exact GitHub Actions check contexts changed and all other protection fields were preserved; non-author approval and SHA-bound PR/merge evidence remain pending because PR creation currently returns GitHub HTTP 500 |
+| RA-DELIVERY-001 | accepted process exception | Plan did not verify effective protection or bind checks/runs to immutable SHAs | Pre/post snapshots confirm only the six exact GitHub Actions check contexts changed and all other protection fields were preserved. Repeated PR-creation HTTP 500 failures and explicit maintainer authorization permit a descendant-only administrator-bypass fast-forward; exact delivered-SHA CI evidence remains required. |
 | RA-REVIEW-001 | fixed | Plan's single review gate did not name required risk perspectives | Required one explicit integrated artifact covering security/adversarial, MCP contract/integration, docs, and CI/test/release, with fallback specialist gates |
 | RA-MCP-002 | fixed | MCP SDK Hono override test could hang on an unexpected active SSE response by clearing its request-abort timer and awaiting listener shutdown before transport cleanup | Cleanup now aborts the request before clearing its timer, closes the MCP transport and server in nested `finally` blocks before listener shutdown, then calls `server.close()` followed by `closeIdleConnections()` and `closeAllConnections()` with a 1-second bounded completion. A loopback-only regression holds an SSE response open, forces an assertion failure, and verifies ordered cleanup and response closure. |
 | CI-AUDIT-POSTCSS-002 | fixed locally | Overnight `GHSA-r28c-9q8g-f849` advisory affects PostCSS <=8.5.17 through source-map auto-loading path traversal/file disclosure; the direct dev/build dependency was locked at 8.5.15 | Raised the direct floor to `postcss: ^8.5.23`, regenerated the pnpm 10.29.1 lockfile, verified both low-threshold audits and every resolved PostCSS edge, and passed focused specialist delta review. GitHub closure/publication remain unclaimed. |

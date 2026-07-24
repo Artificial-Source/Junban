@@ -41,7 +41,7 @@ export default defineConfig({
       API_PORT: E2E_API_PORT,
       DB_PATH: E2E_DB_PATH,
     },
-    url: "http://127.0.0.1:5173",
+    url: "http://127.0.0.1:5173/api/health",
     reuseExistingServer: false,
     timeout: 60_000,
   },

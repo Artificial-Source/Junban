@@ -29,13 +29,17 @@ describe("Playwright web server configuration", () => {
     }
   });
 
-  it("binds the dev:full Vite child to the IPv4 address Playwright probes", () => {
+  it("waits for Hono liveness through Vite's IPv4 proxy", () => {
+    const webServer = playwrightConfig.webServer as { url: string };
+
+    expect(webServer.url).toBe("http://127.0.0.1:5173/api/health");
+  });
+
+  it("binds the dev:full Vite child to Playwright's IPv4 host", () => {
     const packageJson = JSON.parse(
       fs.readFileSync(path.join(process.cwd(), "package.json"), "utf-8"),
     ) as { scripts: Record<string, string> };
-    const webServer = playwrightConfig.webServer as { url: string };
 
-    expect(webServer.url).toBe("http://127.0.0.1:5173");
     expect(packageJson.scripts["dev:full"]).toContain(
       "VITE_USE_BACKEND=true vite --host 127.0.0.1",
     );

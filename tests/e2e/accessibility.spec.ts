@@ -60,6 +60,19 @@ async function expectVisibleFocusOutline(control: Locator, indicator: Locator): 
   expect(box!.height).toBeGreaterThan(1);
 }
 
+async function expectMinimumTargetSize(control: Locator, minimumSize = 24): Promise<void> {
+  await expect(control).toBeVisible({ timeout: 10000 });
+  await expect
+    .poll(
+      async () => {
+        const box = await control.boundingBox();
+        return box ? Math.min(box.width, box.height) : 0;
+      },
+      { timeout: 10000 },
+    )
+    .toBeGreaterThanOrEqual(minimumSize);
+}
+
 async function waitForOpaqueTaskAncestors(page: Page, title: string): Promise<void> {
   await page.waitForFunction((taskTitle) => {
     const taskControl = Array.from(document.querySelectorAll<HTMLElement>("[aria-label]")).find(
@@ -109,11 +122,7 @@ test.describe("critical workflow accessibility", () => {
       page.getByRole("button", { name: "Reorder task Accessibility gate task" }),
     ];
     for (const control of taskControls) {
-      await expect(control).toBeAttached({ timeout: 10000 });
-      const box = await control.boundingBox();
-      expect(box).not.toBeNull();
-      expect(box!.width).toBeGreaterThanOrEqual(24);
-      expect(box!.height).toBeGreaterThanOrEqual(24);
+      await expectMinimumTargetSize(control);
     }
 
     await editTask.focus();
@@ -165,11 +174,7 @@ test.describe("critical workflow accessibility", () => {
       page.getByRole("button", { name: "New project" }),
     ];
     for (const control of sidebarTargets) {
-      await expect(control).toBeAttached({ timeout: 10000 });
-      const box = await control.boundingBox();
-      expect(box).not.toBeNull();
-      expect(box!.width).toBeGreaterThanOrEqual(24);
-      expect(box!.height).toBeGreaterThanOrEqual(24);
+      await expectMinimumTargetSize(control);
     }
 
     await navigateTo(page, "Today");
@@ -1799,11 +1804,8 @@ test.describe("critical workflow accessibility", () => {
   });
 
   test("OS and app reduced-motion preferences stop infinite motion globally", async ({ page }) => {
-    const readMotion = async (appPreference: boolean) => {
-      await page.evaluate((enabled) => {
-        document.documentElement.classList.toggle("reduce-motion", enabled);
-      }, appPreference);
-      return page.evaluate(() => {
+    const readMotion = async () =>
+      page.evaluate(() => {
         const pulse = document.createElement("div");
         pulse.className = "animate-pulse";
         const shimmer = document.createElement("div");
@@ -1827,7 +1829,6 @@ test.describe("critical workflow accessibility", () => {
         transition.remove();
         return result;
       });
-    };
 
     const durationInMs = (value: string) => {
       const duration = Number.parseFloat(value);
@@ -1835,7 +1836,7 @@ test.describe("critical workflow accessibility", () => {
     };
 
     await page.emulateMedia({ reducedMotion: "reduce" });
-    const osMotion = await readMotion(false);
+    const osMotion = await readMotion();
     expect(osMotion.pulseIterations).toBe("1");
     expect(osMotion.shimmerIterations).toBe("1");
     expect(durationInMs(osMotion.pulseDelay)).toBe(0);
@@ -1845,8 +1846,11 @@ test.describe("critical workflow accessibility", () => {
     expect(durationInMs(osMotion.transitionDelay)).toBe(0);
     expect(durationInMs(osMotion.transitionDuration)).toBeLessThanOrEqual(0.01);
 
+    await setAppSettingViaApi(page, "reduce_animations", "true");
+    await page.reload();
+    await expect(page.locator("html")).toHaveClass(/(?:^|\s)reduce-motion(?:\s|$)/);
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    const appMotion = await readMotion(true);
+    const appMotion = await readMotion();
     expect(appMotion.pulseIterations).toBe("1");
     expect(appMotion.shimmerIterations).toBe("1");
     expect(durationInMs(appMotion.pulseDelay)).toBe(0);

@@ -48,6 +48,8 @@ Restore the protected `developer` CI pipeline after a newly published transitive
 - [x] Diagnose the first complete six-job CI execution: four jobs passed, while both Playwright jobs timed out because Vite bound DNS-resolved `localhost` and Playwright probed IPv4.
 - [x] Bind `dev:full` Vite explicitly to `127.0.0.1`, wait for Hono liveness through Vite before test discovery, add focused configuration regressions, and pass local CI-mode smoke coverage.
 - [x] Deliver corrective commit `324713cf0703195b2c6cdbf9fcd996ebb55351c8` and verify all six CI jobs in run `30123008240` on that exact SHA.
+- [x] Diagnose the later actionable-toast contrast failure in run `30123919671` as a host-reparented opacity animation, remove the transient low-contrast state without weakening axe coverage, and add a CSS regression plus owning theme documentation.
+- [x] Remove two test-only first-render races found during local reruns by polling for visible target size and exercising app reduced motion through persisted settings hydration instead of racing a manual root-class toggle.
 
 ## Surprises & Discoveries
 
@@ -63,6 +65,8 @@ Restore the protected `developer` CI pipeline after a newly published transitive
 - The pre/post branch-protection snapshots differ only in required checks: stale `Lint, Typecheck & Test` was removed, `Build Web App` was bound to GitHub Actions app 15368, and all six exact current CI job names are now required from that app. Strict freshness, one approval, stale-review dismissal, conversation resolution, admin enforcement, signatures, linear history, force-push/deletion/creation, lock, fork sync, and restrictions remain unchanged.
 - The first six-job run on delivered SHA `6cdb6f889976ce3f83b02ed485121b114638ec51` passed lint/unit, coverage, Rust policy, and build. Both independent Playwright jobs remained alive but timed out waiting for `127.0.0.1:5173`. The listener command still used Vite's DNS-resolved `localhost`; GitHub's Ubuntu runner images admit IPv6 localhost first. Explicitly binding Vite to `127.0.0.1` aligns the listener and probe instead of hiding the defect with a longer timeout.
 - The first local CI-mode run after the bind exposed a second startup boundary: Vite became ready before Hono and proxied the first `/api/test-reset` to an unopened API port, producing one retry-only 500. Playwright readiness now targets the public `/api/health` route through Vite, proving both processes and the proxy are live before test discovery without sleeps.
+- Documentation-only descendant run `30123919671` started all browser tests correctly but exposed a real timing-sensitive contrast defect: moving the recovery-notice host into Focus Mode could restart `toast-in` while it animated opacity, and axe observed the actionable button at 1.94:1 and 3.32:1 on both attempts. The production keyframe now preserves full opacity and slides only; the test remains strict.
+- Local no-retry reruns exposed two unrelated assertion races: target-size checks accepted attached-but-not-yet-visible controls before reading a bounding box, and a manual `reduce-motion` class toggle could be overwritten by late Settings hydration. The tests now poll the actual visible size and hydrate the supported persisted preference before measuring motion; repeated focused runs and the final 36/36 local smoke run were clean.
 
 ## Decision Log
 
@@ -113,7 +117,7 @@ Preserve strict freshness, one approving review, stale-review dismissal, convers
 
 ## Outcomes & Retrospective
 
-The dependency remediation and CI listener correction are delivered to `developer`. npm alert 83 closed automatically; Rust alert 42 remains dismissed under the machine-checked bounded-risk policy; no Dependabot alert is open. Exact corrective SHA `324713cf0703195b2c6cdbf9fcd996ebb55351c8` passed all six required jobs in run `30123008240`: lint/format/docs/workflow trust/typecheck/unit, Rust policy/check, Playwright smoke, coverage, browser/Markdown performance, and production web build. Branch protection retains those exact six GitHub Actions checks, strict freshness, one approving review, stale-review dismissal, conversation resolution, and force-push/deletion denial. The maintainer-authorized fast-forward exception is recorded without claiming normal PR approval.
+The dependency remediation and CI listener correction are delivered to `developer`. npm alert 83 closed automatically; Rust alert 42 remains dismissed under the machine-checked bounded-risk policy; no Dependabot alert is open. Exact corrective SHA `324713cf0703195b2c6cdbf9fcd996ebb55351c8` passed all six required jobs in run `30123008240`: lint/format/docs/workflow trust/typecheck/unit, Rust policy/check, Playwright smoke, coverage, browser/Markdown performance, and production web build. A later documentation-only run exposed a timing-sensitive actionable-toast contrast defect rather than a startup regression; the follow-up keeps the toast fully opaque through re-parented entrance motion and guards the CSS contract without suppressing axe. Branch protection retains the exact six GitHub Actions checks, strict freshness, one approving review, stale-review dismissal, conversation resolution, and force-push/deletion denial. The maintainer-authorized fast-forward exception is recorded without claiming normal PR approval; current branch CI remains the external release authority.
 
 ## Context and Orientation
 
@@ -188,6 +192,7 @@ gh api repos/Artificial-Source/Junban/dependabot/alerts/42
 - `pnpm test:e2e:smoke` passed 36/36 and `pnpm build` passed. The initial parallel coverage attempt's unrelated timeout failures are retained as diagnostic evidence; the serial canonical coverage gate is authoritative.
 - After the overnight PostCSS disclosure, frozen install and both low-threshold audits passed, every PostCSS edge resolved to 8.5.23, and build/typecheck/format/docs checks passed again.
 - After the GitHub timeout, `CI=true DEBUG=pw:webserver pnpm test:e2e:smoke` passed 36/36 locally and showed Vite available on `127.0.0.1` in about two seconds. The focused config regression passed after making the listener address explicit.
+- After the actionable-toast correction, its exact axe scenario passed 3/3 with retries disabled; the target-size and persisted reduced-motion scenarios each passed 5/5 with retries disabled; the final CI-mode smoke run passed 36/36 without a retry.
 
 Required local evidence:
 
@@ -220,7 +225,7 @@ Required GitHub evidence:
 ## Reviewers and Checkpoints
 
 - Planning checkpoint: independent implementation-plan review before code changes. Initial result: NOT APPROVED with RA-DELIVERY-001 and RA-REVIEW-001; both plan defects were corrected before re-review.
-- Final gate: the integrated security specialist covered security/adversarial analysis, MCP API-contract/runtime integration, documentation accuracy, and CI/test/release correctness. Initial result was NOT APPROVED for RA-MCP-002; the cleanup was hardened and the focused re-review returned APPROVED with no blocker. The later PostCSS delta review also returned APPROVED.
+- Final gate: the integrated security specialist covered security/adversarial analysis, MCP API-contract/runtime integration, documentation accuracy, and CI/test/release correctness. Initial result was NOT APPROVED for RA-MCP-002; the cleanup was hardened and the focused re-review returned APPROVED with no blocker. The later PostCSS delta review also returned APPROVED. The final toast-contrast and browser-test-race delta received an independent material-risk review with no finding.
 - Finding ledger:
 
 | ID | Status | Finding | Resolution |
@@ -233,12 +238,15 @@ Required GitHub evidence:
 | RA-MCP-002 | fixed | MCP SDK Hono override test could hang on an unexpected active SSE response by clearing its request-abort timer and awaiting listener shutdown before transport cleanup | Cleanup now aborts the request before clearing its timer, closes the MCP transport and server in nested `finally` blocks before listener shutdown, then calls `server.close()` followed by `closeIdleConnections()` and `closeAllConnections()` with a 1-second bounded completion. A loopback-only regression holds an SSE response open, forces an assertion failure, and verifies ordered cleanup and response closure. |
 | CI-AUDIT-POSTCSS-002 | fixed and delivered | Overnight `GHSA-r28c-9q8g-f849` advisory affects PostCSS <=8.5.17 through source-map auto-loading path traversal/file disclosure; the direct dev/build dependency was locked at 8.5.15 | Raised the direct floor to `postcss: ^8.5.23`, regenerated the pnpm 10.29.1 lockfile, verified both low-threshold audits and every resolved PostCSS edge, passed focused specialist delta review, and confirmed GitHub alert 83 closed after delivery. |
 | CI-E2E-BIND-003 | fixed and delivered | Both Playwright CI jobs timed out because the readiness probe used `127.0.0.1` while Vite bound DNS-resolved `localhost`, which can select IPv6 first on GitHub Ubuntu runners; frontend-only readiness could also race Hono startup | Bound only the `dev:full` Vite child to `127.0.0.1`, moved readiness to Hono `/api/health` through Vite, added config regressions, passed focused and CI-mode local smoke tests, and passed both Playwright jobs on exact corrective SHA `324713cf` in run `30123008240`. |
+| CI-E2E-CONTRAST-004 | fixed for delivery | Re-parenting an actionable toast into Focus Mode could restart its opacity entrance animation, temporarily compositing text and background below WCAG AA; run `30123919671` observed 1.94:1 and 3.32:1 on both attempts | Removed opacity from `toast-in` while preserving slide motion, added a keyframe regression in `tests/ui/themes/contrast.test.ts`, kept the axe gate strict, and synchronized `docs/frontend/THEMES.md` plus the changelog. |
+| CI-E2E-TEST-RACE-005 | fixed locally | Local reruns found an attached-before-visible target-size read and a manual root-class toggle racing Settings hydration | Poll visible target geometry; load `reduce_animations` through the supported persisted setting and wait for hydration; both focused tests passed 5/5 without retries and the full smoke suite passed 36/36 cleanly. |
 
 ## Artifacts and Notes
 
 - Initial audit-failure CI: https://github.com/Artificial-Source/Junban/actions/runs/30053411457
 - First complete six-job CI and IPv4-listener evidence: https://github.com/Artificial-Source/Junban/actions/runs/30120961302
 - Successful corrective exact-SHA CI: https://github.com/Artificial-Source/Junban/actions/runs/30123008240
+- Actionable-toast contrast evidence: https://github.com/Artificial-Source/Junban/actions/runs/30123919671
 - Published feature branch: `fix/release-audit-remediation` at the current ExecPlan commit. The temporary fallback branch used to rule out slash-name handling was deleted after reproducing the same GitHub PR-creation failure.
 - GitHub PR-creation failures returned REST request `8C2C:3BD5AF:EFC63F:34D5CDB:6A63BA91` and GraphQL request `8722:24085B:14895EE:49DDEE8:6A63BADE` server errors; no PR was created.
 - npm alert: https://github.com/Artificial-Source/Junban/security/dependabot/83

@@ -42,6 +42,7 @@ Restore the protected `developer` CI pipeline after a newly published transitive
 - [x] Stabilize and revalidate the explicit-recovery crash-boundary aggregate under full coverage.
 - [x] Complete the integrated specialist review, fix RA-MCP-002, and pass focused re-review plus the PostCSS delta review.
 - [x] Snapshot and repair the stale `developer` required-check contexts while preserving all other protection fields.
+- [x] Dismiss inherited glib alert 42 as `tolerable_risk` with the bounded runtime and machine-enforced allowlist rationale.
 - [ ] Open PR, obtain required checks, merge, and verify alert state.
 
 ## Surprises & Discoveries
@@ -106,7 +107,7 @@ Preserve strict freshness, one approving review, stale-review dismissal, convers
 
 ## Outcomes & Retrospective
 
-Repository-side implementation, local validation, specialist review, feature-branch publication, and required-check protection repair are complete. GitHub pull-request creation is temporarily blocked by repeated GitHub HTTP 500 responses; approval, PR checks, merge, alert reconciliation, and post-merge verification remain pending and are not claimed.
+Repository-side implementation, local validation, specialist review, feature-branch publication, required-check protection repair, and inherited glib alert reconciliation are complete. GitHub pull-request creation is temporarily blocked by repeated GitHub HTTP 500 responses; approval, PR checks, merge, npm-alert closure, and post-merge verification remain pending and are not claimed.
 
 ## Context and Orientation
 
@@ -215,7 +216,7 @@ Required GitHub evidence:
 | ID | Status | Finding | Resolution |
 | --- | --- | --- | --- |
 | CI-AUDIT-001 | local evidence complete | CI failed on vulnerable transitive Hono adapter | Scoped override, integration test, and clean local audits; GitHub alert state remains unverified until PR/merge |
-| DEP-GLIB-001 | repository evidence complete | Open inherited glib alert is upstream-blocked but unreconciled in GitHub | Refreshed bounded tolerable-risk evidence; no GitHub dismissal was performed |
+| DEP-GLIB-001 | dismissed as tolerable risk | Inherited glib alert is upstream-blocked and not reachable through Junban's runtime behavior | GitHub alert 42 was dismissed with the bounded Tauri/GTK runtime rationale; `scripts/check-rust-advisories.mjs` continues to pin the exact advisory and fail on drift or any unexpected Rust advisory |
 | CI-FLAKE-001 | fixed | Full-suite coverage contention could exceed the five-second default for the five-boundary explicit-recovery aggregate | Added a test-local 15-second bound after isolated reproduction; full file, normal suite, and serial coverage pass |
 | RA-DELIVERY-001 | partially complete | Plan did not verify effective protection or bind checks/runs to immutable SHAs | Pre/post snapshots confirm only the six exact GitHub Actions check contexts changed and all other protection fields were preserved; non-author approval and SHA-bound PR/merge evidence remain pending because PR creation currently returns GitHub HTTP 500 |
 | RA-REVIEW-001 | fixed | Plan's single review gate did not name required risk perspectives | Required one explicit integrated artifact covering security/adversarial, MCP contract/integration, docs, and CI/test/release, with fallback specialist gates |

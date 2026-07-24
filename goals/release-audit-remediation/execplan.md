@@ -214,6 +214,7 @@ Required GitHub evidence:
 | CI-FLAKE-001 | fixed | Full-suite coverage contention could exceed the five-second default for the five-boundary explicit-recovery aggregate | Added a test-local 15-second bound after isolated reproduction; full file, normal suite, and serial coverage pass |
 | RA-DELIVERY-001 | fixed | Plan did not verify effective protection or bind checks/runs to immutable SHAs | Added pre/post protection snapshots, exact current contexts, non-bypass approval, and SHA-bound PR/merge evidence |
 | RA-REVIEW-001 | fixed | Plan's single review gate did not name required risk perspectives | Required one explicit integrated artifact covering security/adversarial, MCP contract/integration, docs, and CI/test/release, with fallback specialist gates |
+| RA-MCP-002 | fixed | MCP SDK Hono override test could hang on an unexpected active SSE response by clearing its request-abort timer and awaiting listener shutdown before transport cleanup | Cleanup now aborts the request before clearing its timer, closes the MCP transport and server in nested `finally` blocks before listener shutdown, then calls `server.close()` followed by `closeIdleConnections()` and `closeAllConnections()` with a 1-second bounded completion. A loopback-only regression holds an SSE response open, forces an assertion failure, and verifies ordered cleanup and response closure. |
 
 ## Artifacts and Notes
 

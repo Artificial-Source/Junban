@@ -41,6 +41,7 @@ Restore the protected `developer` CI pipeline after a newly published transitive
 - [x] Run required repository-side validation; remaining PR/CI and publication evidence is not claimed.
 - [x] Stabilize and revalidate the explicit-recovery crash-boundary aggregate under full coverage.
 - [x] Complete the integrated specialist review, fix RA-MCP-002, and pass focused re-review plus the PostCSS delta review.
+- [x] Snapshot and repair the stale `developer` required-check contexts while preserving all other protection fields.
 - [ ] Open PR, obtain required checks, merge, and verify alert state.
 
 ## Surprises & Discoveries
@@ -53,6 +54,8 @@ Restore the protected `developer` CI pipeline after a newly published transitive
 - Overnight, `GHSA-r28c-9q8g-f849` was published for PostCSS source-map auto-loading path traversal/file disclosure affecting vulnerable releases through 8.5.17. PostCSS is a direct development/build dependency; the local fix raises it to 8.5.23 without asserting runtime production exposure.
 - The first broad local coverage attempt was run concurrently with build and browser smoke work and produced six unrelated five-second I/O-heavy test timeouts. A serial rerun narrowed this to the explicit-recovery test that intentionally executes five durable crash boundaries. Isolated repetitions completed correctly, while full-suite coverage contention could exceed its inherited five-second default. An explicit 15-second timeout was added only to that aggregate; the full file, normal suite, and serial full coverage then passed.
 - GitHub's push banner reported five vulnerabilities before recalculating the newly pushed default branch. The current Dependabot API returns two open alerts.
+- On 2026-07-24 the feature branch pushed successfully, but GitHub returned HTTP 500 with an empty body for both REST and GraphQL pull-request creation while the status page reported operational. The branch remains published and no partial PR exists; publication is paused rather than bypassing the required PR.
+- The pre/post branch-protection snapshots differ only in required checks: stale `Lint, Typecheck & Test` was removed, `Build Web App` was bound to GitHub Actions app 15368, and all six exact current CI job names are now required from that app. Strict freshness, one approval, stale-review dismissal, conversation resolution, admin enforcement, signatures, linear history, force-push/deletion/creation, lock, fork sync, and restrictions remain unchanged.
 
 ## Decision Log
 
@@ -103,7 +106,7 @@ Preserve strict freshness, one approving review, stale-review dismissal, convers
 
 ## Outcomes & Retrospective
 
-Repository-side implementation, local validation, and specialist review are complete, including the overnight PostCSS remediation. GitHub alert reconciliation, PR checks, approval, merge, and post-merge verification remain pending and are not claimed.
+Repository-side implementation, local validation, specialist review, feature-branch publication, and required-check protection repair are complete. GitHub pull-request creation is temporarily blocked by repeated GitHub HTTP 500 responses; approval, PR checks, merge, alert reconciliation, and post-merge verification remain pending and are not claimed.
 
 ## Context and Orientation
 
@@ -214,7 +217,7 @@ Required GitHub evidence:
 | CI-AUDIT-001 | local evidence complete | CI failed on vulnerable transitive Hono adapter | Scoped override, integration test, and clean local audits; GitHub alert state remains unverified until PR/merge |
 | DEP-GLIB-001 | repository evidence complete | Open inherited glib alert is upstream-blocked but unreconciled in GitHub | Refreshed bounded tolerable-risk evidence; no GitHub dismissal was performed |
 | CI-FLAKE-001 | fixed | Full-suite coverage contention could exceed the five-second default for the five-boundary explicit-recovery aggregate | Added a test-local 15-second bound after isolated reproduction; full file, normal suite, and serial coverage pass |
-| RA-DELIVERY-001 | fixed | Plan did not verify effective protection or bind checks/runs to immutable SHAs | Added pre/post protection snapshots, exact current contexts, non-bypass approval, and SHA-bound PR/merge evidence |
+| RA-DELIVERY-001 | partially complete | Plan did not verify effective protection or bind checks/runs to immutable SHAs | Pre/post snapshots confirm only the six exact GitHub Actions check contexts changed and all other protection fields were preserved; non-author approval and SHA-bound PR/merge evidence remain pending because PR creation currently returns GitHub HTTP 500 |
 | RA-REVIEW-001 | fixed | Plan's single review gate did not name required risk perspectives | Required one explicit integrated artifact covering security/adversarial, MCP contract/integration, docs, and CI/test/release, with fallback specialist gates |
 | RA-MCP-002 | fixed | MCP SDK Hono override test could hang on an unexpected active SSE response by clearing its request-abort timer and awaiting listener shutdown before transport cleanup | Cleanup now aborts the request before clearing its timer, closes the MCP transport and server in nested `finally` blocks before listener shutdown, then calls `server.close()` followed by `closeIdleConnections()` and `closeAllConnections()` with a 1-second bounded completion. A loopback-only regression holds an SSE response open, forces an assertion failure, and verifies ordered cleanup and response closure. |
 | CI-AUDIT-POSTCSS-002 | fixed locally | Overnight `GHSA-r28c-9q8g-f849` advisory affects PostCSS <=8.5.17 through source-map auto-loading path traversal/file disclosure; the direct dev/build dependency was locked at 8.5.15 | Raised the direct floor to `postcss: ^8.5.23`, regenerated the pnpm 10.29.1 lockfile, verified both low-threshold audits and every resolved PostCSS edge, and passed focused specialist delta review. GitHub closure/publication remain unclaimed. |
@@ -222,6 +225,8 @@ Required GitHub evidence:
 ## Artifacts and Notes
 
 - Failed CI: https://github.com/Artificial-Source/Junban/actions/runs/30053411457
+- Published feature branch: `fix/release-audit-remediation` at the current ExecPlan commit; duplicate fallback branch `release-audit-remediation` points to the same pre-evidence SHA and may be deleted after PR creation succeeds.
+- GitHub PR-creation failures returned REST request `8C2C:3BD5AF:EFC63F:34D5CDB:6A63BA91` and GraphQL request `8722:24085B:14895EE:49DDEE8:6A63BADE` server errors; no PR was created.
 - npm alert: https://github.com/Artificial-Source/Junban/security/dependabot/83
 - Rust alert: https://github.com/Artificial-Source/Junban/security/dependabot/42
 - Advisory identities: `GHSA-frvp-7c67-39w9`, `GHSA-r28c-9q8g-f849`, `GHSA-wrw7-89jp-8q8g`, `RUSTSEC-2024-0429`

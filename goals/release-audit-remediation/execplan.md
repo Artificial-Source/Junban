@@ -50,6 +50,7 @@ Restore the protected `developer` CI pipeline after a newly published transitive
 - The loopback compatibility test exercised `StreamableHTTPServerTransport` through the resolved v2 Node adapter and returned a valid MCP `initialize` response; Junban's supported MCP transport remains stdio.
 - The 2026-07-23 glib review confirmed that Tauri 2.11.5 remains current, GTK 0.18.2 requires `glib ^0.18`, and patched glib begins at 0.20. Linux desktop remains affected-but-not-known-reachable; the machine-checked exception retains its 2026-10-12 expiry.
 - The local environment initially had pnpm lifecycle scripts disabled, so the existing MCP suite could not load `better-sqlite3`; `pnpm rebuild --pending` built the approved dependency without repository changes, and the suite then passed.
+- Overnight, `GHSA-r28c-9q8g-f849` was published for PostCSS source-map auto-loading path traversal/file disclosure affecting vulnerable releases through 8.5.17. PostCSS is a direct development/build dependency; the local fix raises it to 8.5.23 without asserting runtime production exposure.
 - The first broad local coverage attempt was run concurrently with build and browser smoke work and produced six unrelated five-second I/O-heavy test timeouts. A serial rerun narrowed this to the explicit-recovery test that intentionally executes five durable crash boundaries. Isolated repetitions completed correctly, while full-suite coverage contention could exceed its inherited five-second default. An explicit 15-second timeout was added only to that aggregate; the full file, normal suite, and serial full coverage then passed.
 - GitHub's push banner reported five vulnerabilities before recalculating the newly pushed default branch. The current Dependabot API returns two open alerts.
 
@@ -102,7 +103,7 @@ Preserve strict freshness, one approving review, stale-review dismissal, convers
 
 ## Outcomes & Retrospective
 
-Repository-side implementation and local validation are complete. GitHub alert reconciliation, PR checks, review, merge, and post-merge verification remain outside this commit and are not claimed.
+Repository-side implementation and local validation for the previously recorded findings are complete; this overnight PostCSS remediation is fixed locally pending commit and publication. GitHub alert reconciliation, PR checks, review, merge, and post-merge verification remain outside this commit and are not claimed.
 
 ## Context and Orientation
 
@@ -170,8 +171,8 @@ gh api repos/Artificial-Source/Junban/dependabot/alerts/42
 - `pnpm audit --prod --audit-level low` and `pnpm audit --audit-level low` both reported no known vulnerabilities.
 - `pnpm rust:audit` passed with zero vulnerabilities and 17 individually reviewed warnings; `(cd src-tauri && cargo check --locked)` passed.
 - `pnpm lint`, `pnpm docs:check`, `pnpm format:check`, and `pnpm typecheck` passed; `git diff --check` was clean before commit.
-- Final `pnpm check` passed: 381 files, 4,718 tests passed and 5 skipped.
-- Final serial `pnpm test:coverage` passed over the same 4,718 tests and 5 skips with 77.28% statements, 67.95% branches, 78.09% functions, and 79.45% lines.
+- Final `pnpm check` passed: 381 files, 4,719 tests passed and 5 skipped; the count includes the MCP cleanup regression test added after the prior review.
+- Final serial `pnpm test:coverage` passed over the same 4,719 tests and 5 skips with 77.28% statements, 67.95% branches, 78.09% functions, and 79.45% lines.
 - `pnpm test:e2e:smoke` passed 36/36 and `pnpm build` passed. The initial parallel coverage attempt's unrelated timeout failures are retained as diagnostic evidence; the serial canonical coverage gate is authoritative.
 
 Required local evidence:
@@ -215,6 +216,7 @@ Required GitHub evidence:
 | RA-DELIVERY-001 | fixed | Plan did not verify effective protection or bind checks/runs to immutable SHAs | Added pre/post protection snapshots, exact current contexts, non-bypass approval, and SHA-bound PR/merge evidence |
 | RA-REVIEW-001 | fixed | Plan's single review gate did not name required risk perspectives | Required one explicit integrated artifact covering security/adversarial, MCP contract/integration, docs, and CI/test/release, with fallback specialist gates |
 | RA-MCP-002 | fixed | MCP SDK Hono override test could hang on an unexpected active SSE response by clearing its request-abort timer and awaiting listener shutdown before transport cleanup | Cleanup now aborts the request before clearing its timer, closes the MCP transport and server in nested `finally` blocks before listener shutdown, then calls `server.close()` followed by `closeIdleConnections()` and `closeAllConnections()` with a 1-second bounded completion. A loopback-only regression holds an SSE response open, forces an assertion failure, and verifies ordered cleanup and response closure. |
+| CI-AUDIT-POSTCSS-002 | fixed locally | Overnight `GHSA-r28c-9q8g-f849` advisory affects PostCSS <=8.5.17 through source-map auto-loading path traversal/file disclosure; the direct dev/build dependency was locked at 8.5.15 | Raised the direct floor to `postcss: ^8.5.23`, regenerated the pnpm 10.29.1 lockfile, and will verify both low-threshold audits and the resolved graph locally. GitHub alert closure and publication are not claimed. |
 
 ## Artifacts and Notes
 

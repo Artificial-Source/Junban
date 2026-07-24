@@ -44,7 +44,10 @@ Restore the protected `developer` CI pipeline after a newly published transitive
 - [x] Snapshot and repair the stale `developer` required-check contexts while preserving all other protection fields.
 - [x] Dismiss inherited glib alert 42 as `tolerable_risk` with the bounded runtime and machine-enforced allowlist rationale.
 - [x] Record the maintainer's explicit authorization to use a non-forced administrator-bypass fast-forward after GitHub PR creation repeatedly returned HTTP 500.
-- [ ] Fast-forward `developer`, verify all six CI jobs on the exact delivered SHA, and verify alert state.
+- [x] Fast-forward the reviewed dependency remediation to `developer`; confirm npm alert 83 closes and Rust alert 42 remains dismissed.
+- [x] Diagnose the first complete six-job CI execution: four jobs passed, while both Playwright jobs timed out because Vite bound DNS-resolved `localhost` and Playwright probed IPv4.
+- [x] Bind `dev:full` Vite explicitly to `127.0.0.1`, wait for Hono liveness through Vite before test discovery, add focused configuration regressions, and pass local CI-mode smoke coverage.
+- [ ] Deliver the corrective descendant commit and verify all six CI jobs on the exact final SHA.
 
 ## Surprises & Discoveries
 
@@ -58,6 +61,8 @@ Restore the protected `developer` CI pipeline after a newly published transitive
 - GitHub's push banner reported five vulnerabilities before recalculating the newly pushed default branch. The current Dependabot API returns two open alerts.
 - On 2026-07-24 the feature branch pushed successfully, but GitHub returned HTTP 500 with an empty body for both REST and GraphQL pull-request creation while the status page reported operational. No partial PR exists. The maintainer then explicitly authorized the available bypass, so delivery will use a fast-forward-only push to `developer`, followed by exact-SHA CI verification.
 - The pre/post branch-protection snapshots differ only in required checks: stale `Lint, Typecheck & Test` was removed, `Build Web App` was bound to GitHub Actions app 15368, and all six exact current CI job names are now required from that app. Strict freshness, one approval, stale-review dismissal, conversation resolution, admin enforcement, signatures, linear history, force-push/deletion/creation, lock, fork sync, and restrictions remain unchanged.
+- The first six-job run on delivered SHA `6cdb6f889976ce3f83b02ed485121b114638ec51` passed lint/unit, coverage, Rust policy, and build. Both independent Playwright jobs remained alive but timed out waiting for `127.0.0.1:5173`. The listener command still used Vite's DNS-resolved `localhost`; GitHub's Ubuntu runner images admit IPv6 localhost first. Explicitly binding Vite to `127.0.0.1` aligns the listener and probe instead of hiding the defect with a longer timeout.
+- The first local CI-mode run after the bind exposed a second startup boundary: Vite became ready before Hono and proxied the first `/api/test-reset` to an unopened API port, producing one retry-only 500. Playwright readiness now targets the public `/api/health` route through Vite, proving both processes and the proxy are live before test discovery without sleeps.
 
 ## Decision Log
 
@@ -108,7 +113,7 @@ Preserve strict freshness, one approving review, stale-review dismissal, convers
 
 ## Outcomes & Retrospective
 
-Repository-side implementation, local validation, specialist review, feature-branch publication, required-check protection repair, inherited glib alert reconciliation, and explicit bypass authorization are complete. Fast-forward delivery, exact-SHA default-branch CI, npm-alert closure, and final verification remain pending and are not claimed.
+The dependency remediation was delivered to `developer`; npm alert 83 closed automatically and Rust alert 42 remains dismissed under the machine-checked policy. The first full protected six-job run exposed one CI-only listener mismatch: four jobs passed, while both Playwright jobs timed out before test discovery. The focused IPv4 binding correction and regression test pass locally, including 36/36 CI-mode smoke tests. Corrective fast-forward delivery and exact-final-SHA six-job CI remain pending and are not claimed.
 
 ## Context and Orientation
 
@@ -133,9 +138,11 @@ Refresh the audit allowlist's review date and exact dependency evidence without 
 
 Run targeted MCP tests and both audits first, then the broad code, coverage, E2E smoke, build, Rust audit, and cargo checks required by `PLANS.md`. Use one integrated specialist review artifact explicitly covering all required perspectives: security and adversarial abuse; MCP API-contract and runtime integration; documentation accuracy; and CI/test/release correctness. Inspect any material finding and track it below. If that specialist cannot support one of those perspectives with evidence, stop and add the missing specialist checkpoint rather than treating the gate as complete.
 
-### Phase 4: protected publication
+### Phase 4: protected publication and CI correction
 
 Push the reviewed feature branch and normally open a PR against `developer`. The PR endpoint remained unavailable with repeated GitHub server errors, so use the maintainer-authorized exception: fetch `origin/developer`, prove the feature head is a descendant, and fast-forward it without `--force`. Verify the completed `developer` CI has that exact delivered SHA and query Dependabot state. Do not dismiss npm alert 83 manually; the graph change must close it.
+
+Treat failures from the first complete six-job run as new evidence. Do not increase Playwright's timeout: align the Vite listener with the existing IPv4 probe by binding only the `dev:full` Vite child to `127.0.0.1`. Make Playwright's readiness URL the public Hono `/api/health` route through Vite so frontend readiness cannot race backend startup. Pin both contracts in `tests/config/playwright-config.test.ts`, rerun CI-mode browser tests locally without retries or startup 500s, then deliver one corrective descendant and require all six jobs to pass on its exact SHA.
 
 ## Concrete Steps
 
@@ -180,6 +187,7 @@ gh api repos/Artificial-Source/Junban/dependabot/alerts/42
 - Final serial `pnpm test:coverage` passed over the same 4,719 tests and 5 skips with 77.27% statements, 67.93% branches, 78.09% functions, and 79.44% lines.
 - `pnpm test:e2e:smoke` passed 36/36 and `pnpm build` passed. The initial parallel coverage attempt's unrelated timeout failures are retained as diagnostic evidence; the serial canonical coverage gate is authoritative.
 - After the overnight PostCSS disclosure, frozen install and both low-threshold audits passed, every PostCSS edge resolved to 8.5.23, and build/typecheck/format/docs checks passed again.
+- After the GitHub timeout, `CI=true DEBUG=pw:webserver pnpm test:e2e:smoke` passed 36/36 locally and showed Vite available on `127.0.0.1` in about two seconds. The focused config regression passed after making the listener address explicit.
 
 Required local evidence:
 
@@ -223,11 +231,13 @@ Required GitHub evidence:
 | RA-DELIVERY-001 | accepted process exception | Plan did not verify effective protection or bind checks/runs to immutable SHAs | Pre/post snapshots confirm only the six exact GitHub Actions check contexts changed and all other protection fields were preserved. Repeated PR-creation HTTP 500 failures and explicit maintainer authorization permit a descendant-only administrator-bypass fast-forward; exact delivered-SHA CI evidence remains required. |
 | RA-REVIEW-001 | fixed | Plan's single review gate did not name required risk perspectives | Required one explicit integrated artifact covering security/adversarial, MCP contract/integration, docs, and CI/test/release, with fallback specialist gates |
 | RA-MCP-002 | fixed | MCP SDK Hono override test could hang on an unexpected active SSE response by clearing its request-abort timer and awaiting listener shutdown before transport cleanup | Cleanup now aborts the request before clearing its timer, closes the MCP transport and server in nested `finally` blocks before listener shutdown, then calls `server.close()` followed by `closeIdleConnections()` and `closeAllConnections()` with a 1-second bounded completion. A loopback-only regression holds an SSE response open, forces an assertion failure, and verifies ordered cleanup and response closure. |
-| CI-AUDIT-POSTCSS-002 | fixed locally | Overnight `GHSA-r28c-9q8g-f849` advisory affects PostCSS <=8.5.17 through source-map auto-loading path traversal/file disclosure; the direct dev/build dependency was locked at 8.5.15 | Raised the direct floor to `postcss: ^8.5.23`, regenerated the pnpm 10.29.1 lockfile, verified both low-threshold audits and every resolved PostCSS edge, and passed focused specialist delta review. GitHub closure/publication remain unclaimed. |
+| CI-AUDIT-POSTCSS-002 | fixed and delivered | Overnight `GHSA-r28c-9q8g-f849` advisory affects PostCSS <=8.5.17 through source-map auto-loading path traversal/file disclosure; the direct dev/build dependency was locked at 8.5.15 | Raised the direct floor to `postcss: ^8.5.23`, regenerated the pnpm 10.29.1 lockfile, verified both low-threshold audits and every resolved PostCSS edge, passed focused specialist delta review, and confirmed GitHub alert 83 closed after delivery. |
+| CI-E2E-BIND-003 | fixed locally | Both Playwright CI jobs timed out because the readiness probe used `127.0.0.1` while Vite bound DNS-resolved `localhost`, which can select IPv6 first on GitHub Ubuntu runners; frontend-only readiness could also race Hono startup | Bound only the `dev:full` Vite child to `127.0.0.1`, moved readiness to Hono `/api/health` through Vite, added config regressions, and passed focused plus CI-mode local smoke tests; exact-SHA GitHub rerun remains required. |
 
 ## Artifacts and Notes
 
-- Failed CI: https://github.com/Artificial-Source/Junban/actions/runs/30053411457
+- Initial audit-failure CI: https://github.com/Artificial-Source/Junban/actions/runs/30053411457
+- First complete six-job CI and IPv4-listener evidence: https://github.com/Artificial-Source/Junban/actions/runs/30120961302
 - Published feature branch: `fix/release-audit-remediation` at the current ExecPlan commit. The temporary fallback branch used to rule out slash-name handling was deleted after reproducing the same GitHub PR-creation failure.
 - GitHub PR-creation failures returned REST request `8C2C:3BD5AF:EFC63F:34D5CDB:6A63BA91` and GraphQL request `8722:24085B:14895EE:49DDEE8:6A63BADE` server errors; no PR was created.
 - npm alert: https://github.com/Artificial-Source/Junban/security/dependabot/83

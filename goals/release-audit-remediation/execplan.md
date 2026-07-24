@@ -36,18 +36,20 @@ Restore the protected `developer` CI pipeline after a newly published transitive
 - [x] Verified the direct Hono adapter is patched and v2 retains the SDK-required export.
 - [x] Verified Tauri remains current and GTK 0.18 constrains glib to the vulnerable major line.
 - [x] Snapshotted active `developer` protection and found its two required contexts stale relative to the current CI job names; strict checks, one approval, stale-review dismissal, and conversation resolution are active, while admin enforcement is disabled.
-- [ ] Implement scoped npm override and compatibility regression test.
-- [ ] Refresh Rust risk-review evidence and owning documentation.
-- [ ] Run targeted and broad validation.
+- [x] Implement scoped npm override and compatibility regression test.
+- [x] Refresh Rust risk-review evidence and owning documentation.
+- [x] Run required repository-side validation; remaining PR/CI and publication evidence is not claimed.
 - [ ] Complete specialist review and close findings.
 - [ ] Open PR, obtain required checks, merge, and verify alert state.
 
 ## Surprises & Discoveries
 
 - `GHSA-frvp-7c67-39w9` was published on 2026-07-21 after the prior dependency closure evidence. The pushed branch correctly failed closed because CI audits at low severity.
-- The current MCP SDK release remains 1.29.0 and still declares `@hono/node-server ^1.19.9`; upgrading the SDK alone cannot remove the advisory.
+- The current MCP SDK release remains 1.29.0 and still declares `@hono/node-server ^1.19.9`; the version-scoped override resolves its edge to 2.0.11. Re-evaluate or remove that override on the next MCP SDK upgrade after the compatibility test and audits pass.
+- The loopback compatibility test exercised `StreamableHTTPServerTransport` through the resolved v2 Node adapter and returned a valid MCP `initialize` response; Junban's supported MCP transport remains stdio.
+- The 2026-07-23 glib review confirmed that Tauri 2.11.5 remains current, GTK 0.18.2 requires `glib ^0.18`, and patched glib begins at 0.20. Linux desktop remains affected-but-not-known-reachable; the machine-checked exception retains its 2026-10-12 expiry.
+- The local environment initially had pnpm lifecycle scripts disabled, so the existing MCP suite could not load `better-sqlite3`; `pnpm rebuild --pending` built the approved dependency without repository changes, and the suite then passed.
 - GitHub's push banner reported five vulnerabilities before recalculating the newly pushed default branch. The current Dependabot API returns two open alerts.
-- The glib issue is already modeled in Junban's machine-checked Rust warning policy; GitHub alert state had not been reconciled with that explicit policy decision.
 
 ## Decision Log
 
@@ -98,7 +100,7 @@ Preserve strict freshness, one approving review, stale-review dismissal, convers
 
 ## Outcomes & Retrospective
 
-Pending implementation and GitHub closure.
+Repository-side implementation and local validation are complete. GitHub alert reconciliation, PR checks, review, merge, and post-merge verification remain outside this commit and are not claimed.
 
 ## Context and Orientation
 
@@ -158,6 +160,15 @@ gh api repos/Artificial-Source/Junban/dependabot/alerts/42
 
 ## Validation and Acceptance
 
+### Local implementation validation (2026-07-23)
+
+- `pnpm install --frozen-lockfile` passed with pnpm 10.29.1.
+- `pnpm why @hono/node-server` reported both the root dependency and `@modelcontextprotocol/sdk@1.29.0` resolving to 2.0.11; `pnpm-lock.yaml` contains no 1.19.14 package or snapshot.
+- `pnpm exec vitest run tests/mcp/sdk-hono-override.test.ts` passed (1 test), and `pnpm exec vitest run tests/mcp/sdk-hono-override.test.ts tests/mcp` passed (6 files, 50 tests) after rebuilding the locally skipped `better-sqlite3` lifecycle dependency.
+- `pnpm audit --prod --audit-level low` and `pnpm audit --audit-level low` both reported no known vulnerabilities.
+- `pnpm rust:audit` passed with zero vulnerabilities and 17 individually reviewed warnings; `(cd src-tauri && cargo check --locked)` passed.
+- `pnpm lint`, `pnpm docs:check`, `pnpm format:check`, and `pnpm typecheck` passed; `git diff --check` was clean before commit.
+
 Required local evidence:
 
 - frozen install succeeds;
@@ -193,8 +204,8 @@ Required GitHub evidence:
 
 | ID | Status | Finding | Resolution |
 | --- | --- | --- | --- |
-| CI-AUDIT-001 | open | CI fails on vulnerable transitive Hono adapter | Scoped override plus integration test and clean audits |
-| DEP-GLIB-001 | open | Open inherited glib alert is upstream-blocked but unreconciled in GitHub | Refresh evidence and dismiss as bounded tolerable risk |
+| CI-AUDIT-001 | local evidence complete | CI failed on vulnerable transitive Hono adapter | Scoped override, integration test, and clean local audits; GitHub alert state remains unverified until PR/merge |
+| DEP-GLIB-001 | repository evidence complete | Open inherited glib alert is upstream-blocked but unreconciled in GitHub | Refreshed bounded tolerable-risk evidence; no GitHub dismissal was performed |
 | RA-DELIVERY-001 | fixed | Plan did not verify effective protection or bind checks/runs to immutable SHAs | Added pre/post protection snapshots, exact current contexts, non-bypass approval, and SHA-bound PR/merge evidence |
 | RA-REVIEW-001 | fixed | Plan's single review gate did not name required risk perspectives | Required one explicit integrated artifact covering security/adversarial, MCP contract/integration, docs, and CI/test/release, with fallback specialist gates |
 

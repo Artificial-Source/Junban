@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
   "owner": "Junban release maintainers",
-  "checkedAt": "2026-07-12",
-  "nextReview": "2026-08-12",
+  "checkedAt": "2026-07-23",
+  "nextReview": "2026-08-23",
   "expiresAt": "2026-10-12",
   "advisoryDatabaseCommit": "6e3286f4efa8c142fb33e5ea4342c8db6693cf34",
   "cargoAuditVersion": "0.22.2",
   "upgradePolicy": "Actual vulnerabilities always fail. Informational warnings are accepted only by exact advisory/package/version entries below; new, changed, stale, overdue, or expired entries fail.",
   "directDependencyReview": {
-    "tauri": "upgraded 2.11.2 -> 2.11.5",
+    "tauri": "2.11.5 (still current at 2026-07-23 review)",
     "tauriBuild": "upgraded 2.6.2 -> 2.6.3",
     "tauriPluginFs": "2.5.1 (latest checked)",
     "tauriPluginUpdater": "2.10.1 (latest checked)",
@@ -144,10 +144,10 @@
       "version": "0.18.5",
       "kind": "unsound",
       "dependencyPath": "asf-junban -> tauri 2.11.5 -> Linux WebKit/tray stack -> gtk 0.18.2 -> glib 0.18.5",
-      "impact": "RUSTSEC-2024-0429 can cause undefined behavior/crashes when VariantStrIter iterator methods are used.",
+      "impact": "RUSTSEC-2024-0429 / GHSA-wrw7-89jp-8q8g can cause undefined behavior/crashes when VariantStrIter iterator methods are used.",
       "reachability": "Linux desktop only. Junban has no direct glib or VariantStrIter calls; transitive framework use cannot be proven absent, so Linux desktop remains affected-but-not-known-reachable.",
-      "checkedVersions": "tauri 2.11.5 still resolves glib 0.18.5; advisory is patched in glib >=0.20.0, which is incompatible with the current upstream GTK3 stack.",
-      "upgradeTrigger": "Release-block and remove this exception as soon as Tauri/wry supports glib >=0.20 or a backport; re-check every Tauri release."
+      "checkedVersions": "2026-07-23 review: Tauri 2.11.5 remains current and resolves GTK 0.18.2 -> glib 0.18.5. GTK 0.18.2 requires glib ^0.18; patched glib begins at 0.20.0, so it is incompatible with the current upstream GTK3 stack.",
+      "upgradeTrigger": "Remove this tolerable-risk exception as soon as Tauri/wry supports patched glib >=0.20 or a backport; re-review on every Tauri update."
     },
     {
       "advisory": "RUSTSEC-2025-0075",

@@ -262,7 +262,7 @@ describe("desktop explicit pre-cutover recovery", () => {
       expect(replay).toBe(boundary === "marker-cleared" ? null : "completed");
       await assertCompleted(value);
     }
-  });
+  }, 15_000);
 
   it("discards a bounded partial marker temporary before any recovery boundary is published", async () => {
     const value = await fixture();

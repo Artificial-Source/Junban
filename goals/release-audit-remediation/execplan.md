@@ -39,6 +39,7 @@ Restore the protected `developer` CI pipeline after a newly published transitive
 - [x] Implement scoped npm override and compatibility regression test.
 - [x] Refresh Rust risk-review evidence and owning documentation.
 - [x] Run required repository-side validation; remaining PR/CI and publication evidence is not claimed.
+- [x] Stabilize and revalidate the explicit-recovery crash-boundary aggregate under full coverage.
 - [ ] Complete specialist review and close findings.
 - [ ] Open PR, obtain required checks, merge, and verify alert state.
 
@@ -49,6 +50,7 @@ Restore the protected `developer` CI pipeline after a newly published transitive
 - The loopback compatibility test exercised `StreamableHTTPServerTransport` through the resolved v2 Node adapter and returned a valid MCP `initialize` response; Junban's supported MCP transport remains stdio.
 - The 2026-07-23 glib review confirmed that Tauri 2.11.5 remains current, GTK 0.18.2 requires `glib ^0.18`, and patched glib begins at 0.20. Linux desktop remains affected-but-not-known-reachable; the machine-checked exception retains its 2026-10-12 expiry.
 - The local environment initially had pnpm lifecycle scripts disabled, so the existing MCP suite could not load `better-sqlite3`; `pnpm rebuild --pending` built the approved dependency without repository changes, and the suite then passed.
+- The first broad local coverage attempt was run concurrently with build and browser smoke work and produced six unrelated five-second I/O-heavy test timeouts. A serial rerun narrowed this to the explicit-recovery test that intentionally executes five durable crash boundaries. Isolated repetitions completed correctly, while full-suite coverage contention could exceed its inherited five-second default. An explicit 15-second timeout was added only to that aggregate; the full file, normal suite, and serial full coverage then passed.
 - GitHub's push banner reported five vulnerabilities before recalculating the newly pushed default branch. The current Dependabot API returns two open alerts.
 
 ## Decision Log
@@ -168,6 +170,9 @@ gh api repos/Artificial-Source/Junban/dependabot/alerts/42
 - `pnpm audit --prod --audit-level low` and `pnpm audit --audit-level low` both reported no known vulnerabilities.
 - `pnpm rust:audit` passed with zero vulnerabilities and 17 individually reviewed warnings; `(cd src-tauri && cargo check --locked)` passed.
 - `pnpm lint`, `pnpm docs:check`, `pnpm format:check`, and `pnpm typecheck` passed; `git diff --check` was clean before commit.
+- Final `pnpm check` passed: 381 files, 4,718 tests passed and 5 skipped.
+- Final serial `pnpm test:coverage` passed over the same 4,718 tests and 5 skips with 77.28% statements, 67.95% branches, 78.09% functions, and 79.45% lines.
+- `pnpm test:e2e:smoke` passed 36/36 and `pnpm build` passed. The initial parallel coverage attempt's unrelated timeout failures are retained as diagnostic evidence; the serial canonical coverage gate is authoritative.
 
 Required local evidence:
 
@@ -206,6 +211,7 @@ Required GitHub evidence:
 | --- | --- | --- | --- |
 | CI-AUDIT-001 | local evidence complete | CI failed on vulnerable transitive Hono adapter | Scoped override, integration test, and clean local audits; GitHub alert state remains unverified until PR/merge |
 | DEP-GLIB-001 | repository evidence complete | Open inherited glib alert is upstream-blocked but unreconciled in GitHub | Refreshed bounded tolerable-risk evidence; no GitHub dismissal was performed |
+| CI-FLAKE-001 | fixed | Full-suite coverage contention could exceed the five-second default for the five-boundary explicit-recovery aggregate | Added a test-local 15-second bound after isolated reproduction; full file, normal suite, and serial coverage pass |
 | RA-DELIVERY-001 | fixed | Plan did not verify effective protection or bind checks/runs to immutable SHAs | Added pre/post protection snapshots, exact current contexts, non-bypass approval, and SHA-bound PR/merge evidence |
 | RA-REVIEW-001 | fixed | Plan's single review gate did not name required risk perspectives | Required one explicit integrated artifact covering security/adversarial, MCP contract/integration, docs, and CI/test/release, with fallback specialist gates |
 

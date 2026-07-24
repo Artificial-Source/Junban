@@ -226,7 +226,7 @@ Required GitHub evidence:
 ## Artifacts and Notes
 
 - Failed CI: https://github.com/Artificial-Source/Junban/actions/runs/30053411457
-- Published feature branch: `fix/release-audit-remediation` at the current ExecPlan commit; duplicate fallback branch `release-audit-remediation` points to the same pre-evidence SHA and may be deleted after PR creation succeeds.
+- Published feature branch: `fix/release-audit-remediation` at the current ExecPlan commit. The temporary fallback branch used to rule out slash-name handling was deleted after reproducing the same GitHub PR-creation failure.
 - GitHub PR-creation failures returned REST request `8C2C:3BD5AF:EFC63F:34D5CDB:6A63BA91` and GraphQL request `8722:24085B:14895EE:49DDEE8:6A63BADE` server errors; no PR was created.
 - npm alert: https://github.com/Artificial-Source/Junban/security/dependabot/83
 - Rust alert: https://github.com/Artificial-Source/Junban/security/dependabot/42

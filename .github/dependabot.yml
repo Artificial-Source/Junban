@@ -10,30 +10,61 @@ updates:
     open-pull-requests-limit: 10
     groups:
       production-deps:
+        dependency-type: "production"
         patterns:
           - "*"
+        # Keep runtime-sensitive dependencies individually reviewable.
         exclude-patterns:
-          - "@types/*"
-          - "eslint*"
-          - "prettier"
-          - "vitest"
-          - "vite*"
-          - "@testing-library/*"
-          - "jsdom"
-          - "typescript*"
+          - "@anthropic-ai/sdk"
+          - "openai"
+          - "onnxruntime-web"
+          - "chrono-node"
+          - "@tanstack/react-virtual"
+          - "framer-motion"
         update-types:
           - "minor"
           - "patch"
-      dev-deps:
+      lint-and-format:
+        dependency-type: "development"
         patterns:
-          - "@types/*"
+          - "@eslint/*"
           - "eslint*"
+          - "@typescript-eslint/*"
+          - "typescript-eslint"
           - "prettier"
-          - "vitest"
-          - "vite*"
+        update-types:
+          - "minor"
+          - "patch"
+      test:
+        dependency-type: "development"
+        patterns:
+          - "@axe-core/playwright"
           - "@testing-library/*"
+          - "@vitest/*"
           - "jsdom"
-          - "typescript*"
+          - "vitest"
+        update-types:
+          - "minor"
+          - "patch"
+      development-tooling:
+        dependency-type: "development"
+        patterns:
+          - "*"
+        # Exclude packages already covered above, plus individual-review tooling.
+        exclude-patterns:
+          - "@axe-core/playwright"
+          - "@eslint/*"
+          - "@tailwindcss/*"
+          - "@tauri-apps/cli"
+          - "@testing-library/*"
+          - "@typescript-eslint/*"
+          - "@vitest/*"
+          - "eslint*"
+          - "jsdom"
+          - "prettier"
+          - "tailwindcss"
+          - "typescript-eslint"
+          - "vitest"
         update-types:
           - "minor"
           - "patch"

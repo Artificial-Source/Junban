@@ -100,14 +100,6 @@ describe("Dependabot configuration", () => {
       { "dependency-name": "@types/node", "update-types": ["version-update:semver-major"] },
       { "dependency-name": "lint-staged", "update-types": ["version-update:semver-major"] },
       { "dependency-name": "zod", "update-types": ["version-update:semver-major"] },
-      { "dependency-name": "better-sqlite3", "update-types": ["version-update:semver-major"] },
-      { "dependency-name": "commander", "update-types": ["version-update:semver-major"] },
-      { "dependency-name": "concurrently", "update-types": ["version-update:semver-major"] },
-      { "dependency-name": "lucide-react", "update-types": ["version-update:semver-major"] },
-      {
-        "dependency-name": "@testing-library/jest-dom",
-        "update-types": ["version-update:semver-major"],
-      },
       {
         "dependency-name": "@huggingface/transformers",
         "update-types": ["version-update:semver-major"],

@@ -48,7 +48,7 @@ Baseline commit: `8f365dec0734512fd2e9c482ab06b0faa26582ce` on local and `origin
 
 - [x] Inspect the automatic fresh-base Dependabot run after #117 and classify all newly visible action, Cargo, npm, and failed ESLint proposals.
 - [x] Rebuild the compatible fresh-base subset: official action tag dereferences, libc/getrandom, Prettier/Playwright/Autoprefixer, and the current @eslint/js patch.
-- [ ] Close migration-sized regenerated PRs with exact evidence and extend issues #114-116.
+- [x] Close migration-sized regenerated PRs #124 and #128-#134 with exact evidence and extend issues #114-#116 with their activation criteria.
 - [x] Make the deferred-major policy explicit so Dependabot does not fail trying the already-deferred ESLint 10 migration; it ignores only named semver-major updates and leaves patch/minor security fixes eligible.
 - [ ] Validate, review, publish, and verify the final `developer` SHA and queue/alert state.
 
@@ -68,6 +68,7 @@ Baseline commit: `8f365dec0734512fd2e9c482ab06b0faa26582ce` on local and `origin
 - The first integrated `pnpm check` was invalid because a prior Node 24 install had compiled better-sqlite3 for ABI 137 while the acceptance shell used Node 22/ABI 127. Rebuilding that unchanged native dependency under Node 22 restored the expected environment; the exact rerun then passed 4,731 tests. This was not a source or dependency-version regression.
 - Merging #117 correctly retriggered Dependabot and exposed the next ten npm proposals plus action/Cargo updates. The npm job created valid PRs but reported failure only because it also attempted the explicitly deferred ESLint 10 major and returned `unknown_error`; the configuration needs a semver-major ignore tied to #114 rather than a broad version ignore that could suppress current-major security fixes.
 - Several action PRs replace annotated tag-object SHAs with the official tag's dereferenced commit SHA while retaining the same version comment. Both values are publisher-owned, but the commit dereference is the stronger immutable execution pin and is accepted.
+- Final review finding `SC-DEP-001` is **fixed**: untracked major ignores for better-sqlite3, Commander, concurrently, Lucide, and jest-dom were removed; Transformers 4 received explicit local-Whisper activation criteria in #115. Every retained major-only ignore is now issue-owned, while other majors remain individually visible.
 
 ## Decision Log
 
@@ -227,5 +228,6 @@ Historical PR checks are supporting evidence only. Acceptance requires current-b
 - Final queue check: all sixteen Dependabot PRs closed with evidence; no open Dependabot security alerts.
 - Deferred toolchain migrations: https://github.com/Artificial-Source/Junban/issues/114
 - Deferred AI/voice contract gates: https://github.com/Artificial-Source/Junban/issues/115
+- Transformers 4 activation criteria: https://github.com/Artificial-Source/Junban/issues/115#issuecomment-5077039769
 - Deferred parser/UI/Tauri dependency upgrades: https://github.com/Artificial-Source/Junban/issues/116
 - Post-merge candidate local validation (Node 22.22.0): frozen install, focused Dependabot/workflow/security tests, both npm audits, workflow and Rust advisory checks, locked Cargo check, `pnpm check` (4,733 passed, 5 skipped), production build, and 36 Playwright smoke tests passed. Final `developer` publication, CI, and queue/alert verification remain pending.

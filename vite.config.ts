@@ -68,14 +68,17 @@ export default defineConfig(({ command, mode }) => {
           {
             src: "node_modules/@ricky0123/vad-web/dist/vad.worklet.bundle.min.js",
             dest: "",
+            rename: { stripBase: true },
           },
           {
             src: "node_modules/@ricky0123/vad-web/dist/*.onnx",
             dest: "",
+            rename: { stripBase: true },
           },
           {
             src: "node_modules/onnxruntime-web/dist/*.wasm",
             dest: "",
+            rename: { stripBase: true },
           },
         ],
       }),

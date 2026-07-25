@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Curated dependency maintenance:** audited all 16 open Dependabot PRs against current `developer`, closed already-applied or migration-sized stale proposals with evidence, and published follow-up issues for the deferred Node-floor/toolchain, AI/voice contract, parser/UI, and Tauri release upgrades. Integrated only the reviewed low-risk runtime and coherent test/lint/build patches, pinned `actions/setup-node` v7 to the publisher-verified `v7.0.0` commit, updated serde/serde_json within current Rust MSRV, and split future npm minor/patch proposals by production, lint/format, test, and general development ownership. Runtime-sensitive AI, ONNX, Chrono, virtualizer/motion, Tailwind, and Tauri CLI updates remain individually reviewable rather than passengers in a broad grouped PR.
+
 - Fixed `junban done`, `junban edit`, and `junban delete` to accept generated URL-safe task IDs beginning with `-` without requiring an argument separator; known-option and excess-argument validation remain enforced.
 
 - **Public documentation and community entry points:** refreshed the README around the local-first desktop experience, current screenshot gallery, stable-versus-next-release status, official installation, hosted access, backup, and extension routes. Added root contribution/support entry points and privacy-aware issue forms; GitHub Discussions remains disabled. The canonical setup guide now carries the repaired Linux source-installer contract: `install.sh --desktop` builds and verifies a resource-complete AppImage, while `--web` retains a checkout, serves the built UI with a token-protected loopback API, and provides `junban-web status|token`; desktop installation requires Node 22.x while web-only source work remains Node 22+. Setup now lists exact v1.0.19 desktop packages by architecture and links the released CLI's no-sudo install/data-path guide. Replaced stale README screenshots with the current reproducible synthetic set and a real isolated packaged hosted-access capture.
@@ -57,6 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added durable storage/migration/plugin/auth diagnostics that persist across restarts and surface through Settings > About logs. Public `/api/health` is now liveness-only and returns `{ ok: true }`.
 
 ### Fixed
+
+- Remediated newly published high-severity `GHSA-mh99-v99m-4gvg` by forcing the official bounded `brace-expansion` 5.0.8 implementation through every npm path. A narrow versioned pnpm patch adapts only minimatch 3.1.5's legacy CommonJS import shape; machine-checked glob behavior, full lint, and both production/full audits guard the override until the ESLint toolchain no longer retains minimatch 3. Removed the deprecated `@types/tar` stub because tar 7 supplies its own types.
 
 - Bound the `dev:full` Vite frontend explicitly to `127.0.0.1`, matching Playwright's readiness probe and eliminating deterministic GitHub Actions startup timeouts when Ubuntu resolves `localhost` to IPv6 first. Browser tests now wait on Hono's public `/api/health` route through the Vite proxy, preventing the first reset from racing backend startup.
 - Kept actionable toast text and backgrounds fully opaque throughout their slide-in animation so moving a recovery notice into Focus Mode cannot restart a fade and create a transient WCAG contrast failure.

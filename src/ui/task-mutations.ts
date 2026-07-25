@@ -88,9 +88,7 @@ export interface FailedTaskMutation {
 
 /** The UI-facing result of one task domain mutation. */
 export type TaskMutationOutcome<T> =
-  | DurablyAcknowledgedTaskMutation<T>
-  | PendingTaskMutation<T>
-  | FailedTaskMutation;
+  DurablyAcknowledgedTaskMutation<T> | PendingTaskMutation<T> | FailedTaskMutation;
 
 export type AppliedTaskMutation<T> = DurablyAcknowledgedTaskMutation<T> | PendingTaskMutation<T>;
 

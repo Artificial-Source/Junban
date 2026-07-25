@@ -28,13 +28,7 @@ import type { SettingsInitialFocus } from "./types.js";
 type ClipboardStatus = "idle" | "success" | "error";
 type ApplyPhase = "idle" | "applying" | "recovering" | "unknown";
 type RotationPhase =
-  | "idle"
-  | "confirming"
-  | "rotating"
-  | "recovering"
-  | "success"
-  | "error"
-  | "unknown";
+  "idle" | "confirming" | "rotating" | "recovering" | "success" | "error" | "unknown";
 type AutostartPhase = "loading" | "ready" | "toggling" | "unknown";
 type AutostartOutcome = "none" | "mismatch" | "reconciled";
 

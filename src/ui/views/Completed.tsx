@@ -38,8 +38,7 @@ function formatTime(isoStr: string): string {
 }
 
 type FlatRow =
-  | { type: "header"; date: string }
-  | { type: "task"; task: Task; project: Project | null };
+  { type: "header"; date: string } | { type: "task"; task: Task; project: Project | null };
 
 export function Completed({ tasks, projects, onSelectTask }: CompletedProps) {
   const [filterProjectId, setFilterProjectId] = useState<string | null>(null);

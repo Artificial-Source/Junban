@@ -231,8 +231,7 @@ export function OvercommitmentStatus({ data }: { data: Record<string, unknown> }
 
 export function TagSuggestions({ data }: { data: Record<string, unknown> }) {
   const tags = (data.tags ?? data.suggestions ?? []) as (
-    | string
-    | { name?: string; tag?: string }
+    string | { name?: string; tag?: string }
   )[];
   if (tags.length === 0) return null;
 

@@ -775,7 +775,10 @@ describe("MarkdownBackend", () => {
       // Verify file on disk
       const inboxPath = path.join(tmpDir, "inbox");
       const inboxFiles = fs.readdirSync(inboxPath);
-      const taskPath = path.join(inboxPath, inboxFiles.find((file) => file.endsWith(".md"))!);
+      const taskPath = path.join(
+        inboxPath,
+        inboxFiles.find((file) => file.endsWith(".md"))!,
+      );
       expect(fs.existsSync(taskPath)).toBe(true);
       if (process.platform !== "win32") {
         expect(fs.statSync(inboxPath).mode & 0o777).toBe(0o700);

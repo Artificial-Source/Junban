@@ -1495,14 +1495,12 @@ export function loadOperationReceipts(idx: MarkdownIndexes): void {
 
   const receiptKey = (receipt: OperationReceiptRow): string =>
     `${receipt.operation}\u0000${receipt.identity}`;
-  const normalized = document.receipts.map(
-    (raw): OperationReceiptRow => ({
-      ...raw,
-      // v1/v2 retryable claims were over-reserved. Only a pending claim may
-      // dispatch, so idle retryable rows normalize to zero on every load.
-      reservedResultBytes: raw.state === "pending" ? OPERATION_RECEIPT_MAX_RESULT_BYTES : 0,
-    }),
-  );
+  const normalized = document.receipts.map((raw): OperationReceiptRow => ({
+    ...raw,
+    // v1/v2 retryable claims were over-reserved. Only a pending claim may
+    // dispatch, so idle retryable rows normalize to zero on every load.
+    reservedResultBytes: raw.state === "pending" ? OPERATION_RECEIPT_MAX_RESULT_BYTES : 0,
+  }));
   const seen = new Set<string>();
   for (const receipt of normalized) {
     const key = receiptKey(receipt);

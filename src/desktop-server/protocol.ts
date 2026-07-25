@@ -56,9 +56,7 @@ export interface DesktopServerShutdownControl {
 }
 
 export type DesktopServerMessage =
-  | DesktopServerReadyMessage
-  | DesktopServerErrorMessage
-  | DesktopServerRecoveryCompleteMessage;
+  DesktopServerReadyMessage | DesktopServerErrorMessage | DesktopServerRecoveryCompleteMessage;
 
 export interface DesktopServerContract {
   protocol: typeof DESKTOP_SERVER_PROTOCOL_VERSION;

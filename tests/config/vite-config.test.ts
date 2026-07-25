@@ -4,6 +4,10 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import viteConfig from "../../vite.config.js";
 
+const { viteStaticCopySpy } = vi.hoisted(() => ({ viteStaticCopySpy: vi.fn() }));
+
+vi.mock("vite-plugin-static-copy", () => ({ viteStaticCopy: viteStaticCopySpy }));
+
 const resolveConfig = viteConfig as (context: {
   command: "serve" | "build";
   mode: string;
@@ -29,7 +33,36 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe("Vite backend configuration", () => {
+describe("Vite configuration", () => {
+  it("preserves static voice runtime asset copy targets", () => {
+    resolveConfig({
+      command: "build",
+      mode: "test",
+      isSsrBuild: false,
+      isPreview: false,
+    });
+
+    expect(viteStaticCopySpy).toHaveBeenLastCalledWith({
+      targets: [
+        {
+          src: "node_modules/@ricky0123/vad-web/dist/vad.worklet.bundle.min.js",
+          dest: "",
+          rename: { stripBase: true },
+        },
+        {
+          src: "node_modules/@ricky0123/vad-web/dist/*.onnx",
+          dest: "",
+          rename: { stripBase: true },
+        },
+        {
+          src: "node_modules/onnxruntime-web/dist/*.wasm",
+          dest: "",
+          rename: { stripBase: true },
+        },
+      ],
+    });
+  });
+
   it("loads root .env backend values", () => {
     useEnvDirectory({ ".env": "API_HOST=127.0.0.3\nAPI_PORT=4101\nVITE_USE_BACKEND=true\n" });
 

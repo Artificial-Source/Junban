@@ -1211,16 +1211,14 @@ describe.each(backends)("%s composite write guarantees", (kind) => {
     ]);
     const cancelledRows = storage
       .listReminderOccurrencesByTaskIds(sources.map((task) => task.id))
-      .map(
-        (row, index): ReminderOccurrenceRow => ({
-          ...row,
-          status: "cancelled",
-          attempts: index + 4,
-          nextAttemptAt: `2099-08-01T${index === 0 ? "08:15" : "09:15"}:00.000Z`,
-          lastError: `bulk retry audit ${index}`,
-          updatedAt: `2099-08-01T0${index + 6}:00:00.000Z`,
-        }),
-      );
+      .map((row, index): ReminderOccurrenceRow => ({
+        ...row,
+        status: "cancelled",
+        attempts: index + 4,
+        nextAttemptAt: `2099-08-01T${index === 0 ? "08:15" : "09:15"}:00.000Z`,
+        lastError: `bulk retry audit ${index}`,
+        updatedAt: `2099-08-01T0${index + 6}:00:00.000Z`,
+      }));
     for (const row of cancelledRows) {
       storage.deleteReminderOccurrence(row.id);
       storage.insertReminderOccurrence(row);

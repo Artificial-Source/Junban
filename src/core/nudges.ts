@@ -4,11 +4,7 @@ import { calendarDayKey } from "../utils/calendar-day.js";
 export type NudgeSeverity = "info" | "warning";
 
 export type NudgeType =
-  | "overdue_alert"
-  | "deadline_approaching"
-  | "stale_tasks"
-  | "empty_today"
-  | "overloaded_day";
+  "overdue_alert" | "deadline_approaching" | "stale_tasks" | "empty_today" | "overloaded_day";
 
 export interface Nudge {
   id: string;

@@ -134,8 +134,7 @@ export function registerExtractTasksFromTextTool(registry: ToolRegistry): void {
 
       // Try LLM extraction via context if available (the pipeline passes sendMessage on ctx)
       const sendMessage = (ctx as unknown as Record<string, unknown>).sendMessage as
-        | ((prompt: string) => Promise<string>)
-        | undefined;
+        ((prompt: string) => Promise<string>) | undefined;
 
       if (typeof sendMessage === "function") {
         try {

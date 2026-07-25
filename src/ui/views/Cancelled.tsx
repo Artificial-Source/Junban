@@ -39,8 +39,7 @@ function formatTime(isoStr: string): string {
 }
 
 type FlatRow =
-  | { type: "header"; date: string }
-  | { type: "task"; task: Task; project: Project | null };
+  { type: "header"; date: string } | { type: "task"; task: Task; project: Project | null };
 
 export function Cancelled({ tasks, projects, onSelectTask, onRestoreTask }: CancelledProps) {
   const scrollContainerRef = useRef<HTMLDivElement>(null);

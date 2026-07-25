@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing vX.Y.Z tag to stage for approval"
+        description: "Existing vX.Y.Z tag to stage as a draft"
         required: true
         type: string
 
@@ -259,7 +259,7 @@ jobs:
     name: Sign Prebuilt Desktop (${{ matrix.artifact }})
     needs: [verify-release, build-desktop-unsigned]
     runs-on: ${{ matrix.platform }}
-    # Approval exposes secrets only to the fixed platform and updater signer steps below.
+    # This Environment exposes secrets only to the fixed platform and updater signer steps below.
     environment: release-signing
     permissions:
       contents: read
@@ -780,7 +780,7 @@ jobs:
           retention-days: 7
 
   stage-draft:
-    name: Approve & Stage Verified Draft Release
+    name: Stage Verified Draft Release
     needs: [verify-release, assemble-release]
     runs-on: ubuntu-22.04
     environment: release-staging
@@ -791,7 +791,7 @@ jobs:
       release_id: ${{ steps.release.outputs.result }}
     steps:
       # No checkout: a write-token job must never execute tag-controlled repository code.
-      - name: Bind the approved candidate artifact ID to its immutable digest
+      - name: Bind the verified candidate artifact ID to its immutable digest
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           CANDIDATE_ARTIFACT_ID: ${{ needs.assemble-release.outputs.candidate_artifact_id }}
@@ -917,7 +917,7 @@ jobs:
             } catch (error) {
               if (error.status !== 404) throw error;
             }
-            // Resolve the exact GitHub tag ref after approval and immediately before draft mutation.
+            // Resolve the exact GitHub tag ref after candidate verification and immediately before draft mutation.
             const resolvedTagSha = await resolveTagCommit(tag);
             if (resolvedTagSha !== expectedTagSha) {
               throw new Error(`refs/tags/${tag} moved: expected ${expectedTagSha}, found ${resolvedTagSha}`);

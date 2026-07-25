@@ -45,6 +45,29 @@ afterEach(() => {
 });
 
 describe("privileged release workflow invariants", () => {
+  it("uses the reviewed official action tag dereferences with synchronized comments", () => {
+    const expected = [
+      ["actions/checkout", "3d3c42e5aac5ba805825da76410c181273ba90b1", "v7.0.1"],
+      ["pnpm/action-setup", "0ebf47130e4866e96fce0953f49152a61190b271", "v6.0.9"],
+      ["Swatinem/rust-cache", "c19371144df3bb44fab255c43d04cbc2ab54d1c4", "v2.9.1"],
+      ["actions/github-script", "3a2844b7e9c422d3c10d287c895573f7108da1b3", "v9.0.0"],
+    ];
+    const workflows = ["ci.yml", "release.yml"].map((name) =>
+      fs.readFileSync(path.join(ROOT, ".github", "workflows", name), "utf8"),
+    );
+
+    for (const [action, sha, version] of expected) {
+      const references = workflows
+        .flatMap((workflow) => workflow.split(/\r?\n/))
+        .filter((line) => line.includes(`${action}@`));
+
+      expect(references).not.toHaveLength(0);
+      for (const reference of references) {
+        expect(reference).toContain(`${action}@${sha} # ${version}`);
+      }
+    }
+  });
+
   it("accepts the checked-in release trust boundaries", () => {
     const result = runChecker(workflowFixture());
     expect(result.stderr).toBe("");
@@ -122,7 +145,7 @@ describe("privileged release workflow invariants", () => {
     mutateRelease(
       directory,
       "      # No checkout: a write-token job must never execute tag-controlled repository code.\n",
-      "      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0\n",
+      "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n",
     );
 
     const result = runChecker(directory);

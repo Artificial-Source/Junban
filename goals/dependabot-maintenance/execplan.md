@@ -47,9 +47,9 @@ Baseline commit: `8f365dec0734512fd2e9c482ab06b0faa26582ce` on local and `origin
 ### Post-merge regeneration wave
 
 - [x] Inspect the automatic fresh-base Dependabot run after #117 and classify all newly visible action, Cargo, npm, and failed ESLint proposals.
-- [ ] Rebuild the compatible fresh-base subset: official action tag dereferences, libc/getrandom, Prettier/Playwright/Autoprefixer, and the current @eslint/js patch.
+- [x] Rebuild the compatible fresh-base subset: official action tag dereferences, libc/getrandom, Prettier/Playwright/Autoprefixer, and the current @eslint/js patch.
 - [ ] Close migration-sized regenerated PRs with exact evidence and extend issues #114-116.
-- [ ] Make deferred major/minor update policy explicit enough that Dependabot does not fail trying the already-deferred ESLint 10 migration.
+- [x] Make the deferred-major policy explicit so Dependabot does not fail trying the already-deferred ESLint 10 migration; it ignores only named semver-major updates and leaves patch/minor security fixes eligible.
 - [ ] Validate, review, publish, and verify the final `developer` SHA and queue/alert state.
 
 ## Surprises & Discoveries
@@ -99,7 +99,7 @@ Do not merge #113. Accept only its low-risk runtime patches (`@tauri-apps/api`, 
 
 ### Post-merge regenerated proposals
 
-Accept #118-#123 and #125-#127 only through one current-base reconstruction after verifying official action tag-to-commit provenance and exact lock movement. `getrandom` 0.4 retains Junban's sole `fill` call and passes the full Rust gate; libc is a bounded patch. Prettier, Playwright, and Autoprefixer remain current-major tooling changes and must pass the same check/build/E2E/asset gates. Include the available current-major @eslint/js patch while explicitly ignoring only ESLint semver-major version updates until #114 resolves the Node/toolchain migration. Defer sha2 0.11 because #124 demonstrably fails Junban's build-script hash formatting and expands the crypto graph; defer the regenerated parser/UI/Tailwind/Tauri CLI/runtime majors and sensitive minors to #114-#116.
+Accept #118-#123 and #125-#127 only through one current-base reconstruction after verifying official action tag-to-commit provenance and exact lock movement. `getrandom` 0.4 retains Junban's sole `fill` call and passes the full Rust gate; libc is a bounded patch. Prettier, Playwright, and Autoprefixer remain current-major tooling changes and must pass the same check/build/E2E/asset gates. Include the available current-major @eslint/js patch while ignoring only named semver-major updates tracked in #114-#116, beginning with ESLint 10, so current-major security updates remain eligible. Defer sha2 0.11 because #124 demonstrably fails Junban's build-script hash formatting and expands the crypto graph; defer the regenerated parser/UI/Tailwind/Tauri CLI/runtime majors and sensitive minors to #114-#116.
 
 ## Outcomes & Retrospective
 
@@ -228,3 +228,4 @@ Historical PR checks are supporting evidence only. Acceptance requires current-b
 - Deferred toolchain migrations: https://github.com/Artificial-Source/Junban/issues/114
 - Deferred AI/voice contract gates: https://github.com/Artificial-Source/Junban/issues/115
 - Deferred parser/UI/Tauri dependency upgrades: https://github.com/Artificial-Source/Junban/issues/116
+- Post-merge candidate local validation (Node 22.22.0): frozen install, focused Dependabot/workflow/security tests, both npm audits, workflow and Rust advisory checks, locked Cargo check, `pnpm check` (4,733 passed, 5 skipped), production build, and 36 Playwright smoke tests passed. Final `developer` publication, CI, and queue/alert verification remain pending.

@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { restorePreparedArtifactInAppDir } from "../../scripts/finalize-source-appimage.mjs";
 import { verifyDesktopServerArtifact } from "../../scripts/build-desktop-server.mjs";
+import packageMetadata from "../../package.json";
 
 const TARGET = "x86_64-unknown-linux-gnu";
 const temporaryDirectories: string[] = [];
@@ -47,7 +48,7 @@ async function writeArtifact(directory: string): Promise<void> {
     target: TARGET,
     node: { version: "22.0.0", moduleAbi: "127" },
     addon: { moduleAbi: "127" },
-    appVersion: "1.0.19",
+    appVersion: packageMetadata.version,
     protocol: 1,
     compatibility: { strategy: "exact-app-version", protocol: 1 },
     files: files.map(([relative, content]) => ({

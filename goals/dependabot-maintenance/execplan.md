@@ -41,7 +41,7 @@ Baseline commit: `8f365dec0734512fd2e9c482ab06b0faa26582ce` on local and `origin
 - [x] Publish public follow-up issues #114, #115, and #116 for deferred toolchain, AI/voice contract, and parser/UI/Tauri release upgrades.
 - [x] Build and validate the preferred safe update set in isolated worktrees, then inspect and integrate the exact commits.
 - [x] Record all merge/defer decisions and synchronize changelog/release docs.
-- [ ] Run integrated review and all local release gates.
+- [x] Run integrated security/release review and all local release gates.
 - [ ] Publish through the normal protected flow when possible and verify exact-SHA CI plus final alert/PR state.
 
 ## Surprises & Discoveries
@@ -57,6 +57,7 @@ Baseline commit: `8f365dec0734512fd2e9c482ab06b0faa26582ce` on local and `origin
 - #113 would grow the AI vendor chunk from about 176 KB to 312 KB raw and direct ORT WASM by about 588 KB while existing provider and Piper tests mock the exact SDK/runtime stream or synthesis boundaries. Anthropic, OpenAI, and ONNX updates therefore need dedicated contract/runtime evidence.
 - Chrono 2.10 changes timezone/DST and two-digit-year parsing; Tailwind 4.3 changes generated CSS; TanStack Virtual and Framer Motion touch Junban's dynamic measurement/AnimatePresence/drag paths. Those updates are valid post-release work, not safe passengers in this maintenance batch.
 - While the accepted npm candidate was under validation, GitHub published high-severity `GHSA-mh99-v99m-4gvg` for every `brace-expansion <=5.0.7` (patched in 5.0.8). A global 5.0.8 override removes the vulnerability, but legacy minimatch 3 expects the old CommonJS function export while brace-expansion 5 exposes a named `expand`; this requires a narrow, machine-tested minimatch compatibility patch rather than an audit exception. The deprecated `@types/tar` 7 stub is unnecessary because tar 7 ships its own types.
+- The first integrated `pnpm check` was invalid because a prior Node 24 install had compiled better-sqlite3 for ABI 137 while the acceptance shell used Node 22/ABI 127. Rebuilding that unchanged native dependency under Node 22 restored the expected environment; the exact rerun then passed 4,731 tests. This was not a source or dependency-version regression.
 
 ## Decision Log
 
@@ -88,7 +89,9 @@ Do not merge #113. Accept only its low-risk runtime patches (`@tauri-apps/api`, 
 
 ## Outcomes & Retrospective
 
-Pending.
+The audit replaced a stale 16-PR queue with one current-base, reviewable maintenance branch. Ten already-applied, incompatible, or migration-sized PRs were closed with evidence; their actionable follow-ups remain public in issues #114-116. Six accepted PR intents were rebuilt rather than merged from stale heads, preserving the packaged Node 22/Tauri release authority and avoiding untested AI, parser, compiler, and UI changes.
+
+The accepted branch updates low-risk runtime/tooling dependencies, exact-pins setup-node v7 to its verified publisher tag, applies only the expected serde/serde_json Cargo graph, and makes future Dependabot batches smaller and ownership-aware. Validation also caught a high npm advisory published during the task; official brace-expansion 5.0.8 is now universal, with one narrow tested minimatch 3 import adapter rather than an audit exception. Final integrated specialist review approved the branch with no material findings.
 
 ## Context and Orientation
 
@@ -171,7 +174,7 @@ Historical PR checks are supporting evidence only. Acceptance requires current-b
 
 - Planning gate: DBMA-01 and DBMA-02 required targeted lock-delta authority and official action tag-to-SHA provenance; both are incorporated before implementation.
 - Upstream/usage audit: evidence-backed dependency compatibility review before implementation.
-- Integrated gate: one material-risk reviewer covering runtime compatibility, CI/toolchain correctness, lockfile integrity, tests, and docs.
+- Integrated gate: security specialist approved the integrated branch with no material findings after independently checking the advisory fix, package/lock/patch authority, workflow provenance, deferred versions, formatting-only deltas, asset-copy behavior, and Node 22 compatibility.
 - A distinct specialist is added only if the accepted set introduces a severe security, public-contract, storage, or release-authority risk.
 
 ## Dependabot Decision Ledger
@@ -203,6 +206,8 @@ Historical PR checks are supporting evidence only. Acceptance requires current-b
 - Compatibility patch retirement is linked from deferred toolchain issue #114: https://github.com/Artificial-Source/Junban/issues/114#issuecomment-5076662193
 - Isolated accepted npm candidate: 4,723 tests, 5 skipped; coverage/build/copied-asset hashes/36 Playwright smokes passed before integration.
 - Isolated brace-expansion remediation: 4,731 tests passed; both audits, lint, typecheck, lock-policy regression, and representative minimatch brace globs passed on Node 22.
+- Integrated Node 22 validation: `pnpm check` 4,731 passed/5 skipped; coverage 77.27% statements and 79.45% lines; production build; 7/7 copied VAD/ONNX/WASM assets byte-exact at root; Playwright smoke/accessibility 36/36; performance 3/3; production/full npm audits clean; workflow pins, docs, formatting, Rust audit, Cargo check, and diff checks passed.
+- Final integrated security/release review: **APPROVED**, no material findings.
 - Deferred toolchain migrations: https://github.com/Artificial-Source/Junban/issues/114
 - Deferred AI/voice contract gates: https://github.com/Artificial-Source/Junban/issues/115
 - Deferred parser/UI/Tauri dependency upgrades: https://github.com/Artificial-Source/Junban/issues/116

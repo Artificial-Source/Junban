@@ -43,7 +43,8 @@ Observed baseline on 2026-07-25:
 - [x] Recorded maintainer authorization for OS-unsigned channels and delegated safest release controls.
 - [x] Obtained independent planning approval after correcting REL-TAG-001, REL-ARTIFACT-002, REL-DOC-003, and REL-REVIEW-004.
 - [x] Configured and verified GitHub release Environments, immutable releases, split tag rulesets, metadata, Actions SHA pinning, activation variables, and access review.
-- [ ] Prepare and merge the `v2.0.0` version/changelog/release-documentation PR.
+- [x] Prepared the reversible `v2.0.0` version, changelog, publication-safe documentation, policy, and version-sensitive test changes in an isolated worktree.
+- [ ] Commit, review, and merge the `v2.0.0` release-preparation PR.
 - [ ] Push the immutable annotated `v2.0.0` tag and complete the first target-native candidate run.
 - [ ] Inspect/smoke-test the staged draft and record exact asset evidence.
 - [ ] Run the fresh manual-dispatch candidate and publish through protected independent approval.
@@ -184,6 +185,12 @@ gh workflow run release.yml --repo Artificial-Source/Junban \
 ```
 
 ## Validation and Acceptance
+
+Preparation-worktree evidence on 2026-07-25 (Node v22.23.1, pnpm 10.29.1, `/usr/bin` before `~/.local/bin`):
+
+- `pnpm release:prepare 2.0.0` completed; the generated version-authority diff was inspected, and a direct assertion confirmed package, Tauri, `APP_VERSION`, Cargo manifest/lock, installer, MCP, and registry metadata agreement.
+- Focused version/release/source-installer/config validation passed: 6 files and 65 tests.
+- `git diff --check`, `pnpm format:check`, `pnpm docs:check` (46 Markdown files), and `pnpm typecheck` passed.
 
 Required before the tag:
 

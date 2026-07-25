@@ -14,7 +14,7 @@ No account, tracking, or mandatory cloud. Your tasks stay on your machine.
 
 </div>
 
-> **Release status:** the latest stable GitHub release is [v1.0.19](https://github.com/Artificial-Source/Junban/releases/tag/v1.0.19). The default [`developer`](https://github.com/Artificial-Source/Junban/tree/developer) branch is the source of the **next release**; its screenshots and documentation can describe unreleased work. Download stable packages from [GitHub Releases](https://github.com/Artificial-Source/Junban/releases/latest).
+> **Source and release status:** this source is **v2.0.0**. The exact [v2.0.0 release page](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.0) is the authority for whether its packages are public, and [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest) identifies the current live release. If the exact v2.0.0 page is not yet public, [v1.0.19](https://github.com/Artificial-Source/Junban/releases/tag/v1.0.19) remains the prior stable release while v2.0.0 is under release validation; do not infer package availability from the source tree alone.
 
 <a href="screenshots/today-light.png"><img src="screenshots/today-light.png" alt="Junban Today view in light theme showing prioritized work, projects, tags, and scheduled tasks" width="100%" /></a>
 
@@ -50,11 +50,11 @@ Junban pairs fast daily task management with optional power when you need it:
 
 ### Official desktop packages
 
-Download the package for Windows, macOS, or Linux from [GitHub Releases](https://github.com/Artificial-Source/Junban/releases/latest). See the [current stable desktop package and architecture table](docs/guides/SETUP.md#current-stable-desktop-packages-v1019) before downloading; it distinguishes installable packages from CLI and updater metadata.
+Use the exact [v2.0.0 release page](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.0) and [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest) as live download authority. See the [v2.0.0 package and architecture matrix](docs/guides/SETUP.md#v200-source-and-release-package-matrix) before downloading; it distinguishes installable packages from CLI and updater metadata without assuming that unpublished assets exist.
 
-The same release includes `junban-cli.tgz` for terminal use. Follow the no-sudo [released CLI installation guide](docs/backend/CLI.md#install-the-released-cli) rather than treating it as a desktop package.
+When listed on the live release page, `junban-cli.tgz` is the separately installable terminal client. Follow the no-sudo [released CLI installation guide](docs/backend/CLI.md#install-the-released-cli) rather than treating it as a desktop package.
 
-**Current v1.0.19 trust status:** its macOS package is not Apple-signed or notarized, and its Windows EXE is not Authenticode-signed. Gatekeeper or SmartScreen may show a trust prompt. Review the package source and release information before deciding whether to install; do not bypass your operating system's security protections. Future releases will publish their own checksums and trust-state labels—do not assume those are available for v1.0.19.
+**v2.0.0 trust policy:** the macOS channels are intentionally not Apple-signed or notarized, and the Windows channels are intentionally not Authenticode-signed. Gatekeeper or SmartScreen may show a trust prompt; do not bypass operating-system protections. Publication is gated on verified Tauri updater signatures, `SHA256SUMS`, an SPDX SBOM, and GitHub attestations. Those files and attestations are available only if the exact v2.0.0 release page publishes them; verify the live inventory before relying on any trust claim.
 
 ### Linux source installer
 
@@ -113,7 +113,7 @@ pnpm test:e2e:smoke
 pnpm build
 ```
 
-The next-release API and idempotency contract is intentionally documented outside this public overview; consult the [API layer guide](docs/frontend/API_LAYER.md) and [Unreleased changelog](CHANGELOG.md#unreleased) when developing against `developer`.
+The v2 API and idempotency contract is intentionally documented outside this public overview; consult the [API layer guide](docs/frontend/API_LAYER.md) and [v2.0.0 changelog](CHANGELOG.md#200--2026-07-25) when integrating with Junban.
 
 ## Docs, community, and security
 

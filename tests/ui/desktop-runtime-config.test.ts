@@ -1,3 +1,4 @@
+import { APP_VERSION } from "../../src/config/defaults.js";
 import {
   DESKTOP_RUNTIME_DATABASE_LOCATION,
   DESKTOP_RUNTIME_PROTOCOL_VERSION,
@@ -38,7 +39,7 @@ vi.mock("@tauri-apps/plugin-autostart", () => ({
 
 const CONNECTION = {
   protocol: DESKTOP_RUNTIME_PROTOCOL_VERSION,
-  buildVersion: "1.0.19",
+  buildVersion: APP_VERSION,
   port: 4822,
   apiBase: "http://127.0.0.1:4822/api",
   apiToken: "a".repeat(64),
@@ -56,7 +57,7 @@ const VALID = {
 };
 
 beforeEach(() => {
-  vi.stubGlobal("__JUNBAN_APP_VERSION__", "1.0.19");
+  vi.stubGlobal("__JUNBAN_APP_VERSION__", APP_VERSION);
 });
 
 afterEach(() => {
@@ -68,7 +69,7 @@ afterEach(() => {
 
 describe("packaged desktop runtime config", () => {
   it("accepts only the exact authority, loopback URL, hostnames, and token shape", () => {
-    const config = validateDesktopRuntimeConfig({ ...VALID }, "1.0.19");
+    const config = validateDesktopRuntimeConfig({ ...VALID }, APP_VERSION);
     expect(config).toEqual(VALID);
     expect(Object.isFrozen(config)).toBe(true);
     expect(Object.isFrozen(config.hostnames)).toBe(true);
@@ -99,22 +100,24 @@ describe("packaged desktop runtime config", () => {
       { ...VALID, databaseLocation: "/home/user/.local/share/junban.db" },
       { ...VALID, unknown: true },
     ]) {
-      expect(() => validateDesktopRuntimeConfig(invalid, "1.0.19")).toThrow(
+      expect(() => validateDesktopRuntimeConfig(invalid, APP_VERSION)).toThrow(
         /DESKTOP_RUNTIME_RESPONSE_/,
       );
     }
   });
 
   it("validates the exact smaller Quick Capture connection without authority metadata", () => {
-    expect(validateDesktopRuntimeConnectionConfig({ ...CONNECTION }, "1.0.19")).toEqual(CONNECTION);
+    expect(validateDesktopRuntimeConnectionConfig({ ...CONNECTION }, APP_VERSION)).toEqual(
+      CONNECTION,
+    );
     expect(() =>
-      validateDesktopRuntimeConnectionConfig({ ...CONNECTION, hostnames: [] }, "1.0.19"),
+      validateDesktopRuntimeConnectionConfig({ ...CONNECTION, hostnames: [] }, APP_VERSION),
     ).toThrow("DESKTOP_RUNTIME_RESPONSE_INVALID");
   });
 
   it("joins equivalent responses, rejects implicit replacement, and allows explicit recovery", () => {
-    const first = validateDesktopRuntimeConfig({ ...VALID }, "1.0.19");
-    const equivalent = validateDesktopRuntimeConfig({ ...VALID }, "1.0.19");
+    const first = validateDesktopRuntimeConfig({ ...VALID }, APP_VERSION);
+    const equivalent = validateDesktopRuntimeConfig({ ...VALID }, APP_VERSION);
     installDesktopRuntimeConfig(first);
     expect(() => installDesktopRuntimeConfig(equivalent)).not.toThrow();
     expect(getDesktopRuntimeConfig()).toBe(first);
@@ -129,7 +132,7 @@ describe("packaged desktop runtime config", () => {
         configGeneration: 4,
         tailscaleServeCommand: "tailscale serve --bg http://127.0.0.1:4933",
       },
-      "1.0.19",
+      APP_VERSION,
     );
     expect(() => installDesktopRuntimeConfig(replacement)).toThrow(
       "DESKTOP_RUNTIME_ALREADY_INSTALLED",
@@ -193,7 +196,7 @@ describe("packaged desktop runtime config", () => {
   });
 
   it("keeps the credential in memory and redacts untrusted native errors", () => {
-    const config = validateDesktopRuntimeConfig({ ...VALID }, "1.0.19");
+    const config = validateDesktopRuntimeConfig({ ...VALID }, APP_VERSION);
     installDesktopRuntimeConfig(config);
     expect(getDesktopRuntimeConfig()).toBe(config);
     expect(localStorage.getItem("junban.remoteApiToken")).toBeNull();

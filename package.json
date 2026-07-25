@@ -1,6 +1,6 @@
 {
   "name": "asf-junban",
-  "version": "1.0.19",
+  "version": "2.0.0",
   "description": "Local-first task management for desktop, web, CLI, MCP, and optional AI, voice, and plugins",
   "license": "MIT",
   "author": "AI Strategic Forum (ASF)",

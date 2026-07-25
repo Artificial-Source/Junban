@@ -46,8 +46,9 @@ Workflow YAML can silently create an unprotected Environment. Before adding sign
 2. Add at least one required reviewer who independently reviews the immutable tag/commit and release intent; enable **Prevent self-review**.
 3. Disable administrator bypass where the repository plan exposes that control.
 4. Use **Selected branches and tags** and allow protected `developer` plus `v*` tags. Tag-push runs deploy from `v*`; manual dispatch runs deploy from the protected workflow ref (`developer`) while the workflow separately resolves and validates the immutable tag input.
-5. Move `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, and every enabled `APPLE_*` / `WINDOWS_*` signing value listed below into **Environment secrets**, not repository or organization secrets. Remove superseded copies from broader scopes.
-6. Keep the non-secret channel flags `APPLE_SIGNING_ENABLED` and `WINDOWS_SIGNING_ENABLED` as repository variables. Do not enable either until its complete Environment secret set and verification path have been tested.
+5. The general policy for future release-signing keys is **Environment custody**: place `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, and every enabled `APPLE_*` / `WINDOWS_*` signing value listed below in `release-signing` Environment secrets, not repository or organization secrets, and remove superseded broader-scope copies.
+6. **Narrow v2.0.0 continuity exception:** the existing repository-scoped Tauri updater key pair may remain for v2.0.0 because GitHub cannot reveal or move secret values and no recoverable copy exists. It may be referenced only by the reviewer-gated signer step after `release-signing` approval; every resulting signature must verify against the exact public key checksum-carried from the immutable tagged source. Do not print, copy through ad hoc automation, or expose the values to any other step. Track custody and continuity-safe rotation in [issue #148](https://github.com/Artificial-Source/Junban/issues/148). This exception does not weaken Environment custody for future keys.
+7. Keep the non-secret channel flags `APPLE_SIGNING_ENABLED` and `WINDOWS_SIGNING_ENABLED` as repository variables. For v2.0.0 both remain exactly `false`; do not enable either until its complete Environment secret set and verification path have been tested.
 
 All five **signing** matrix jobs reference this Environment, including Linux because updater signing is mandatory there. The preceding unsigned build matrix does not reference the Environment or any secret. GitHub must withhold all Environment secrets until approval; absence of protection is a release blocker.
 
@@ -75,15 +76,20 @@ Both publication variables are fail-closed attestations to repository settings t
 Before setting `IMMUTABLE_RELEASES_ENABLED=true`:
 
 1. Under **Settings**, scroll to **Releases**, and select **Enable release immutability**. Organization owners may instead enforce immutable releases for this repository through the organization release policy. GitHub applies this only to releases published after activation; drafts remain mutable.
-2. With an administrator token that has repository Administration read access, verify the setting returns HTTP `200` (a `404` means disabled):
+2. With an administrator token that has repository Administration read access, require HTTP `200` **and** a response body whose `enabled` field is exactly `true`:
 
    ```bash
-   gh api \
-     -H "X-GitHub-Api-Version: 2026-03-10" \
-     repos/Artificial-Source/Junban/immutable-releases
+   test "$(
+     gh api \
+       -H "X-GitHub-Api-Version: 2026-03-10" \
+       repos/Artificial-Source/Junban/immutable-releases \
+       --jq '.enabled'
+   )" = true
    ```
 
-3. Confirm the active `v*` tag ruleset described below prevents update and deletion, without routine bypass.
+   HTTP `200` with `{ "enabled": false }` is disabled and must block activation; a non-200 response also fails the check.
+
+3. Confirm the two active `refs/tags/v*` rulesets described below separate authorized creation from no-bypass update/deletion immutability.
 
 Before setting `RELEASE_ACCESS_REVIEWED=true`, export/review direct collaborators, outside collaborators, teams, base permissions, deploy keys/apps, and automation credentials that can write repository contents. Choose and document one of these authorization models:
 
@@ -106,14 +112,13 @@ Activation verification for each real release:
 
 ## Mandatory `v*` Tag Protection
 
-Create an active repository ruleset targeting tags matching `v*` before any release:
+Maintain two active repository rulesets with the exact include pattern `refs/tags/v*`; one ruleset cannot safely express both authorized creation and no-bypass immutability:
 
-1. Under **Settings -> Rules -> Rulesets**, create a tag ruleset whose include pattern is `refs/tags/v*` (or the UI's equivalent `v*` tag pattern).
-2. Enable rules that **restrict tag updates** and **restrict tag deletions**. Release tags are immutable; moving or deleting one is never a normal release operation.
-3. Limit tag creation to the maintainer/release role. Do not grant routine bypass for update or deletion, and audit any emergency bypass separately.
-4. Verify the ruleset is active, then test with a non-release tag pattern before creating the first public release.
+1. The **creation-only** ruleset restricts tag creation and grants `OrganizationAdmin` its sole `always` bypass so an authorized organization owner can create a release tag. The current organization has one owner, `g0dxn4`; repeat the ownership/access review whenever that membership changes.
+2. The independent **update/deletion** ruleset restricts tag updates and deletions and has **no bypass actors**. Release tags are immutable; creation authority must not confer authority to move or delete them.
+3. Verify both rulesets are active and target only the intended `refs/tags/v*` namespace before creating the public release tag. Audit any proposed change as a release-authority change; never add a routine update/deletion bypass.
 
-The workflow independently resolves and peels `refs/tags/<tag>` from GitHub immediately before draft mutation and again immediately before publication. A missing tag, a non-commit tag target, or any peeled commit that differs from the initially verified `tag_sha` fails closed. Ruleset protection is still mandatory because workflow checks do not constrain other credentials or interfaces that can mutate refs.
+The workflow independently resolves and peels `refs/tags/<tag>` from GitHub immediately before draft mutation and again immediately before publication. A missing tag, a non-commit tag target, or any peeled commit that differs from the initially verified `tag_sha` fails closed. Both rulesets remain mandatory because workflow checks do not constrain other credentials or interfaces that can mutate refs.
 
 ## User Verification
 
@@ -141,9 +146,9 @@ Inspect `junban.spdx.json` with any SPDX 2.x consumer. The release gate requires
 
 ## OS Code-Signing Status and Activation
 
-Tauri updater signing is separate from Authenticode and Apple Developer ID. `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` are always required as `release-signing` Environment secrets. Updater payloads without matching, non-empty `.sig` files cannot be staged; `latest.json` must embed the exact selected signature contents. Presence is not treated as cryptographic proof: after final-byte signing, every base64-encoded Tauri signature is decoded and verified by the checksum-pinned Minisign verifier against the public key checksum-carried from the immutable tagged Tauri configuration. A wrong private key fails this gate before any signed artifact upload.
+Tauri updater signing is separate from Authenticode and Apple Developer ID. `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` are always required; general policy places them in `release-signing` Environment secrets, subject only to the documented v2.0.0 repository-secret continuity exception above. Updater payloads without matching, non-empty `.sig` files cannot be staged; `latest.json` must embed the exact selected signature contents. Presence is not treated as cryptographic proof: after final-byte signing, every base64-encoded Tauri signature is decoded and verified by the checksum-pinned Minisign verifier against the public key checksum-carried from the immutable tagged Tauri configuration. A wrong private key fails this gate before any signed artifact upload.
 
-Until the activation flags below are set, release notes explicitly label Windows and macOS channels **UNSIGNED**. Users should expect SmartScreen or Gatekeeper warnings. Never describe those channels as signed merely because updater signatures, checksums, or attestations exist.
+For v2.0.0, `APPLE_SIGNING_ENABLED=false` and `WINDOWS_SIGNING_ENABLED=false`; release notes therefore explicitly label Windows and macOS channels **UNSIGNED**. Users should expect SmartScreen or Gatekeeper warnings. Never describe those channels as OS-signed merely because mandatory updater signatures, checksums, SBOM, or attestations exist.
 
 ### Windows Authenticode
 
@@ -191,7 +196,7 @@ Activation test path:
 4. Open each DMG on a clean Intel/Apple Silicon Mac and confirm Gatekeeper acceptance.
 5. Only then approve the draft.
 
-Signing secrets are referenced only by narrowly named steps in the post-build `sign-desktop` job, and only after `release-signing` required-reviewer approval. Unsigned desktop builders, verification, CLI, assembly, draft staging, and publication jobs do not receive signing credentials. This YAML boundary is effective only after an administrator has externally activated the required reviewers, prevented self-review/bypass, moved secrets into the Environment, and enabled immutable `v*` tag rules; checked-in workflow text cannot enforce those repository settings.
+Signing secrets are referenced only by narrowly named steps in the post-build `sign-desktop` job, and only after `release-signing` required-reviewer approval. Unsigned desktop builders, verification, CLI, assembly, draft staging, and publication jobs do not receive signing credentials. This YAML boundary is effective only after an administrator has externally activated the required reviewers, prevented self-review/bypass, applied both immutable `refs/tags/v*` rulesets, and placed new signing keys in Environment custody. The v2.0.0 repository-scoped updater pair remains only under the continuity exception above; checked-in workflow text cannot enforce those repository settings.
 
 ## Public Repository Release Readiness
 
@@ -237,7 +242,7 @@ Packaged desktop installs use the OS AppData directory for `com.asf.junban`, wit
 
 ## Manual Platform Matrix
 
-Before broad distribution, install the previous release on clean real or virtual machines, publish only a private/test draft fixture with the same asset layout, and verify each row upgrades to the candidate. Confirm the downloaded filename in updater/server logs, signature verification, installed version, relaunch, and retained user data.
+Before broad distribution, use clean real or virtual machines and a private/test draft fixture with the same asset layout. For established channels, install the previous release and verify the update; for Windows ARM64, which has no v1.0.19 package, require fresh-install evidence instead. Confirm the downloaded filename where an updater path exists, signature verification, installed version, relaunch, and retained user data.
 
 | Host / installed package                   | Required updater target selected first | Matching payload                      | Manual checks                                                                                                  |
 | ------------------------------------------ | -------------------------------------- | ------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
@@ -246,8 +251,8 @@ Before broad distribution, install the previous release on clean real or virtual
 | Linux x86_64 RPM                           | `linux-x86_64-rpm`                     | `Junban-<version>-1.x86_64.rpm`       | Install the prior `.rpm`, approve the administrator prompt, and verify the package-manager version.            |
 | Windows x86_64 MSI                         | `windows-x86_64-msi`                   | `Junban_<version>_x64_en-US.msi`      | Install the prior MSI, update/relaunch, and verify Windows Installer registration and signing status.          |
 | Windows x86_64 NSIS                        | `windows-x86_64-nsis`                  | `Junban_<version>_x64-setup.exe`      | Install the prior NSIS EXE, update/relaunch, and verify the NSIS install location and signing status.          |
-| Windows ARM64 MSI                          | `windows-aarch64-msi`                  | `Junban_<version>_arm64_en-US.msi`    | Install the prior MSI natively, update/relaunch, and verify Windows Installer registration and signing status. |
-| Windows ARM64 NSIS                         | `windows-aarch64-nsis`                 | `Junban_<version>_arm64-setup.exe`    | Install the prior NSIS EXE natively, update/relaunch, and verify the NSIS install location and signing status. |
+| Windows ARM64 MSI                          | `windows-aarch64-msi`                  | `Junban_<version>_arm64_en-US.msi`    | First-channel fresh install only; verify native Windows Installer registration and unsigned trust status. No v1.0.19 ARM64 package exists for upgrade evidence. |
+| Windows ARM64 NSIS                         | `windows-aarch64-nsis`                 | `Junban_<version>_arm64-setup.exe`    | First-channel fresh install only; verify the native NSIS install location and unsigned trust status. No v1.0.19 ARM64 package exists for upgrade evidence. |
 | macOS Apple Silicon app installed from DMG | `darwin-aarch64-app`                   | `Junban_<version>_aarch64.app.tar.gz` | Move the app to Applications, update/relaunch, and verify signing/notarization when enabled.                   |
 | macOS Intel app installed from DMG         | `darwin-x86_64-app`                    | `Junban_<version>_x64.app.tar.gz`     | Move the app to Applications, update/relaunch, and verify signing/notarization when enabled.                   |
 

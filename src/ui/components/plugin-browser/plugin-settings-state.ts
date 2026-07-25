@@ -3,8 +3,7 @@ import { api } from "../../api/index.js";
 import { sanitizeUrlsInTextForLogging } from "../../../utils/url-sanitizer.js";
 
 export type PluginSettingWriteState =
-  | { status: "pending"; value: unknown }
-  | { status: "error"; value: unknown; error: string };
+  { status: "pending"; value: unknown } | { status: "error"; value: unknown; error: string };
 
 export interface PluginSettingsSnapshot {
   values: Record<string, unknown>;

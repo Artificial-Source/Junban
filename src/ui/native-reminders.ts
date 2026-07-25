@@ -5,10 +5,7 @@ import { isTauri } from "../utils/tauri.js";
 export const NATIVE_REMINDER_HEARTBEAT_EVENT = "junban://reminder-heartbeat";
 
 export type NativeNotificationPermission =
-  | "granted"
-  | "denied"
-  | "prompt"
-  | "prompt-with-rationale";
+  "granted" | "denied" | "prompt" | "prompt-with-rationale";
 
 export interface NativeNotificationStatus {
   available: boolean;

@@ -428,8 +428,7 @@ export function useTaskHandlers(
     const operation = task.status === "completed" ? "tasks.update" : "tasks.complete";
     const fingerprint = JSON.stringify([operation, id, task.completedAt]);
     let record = retainedActionsRef.current.get(fingerprint) as
-      | RetainedActionRecord<Task>
-      | undefined;
+      RetainedActionRecord<Task> | undefined;
     if (!record) {
       if (task.status === "completed") {
         const next = {} as RetainedActionRecord<Task>;
@@ -533,8 +532,7 @@ export function useTaskHandlers(
 
     const fingerprint = JSON.stringify(["update", id, input]);
     let record = retainedActionsRef.current.get(fingerprint) as
-      | RetainedActionRecord<Task>
-      | undefined;
+      RetainedActionRecord<Task> | undefined;
     if (!record) {
       const next = {} as RetainedActionRecord<Task>;
       const scopedActionApi = {
@@ -564,8 +562,7 @@ export function useTaskHandlers(
     if (task) {
       const fingerprint = JSON.stringify(["delete", id]);
       let record = retainedActionsRef.current.get(fingerprint) as
-        | RetainedActionRecord<void>
-        | undefined;
+        RetainedActionRecord<void> | undefined;
       if (!record) {
         const next = {} as RetainedActionRecord<void>;
         const scopedActionApi = {
@@ -608,8 +605,7 @@ export function useTaskHandlers(
       };
       const fingerprint = JSON.stringify(["due-date", taskId, newFields]);
       let record = retainedActionsRef.current.get(fingerprint) as
-        | RetainedActionRecord<Task>
-        | undefined;
+        RetainedActionRecord<Task> | undefined;
       if (!record) {
         const next = {} as RetainedActionRecord<Task>;
         const scopedActionApi = {

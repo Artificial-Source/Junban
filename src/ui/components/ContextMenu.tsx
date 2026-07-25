@@ -20,9 +20,7 @@ export interface ContextMenuItem {
   /** Suppress return-focus because the action opens a destination that takes focus ownership. */
   focusDestination?: boolean;
   onClick?: () =>
-    | void
-    | TaskMutationOutcome<unknown>
-    | Promise<void | TaskMutationOutcome<unknown>>;
+    void | TaskMutationOutcome<unknown> | Promise<void | TaskMutationOutcome<unknown>>;
 }
 
 interface ContextMenuProps {

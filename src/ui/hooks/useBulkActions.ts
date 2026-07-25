@@ -216,8 +216,7 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
     if (tasks.length > 0) {
       const fingerprint = JSON.stringify(["bulk-complete", ids]);
       let record = retainedActionsRef.current.get(fingerprint) as
-        | RetainedBulkAction<Task[]>
-        | undefined;
+        RetainedBulkAction<Task[]> | undefined;
       if (!record) {
         const next = {} as RetainedBulkAction<Task[]>;
         const scopedActionApi = {
@@ -254,8 +253,7 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
     if (tasks.length > 0) {
       const fingerprint = JSON.stringify(["bulk-delete", ids]);
       let record = retainedActionsRef.current.get(fingerprint) as
-        | RetainedBulkAction<void>
-        | undefined;
+        RetainedBulkAction<void> | undefined;
       if (!record) {
         const next = {} as RetainedBulkAction<void>;
         const scopedActionApi = {
@@ -294,8 +292,7 @@ export function useBulkActions(multiSelectedIds: Set<string>, clearSelection: ()
     if (tasks.length > 0) {
       const fingerprint = JSON.stringify(["bulk-update", ids, { projectId }]);
       let record = retainedActionsRef.current.get(fingerprint) as
-        | RetainedBulkAction<Task[]>
-        | undefined;
+        RetainedBulkAction<Task[]> | undefined;
       if (!record) {
         const next = {} as RetainedBulkAction<Task[]>;
         const scopedActionApi = {

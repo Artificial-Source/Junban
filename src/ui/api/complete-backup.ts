@@ -5,10 +5,7 @@ import { BASE, apiFetch, handleResponse, useDirectServices } from "./helpers.js"
 import { executeDirectMutation, getPrivilegedServices } from "./direct-services.js";
 
 export type DirectCompleteBackupRestorePhase =
-  | "idle"
-  | "restoring"
-  | "persistence-pending"
-  | "reload-required";
+  "idle" | "restoring" | "persistence-pending" | "reload-required";
 
 export interface DirectCompleteBackupRestoreOperationState {
   phase: DirectCompleteBackupRestorePhase;

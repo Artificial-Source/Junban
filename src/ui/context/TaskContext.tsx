@@ -75,8 +75,7 @@ export interface TaskState {
 }
 
 export type TaskRefreshOutcome =
-  | { state: "loaded"; tasks: Task[] }
-  | { state: "failed"; error: string; initial: boolean };
+  { state: "loaded"; tasks: Task[] } | { state: "failed"; error: string; initial: boolean };
 
 type TaskAction =
   | { type: "LOAD_START" }

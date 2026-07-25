@@ -1761,8 +1761,7 @@ export function recoverMarkdownTransactions(
   assertPrivateDirectory(recoveryPath, vaultStats);
 
   let stalePrivateLock:
-    | { marker: PrivateWriteLockMarker; path: string; identity: PathIdentity }
-    | undefined;
+    { marker: PrivateWriteLockMarker; path: string; identity: PathIdentity } | undefined;
   if (privateFiles && statsIfPresent(privateWriteLockPath(canonicalVaultPath))) {
     stalePrivateLock = parsePrivateWriteLock(canonicalVaultPath);
     if (

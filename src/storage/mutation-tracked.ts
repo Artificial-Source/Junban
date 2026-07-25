@@ -29,9 +29,7 @@ type TransactionClassification<Method extends StorageMethod> = {
 };
 
 type StorageMethodClassification<Method extends StorageMethod> =
-  | ReadClassification<Method>
-  | WriteClassification<Method>
-  | TransactionClassification<Method>;
+  ReadClassification<Method> | WriteClassification<Method> | TransactionClassification<Method>;
 
 type StorageMethodClassifications = {
   readonly [Method in keyof IStorage]: StorageMethodClassification<IStorage[Method]>;

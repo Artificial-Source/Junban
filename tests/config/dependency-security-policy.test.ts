@@ -69,6 +69,19 @@ describe("dependency security policy", () => {
     ).toBe(true);
   });
 
+  it("keeps structured-clone at the compatible CWE-502 remediation floor", () => {
+    const structuredClonePackages = Object.keys(lockfile.packages).filter((name) =>
+      name.startsWith("@ungap/structured-clone@"),
+    );
+
+    expect(structuredClonePackages).toEqual(["@ungap/structured-clone@1.3.3"]);
+    expect(lockfile.snapshots["@ungap/structured-clone@1.3.3"]).toEqual({});
+    expect(
+      lockfile.snapshots["mdast-util-to-hast@13.2.1"]?.dependencies?.["@ungap/structured-clone"],
+    ).toBe("1.3.3");
+    expect(JSON.stringify(lockfile)).not.toContain("@ungap/structured-clone@1.3.0");
+  });
+
   it("does not retain the deprecated tar stub types", () => {
     expect(packageManifest.devDependencies?.["@types/tar"]).toBeUndefined();
     expect(JSON.stringify(lockfile)).not.toContain("@types/tar");

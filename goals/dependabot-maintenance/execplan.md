@@ -52,6 +52,13 @@ Baseline commit: `8f365dec0734512fd2e9c482ab06b0faa26582ce` on local and `origin
 - [x] Make the deferred-major policy explicit so Dependabot does not fail trying the already-deferred ESLint 10 migration; it ignores only named semver-major updates and leaves patch/minor security fixes eligible.
 - [x] Validate and review the integrated refresh, publish PR #135, verify all six exact-head CI jobs, and confirm zero open Dependabot PRs or security alerts.
 
+### Final regenerated patch wave
+
+- [x] Classify the proposals created by Dependabot immediately after #135 and inspect their exact diffs and checks.
+- [ ] Integrate only getrandom 0.4.3, ESLint 9.39.5, Node-22 ambient types 22.20.1, and the safe structured-clone patch exposed by refreshed registry metadata.
+- [x] Close #139-#146 with exact activation criteria in issues #114-#116.
+- [ ] Validate and review the terminal patch set, publish through protected CI, and confirm the final `developer` SHA plus queue/alert state.
+
 ## Surprises & Discoveries
 
 - Several old PR diffs include unrelated historical repository files or reference obsolete unpinned workflows, confirming that the current branch—not the old PR patch—is the integration authority.
@@ -69,6 +76,7 @@ Baseline commit: `8f365dec0734512fd2e9c482ab06b0faa26582ce` on local and `origin
 - Merging #117 correctly retriggered Dependabot and exposed the next ten npm proposals plus action/Cargo updates. The npm job created valid PRs but reported failure only because it also attempted the explicitly deferred ESLint 10 major and returned `unknown_error`; the configuration needs a semver-major ignore tied to #114 rather than a broad version ignore that could suppress current-major security fixes.
 - Several action PRs replace annotated tag-object SHAs with the official tag's dereferenced commit SHA while retaining the same version comment. Both values are publisher-owned, but the commit dereference is the stronger immutable execution pin and is accepted.
 - Final review finding `SC-DEP-001` is **fixed**: untracked major ignores for better-sqlite3, Commander, concurrently, Lucide, and jest-dom were removed; Transformers 4 received explicit local-Whisper activation criteria in #115. Every retained major-only ignore is now issue-owned, while other majors remain individually visible.
+- That visibility worked as intended: after #135 merged, Dependabot successfully opened current-major ESLint/Node-type/getrandom patches and individually exposed the unignored major/runtime lines. Registry metadata also revealed that transitive `@ungap/structured-clone` 1.3.0 is deprecated for potential CWE-502 and requests 1.3.1 or newer, despite npm/GitHub audits not yet publishing an advisory.
 
 ## Decision Log
 
@@ -101,6 +109,10 @@ Do not merge #113. Accept only its low-risk runtime patches (`@tauri-apps/api`, 
 ### Post-merge regenerated proposals
 
 Accept #118-#123 and #125-#127 only through one current-base reconstruction after verifying official action tag-to-commit provenance and exact lock movement. `getrandom` 0.4 retains Junban's sole `fill` call and passes the full Rust gate; libc is a bounded patch. Prettier, Playwright, and Autoprefixer remain current-major tooling changes and must pass the same check/build/E2E/asset gates. Include the available current-major @eslint/js patch while ignoring only named semver-major updates tracked in #114-#116, beginning with ESLint 10, so current-major security updates remain eligible. Defer sha2 0.11 because #124 demonstrably fails Junban's build-script hash formatting and expands the crypto graph; defer the regenerated parser/UI/Tailwind/Tauri CLI/runtime majors and sensitive minors to #114-#116.
+
+### Terminal patch authority
+
+Accept regenerated #136-#138 only through one current-base reconstruction: getrandom 0.4.3 is a direct patch whose lock pruning is explained by removed WASI edges and resolver deduplication; ESLint 9.39.5 aligns the already-updated @eslint/js family; and @types/node 22.20.1 remains within the packaged Node-22 authority. The #138 check failure is treated as unrelated evidence because all 4,733 tests passed before an asynchronous Calendar test leaked a React state update after jsdom teardown; acceptance requires a clean integrated rerun. Also resolve transitive `@ungap/structured-clone` to at least 1.3.1 within its declared compatible range and machine-check that floor. Keep the remaining major/runtime proposals deferred and visible through #114-#116.
 
 ## Outcomes & Retrospective
 

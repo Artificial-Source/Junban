@@ -39,8 +39,8 @@ Baseline commit: `8f365dec0734512fd2e9c482ab06b0faa26582ce` on local and `origin
 - [x] Close already-applied/superseded PRs #66, #85, #102, #103, and #104 with exact current-version evidence.
 - [x] Close migration-sized or runtime-misaligned stale PRs #89, #90, #93, #98, and #99 with explicit post-release activation conditions.
 - [x] Publish public follow-up issues #114, #115, and #116 for deferred toolchain, AI/voice contract, and parser/UI/Tauri release upgrades.
-- [ ] Build and validate the preferred safe update set in an isolated branch/worktree.
-- [ ] Record all merge/defer decisions and synchronize changelog/release docs.
+- [x] Build and validate the preferred safe update set in isolated worktrees, then inspect and integrate the exact commits.
+- [x] Record all merge/defer decisions and synchronize changelog/release docs.
 - [ ] Run integrated review and all local release gates.
 - [ ] Publish through the normal protected flow when possible and verify exact-SHA CI plus final alert/PR state.
 
@@ -56,6 +56,7 @@ Baseline commit: `8f365dec0734512fd2e9c482ab06b0faa26582ce` on local and `origin
 - Production group #113 is not mergeable as one release-safe unit despite old green CI: it leaves Vitest 4.1.8 paired with coverage 4.1.10 (an explicit unsupported warning) and upgrades Tauri CLI to 2.11.4 while release finalization asserts 2.11.2/AppImage behavior.
 - #113 would grow the AI vendor chunk from about 176 KB to 312 KB raw and direct ORT WASM by about 588 KB while existing provider and Piper tests mock the exact SDK/runtime stream or synthesis boundaries. Anthropic, OpenAI, and ONNX updates therefore need dedicated contract/runtime evidence.
 - Chrono 2.10 changes timezone/DST and two-digit-year parsing; Tailwind 4.3 changes generated CSS; TanStack Virtual and Framer Motion touch Junban's dynamic measurement/AnimatePresence/drag paths. Those updates are valid post-release work, not safe passengers in this maintenance batch.
+- While the accepted npm candidate was under validation, GitHub published high-severity `GHSA-mh99-v99m-4gvg` for every `brace-expansion <=5.0.7` (patched in 5.0.8). A global 5.0.8 override removes the vulnerability, but legacy minimatch 3 expects the old CommonJS function export while brace-expansion 5 exposes a named `expand`; this requires a narrow, machine-tested minimatch compatibility patch rather than an audit exception. The deprecated `@types/tar` 7 stub is unnecessary because tar 7 ships its own types.
 
 ## Decision Log
 
@@ -77,9 +78,13 @@ A full 40-character hash is necessary but insufficient. Before accepting an acti
 
 Close rather than merge stale #89, #90, #93, #98, and #99. Recreate jsdom 29 and ESLint 10 only with an explicit Node-floor decision; TypeScript 6 with a current diagnostic/peer delta; Vite 8 with the full Rolldown/Tauri artifact matrix; and Node ambient types only within the supported Node 22 major. This is scoped deferral, not a claim that the upstream releases are defective.
 
+### Future Dependabot grouping
+
+Replace the broad npm group with dependency-type-aware minor/patch groups for production, lint/format, tests (including aligned Vitest/coverage and Playwright), and general development tooling. Keep runtime-sensitive AI/voice/parser/UI packages plus Tauri CLI and Tailwind compiler packages individually reviewable. Major updates remain individual. Machine-check representative packages so configuration drift cannot silently recreate a mixed mega-PR.
+
 ### Production group split
 
-Do not merge #113. Accept only its low-risk runtime patches (`@tauri-apps/api`, emoji picker, Hono, aligned React pair, sql.js/types, tar/types) and coherent release tooling (`@playwright/test`, TypeScript-ESLint family, aligned Vitest/coverage, globals, drizzle-kit, tsx), combined with compatible #100 patches and standalone static-copy #91. Defer Anthropic/OpenAI stream SDKs, ONNX, Chrono, TanStack Virtual, Framer Motion, Tailwind, and Tauri CLI until the focused activation evidence described above exists. Preserve Autoprefixer rather than removing an unrelated declaration.
+Do not merge #113. Accept only its low-risk runtime patches (`@tauri-apps/api`, emoji picker, Hono, aligned React pair, sql.js/types, and tar) and coherent release tooling (`@playwright/test`, TypeScript-ESLint family, aligned Vitest/coverage, globals, drizzle-kit, tsx), combined with compatible #100 patches and standalone static-copy #91. Remove the deprecated `@types/tar` stub rather than carrying it forward. Defer Anthropic/OpenAI stream SDKs, ONNX, Chrono, TanStack Virtual, Framer Motion, Tailwind, and Tauri CLI until the focused activation evidence described above exists. Preserve Autoprefixer rather than removing an unrelated declaration.
 
 ## Outcomes & Retrospective
 
@@ -180,7 +185,7 @@ Historical PR checks are supporting evidence only. Acceptance requires current-b
 | #104 | tauri-build 2.6.3 | closed superseded | Current declaration and lock already resolve 2.6.3; closed with evidence. |
 | #103 | pnpm/action-setup 6 | closed superseded | Current exact pin is 6.0.9 in active workflows; closed with evidence. |
 | #102 | actions/checkout 7 | closed superseded | Current exact pin is 7.0.0 in active workflows; closed with evidence. |
-| #100 | grouped dev patches | accept fresh coherent patch batch | Apply current-base react-hooks 7.1.1, react-refresh 0.5.3, Prettier 3.9.3, TypeScript-ESLint 8.62 family, and Vitest/coverage 4.1.9 together; old failure was repository formatting unrelated to the packages. |
+| #100 | grouped dev patches | accept fresh coherent patch batch | Apply current-base react-hooks 7.1.1, react-refresh 0.5.3, Prettier 3.9.3, current TypeScript-ESLint 8.65 family, and exact Vitest/coverage 4.1.10 together; old failure was repository formatting unrelated to the packages. |
 | #99 | ESLint 10 + hooks | closed deferred | Requires coherent ESLint/@eslint/js/plugin migration and effectively raises Node floor to 22.13+; recreate post-release with an explicit floor decision. |
 | #98 | Vite 8 + React plugin 5 | closed deferred | Rolldown migration intersects custom web/Tauri/bundled-sidecar build contracts; requires dedicated full package matrix. |
 | #93 | @types/node 26 | closed incompatible | Runtime and packaged sidecar authority remain Node 22/ABI 127; replace with latest compatible 22.x types. |
@@ -194,6 +199,10 @@ Historical PR checks are supporting evidence only. Acceptance requires current-b
 
 - Baseline CI: https://github.com/Artificial-Source/Junban/actions/runs/30126622006
 - Security-alert query at baseline: zero open, 80 fixed, one documented dismissed Rust/glib advisory.
+- New npm advisory discovered during validation: https://github.com/advisories/GHSA-mh99-v99m-4gvg (published 2026-07-24; patch floor 5.0.8).
+- Compatibility patch retirement is linked from deferred toolchain issue #114: https://github.com/Artificial-Source/Junban/issues/114#issuecomment-5076662193
+- Isolated accepted npm candidate: 4,723 tests, 5 skipped; coverage/build/copied-asset hashes/36 Playwright smokes passed before integration.
+- Isolated brace-expansion remediation: 4,731 tests passed; both audits, lint, typecheck, lock-policy regression, and representative minimatch brace globs passed on Node 22.
 - Deferred toolchain migrations: https://github.com/Artificial-Source/Junban/issues/114
 - Deferred AI/voice contract gates: https://github.com/Artificial-Source/Junban/issues/115
 - Deferred parser/UI/Tauri dependency upgrades: https://github.com/Artificial-Source/Junban/issues/116

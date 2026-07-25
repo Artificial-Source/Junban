@@ -34,9 +34,11 @@ Baseline commit: `8f365dec0734512fd2e9c482ab06b0faa26582ce` on local and `origin
 
 - [x] Inventory all sixteen open Dependabot PRs and capture their base SHA, current merge state, changed files, and historical checks.
 - [x] Confirm the security-alert baseline and current direct/resolved npm, workflow-action, and Cargo versions.
-- [ ] Review production group #113 against Junban usage and authoritative upstream migration/release evidence.
-- [ ] Review development-tool, GitHub Action, and Cargo PR compatibility.
+- [x] Review all 24 advertised and three unadvertised direct changes in production group #113 against actual Junban usage, upstream releases, engine/peer contracts, bundle deltas, and its exact old CI run.
+- [x] Review development-tool, GitHub Action, and Cargo PR compatibility against current engines, peer ranges, source usage, release notes, and stale CI logs.
 - [x] Close already-applied/superseded PRs #66, #85, #102, #103, and #104 with exact current-version evidence.
+- [x] Close migration-sized or runtime-misaligned stale PRs #89, #90, #93, #98, and #99 with explicit post-release activation conditions.
+- [x] Publish public follow-up issues #114, #115, and #116 for deferred toolchain, AI/voice contract, and parser/UI/Tauri release upgrades.
 - [ ] Build and validate the preferred safe update set in an isolated branch/worktree.
 - [ ] Record all merge/defer decisions and synchronize changelog/release docs.
 - [ ] Run integrated review and all local release gates.
@@ -47,6 +49,13 @@ Baseline commit: `8f365dec0734512fd2e9c482ab06b0faa26582ce` on local and `origin
 - Several old PR diffs include unrelated historical repository files or reference obsolete unpinned workflows, confirming that the current branch—not the old PR patch—is the integration authority.
 - Current `developer` already contains `tauri-build` 2.6.3, Rust `tar` 0.4.46, `pnpm/action-setup` 6.0.9, `actions/checkout` 7.0.0, and `actions/github-script` 9.0.0 even though matching Dependabot PRs remain open.
 - The grouped production PR labels `@anthropic-ai/sdk` 0.74 to 0.115 as a non-major update because the package is pre-1.0; that classification does not prove compatibility.
+- Old #109/#110/#108 failures came from the now-fixed npm Hono advisory; their Rust or action paths were not the failure. Historical checks remain insufficient because the branches are behind current `developer`.
+- ESLint 10, Vite 8, and jsdom 29 require Node 22.13+ while Junban currently declares Node >=22; `@types/node` 26 also conflicts with the packaged Node-22/ABI-127 authority. Accepting them would require an explicit runtime-floor or toolchain migration, not a lockfile refresh.
+- Vite 8 replaces core bundling/optimization behavior with Rolldown, directly intersecting Junban's manual chunks, optimizeDeps settings, WASM/ONNX copies, Tauri hook, and bundled sidecar; it is a dedicated migration.
+- `actions/setup-node` v7 changes the action's internal runtime to Node 24 but continues installing exact project Node 22.22.2. Official tag `v7.0.0` resolves to `820762786026740c76f36085b0efc47a31fe5020`; GitHub-hosted runners satisfy its runner floor.
+- Production group #113 is not mergeable as one release-safe unit despite old green CI: it leaves Vitest 4.1.8 paired with coverage 4.1.10 (an explicit unsupported warning) and upgrades Tauri CLI to 2.11.4 while release finalization asserts 2.11.2/AppImage behavior.
+- #113 would grow the AI vendor chunk from about 176 KB to 312 KB raw and direct ORT WASM by about 588 KB while existing provider and Piper tests mock the exact SDK/runtime stream or synthesis boundaries. Anthropic, OpenAI, and ONNX updates therefore need dedicated contract/runtime evidence.
+- Chrono 2.10 changes timezone/DST and two-digit-year parsing; Tailwind 4.3 changes generated CSS; TanStack Virtual and Framer Motion touch Junban's dynamic measurement/AnimatePresence/drag paths. Those updates are valid post-release work, not safe passengers in this maintenance batch.
 
 ## Decision Log
 
@@ -62,7 +71,15 @@ Use current `developer` as authority. Apply only targeted resolution changes for
 
 ### GitHub Action provenance
 
-A full 40-character hash is necessary but insufficient. Before accepting an action update, verify that the official publisher-owned repository release/tag resolves to the exact proposed commit SHA, record that tag-to-SHA mapping in the ledger, and keep the workflow comment synchronized with the verified release.
+A full 40-character hash is necessary but insufficient. Before accepting an action update, verify that the official publisher-owned repository release/tag resolves to the exact proposed commit SHA, record that tag-to-SHA mapping in the ledger, and keep the workflow comment synchronized with the verified release. For #108, `git ls-remote https://github.com/actions/setup-node.git refs/tags/v7.0.0` returned exactly `820762786026740c76f36085b0efc47a31fe5020`.
+
+### Deferred toolchain majors
+
+Close rather than merge stale #89, #90, #93, #98, and #99. Recreate jsdom 29 and ESLint 10 only with an explicit Node-floor decision; TypeScript 6 with a current diagnostic/peer delta; Vite 8 with the full Rolldown/Tauri artifact matrix; and Node ambient types only within the supported Node 22 major. This is scoped deferral, not a claim that the upstream releases are defective.
+
+### Production group split
+
+Do not merge #113. Accept only its low-risk runtime patches (`@tauri-apps/api`, emoji picker, Hono, aligned React pair, sql.js/types, tar/types) and coherent release tooling (`@playwright/test`, TypeScript-ESLint family, aligned Vitest/coverage, globals, drizzle-kit, tsx), combined with compatible #100 patches and standalone static-copy #91. Defer Anthropic/OpenAI stream SDKs, ONNX, Chrono, TanStack Virtual, Framer Motion, Tailwind, and Tauri CLI until the focused activation evidence described above exists. Preserve Autoprefixer rather than removing an unrelated declaration.
 
 ## Outcomes & Retrospective
 
@@ -156,20 +173,20 @@ Historical PR checks are supporting evidence only. Acceptance requires current-b
 
 | PR | Surface | Decision | Evidence / activation condition |
 | --- | --- | --- | --- |
-| #113 | grouped production npm updates | pending | Re-evaluate on current base; split pre-1 AI SDK and parser/runtime-sensitive changes if needed. |
-| #110 | serde lock 1.0.229 | pending | Current lock is 1.0.228. |
-| #109 | serde_json lock 1.0.151 | pending | Current lock is 1.0.150. |
-| #108 | actions/setup-node 7 | pending | Current exact pin is 6.4.0; verify runtime and release-workflow compatibility. |
+| #113 | grouped production npm updates | replace with reviewed split, then close | Old green CI does not cure mixed Vitest/coverage or Tauri CLI release-pin defects. Accept low-risk runtime/coherent tooling subset; defer AI streams, ONNX, parser, virtualizer/motion, Tailwind, and Tauri CLI to focused post-release migrations. |
+| #110 | serde lock 1.0.229 | accept fresh targeted update | MSRV 1.56 (syn 3: 1.71) is below current Rust; old Rust/advisory CI passed and unrelated npm audit caused the PR failure. Permit only serde/core/derive 1.0.229 plus declared syn 3.0.3. |
+| #109 | serde_json lock 1.0.151 | accept fresh targeted update | MSRV 1.71 is below current Rust; old Rust/advisory CI passed and unrelated npm audit caused the PR failure. |
+| #108 | actions/setup-node 7 | accept fresh exact pin | Official publisher tag v7.0.0 maps to `820762786026740c76f36085b0efc47a31fe5020`; internal Node 24 leaves installed project Node 22.22.2 unchanged; GitHub-hosted runners satisfy the floor. |
 | #104 | tauri-build 2.6.3 | closed superseded | Current declaration and lock already resolve 2.6.3; closed with evidence. |
 | #103 | pnpm/action-setup 6 | closed superseded | Current exact pin is 6.0.9 in active workflows; closed with evidence. |
 | #102 | actions/checkout 7 | closed superseded | Current exact pin is 7.0.0 in active workflows; closed with evidence. |
-| #100 | grouped dev patches | pending | Refresh or reproduce on current base; do not merge old lockfile. |
-| #99 | ESLint 10 + hooks | pending/defer candidate | Major lint-runtime transition; verify plugin and Node compatibility separately. |
-| #98 | Vite 8 + React plugin 5 | pending/defer candidate | Major bundler transition affects Tauri/desktop artifact pipeline. |
-| #93 | @types/node 26 | pending/defer candidate | Runtime and packaged sidecar authority remain Node 22. |
-| #91 | vite-plugin-static-copy 4 | pending | Node 22 compatible; validate Vite 6 config and artifact copies. |
-| #90 | TypeScript 6 | pending/defer candidate | Compiler migration; validate typescript-eslint and repository error delta. |
-| #89 | jsdom 29 | pending | Test-runtime major; validate full suite and DOM semantics. |
+| #100 | grouped dev patches | accept fresh coherent patch batch | Apply current-base react-hooks 7.1.1, react-refresh 0.5.3, Prettier 3.9.3, TypeScript-ESLint 8.62 family, and Vitest/coverage 4.1.9 together; old failure was repository formatting unrelated to the packages. |
+| #99 | ESLint 10 + hooks | closed deferred | Requires coherent ESLint/@eslint/js/plugin migration and effectively raises Node floor to 22.13+; recreate post-release with an explicit floor decision. |
+| #98 | Vite 8 + React plugin 5 | closed deferred | Rolldown migration intersects custom web/Tauri/bundled-sidecar build contracts; requires dedicated full package matrix. |
+| #93 | @types/node 26 | closed incompatible | Runtime and packaged sidecar authority remain Node 22/ABI 127; replace with latest compatible 22.x types. |
+| #91 | vite-plugin-static-copy 4 | accept fresh standalone update | Supports Node 22 and Vite 6; Junban uses stable `targets[{src,dest}]`; validate copied WASM/ONNX assets and Tauri resource build. |
+| #90 | TypeScript 6 | closed deferred | Compiler-major migration is peer-compatible but requires a fresh current-base diagnostic and toolchain validation after release. |
+| #89 | jsdom 29 | closed deferred | Raises effective Node floor and changes CSSOM/computed-style semantics used in focus/recovery/layout tests; requires focused UI validation and a floor decision. |
 | #85 | Rust tar 0.4.46 | closed superseded | Current Cargo lock already resolves 0.4.46; old branch also contained unrelated history. |
 | #66 | actions/github-script 9 | closed superseded | Current exact pin is 9.0.0 in release workflow; closed with evidence. |
 
@@ -177,3 +194,6 @@ Historical PR checks are supporting evidence only. Acceptance requires current-b
 
 - Baseline CI: https://github.com/Artificial-Source/Junban/actions/runs/30126622006
 - Security-alert query at baseline: zero open, 80 fixed, one documented dismissed Rust/glib advisory.
+- Deferred toolchain migrations: https://github.com/Artificial-Source/Junban/issues/114
+- Deferred AI/voice contract gates: https://github.com/Artificial-Source/Junban/issues/115
+- Deferred parser/UI/Tauri dependency upgrades: https://github.com/Artificial-Source/Junban/issues/116

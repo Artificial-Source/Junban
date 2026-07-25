@@ -10,6 +10,12 @@ import {
 } from "../../scripts/verify-source-appimage.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
+const APP_VERSION = (
+  JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")) as {
+    version: string;
+  }
+).version;
+const APP_VERSION_PATTERN = APP_VERSION.replaceAll(".", String.raw`\.`);
 const INSTALLER = path.join(ROOT, "install.sh");
 const UNINSTALLER = path.join(ROOT, "uninstall.sh");
 const REAL_NODE = process.execPath;
@@ -89,10 +95,10 @@ if [[ "\${1:-}" == "exec" && "\${2:-}" == "tauri" ]]; then
   fi
   output="$CARGO_TARGET_DIR/${RUST_TARGET}/release/bundle/appimage"
   mkdir -p "$output"
-  printf '%s' "\${JUNBAN_TEST_APPIMAGE_CONTENT:-verified-appimage}" > "$output/Junban_1.0.19_amd64.AppImage"
-  chmod 0755 "$output/Junban_1.0.19_amd64.AppImage"
+  printf '%s' "\${JUNBAN_TEST_APPIMAGE_CONTENT:-verified-appimage}" > "$output/Junban_${APP_VERSION}_amd64.AppImage"
+  chmod 0755 "$output/Junban_${APP_VERSION}_amd64.AppImage"
   if [[ "\${JUNBAN_TEST_DUPLICATE_APPIMAGE:-false}" == "true" ]]; then
-    cp "$output/Junban_1.0.19_amd64.AppImage" "$output/Junban_1.0.19_extra.AppImage"
+    cp "$output/Junban_${APP_VERSION}_amd64.AppImage" "$output/Junban_${APP_VERSION}_extra.AppImage"
   fi
 fi
 `,
@@ -181,7 +187,7 @@ async function writeSyntheticArtifact(root: string, target: string): Promise<voi
     target,
     node: { version: "22.0.0", moduleAbi: "127" },
     addon: { moduleAbi: "127" },
-    appVersion: "1.0.19",
+    appVersion: APP_VERSION,
     protocol: 1,
     compatibility: { strategy: "exact-app-version", protocol: 1 },
     files: files.map(([relative, content]) => ({
@@ -432,7 +438,9 @@ fs.writeFileSync(process.env.JUNBAN_TEST_ENV_CAPTURE!, JSON.stringify({
     expect(verifierLog).toContain("finalize-source-appimage.mjs");
     expect(verifierLog).toContain("verify-source-appimage.mjs");
     expect(verifierLog).toContain(`--target ${RUST_TARGET}`);
-    expect(verifierLog).toMatch(/--bundle .*\.Junban_1\.0\.19\.[A-Za-z0-9]+\.AppImage/);
+    expect(verifierLog).toMatch(
+      new RegExp(String.raw`--bundle .*\.Junban_${APP_VERSION_PATTERN}\.[A-Za-z0-9]+\.AppImage`),
+    );
     expect(
       fs.readFileSync(
         path.join(fixture.home, ".local", "share", "applications", "junban.desktop"),
@@ -595,7 +603,7 @@ describe.skipIf(process.platform === "win32")("source AppImage verifier", () => 
     const root = temporaryDirectory("junban-source-appimage-verifier-");
     const payload = path.join(root, "payload");
     const temporaryParent = path.join(root, "temporary");
-    const appImage = path.join(root, "Junban_1.0.19_amd64.AppImage");
+    const appImage = path.join(root, `Junban_${APP_VERSION}_amd64.AppImage`);
     fs.mkdirSync(payload);
     fs.mkdirSync(temporaryParent, { mode: 0o700 });
     await writeSyntheticArtifact(payload, RUST_TARGET);

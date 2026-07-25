@@ -48,23 +48,27 @@ The production frontend targets ES2022 and uses WebAssembly. A browser or system
 
 Relative OKLCH color syntax is **not** an additional minimum requirement. The oldest otherwise-compatible Safari/WebKit or Tauri WebView that lacks `oklch(from ...)` ignores Junban's relative-color feature query and uses fixed, theme-specific semantic fallbacks for actions, readable accent foregrounds, hover states, boundaries/selections, and focus. A custom accent remains visible in decorative, hidden-from-assistive-technology swatches but does not recolor content-bearing roles on that engine. Forced-colors behavior is unchanged. See [Frontend Themes](../frontend/THEMES.md#dynamic-accent-color).
 
-## Current stable desktop packages (v1.0.19)
+## v2.0.0 source and release package matrix
 
-Download these installable desktop packages from the [v1.0.19 release](https://github.com/Artificial-Source/Junban/releases/tag/v1.0.19). Choose the asset matching both your operating system and architecture:
+This source is **v2.0.0**. Use the exact [v2.0.0 release page](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.0) to determine whether v2.0.0 packages are public, and use [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest) to identify the current live release. If the exact v2.0.0 page is not yet public, [v1.0.19](https://github.com/Artificial-Source/Junban/releases/tag/v1.0.19) remains the prior stable release while v2.0.0 is under release validation. Source version metadata is not proof that any package has been published.
 
-| Platform | Architecture | Installable desktop asset | Choose this when |
+The v2 release workflow is configured for the matrix below. An asset is available only when the exact public v2.0.0 page lists it:
+
+| Platform | Architecture | v2 workflow package | Required installation validation |
 | --- | --- | --- | --- |
-| Windows | x64 | `Junban_1.0.19_x64-setup.exe` | You want the normal Windows installer. |
-| Windows | x64 | `Junban_1.0.19_x64_en-US.msi` | Your administrator or deployment tooling requires MSI. |
-| macOS | Apple Silicon (arm64) | `Junban_1.0.19_aarch64.dmg` | You have an Apple Silicon Mac. |
-| macOS | Intel (x64) | `Junban_1.0.19_x64.dmg` | You have an Intel Mac. |
-| Linux | x64 (amd64) | `Junban_1.0.19_amd64.AppImage` | You want a portable Linux desktop package. |
-| Linux | x64 (amd64) | `Junban_1.0.19_amd64.deb` | You use a Debian/Ubuntu-style package workflow. |
-| Linux | x64 (x86_64) | `Junban-1.0.19-1.x86_64.rpm` | You use an RPM-based package workflow. |
+| Windows | x64 | `Junban_2.0.0_x64-setup.exe` | NSIS fresh install plus v1.0.19-to-v2 update. |
+| Windows | x64 | `Junban_2.0.0_x64_en-US.msi` | MSI fresh install plus v1.0.19-to-v2 update. |
+| Windows | ARM64 | `Junban_2.0.0_arm64-setup.exe` | First-channel **fresh install** only; v1.0.19 had no Windows ARM64 package, so there is no prior-release upgrade evidence. |
+| Windows | ARM64 | `Junban_2.0.0_arm64_en-US.msi` | First-channel **fresh install** only; v1.0.19 had no Windows ARM64 package, so there is no prior-release upgrade evidence. |
+| macOS | Apple Silicon (arm64) | `Junban_2.0.0_aarch64.dmg` | Native fresh install plus v1.0.19-to-v2 update. |
+| macOS | Intel (x64) | `Junban_2.0.0_x64.dmg` | Native fresh install plus v1.0.19-to-v2 update. |
+| Linux | x64 (amd64) | `Junban_2.0.0_amd64.AppImage` | Portable AppImage fresh install plus v1.0.19-to-v2 update. |
+| Linux | x64 (amd64) | `Junban_2.0.0_amd64.deb` | Debian/Ubuntu fresh install plus v1.0.19-to-v2 update. |
+| Linux | x64 (x86_64) | `Junban-2.0.0-1.x86_64.rpm` | RPM fresh install plus v1.0.19-to-v2 update. |
 
-v1.0.19 has **no Windows ARM or Linux ARM desktop package**. `junban-cli.tgz` is the separately installable terminal client; use the [released CLI guide](../backend/CLI.md#install-the-released-cli). Files ending in `.sig`, macOS `.app.tar.gz`, and `latest.json` are release support, signature, or updater metadata—not desktop installers to choose manually.
+There is no Linux ARM desktop row. When present on the live release page, `junban-cli.tgz` is the separately installable terminal client; use the [released CLI guide](../backend/CLI.md#install-the-released-cli). Files ending in `.sig`, macOS `.app.tar.gz`, and `latest.json` are release support, signature, or updater metadata—not desktop installers to choose manually.
 
-**v1.0.19 trust status:** its macOS package is not Apple-signed or notarized, and its Windows EXE is not Authenticode-signed. Gatekeeper or SmartScreen may show a trust prompt. Review the package source and release information before deciding whether to install; do not bypass your operating system's security protections.
+**v2.0.0 trust policy:** macOS packages are intentionally not Apple-signed or notarized, and Windows packages are intentionally not Authenticode-signed. Gatekeeper or SmartScreen may show a trust prompt; do not bypass operating-system protections. Every published v2 package set must still pass Tauri updater-signature verification and include `SHA256SUMS`, the SPDX SBOM, and GitHub attestations. Do not claim or rely on those assets until the exact public v2.0.0 page lists them.
 
 ## Setup
 

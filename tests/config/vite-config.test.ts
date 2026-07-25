@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import packageMetadata from "../../package.json";
 import viteConfig from "../../vite.config.js";
 
 const { viteStaticCopySpy } = vi.hoisted(() => ({ viteStaticCopySpy: vi.fn() }));
@@ -129,7 +130,9 @@ describe("Vite configuration", () => {
 
     expect(proxy.target).toBe("http://127.0.0.2:4999");
     expect(proxy.headers).toBeUndefined();
-    expect(config.define).toEqual({ __JUNBAN_APP_VERSION__: '"1.0.19"' });
+    expect(config.define).toEqual({
+      __JUNBAN_APP_VERSION__: JSON.stringify(packageMetadata.version),
+    });
     expect(JSON.stringify(config.define)).not.toContain("local-tauri-secret");
   });
 

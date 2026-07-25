@@ -124,7 +124,20 @@ Akiflow-inspired timeblocking as a first-class plugin. Validates plugin React re
 - [x] Keyboard shortcuts (D/W/1-7, T for today, arrows to navigate)
 - [x] Focus mode integration (pin current block)
 
-## v1.2 — Calendar Integrations
+## v2.0 — Unified Local Platform (current source line)
+
+The SemVer-major release aligns the desktop, hosted browser, API, storage, plugin, backup, and release-security contracts. GitHub Releases remains the authority for whether v2.0.0 packages are public.
+
+- [x] One server-owned AppData SQLite authority for packaged desktop and hosted browser clients
+- [x] Safe one-way legacy sql.js cutover with backup, recovery, and downgrade protection
+- [x] Explicit authenticated standalone API with typed errors and durable mutation receipts
+- [x] Strict complete backup/restore with atomic replay-safe authority
+- [x] Plugin registry v2 integrity and explicit trusted-local confirmation boundaries
+- [x] Hosted web access, token rotation, tray lifetime, and independent login launch
+- [x] Voice cancellation/privacy, calendar-day, and recurrence corrections
+- [x] Immutable release controls, target-native package verification, SBOM, checksums, updater signatures, and attestations
+
+## Future — Calendar Integrations
 
 External calendar sync via automation connectors (no native OAuth).
 
@@ -134,7 +147,7 @@ External calendar sync via automation connectors (no native OAuth).
 - [ ] Lock block → calendar event (public/private/busy)
 - [ ] Two-way sync via automation platform (pull external events)
 
-## v1.5 — Junban Sync
+## Future — Optional Junban Sync
 
 Cross-device sync service (paid, optional — like Obsidian Sync).
 
@@ -145,7 +158,7 @@ Cross-device sync service (paid, optional — like Obsidian Sync).
 - [ ] Sync client in desktop app
 - [ ] Subscription management and billing
 
-## v2.0 — Mobile
+## Future — Mobile Clients
 
 Native mobile apps + PWA (requires Junban Sync).
 
@@ -155,7 +168,7 @@ Native mobile apps + PWA (requires Junban Sync).
 - [ ] Push notifications for reminders
 - [ ] Mobile-optimized UI
 
-## v3.0 — Web App
+## Future — Collaborative Web App
 
 Full browser-based client (requires Junban Sync).
 
@@ -178,11 +191,11 @@ Full browser-based client (requires Junban Sync).
 | AI Assistant                | Mature         | Multi-provider AI, voice, MCP, and more ideas             |
 | Storage & Data              | Complete       | SQLite and Markdown storage plus strict complete backup/restore are supported |
 | Testing                     | Complete       | Broad automated coverage with green E2E baseline          |
-| Hardening & Quality         | In progress    | Comprehensive dogfood remediations are integrated; broad gates and final review remain |
+| Hardening & Quality         | Complete       | Dogfood remediations and broad local release gates are integrated; target-native package publication is workflow-gated |
 | Frontend Enhancements       | Complete       | Advanced views, polish, and mobile responsiveness         |
 | QA — Bugs                   | Complete       | Known bug-fix sweep captured here is complete             |
 | Documentation               | Complete       | Contributor and product docs are in place                 |
-| **Overall**                 | **Late stage** | **Core product is shipped; integrations and sync remain** |
+| **Overall**                 | **v2 current** | **v2 is the current source line; GitHub Releases is authoritative for published packages** |
 
 ### What's Fully Done
 
@@ -222,7 +235,7 @@ Full browser-based client (requires Junban Sync).
 
 ### Plugin Ideas
 
-- Calendar sync via automation connectors (n8n, Activepieces, Pipedream, Make) — v1.2
+- Calendar sync via automation connectors (n8n, Activepieces, Pipedream, Make)
 - CalDAV sync (Nextcloud, iCloud, Google Calendar)
 - Git sync (free alternative to Junban Sync)
 - WebDAV sync (self-hosted)

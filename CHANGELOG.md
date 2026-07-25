@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Curated dependency maintenance:** audited all 16 open Dependabot PRs against current `developer`, closed already-applied or migration-sized stale proposals with evidence, and published follow-up issues for the deferred Node-floor/toolchain, AI/voice contract, parser/UI, and Tauri release upgrades. Integrated only the reviewed low-risk runtime and coherent test/lint/build patches, pinned `actions/setup-node` v7 to the publisher-verified `v7.0.0` commit, updated serde/serde_json within current Rust MSRV, and split future npm minor/patch proposals by production, lint/format, test, and general development ownership. Runtime-sensitive AI, ONNX, Chrono, virtualizer/motion, Tailwind, and Tauri CLI updates remain individually reviewable rather than passengers in a broad grouped PR.
+- **Post-merge Dependabot refresh:** replaced annotated GitHub Action tag-object pins with the official `v2.9.1`/`v6.0.9`/`v9.0.0` dereferenced commits and updated checkout to `v7.0.1`; bounded Cargo (`libc`, `getrandom`) and current-major npm (Prettier, Playwright, Autoprefixer, `@eslint/js`) refreshes changed only their targeted locks. Dependabot now defers only explicitly tracked semver-major migrations (#114-#116), preserving patch/minor and security proposals.
 
 - Fixed `junban done`, `junban edit`, and `junban delete` to accept generated URL-safe task IDs beginning with `-` without requiring an argument separator; known-option and excess-argument validation remain enforced.
 

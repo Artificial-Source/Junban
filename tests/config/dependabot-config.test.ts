@@ -10,6 +10,11 @@ type DependabotGroup = {
   "update-types": string[];
 };
 
+type DependabotIgnore = {
+  "dependency-name": string;
+  "update-types": string[];
+};
+
 type DependabotUpdate = {
   "package-ecosystem": string;
   directory: string;
@@ -17,7 +22,7 @@ type DependabotUpdate = {
   schedule: { interval: string; day: string };
   "open-pull-requests-limit": number;
   groups?: Record<string, DependabotGroup>;
-  ignore?: unknown;
+  ignore?: DependabotIgnore[];
 };
 
 type DependabotConfig = { version: number; updates: DependabotUpdate[] };
@@ -72,7 +77,6 @@ describe("Dependabot configuration", () => {
   it("separates npm production and development minor/patch groups", () => {
     const npm = config.updates.find((update) => update["package-ecosystem"] === "npm");
     expect(npm?.groups).toBeDefined();
-    expect(npm?.ignore).toBeUndefined();
 
     const groups = npm!.groups!;
     expect(groups["production-deps"]["dependency-type"]).toBe("production");
@@ -83,6 +87,24 @@ describe("Dependabot configuration", () => {
     for (const group of Object.values(groups)) {
       expect(group["update-types"]).toEqual(["minor", "patch"]);
     }
+  });
+
+  it("defers only explicitly tracked npm majors while leaving current-major fixes eligible", () => {
+    const npm = config.updates.find((update) => update["package-ecosystem"] === "npm")!;
+
+    expect(npm.ignore).toEqual([
+      { "dependency-name": "eslint", "update-types": ["version-update:semver-major"] },
+      { "dependency-name": "@eslint/js", "update-types": ["version-update:semver-major"] },
+      { "dependency-name": "typescript", "update-types": ["version-update:semver-major"] },
+      { "dependency-name": "jsdom", "update-types": ["version-update:semver-major"] },
+      { "dependency-name": "@types/node", "update-types": ["version-update:semver-major"] },
+      { "dependency-name": "lint-staged", "update-types": ["version-update:semver-major"] },
+      { "dependency-name": "zod", "update-types": ["version-update:semver-major"] },
+      {
+        "dependency-name": "@huggingface/transformers",
+        "update-types": ["version-update:semver-major"],
+      },
+    ]);
   });
 
   it("keeps sensitive, release, and UI compiler packages individually reviewable", () => {

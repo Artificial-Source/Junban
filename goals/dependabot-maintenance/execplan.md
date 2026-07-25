@@ -44,6 +44,14 @@ Baseline commit: `8f365dec0734512fd2e9c482ab06b0faa26582ce` on local and `origin
 - [x] Run integrated security/release review and all local release gates.
 - [x] Publish through PR #117, verify exact-head CI, close every superseded Dependabot PR with an evidence comment, and confirm the open security-alert count is zero.
 
+### Post-merge regeneration wave
+
+- [x] Inspect the automatic fresh-base Dependabot run after #117 and classify all newly visible action, Cargo, npm, and failed ESLint proposals.
+- [x] Rebuild the compatible fresh-base subset: official action tag dereferences, libc/getrandom, Prettier/Playwright/Autoprefixer, and the current @eslint/js patch.
+- [x] Close migration-sized regenerated PRs #124 and #128-#134 with exact evidence and extend issues #114-#116 with their activation criteria.
+- [x] Make the deferred-major policy explicit so Dependabot does not fail trying the already-deferred ESLint 10 migration; it ignores only named semver-major updates and leaves patch/minor security fixes eligible.
+- [x] Validate and review the integrated refresh, publish PR #135, verify all six exact-head CI jobs, and confirm zero open Dependabot PRs or security alerts.
+
 ## Surprises & Discoveries
 
 - Several old PR diffs include unrelated historical repository files or reference obsolete unpinned workflows, confirming that the current branch—not the old PR patch—is the integration authority.
@@ -58,6 +66,9 @@ Baseline commit: `8f365dec0734512fd2e9c482ab06b0faa26582ce` on local and `origin
 - Chrono 2.10 changes timezone/DST and two-digit-year parsing; Tailwind 4.3 changes generated CSS; TanStack Virtual and Framer Motion touch Junban's dynamic measurement/AnimatePresence/drag paths. Those updates are valid post-release work, not safe passengers in this maintenance batch.
 - While the accepted npm candidate was under validation, GitHub published high-severity `GHSA-mh99-v99m-4gvg` for every `brace-expansion <=5.0.7` (patched in 5.0.8). A global 5.0.8 override removes the vulnerability, but legacy minimatch 3 expects the old CommonJS function export while brace-expansion 5 exposes a named `expand`; this requires a narrow, machine-tested minimatch compatibility patch rather than an audit exception. The deprecated `@types/tar` 7 stub is unnecessary because tar 7 ships its own types.
 - The first integrated `pnpm check` was invalid because a prior Node 24 install had compiled better-sqlite3 for ABI 137 while the acceptance shell used Node 22/ABI 127. Rebuilding that unchanged native dependency under Node 22 restored the expected environment; the exact rerun then passed 4,731 tests. This was not a source or dependency-version regression.
+- Merging #117 correctly retriggered Dependabot and exposed the next ten npm proposals plus action/Cargo updates. The npm job created valid PRs but reported failure only because it also attempted the explicitly deferred ESLint 10 major and returned `unknown_error`; the configuration needs a semver-major ignore tied to #114 rather than a broad version ignore that could suppress current-major security fixes.
+- Several action PRs replace annotated tag-object SHAs with the official tag's dereferenced commit SHA while retaining the same version comment. Both values are publisher-owned, but the commit dereference is the stronger immutable execution pin and is accepted.
+- Final review finding `SC-DEP-001` is **fixed**: untracked major ignores for better-sqlite3, Commander, concurrently, Lucide, and jest-dom were removed; Transformers 4 received explicit local-Whisper activation criteria in #115. Every retained major-only ignore is now issue-owned, while other majors remain individually visible.
 
 ## Decision Log
 
@@ -87,11 +98,17 @@ Replace the broad npm group with dependency-type-aware minor/patch groups for pr
 
 Do not merge #113. Accept only its low-risk runtime patches (`@tauri-apps/api`, emoji picker, Hono, aligned React pair, sql.js/types, and tar) and coherent release tooling (`@playwright/test`, TypeScript-ESLint family, aligned Vitest/coverage, globals, drizzle-kit, tsx), combined with compatible #100 patches and standalone static-copy #91. Remove the deprecated `@types/tar` stub rather than carrying it forward. Defer Anthropic/OpenAI stream SDKs, ONNX, Chrono, TanStack Virtual, Framer Motion, Tailwind, and Tauri CLI until the focused activation evidence described above exists. Preserve Autoprefixer rather than removing an unrelated declaration.
 
+### Post-merge regenerated proposals
+
+Accept #118-#123 and #125-#127 only through one current-base reconstruction after verifying official action tag-to-commit provenance and exact lock movement. `getrandom` 0.4 retains Junban's sole `fill` call and passes the full Rust gate; libc is a bounded patch. Prettier, Playwright, and Autoprefixer remain current-major tooling changes and must pass the same check/build/E2E/asset gates. Include the available current-major @eslint/js patch while ignoring only named semver-major updates tracked in #114-#116, beginning with ESLint 10, so current-major security updates remain eligible. Defer sha2 0.11 because #124 demonstrably fails Junban's build-script hash formatting and expands the crypto graph; defer the regenerated parser/UI/Tailwind/Tauri CLI/runtime majors and sensitive minors to #114-#116.
+
 ## Outcomes & Retrospective
 
 The audit replaced a stale 16-PR queue with one current-base, reviewable maintenance branch. Ten already-applied, incompatible, or migration-sized PRs were closed with evidence; their actionable follow-ups remain public in issues #114-116. Six accepted PR intents were rebuilt rather than merged from stale heads, preserving the packaged Node 22/Tauri release authority and avoiding untested AI, parser, compiler, and UI changes.
 
 The accepted branch updates low-risk runtime/tooling dependencies, exact-pins setup-node v7 to its verified publisher tag, applies only the expected serde/serde_json Cargo graph, and makes future Dependabot batches smaller and ownership-aware. Validation also caught a high npm advisory published during the task; official brace-expansion 5.0.8 is now universal, with one narrow tested minimatch 3 import adapter rather than an audit exception. Final integrated specialist review approved the branch with no material findings.
+
+The post-merge refresh wave then handled every proposal exposed by Dependabot's fresh-base regeneration. Official action tags now execute their dereferenced commits; libc/getrandom and four current-major npm tools were accepted; sha2, parser/UI/compiler/Tauri migrations were closed into issues #114-#116. Autoprefixer produced byte-identical CSS, Playwright 1.62 passed smoke/accessibility/performance coverage, and every accepted stale head was replaced by current-base PR #135. Review finding `SC-DEP-001` was fixed and narrowly re-approved; no Dependabot PR or security alert remains open.
 
 ## Context and Orientation
 
@@ -210,7 +227,11 @@ Historical PR checks are supporting evidence only. Acceptance requires current-b
 - Final integrated security/release review: **APPROVED**, no material findings.
 - Curated integration PR: https://github.com/Artificial-Source/Junban/pull/117
 - PR CI run (all six required jobs passed): https://github.com/Artificial-Source/Junban/actions/runs/30142703024
-- Final queue check: all sixteen Dependabot PRs closed with evidence; no open Dependabot security alerts.
+- Post-merge refresh PR: https://github.com/Artificial-Source/Junban/pull/135
+- Refresh PR CI run (all six required jobs passed): https://github.com/Artificial-Source/Junban/actions/runs/30145123251
+- Final queue check: every original and regenerated Dependabot PR was closed with evidence; no open Dependabot security alerts.
 - Deferred toolchain migrations: https://github.com/Artificial-Source/Junban/issues/114
 - Deferred AI/voice contract gates: https://github.com/Artificial-Source/Junban/issues/115
+- Transformers 4 activation criteria: https://github.com/Artificial-Source/Junban/issues/115#issuecomment-5077039769
 - Deferred parser/UI/Tauri dependency upgrades: https://github.com/Artificial-Source/Junban/issues/116
+- Post-merge candidate local validation (Node 22.22.0): frozen install, focused Dependabot/workflow/security tests, both npm audits, workflow and Rust advisory checks, locked Cargo check, `pnpm check` (4,733 passed, 5 skipped), production build, and 36 Playwright smoke tests passed. Final `developer` publication, CI, and queue/alert verification remain pending.

@@ -8,6 +8,34 @@ updates:
       interval: "weekly"
       day: "monday"
     open-pull-requests-limit: 10
+    ignore:
+      # ESLint 10 needs the Node/toolchain migration tracked in #114; retain current-major fixes.
+      - dependency-name: "eslint"
+        update-types:
+          - "version-update:semver-major"
+      # The related compiler and test-environment majors are also deferred to #114.
+      - dependency-name: "@eslint/js"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "typescript"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "jsdom"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "@types/node"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "lint-staged"
+        update-types:
+          - "version-update:semver-major"
+      # Zod and Transformers contract/runtime majors remain scoped to #115-#116.
+      - dependency-name: "zod"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "@huggingface/transformers"
+        update-types:
+          - "version-update:semver-major"
     groups:
       production-deps:
         dependency-type: "production"

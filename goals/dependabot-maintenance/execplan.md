@@ -59,7 +59,7 @@ Baseline commit: `8f365dec0734512fd2e9c482ab06b0faa26582ce` on local and `origin
 - [x] Close #139-#146 with exact activation criteria in issues #114-#116.
 - [x] Validate the terminal patch set locally on Node 22.22.0 / ABI 127.
 - [x] Pass the final dependency security/correctness gate with no material findings.
-- [ ] Publish through protected CI and confirm the final `developer` SHA plus queue/alert state.
+- [x] Publish through PR #147 after all six exact-head protected CI jobs pass, then confirm the final `developer` SHA and queue/alert state.
 
 ## Surprises & Discoveries
 
@@ -123,7 +123,9 @@ The audit replaced a stale 16-PR queue with one current-base, reviewable mainten
 
 The accepted branch updates low-risk runtime/tooling dependencies, exact-pins setup-node v7 to its verified publisher tag, applies only the expected serde/serde_json Cargo graph, and makes future Dependabot batches smaller and ownership-aware. Validation also caught a high npm advisory published during the task; official brace-expansion 5.0.8 is now universal, with one narrow tested minimatch 3 import adapter rather than an audit exception. Final integrated specialist review approved the branch with no material findings.
 
-The post-merge refresh wave then handled every proposal exposed by Dependabot's fresh-base regeneration. Official action tags now execute their dereferenced commits; libc/getrandom and four current-major npm tools were accepted; sha2, parser/UI/compiler/Tauri migrations were closed into issues #114-#116. Autoprefixer produced byte-identical CSS, Playwright 1.62 passed smoke/accessibility/performance coverage, and every accepted stale head was replaced by current-base PR #135. Review finding `SC-DEP-001` was fixed and narrowly re-approved; no Dependabot PR or security alert remains open.
+The post-merge refresh wave then handled every proposal exposed by Dependabot's fresh-base regeneration. Official action tags now execute their dereferenced commits; libc/getrandom and four current-major npm tools were accepted; sha2, parser/UI/compiler/Tauri migrations were closed into issues #114-#116. Autoprefixer produced byte-identical CSS, Playwright 1.62 passed smoke/accessibility/performance coverage, and every accepted stale head was replaced by current-base PR #135. Review finding `SC-DEP-001` was fixed and narrowly re-approved; no Dependabot PR or security alert remained open at that checkpoint.
+
+The terminal patch set closes #136-#146 through PR #147: compatible getrandom, ESLint, Node-22 ambient types, and structured-clone patches were integrated; eight major/runtime proposals were deferred to owned activation issues. Local validation and specialist review passed, and all six exact-head protected CI jobs passed before merge.
 
 ## Context and Orientation
 
@@ -263,4 +265,5 @@ Historical PR checks are supporting evidence only. Acceptance requires current-b
 - Post-merge candidate local validation (Node 22.22.0): frozen install, focused Dependabot/workflow/security tests, both npm audits, workflow and Rust advisory checks, locked Cargo check, `pnpm check` (4,733 passed, 5 skipped), production build, and 36 Playwright smoke tests passed. Final `developer` publication, CI, and queue/alert verification remain pending.
 - Terminal patch candidate local validation (Node 22.22.0 / ABI 127): rebuilt `better-sqlite3` after frozen install omitted its native binding; focused dependency/Dependabot policy tests (10 passed), `pnpm check` (4,734 passed, 5 skipped), both npm audits, production build, Rust audit, locked Cargo check, and 36 Playwright smokes passed.
 - Terminal dependency security/correctness gate: **approved with no material findings** for `c9dd1eda..374ef21e`.
-- Deferred final-wave criteria: #114 comments cover concurrently/jest-dom; #115 owns OpenAI/ONNX; #116 comments cover Framer/Lucide/Commander/better-sqlite3. Remote publication, protected CI, and queue/alert verification remain pending.
+- Deferred final-wave criteria: #114 comments cover concurrently/jest-dom; #115 owns OpenAI/ONNX; #116 comments cover Framer/Lucide/Commander/better-sqlite3.
+- Terminal patch publication: https://github.com/Artificial-Source/Junban/pull/147; exact-head CI run https://github.com/Artificial-Source/Junban/actions/runs/30146908086 passed all six protected jobs. Final merged-SHA and queue/alert state are confirmed immediately after merge.

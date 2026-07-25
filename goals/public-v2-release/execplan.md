@@ -191,6 +191,9 @@ Preparation-worktree evidence on 2026-07-25 (Node v22.23.1, pnpm 10.29.1, `/usr/
 - `pnpm release:prepare 2.0.0` completed; the generated version-authority diff was inspected, and a direct assertion confirmed package, Tauri, `APP_VERSION`, Cargo manifest/lock, installer, MCP, and registry metadata agreement.
 - Focused version/release/source-installer/config validation passed: 6 files and 65 tests.
 - `git diff --check`, `pnpm format:check`, `pnpm docs:check` (46 Markdown files), and `pnpm typecheck` passed.
+- The first integrated `pnpm check:ci` exposed two AppImage-finalization fixtures whose current compatibility manifest still used `1.0.19`; `TEST-VERSION-001` was fixed by deriving the current app version from `package.json`. The focused regression and complete rerun then passed: 4,734 tests with 5 skipped, coverage, 36/36 Playwright smoke/accessibility scenarios, production/development audits with no known vulnerabilities, and production build.
+- Packaged-runtime checks passed: staged desktop-server smoke, 70/70 packaged-runtime tests, unified desktop runtime acceptance, `cargo fmt --check`, `cargo check`, warning-denying Clippy, 30/30 Rust tests, and Rust audit with zero vulnerabilities under the reviewed warning policy.
+- A real local Linux x86_64 v2.0.0 Tauri build produced DEB, RPM, and AppImage packages. Exact AppImage finalization/verification and final DEB manifest-resource verification passed; a first verifier attempt was correctly rejected because the long-lived local target directory also contained old 1.0.18/1.0.19 bundles, then passed after those ignored stale outputs were removed. CI uses clean target-native runners.
 
 Required before the tag:
 
@@ -222,7 +225,7 @@ Required before publication:
 ## Reviewers and Checkpoints
 
 - Planning gate: initial review BLOCKED on REL-TAG-001, REL-ARTIFACT-002, REL-DOC-003, and REL-REVIEW-004; narrowed recheck marked all four fixed-in-plan and returned APPROVE.
-- Pre-tag documentation gate: one `docs-auditor` reviews SemVer migration guidance, publication-state-safe tagged docs, trust labels, setup, changelog, and release guide after local validation.
+- Pre-tag documentation gate: initial review found DOC-V2-001 through DOC-V2-003. The security support table, actual v2 roadmap/current status, changelog package wording, and one residual obsolete `v1.2` label were corrected. Narrow recheck verified DOC-V2-001 and DOC-V2-003 fixed and identified only that final residual label; direct inspection after its removal plus passing `pnpm docs:check` closes DOC-V2-002.
 - Pre-publication test/CI gate: one integrated `reviewer` evaluates the first native tag run, the fresh dispatch run, exact staged bytes, manual platform matrix, approvals, and publication evidence before `production-release` approval. This is a later evidence checkpoint, not a stacked review of the same unfinished delta.
 - Final authority gate: protected GitHub Environment reviewers approve only after the named documentation and test/CI findings are closed.
 
@@ -239,6 +242,10 @@ Finding ledger:
 | REL-ARTIFACT-002 | fixed-in-plan | Dispatch replaces the manually tested tag-run draft | Repeat manual platform tests on exact dispatch-run staged asset IDs/hashes |
 | REL-DOC-003 | fixed-in-plan | Immutable tag docs would permanently call v2 a candidate | Use live-authority conditional wording truthful before and after publication |
 | REL-REVIEW-004 | fixed-in-plan | Required docs and test/CI specialist gates were unspecified | Add a pre-tag docs audit and later dispatch/native evidence review |
+| DOC-V2-001 | fixed | Security policy supported only 1.x while source authorities were 2.0.0 | Support 2.x and define the bounded v1 critical-security migration window through 2026-10-25 |
+| DOC-V2-002 | fixed | Roadmap presented obsolete v1.2/v1.5 and future-mobile v2 labels | Record actual v2 scope, make future milestones unversioned, update current status, and remove the residual plugin-idea v1.2 label |
+| DOC-V2-003 | fixed | v2 changelog claimed Setup currently listed v1 packages | Describe the publication-safe v2 workflow matrix and v1.0.19 upgrade baseline |
+| TEST-VERSION-001 | fixed | AppImage finalization fixtures failed current manifest compatibility before reaching their intended assertions | Derive the fixture app version from package metadata; focused and complete reruns pass |
 
 ## Outcomes & Retrospective
 

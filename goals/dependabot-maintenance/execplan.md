@@ -44,6 +44,14 @@ Baseline commit: `8f365dec0734512fd2e9c482ab06b0faa26582ce` on local and `origin
 - [x] Run integrated security/release review and all local release gates.
 - [x] Publish through PR #117, verify exact-head CI, close every superseded Dependabot PR with an evidence comment, and confirm the open security-alert count is zero.
 
+### Post-merge regeneration wave
+
+- [x] Inspect the automatic fresh-base Dependabot run after #117 and classify all newly visible action, Cargo, npm, and failed ESLint proposals.
+- [ ] Rebuild the compatible fresh-base subset: official action tag dereferences, libc/getrandom, Prettier/Playwright/Autoprefixer, and the current @eslint/js patch.
+- [ ] Close migration-sized regenerated PRs with exact evidence and extend issues #114-116.
+- [ ] Make deferred major/minor update policy explicit enough that Dependabot does not fail trying the already-deferred ESLint 10 migration.
+- [ ] Validate, review, publish, and verify the final `developer` SHA and queue/alert state.
+
 ## Surprises & Discoveries
 
 - Several old PR diffs include unrelated historical repository files or reference obsolete unpinned workflows, confirming that the current branch—not the old PR patch—is the integration authority.
@@ -58,6 +66,8 @@ Baseline commit: `8f365dec0734512fd2e9c482ab06b0faa26582ce` on local and `origin
 - Chrono 2.10 changes timezone/DST and two-digit-year parsing; Tailwind 4.3 changes generated CSS; TanStack Virtual and Framer Motion touch Junban's dynamic measurement/AnimatePresence/drag paths. Those updates are valid post-release work, not safe passengers in this maintenance batch.
 - While the accepted npm candidate was under validation, GitHub published high-severity `GHSA-mh99-v99m-4gvg` for every `brace-expansion <=5.0.7` (patched in 5.0.8). A global 5.0.8 override removes the vulnerability, but legacy minimatch 3 expects the old CommonJS function export while brace-expansion 5 exposes a named `expand`; this requires a narrow, machine-tested minimatch compatibility patch rather than an audit exception. The deprecated `@types/tar` 7 stub is unnecessary because tar 7 ships its own types.
 - The first integrated `pnpm check` was invalid because a prior Node 24 install had compiled better-sqlite3 for ABI 137 while the acceptance shell used Node 22/ABI 127. Rebuilding that unchanged native dependency under Node 22 restored the expected environment; the exact rerun then passed 4,731 tests. This was not a source or dependency-version regression.
+- Merging #117 correctly retriggered Dependabot and exposed the next ten npm proposals plus action/Cargo updates. The npm job created valid PRs but reported failure only because it also attempted the explicitly deferred ESLint 10 major and returned `unknown_error`; the configuration needs a semver-major ignore tied to #114 rather than a broad version ignore that could suppress current-major security fixes.
+- Several action PRs replace annotated tag-object SHAs with the official tag's dereferenced commit SHA while retaining the same version comment. Both values are publisher-owned, but the commit dereference is the stronger immutable execution pin and is accepted.
 
 ## Decision Log
 
@@ -86,6 +96,10 @@ Replace the broad npm group with dependency-type-aware minor/patch groups for pr
 ### Production group split
 
 Do not merge #113. Accept only its low-risk runtime patches (`@tauri-apps/api`, emoji picker, Hono, aligned React pair, sql.js/types, and tar) and coherent release tooling (`@playwright/test`, TypeScript-ESLint family, aligned Vitest/coverage, globals, drizzle-kit, tsx), combined with compatible #100 patches and standalone static-copy #91. Remove the deprecated `@types/tar` stub rather than carrying it forward. Defer Anthropic/OpenAI stream SDKs, ONNX, Chrono, TanStack Virtual, Framer Motion, Tailwind, and Tauri CLI until the focused activation evidence described above exists. Preserve Autoprefixer rather than removing an unrelated declaration.
+
+### Post-merge regenerated proposals
+
+Accept #118-#123 and #125-#127 only through one current-base reconstruction after verifying official action tag-to-commit provenance and exact lock movement. `getrandom` 0.4 retains Junban's sole `fill` call and passes the full Rust gate; libc is a bounded patch. Prettier, Playwright, and Autoprefixer remain current-major tooling changes and must pass the same check/build/E2E/asset gates. Include the available current-major @eslint/js patch while explicitly ignoring only ESLint semver-major version updates until #114 resolves the Node/toolchain migration. Defer sha2 0.11 because #124 demonstrably fails Junban's build-script hash formatting and expands the crypto graph; defer the regenerated parser/UI/Tailwind/Tauri CLI/runtime majors and sensitive minors to #114-#116.
 
 ## Outcomes & Retrospective
 

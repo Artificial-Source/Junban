@@ -42,7 +42,7 @@ Baseline commit: `8f365dec0734512fd2e9c482ab06b0faa26582ce` on local and `origin
 - [x] Build and validate the preferred safe update set in isolated worktrees, then inspect and integrate the exact commits.
 - [x] Record all merge/defer decisions and synchronize changelog/release docs.
 - [x] Run integrated security/release review and all local release gates.
-- [ ] Publish through the normal protected flow when possible and verify exact-SHA CI plus final alert/PR state.
+- [x] Publish through PR #117, verify exact-head CI, close every superseded Dependabot PR with an evidence comment, and confirm the open security-alert count is zero.
 
 ## Surprises & Discoveries
 
@@ -208,6 +208,9 @@ Historical PR checks are supporting evidence only. Acceptance requires current-b
 - Isolated brace-expansion remediation: 4,731 tests passed; both audits, lint, typecheck, lock-policy regression, and representative minimatch brace globs passed on Node 22.
 - Integrated Node 22 validation: `pnpm check` 4,731 passed/5 skipped; coverage 77.27% statements and 79.45% lines; production build; 7/7 copied VAD/ONNX/WASM assets byte-exact at root; Playwright smoke/accessibility 36/36; performance 3/3; production/full npm audits clean; workflow pins, docs, formatting, Rust audit, Cargo check, and diff checks passed.
 - Final integrated security/release review: **APPROVED**, no material findings.
+- Curated integration PR: https://github.com/Artificial-Source/Junban/pull/117
+- PR CI run (all six required jobs passed): https://github.com/Artificial-Source/Junban/actions/runs/30142703024
+- Final queue check: all sixteen Dependabot PRs closed with evidence; no open Dependabot security alerts.
 - Deferred toolchain migrations: https://github.com/Artificial-Source/Junban/issues/114
 - Deferred AI/voice contract gates: https://github.com/Artificial-Source/Junban/issues/115
 - Deferred parser/UI/Tauri dependency upgrades: https://github.com/Artificial-Source/Junban/issues/116

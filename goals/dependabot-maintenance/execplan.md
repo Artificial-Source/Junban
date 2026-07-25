@@ -55,9 +55,10 @@ Baseline commit: `8f365dec0734512fd2e9c482ab06b0faa26582ce` on local and `origin
 ### Final regenerated patch wave
 
 - [x] Classify the proposals created by Dependabot immediately after #135 and inspect their exact diffs and checks.
-- [ ] Integrate only getrandom 0.4.3, ESLint 9.39.5, Node-22 ambient types 22.20.1, and the safe structured-clone patch exposed by refreshed registry metadata.
+- [x] Integrate only getrandom 0.4.3, ESLint 9.39.5, Node-22 ambient types 22.20.1, and the safe structured-clone patch exposed by refreshed registry metadata.
 - [x] Close #139-#146 with exact activation criteria in issues #114-#116.
-- [ ] Validate and review the terminal patch set, publish through protected CI, and confirm the final `developer` SHA plus queue/alert state.
+- [x] Validate and review the terminal patch set locally on Node 22.22.0 / ABI 127.
+- [ ] Publish through protected CI and confirm the final `developer` SHA plus queue/alert state.
 
 ## Surprises & Discoveries
 
@@ -77,6 +78,7 @@ Baseline commit: `8f365dec0734512fd2e9c482ab06b0faa26582ce` on local and `origin
 - Several action PRs replace annotated tag-object SHAs with the official tag's dereferenced commit SHA while retaining the same version comment. Both values are publisher-owned, but the commit dereference is the stronger immutable execution pin and is accepted.
 - Final review finding `SC-DEP-001` is **fixed**: untracked major ignores for better-sqlite3, Commander, concurrently, Lucide, and jest-dom were removed; Transformers 4 received explicit local-Whisper activation criteria in #115. Every retained major-only ignore is now issue-owned, while other majors remain individually visible.
 - That visibility worked as intended: after #135 merged, Dependabot successfully opened current-major ESLint/Node-type/getrandom patches and individually exposed the unignored major/runtime lines. Registry metadata also revealed that transitive `@ungap/structured-clone` 1.3.0 is deprecated for potential CWE-502 and requests 1.3.1 or newer, despite npm/GitHub audits not yet publishing an advisory.
+- Targeted Cargo resolution of getrandom 0.4.3 removes its direct `wasip2`/`wasip3` edges. Cargo therefore pruned `wasip3`'s unique WIT/wasm support chain and deduplicated the formerly separate `foldhash`/`hashbrown` path; this is expected resolver cleanup, not an unrelated upgrade.
 
 ## Decision Log
 
@@ -112,7 +114,7 @@ Accept #118-#123 and #125-#127 only through one current-base reconstruction afte
 
 ### Terminal patch authority
 
-Accept regenerated #136-#138 only through one current-base reconstruction: getrandom 0.4.3 is a direct patch whose lock pruning is explained by removed WASI edges and resolver deduplication; ESLint 9.39.5 aligns the already-updated @eslint/js family; and @types/node 22.20.1 remains within the packaged Node-22 authority. The #138 check failure is treated as unrelated evidence because all 4,733 tests passed before an asynchronous Calendar test leaked a React state update after jsdom teardown; acceptance requires a clean integrated rerun. Also resolve transitive `@ungap/structured-clone` to at least 1.3.1 within its declared compatible range and machine-check that floor. Keep the remaining major/runtime proposals deferred and visible through #114-#116.
+Accept regenerated #136-#138 only through one current-base reconstruction: direct getrandom 0.4.3 retains Junban's sole `getrandom::fill` call and removes its direct WASI edges, so the targeted lock update may prune only their WIT/wasm chain and deduplicate now-unneeded foldhash/hashbrown nodes. ESLint 9.39.5 aligns the already-updated @eslint/js family; and @types/node 22.20.1 remains within the packaged Node-22 authority. The #138 check failure is treated as unrelated evidence because all 4,733 tests passed before an asynchronous Calendar test leaked a React state update after jsdom teardown; acceptance requires a clean integrated rerun. Resolve transitive `@ungap/structured-clone` to current compatible 1.3.3 within `mdast-util-to-hast`'s declared `^1.0.0` range and machine-check that exact safe resolution/no 1.3.0 without a direct dependency or broad override. Keep the remaining major/runtime proposals deferred and visible through #114-#116.
 
 ## Outcomes & Retrospective
 
@@ -208,24 +210,24 @@ Historical PR checks are supporting evidence only. Acceptance requires current-b
 
 ## Dependabot Decision Ledger
 
-| PR | Surface | Decision | Evidence / activation condition |
-| --- | --- | --- | --- |
+| PR   | Surface                        | Decision                                | Evidence / activation condition                                                                                                                                                                                                                     |
+| ---- | ------------------------------ | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | #113 | grouped production npm updates | replace with reviewed split, then close | Old green CI does not cure mixed Vitest/coverage or Tauri CLI release-pin defects. Accept low-risk runtime/coherent tooling subset; defer AI streams, ONNX, parser, virtualizer/motion, Tailwind, and Tauri CLI to focused post-release migrations. |
-| #110 | serde lock 1.0.229 | accept fresh targeted update | MSRV 1.56 (syn 3: 1.71) is below current Rust; old Rust/advisory CI passed and unrelated npm audit caused the PR failure. Permit only serde/core/derive 1.0.229 plus declared syn 3.0.3. |
-| #109 | serde_json lock 1.0.151 | accept fresh targeted update | MSRV 1.71 is below current Rust; old Rust/advisory CI passed and unrelated npm audit caused the PR failure. |
-| #108 | actions/setup-node 7 | accept fresh exact pin | Official publisher tag v7.0.0 maps to `820762786026740c76f36085b0efc47a31fe5020`; internal Node 24 leaves installed project Node 22.22.2 unchanged; GitHub-hosted runners satisfy the floor. |
-| #104 | tauri-build 2.6.3 | closed superseded | Current declaration and lock already resolve 2.6.3; closed with evidence. |
-| #103 | pnpm/action-setup 6 | closed superseded | Current exact pin is 6.0.9 in active workflows; closed with evidence. |
-| #102 | actions/checkout 7 | closed superseded | Current exact pin is 7.0.0 in active workflows; closed with evidence. |
-| #100 | grouped dev patches | accept fresh coherent patch batch | Apply current-base react-hooks 7.1.1, react-refresh 0.5.3, Prettier 3.9.3, current TypeScript-ESLint 8.65 family, and exact Vitest/coverage 4.1.10 together; old failure was repository formatting unrelated to the packages. |
-| #99 | ESLint 10 + hooks | closed deferred | Requires coherent ESLint/@eslint/js/plugin migration and effectively raises Node floor to 22.13+; recreate post-release with an explicit floor decision. |
-| #98 | Vite 8 + React plugin 5 | closed deferred | Rolldown migration intersects custom web/Tauri/bundled-sidecar build contracts; requires dedicated full package matrix. |
-| #93 | @types/node 26 | closed incompatible | Runtime and packaged sidecar authority remain Node 22/ABI 127; replace with latest compatible 22.x types. |
-| #91 | vite-plugin-static-copy 4 | accept fresh standalone update | Supports Node 22 and Vite 6; Junban uses stable `targets[{src,dest}]`; validate copied WASM/ONNX assets and Tauri resource build. |
-| #90 | TypeScript 6 | closed deferred | Compiler-major migration is peer-compatible but requires a fresh current-base diagnostic and toolchain validation after release. |
-| #89 | jsdom 29 | closed deferred | Raises effective Node floor and changes CSSOM/computed-style semantics used in focus/recovery/layout tests; requires focused UI validation and a floor decision. |
-| #85 | Rust tar 0.4.46 | closed superseded | Current Cargo lock already resolves 0.4.46; old branch also contained unrelated history. |
-| #66 | actions/github-script 9 | closed superseded | Current exact pin is 9.0.0 in release workflow; closed with evidence. |
+| #110 | serde lock 1.0.229             | accept fresh targeted update            | MSRV 1.56 (syn 3: 1.71) is below current Rust; old Rust/advisory CI passed and unrelated npm audit caused the PR failure. Permit only serde/core/derive 1.0.229 plus declared syn 3.0.3.                                                            |
+| #109 | serde_json lock 1.0.151        | accept fresh targeted update            | MSRV 1.71 is below current Rust; old Rust/advisory CI passed and unrelated npm audit caused the PR failure.                                                                                                                                         |
+| #108 | actions/setup-node 7           | accept fresh exact pin                  | Official publisher tag v7.0.0 maps to `820762786026740c76f36085b0efc47a31fe5020`; internal Node 24 leaves installed project Node 22.22.2 unchanged; GitHub-hosted runners satisfy the floor.                                                        |
+| #104 | tauri-build 2.6.3              | closed superseded                       | Current declaration and lock already resolve 2.6.3; closed with evidence.                                                                                                                                                                           |
+| #103 | pnpm/action-setup 6            | closed superseded                       | Current exact pin is 6.0.9 in active workflows; closed with evidence.                                                                                                                                                                               |
+| #102 | actions/checkout 7             | closed superseded                       | Current exact pin is 7.0.0 in active workflows; closed with evidence.                                                                                                                                                                               |
+| #100 | grouped dev patches            | accept fresh coherent patch batch       | Apply current-base react-hooks 7.1.1, react-refresh 0.5.3, Prettier 3.9.3, current TypeScript-ESLint 8.65 family, and exact Vitest/coverage 4.1.10 together; old failure was repository formatting unrelated to the packages.                       |
+| #99  | ESLint 10 + hooks              | closed deferred                         | Requires coherent ESLint/@eslint/js/plugin migration and effectively raises Node floor to 22.13+; recreate post-release with an explicit floor decision.                                                                                            |
+| #98  | Vite 8 + React plugin 5        | closed deferred                         | Rolldown migration intersects custom web/Tauri/bundled-sidecar build contracts; requires dedicated full package matrix.                                                                                                                             |
+| #93  | @types/node 26                 | closed incompatible                     | Runtime and packaged sidecar authority remain Node 22/ABI 127; replace with latest compatible 22.x types.                                                                                                                                           |
+| #91  | vite-plugin-static-copy 4      | accept fresh standalone update          | Supports Node 22 and Vite 6; Junban uses stable `targets[{src,dest}]`; validate copied WASM/ONNX assets and Tauri resource build.                                                                                                                   |
+| #90  | TypeScript 6                   | closed deferred                         | Compiler-major migration is peer-compatible but requires a fresh current-base diagnostic and toolchain validation after release.                                                                                                                    |
+| #89  | jsdom 29                       | closed deferred                         | Raises effective Node floor and changes CSSOM/computed-style semantics used in focus/recovery/layout tests; requires focused UI validation and a floor decision.                                                                                    |
+| #85  | Rust tar 0.4.46                | closed superseded                       | Current Cargo lock already resolves 0.4.46; old branch also contained unrelated history.                                                                                                                                                            |
+| #66  | actions/github-script 9        | closed superseded                       | Current exact pin is 9.0.0 in release workflow; closed with evidence.                                                                                                                                                                               |
 
 ## Artifacts and Notes
 
@@ -247,3 +249,4 @@ Historical PR checks are supporting evidence only. Acceptance requires current-b
 - Transformers 4 activation criteria: https://github.com/Artificial-Source/Junban/issues/115#issuecomment-5077039769
 - Deferred parser/UI/Tauri dependency upgrades: https://github.com/Artificial-Source/Junban/issues/116
 - Post-merge candidate local validation (Node 22.22.0): frozen install, focused Dependabot/workflow/security tests, both npm audits, workflow and Rust advisory checks, locked Cargo check, `pnpm check` (4,733 passed, 5 skipped), production build, and 36 Playwright smoke tests passed. Final `developer` publication, CI, and queue/alert verification remain pending.
+- Terminal patch candidate local validation (Node 22.22.0 / ABI 127): rebuilt `better-sqlite3` after frozen install omitted its native binding; focused dependency/Dependabot policy tests (10 passed), `pnpm check` (4,734 passed, 5 skipped), both npm audits, production build, Rust audit, locked Cargo check, and 36 Playwright smokes passed. Remote publication, protected CI, and queue/alert verification remain pending.

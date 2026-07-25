@@ -27,7 +27,7 @@ Observed baseline on 2026-07-25:
 ## Target Acceptance Contract
 
 1. **SemVer and documentation truth.** Every version authority is `2.0.0`; breaking changes lead the release notes with migration guidance. Tagged README/Setup use live publication authority: the exact v2 page and `releases/latest`; until the exact page is public, `v1.0.19` remains the prior stable release. Stable `v2.0.0` package/trust claims are activated only after assets exist.
-2. **Protected authority.** `release-signing`, `release-staging`, and `production-release` exist with required independent reviewers, Prevent self-review, no administrator bypass where supported, and exact protected branch/tag deployment policies. Two active `refs/tags/v*` rulesets separate authority: a creation-only ruleset admits the Admin repository role as its sole bypass actor (currently only `g0dxn4`), while an independent update/deletion ruleset has no routine bypass. Creation authority therefore cannot bypass tag immutability.
+2. **Protected authority.** `release-signing`, `release-staging`, and `production-release` exist with required independent reviewers, Prevent self-review, no administrator bypass where supported, and exact protected branch/tag deployment policies. Two active `refs/tags/v*` rulesets separate authority: a creation-only ruleset admits `OrganizationAdmin` as its sole bypass actor (currently only `g0dxn4`), while an independent update/deletion ruleset has no routine bypass. Creation authority therefore cannot bypass tag immutability.
 3. **Immutable publication.** GitHub immutable releases are enabled and verified by API before activation variables are set. Only `g0dxn4` retains write/release authority; access, automation, deploy keys, apps, and Environment approvers are recorded.
 4. **Updater continuity.** Every updater payload has a detached signature verified against the exact public key embedded in the tagged source. The existing repository-scoped updater secrets may be used only as a bounded continuity exception because their original values cannot be moved. The environment gate still protects the only workflow steps that reference them. No workflow change may expose or print them. Create a tracked post-release key-custody/rotation follow-up; do not rotate in a way that strands `v1.0.19` clients.
 5. **Unsigned OS honesty.** `APPLE_SIGNING_ENABLED` and `WINDOWS_SIGNING_ENABLED` remain absent/false. Release notes, README, Setup, and generated candidate metadata explicitly state that macOS and Windows lack OS code-signing/notarization while updater signatures, SHA-256 checksums, SBOM, and attestations remain verified.
@@ -42,19 +42,31 @@ Observed baseline on 2026-07-25:
 - [x] Corrected the proposed version from `v1.1.0` to SemVer-major `v2.0.0`.
 - [x] Recorded maintainer authorization for OS-unsigned channels and delegated safest release controls.
 - [x] Obtained independent planning approval after correcting REL-TAG-001, REL-ARTIFACT-002, REL-DOC-003, and REL-REVIEW-004.
-- [ ] Configure and verify GitHub release Environments, immutable releases, tag ruleset, metadata, and access review.
+- [x] Configured and verified GitHub release Environments, immutable releases, split tag rulesets, metadata, Actions SHA pinning, activation variables, and access review.
 - [ ] Prepare and merge the `v2.0.0` version/changelog/release-documentation PR.
 - [ ] Push the immutable annotated `v2.0.0` tag and complete the first target-native candidate run.
 - [ ] Inspect/smoke-test the staged draft and record exact asset evidence.
 - [ ] Run the fresh manual-dispatch candidate and publish through protected independent approval.
 - [ ] Verify immutable publication, updater metadata, assets, checksums, attestations, and stable documentation.
 
+### External configuration evidence — 2026-07-25
+
+- Immutable releases: API reports `enabled: true`.
+- Tag rulesets: `19737250` is active creation-only for `refs/tags/v*` with `OrganizationAdmin:always`; `19737251` is active update/deletion with no bypass.
+- `release-signing` and `release-staging`: administrator bypass false, Prevent self-review true, required reviewers `ClintonEmok`, `Majyasin`, `percy-raskova`, `sudorest`, policies `branch:developer` and `tag:v*`.
+- `production-release`: the same protection/reviewers, policy `branch:developer`, Environment variables `IMMUTABLE_RELEASES_ENABLED=true` and `RELEASE_ACCESS_REVIEWED=true`.
+- Repository variables explicitly set `APPLE_SIGNING_ENABLED=false` and `WINDOWS_SIGNING_ENABLED=false`.
+- Actions default token remains read-only and cannot approve pull requests; full-SHA pinning is now required at repository level.
+- Access review: `g0dxn4` is the sole organization owner, sole repository admin, and sole member of the maintain-level `admins` team. Four repository collaborators are read-only; organization base permission is read. There are zero repository deploy keys, webhooks, or organization Actions secrets. `k8s-magga` has read-only package authority. `chatgpt-codex-connector` has contents/workflow write and is accepted as release-maintainer automation controlled by the sole owner; neither App has a release-tag bypass.
+- Updater key custody/rotation follow-up: https://github.com/Artificial-Source/Junban/issues/148.
+
 ## Surprises & Discoveries
 
 - A minor release would contradict both the changelog's explicit breaking-contract labels and Junban's declared SemVer policy.
 - GitHub reports immutable-release support with HTTP 200 and `{ "enabled": false }`; the guide's statement that disabled may appear only as 404 is stale.
 - Updater-signing credentials exist only in GitHub's repository secret store; neither the maintainer nor this host has recoverable values. Removing them before a tested continuity/rotation path would strand the in-app updater.
-- Existing read-only collaborators can provide independent Environment approval without gaining repository write authority. Configure all four as eligible reviewers so any one may approve; one approval remains sufficient.
+- Existing read-only collaborators can provide independent Environment approval without gaining repository write authority. All four are eligible reviewers so any one may approve; one approval remains sufficient.
+- The `chatgpt-codex-connector` GitHub App has contents/workflow write authority and is therefore part of the reviewed release-maintainer automation boundary. It is controlled by the sole organization owner, has no release-tag ruleset bypass, and draft mutation remains covered by the workflow's exact remote-byte/ETag checks. The `k8s-magga` App has only metadata/package read authority.
 - Windows ARM64 is a first-channel package, not an upgrade target from `v1.0.19`, which shipped no Windows ARM package.
 
 ## Decision Log
@@ -102,7 +114,7 @@ The host must use Node 22/pnpm 10.29.1 and keep `/usr/bin` before `~/.local/bin`
 1. Gate this plan with the planning reviewer required by `PLANS.md`.
 2. Create all three Environments through the GitHub API. Add the four read-only collaborators as eligible required reviewers, enable Prevent self-review, select custom deployment policies, and allow `developer` plus `v*` on signing/staging and only `developer` on production.
 3. Enable immutable releases and verify `enabled: true` with the 2026-03-10 API.
-4. Create two active tag rulesets matching `refs/tags/v*`: (a) a creation-only restriction whose sole bypass actor is the Admin repository role, currently held only by `g0dxn4`; and (b) update/deletion restrictions with no bypass actor. Re-run the access review whenever Admin membership changes. Synchronize `docs/guides/RELEASES.md` so it does not demand the impossible combination of restricted creation and zero creation bypass in one ruleset.
+4. Create two active tag rulesets matching `refs/tags/v*`: (a) a creation-only restriction whose sole bypass actor is `OrganizationAdmin`, currently only `g0dxn4`; and (b) update/deletion restrictions with no bypass actor. Re-run the access review whenever organization ownership changes. Synchronize `docs/guides/RELEASES.md` so it does not demand the impossible combination of restricted creation and zero creation bypass in one ruleset.
 5. Verify repository access, outside collaborators, team/base permissions, deploy keys, installed apps/webhooks, workflow permissions, and Environment configuration. Set production activation variables only after evidence is complete.
 6. Keep Apple/Windows signing variables absent. Record the updater secret-scope exception and open a post-release key-custody/rotation issue before publication.
 7. Set an accurate repository description/topics. Leave homepage blank without a canonical project site. Social preview and Code of Conduct remain explicit non-blocking maintainer/community follow-ups; do not invent a conduct owner or private route.
@@ -212,11 +224,11 @@ Finding ledger:
 | ID | Status | Finding | Resolution |
 | --- | --- | --- | --- |
 | REL-SEMVER-001 | fixed-in-plan | Proposed `v1.1.0` conflicts with explicit breaking contracts | Release as `v2.0.0` and lead with migration guidance |
-| REL-AUTH-002 | open | Required Environments, tag rules, immutable releases, and activation variables are absent | Configure and independently verify before tagging |
+| REL-AUTH-002 | fixed | Required Environments, tag rules, immutable releases, and activation variables were absent | Created three non-bypassable reviewer-gated Environments; enabled immutable releases; created split rulesets 19737250/19737251; set reviewed production variables |
 | REL-KEY-003 | accepted-bounded-risk | Updater key exists only as unrecoverable repository secrets | Preserve continuity for v2 under environment-gated use; verify signatures; create custody/rotation follow-up |
 | REL-NATIVE-004 | open | macOS and Windows target-native matrix has never run | First real five-row workflow run is a publication gate |
 | REL-SIGN-005 | accepted-policy | Apple/Windows OS signing credentials are unavailable | Publish explicit UNSIGNED channels; retain updater signatures/checksums/attestations |
-| REL-TAG-001 | fixed-in-plan | One ruleset cannot both restrict creation without bypass and permit the maintainer to create the tag | Split creation authority from no-bypass update/deletion immutability |
+| REL-TAG-001 | fixed | One ruleset cannot both restrict creation without bypass and permit the maintainer to create the tag | Ruleset 19737250 allows the sole `OrganizationAdmin` to create; 19737251 blocks update/deletion with no bypass |
 | REL-ARTIFACT-002 | fixed-in-plan | Dispatch replaces the manually tested tag-run draft | Repeat manual platform tests on exact dispatch-run staged asset IDs/hashes |
 | REL-DOC-003 | fixed-in-plan | Immutable tag docs would permanently call v2 a candidate | Use live-authority conditional wording truthful before and after publication |
 | REL-REVIEW-004 | fixed-in-plan | Required docs and test/CI specialist gates were unspecified | Add a pre-tag docs audit and later dispatch/native evidence review |

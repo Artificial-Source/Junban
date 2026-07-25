@@ -50,7 +50,7 @@ Baseline commit: `8f365dec0734512fd2e9c482ab06b0faa26582ce` on local and `origin
 - [x] Rebuild the compatible fresh-base subset: official action tag dereferences, libc/getrandom, Prettier/Playwright/Autoprefixer, and the current @eslint/js patch.
 - [x] Close migration-sized regenerated PRs #124 and #128-#134 with exact evidence and extend issues #114-#116 with their activation criteria.
 - [x] Make the deferred-major policy explicit so Dependabot does not fail trying the already-deferred ESLint 10 migration; it ignores only named semver-major updates and leaves patch/minor security fixes eligible.
-- [ ] Validate, review, publish, and verify the final `developer` SHA and queue/alert state.
+- [x] Validate and review the integrated refresh, publish PR #135, verify all six exact-head CI jobs, and confirm zero open Dependabot PRs or security alerts.
 
 ## Surprises & Discoveries
 
@@ -107,6 +107,8 @@ Accept #118-#123 and #125-#127 only through one current-base reconstruction afte
 The audit replaced a stale 16-PR queue with one current-base, reviewable maintenance branch. Ten already-applied, incompatible, or migration-sized PRs were closed with evidence; their actionable follow-ups remain public in issues #114-116. Six accepted PR intents were rebuilt rather than merged from stale heads, preserving the packaged Node 22/Tauri release authority and avoiding untested AI, parser, compiler, and UI changes.
 
 The accepted branch updates low-risk runtime/tooling dependencies, exact-pins setup-node v7 to its verified publisher tag, applies only the expected serde/serde_json Cargo graph, and makes future Dependabot batches smaller and ownership-aware. Validation also caught a high npm advisory published during the task; official brace-expansion 5.0.8 is now universal, with one narrow tested minimatch 3 import adapter rather than an audit exception. Final integrated specialist review approved the branch with no material findings.
+
+The post-merge refresh wave then handled every proposal exposed by Dependabot's fresh-base regeneration. Official action tags now execute their dereferenced commits; libc/getrandom and four current-major npm tools were accepted; sha2, parser/UI/compiler/Tauri migrations were closed into issues #114-#116. Autoprefixer produced byte-identical CSS, Playwright 1.62 passed smoke/accessibility/performance coverage, and every accepted stale head was replaced by current-base PR #135. Review finding `SC-DEP-001` was fixed and narrowly re-approved; no Dependabot PR or security alert remains open.
 
 ## Context and Orientation
 
@@ -225,7 +227,9 @@ Historical PR checks are supporting evidence only. Acceptance requires current-b
 - Final integrated security/release review: **APPROVED**, no material findings.
 - Curated integration PR: https://github.com/Artificial-Source/Junban/pull/117
 - PR CI run (all six required jobs passed): https://github.com/Artificial-Source/Junban/actions/runs/30142703024
-- Final queue check: all sixteen Dependabot PRs closed with evidence; no open Dependabot security alerts.
+- Post-merge refresh PR: https://github.com/Artificial-Source/Junban/pull/135
+- Refresh PR CI run (all six required jobs passed): https://github.com/Artificial-Source/Junban/actions/runs/30145123251
+- Final queue check: every original and regenerated Dependabot PR was closed with evidence; no open Dependabot security alerts.
 - Deferred toolchain migrations: https://github.com/Artificial-Source/Junban/issues/114
 - Deferred AI/voice contract gates: https://github.com/Artificial-Source/Junban/issues/115
 - Transformers 4 activation criteria: https://github.com/Artificial-Source/Junban/issues/115#issuecomment-5077039769

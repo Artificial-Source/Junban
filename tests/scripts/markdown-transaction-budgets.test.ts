@@ -100,6 +100,33 @@ describe("Markdown transaction budgets", () => {
     ).not.toThrow();
   });
 
+  it.each([
+    {
+      name: "missing 5,000 row",
+      results: [validResult(100), validResult(15_000)],
+      counts: "5,000=0, 15,000=1",
+    },
+    {
+      name: "missing 15,000 row",
+      results: [validResult(100), validResult(5_000)],
+      counts: "5,000=1, 15,000=0",
+    },
+    {
+      name: "duplicate 5,000 row",
+      results: [validResult(5_000), validResult(5_000), validResult(15_000)],
+      counts: "5,000=2, 15,000=1",
+    },
+    {
+      name: "duplicate 15,000 row",
+      results: [validResult(5_000), validResult(15_000), validResult(15_000)],
+      counts: "5,000=1, 15,000=2",
+    },
+  ])("rejects $name before evaluating the growth ratio", ({ results, counts }) => {
+    expect(() => assertMarkdownTransactionBudgets(results)).toThrow(
+      `canonical Markdown transaction growth rows must include exactly one 5,000-task row and exactly one 15,000-task row; found ${counts}`,
+    );
+  });
+
   it("retains the changed-file parse/hash structural gate", () => {
     const results = validBaseline();
     results[2] = validResult(15_000, { maxRefreshParsedFiles: 2 });

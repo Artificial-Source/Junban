@@ -31,6 +31,18 @@ export interface MarkdownTransactionBudgetResult {
 export function assertMarkdownTransactionBudgets(
   results: readonly MarkdownTransactionBudgetResult[],
 ): void {
+  const growthBaseRows = results.filter(
+    (result) => result.tasks === MARKDOWN_TRANSACTION_GROWTH_BASE_TASKS,
+  );
+  const growthTargetRows = results.filter(
+    (result) => result.tasks === MARKDOWN_TRANSACTION_GROWTH_TARGET_TASKS,
+  );
+  if (growthBaseRows.length !== 1 || growthTargetRows.length !== 1) {
+    throw new Error(
+      `canonical Markdown transaction growth rows must include exactly one ${MARKDOWN_TRANSACTION_GROWTH_BASE_TASKS.toLocaleString("en-US")}-task row and exactly one ${MARKDOWN_TRANSACTION_GROWTH_TARGET_TASKS.toLocaleString("en-US")}-task row; found ${MARKDOWN_TRANSACTION_GROWTH_BASE_TASKS.toLocaleString("en-US")}=${growthBaseRows.length}, ${MARKDOWN_TRANSACTION_GROWTH_TARGET_TASKS.toLocaleString("en-US")}=${growthTargetRows.length}`,
+    );
+  }
+
   for (const result of results) {
     // The stress fixture intentionally adds the two fixed reminder aggregates to the requested
     // task count. These existing-path writes remain legal even when 15,000 task files alone fill
@@ -103,18 +115,12 @@ export function assertMarkdownTransactionBudgets(
     throw new Error(`journal entry count changed with vault size`);
   }
 
-  const growthBase = results.find(
-    (result) => result.tasks === MARKDOWN_TRANSACTION_GROWTH_BASE_TASKS,
-  );
-  const growthTarget = results.find(
-    (result) => result.tasks === MARKDOWN_TRANSACTION_GROWTH_TARGET_TASKS,
-  );
-  if (growthBase && growthTarget) {
-    const latencyGrowth = growthTarget.medianTransactionMs / growthBase.medianTransactionMs;
-    if (latencyGrowth >= MARKDOWN_TRANSACTION_MAX_GROWTH_RATIO) {
-      throw new Error(
-        `single-task refresh latency growth from ${MARKDOWN_TRANSACTION_GROWTH_BASE_TASKS.toLocaleString("en-US")} to ${MARKDOWN_TRANSACTION_GROWTH_TARGET_TASKS.toLocaleString("en-US")} tasks is ${latencyGrowth.toFixed(1)}x (must be below ${MARKDOWN_TRANSACTION_MAX_GROWTH_RATIO.toFixed(1)}x)`,
-      );
-    }
+  const growthBase = growthBaseRows[0];
+  const growthTarget = growthTargetRows[0];
+  const latencyGrowth = growthTarget.medianTransactionMs / growthBase.medianTransactionMs;
+  if (latencyGrowth >= MARKDOWN_TRANSACTION_MAX_GROWTH_RATIO) {
+    throw new Error(
+      `single-task refresh latency growth from ${MARKDOWN_TRANSACTION_GROWTH_BASE_TASKS.toLocaleString("en-US")} to ${MARKDOWN_TRANSACTION_GROWTH_TARGET_TASKS.toLocaleString("en-US")} tasks is ${latencyGrowth.toFixed(1)}x (must be below ${MARKDOWN_TRANSACTION_MAX_GROWTH_RATIO.toFixed(1)}x)`,
+    );
   }
 }

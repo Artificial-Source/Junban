@@ -697,6 +697,47 @@ for (const [pattern, message] of [
 ]) {
   if (pattern.test(signingJob)) failures.push(`release.yml: ${message}`);
 }
+
+const portableSignatureCollector = [
+  "          signatures=()",
+  "          while IFS= read -r -d '' signature; do",
+  '            signatures+=("$signature")',
+  "          done < <(find release-output -maxdepth 1 -type f -name '*.sig' -print0)",
+].join("\n");
+if (!signingJob.includes(portableSignatureCollector)) {
+  failures.push(
+    "release.yml: signer must use the exact Bash-3.2-compatible null-delimited top-level signature collector",
+  );
+}
+const verifiedMinisignArchivePath = [
+  '          VERIFIER_ARCHIVE_PATH="$RUNNER_TEMP/minisign-verifier-download/$VERIFIER_ARCHIVE"',
+  "          export VERIFIER_ARCHIVE_PATH VERIFIER_INTEGRITY",
+  '            --output "$VERIFIER_ARCHIVE_PATH"',
+  '          const archive = process.env.VERIFIER_ARCHIVE_PATH;',
+  '          if (!archive) throw new Error("Minisign verifier archive path is missing");',
+];
+if (!verifiedMinisignArchivePath.every((fragment) => signingJob.includes(fragment))) {
+  failures.push(
+    "release.yml: signer must download and hash Minisign through one exported verified archive path",
+  );
+}
+const windowsMinisignExtraction = [
+  "            windows-x86_64|windows-aarch64)",
+  "              pwsh -NoProfile -NonInteractive -Command 'Expand-Archive -LiteralPath $env:VERIFIER_ARCHIVE_PATH -DestinationPath \"minisign-verifier/extract\" -Force'",
+  "              cp minisign-verifier/extract/minisign-win64/x86_64/minisign.exe minisign-verifier/minisign.exe",
+].join("\n");
+if (!signingJob.includes(windowsMinisignExtraction)) {
+  failures.push(
+    "release.yml: Windows signer must extract Minisign with exact literal-path PowerShell extraction and copy only the pinned member",
+  );
+}
+for (const [pattern, message] of [
+  [/\bmapfile\b/, "signer must not use Bash-4-only mapfile"],
+  [/\bsort\s+-z\b/, "signer must not use GNU sort -z for signature discovery"],
+  [/\btar\s+-xf\b/, "Windows Minisign extraction must not use tar -xf"],
+]) {
+  if (pattern.test(signingJob)) failures.push(`release.yml: ${message}`);
+}
 for (const [job, label] of [
   [stagingJob, "staging"],
   [publicationJob, "publication"],

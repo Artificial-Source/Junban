@@ -7,11 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [2.0.6] — 2026-07-26
+## [2.0.7] — 2026-07-26
 
 ### Breaking changes and migration
 
-- This patch adds no further public-contract break beyond the unpublished v2 line, but `v2.0.6` is now the first public v2 candidate. v1 clients must still migrate to the typed error/status/receipt and structured idempotency contracts below; standalone API clients must supply `API_TOKEN`; plugin registries and trusted-local confirmation must follow Plugin API 2.0.0; and packaged v1 data must use the documented v2 backup/cutover/downgrade procedure.
+- This patch adds no further public-contract break beyond the unpublished v2 line, but `v2.0.7` is now the first public v2 candidate. v1 clients must still migrate to the typed error/status/receipt and structured idempotency contracts below; standalone API clients must supply `API_TOKEN`; plugin registries and trusted-local confirmation must follow Plugin API 2.0.0; and packaged v1 data must use the documented v2 backup/cutover/downgrade procedure.
+- **v1.0.19-to-v2 is a manual download and replacement install, not an in-app updater bridge.** Tags v1.0.11 through v1.0.19 embed unavailable A774 updater authority even though the public v1.0.19 AppImage signature verifies with the historical 4BCB key. Download the appropriate v2 package, replace the installation manually, and verify a Complete backup and retained data before and after replacement.
+- Plugin API remains exactly `2.0.0`; desktop wire protocol remains `2`; durable storage and recovery markers remain protocol `1`.
+
+### Fixed
+
+- Restored the exact historical Minisign public authority `4BCBFC45BE98E7FE` in Tauri configuration. A source regression requires canonical base64, the exact two-line Minisign public key, and its exact bytes; it rejects A774 and every other payload, without exposing, regenerating, or rotating the private signer secret.
+- Replaced the Bash-4-only `mapfile` signature collector with a Bash-3.2-compatible null-delimited `while read` array loop over top-level regular `.sig` files while retaining exact counts, wrong-key rejection, and real tagged-key verification.
+- Made Minisign verifier download/hash authority use one exported verified archive path. Windows now extracts that ZIP using literal-path built-in PowerShell `Expand-Archive` and copies only `minisign-win64/x86_64/minisign.exe`; Linux/macOS extraction and reviewed SHA-512 pins remain unchanged. Workflow invariants and adversarial mutations reject `mapfile`, `sort -z`, and Windows `tar -xf` regressions without weakening signer isolation.
+
+### Release and trust state
+
+- The immutable annotated `v2.0.6` tag object `e89842383155394ef1423251013fd5cf79a4102c` peels to developer SHA `82ca00a581f7f14a525945a3eaba258b5e96fb30`. Run `30211621310` passed Verify Release Candidate, CLI Package, and all five unsigned native build rows. Linux signed all three payloads then Minisign rejected secret key ID `4BCBFC45BE98E7FE` against tagged public key `A7747AF2BFB68D56`; both macOS rows signed then failed because Bash 3.2 lacks `mapfile`; both Windows rows failed before signing because GNU tar treated the Minisign ZIP drive-letter path as remote. No signed artifact upload, assembly, draft, release, or publication occurred.
+- The only retained `v2.0.6` artifacts are internal and non-reusable: `8634789277` (CLI), `8634995565` (Linux x64), `8634986927` (macOS x64), `8634855938` (macOS ARM64), `8634968094` (Windows x64), and `8634984513` (Windows ARM64). Never rerun, move, delete, reuse, publish, or attach a release to `v2.0.6`.
+- macOS packages remain intentionally **UNSIGNED** by Apple and not notarized; Windows packages remain intentionally **UNSIGNED** by Authenticode. Tauri updater signing is separate and mandatory. `SHA256SUMS`, the SPDX SBOM, and GitHub attestations remain publication gates, but no `v2.0.7` asset or trust artifact exists unless its exact public release page lists it.
+
+## [2.0.6] — 2026-07-26 (tagged, not published; no packages)
+
+### Breaking changes and migration
+
+- This patch added no further public-contract break beyond the unpublished v2 line. `v2.0.6` was tagged but not published; the fix-forward candidate is `v2.0.7`. v1 clients must still migrate to the typed error/status/receipt and structured idempotency contracts below; standalone API clients must supply `API_TOKEN`; plugin registries and trusted-local confirmation must follow Plugin API 2.0.0; and packaged v1 data must use the documented v2 backup/cutover/downgrade procedure.
 - Plugin API remains exactly `2.0.0`; desktop wire protocol remains `2`; durable storage and recovery markers remain protocol `1`.
 
 ### Fixed
@@ -23,14 +43,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The immutable annotated `v2.0.5` tag object `ec97d267fe34b83dc29ea3578fb3cd10626555be` peels to developer SHA `7e52091eee6d170a842b4304f1bf75294f0ce618`. Run `30207536438` passed Verify Release Candidate, CLI Package, Linux x64, macOS Intel, and macOS ARM64. Both Windows rows passed artifact preparation/verification, staged/unified/packaged runtime, and target-native Rust gates, then failed in release bundling before the first artifact checksum when the release-profile build script exited `0xc00000fd` (`STATUS_STACK_OVERFLOW`). Signing, assembly, staging, and publication were skipped.
 - The only retained `v2.0.5` artifacts are internal, partial, and non-reusable: `8633666416` (CLI), `8633887257` (Linux x64), `8633812783` (macOS x64), and `8633746094` (macOS ARM64). No GitHub Release, draft, public package, updater signature, checksum, SBOM, attestation, or updater metadata exists. Never rerun, move, delete, reuse, or attach a release to `v2.0.5`.
-- The immutable `v2.0.0` through `v2.0.5` tags remain not published and have no packages. `v2.0.6` is the first public v2 candidate; its complete five-row native matrix, package evidence, and public trust claims remain pending.
-- macOS packages remain intentionally **UNSIGNED** by Apple and not notarized; Windows packages remain intentionally **UNSIGNED** by Authenticode. Gatekeeper or SmartScreen may warn. Tauri updater signatures, `SHA256SUMS`, the SPDX SBOM, and GitHub attestations remain mandatory publication gates, but no `v2.0.6` asset or trust artifact exists unless the exact public release page lists it.
+- The immutable `v2.0.0` through `v2.0.6` tags remain not published and have no packages. The exact `v2.0.6` signer failure and non-reusable artifact inventory is recorded in the `v2.0.7` release-and-trust section above; none may be reused.
 
 ## [2.0.5] — 2026-07-26 (tagged, not published; no packages)
 
 ### Breaking changes and migration
 
-- This patch added no further public-contract break beyond the unpublished v2 line. `v2.0.5` was tagged but not published and produced no packages; migration guidance remains recorded for the fix-forward `v2.0.6` candidate.
+- This patch added no further public-contract break beyond the unpublished v2 line. `v2.0.5` was tagged but not published and produced no packages; migration guidance remains recorded for the fix-forward `v2.0.7` candidate.
 - Plugin API remains exactly `2.0.0`; the application patch version does not change plugin compatibility authority.
 
 ### Fixed
@@ -60,7 +79,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI-COV-025's `vi.dynamicImportSettled()` settlement fix passed all seven protected checks on implementation SHA `33e17745` in PR #154 run `30199619669`. Final PR head `d9fb3e98` passed all seven in run `30200048424`; PR #154 merged as developer SHA `8c19f24a`, whose run `30200469721` again passed all seven before the v2.0.4 tag. Publication remains pending.
 - The immutable annotated `v2.0.4` tag object `d171d9c147e431a0a70d1d7e0d8ea914521665f0` peels to developer SHA `8c19f24a88814188bb4f5fd5f3c8edfa645e10cb`. Run `30200946520` passed Verify Release Candidate, CLI Package, Linux x64, macOS Intel, and macOS ARM64, but both Windows rows failed at `Run target-native Rust gates` with `cargo check` E0277 from raw Windows Job `HANDLE` ownership; a Windows-only unused `File` warning was also present. Signing, assembly, staging, and publication were skipped. The four internal partial artifact IDs `8631754130`, `8631932003`, `8631876018`, and `8631821389` are non-reusable CLI/unsigned Linux/macOS inputs; no draft, GitHub Release, public package, signed asset, checksum, SBOM, attestation, or updater metadata exists.
 - Protected run `30203080746` natively passed the v2.0.5 Windows OwnedHandle compile/check/Clippy gates, then its Rust test executable failed at process startup with `0xc0000139` (`STATUS_ENTRYPOINT_NOT_FOUND`) before Rust code ran. PR run `30204045226` passed all seven checks after the all-artifact Common Controls manifest fix, including 29/29 target-native Windows Rust tests. Docs-only final-head run `30204607060` then exposed only packaged-runtime file-level scheduling flake before the Rust gate (10 timeouts on attempt 1; one nine-boundary storage-authority replay timeout on attempt 2), not a D20/D21 regression. The one-worker aggregate passed on final PR head `7eb8e138` in run `30205510836`; PR #155 merged as developer SHA `8168bbbf`, whose run `30205997520` again passed all seven checks.
-- The immutable `v2.0.0` through `v2.0.5` tags remain not published and have no packages. The exact `v2.0.5` failure and artifact inventory is recorded in the `v2.0.6` release-and-trust section above; none may be reused.
+- The immutable `v2.0.0` through `v2.0.5` tags remain not published and have no packages. The exact `v2.0.5` failure and artifact inventory remains historical; none may be reused.
 - macOS and Windows channels remained intentionally OS-unsigned. No `v2.0.5` updater signature, checksum, SBOM, attestation, updater metadata, or public asset exists.
 
 ## [2.0.4] — 2026-07-26 (tagged, not published; no packages)
@@ -352,7 +371,8 @@ First stable public release after extensive sprint work, broad test coverage, an
 - Voice call mode prevents duplicate auto-speak via `voiceCallActiveRef`
 - Markdown backend sorts YAML frontmatter keys alphabetically for git-friendly diffs
 
-[Unreleased]: https://github.com/Artificial-Source/Junban/compare/v2.0.6...HEAD
+[Unreleased]: https://github.com/Artificial-Source/Junban/compare/v2.0.7...HEAD
+[2.0.7]: https://github.com/Artificial-Source/Junban/compare/v2.0.6...v2.0.7
 [2.0.6]: https://github.com/Artificial-Source/Junban/compare/v2.0.5...v2.0.6
 [2.0.5]: https://github.com/Artificial-Source/Junban/compare/v2.0.4...v2.0.5
 [2.0.4]: https://github.com/Artificial-Source/Junban/compare/v2.0.3...v2.0.4

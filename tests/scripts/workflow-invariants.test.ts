@@ -458,6 +458,40 @@ describe("privileged release workflow invariants", () => {
     expect(result.status).toBe(0);
   });
 
+  it.each([
+    [
+      "reintroducing Bash-4-only mapfile",
+      "          signatures=()\n          while IFS= read -r -d '' signature; do\n            signatures+=(\"$signature\")\n          done < <(find release-output -maxdepth 1 -type f -name '*.sig' -print0)",
+      "          mapfile -d '' signatures < <(find release-output -maxdepth 1 -type f -name '*.sig' -print0)",
+      "must not use Bash-4-only mapfile",
+    ],
+    [
+      "reintroducing GNU sort -z",
+      "done < <(find release-output -maxdepth 1 -type f -name '*.sig' -print0)",
+      "done < <(find release-output -maxdepth 1 -type f -name '*.sig' -print0 | sort -z)",
+      "must not use GNU sort -z",
+    ],
+    [
+      "replacing literal-path PowerShell extraction with tar",
+      "pwsh -NoProfile -NonInteractive -Command 'Expand-Archive -LiteralPath $env:VERIFIER_ARCHIVE_PATH -DestinationPath \"minisign-verifier/extract\" -Force'",
+      'tar -xf "$VERIFIER_ARCHIVE_PATH" -C minisign-verifier/extract minisign-win64/x86_64/minisign.exe',
+      "must not use tar -xf",
+    ],
+    [
+      "bypassing the exported verified Minisign archive path",
+      "const archive = process.env.VERIFIER_ARCHIVE_PATH;",
+      'const archive = path.join(process.env.RUNNER_TEMP, "minisign-verifier-download", process.env.VERIFIER_ARCHIVE);',
+      "must download and hash Minisign through one exported verified archive path",
+    ],
+  ])("rejects %s in the signer job", (_label, from, to, expected) => {
+    const directory = workflowFixture();
+    mutateRelease(directory, from, to);
+
+    const result = runChecker(directory);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(expected);
+  });
+
   it("rejects removal of the updater wrong-key failure invariant", () => {
     const directory = workflowFixture();
     mutateRelease(

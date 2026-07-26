@@ -14,7 +14,7 @@ No account, tracking, or mandatory cloud. Your tasks stay on your machine.
 
 </div>
 
-> **Source and release status:** this source is **v2.0.6**, the first public v2 candidate. The exact [v2.0.6 release page](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.6) is the authority for whether its packages are public, and [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest) identifies the current live release. Until that exact page is public, [v1.0.19](https://github.com/Artificial-Source/Junban/releases/tag/v1.0.19) remains the prior stable release. The immutable `v2.0.0` through `v2.0.5` tags were not published and have no packages. `v2.0.5` run `30207536438` passed verification, CLI, Linux, both macOS rows, both Windows runtime gates, and Windows Rust gates before both Windows release build scripts failed with `STATUS_STACK_OVERFLOW`; its four internal partial artifact IDs `8633666416`, `8633887257`, `8633812783`, and `8633746094` must not be reused or published. Do not infer package availability from a tag or source tree.
+> **Source and release status:** this source is **v2.0.7**, the first public v2 candidate. The exact [v2.0.7 release page](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.7) is the authority for whether its packages are public, and [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest) identifies the current live release. Until that exact page is public, [v1.0.19](https://github.com/Artificial-Source/Junban/releases/tag/v1.0.19) remains the prior stable release. The immutable `v2.0.0` through `v2.0.6` tags were not published and have no packages. `v2.0.6` run `30211621310` passed Verify, CLI, and all five unsigned native build rows, then every signer row failed: Linux rejected the mismatched A774 public key after signing three payloads, macOS hit Bash 3.2 `mapfile`, and Windows GNU tar rejected its ZIP drive-letter path before signing. Its six internal artifacts are non-reusable. Do not infer package availability from a tag or source tree.
 
 <a href="screenshots/today-light.png"><img src="screenshots/today-light.png" alt="Junban Today view in light theme showing prioritized work, projects, tags, and scheduled tasks" width="100%" /></a>
 
@@ -50,11 +50,13 @@ Junban pairs fast daily task management with optional power when you need it:
 
 ### Official desktop packages
 
-Use the exact [v2.0.6 release page](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.6) and [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest) as live download authority. See the [v2.0.6 package and architecture matrix](docs/guides/SETUP.md#v206-source-and-release-package-matrix) before downloading; it distinguishes installable packages from CLI and updater metadata without assuming that unpublished assets exist.
+Use the exact [v2.0.7 release page](https://github.com/Artificial-Source/Junban/releases/tag/v2.0.7) and [`releases/latest`](https://github.com/Artificial-Source/Junban/releases/latest) as live download authority. See the [v2.0.7 package and architecture matrix](docs/guides/SETUP.md#v207-source-and-release-package-matrix) before downloading; it distinguishes installable packages from CLI and updater metadata without assuming that unpublished assets exist.
 
 When listed on the live release page, `junban-cli.tgz` is the separately installable terminal client. Follow the no-sudo [released CLI installation guide](docs/backend/CLI.md#install-the-released-cli) rather than treating it as a desktop package.
 
-**v2.0.6 trust policy:** the macOS channels are intentionally not Apple-signed or notarized, and the Windows channels are intentionally not Authenticode-signed. Gatekeeper or SmartScreen may show a trust prompt; do not bypass operating-system protections. Publication is gated on verified Tauri updater signatures, `SHA256SUMS`, an SPDX SBOM, and GitHub attestations. Those files and attestations are available only if the exact v2.0.6 release page publishes them; verify the live inventory before relying on any trust claim.
+**v2.0.7 trust policy:** Tauri updater signatures are mandatory and are separate from OS code signing. The macOS channels are intentionally not Apple-signed or notarized, and the Windows channels are intentionally not Authenticode-signed. Gatekeeper or SmartScreen may show a trust prompt; do not bypass operating-system protections. Publication is gated on verified updater signatures, `SHA256SUMS`, an SPDX SBOM, and GitHub attestations. Those files and attestations are available only if the exact v2.0.7 release page publishes them; verify the live inventory before relying on any trust claim.
+
+**v1.0.19-to-v2 is manual replacement, not an in-app update.** The v1.0.11–v1.0.19 tags embed unavailable A774 updater authority, so download the appropriate v2 package, replace the installed app manually, and verify a [Complete backup](docs/backend/COMPLETE_BACKUP.md) and retained data before and after replacement.
 
 ### Linux source installer
 
@@ -113,7 +115,7 @@ pnpm test:e2e:smoke
 pnpm build
 ```
 
-The v2 API and idempotency contract is intentionally documented outside this public overview; consult the [API layer guide](docs/frontend/API_LAYER.md) and [v2.0.6 changelog](CHANGELOG.md#206--2026-07-26) when integrating with Junban.
+The v2 API and idempotency contract is intentionally documented outside this public overview; consult the [API layer guide](docs/frontend/API_LAYER.md) and [v2.0.7 changelog](CHANGELOG.md#207--2026-07-26) when integrating with Junban.
 
 ## Docs, community, and security
 

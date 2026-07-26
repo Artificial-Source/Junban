@@ -54,7 +54,7 @@ This addendum supersedes every still-pending `v2.0.0` command or publication ref
 5. **Unsigned OS honesty.** `APPLE_SIGNING_ENABLED` and `WINDOWS_SIGNING_ENABLED` remain absent/false. Release notes, README, Setup, and generated candidate metadata explicitly state that macOS and Windows lack OS code-signing/notarization while updater signatures, SHA-256 checksums, SBOM, and attestations remain verified.
 6. **Five-row native evidence.** Linux x64, macOS Intel, macOS ARM64, Windows x64, and Windows ARM64 preview each pass artifact preparation, target-native runtime/ABI checks, unified and packaged runtime gates, Rust gates, unsigned packaging, bundle-resource verification, updater signing, and candidate assembly.
 7. **Two-pass solo-maintainer authority.** A tag-triggered run automatically signs/stages only a draft and cannot publish. Publication requires a fresh manual dispatch for the same immutable tag; signing/staging repeat automatically; exact remote-byte/provenance and manual evidence are then required before `g0dxn4` confirms `production-release`. This confirmation is not independent review.
-8. **No ambiguous rollback.** Before tag, preparation is ordinary Git history. After tag, never move/delete/reuse it. After publication, fix forward as `v2.0.1`.
+8. **No ambiguous rollback.** Before tag, preparation is ordinary Git history. After tag, never move/delete/reuse it. After `v2.0.1` publication, any correction must fix forward as a newer patch release.
 
 ## Progress
 

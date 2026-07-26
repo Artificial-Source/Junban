@@ -4,6 +4,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import Database from "better-sqlite3";
 import { recordDiagnostic } from "../utils/diagnostics.js";
+import { directoryFsyncSupported } from "../utils/fsync-policy.js";
 import {
   assertTrustedPathSync,
   ensurePrivateDirectorySync,
@@ -664,6 +665,7 @@ export function withNodeRestoreLock<T>(
 }
 
 function syncLiveConnectionLeaseDirectory(dbPath: string): void {
+  if (!directoryFsyncSupported()) return;
   const directory = getNodeLiveConnectionLeaseDirectory(dbPath);
   let descriptor: number | undefined;
   try {
@@ -1198,6 +1200,7 @@ function isUnsupportedDirectorySync(error: unknown): boolean {
 }
 
 function syncRestoreDirectory(dbPath: string): void {
+  if (!directoryFsyncSupported()) return;
   const directory = path.dirname(path.resolve(dbPath));
   let descriptor: number | undefined;
   try {

@@ -25,6 +25,17 @@ import {
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MAX_PROTOCOL_BYTES = 1_024;
 const EXIT_TIMEOUT_MS = 15_000;
+const PROTOCOL_ERROR_CODES = new Set([
+  "PROTOCOL_MISMATCH",
+  "BUILD_VERSION_MISMATCH",
+  "CONTROL_INVALID",
+  "CONTROL_TOO_LARGE",
+  "OWNER_ACTIVE",
+  "RECOVERY_FAILED",
+  "RECOVERY_ROLLED_BACK",
+  "STORAGE_AUTHORITY_FAILED",
+  "STARTUP_FAILED",
+]);
 
 function artifactDirectory() {
   const targetIndex = process.argv.indexOf("--target");
@@ -93,7 +104,21 @@ function parseMessage(line, manifest) {
   if (value.protocol !== manifest.protocol || value.buildVersion !== manifest.appVersion) {
     throw new Error("Desktop-server protocol/build compatibility mismatch");
   }
+  if (value.kind === "error") {
+    if (
+      Object.keys(value).sort().join(",") !== "buildVersion,code,kind,protocol" ||
+      !PROTOCOL_ERROR_CODES.has(value.code)
+    ) {
+      throw new Error("Desktop-server protocol error message is invalid");
+    }
+  }
   return value;
+}
+
+function throwProtocolError(message) {
+  if (message.kind === "error") {
+    throw new Error(`Desktop-server protocol error ${message.kind}/${message.code}`);
+  }
 }
 
 function waitForMessage(child, manifest) {
@@ -172,12 +197,8 @@ function spawnServer(
       LOG_LEVEL: "error",
     },
   });
-  let stderr = "";
-  child.stderr.setEncoding("utf8");
-  child.stderr.on("data", (chunk) => {
-    stderr = `${stderr}${chunk}`.slice(-8_192);
-  });
-  return { child, database, token, stderr: () => stderr };
+  child.stderr.resume();
+  return { child, database, token };
 }
 
 async function assertListenerClosed(port) {
@@ -280,6 +301,7 @@ async function exerciseHealthyServer(executable, resources, manifest, dataDirect
   const exitPromise = boundedExit(run.child, `${shutdownMode} desktop server`);
   try {
     const ready = await waitForMessage(run.child, manifest);
+    throwProtocolError(ready);
     if (
       ready.kind !== "ready" ||
       ready.port !== port ||
@@ -319,9 +341,7 @@ async function exerciseHealthyServer(executable, resources, manifest, dataDirect
     await assertListenerClosed(port);
   } catch (error) {
     run.child.kill("SIGKILL");
-    throw new Error(
-      `${error instanceof Error ? error.message : String(error)}\n${run.stderr()}`.trim(),
-    );
+    throw error;
   }
 }
 
@@ -338,7 +358,7 @@ async function exerciseEarlyEof(executable, resources, manifest, dataDirectory) 
   run.child.stdin.end();
   const exit = await exitPromise;
   if (exit.code !== 0 || exit.signal !== null || stdout !== "") {
-    throw new Error(`Early EOF did not exit cleanly before readiness: ${run.stderr()}`);
+    throw new Error("Early EOF did not exit cleanly before readiness");
   }
   try {
     await access(run.database);
@@ -414,13 +434,11 @@ async function exerciseRecovery(executable, resources, manifest, dataDirectory, 
       API_PORT: String(occupiedAddress.port),
     },
   });
-  let stderr = "";
-  child.stderr.setEncoding("utf8").on("data", (chunk) => {
-    stderr = `${stderr}${chunk}`.slice(-8_192);
-  });
+  child.stderr.resume();
   const exitPromise = boundedExit(child, "one-shot desktop recovery");
   try {
     const message = await waitForMessage(child, manifest);
+    throwProtocolError(message);
     if (
       message.kind !== "recovery-complete" ||
       Object.keys(message).sort().join(",") !== "buildVersion,kind,protocol"
@@ -452,7 +470,7 @@ async function exerciseRecovery(executable, resources, manifest, dataDirectory, 
     }
   } catch (error) {
     child.kill("SIGKILL");
-    throw new Error(`${error instanceof Error ? error.message : String(error)}\n${stderr}`.trim());
+    throw error;
   } finally {
     await new Promise((resolve, reject) => {
       occupiedListener.close((error) => (error ? reject(error) : resolve()));

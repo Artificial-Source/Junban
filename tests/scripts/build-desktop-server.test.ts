@@ -34,6 +34,10 @@ describe("desktop-server artifact validation", () => {
     expect(smokeSource).not.toMatch(/async function verifyArtifactManifest/);
     expect(smokeSource).not.toMatch(/mode\s*!==\s*entry\.mode/);
     expect(smokeSource).not.toMatch(/details\.mode/);
+    expect(smokeSource).toContain("Desktop-server protocol error ${message.kind}/${message.code}");
+    expect(smokeSource).toContain("PROTOCOL_ERROR_CODES.has(value.code)");
+    expect(smokeSource).not.toContain("run.stderr()");
+    expect(smokeSource).not.toMatch(/One-shot recovery[^\n]*\$\{stderr\}/);
   });
 
   it("rejects a Node ABI or platform that does not match the Rust target", () => {

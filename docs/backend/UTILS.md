@@ -197,6 +197,17 @@ This document covers two directories: `src/utils/` (shared utility modules) and 
 
 ---
 
+### `fsync-policy.ts`
+
+**Path:** `src/utils/fsync-policy.ts`
+**Purpose:** Central Node-only platform policy for durability handles. Directory fsync is supported on POSIX and omitted only on Windows, where Node cannot provide a usable directory handle. Ordinary-file fsync remains enabled everywhere: Windows opens a read/write sync handle for `FlushFileBuffers`, while POSIX keeps a read-only handle. The pure helpers accept an optional platform for direct policy tests; callers do not duplicate `process.platform` branches.
+
+**Key Exports:** `directoryFsyncSupported(platform?)`, `fileFsyncOpenFlag(platform?)`
+
+**Used By:** SQLite restore/live-connection coordination and packaged desktop storage-authority/explicit-recovery durability helpers.
+
+---
+
 ### `private-fs.js`
 
 **Path:** `src/utils/private-fs.js`

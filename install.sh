@@ -22,7 +22,7 @@ set -euo pipefail
 # To uninstall launchers while preserving data: ./uninstall.sh
 # ============================================================================
 
-VERSION="2.0.3"
+VERSION="2.0.4"
 
 # Colors
 RED='\033[0;31m'

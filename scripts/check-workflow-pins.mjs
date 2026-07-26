@@ -92,6 +92,58 @@ function workflowStepBlocks(jobBlock) {
   return steps;
 }
 
+const windowsNativeSmoke = workflowJobBlock(ciWorkflow, "windows-native-desktop-runtime-smoke");
+if (!/^    name: Windows Native Desktop Runtime Smoke$/m.test(windowsNativeSmoke)) {
+  failures.push(
+    "ci.yml: windows-native-desktop-runtime-smoke must expose exact context Windows Native Desktop Runtime Smoke",
+  );
+}
+if (!/^    runs-on: windows-2025$/m.test(windowsNativeSmoke)) {
+  failures.push("ci.yml: windows-native-desktop-runtime-smoke must run on exactly windows-2025");
+}
+if (!/^    permissions:\n      contents: read\n    steps:$/m.test(windowsNativeSmoke)) {
+  failures.push(
+    "ci.yml: windows-native-desktop-runtime-smoke must have only contents: read permission",
+  );
+}
+const expectedWindowsNativeSmokeSteps = [
+  [
+    "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
+    "        with:",
+    "          persist-credentials: false",
+  ],
+  ["      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9"],
+  [
+    "      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0",
+    "        with:",
+    "          node-version: 22.22.2",
+    "          architecture: x64",
+    "          cache: pnpm",
+  ],
+  ["      - run: pnpm install --frozen-lockfile"],
+  ["      - run: pnpm build"],
+  ["      - run: pnpm prepare:tauri-desktop-server --target x86_64-pc-windows-msvc"],
+  [
+    "      - run: pnpm verify:tauri-sidecar",
+    "        env:",
+    "          TAURI_ENV_TARGET_TRIPLE: x86_64-pc-windows-msvc",
+  ],
+  ["      - run: pnpm test:desktop-server"],
+  ["      - run: pnpm test:unified-desktop-runtime"],
+  ["      - run: pnpm test:packaged-runtime"],
+];
+const actualWindowsNativeSmokeSteps = workflowStepBlocks(windowsNativeSmoke).map((step) => {
+  while (step.at(-1) === "") step.pop();
+  return step;
+});
+if (
+  JSON.stringify(actualWindowsNativeSmokeSteps) !== JSON.stringify(expectedWindowsNativeSmokeSteps)
+) {
+  failures.push(
+    "ci.yml: windows-native-desktop-runtime-smoke must keep the exact pinned setup and ordered release-preparation/runtime commands",
+  );
+}
+
 const markdownMeasurementSteps = workflowStepBlocks(
   workflowJobBlock(ciWorkflow, "performance"),
 ).filter((step) => step[0] === "      - name: Measure Markdown transaction amplification");

@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.4] — 2026-07-26
+
+### Breaking changes and migration
+
+- This patch adds no further public-contract break beyond the unpublished v2 line, but `v2.0.4` remains the first public v2 candidate. v1 clients must still migrate to the typed error/status/receipt and structured idempotency contracts below; standalone API clients must supply `API_TOKEN`; plugin registries and trusted-local confirmation must follow Plugin API 2.0.0; and packaged v1 data must use the documented v2 backup/cutover/downgrade procedure.
+- Plugin API remains exactly `2.0.0`; the application patch version does not change plugin compatibility authority.
+
+### Fixed
+
+- Centralized the Node fsync platform policy. Migration restore-lock and live-connection-lease directory fsync is omitted only on Windows; POSIX keeps directory fsync and propagates injected durability failures. Explicit desktop recovery and storage authority keep ordinary-file fsync active, using writable handles only on Windows and retaining read-only POSIX handles. No global `EPERM` swallowing was added.
+- Added a bounded privacy-safe desktop-sidecar startup diagnostic: one JSON stderr line within the existing 1,024-byte protocol bound, containing only constant fields, the protocol error code, and up to four narrow errno `code`/`syscall` pairs. Stdout's protocol error line is unchanged, and staged smoke reports the validated protocol error kind/code without appending server output.
+- Added the permanent `Windows Native Desktop Runtime Smoke` CI context on `windows-2025` x64 with Node 22.22.2, frozen pnpm installation, exact target-specific desktop-server preparation/verification, and the staged, unified, and packaged runtime suites. Native Windows success remains pending protected PR evidence.
+
+### Release and trust state
+
+- Immutable `v2.0.3` run `30189054552` passed verification, CLI packaging, Linux x64, macOS Intel, and macOS ARM64. Both Windows rows passed target-native artifact preparation/verification and then returned protocol `STARTUP_FAILED` during SQLite startup before unified/packaged runtime, Rust, or Tauri package gates. The run retained only `cli-package`, `unsigned-desktop-linux-x86_64`, `unsigned-desktop-macos-x86_64`, and `unsigned-desktop-macos-aarch64`; it produced no draft, GitHub Release, public package, signed asset, checksum, SBOM, attestation, or updater metadata. Those four internal partial artifacts must not be reused or published.
+- The immutable `v2.0.0` through `v2.0.3` tags remain not published and have no packages. `v2.0.4` is the first public v2 candidate, but no native Windows, complete five-row matrix, package, or trust claim exists until the protected CI/release evidence and exact public release page establish it.
+- macOS packages remain intentionally **UNSIGNED** by Apple and not notarized; Windows packages remain intentionally **UNSIGNED** by Authenticode. Gatekeeper or SmartScreen may warn. Tauri updater signatures, `SHA256SUMS`, the SPDX SBOM, and GitHub attestations remain publication gates, but no `v2.0.4` asset or trust artifact exists unless the exact public release page lists it.
+
 ## [2.0.3] — 2026-07-26
 
 ### Fixed
@@ -15,8 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Release and trust state
 
-- The immutable `v2.0.0` and `v2.0.1` tags were not published and produced no packages, artifacts, drafts, or GitHub Releases. The immutable `v2.0.2` tag run `30186830760` passed release verification, CLI packaging, Linux x64, macOS Intel, and macOS ARM64, but both Windows rows failed before Rust/package gates. It produced exactly four internal partial Actions artifacts—CLI and unsigned Linux/macOS build inputs—without a draft, GitHub Release, public package, signed asset, checksum, SBOM, attestation, or updater metadata. None of those artifacts may be reused or published. `v2.0.3` is the first public v2 candidate; native Windows smoke recovery and the complete target-native matrix remain pending.
-- macOS packages remain intentionally **UNSIGNED** by Apple and not notarized; Windows packages remain intentionally **UNSIGNED** by Authenticode. Gatekeeper or SmartScreen may warn. Tauri updater signatures, `SHA256SUMS`, the SPDX SBOM, and GitHub attestations remain publication gates, but no `v2.0.3` asset or trust artifact exists unless the exact public release page lists it.
+- The immutable `v2.0.0` and `v2.0.1` tags were not published and produced no packages, artifacts, drafts, or GitHub Releases. The immutable `v2.0.2` tag run `30186830760` passed release verification, CLI packaging, Linux x64, macOS Intel, and macOS ARM64, but both Windows rows failed before Rust/package gates. It produced exactly four internal partial Actions artifacts—CLI and unsigned Linux/macOS build inputs—without a draft, GitHub Release, public package, signed asset, checksum, SBOM, attestation, or updater metadata. None of those artifacts may be reused or published.
+- Immutable `v2.0.3` run `30189054552` passed release verification, CLI packaging, Linux x64, macOS Intel, macOS ARM64, and Windows artifact verification. Both Windows startup smokes then returned protocol `STARTUP_FAILED`; the run retained exactly four internal partial artifacts—CLI and unsigned Linux/macOS build inputs—and produced no draft, GitHub Release, public package, signed asset, checksum, SBOM, attestation, or updater metadata. None may be reused or published. macOS and Windows remained intentionally OS-unsigned, and no `v2.0.3` asset or trust artifact exists.
 
 ## [2.0.2] — 2026-07-26
 
@@ -290,7 +309,8 @@ First stable public release after extensive sprint work, broad test coverage, an
 - Voice call mode prevents duplicate auto-speak via `voiceCallActiveRef`
 - Markdown backend sorts YAML frontmatter keys alphabetically for git-friendly diffs
 
-[Unreleased]: https://github.com/Artificial-Source/Junban/compare/v2.0.3...HEAD
+[Unreleased]: https://github.com/Artificial-Source/Junban/compare/v2.0.4...HEAD
+[2.0.4]: https://github.com/Artificial-Source/Junban/compare/v2.0.3...v2.0.4
 [2.0.3]: https://github.com/Artificial-Source/Junban/compare/v2.0.2...v2.0.3
 [2.0.2]: https://github.com/Artificial-Source/Junban/compare/v2.0.1...v2.0.2
 [2.0.0]: https://github.com/Artificial-Source/Junban/compare/v1.0.19...v2.0.0

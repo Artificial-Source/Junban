@@ -29,6 +29,7 @@ import {
   resolvePendingDesktopExplicitRecovery,
   restoreDesktopPreCutoverBackup,
 } from "./desktop-server/explicit-recovery.js";
+import { serializeDesktopServerStartupDiagnostic } from "./desktop-server/startup-diagnostic.js";
 import {
   ensureDesktopStorageNamespace,
   prepareDesktopStorageAuthority,
@@ -277,7 +278,9 @@ void startServer().catch((error: unknown) => {
     const code =
       error instanceof DesktopServerProtocolError ? error.code : ("STARTUP_FAILED" as const);
     const line = serializeDesktopServerMessage(createErrorMessage(desktopServerBuildVersion, code));
-    process.stdout.write(line, () => process.exit(1));
+    process.stderr.write(serializeDesktopServerStartupDiagnostic(code, error), () => {
+      process.stdout.write(line, () => process.exit(1));
+    });
     return;
   }
 

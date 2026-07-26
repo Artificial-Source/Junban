@@ -13,6 +13,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
+import { directoryFsyncSupported, fileFsyncOpenFlag } from "../utils/fsync-policy.js";
 import { DESKTOP_SERVER_ENV, DESKTOP_SERVER_PROTOCOL_VERSION } from "./protocol.js";
 
 export const DESKTOP_STORAGE_AUTHORITY_FORMAT = "junban-desktop-storage-authority" as const;
@@ -211,7 +212,7 @@ async function ensurePrivateDirectory(directory: string): Promise<void> {
 }
 
 async function syncFile(filePath: string): Promise<void> {
-  const handle = await open(filePath, "r");
+  const handle = await open(filePath, fileFsyncOpenFlag());
   try {
     await handle.sync();
   } finally {
@@ -220,7 +221,7 @@ async function syncFile(filePath: string): Promise<void> {
 }
 
 async function syncDirectory(directory: string): Promise<void> {
-  if (process.platform === "win32") return;
+  if (!directoryFsyncSupported()) return;
   const handle = await open(directory, "r");
   try {
     await handle.sync();

@@ -1478,4 +1478,28 @@ describe("SQLite migrations", () => {
       fs.rmSync(tempMigrations, { recursive: true, force: true });
     }
   });
+
+  it("fails closed when POSIX restore-lock directory sync fails", () => {
+    if (process.platform === "win32") return;
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "junban-restore-sync-failure-"));
+    const dbPath = path.join(tempDir, "junban.db");
+    const operation = vi.fn();
+    const originalFsync = fs.fsyncSync;
+    const syncFailure = Object.assign(new Error("injected directory sync failure"), {
+      code: "EPERM",
+      syscall: "fsync",
+    });
+    const fsync = vi.spyOn(fs, "fsyncSync").mockImplementation((descriptor) => {
+      if (fs.fstatSync(descriptor).isDirectory()) throw syncFailure;
+      return originalFsync(descriptor);
+    });
+
+    try {
+      expect(() => withNodeRestoreLock(dbPath, "startup", operation)).toThrow(syncFailure);
+      expect(operation).not.toHaveBeenCalled();
+    } finally {
+      fsync.mockRestore();
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
 });

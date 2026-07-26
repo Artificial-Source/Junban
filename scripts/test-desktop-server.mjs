@@ -21,21 +21,15 @@ import {
   rustTargetsForRuntime,
   verifyManifestFiles,
 } from "./build-desktop-server.mjs";
+import {
+  classifyEarlyEofStdout,
+  formatEarlyEofDiagnostic,
+  MAX_PROTOCOL_BYTES,
+  parseMessage,
+} from "./desktop-server-early-eof-diagnostic.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const MAX_PROTOCOL_BYTES = 1_024;
 const EXIT_TIMEOUT_MS = 15_000;
-const PROTOCOL_ERROR_CODES = new Set([
-  "PROTOCOL_MISMATCH",
-  "BUILD_VERSION_MISMATCH",
-  "CONTROL_INVALID",
-  "CONTROL_TOO_LARGE",
-  "OWNER_ACTIVE",
-  "RECOVERY_FAILED",
-  "RECOVERY_ROLLED_BACK",
-  "STORAGE_AUTHORITY_FAILED",
-  "STARTUP_FAILED",
-]);
 
 function artifactDirectory() {
   const targetIndex = process.argv.indexOf("--target");
@@ -91,28 +85,6 @@ function boundedExit(child, label) {
       reject(error);
     });
   });
-}
-
-function parseMessage(line, manifest) {
-  if (Buffer.byteLength(line, "utf8") > MAX_PROTOCOL_BYTES) {
-    throw new Error("Desktop-server protocol line exceeded its bound");
-  }
-  const value = JSON.parse(line);
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("Desktop-server protocol message must be an object");
-  }
-  if (value.protocol !== manifest.protocol || value.buildVersion !== manifest.appVersion) {
-    throw new Error("Desktop-server protocol/build compatibility mismatch");
-  }
-  if (value.kind === "error") {
-    if (
-      Object.keys(value).sort().join(",") !== "buildVersion,code,kind,protocol" ||
-      !PROTOCOL_ERROR_CODES.has(value.code)
-    ) {
-      throw new Error("Desktop-server protocol error message is invalid");
-    }
-  }
-  return value;
 }
 
 function throwProtocolError(message) {
@@ -345,28 +317,69 @@ async function exerciseHealthyServer(executable, resources, manifest, dataDirect
   }
 }
 
+async function pathIsAbsent(file) {
+  try {
+    await access(file);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+async function listenerIsClosed(port) {
+  try {
+    await assertListenerClosed(port);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function exerciseEarlyEof(executable, resources, manifest, dataDirectory) {
   await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
   const port = await unusedPort();
   const run = spawnServer(executable, resources, manifest, dataDirectory, port);
-  let stdout = "";
-  run.child.stdout.setEncoding("utf8").on("data", (chunk) => {
-    stdout = `${stdout}${chunk}`;
-    if (Buffer.byteLength(stdout) > MAX_PROTOCOL_BYTES) run.child.kill("SIGKILL");
+  let stdout = Buffer.alloc(0);
+  let oversized = false;
+  run.child.stdout.on("data", (chunk) => {
+    if (oversized) return;
+    const remaining = MAX_PROTOCOL_BYTES + 1 - stdout.byteLength;
+    stdout = Buffer.concat([stdout, chunk.subarray(0, Math.max(0, remaining))]);
+    if (stdout.byteLength > MAX_PROTOCOL_BYTES || chunk.byteLength > remaining) {
+      oversized = true;
+      run.child.kill("SIGKILL");
+    }
   });
   const exitPromise = boundedExit(run.child, "early-EOF desktop server");
   run.child.stdin.end();
-  const exit = await exitPromise;
-  if (exit.code !== 0 || exit.signal !== null || stdout !== "") {
-    throw new Error("Early EOF did not exit cleanly before readiness");
-  }
+  let exit = { code: null, signal: null };
   try {
-    await access(run.database);
-    throw new Error("Early EOF created a database before lifecycle creation");
-  } catch (error) {
-    if (error instanceof Error && error.message.includes("before lifecycle")) throw error;
+    exit = await exitPromise;
+  } catch {
+    run.child.kill("SIGKILL");
   }
-  await assertListenerClosed(port);
+
+  const stdoutState = classifyEarlyEofStdout(stdout, manifest, oversized);
+  const databaseAbsent = await pathIsAbsent(run.database);
+  const listenerClosed = await listenerIsClosed(port);
+  if (
+    exit.code !== 0 ||
+    exit.signal !== null ||
+    stdoutState.stdout !== "empty" ||
+    !databaseAbsent ||
+    !listenerClosed
+  ) {
+    throw new Error(
+      formatEarlyEofDiagnostic({
+        exit,
+        stdout,
+        manifest,
+        oversized,
+        databaseAbsent,
+        listenerClosed,
+      }),
+    );
+  }
 }
 
 async function exerciseRecovery(executable, resources, manifest, dataDirectory, sourceDatabase) {

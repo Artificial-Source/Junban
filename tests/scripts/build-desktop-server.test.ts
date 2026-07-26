@@ -26,6 +26,10 @@ describe("desktop-server artifact validation", () => {
       path.join(process.cwd(), "scripts", "test-desktop-server.mjs"),
       "utf8",
     );
+    const diagnosticSource = await readFile(
+      path.join(process.cwd(), "scripts", "desktop-server-early-eof-diagnostic.mjs"),
+      "utf8",
+    );
 
     expect(smokeSource).toMatch(
       /import\s*\{[\s\S]*?verifyManifestFiles,[\s\S]*?\}\s*from "\.\/build-desktop-server\.mjs"/,
@@ -35,7 +39,8 @@ describe("desktop-server artifact validation", () => {
     expect(smokeSource).not.toMatch(/mode\s*!==\s*entry\.mode/);
     expect(smokeSource).not.toMatch(/details\.mode/);
     expect(smokeSource).toContain("Desktop-server protocol error ${message.kind}/${message.code}");
-    expect(smokeSource).toContain("PROTOCOL_ERROR_CODES.has(value.code)");
+    expect(smokeSource).toContain('from "./desktop-server-early-eof-diagnostic.mjs"');
+    expect(diagnosticSource).toContain("PROTOCOL_ERROR_CODES.has(value.code)");
     expect(smokeSource).not.toContain("run.stderr()");
     expect(smokeSource).not.toMatch(/One-shot recovery[^\n]*\$\{stderr\}/);
   });
